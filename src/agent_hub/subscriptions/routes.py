@@ -18,6 +18,7 @@
 | `GET /v1/device/subscription-addresses?owner_id=` | `device_eligible`: the addresses the measuring device writes |
 | `PUT /v1/device/subscriptions/{id}/addresses` | `device_eligible`: the same, written by the measuring device |
 | `PUT /v1/device/subscriptions/{id}` | `device_eligible`: a `claude.login` of the owner, a re-seal or a renewal |
+| `POST /v1/device/renewal-claims` | `device_eligible`: the elected device claims a renewal |
 
 While the switch `urgency_quota_pause` is on, the summary also names `urgency_holds` (ADR-1148 section 7 point 3,
 `agent_hub.urgency.store.summary_holds`), read in the transaction of the answer; switched off the field is absent and
@@ -86,13 +87,14 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import Request, Response
+from fastapi import Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
-from agent_hub.credentials import notices, orgkas, records, renewal
+from agent_hub.central.store import measuring
+from agent_hub.credentials import claims, notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.given import Addresses, OwnerAddressBody, given
 from agent_hub.credentials.routes import user_author
@@ -137,6 +139,7 @@ from agent_hub.subscriptions import (
     usagedays,
 )
 from agent_hub.urgency import store as urgency
+from agent_hub.usage import polling
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -182,6 +185,8 @@ class PutBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     record: dict[str, Any]
     expected_version: Version
+    expected_sig: Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")] | None = None
+    """The signature of the stored record the caller opened: another one of the same version is a conflict too."""
     use: UseBody | None = None
     org_id: Uuid | None = None
     """A new record of the organization (ADR-1892): the caller is an active admin of it; the switch
@@ -204,6 +209,15 @@ class DevicePutBody(BaseModel):
     address: OwnerAddressBody | None = None
     """The account's address, always with a login (ADR-1892 section 6e)."""
     addresses: Addresses | None = None
+
+
+class ClaimBody(BaseModel):
+    """Body of `POST /v1/device/renewal-claims`."""
+
+    model_config = ConfigDict(extra="forbid")
+    owner_id: Uuid
+    subscription_id: Uuid
+    version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -270,10 +284,10 @@ def _programs_on(context: HubContext) -> bool:
 def _moved_use(connection: Any, moved: records.Identity, use: UseBody | None, now: datetime) -> None:
     """The mirror of the sealed use of a record a transfer stored under its new owner: what the client names. A client
     from before names none: the mirror moved with the record (`orgowned.MIRRORS`), and one of the second program that
-    moved to an organization without any serves that organization (the trigger `credential_org_use`). The mirror of a
-    record of either program that came back to a person from such a client ends: the hub cannot tell whether the body
-    still holds the use it stands for, and a mirror without one releases what every runner refuses. The person names
-    whom it serves again."""
+    moved to an organization without any serves that organization (the trigger `credential_org_use_move`). The mirror
+    of a record of either program that came back to a person from such a client ends: the hub cannot tell whether the
+    body still holds the use it stands for, and a mirror without one releases what every runner refuses. The person
+    names whom it serves again."""
     if use is not None:
         store.set_use(connection, moved.id, moved.owner.id, pool=use.pool, orgs=list(use.orgs), now=now)
     elif moved.owner.kind == records.USER:
@@ -319,11 +333,20 @@ def _choice(
     return asked
 
 
-def _whole(wanted: ordered.Wanted | None, *, one: bool) -> None:
-    """The one list of both providers (`list=one`, `onelist`) has no pages: beside `limit` or `part` it is
-    `400 request_invalid`, never an answer in the other form."""
-    if one and wanted is not None:
-        raise HubError("request_invalid", detail={"pointers": ["/list"]})
+def _sealed(
+    connection: Any,
+    org: UUID,
+    held: Sequence[records.Identity],
+    *,
+    every: bool,
+    of: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """`records` and `addresses` of `records=sealed`: of every held record, or with `of` of those among these rows;
+    without `every` the records of the first program alone."""
+    ids = None if of is None else {str(row["id"]) for row in of if "id" in row}
+    kept = [item for item in held if (every or item.kind == KIND) and (ids is None or str(item.id) in ids)]
+    found = addresses.org_addresses(connection, org, None if ids is None else sorted(ids))
+    return {"records": onelist.sealed(kept), "addresses": found}
 
 
 LISTS = ("subscriptions", "shared")
@@ -364,8 +387,8 @@ async def get_subscriptions(
     The lists whole; with `limit` at most that many rows of `subscriptions` and `shared` with
     `subscriptions_total` and `shared_total`; with `part` one page of that list with `next_before` and `total`. A page
     reads only its own rows. `own_addresses` stays whole beside `limit` - it is the work the caller's client has to
-    do, no list - and names the rows of the page with `part=subscriptions`. Neither goes with `list=one`, whose list is
-    whole.
+    do, no list - and names the rows of the page with `part=subscriptions`. With `list=one` the same holds for the
+    one list of both providers (`onelist.paged`), and `sort` also names `waiting_total` and `unlisted`.
 
     With `limit` or `part`: `need=1`, `state` and `sort` (`attention`, `created`; `choice`) choose and order the rows of
     `subscriptions`, `via` (an organization's ID or `pool`) those of `shared`, `provider` both; `groups` counts the
@@ -376,13 +399,21 @@ async def get_subscriptions(
     if shared not in (None, "brief"):
         raise HubError("request_invalid", detail={"pointers": ["/shared"]})
     wanted, brief = ordered.asked(LISTS, part=part, before=before, limit=limit), shared == "brief"
-    _whole(wanted, one=one)
     asked = _choice(wanted, (choice.ATTENTION, choice.CREATED), need=need, state=state, sort=sort)
     which = _usable(wanted, provider, via)
     if asked.judges and wanted is not None and wanted.part == "shared":
         raise HubError("request_invalid", detail={"pointers": ["/part"]})
 
     def own(connection: Any, page_of: ordered.Wanted) -> dict[str, Any]:
+        if one:
+            every = onelist.records_of(connection, user, programs=programs)
+            mine = [item for item in every if which.provider in (None, store.provider_of(item.kind))]
+            shown_records = store.listed(connection, mine)
+            answer = onelist.paged(mine, shown_records, onelist.reader(connection, user, now), page_of, asked)
+            if page_of.part is None:
+                return answer
+            shown = [str(row["id"]) for row in answer["subscriptions"]]
+            return answer | {"own_addresses": addresses.own_addresses(connection, user, shown)}
         # every record of this list is one of the first program
         stored = store.owner_records(connection, user) if which.provider in (None, store.PROVIDER) else []
         held = store.listed(connection, stored)
@@ -400,7 +431,7 @@ async def get_subscriptions(
         else:
             plain = ordered.page(held, store.place, store.PLACE, before=page_of.before, limit=page_of.limit)
             rows, page = store.rows_for(connection, user, now, plain.rows), (plain.total, plain.extra())
-        answer: dict[str, Any] = {"subscriptions": rows}
+        answer = {"subscriptions": rows}
         if page_of.part is None:
             return answer | {"subscriptions_total": page[0]}
         ids = [str(row["id"]) for row in rows]
@@ -450,6 +481,8 @@ async def get_subscriptions_usage(
     session: str | None = None,
     task: str | None = None,
     subscription: str | None = None,
+    by_session: str | None = None,
+    people: str | None = None,
     order: str | None = None,
 ) -> Response:
     """The running windows without `order` are answered with the figures. A chosen span and every request with `order` -
@@ -460,8 +493,8 @@ async def get_subscriptions_usage(
     order leave only once the reads that ordered it are on the disk (`orders.durable`), and no answer of an order holds
     a figure whose read is not, so its read commits without waiting for the disk (`ANSWERED`, `TOLD_TO_REPEAT`, and
     the status of a failure of the work, `orders.failed`); the running windows answered at once commit as before."""
-    user, narrow = user_id(principal), usage.narrowed(session, task, subscription)
-    asked = (period, since, until, session, task, subscription)
+    user, narrow = user_id(principal), usage.narrowed(session, task, subscription, by_session, people)
+    asked = (period, since, until, session, task, subscription, by_session, people)
 
     def leave() -> Callable[[], bytes]:
         """The period checked against the clock, and the work that makes its figures. A request for an order that is
@@ -817,6 +850,7 @@ async def get_subscriptions_summary(
     part: str | None = None,
     section: str | None = None,
     provider: str | None = None,
+    holds: str | None = None,
 ) -> Response:
     # `list=one`: the caller's subscriptions of both providers as rows of one source (`onelist`, PR-3381)
     # `skip`, `unloaded` and `cursor` of older clients stay declared - the pipeline refuses an undeclared parameter -
@@ -834,7 +868,7 @@ async def get_subscriptions_summary(
     if found is None:
         params = {"names": names, "since": since, "until": until, "step": step, "ahead": ahead, "variant": variant}
         params |= {"limit": limit, "sort": sort, "before": before}
-        params |= {"part": part, "section": section, "provider": provider}
+        params |= {"part": part, "section": section, "provider": provider, "holds": holds}
         found = _ordered(context, user, summary.checked(params, now), (*params.values(), list), one=one)
         _defer(request, orders.recording(found, ANSWERED))
     else:
@@ -873,9 +907,7 @@ def _ordered(
             return _json(summary.part_page(begun.part, inputs.rows, holds, now))
         body = summary.compute(inputs, begun, now)
         if holds is not None:
-            if query.page is not None:
-                holds = {**holds, "orgs": holds["orgs"][: query.page.limit], "orgs_total": len(holds["orgs"])}
-            body["urgency_holds"] = holds
+            body["urgency_holds"] = holds if query.holds is None else summary.first_holds(holds, query.holds)
         return _json(body)
 
     return orders.place(context, user, asked, answer, leaving=True)
@@ -968,6 +1000,7 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             org_subscriptions=enabled,
             create=create or owner.kind == records.USER,
             given=given(body.address, body.addresses),
+            expected_sig=None if body.expected_sig is None else b64u_decode(body.expected_sig),
         )
         used = addresses.newly_used(connection, record_id, user, body.use.orgs) if body.use is not None else []
         # a repeat of the stored bytes changes no address, but it may release the record to further organizations
@@ -1000,10 +1033,20 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
 
 
 @router.delete("/v1/subscriptions/{id}", auth="browser", right="user")
-async def delete_subscription(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
+async def delete_subscription(
+    context: Context,
+    principal: CurrentPrincipal,
+    id: str,
+    *,
+    version: Annotated[str | None, Query(pattern="^[1-9][0-9]{0,8}$")] = None,
+    sig: Annotated[str | None, Query(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")] = None,
+) -> dict[str, Any]:
     """Remove a record; the answer names its `kind`, so the client says at which provider the login ends also while the
-    record itself is not readable (`multi_agent` off)."""
+    record itself is not readable (`multi_agent` off). With `version` and `sig` only the record the caller opened."""
     user, record_id, now, enabled = user_id(principal), _path(id), context.clock(), _org_on(context)
+    if (version is None) is not (sig is None):
+        raise HubError("request_invalid", detail={"pointers": ["/version" if version is None else "/sig"]})
+    opened = None if version is None or sig is None else (int(version), b64u_decode(sig))
     effects = Effects()
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], records.Identity]:
@@ -1011,7 +1054,7 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         identity = orgowned.manageable(connection, record_id, user, enabled=enabled, programs=True)
         actor = records.Author(id=user, kind="user", sig_public=b"")
         change = records.delete_identity(
-            connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
+            connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key, opened=opened
         )
         # ADR-1892 section 6c: the addresses end with the record, so one created again under its ID shows none of them
         addresses.clear(connection, record_id, now)
@@ -1169,7 +1212,7 @@ def _device_write_allowed(
     the stored version."""
     if found is None:
         return False
-    # rules 1 to 4 of a write without a request (`renewal.may_renew`), the one rule of every subscription
+    # rules 1 to 5 of a write without a request (`renewal.may_renew`), the one rule of every subscription
     # login of either program
     return renewal.may_renew(
         connection,
@@ -1291,6 +1334,35 @@ async def put_device_subscription(
     return {"version": change.version}
 
 
+@router.post("/v1/device/renewal-claims", auth="device", right="device_eligible")
+async def post_renewal_claim(context: Context, principal: ActiveDevice, body: ClaimBody) -> dict[str, Any]:
+    """The device claims the renewal of a stored subscription login, primary or further, of either program, before it
+    asks the provider (`agent_hub.credentials.claims`). `claimed` false: it is not the elected device, the record is
+    gone or has another version, or another device holds the claim; the device then asks the provider for nothing."""
+    device, owner, now = device_id(principal), UUID(body.owner_id), context.clock()
+    record, root = UUID(body.subscription_id), context.config.platform_root_key
+    window, kinds = context.config.device_online_seconds, polling.subscription_kinds(context.config.features)
+
+    def work(connection: Any) -> dict[str, Any]:
+        # the writer first without a lock, then the owner's lock, as `put_device_subscription`: the claim and every
+        # write of the record are decided one after the other, on the record and the election of that moment
+        if not writes_for(connection, device, owner, root, share=False):
+            raise HubError("forbidden")
+        records.lock_owner(connection, owner, records.ORG if is_org(connection, owner) else records.USER)
+        found = records.load_subscription(connection, record)
+        elected = polling.polls_for(
+            connection, device, owner, now, window, central=measuring(connection, root), kinds=kinds
+        )
+        if not elected or found is None or found.owner.id != owner or found.kind not in kinds:
+            return {"claimed": False}
+        claimed = found.version == body.version and claims.take(
+            connection, record=record, device=device, version=body.version, now=now
+        )
+        return {"claimed": claimed}
+
+    return await _in_transaction(context, work)
+
+
 # --- an organization's subscriptions (ADR-1892), behind the switch `org_subscriptions` -----------------------------
 
 
@@ -1341,15 +1413,18 @@ async def get_org_subscriptions(
     number; with `part` (`subscriptions`, `program_records`) one page of that list alone with `next_before` and
     `total`. A page reads only its own rows. With `part` `records=sealed` adds `records` and `addresses` of the
     page's rows alone. `need=1`, `state` and `sort` (`attention`, `waiting`; `choice`) go with `limit` or `part`: they
-    choose and order the rows of the lists, never the figures and requests beside them. None of them goes with
-    `list=one`, whose list is whole."""
+    choose and order the rows of the lists, never the figures and requests beside them.
+
+    With `list=one` they all hold for the one list (`onelist.paged`), which has the one part `subscriptions`: `limit`
+    also names `primary_held` (whether the organization holds its primary subscription of the second program, listed or
+    not) and with `sort` `waiting_total` and `unlisted`, and `records` and `addresses` are those of the listed rows."""
     user, found, now = user_id(principal), path_id(org), context.clock()
     root, session = context.config.platform_root_key, session_paired(principal)
     if records not in (None, "sealed"):
         raise HubError("request_invalid", detail={"pointers": ["/records"]})
     sealed, one = records == "sealed", onelist.asked(list)
-    wanted = ordered.asked(orgowned.PARTS, part=part, before=before, limit=limit)
-    _whole(wanted, one=one)
+    parts = orgowned.PARTS[:1] if one else orgowned.PARTS
+    wanted = ordered.asked(parts, part=part, before=before, limit=limit)
     asked = _choice(wanted, (choice.ATTENTION, choice.WAITING), need=need, state=state, sort=sort)
     # a login of the second program can only be started with `multi_agent` on, so only then one of its records asks
     programs = context.config.features.enabled(MULTI_AGENT)
@@ -1367,16 +1442,21 @@ async def get_org_subscriptions(
         lists: dict[str, Any]
         read: onelist.Read | None = None
         if wanted is not None:
-            listed = store.listed(connection, held)
-            lists = orgowned.limited(
-                listed, kas, wanted, lambda kept: store.rows_for(connection, found, now, kept), asked
-            )
+            shown_records = store.listed(connection, held)
+            if one:
+                lists = onelist.paged(held, shown_records, onelist.reader(connection, found, now), wanted, asked)
+                if wanted.part is None:
+                    second = any(item.primary and item.kind != KIND for item in held)
+                    lists |= {"kas": kas[0] if kas else None, "primary_held": second}
+                else:
+                    lists["part"] = wanted.part
+            else:
+                lists = orgowned.limited(
+                    shown_records, kas, wanted, lambda kept: store.rows_for(connection, found, now, kept), asked
+                )
             if wanted.part is not None:
                 if sealed:
-                    ids = {str(row["id"]) for row in lists[wanted.part] if "id" in row}
-                    kept = [item for item in held if item.kind == KIND and str(item.id) in ids]
-                    lists["records"] = onelist.sealed(kept)
-                    lists["addresses"] = addresses.org_addresses(connection, found, sorted(ids))
+                    lists |= _sealed(connection, found, held, every=one, of=lists[wanted.part])
                 return lists, []
         else:
             read = onelist.read(connection, found, now, held)  # every row once, for the list and for what asks
@@ -1389,8 +1469,8 @@ async def get_org_subscriptions(
         platform = platform_state(connection, root)
         asking, unchecked = summary.org_asking(connection, found, platform, now, programs=programs, found=read)
         if sealed:
-            lists["records"] = onelist.sealed([item for item in held if one or item.kind == KIND])
-            lists["addresses"] = addresses.org_addresses(connection, found)
+            listed = lists["subscriptions"] if one and wanted is not None else None
+            lists |= _sealed(connection, found, held, every=one, of=listed)
         shown = None if wanted is None else wanted.limit
         answer = {
             **lists,

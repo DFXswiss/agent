@@ -20,7 +20,8 @@
   "session.vm_assigning": "A virtual machine is being assigned",
   "session.vm_ready": "The virtual machine is ready",
   "session.sandbox_ready": "The work environment is ready",
-  "session.agent_starting": "Claude is starting",
+  "session.agent_starting": "{program} is starting",
+  "session.agent_starting.unknown": "The agent program is starting",
   "session.prompt_delivering": "The first instruction is being handed over",
   "session.resuming": "The session continues",
   "reason.model_switched": "The model access is being switched.",
@@ -54,5 +55,6 @@
   "state.waiting": "Waiting",
   "state.failed": "Failed",
   "state.running": "Running",
-  "terminal": "{program}"
+  "terminal": "{program}",
+  "terminal.unknown": "Agent program"
 }

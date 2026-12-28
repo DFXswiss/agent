@@ -75,8 +75,8 @@ async def get_key(context: Context, principal: CurrentPrincipal) -> dict[str, An
 async def get_subscriptions(
     context: Context, principal: CurrentPrincipal, *, limit: str | None = None, endpoint_sha256: str | None = None
 ) -> dict[str, Any]:
-    """Without a parameter every subscription; with one of them at most `limit` (default and at most `store.PER_USER`),
-    the total and the caller browser's own row (`store.short_for`)."""
+    """Without a parameter every subscription, oldest first; with one of them the newest `limit` (default and at most
+    `store.PER_USER`), newest first, the total and the caller browser's own row (`store.short_for`)."""
     user = user_id(principal)
     if limit is not None or endpoint_sha256 is not None:
         if endpoint_sha256 is not None and DIGEST.fullmatch(endpoint_sha256) is None:

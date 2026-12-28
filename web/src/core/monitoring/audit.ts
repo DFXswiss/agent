@@ -236,6 +236,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'pr.note',
   'pr.outcome',
   'pr.parity',
+  'pr.person_act',
   'pr.release_approval',
   'pr.release_exception',
   'pr.release_review_run',
@@ -398,6 +399,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.merge_rules',
   'read.org.models',
   'read.org.people.agents',
+  'read.org.person_acts',
   'read.org.pr_intents',
   'read.org.pull',
   'read.org.pull_changes',
@@ -775,10 +777,11 @@ export function filterQuery(filters: AuditFilters): string {
   return query.toString();
 }
 
-/** `GET /v1/orgs/{org}/audit` for a page with every filter (`before`: the cursor of the previous page). */
-export function auditTarget(org: string, filters: AuditFilters, before: string | null): string {
+/** `GET /v1/orgs/{org}/audit` for a page with every filter (`before`: the cursor of the previous page), at most
+ *  `limit` rows. */
+export function auditTarget(org: string, filters: AuditFilters, before: string | null, limit = AUDIT_PAGE): string {
   const query = new URLSearchParams(filterQuery(filters));
-  query.set('limit', String(AUDIT_PAGE));
+  query.set('limit', String(limit));
   if (before !== null) query.set('before', before);
   return `/v1/orgs/${encodeURIComponent(org)}/audit?${query.toString()}`;
 }
@@ -860,8 +863,8 @@ export function parseAuditPage(body: unknown): AuditPage {
 }
 
 /** `GET /v1/me/audit` (the user's account audit, 11-agent-access.md section 7) for a page. */
-export function accountAuditTarget(before: string | null): string {
-  const query = new URLSearchParams({ limit: String(AUDIT_PAGE) });
+export function accountAuditTarget(before: string | null, limit = AUDIT_PAGE): string {
+  const query = new URLSearchParams({ limit: String(limit) });
   if (before !== null) query.set('before', before);
   return `/v1/me/audit?${query.toString()}`;
 }

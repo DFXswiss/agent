@@ -56,8 +56,9 @@ caller reads with REST at once, nobody waits).
 ADR-1298: a write that would take a pull request out of draft or open one (the GraphQL mutation
 `markPullRequestReadyForReview`, any GraphQL write whose query text names `createPullRequest`, a REST create without
 `draft: true`, a REST update with `draft` other than `true`; `ready_shapes`) is refused before it is sent
-(`ReadyRefused`) - since WP-29b no runner path takes a pull request out of draft (the hub writes Ready, ADR-1939) -,
-except, for the REST create of a release pull request of the CI controller only, under its sealed release permit
+(`ReadyRefused`) - since WP-29b no session's operation takes a pull request out of draft (the hub writes Ready,
+ADR-1939) -, except for a person's own act on the central executor (`ready_shapes.person_ready`, ADR-3726) and, for the
+REST create of a release pull request of the CI controller only, under its sealed release permit
 (`ready_shapes.release_create`). A GraphQL create is never permitted: the platform opens pull requests over REST.
 
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,

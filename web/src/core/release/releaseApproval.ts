@@ -32,6 +32,7 @@ import { type Entry, type Listed, openEntry, postSignature, readEntries, signatu
 import { NS_PROPOSAL, signedData, verifyDeviceSignature, wrapAssertion } from '../deploy/sshsig';
 import type { DeployTarget } from '../deploy/targets';
 import type { Envelope } from '../crypto/request';
+import { ACT_FAILURES } from '../personacts/acts';
 import type { ApprovalKey } from './approvalKeys';
 import type { ExceptedCheck } from './overview';
 import { type GithubApproval, githubApprovalOf } from './releaseReview';
@@ -188,6 +189,8 @@ export interface ApprovalRequest {
   readonly mergeRequest: MergeRequest | null;
   /** The GitHub approval the ordering approval released (ADR-1821 section 7); null without one. */
   readonly githubApproval: GithubApproval | null;
+  /** The person's own GitHub account merges the release, or merged it before the approval (ADR-3726). */
+  readonly ownAct: boolean;
   /** Why the hub counts fewer approvals than it stored, or why the request is void (for example a key withdrawn
    *  from the target's allowlist after its approval); null when the hub names none. */
   readonly reason: string | null;
@@ -200,7 +203,8 @@ export function approvalOf(value: unknown): ApprovalRequest {
   const merge = value.merge_request ?? null;
   const reason = value.reason ?? null;
   const github = githubApprovalOf(value.github_approval);
-  if (github === undefined) return invalid();
+  const own = value.own_act ?? false;
+  if (github === undefined || typeof own !== 'boolean') return invalid();
   if (!(reason === null || (typeof reason === 'string' && /^[a-z_]{1,40}$/.test(reason)))) return invalid();
   if (typeof id !== 'string' || !REQUEST_ID.test(id) || !Number.isSafeInteger(pull) || (pull as number) < 1) {
     return invalid();
@@ -233,6 +237,7 @@ export function approvalOf(value: unknown): ApprovalRequest {
     state: state as ApprovalState,
     mergeRequest: merge as MergeRequest | null,
     githubApproval: github,
+    ownAct: own,
     reason: reason as string | null,
   };
 }
@@ -276,6 +281,15 @@ export async function listApprovals(context: Context, wg: string, number: number
 export const unusedKeys = (keys: readonly ApprovalKey[], approval: ApprovalRequest | null): ApprovalKey[] =>
   keys.filter((key) => !(approval?.approvals ?? []).some((item) => item.fingerprint === key.fingerprint));
 
+/** The person's own act that goes with the approval in place of the hub's merge (ADR-3726): the merge through their
+ *  GitHub account, or the rollout of a release merged on GitHub, past exactly the conditions they confirmed. */
+export interface OwnAct {
+  readonly act: 'merge' | 'rollout';
+  readonly conditions: readonly string[];
+  /** The pull request's node ID a merge signs: the one draft the executor may mark ready. */
+  readonly node_id: string | null;
+}
+
 /** What one approval needs of the page. */
 export interface ApproveInput {
   readonly wg: string;
@@ -286,6 +300,8 @@ export interface ApproveInput {
   /** The open checks the person excepted, as the hub names them, each in the state the page showed (`overview.ts`,
    *  ADR-1821 section 12). */
   readonly exception?: readonly ExceptedCheck[];
+  /** Never beside `exception`. */
+  readonly own?: OwnAct;
 }
 
 /** The request options of the approval gesture: exactly the shown text's signed-data blob, exactly one key, personal
@@ -315,6 +331,8 @@ export interface Signed {
   readonly entry: Entry;
   readonly stored: number | null;
   readonly exception?: readonly ExceptedCheck[];
+  /** Never beside `exception`. */
+  readonly own?: OwnAct;
 }
 
 /** The person's gesture over exactly the shown text with exactly `input.key`, wrapped and sealed (module comment).
@@ -334,8 +352,17 @@ export async function sign(context: Context, credentials: Credentials, input: Ap
     },
   );
   const entry = await signatureEntry(proposal.target, requestId, key.fingerprint, signature, context.now());
-  const { exception } = input;
-  return { wg: input.wg, proposal, key, signature, entry, stored: null, ...(exception !== undefined && { exception }) };
+  const { exception, own } = input;
+  return {
+    wg: input.wg,
+    proposal,
+    key,
+    signature,
+    entry,
+    stored: null,
+    ...(exception !== undefined && { exception }),
+    ...(own !== undefined && { own }),
+  };
 }
 
 /** A send of a kept approval that did not finish: `signed` holds what the hub took so far (the entry's `seq`), and
@@ -371,6 +398,8 @@ export const RENEWABLE: readonly string[] = [
   'approvals_missing',
   'assessment_failed',
   'checks_not_green',
+  // the merge of the person's own account did not happen (ADR-3726)
+  ...ACT_FAILURES,
 ];
 
 /** Whether the ordered request may be approved again: its merge request was refused for a reason of `RENEWABLE`. */
@@ -399,7 +428,8 @@ export const againKey = (
  *  the same act (`releaseReview.sealReview`, null without a central executor), anew on every try: a sealed request is
  *  valid for minutes only, and the hub releases one for the approval that orders the merge, never a second one. A
  *  `seal` that fails (the device list does not read, a hub before this purpose) never holds the approval up: it goes
- *  without the GitHub approval, and `unsealed` tells the page, which says so. */
+ *  without the GitHub approval, and `unsealed` tells the page, which says so. With the person's own act `seal` seals
+ *  that merge (`releaseOwn.sealRelease`), and the approval never goes without it: a failure stops the send. */
 export async function send(
   context: Context,
   signed: Signed,
@@ -409,11 +439,12 @@ export async function send(
   let current = signed;
   try {
     if (current.stored === null) current = { ...current, stored: await postSignature(context, current.entry) };
-    const review = await seal(current).catch(() => {
+    const { proposal, key, signature, exception, own } = current;
+    const sealed = await seal(current).catch((failure: unknown) => {
+      if (own !== undefined) throw failure;
       unsealed();
       return null;
     });
-    const { proposal, key, signature, exception } = current;
     const answer = await context.client.request('POST', approvalsPath(current.wg), {
       body: {
         target: proposal.target.id,
@@ -422,8 +453,9 @@ export async function send(
         proposal_sig: proposal.sig,
         credential_id: key.credentialId,
         signature,
-        ...(exception !== undefined && { exception }),
-        ...(review && { review }),
+        ...(own !== undefined
+          ? { act: { passed_over: own.conditions, request: sealed } }
+          : { ...(exception !== undefined && { exception }), ...(sealed && { review: sealed }) }),
       },
     });
     const request = approvalOf(isPlainObject(answer) && 'request' in answer ? answer.request : answer);
@@ -435,9 +467,11 @@ export async function send(
 }
 
 /** Whether the hub counted the key of a kept approval for its request (then nothing needs to be sent again). A request
- *  that may be approved again holds the key of its first approval, so there it did not take this one yet. */
+ *  that may be approved again holds the key of its first approval, so there it did not take this one yet; a rollout
+ *  is taken once its merge request is merged. */
 export const counted = (signed: Signed, request: ApprovalRequest | null): boolean =>
   request !== null &&
   request.requestId === signed.proposal.request.requestId &&
   !renewable(request) &&
+  (signed.own?.act !== 'rollout' || request.mergeRequest?.state === 'merged') &&
   request.approvals.some((item) => item.fingerprint === signed.key.fingerprint);

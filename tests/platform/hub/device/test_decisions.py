@@ -1,6 +1,7 @@
 """The device state's `decisions` (ADR-820, rule E-76, work package WP-00; `agent_hub.device.decisions`): the former
 device settings, stored per field as the platform default, a default per device kind and an override per device, sent in
-the form of the contract, within 100 ms per request (ADR-1191)."""
+the form of the contract; the 100 ms per request (ADR-1191) is judged by the measurement of the response times, no test
+(ADR-3753)."""
 
 from __future__ import annotations
 
@@ -23,11 +24,10 @@ from agent_hub.registry import DECISION_FIELDS, OPERATION_DECISION_FIELDS, SESSI
 from tests.platform.hub.conftest import HubDatabase, contracts_registry
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.device.test_state import PLATFORM_DECISIONS
+from tests.platform.hub.measured import measured
 from tests.platform.hub.orgs.support import World
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-BUDGET_S = 0.1
-"""Every request and statement within 100 ms (ADR-1191, the owner's rule of priority 1)."""
 
 
 def _whole(fleet: Fleet, device: str) -> dict[str, Any]:
@@ -368,9 +368,10 @@ def test_the_registries_of_the_later_packages(fleet: Fleet) -> None:
     assert dict(decisions.providers(OPERATION_DECISION_FIELDS)) == {}
 
 
-def test_the_read_stays_within_100_ms_with_many_devices_and_overrides(fleet: Fleet, migrated_db: HubDatabase) -> None:
-    """ADR-1191: one statement per device state, three index lookups; measured with 2,000 other devices' overrides
-    (8,000 rows, in a transaction that is rolled back, so no device row is needed for them)."""
+def test_the_read_goes_by_an_index_with_many_devices_and_overrides(fleet: Fleet, migrated_db: HubDatabase) -> None:
+    """ADR-1191: one statement per device state, three index lookups; with 2,000 other devices' overrides (8,000 rows,
+    in a transaction that is rolled back, so no device row is needed for them). Its time is printed and judged by no
+    test (ADR-3753)."""
     device = _platform(fleet)
     _write(fleet, "idle.session_s", 3600, device_id=UUID(device))
     with migrated_db.connect(migrated_db.owner_role) as connection, connection.transaction(force_rollback=True):
@@ -397,7 +398,8 @@ def test_the_read_stays_within_100_ms_with_many_devices_and_overrides(fleet: Fle
             worst = max(worst, time.perf_counter() - started)
         assert row is not None
         assert decisions.resolve([(str(i[0]), i[1], int(i[2])) for i in row[2]])["idle.session_s"] == 3600
-    assert worst < BUDGET_S, worst
+    # the row `WORK decisions.STORED_SQL` of the response times judges it
+    measured("decisions.STORED_SQL", worst, "the slowest of 20 reads among 8,000 overrides")
 
 
 def test_the_hub_keeps_no_number_of_vms_of_an_enrollment() -> None:

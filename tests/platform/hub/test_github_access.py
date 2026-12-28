@@ -50,6 +50,7 @@ from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform.hub import installation
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.installation import ORG_A, ORG_B
+from tests.platform.hub.measured import measured
 from tests.platform.hub.pulls.github_double import FakeBranch, FakePull, FakeRepo, GitHub
 
 HOST = "github-double.test"
@@ -768,9 +769,10 @@ def test_no_module_of_the_hub_builds_an_app_client_of_its_own() -> None:
 # --- ADR-1191: the scope's one statement ---------------------------------------------------------------------------
 
 
-def test_the_scope_is_one_keyed_statement_within_100_ms(writer: psycopg.Connection[Any]) -> None:
-    """The scope is read at the start of a job's pass, never in a request; still its one statement holds the bound
-    of ADR-1191 on every run, with 300 repositories of the organization beside 300 of another one."""
+def test_the_scope_is_one_keyed_statement(writer: psycopg.Connection[Any]) -> None:
+    """The scope is read at the start of a job's pass, never in a request; its one statement goes by an index, with
+    300 repositories of the organization beside 300 of another one. Its time is printed and judged by no test
+    (ADR-3753)."""
     for org, prefix in ((ORG_A, "synthetic-org"), (ORG_B, "synthetic-other")):
         with writer.transaction():
             for index in range(300):
@@ -788,7 +790,7 @@ def test_the_scope_is_one_keyed_statement_within_100_ms(writer: psycopg.Connecti
             found = scope.refresh(writer)
         worst = max(worst, time.perf_counter() - started)
         assert len(found) == 300
-    assert worst < 0.1, f"the scope's statement took {worst * 1000:.1f} ms"
+    measured("github_access.scope", worst, "the slowest of 20 refreshes")  # the row `WORK github_access.scope`
     plan = writer.execute("EXPLAIN " + github_access.AUTHORIZED, (ORG_A,)).fetchall()
     assert any("core_repo" in str(row[0]) and "Index" in str(row[0]) for row in plan), plan
     assert scope.permits(ORG_A, "Synthetic-Org/Repo-007")

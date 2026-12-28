@@ -595,14 +595,19 @@ def test_a_poll_with_another_model_access_than_its_ticket_is_refused_on_every_pa
     assert bound(scene) == kept
 
 
-def test_a_poll_with_other_vault_items_than_its_ticket_is_refused_on_every_path(scene: Moves) -> None:
-    """ADR-1776 section 5: the items are bound with the ticket, also where a poll is answered without the locks."""
-    found = start(scene, "run")
+def own_devices(scene: Moves) -> None:
+    """Both devices are own devices of the organization: only such take a run with vault items."""
     scene.desk.execute(
         "UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = ANY(%s::uuid[])",
         scene.desk.org,
         [scene.short.id, scene.room.id],
     )
+
+
+def test_a_poll_with_other_vault_items_than_its_ticket_is_refused_on_every_path(scene: Moves) -> None:
+    """ADR-1776 section 5: the items are bound with the ticket, also where a poll is answered without the locks."""
+    found = start(scene, "run")
+    own_devices(scene)
     items, others = [new_id()], ([new_id()], None)
     found.vault = items
 
@@ -950,6 +955,48 @@ def test_a_close_overtaken_by_the_first_poll_of_another_operation_ends_nothing(
     assert owner.row("closed_at, target IS NOT NULL") == (None, True)
     assert found.post("close").status_code == 409
     assert owner.post().json()["state"] == "placed"
+
+
+@pytest.mark.parametrize(("names", "ended"), [("others", False), ("the same", True), ("none", True)])
+def test_a_close_left_to_the_worker_ends_a_run_ticket_unless_it_names_other_vault_items(
+    scene: Moves, names: str, ended: bool
+) -> None:
+    """The request cannot see the items of a ticket that is not committed yet; the worker does."""
+    found = start(scene, "run")
+    items = found.vault = [new_id(), new_id()]
+    with ThreadPoolExecutor(max_workers=1) as asks, scene.desk.hub.pool.connection() as db, db.transaction():
+        opens(scene, db, found)
+        found.vault = {"others": items[:1], "the same": items[::-1], "none": None}[names]
+        assert asks.submit(found.post, "close").result(timeout=3).json() == left("run")
+    later.wait()
+    assert found.row("closed_at") == (scene.now() if ended else None,)
+    assert found.post("close").status_code == (200 if ended else 409)
+
+
+def test_a_close_overtaken_by_the_first_poll_of_its_ticket_with_other_vault_items_ends_nothing(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As for another operation: the items are checked again on the row the `close` took."""
+    found = start(scene, "run")
+    own_devices(scene)
+    owner = Start(scene, "run", found.session)
+    owner.operation, owner.vault, found.vault = found.operation, [new_id()], [new_id()]
+    asked = found.request("close")
+    key = (asked.session_id, asked.ticket, uuid.UUID(scene.short.id), asked.kind)
+    closing = starts._closing
+
+    def overtaken_closing(*args: Any) -> Any:
+        monkeypatch.setattr(starts, "_closing", closing)
+        assert owner.post().json()["state"] == "placed"
+        return closing(*args)
+
+    monkeypatch.setattr(starts, "_closing", overtaken_closing)
+    with scene.desk.hub.pool.connection() as db, pytest.raises(HubError, match="id_conflict"), db.transaction():
+        starts._close(db, key, scene.now(), operation=asked.operation_id, items=asked.vault)
+    assert scene.desk.rows("SELECT state FROM hub.run_placement") == [("placed",)]
+    with row_held(scene, owner):
+        assert found.post("close").status_code == 409  # read without the row: never left to the worker
+    assert owner.row("closed_at, target IS NOT NULL") == (None, True)
 
 
 @pytest.mark.parametrize("ends", ["close", "impossible"])

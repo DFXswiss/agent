@@ -21,8 +21,8 @@ new work VM now). Fresh runs of 1 and 2 cores go to `B`; `A` and its session sta
 `B` busier, `A` with room) gives the same result and the same workspace in the VM. A handoff: `B`, the least occupied,
 refuses the VM physically, and the hub gives the run to `C`, which runs it. The switch goes off while `B` holds a run,
 before and after its command started: the command never runs twice. Every hub request of these runs is
-recorded by the hub's own timing: each single one within 100 ms; no call carries the stream, which passes on the
-devices' sockets.
+recorded by the hub's own timing, its figures printed and judged by no test (ADR-3753); no call carries the stream,
+which passes on the devices' sockets.
 """
 
 from __future__ import annotations
@@ -84,7 +84,6 @@ EXPECTED = {
     # the mirror's own first member, the deletion list of `agent_runner.workvm.sync`: a fresh VM deletes nothing
     DELETIONS_KEY: [[]],
 }
-BOUND = 0.1
 ROUTES = {
     ("POST", "/v1/device/work-start"),
     ("POST", "/v1/device/run-placements/report"),
@@ -364,7 +363,6 @@ def test_issue_4234_runs_on_b_and_gives_the_same_result_as_on_a(  # noqa: PLR091
     timed = _timed(recorded)
     print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))
     assert any("work-start" in name for name in timed), timed
-    assert all(max(values) < BOUND for values in timed.values()), timed
 
 
 def test_a_refusing_target_hands_the_run_to_the_next_eligible_device(  # noqa: PLR0917 - the fixtures
@@ -399,7 +397,7 @@ def test_a_refusing_target_hands_the_run_to_the_next_eligible_device(  # noqa: P
     assert outs[b.id]["workvms"] == []
     assert scene.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(a.id,)]
     timed = _timed(recorded)
-    assert all(max(values) < BOUND for values in timed.values()), timed
+    print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))
 
 
 @pytest.mark.parametrize("named", [True, False])
@@ -459,7 +457,7 @@ def test_a_vault_item_of_the_run_is_opened_by_its_target(  # noqa: PLR0917 - the
     for table in ("work_start", "run_placement", "audit", "operation"):
         assert CANARY not in str(scene.desk.rows(f"SELECT to_jsonb(t)::text FROM hub.{table} t"))
     timed = _timed(recorded)
-    assert all(max(values) < BOUND for values in timed.values()), timed
+    print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))
 
 
 def _until(what: str, true: Callable[[], object]) -> None:
@@ -469,6 +467,7 @@ def _until(what: str, true: Callable[[], object]) -> None:
         time.sleep(0.02)
 
 
+@pytest.mark.parametrize("first", ["job", "ask"])
 @pytest.mark.parametrize("started", [False, True])
 def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PLR0917 - the scene's fixtures
     hub: Any,
@@ -479,12 +478,17 @@ def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PL
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     started: bool,
+    first: str,
 ) -> None:
     """The switch goes off while B holds the run of A's session: with its command running (`started`), or while B still
     waits for the workspace, which A cannot send because it does not know B's keys. The hub ends the attempt, B deletes
     its VM, in the second case once its wait for the workspace is over (`PAIR_SECONDS`, shortened here). A command that
     started is not run again (red before: A ran it a second time), one that did not runs on A; the session's next run
-    is A's own."""
+    is A's own.
+
+    Two things can end the attempt (`agent_hub.runplace.jobs`): the hub's job (`first` is `job`), or A, whose next ask
+    is refused, so it closes its ticket before the job looks (`ask`). A's ask waits at its gate (`hold`) until the test
+    let the one or the other go first; the outcome of the run is the same."""
     a, b = scene.short, scene.room
     _, session = scene.task(state="working")
     scene.desk.online(a, QUOTA_TAKEN)
@@ -493,22 +497,25 @@ def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PL
     def attempts() -> list[tuple[Any, ...]]:
         return scene.desk.rows("SELECT target::text, state, reason FROM hub.run_placement WHERE operation_id = %s", op)
 
-    def asks() -> int:
-        return sum(route == "/v1/device/work-start" for _method, route, _kind, _seconds in recorded)
-
     def switch_off(run: Path) -> None:
         state = "running" if started else "accepted"
         _until(f"the attempt is {state}", lambda: [found[1] for found in attempts()] == [state])
         if started:
             _until("B runs the command", (run / b.id / "started").exists)
-        before = asks()
-        _until("A asked right now", lambda: asks() > before)  # its next ask comes a second later, after the job
+        hold = run / a.id / "hold"
+        hold.touch()
+        _until("A's next ask waits", hold.with_name("held").exists)
         served = live.app.state.hub
         monkeypatch.setattr(live.app.state, "hub", replace(served, config=replace(served.config, features=OFF)))
-        # a report of B may hold the ticket's row for a moment: the job leaves it to its next pass
-        _until("the hub ends the attempt", lambda: jobs.switched_off(_context(scene, OFF)) > 0)
+        if first == "job":
+            # a report of B may hold the ticket's row for a moment: the job leaves it to its next pass
+            _until("the hub ends the attempt", lambda: jobs.switched_off(_context(scene, OFF)) > 0)
+        hold.unlink()
+        if first == "ask":
+            _until("A ends the attempt", lambda: [found[1] for found in attempts()] == ["cancelled"])
+            assert jobs.switched_off(_context(scene, OFF)) == 0
 
-    source: dict[str, Any] = {"poll": 1.0, "next_operation": str(uuid.uuid4())}
+    source: dict[str, Any] = {"next_operation": str(uuid.uuid4())}
     target: dict[str, Any] = {"never_ends": True}
     if not started:
         source["peers"] = {}
@@ -525,7 +532,7 @@ def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PL
         changes={a.id: source, b.id: target},
         meanwhile=switch_off,
     )
-    assert attempts() == [(b.id, "cancelled", jobs.REASON)]
+    assert attempts() == [(b.id, "cancelled", jobs.REASON if first == "job" else "operation_ended")]
     assert scene.desk.rows(
         "SELECT closed_at IS NOT NULL, target FROM hub.work_start WHERE session_id = %s AND kind = 'run'", session
     ) == [(True, None)]
@@ -542,4 +549,4 @@ def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PL
     assert [vm[3] for vm in outs[b.id]["workvms"]] == ["deleted"]
     assert [vm[3] for vm in outs[a.id]["workvms"]] == ["deleted"] * outs[a.id]["started"]
     timed = _timed(recorded)
-    assert all(max(values) < BOUND for values in timed.values()), timed
+    print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))

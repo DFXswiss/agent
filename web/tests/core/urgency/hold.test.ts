@@ -75,7 +75,9 @@ describe('the holds of "My subscriptions"', () => {
         { orgId: 'o1', held: 2 },
         { orgId: 'o7', held: 1 },
       ],
+      total: null,
     });
+    expect(urgencyHolds(servedHolds({ orgs_total: 12, next_before: 'WzEsMl0' }))).toMatchObject({ total: 12 });
     expect(urgencyHolds(servedHolds({ orgs: [] }))?.orgs).toEqual([]);
   });
 

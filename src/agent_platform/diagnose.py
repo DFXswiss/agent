@@ -160,7 +160,7 @@ CONNECT: dict[tuple[str, str], str] = {
         " continues by itself."
     ),
     ("openai", "subscription"): (
-        "Connect the pinned model access: `agent-platform program login` (the second agent program's subscription)."
+        "Connect the pinned model access: `agent-platform program login` (the login of a ChatGPT subscription)."
         " The task then continues by itself."
     ),
     ("openai", "api_key"): (

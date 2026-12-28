@@ -74,7 +74,8 @@ them:
   its jobs is red; the re-run is then carried out once the light runs have ended (`runs.going`).
   Review 2 waits for green light checks, as today. Once they are green and only the check of the rows of the heavy
   runs is not (`Assessment.heavy_rows_open`, ADR-3478), `fix_checks` with the attempt `HEAVY_ROWS` follows at once and
-  without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. While
+  without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. The same
+  follows a row the pull request may not ignore (`Assessment.ignores_refused`, ADR-3374), never a re-run. While
   nobody judged those rows (`Assessment.heavy_rows_unjudged`), the light checks count as `pending`, so nothing follows.
   An unreadable light state records the question `light_unreadable` (`ask`).
 - None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost` and `ci_rerun` for a repository whose light checks the
@@ -106,12 +107,14 @@ GitHub (`store.AGAIN`); `prflow.live` repeats it only where that can do no harm.
 A marked start (`hub_starts`) keeps its plain key, and only one that surely never left the hub - expired without a run,
 `stale` or unsent - gets another attempt, with the same waits and `TRIES`, whether or not `Done.live`: it was not
 carried out (`store.read_done`), so no `ci_recover` follows it, and the question `ci_lost` only once `TRIES` of them are
-used up. So does one GitHub answered with its rate limit before it accepted any request of it (`store.LIMITED`): no run
+used up. One that ended `stale` counts as unsent and uses up none, so a head never loses its start to checks before the
+claim that refused it; the first is followed at once, each further one in a row after the wait of the one before it. So
+does one GitHub answered with its rate limit before it accepted any request of it (`store.LIMITED`): no run
 began. Of one head, open cycle and reason at most `LIMITED_TRIES` such starts are repeated, dispatch and recovery
 together; the next is spent. That budget is its own: they use up none of `TRIES`. Any other start that may have reached
 GitHub is spent as before.
 So every sequence of lost starts ends: with a start, with the recovery after one that is spent, or, once `TRIES` starts
-or recoveries expired or were `stale`, with the question `ci_lost` at once.
+or recoveries expired, with the question `ci_lost` at once.
 
 A GitHub write (`WRITES`) beyond the pass's `budget` is not planned but deferred (`Plan.deferred`), so a rate-limited
 pass never half-applies a transition: cancellation and holds come first, the status last.
@@ -140,7 +143,8 @@ NO_CHANGE = "no_change_yet"
 (`coordinator.machine.NO_CHANGE_YET`)."""
 HEAVY_ROWS = "heavy_test_rows"
 """The explanation of a head whose light checks passed while a heavy run it touches has no row that passed, and the
-attempt of its `fix_checks`."""
+attempt of its `fix_checks`; with `:` and the reasons where the hub refuses a row the pull request ignores
+(`Assessment.ignores_refused`)."""
 CI_WAIT_SECONDS = 600
 """How long after a dispatch the hub waits for the first light check run before it recovers once (the 600 s CI
 coordination of the hub-only merge)."""
@@ -181,8 +185,8 @@ CARRIED: frozenset[IntentKind] = WRITES - RECORDED
 """The writes `prflow.live` carries out (`live.KINDS`)."""
 TRIES = 24
 """The most attempts of one write that expired or were `stale`: a day of attempts that expired. Those of `Done.lost`
-that never left the hub (`Done.unsent`) or that GitHub's rate limit refused (`Done.rate_refused`, `LIMITED_TRIES`) are
-not counted. Not for a `status` (module docstring)."""
+that never left the hub (`Done.unsent`, a marked start that was `stale` among them) or that GitHub's rate limit refused
+(`Done.rate_refused`, `LIMITED_TRIES`) are not counted. Not for a `status` (module docstring)."""
 RERUN_TRIES = 3
 """As `TRIES` for a re-run, after which the planner orders the fix instead."""
 AGAIN_TRIES = 3
@@ -242,7 +246,11 @@ class Assessment:
     """The red light state comes from an attempt newer than the hub's re-run of the head."""
     heavy_rows_open: bool = False
     """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is red: a heavy run the
-    change touches has no renewed row yet that passed or is ignored. No light check."""
+    change touches has no renewed row yet that passed or is ignored, or the hub refuses an ignored one
+    (`ignores_refused`). No light check."""
+    ignores_refused: tuple[str, ...] = ()
+    """Why the hub refuses rows of the test runs the pull request ignores (`automerge.ignores.REASONS`, ADR-3374),
+    sorted; `heavy_rows_open` is then true, and the explanation names them once the light checks passed."""
     heavy_rows_unjudged: bool = False
     """That check has no result the hub could read (`automerge.heavyrows`): it asks for no job, `light` is not `passed`
     meanwhile, and no Ready is set (`agent_hub.operations.readying.refusal_of`)."""
@@ -427,6 +435,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
         (assessment.nothing_to_review, NO_CHANGE),
         (assessment.review1 != "clean", f"review1_{assessment.review1}"),
         (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
+        (bool(assessment.ignores_refused), f"{HEAVY_ROWS}:{','.join(assessment.ignores_refused)}"),
         (assessment.heavy_rows_open, HEAVY_ROWS),
         (assessment.review2_holds, f"review2_{assessment.review2}"),
         (assessment.waits is not None, str(assessment.waits)),

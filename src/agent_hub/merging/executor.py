@@ -156,14 +156,15 @@ _EXPIRED = (
     f" WHERE state = 'running' AND lease_until < %(now)s RETURNING {C}"
 )
 _DUE = (
-    "q.state = 'queued' AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s"
+    "q.state = 'queued' AND q.person_act IS NULL AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s"
     " OR (q.cancel_requested AND q.looked_at < q.updated_at))"
     " AND (q.enqueued_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM hub.merge_freeze f WHERE f.org_id = q.org_id"
     " AND f.frozen))"
 )
 """A queued request a pass may take: not one looked at within `RECHECK_SECONDS` - one waiting in the merge queue, or
 one whose writer could not begin (`UNWRITTEN`) - unless a cancel came after that look, and none of a frozen
-organization but those in the merge queue, which the pass takes out of it (module docstring, "In the merge queue")."""
+organization but those in the merge queue, which the pass takes out of it (module docstring, "In the merge queue").
+Never a merge the person's own account writes (`person_act`, ADR-3726), which `agent_hub.personacts.settle` ends."""
 _SINCE = "CASE WHEN q.enqueued_at IS NULL THEN q.created_at ELSE q.looked_at END"
 _RANK = f"(q.enqueued_at IS NOT NULL), {_SINCE}"
 """The order of the queue: the oldest request that does not wait in the merge queue, else the enqueued one looked at

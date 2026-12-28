@@ -631,6 +631,7 @@
       "paths": [
         "tests/platform/hub/deploy/",
         "tests/platform/hub/release/",
+        "tests/platform/hub/personacts/",
         "tests/platform/hub/deliveryledger/",
         "tests/platform/hub/downloads/",
         "tests/platform/hub/images/"
@@ -1549,7 +1550,8 @@
         "tests/platform/runner/github/test_text*",
         "tests/platform/runner/github/test_label*",
         "tests/platform/runner/github/test_issues*",
-        "tests/platform/runner/github/test_vendor*"
+        "tests/platform/runner/github/test_vendor*",
+        "tests/platform/runner/github/test_person*"
       ]
     },
     {
@@ -2065,6 +2067,7 @@
         "web/tests/core/monitors/",
         "web/tests/core/deploy/",
         "web/tests/core/release/",
+        "web/tests/core/personacts/",
         "web/tests/core/ci/",
         "web/tests/core/cistart/"
       ]
@@ -2466,7 +2469,6 @@
         "web/tests/ui/device*",
         "web/tests/ui/platform-*",
         "web/tests/ui/workvm*",
-        "web/tests/ui/vm-*",
         "web/tests/ui/mac*"
       ]
     },
@@ -3022,6 +3024,10 @@
     "web/src/core/operations/renamed.ts": [
       "web/tests/core/operations/renamed.test.ts"
     ],
+    "web/src/core/personacts/acts.ts": [
+      "web/tests/core/personacts/acts.test.ts",
+      "web/tests/ui/person-acts.test.tsx"
+    ],
     "web/src/core/platform/fleet-series.ts": [
       "web/tests/core/platform/fleet-series.test.ts"
     ],
@@ -3030,7 +3036,8 @@
       "web/tests/ui/platform-fleet-charts.test.tsx"
     ],
     "web/src/core/platform/fleet-view.ts": [
-      "web/tests/core/platform/fleet-view.test.ts"
+      "web/tests/core/platform/fleet-view.test.ts",
+      "web/tests/ui/platform-fleet.test.tsx"
     ],
     "web/src/core/platform/fleet.ts": [
       "web/tests/core/platform/fleet.test.ts"
@@ -3040,12 +3047,7 @@
     ],
     "web/src/core/platform/invites.ts": [
       "web/tests/core/platform/invites.test.ts",
-      "web/tests/ui/platform-invites.test.tsx",
-      "web/tests/ui/org-lists.test.tsx"
-    ],
-    "web/src/core/platform/vm-queue.ts": [
-      "web/tests/core/platform/vm-queue.test.ts",
-      "web/tests/ui/vm-queue.test.tsx"
+      "web/tests/ui/platform-invites.test.tsx"
     ],
     "web/src/core/platform/work-starts.ts": [
       "web/tests/core/platform/work-starts.test.ts"

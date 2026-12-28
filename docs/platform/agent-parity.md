@@ -181,7 +181,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: credential-program-login
   - Screen: settings/credentials
-  - Command: `program login --device --mode --request --wait`
+  - Command: `program login --device --email --mode --request --wait`
   - State: done
 - Action: credential-api-key
   - Screen: settings/credentials
@@ -1174,7 +1174,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `platform fleet-series --range --device`
   - State: done
 - Action: platform-github-quota
-  - Screen: screens/home (the chart "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the share left of the hourly quota over the section's period, one named line per App installation and account; ADR-1914)
+  - Screen: screens/home (the section "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the free share of all identities together, one row per App installation and account with the full list `/o/:org/github-quota`, and the free share over the section's period, one named line each; ADR-1914)
   - Command: `github quota [--range]`
   - State: done
 - Action: platform-device-retire
@@ -1268,6 +1268,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: release-reviews
   - Screen: screens/github-pull (the release review and the security review of a release pull request, one button each; pull-request-records.md, "How a release is recorded")
   - Command: (none: only a person's click starts a review of a release, the hub refuses every agent, so that no session orders its own review; the state is `api GET /v1/orgs/{org}/release-reviews`)
+  - State: n/a
+- Action: person-acts
+  - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726)
+  - Command: (none: rule E-102 widens what a person can do, not what agents may; the act is given by the person in the browser alone, the hub refuses every agent, and the central executor takes only a request signed with the person's own identity)
   - State: n/a
 - Action: error-pages
   - Screen: screens/errors, screens/notfound
@@ -2024,6 +2028,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
   - Actions: pr-view, pr-records
+- Route: `GET /v1/orgs/{org}/person-acts`
+  - Actions: person-acts
+- Route: `POST /v1/orgs/{org}/person-acts`
+  - Actions: person-acts
+- Route: `GET /v1/orgs/{org}/workflow-runs`
+  - Actions: workflow-run-view, person-acts
+- Route: `PUT /v1/me/github-account`
+  - Actions: person-acts
 - Route: `GET /v1/orgs/{org}/release-reviews`
   - Actions: release-reviews
 - Route: `GET /v1/orgs/{org}/records/{record}/findings`

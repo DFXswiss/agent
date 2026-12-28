@@ -1,10 +1,11 @@
 // The full lists of the AI value overview (ADR-1164 section 7, 06-web.md section 9.3a), sub-pages with their own
-// address (C4): every task of the period (`/o/:org/costs/value/tasks`, `?tasks=all`, up to the hub's cap), every person
-// (`/o/:org/costs/value/people`, `?people=all`) and every model (`/o/:org/costs/value/models`). Each shows the chosen
+// address (C4): every task of the period (`/o/:org/costs/value/tasks`, `?part=tasks`), every person
+// (`/o/:org/costs/value/people`, `?part=people`) and every model (`/o/:org/costs/value/models`, `?part=models`), read
+// on page by page with the hub's cursor while the list is scrolled. Each shows the chosen
 // view's value of its rows, in the hub's order (`tasks_sort`, `people_sort`, `models_sort`: the chosen view's value,
 // the tokens in the API view, the task's number or the number of tasks; the client orders nothing), with the period
-// and the view of the overview kept in the address, a search in the rows the page holds and the hub's line when it
-// cut the list. The models page shows the per-model tokens and token value of the cost monitoring's
+// and the view of the overview kept in the address, and a search in the rows the page holds.
+// The models page shows the per-model tokens and token value of the cost monitoring's
 // `/o/:org/costs/models` too, kept for the comparison of both values (06-web.md section 9.3a); while the hub has the
 // cost monitoring on, it links there.
 import '../../../../core/i18n/lazy/value';
@@ -12,18 +13,24 @@ import { type ReactNode, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { SORT_KEY } from '../../../../core/calm/query';
 import { sortOf } from '../../../../core/costs/costs';
+import type { PageRead } from '../../../../core/costs/pages';
 import {
-  type ValueAnswer,
+  readValueModels,
+  readValuePeople,
+  readValueTasks,
   type ValueModel,
-  type ValueScope,
+  type ValuePart,
+  valuePartTarget,
+  type ValuePerson,
   valueSorts,
+  type ValueTask,
   type ValueView,
 } from '../../../../core/costs/value';
 import { FullListPage, type SortDef } from '../../../calm/FullListPage';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useI18n } from '../../../i18n';
-import { costsPath, PeriodBar, ReadState, StaleFailure, Truncated, usePersonName } from '../parts';
-import { type CostPeriodState, type CostRead, useCostPeriod } from '../useCosts';
+import { costsPath, PeriodBar, ReadState, StaleFailure, usePersonName } from '../parts';
+import { type CostPeriodState, type ListRead, useCostList, useCostPeriod } from '../useCosts';
 import {
   CostsLink,
   ModelRow,
@@ -42,30 +49,36 @@ import {
   type ViewItem,
   ViewSwitch,
 } from './parts';
-import { useValueRead, useValueView, valuePath, viewSearch } from './useValue';
+import { useValueView, valuePath, viewSearch } from './useValue';
 
 /** A row keeps its place: the hub has ordered the list (the client orders nothing, E-58). */
 const hubOrder = (): number => 0;
 
-/** The order control of a full list over the hub's orders of `scope` in `view` (`?sort=` in the address); the chosen
+/** The order control of a full list over the hub's orders of `part` in `view` (`?sort=` in the address); the chosen
  *  order goes to the hub. */
-function useValueSort<T>(view: ValueView, scope: Exclude<ValueScope, 'top'>) {
+function useValueSort<T>(view: ValueView, part: ValuePart) {
   const { t } = useI18n();
   const [value] = useQueryParam(SORT_KEY);
   const sorts = useMemo<SortDef<T>[]>(
-    () => valueSorts(view, scope).map((id) => ({ id, label: t(`value.sort.${id}`), compare: hubOrder })),
-    [view, scope, t],
+    () => valueSorts(view, part).map((id) => ({ id, label: t(`value.sort.${id}`), compare: hubOrder })),
+    [view, part, t],
   );
-  return { sort: sortOf(valueSorts(view, scope), value), sorts };
+  return { sort: sortOf(valueSorts(view, part), value), sorts };
 }
 
-/** What the three pages share: the period and the view of the address, the order and the hub's answer. */
-function useList<T>(scope: Exclude<ValueScope, 'top'>) {
+/** What the three pages share: the period and the view of the address, the order and the pages of the hub's list `part`
+ *  (`key` tells its rows apart). */
+function useList<T, R>(part: ValuePart, rows: PageRead<R>, key: (row: R) => string) {
   const { org } = useParams() as { org: string };
   const period = useCostPeriod();
   const { view, setView } = useValueView();
-  const order = useValueSort<T>(view, scope);
-  const read = useValueRead(org, period.query, view, scope, order.sort);
+  const order = useValueSort<T>(view, part);
+  const read = useCostList(
+    period.query,
+    (query, before) => valuePartTarget(org, query, part, order.sort, before),
+    rows,
+    key,
+  );
   return { org, period, view, setView, order, read, back: `${valuePath(org)}${viewSearch(period.search, view)}` };
 }
 
@@ -74,31 +87,32 @@ interface ListState {
   readonly period: CostPeriodState;
   readonly view: ValueView;
   readonly setView: (view: ValueView) => void;
-  readonly read: CostRead<ValueAnswer>;
+  readonly read: ListRead<unknown>;
 }
 
-/** Above the rows: the period, the view, a failed re-read beside the rows, the hub's line of a cut list, and `children`
- *  (the models page's way to the cost monitoring's list of the same models). */
-function Intro({
-  list,
-  truncated,
-  cap,
-  testId,
-  children,
-}: {
-  readonly list: ListState;
-  readonly truncated: boolean;
-  readonly cap: number;
-  readonly testId: string;
-  readonly children?: ReactNode;
-}) {
+const taskOf = (row: ValueTask): string => row.taskId;
+const personOf = (row: ValuePerson): string => row.userId;
+const modelOf = (row: ValueModel): string => row.modelId ?? '';
+
+/** How a page reads on at the end of its rows. */
+const paging = (read: ListRead<unknown>) => ({
+  ready: read.answer !== null,
+  page: 50,
+  hasMore: read.hasMore,
+  loading: read.loadingMore,
+  failed: read.error !== null,
+  onLoadMore: read.loadMore,
+});
+
+/** Above the rows: the period, the view, a failed re-read beside the rows, and `children` (the models page's way to the
+ *  cost monitoring's list of the same models). */
+function Intro({ list, children }: { readonly list: ListState; readonly children?: ReactNode }) {
   return (
     <>
-      <PeriodBar state={list.period} bucket={list.read.answer?.bucket ?? null} refused={list.read.refused} />
+      <PeriodBar state={list.period} bucket={null} refused={list.read.refused} />
       <ViewSwitch view={list.view} setView={list.setView} />
       {children}
       <StaleFailure read={list.read} area="value" />
-      {truncated && <Truncated cap={cap} testId={testId} />}
     </>
   );
 }
@@ -115,10 +129,9 @@ function Empty({ list, none, testId }: { readonly list: ListState; readonly none
 
 export function ValueTasksScreen() {
   const { t } = useI18n();
-  const list = useList<TaskItem>('tasks');
+  const list = useList<TaskItem, ValueTask>('tasks', readValueTasks, taskOf);
   const name = usePersonName(list.org);
-  const answer = list.read.answer;
-  const items: TaskItem[] = (answer?.tasks ?? []).map((row) => ({
+  const items: TaskItem[] = list.read.rows.map((row) => ({
     row,
     view: list.view,
     org: list.org,
@@ -137,16 +150,8 @@ export function ValueTasksScreen() {
       text={(item) => `${t('costs.task.number', { number: item.row.number })} ${item.responsible}`}
       searchLabel={t('value.tasks.search')}
       sorts={list.order.sorts}
-      ready={answer !== null}
-      page={50}
-      intro={
-        <Intro
-          list={list}
-          truncated={answer?.tasksTruncated === true}
-          cap={answer?.limits.tasks ?? 0}
-          testId="value.tasks.truncated"
-        />
-      }
+      {...paging(list.read)}
+      intro={<Intro list={list} />}
       empty={<Empty list={list} none={t('value.tasks.none')} testId="value.tasks.empty" />}
       testId="value.tasks.page"
     />
@@ -155,10 +160,9 @@ export function ValueTasksScreen() {
 
 export function ValuePeopleScreen() {
   const { t } = useI18n();
-  const list = useList<PersonItem>('people');
+  const list = useList<PersonItem, ValuePerson>('people', readValuePeople, personOf);
   const name = usePersonName(list.org);
-  const answer = list.read.answer;
-  const items: PersonItem[] = (answer?.people ?? []).map((row) => ({ row, view: list.view, name: name(row.userId) }));
+  const items: PersonItem[] = list.read.rows.map((row) => ({ row, view: list.view, name: name(row.userId) }));
   return (
     <FullListPage<PersonItem>
       title={t(`value.people.page.${list.view}`)}
@@ -172,16 +176,8 @@ export function ValuePeopleScreen() {
       text={(item) => item.name}
       searchLabel={t('value.people.search')}
       sorts={list.order.sorts}
-      ready={answer !== null}
-      page={50}
-      intro={
-        <Intro
-          list={list}
-          truncated={answer?.peopleTruncated === true}
-          cap={answer?.limits.people ?? 0}
-          testId="value.people.truncated"
-        />
-      }
+      {...paging(list.read)}
+      intro={<Intro list={list} />}
       empty={<Empty list={list} none={t('value.people.none')} testId="value.people.empty" />}
       testId="value.people.page"
     />
@@ -190,10 +186,9 @@ export function ValuePeopleScreen() {
 
 export function ValueModelsScreen() {
   const { t } = useI18n();
-  const list = useList<ViewItem<ValueModel>>('models');
+  const list = useList<ViewItem<ValueModel>, ValueModel>('models', readValueModels, modelOf);
   const modelName = useModelName();
-  const answer = list.read.answer;
-  const items = (answer?.models ?? []).map((row) => ({ row, view: list.view }));
+  const items = list.read.rows.map((row) => ({ row, view: list.view }));
   return (
     <FullListPage<ViewItem<ValueModel>>
       title={t(`value.models.page.${list.view}`)}
@@ -207,15 +202,9 @@ export function ValueModelsScreen() {
       text={(item) => modelName(item.row)}
       searchLabel={t('value.models.search')}
       sorts={list.order.sorts}
-      ready={answer !== null}
-      page={50}
+      {...paging(list.read)}
       intro={
-        <Intro
-          list={list}
-          truncated={answer?.modelsTruncated === true}
-          cap={answer?.limits.models ?? 0}
-          testId="value.models.truncated"
-        >
+        <Intro list={list}>
           <CostsLink
             to={`${costsPath(list.org)}/models${list.period.search}`}
             text={t('value.costs.models')}

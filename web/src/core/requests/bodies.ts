@@ -38,6 +38,7 @@ export const REQUEST_KINDS = [
   // the GitHub approval of a release (ADR-1821 section 7), handed in with the release approval only
   // (`core/release/releaseReview.ts` registers its bodies)
   'github.release_review',
+  'github.person_act',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -303,6 +304,7 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
     case 'model.check':
     case 'model.login':
     case 'github.release_review':
+    case 'github.person_act':
     case 'vnc.open':
       return registered.get(kind)?.request(body, followUp) ?? false;
     case 'program.login':
@@ -429,7 +431,7 @@ export interface LoginPicture {
   readonly image: VerifyImage;
 }
 
-/** `claude.login.picture {frame, image}`, the plaintext of the relayed picture, or null when it is not one. */
+/** `claude.login.picture` and `program.login.picture` `{frame, image}`, the plaintext of the relayed picture, or null when it is not one. */
 export function checkLoginPicture(body: unknown): LoginPicture | null {
   if (!isRecord(body) || !keysAre(body, ['frame', 'image']) || !isInt(body.frame, 1, 100)) return null;
   const image = body.image;
@@ -497,6 +499,7 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'model.check':
       case 'model.login':
       case 'github.release_review':
+      case 'github.person_act':
       case 'vnc.open':
         return registered.get(kind)?.response(body) ?? false;
       case 'program.login':

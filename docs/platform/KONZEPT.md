@@ -2180,6 +2180,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
   Geändert am 2026-12-24: Was ein Pull Request testet und misst, steht nur in [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
   Die Sätze oben zum ganzen Lauf beschreiben seither nur noch, was Guard und Plattform durchsetzen.
+  Geändert am 2026-12-28 ([E-102](#e-102), [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)): Die Reihenfolge bleibt die Regel für jede Session und jeden automatischen Weg.
+  Den Merge, den Start oder die Wiederholung eines Laufs, die eine Person im Browser über ihr eigenes GitHub-Konto gibt, hält sie nicht auf.
 - **Wortlaut:** „Ich bin der Meinung, muss so sein.
   Also nur wenn der Review 1 Comment fertig ist und das Ding
   mängelfrei ist, erst dann laufen die Tests, vorher nicht.“
@@ -2395,6 +2397,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   The sentences above that leave every release to a person no longer hold for that merge.
   Only a person merges into a production branch: `staging` -> `main`, or the default branch of a repository without `develop`.
   The hub still merges no release by itself; the way to do it is in [docs/a38.md](../a38.md#ready-and-who-merges).
+- **Supplement of 2026-12-28:** Every merge this entry leaves to a person is possible on agent.dfx.swiss as well ([E-102](#e-102), [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
+  The person merges there through their own GitHub account, without a merge grant and past every open condition they name; GitHub judges the right.
+  What the hub merges by itself or for an agent keeps every condition above.
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -4687,8 +4692,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Changes [E-60](#e-60) as far as it binds the owner: the merge grant, and the forks, protected paths and releases it leaves to a merge outside the hub.
   Changes [E-59](#e-59) as far as its order of reviews and checks holds a merge the owner orders.
   Any other older text that refuses the owner on the platform what GitHub allows is superseded as far as it contradicts this rule.
-- **Umsetzung:** offen – the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules").
-  A pull request of its own brings the platform and the older texts in line; until then the platform refuses what it refuses today; examples stand under [Offene Abweichungen](#d-offen).
+- **Umsetzung:** built – [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), pull request #3726; the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act").
+  A person merges, marks ready, approves, closes, reopens, re-runs a run and starts a workflow in the browser through their own GitHub account, past every open condition of the platform they name; GitHub judges the right at the write.
+  A release into `main` goes the same way beside its approval, and a release merged on GitHub is rolled out by an approval given after the merge ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
+  The hub's own merges and those of sessions keep every condition; the limits stand in ADR-3726, "Limits".
 
 <a id="regel-pull-request-records"></a>
 
@@ -5168,7 +5175,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/tasks/test_query_cost.py` (5 s) und `tests/platform/hub/contexts/test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
     Ebenso `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
     Ebenso `tests/platform/hub/pulls/routes/test_pulls_read_timing.py` und `tests/platform/hub/pulls/test_pulls_read_timing.py` (100 ms als p95 von 200 Aufrufen je Leseroute der Core-Pull-Requests oder je Lesung dahinter).
-    Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`), `tests/platform/hub/stream/test_latency.py` (300 ms als p95) und `tests/platform/hub/stream/test_terminal_e2e.py` (Median von der Taste bis zum Echo über das Terminal-WebSocket unter 1000 ms).
+    Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`) und `tests/platform/hub/stream/test_terminal_e2e.py` (Median von der Taste bis zum Echo über das Terminal-WebSocket unter 1000 ms).
+    `tests/platform/hub/stream/test_latency.py` (nicht als `timing` markiert) hielt ein Ereignis vom Empfang des Hubs bis zum Bild des Browsers bis ADR-3753 an 300 ms als p95; seither gibt er die Latenz nur aus und beurteilt keine Grenze.
     Ebenso die End-to-End-Prüfungen `e2e/platform/perf/perf-03-event-latency.spec.ts` (300 ms als p95, `EVENT_LIMIT_MS`), `perf-03-reconnect-latency.spec.ts` (Nachholen nach dem Wiederverbinden in 5 s, `CATCH_UP_LIMIT_MS`), `perf-05-parallel-vms.spec.ts` und `perf-06-device-capacity.spec.ts` (`GET /v1/health` in 1 s als p95).
     Die Prüfung `web/e2e/volume/page-budget.ts` liest die Zeit des Hubs aus `Server-Timing` (bis zum Beginn der Antwort) und skaliert ihre 50 ms mit der gemessenen Verlangsamung; die Liste mit Routen steht in ADR-1191 Abschnitt 9.
     Diese Zeile führt Stellen, offen als Stellen, bis ihre Reparatur gemergt ist oder der Auftraggeber entscheidet.
@@ -5177,7 +5185,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Alarm und Ansicht für den Betreiber sind seit Pull Request #1379 die Alarmregeln `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` und `agent-hub-statement-over-budget` und das Dashboard `agent-platform-hub` ([08-monitoring.md Abschnitt 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
     Die offenen Aufrufe von ADR-1191 Abschnitt 5 alarmieren getrennt in `agent-hub-open-call-over-budget`: offen heisst nicht ausgenommen.
     Das Verzeichnis der bekannten Verstösse, das ADR-1191 Abschnitt 7 verlangt, ist [hub-call-inventory.md](hub-call-inventory.md): jede Route des Hubs mit ihrem Stand, jeder gemessene Verstoss mit Zahlen, Quelle und reparierendem Pull Request.
-    `tests/platform/hub/volume/test_hub_calls_at_volume.py` (`make platform-volume`, seit Pull Request #1382) schlägt fehl, wenn bei einem Aufruf ausserhalb von `KNOWN_OVER` eine einzelne Anfrage oder Anweisung bei einem Volumen wie in Produktion länger als 100 ms braucht; nach ADR-3753 ist er damit eine offene Abweichung, bis seine Prüfung in die Messung der Antwortzeiten wandert.
+    `tests/platform/hub/volume/test_hub_calls_at_volume.py` (`make platform-volume`, seit Pull Request #1382) meldet seit Pull Request #3763 jede Anfrage und jede Anweisung, die bei einem Volumen wie in Produktion länger als 100 ms braucht, am Ende seiner Ausgabe und im JSON-Bericht, und schlägt dafür nicht fehl; die Regel von 100 ms beurteilt nach ADR-3753 allein die Messung der Antwortzeiten.
     Ein Lauf dieses Tests in CI auf einem eigenen Runner ist nicht mehr geschuldet: nach ADR-3753 tritt die getrennte Messung der Antwortzeiten an die Stelle des CI-Tests von ADR-1191 Abschnitt 7.
     Die getrennte Messung muss auch die Routen ausserhalb der Testtabelle, die Aufrufe in `KNOWN_OVER`, kalte Zellen mit leerem Seitencache und die Tabellen erfassen, die der Test leer lässt.
     Ebenso fehlt eine Grenze für gleiche teure Arbeit, die gleichzeitig mehrfach läuft.
@@ -5323,10 +5331,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
     No complete list of such places exists yet.
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
-- Regel / Stelle: [E-102](#e-102) Stricter than GitHub
-  - Gebauter Stand heute: The hub's merge executor refuses a merge that GitHub would let an administrator carry out, for example with a check that did not pass, without a review or without a merge grant ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 1 and 4).
-    Only the release into `main` of DFXswiss/agent has an exception an administrator can give, and it ends at a check GitHub requires ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
-  - Schließt: One pull request that brings the platform and the older texts in line with the rule
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
   - Gebauter Stand heute: Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-,
     Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;

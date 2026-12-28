@@ -655,8 +655,10 @@ function ModelsTable({
 }) {
   const { t, locale } = useI18n();
   const columns = useModelColumns();
-  // a head orders the first rows the overview shows (the hub's order without a choice)
-  const sorted = useTableSort(columns, view.models.slice(0, shown), { locale });
+  const first = view.models.slice(0, shown);
+  const { sort, onSort, rows } = useTableSort(columns, first, { locale });
+  // a head orders the rows only when they are every model (`CostList`)
+  const whole = view.modelsCount <= shown;
   if (view.models.length === 0)
     return (
       <p className={`${QUIET} px-4 pb-4`} data-testid="costs.models.none">
@@ -668,14 +670,12 @@ function ModelsTable({
       <ResponsiveTable
         label={t('costs.models.title')}
         columns={columns}
-        rows={sorted.rows}
+        rows={whole ? rows : first}
         getKey={modelKey}
-        limit={shown}
-        sort={sorted.sort}
-        onSort={sorted.onSort}
+        {...(whole && { sort, onSort })}
         testId="costs.models.table"
       />
-      {view.modelsCount > shown && (
+      {!whole && (
         <div className="border-t border-gray-200 px-4 py-2">
           <Link
             className="inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8"
@@ -720,17 +720,6 @@ function Models({ view, allTo }: { readonly view: CostView; readonly allTo: stri
     <Disclosure summary={t('costs.models.title')} urlKey="models" testId="costs.models">
       <ModelsTable view={view} allTo={allTo} />
     </Disclosure>
-  );
-}
-
-/** The line of a full list the hub cut at its cap (`limits`): "The list shows the first {n} in this order." - the hub
- *  cuts in the chosen order, so the line names no measure; without a cap of the hub the line names no number. */
-export function Truncated({ cap, testId }: { readonly cap: number | null; readonly testId: string }) {
-  const { t, locale } = useI18n();
-  return (
-    <p className={QUIET} data-testid={testId}>
-      {cap === null ? t('costs.truncated.some') : t('costs.truncated', { count: formatNumber(cap, locale) })}
-    </p>
   );
 }
 

@@ -4,9 +4,10 @@
 // once), a card with an open form that stays in the short list and in the full one, one row (`SubscriptionCard`), what
 // was just logged in and is not listed yet (`useAdded`, `AddedNote`), and "Loading" or the failure with "Try again".
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Subscription } from '../../core/credentials/subscriptions';
+import type { OpenForms, Subscription } from '../../core/credentials/subscriptions';
+import { formatNumber } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
-import { attention, shortList } from '../../core/subscriptions/manage-view';
+import { shortList } from '../../core/subscriptions/manage-view';
 import { type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
 import { useFreshReload } from '../hooks/useFreshReload';
 import { useI18n } from '../i18n';
@@ -75,10 +76,13 @@ export function useLoaded<T>(load: (reading: Reading<T>) => Promise<T>): {
 const ADDED_MS = 180_000;
 
 /** The subscriptions just logged in (`expect` with their IDs) that the list does not name yet: a record is listed once
- *  its first measurement ended, seconds after its login, so the list is read again until it is there. */
+ *  its first measurement ended, seconds after its login, so the list is read again until it is there. `items` may be
+ *  the first rows alone, which never name one behind them: it is listed as well once the hub's `unlisted` of a read that
+ *  began after `expect` (then `state` is `ready` again) does not name it; null from a hub that sends none. */
 export function useAdded(
   state: Loaded<unknown>,
   items: readonly Subscription[] | null,
+  unlisted: readonly string[] | null,
   reload: () => void,
 ): { readonly waiting: readonly string[]; readonly expect: (ids: readonly string[]) => void } {
   const [added, setAdded] = useState<{ readonly ids: readonly string[]; readonly since: number }>({
@@ -86,7 +90,8 @@ export function useAdded(
     since: 0,
   });
   // one that was listed is not waited for again, also when it is removed later (state derived during render)
-  const waiting = added.ids.filter((id) => !(items ?? []).some((item) => item.id === id));
+  const behind = (id: string): boolean => state.kind === 'ready' && unlisted !== null && !unlisted.includes(id);
+  const waiting = added.ids.filter((id) => !(items ?? []).some((item) => item.id === id) && !behind(id));
   if (waiting.length < added.ids.length) setAdded({ ...added, ids: waiting });
   const expect = useCallback(
     (ids: readonly string[]) => {
@@ -134,13 +139,26 @@ export function ManagedRow({ item: { item, ...told } }: RowProps<Managed>) {
   return <SubscriptionCard item={item} {...told} />;
 }
 
-/** The IDs of the subscriptions whose card has an open form, as the cards tell it. */
-function useOpenForms(): { readonly open: ReadonlySet<string>; readonly onOpen: OnOpen } {
+/** The cards with an open form as they tell it: their IDs alone, never what they show. */
+export interface Forms {
+  readonly open: ReadonlySet<string>;
+  readonly onOpen: OnOpen;
+  /** The IDs at the time it is called, for a read that runs while forms open and close; it never changes. */
+  readonly now: OpenForms;
+}
+
+export function useOpenForms(): Forms {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const latest = useRef(open);
+  const now = useCallback(() => latest.current, []);
   const onOpen = useCallback<OnOpen>((id, opened) => {
-    setOpen((before) => new Set(opened ? [...before, id] : [...before].filter((other) => other !== id)));
+    const next = new Set(latest.current);
+    if (opened) next.add(id);
+    else next.delete(id);
+    latest.current = next;
+    setOpen(next);
   }, []);
-  return { open, onOpen };
+  return { open, onOpen, now };
 }
 
 /** What a full list does for a card with an open form: neither a read that changes the name, the state or the use of
@@ -152,18 +170,20 @@ export function useFullList(): { readonly onOpen: OnOpen; readonly held: (entry:
   return { onOpen, held };
 }
 
-/** The short list of `items` on the landing page: the ones that need attention first, as many as there is `room` for.
+/** The short list of `items` on the landing page, the first ones in the hub's order: as many as there is `room` for.
  *  A card with an open form stays in it until the form is closed (`shortList`), so a row that arrives late or changes
- *  its state never takes an edit or a login in progress away. `count` is the number of all rows. */
+ *  its state never takes an edit or a login in progress away, also when the hub's first ones no longer name it: then
+ *  the read of `items` asks for it by its ID and it stands last (`forms`, which that read was given). `count` is the
+ *  number of the rows that were read. */
 export function useShortList(
   items: readonly Subscription[] | undefined,
+  { open, onOpen }: Forms,
   room: number,
   onChanged: () => void,
   onMoved: () => void,
 ): { readonly count: number; readonly shown: readonly Managed[]; readonly limit: number } {
-  const { open, onOpen } = useOpenForms();
   const rows = useMemo(
-    () => [...(items ?? [])].sort(attention).map((item): Managed => ({ item, onChanged, onMoved, onOpen })),
+    () => (items ?? []).map((item): Managed => ({ item, onChanged, onMoved, onOpen })),
     [items, onChanged, onMoved, onOpen],
   );
   return { count: rows.length, ...shortList(rows, open, room) };
@@ -177,6 +197,18 @@ export const managedText = (entry: Managed): string =>
  *  space of its own above and below them and ten rows fit the height of a calm page. */
 const COMPACT = { className: 'md:py-1' } as const;
 export const compactRow = () => COMPACT;
+
+/** Below the first ones of a list that has more: in which order the whole one stands, since only the list page reads
+ *  the status of every subscription, and, where no figure names it (`waiting`), how many wait for a login. */
+export function MoreLine({ waiting = null, testId }: { readonly waiting?: number | null; readonly testId: string }) {
+  const { t, locale } = useI18n();
+  return (
+    <p className="flex flex-wrap gap-x-2 text-sm text-gray-600" data-testid={testId}>
+      {waiting !== null && <span>{t('subscription-login.first.waiting', { n: formatNumber(waiting, locale) })}</span>}
+      <span>{t('subscription-login.first.order')}</span>
+    </p>
+  );
+}
 
 /** While the list is read: "Loading", or the failure with "Try again", also beside the rows shown before (`rows`, their
  *  number). The own list, which is read in parts (`part`), says it of a record that could not be read as well. */

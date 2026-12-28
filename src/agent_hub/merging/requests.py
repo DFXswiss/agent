@@ -133,6 +133,14 @@ REASON_TEXTS: dict[str, str] = {
     "github_refused": "GitHub refused the merge.",
     "attempts_exhausted": "The merge did not go through after three attempts.",
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
+    "act_not_connected": "The person has no own GitHub account connected; connect it, then approve again.",
+    "act_no_access": "GitHub gives the person's account no right to merge here.",
+    "act_refused": "GitHub refused the merge of the person's account.",
+    "act_stale": "The pull request moved before the merge; approve the new release.",
+    "act_invalid": "The device could not verify the release approval; approve this release again.",
+    "act_unclear": "GitHub did not answer the merge, and it did not merge; approve this release again.",
+    "act_unanswered": "No device carried out the merge in time; approve this release again.",
+    "act_unconfirmed": "The merge was reported as done, but the hub never saw it at GitHub.",
 }
 """One sentence for a person per reason of the executor and of the workgroup's criteria (ADR-1660 section 4); the rules
 of the assessment take theirs from `agent_hub.mergepolicy.assess.SOURCES`."""
@@ -369,6 +377,16 @@ def _checked_pull(
         raise HubError("conflict", detail={"reason": "stale_head"})
 
 
+@dataclass(frozen=True)
+class Act:
+    """The act of a person on GitHub a release's merge request stands for (`hub.person_act`, ADR-3726): the merge the
+    person's own account writes, so the merge executor never claims the request; with `merged`, the merge commit, a
+    merge already made on GitHub: the request is `merged` from the start."""
+
+    id: UUID
+    merged: str | None = None
+
+
 def _insert(
     connection: Connection,
     *,
@@ -384,12 +402,14 @@ def _insert(
     order: UUID | None,
     key: str,
     now: datetime,
+    act: Act | None = None,
 ) -> tuple[Any, ...]:
+    merged = None if act is None else act.merged
     release_text.refuse_unapproved(repo, base, origin)  # ADR-1821: every path into main of dfxswiss/agent but one
     row = connection.execute(
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
-        " grant_id, order_id, policy_version, idempotency_key, state, created_at, updated_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s, %s)"
+        " grant_id, order_id, policy_version, idempotency_key, state, created_at, updated_at, person_act, merge_sha,"
+        " ended_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         f" ON CONFLICT DO NOTHING RETURNING {COLUMNS}",
         (
             UUID(uuid7(int(now.timestamp() * 1000))),
@@ -407,13 +427,17 @@ def _insert(
             # the version of the hub's assessor (ADR-1688), also before the executor runs or while it is off
             policy.current().version(connection, repo, base) or merge_engine.VERSION,
             key,
+            "queued" if merged is None else "merged",
             now,
             now,
+            None if act is None else act.id,
+            merged,
+            None if merged is None else now,
         ),
     ).fetchone()
     if row is None:  # a live request of the organization holds the pull request (`merge_request_live`)
         raise HubError("conflict", detail={"reason": "duplicate"})
-    audit(connection, row, "queued", now=now, actor=actor)
+    audit(connection, row, str(row[14]), now=now, actor=actor)
     return cast(tuple[Any, ...], row)
 
 
@@ -439,13 +463,15 @@ def insert_release(
     base: str,
     head: str,
     actor: UUID,
-    grant: UUID,
+    grant: UUID | None,
     key: str,
     now: datetime,
+    act: Act | None = None,
 ) -> tuple[Any, ...]:
     """The one merge request the release approval orders (ADR-1821 section 5, origin `release`): the approving
     person under their release grant, pinned like a person's request; the caller holds `lock_pull` and checked the
-    pull request, the release's facts and the freeze. A live request of the pull request refuses (`duplicate`)."""
+    pull request, the release's facts and the freeze. With `act` the person's own act on GitHub, which needs no grant
+    (ADR-3726). A live request of the pull request refuses (`duplicate`)."""
     return _insert(
         connection,
         org=org,
@@ -460,6 +486,7 @@ def insert_release(
         order=None,
         key=key,
         now=now,
+        act=act,
     )
 
 
@@ -886,6 +913,14 @@ def facts_kept(connection: Connection, org: UUID, repo: str, number: int) -> boo
     return bool(done.rowcount)
 
 
+_WRITTEN = (
+    "SELECT 1 FROM hub.merge_request m JOIN hub.person_act a ON a.id = m.person_act"
+    " WHERE m.id = %s AND a.written_at IS NOT NULL"
+)
+"""The person's own account may have merged already (`agent_hub.personacts`): a cancel only marks the request, and
+what the hub sees at GitHub ends it (`agent_hub.personacts.settle`)."""
+
+
 def _settled(row: tuple[Any, ...]) -> bool:
     """A cancel changes nothing of the request `row`: it ended, or it runs or waits in its base's merge queue
     (`enqueued_at`) and is marked `cancel_requested` already."""
@@ -920,7 +955,8 @@ def cancel(
     if _settled(row):
         unchanged()  # ended or marked between the read and the lock
         return view(row)
-    if row[14] == "queued" and row[24] is None:
+    written = connection.execute(_WRITTEN, (request,)).fetchone() is not None
+    if row[14] == "queued" and row[24] is None and not written:
         changed = connection.execute(
             "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', updated_at = %s, ended_at = %s"
             f" WHERE id = %s RETURNING {COLUMNS}",

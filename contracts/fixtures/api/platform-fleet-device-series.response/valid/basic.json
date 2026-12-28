@@ -14,7 +14,11 @@
       "cpu_pct": 35.5,
       "memory_pct": 61.2,
       "disk_pct": 48.3,
-      "load_pct": 61.4
+      "load_pct": 61.4,
+      "free_pct": 38.6,
+      "free_cpu_pct": 64.5,
+      "free_memory_pct": 38.8,
+      "free_disk_pct": 51.7
     },
     {
       "ts": "2026-12-26T10:10:00.000Z",

@@ -1,6 +1,7 @@
 // The task tab "Audit" (06-web.md sections 2.4 and 9.2) against the real hub and the device double: the rows of the
-// task only (the task filter is fixed and not shown), each linked to the task, paged with "Load more", and the link to
-// a referenced event (the prompt on the task page, a session event on the session detail).
+// task only (the task filter is fixed and not shown), each linked to the task, at most ten with the link to the audit
+// log of the task, and the link to a referenced event (the prompt on the task page, a session event on the session
+// detail).
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { pick } from '../helpers/picker.ts';
@@ -12,8 +13,9 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   const task = await sendPrompt(page, 'Audit this task');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
-  // more rows than one page (100): every stored event of a kind that is not batched has its own row (ADR-063;
-  // output, tool, hook and file records are summarised by the job `audit.event_batch` instead)
+  // more rows than the tab shows (10) and than one page of the list page (100): every stored event of a kind that is
+  // not batched has its own row (ADR-063; output, tool, hook and file records are summarised by the job
+  // `audit.event_batch` instead)
   await sessionEvents(
     main.session_id,
     Array.from({ length: 110 }, () => ({ kind: 'session.error', body: { code: 'gateway_route' } })),
@@ -21,17 +23,8 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   await page.getByTestId('task.tabs.audit').click();
   await expect(page).toHaveURL(/\?tab=audit$/);
   const rows = page.getByTestId('audit.row');
-  await expect(rows).toHaveCount(100);
-  await expect(page.getByTestId('audit.rows.below')).toHaveCount(0);
-  await page.getByTestId('audit.more').click();
-  // the page renders two pages of rows at most (`MAX_ROWS` of AuditView): the rows read beyond them wait below the
-  // window, which moves on to them
-  const below = page.getByTestId('audit.rows.below');
-  await expect(below).toBeVisible();
-  expect(Number(/\d+/.exec((await below.textContent())!)![0])).toBeGreaterThan(10);
-  await below.click();
-  await expect(page.getByTestId('audit.rows.above')).toBeVisible();
-  await expect(rows).toHaveCount(100);
+  await expect(rows).toHaveCount(10);
+  await expect(page.getByTestId('audit.newest.show-all')).toHaveAttribute('href', `/o/${user.org}/audit?task=${task}`);
   await expect(page.getByTestId('audit.filter.task')).toHaveCount(0);
   const links = await rows
     .getByTestId('audit.row.task')
@@ -53,4 +46,12 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   await rows.first().getByTestId('audit.row.detail.open').click();
   await page.getByTestId('audit.row.event').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/(t/${task}|s/${main.session_id})$`));
+  // the list page keeps the task and reads on while it is scrolled, no control asks for more
+  await page.goto(`/o/${user.org}/audit?task=${task}`);
+  const all = page.getByTestId('audit.rows');
+  await expect(rows.first()).toBeVisible();
+  await expect(async () => {
+    await page.getByTestId('audit.rows.older').scrollIntoViewIfNeeded({ timeout: 1000 });
+    expect(Number(await all.getAttribute('data-total'))).toBeGreaterThan(110);
+  }).toPass();
 });

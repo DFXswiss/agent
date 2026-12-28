@@ -26,6 +26,7 @@ from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
 from tests.platform.hub.automerge.test_merge_orders import UNCLASSED, order, owner
 from tests.platform.hub.automerge.test_selfmerge import OTHER, pull_of, switched
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.measured import measured
 from tests.platform.hub.orgs.support import new_id
 
 REPO = "DFXswiss/agent"
@@ -151,7 +152,8 @@ def test_the_line_merge_order_names_the_earlier_pull_requests(line: str, numbers
 )
 def test_no_line_takes_the_hubs_process_long(part: str) -> None:
     """Red before: `, and#1` had two readings, so 20 of them took a second and each further one twice as long. In a
-    process of its own, which ends at its limit instead of holding the test run."""
+    process of its own, which ends at its limit instead of holding the test run: a reading that doubles with each part
+    never ends within it. The time of the reading is printed and judged by no test (ADR-3753)."""
     code = (
         "import sys, time\nfrom agent_hub.automerge import holds\n"
         "body = '## Depends on\\n\\n- Merge order: #1' + sys.argv[1] * (3000 // len(sys.argv[1])) + '\\n'\n"
@@ -159,7 +161,7 @@ def test_no_line_takes_the_hubs_process_long(part: str) -> None:
         "print(time.perf_counter() - started)"
     )
     done = subprocess.run([sys.executable, "-c", code, part], capture_output=True, text=True, timeout=30, check=True)
-    assert float(done.stdout) < 0.1
+    measured("holds.after_pulls", float(done.stdout), f"with {part!r}")  # row `WORK holds.after_pulls`
 
 
 def test_only_the_visible_line_of_the_section_names_an_order() -> None:

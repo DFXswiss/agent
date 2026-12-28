@@ -80,7 +80,7 @@ from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
 from agent_platform.diagnose import REASONS, chosen_access, resume_stuck, start_stuck, task_next
-from agent_platform.errors import PlatformError
+from agent_platform.errors import PlatformError, unanswered
 from agent_platform.orgs import find_org
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
@@ -314,6 +314,8 @@ def problem(error: PlatformError) -> str:
     """What a failed call to the hub means, in words of the closed lists only."""
     if error.code == "hub_unreachable":
         return f"{HUB} is not reachable (network or hub)."
+    if error.code == "hub_timeout":
+        return f"{HUB} was reached but did not answer in time (a defect of the hub, not of the network)."
     shown = error.to_json()  # the next step for the code and, where one is written, for its reason
     hub_error = shown.get("hub_error") or shown.get("reason")
     named = f" ({hub_error})" if isinstance(hub_error, str) else ""
@@ -554,7 +556,7 @@ def window_new(account: Account, local: Local, wg: str | None, model: str | None
 
 
 def _create(account: Account, local: Local, wg: str, title: str, model: str | None = None) -> dict[str, Any]:
-    """`task_create` under one task ID chosen here: after a lost answer (`hub_unreachable`) the window looks the task
+    """`task_create` under one task ID chosen here: after a lost answer (`errors.unanswered`) the window looks the task
     up before it sends it again, and sends it again only when the hub answers that it does not have it (`not_found`);
     a send that was still in flight then and makes the hub answer `id_conflict` is looked up instead: a retry never
     starts a second task with a second session, and the person never sees the first one as a conflict (ADR-484)."""
@@ -569,7 +571,7 @@ def _create(account: Account, local: Local, wg: str, title: str, model: str | No
                 if _stored(account, local, task):
                     return {"task_id": task}
                 raise
-            if error.code != "hub_unreachable":
+            if not unanswered(error):
                 raise
             if not told:
                 local.say(f"{problem(error)}\n")
@@ -579,13 +581,14 @@ def _create(account: Account, local: Local, wg: str, title: str, model: str | No
 
 
 def _stored(account: Account, local: Local, task: str) -> bool:
-    """Whether the hub has `task`, asked until it answers (`hub_unreachable` is asked again, never taken as no)."""
+    """Whether the hub has `task`, asked until it answers (no answer, `errors.unanswered`, is asked again and never
+    taken as no)."""
     while True:
         local.sleep(RETRY_S)
         try:
             tasks.task_answer(account, task)
         except PlatformError as error:
-            if error.code == "hub_unreachable":
+            if unanswered(error):
                 continue
             if error.fields.get("hub_error") == "not_found":
                 return False
@@ -798,7 +801,7 @@ def _prompt(view: View, when: str, event: dict[str, Any]) -> str:
 
 
 def _output(view: View, when: str, event: dict[str, Any]) -> str:
-    return f"{_line(when, 'Claude:')}{clean(str(event['body'].get('text', '')))}\n\n"
+    return f"{_line(when, 'Agent:')}{clean(str(event['body'].get('text', '')))}\n\n"
 
 
 def _params(view: View, when: str, event: dict[str, Any]) -> str:
@@ -819,7 +822,7 @@ BLOCKS: dict[str, Callable[[View, str, dict[str, Any]], str]] = {
     "session.output": _output,
     "operation.params": _params,
 }
-"""The kinds shown as a block of their own (who wrote, Claude's answer, a question to a person)."""
+"""The kinds shown as a block of their own (who wrote, the agent's answer, a question to a person)."""
 
 
 def _tool(view: View, body: dict[str, Any]) -> str:

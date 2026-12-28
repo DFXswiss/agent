@@ -29,7 +29,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   new owner and its members (ADR-1892 section 6e), one short request per
   record; a record that does not open, or whose account nobody names (`address_unknown`), ends `failed` with its
   reason. `--job <id>` goes on with the pending items of an
-  earlier job (after an interruption). The hub shows the job to every admin.
+  earlier job (after an interruption). The hub shows the job to every admin. More than `JOB_MAX` matches move in
+  several jobs, all named in `transfers` (`_in_jobs`).
   Before any job every match is compared with the organization's subscriptions of its provider and with the matches
   before it (`_compare`, one account, one record): one of an account that is there already stays (`same_account_as`),
   and so does one whose access token is renewed soon (`renewal_due` with `retry_after`); the others move. The dry run
@@ -125,11 +126,16 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
+from agent_runner.quota.program_account import account_of
 from agent_runner.subscription_kinds import BY_KIND
 
 KAS = sublist.KAS
 ORG = "org"
 DOMAIN_MAX = 253
+JOB_MAX = 200
+"""The most records of one job, of both programs together
+(`contracts/api/org-subscription-transfer-create.request.json`; the hub refuses a larger one whole). A person may hold
+as many of each program (`_in_jobs`)."""
 UNCHECKED_MAX = 401
 """The most records `unchecked` names (`contracts/api/org-subscriptions.response.json`): the limits of both programs."""
 KEY_MISSING = subscriptions.KEY_MISSING
@@ -244,10 +250,19 @@ def _header(item: dict[str, Any]) -> dict[str, Any]:
     return header if isinstance(header, dict) else {}
 
 
-def has_primary_program(account: Account, org: str) -> bool:
-    """Whether the organization holds its primary subscription of the second provider."""
-    rows = rows_of(sublist.of_org(account, org), "subscriptions")
-    return any(row.get("kind") == PROGRAM_KIND and row.get("primary") is True for row in rows)
+def primary_holds_mailbox(account: Account, org: str) -> bool:
+    """Whether the organization's primary subscription of the second provider holds a mailbox, or may: one that does not
+    open here, and one the list does not name yet, which may be the primary one."""
+    rows = [row for row in _rows(account, org) if row.get("primary") is not False]
+    found = False
+    for _record_id, _version, body in _org_logins(account, org, rows, PROGRAM_KIND):
+        if isinstance(body, str):
+            found = True
+            continue
+        found = found or "mailbox" in body
+        body.pop("mailbox", {}).clear()
+        body.clear()
+    return found
 
 
 def _org_logins(
@@ -270,10 +285,11 @@ def _org_logins(
             yield record_id, version, body
 
 
-Login = tuple[str | None, object, str | None]
-"""What tells two logins of one program apart - the address in lower case and the account the login names - and why that
-address is the stored one (`subaddresses.address_fallback`). A login of the first program names no account and its token
-no address, so its stored address alone tells, which is no fallback."""
+Login = tuple[str | None, str | None, str | None]
+"""What tells two logins of one program apart - the address in lower case and the account the login names, for a pasted
+token the one the token names (`program_account.account_of`) - and why that address is the stored one
+(`subaddresses.address_fallback`). A login of the first program names no account and its token no address, so its stored
+address alone tells, which is no fallback."""
 
 
 def _account_of(body: dict[str, Any], kind: str) -> Login:
@@ -282,7 +298,7 @@ def _account_of(body: dict[str, Any], kind: str) -> Login:
         stored = body.get("email")
         return stored.lower() if isinstance(stored, str) else None, None, None
     email = subaddresses.program_address(body)
-    return None if email is None else email.lower(), body.get("account_id"), subaddresses.address_fallback(body)
+    return None if email is None else email.lower(), account_of(body), subaddresses.address_fallback(body)
 
 
 def _holds_login(body: dict[str, Any]) -> bool:
@@ -388,6 +404,33 @@ def _not_compared(record_id: str, code: str, kind: str) -> dict[str, str]:
     return {"id": record_id, "provider": BY_KIND[kind].family, "unverifiable": code}
 
 
+COMPARISONS = 3
+"""How often `refuse_same_account` compares a login whose record changes between the comparison and the way back."""
+
+
+def _taken_back(account: Account, org: str, record_id: str, seen: sublist.Seen) -> bool:
+    """Take the compared login back: remove the record it created, log out one that existed. Only the record in the
+    compared state `seen`, at this organization: False when it changed, moved or went meanwhile, and nothing is done.
+    A hub that cannot remove one state alone (`sublist.older`) logs the new record out instead."""
+    try:
+        if seen[0] == 1:
+            try:
+                sublist.discard(account, record_id, only=seen)
+                return True
+            except PlatformError as error:
+                if not sublist.older(error):
+                    raise
+        subscriptions.change(
+            account, record_id, _refused_login, owner=org, program_edit=_refused_program_login, only=seen
+        )
+    except PlatformError as error:
+        gone = error.code == "not_found" or error.fields.get("reason") == "owner_changed"
+        if gone or error.fields.get("hub_error") in ("version_conflict", "not_found"):
+            return False
+        raise
+    return True
+
+
 def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -> dict[str, Any]:
     """The check of ADR-1882 point 8 ("One account, one record") after a login of the organization's subscription
     `record_id` of `kind` ended, by the client of the admin who followed it: a login learns its account only
@@ -405,7 +448,19 @@ def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -
     Returned are the fields the login's result says of a login that stays: `address_fallback` when a stored address
     decided that it is not of an earlier one's account, and `not_compared`, the subscriptions this login was not
     compared with (`_not_compared`) because they do not open here, or because one of the two logins names no address.
-    The login's own record is among them when it does not open: then it was compared with none."""
+    The login's own record is among them when it does not open: then it was compared with none.
+
+    Only the compared login is ever taken back (`_taken_back`): when another write reached the record meanwhile, it is
+    compared again from the start, `COMPARISONS` times at most, then `hub_refused` `version_conflict`."""
+    for _attempt in range(COMPARISONS):
+        found = _compared_login(account, org, record_id, kind)
+        if found is not None:
+            return found
+    raise PlatformError("hub_refused", hub_error="version_conflict")
+
+
+def _compared_login(account: Account, org: str, record_id: str, kind: str) -> dict[str, Any] | None:
+    """One comparison of `refuse_same_account`; None when the login changed before it was taken back."""
     rows = _rows(account, org)
     written = {str(row.get("id")): str(_header(row).get("ts")) for row in rows}
     found: dict[str, tuple[int, Login]] = {}
@@ -424,7 +479,7 @@ def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -
     named: dict[str, Any] = {"not_compared": skipped} if skipped else {}
     if record_id not in found:
         return {} if ended else named
-    version, ours = found[record_id]
+    ours = found[record_id][1]
     nameless = [
         held for held, (_version, theirs) in found.items() if held != record_id and None in (ours[0], theirs[0])
     ]
@@ -439,10 +494,9 @@ def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -
     if same is None:
         reasons = (_decided_by(ours, theirs) for theirs in earlier.values())
         return {**subaddresses.fallback_field(next(filter(None, reasons), None)), **named}
-    if version == 1:
-        subscriptions.discard(account, record_id)
-    else:
-        subscriptions.change(account, record_id, _refused_login, program_edit=_refused_program_login)
+    seen = next((sublist.seen(row["record"]) for row in rows if row.get("id") == record_id), None)
+    if seen is None or not _taken_back(account, org, record_id, seen):
+        return None
     revoke_at = subscriptions.REVOKE_PAGES[kind]
     decided = subaddresses.fallback_field(_decided_by(ours, earlier[same]))
     raise PlatformError(
@@ -504,8 +558,8 @@ def _program_transfer(account: Account, org: str, record_id: str, *, dry_run: bo
 
 
 def _started_job(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Start the job `body` (`POST .../subscription-transfers`) and move its items (`_resume`), for the program login
-    towards the organization and for every way back: a login another job's pending item reserves is
+    """Start the job `body` (`POST .../subscription-transfers`) and move its items (`_resume`), for every move to the
+    organization and for every way back: a login another job's pending item reserves is
     `invalid_argument` `transfer_pending` naming that job (the hub's `409 conflict` `duplicate` with `transfer_id`), and
     every refusal after the start names this job's `transfer_id` (a hub's `detail` is never printed and the tool lists
     no jobs), so `--job` finds it again. A start whose answer was lost or did not verify (`hub.may_have_taken_effect`)
@@ -892,7 +946,7 @@ def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 def _by_domain(account: Account, org: str, domain: str, *, dry_run: bool) -> dict[str, Any]:
     """`subscriptions transfer --domain` (module docstring): every match is compared before any job (`_compare`), and
-    only those that nothing keeps back move (`_stays`)."""
+    only those that nothing keeps back move (`_stays`), in jobs of at most `JOB_MAX` one after another (`_in_jobs`)."""
     matching, logins = _matching(account, domain)
     skipped = _compare(account, org, matching, logins)
     named: dict[str, Any] = {"not_compared": skipped} if skipped else {}
@@ -903,23 +957,37 @@ def _by_domain(account: Account, org: str, domain: str, *, dry_run: bool) -> dic
     if left_out:
         named["left_out"] = left_out
     ensure_key(account, org)
-    job = uuid7()
-    body = {
-        "id": job,
-        "direction": "to_org",
-        "filter": f"domain={domain}",
-        "subscriptions": sorted(item["id"] for item in movable),
-    }
     try:
-        account.call("POST", f"{_base(org)}/subscription-transfers", body)
-    except PlatformError as error:
-        subscriptions.explain(error)
-        raise
-    try:
-        return {**_resume(account, org, job), **named}
+        return {**_in_jobs(account, org, f"domain={domain}", sorted(item["id"] for item in movable)), **named}
     except PlatformError as error:
         error.fields.update(named)  # `--job` ends this move later without a comparison of its own
         raise
+
+
+def _in_jobs(account: Account, org: str, filter_text: str, wanted: list[str]) -> dict[str, Any]:
+    """Move `wanted` to the organization in jobs of at most `JOB_MAX`, each started when the one before it is through
+    (`_started_job`). One job answers as ever; of several, `moved` and `items` hold those of all, `transfer` is the
+    first and `transfers` names every one, since `--job` and `--back --job` take one job each. A failure names its job
+    (`transfer_id`), and in `transfers` the IDs of the ones before it; what no job took yet stays the caller's, and the
+    same command moves it."""
+    answers: list[dict[str, Any]] = []
+    for first in range(0, len(wanted), JOB_MAX):
+        part = wanted[first : first + JOB_MAX]
+        body = {"id": uuid7(), "direction": "to_org", "filter": filter_text, "subscriptions": part}
+        try:
+            answers.append(_started_job(account, org, body))
+        except PlatformError as error:
+            if answers:
+                error.fields["transfers"] = [answer["transfer"]["id"] for answer in answers]
+            raise
+    if len(answers) == 1:
+        return answers[0]
+    return {
+        **answers[0],
+        "transfers": [answer["transfer"] for answer in answers],
+        "moved": [entry for answer in answers for entry in answer["moved"]],
+        "items": [item for answer in answers for item in answer["items"]],
+    }
 
 
 def _by_id(account: Account, org: str, record_id: str, args: Any) -> dict[str, Any]:
@@ -1310,7 +1378,7 @@ def register(tree: Tree, group: Any) -> None:
     sub.add_argument(
         "--program",
         action="store_true",
-        help="move your own subscription login of the second agent program (openai_subscription) instead",
+        help="move your own ChatGPT subscription login (openai_subscription) instead",
     )
     sub.add_argument("--dry-run", action="store_true", help="only show which subscriptions would move")
     sub.add_argument("--job", help="go on with the pending items of this job (with --back: undo it)")

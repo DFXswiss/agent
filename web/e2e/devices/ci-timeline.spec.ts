@@ -1,9 +1,11 @@
-// The memory and CPU timeline of a check in the task's tab CI from the wide breakpoint (ADR-3670 point 10, 06-web.md
-// section 12.1) against the real hub: from 861 px the checks are a table, and the timeline opened in the cell "Log"
-// keeps its least width of 18 rem, so each of its three charts spans its cell and the cell is wide enough to read the
-// course, at 861 and 1280 px; at 735 px the cell takes a line of its own and each chart is the drawing across its card.
-// In English and in German, without sideways scrolling of the page (C12).
+// The memory and CPU timeline of a check in the task's tab CI (ADR-3670, ADR-3757, 06-web.md section 12.1) against the
+// real hub: at every width the timeline opens in a row of its own right below the check's row, one cell over every
+// column, so each of its three charts fills the width of the table and never shares a line with a cell - at 735 px
+// (the card table, each chart the drawing across its card) and at 861 and 1280 px (the table, uPlot). In English and
+// in German, without sideways scrolling of the page (C12), also when the window narrows from 1280 to 861 px with the
+// timeline open.
 // The check is a `ci.check` event of the task's session device (ADR-691), the timeline a row of `hub.job_memory`.
+import type { Locator } from '@playwright/test';
 import { uuid7 } from '../../src/core/encoding/ids';
 import { expect, test } from '../fixtures/test.ts';
 import { expectFrameSpansItsPlace, expectSpansItsCard } from '../helpers/charts.ts';
@@ -42,7 +44,26 @@ function check(name: string, ended: Date) {
   };
 }
 
-test('the timeline of a check spans its cell above and below the wide breakpoint, in English and German', async ({
+/** The row below `row` spans the content of the whole table: it follows the row directly, and its one cell is as wide
+ *  as the table less the row's inset (below `md` the card table's 16 px left and right). */
+async function expectSpansTheTable(row: Locator, below: Locator): Promise<void> {
+  expect(await row.evaluate((node) => node.nextElementSibling?.getAttribute('data-testid') ?? null)).toBe(
+    'ci.checks.below',
+  );
+  await expect(async () => {
+    const found = await below.evaluate((node) => {
+      const table = node.closest('table')!.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const cell = node.querySelector(':scope > td')!.getBoundingClientRect();
+      const inset = getComputedStyle(node).display === 'table-row' ? 0 : parseFloat(style.paddingLeft);
+      return { table: [table.left + inset, table.right - inset], cell: [cell.left, cell.right] };
+    });
+    expect(Math.abs(found.cell[0]! - found.table[0]!)).toBeLessThanOrEqual(1);
+    expect(Math.abs(found.cell[1]! - found.table[1]!)).toBeLessThanOrEqual(1);
+  }).toPass();
+}
+
+test('the timeline of a check opens below its row across the table at every width, in English and German', async ({
   page,
   baseURL,
 }) => {
@@ -67,56 +88,56 @@ test('the timeline of a check spans its cell above and below the wide breakpoint
     await navigateInApp(page, path);
     const row = page.getByTestId('ci.check').first();
     await expect(row).toHaveAttribute('data-state', 'passed');
-    // the button is a lazy chunk; the timeline is read when it opens
+    // the button is a lazy chunk; the timeline is read when it opens, in the row below the check's row
     await row.getByTestId('job.memory.open').click();
-    const panel = row.getByTestId('job.memory');
+    const below = page.getByTestId('ci.checks.below');
+    const panel = below.getByTestId('job.memory');
     await expect(panel).toHaveAttribute('data-status', 'ready');
+    await expect(row.getByTestId('job.memory')).toHaveCount(0);
     const chart = (name: string) => panel.locator(`[data-testid="monitoring.chart"][data-chart="${name}"]`);
     await expect(panel.getByTestId('monitoring.chart')).toHaveCount(CHARTS.length);
-    // the table of the wide layout: uPlot (a lazy chunk) draws the three charts of the timeline in the cell "Log"; the
-    // open timeline stays open while the width changes (the table switches by CSS only)
+    // the table of the wide layout: uPlot (a lazy chunk) draws the three charts of the timeline across the row below;
+    // the open timeline stays open while the width changes (the table switches by CSS only)
     for (const width of [861, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await settled(page);
+      await expectSpansTheTable(row, below);
       for (const name of CHARTS) {
         await expect(chart(name).locator('[data-testid="monitoring.chart.canvas"] canvas')).toHaveCount(1);
         await expectFrameSpansItsPlace(chart(name));
-        // the least width of the open timeline in its cell (18 rem)
-        expect((await chart(name).boundingBox())!.width, `${name} at ${width} px`).toBeGreaterThanOrEqual(287);
       }
       expect(await horizontalOverflow(page), `${language} at ${width} px`).toBeNull();
     }
-    // below the breakpoint the cell "Log" takes a line of its own across the card, and each chart is the drawing
-    // across its frame, its frame across the cell
+    // narrowing with the timeline open (Review 1 pass 3 of #3758): uPlot drew at 1280 px, and its canvas must not hold
+    // the cell at that width; each chart follows its row, and the page does not scroll sideways
+    await page.setViewportSize({ width: 861, height: 900 });
+    await settled(page);
+    await expect(async () => {
+      const found = await below.evaluate((node) => {
+        const cell = node.querySelector(':scope > td')!;
+        const style = getComputedStyle(cell);
+        const inner =
+          cell.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const charts = [...node.querySelectorAll('[data-testid="monitoring.chart"]')].map(
+          (chart) => chart.getBoundingClientRect().width,
+        );
+        return { inner, charts };
+      });
+      expect(found.charts).toHaveLength(CHARTS.length);
+      for (const width of found.charts) expect(Math.abs(width - found.inner)).toBeLessThanOrEqual(1);
+    }).toPass();
+    expect(await horizontalOverflow(page), `${language} narrowed from 1280 to 861 px`).toBeNull();
+    // below the breakpoint the row below is a line of the card table across the card, and each chart is the drawing
+    // across its frame, its frame across that line
     await page.setViewportSize({ width: 735, height: 900 });
     await settled(page);
-    expect(await row.evaluate(logOwnLine), `${language} at 735 px`).toBe(true);
+    await expectSpansTheTable(row, below);
     for (const name of CHARTS) {
       await expect(chart(name).locator('[data-testid="monitoring.chart.canvas"]')).toHaveCount(0);
       await expectSpansItsCard(chart(name));
     }
     expect(await horizontalOverflow(page), `${language} at 735 px`).toBeNull();
     await row.getByTestId('job.memory.open').click();
-    await expect(panel).toHaveCount(0);
+    await expect(below).toHaveCount(0);
   }
 });
-
-/** Whether the cell "Log" of a row stands on a line of its own below every other cell and spans the row's content. */
-function logOwnLine(row: Element): boolean {
-  const cells = [...row.querySelectorAll(':scope > [data-column]')];
-  const log = cells.find((cell) => cell.getAttribute('data-column') === 'log');
-  if (log === undefined) return false;
-  const box = log.getBoundingClientRect();
-  const outer = row.getBoundingClientRect();
-  const style = getComputedStyle(row);
-  const [left, right] = [
-    outer.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
-    outer.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight),
-  ];
-  const others = cells.filter((cell) => cell !== log && cell.getBoundingClientRect().height > 0);
-  return (
-    Math.abs(box.left - left) <= 1 &&
-    Math.abs(box.right - right) <= 1 &&
-    others.every((cell) => cell.getBoundingClientRect().bottom <= box.top + 1)
-  );
-}

@@ -1,4 +1,5 @@
-// The shell of a calm sub-page (ADR-796): the whole list a landing page shows only the first rows of. The link back
+// The shell of a list page (ADR-796): the whole list a landing page shows only the first rows of, or a list that is
+// the page of a menu entry itself (the audit log, the notifications), which has no way back. The link back
 // to the landing page, the heading, an optional introduction of the caller (the scope of the list, the facts of the
 // thing it belongs to), the filter bar (search and filters), the number of results, the order and the rows
 // in the shared windowed list (a window that brings further rows by itself), or the empty state. Search, order and filters
@@ -55,8 +56,10 @@ interface ShellProps {
   readonly title: string;
   /** The (i) of the heading (`calm/Info.tsx`), beside it: how the list works, never a sentence in `intro`. */
   readonly info?: ReactNode;
-  /** The landing page this list belongs to. */
-  readonly back: { readonly to: string; readonly label: string };
+  /** The controls at the right of the heading that act on the list as a whole ("Mark all read"). */
+  readonly tools?: ReactNode;
+  /** The landing page this list belongs to; none for a list that is the page of a menu entry itself. */
+  readonly back?: { readonly to: string; readonly label: string };
   /** The accessible name of the search field (default "Search"). */
   readonly searchLabel?: string;
   /** What the empty search field says it searches (default "Search"). */
@@ -251,9 +254,12 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           }
           info={props.info}
         />
-        <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
-          {back.label}
-        </Link>
+        {props.tools}
+        {back !== undefined && (
+          <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
+            {back.label}
+          </Link>
+        )}
       </header>
       {props.intro !== undefined && (
         <div className="flex min-w-0 flex-col gap-4" data-testid={`${testId}.intro`}>
@@ -372,6 +378,7 @@ function Listed<T>(
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
           {...(props.failed !== undefined && { failed: props.failed })}
           loaded={items.length}
+          uncounted={props.uncounted === true}
           empty={
             partial ? (
               // no loaded item is shown while the hub has a further page: the page says nothing about the whole list

@@ -40,6 +40,8 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
      One on a head pushed over stays as it is, since the page shows only the newest head's entries.
    - Amended on 2026-12-28 (#3667): the entry of a head whose pull request ended or moved on judges its runs as while it was open.
      So whose run it is follows the one rule of decision 5 then as well, and a failed write of the last head, also its first one, is tried again for a day after the end.
+     Amended on 2026-12-28 (#3766): that holds as well for an entry GitHub's rate limit refused and for one that found no room in the shared budget before the end.
+     The job keeps such a failed turn in `hub.core_head_light.failure`, also for a head without any entry yet.
      An entry that links a run of another commit ends with "ended without a run of the light checks".
      The entries that still wait are read apart from those that ended without a run, and a scan longer than one pass goes on in the next one, so many of the latter never keep a waiting one from its end (`cistatus._past_heads`).
    Amended on 2026-12-27 on the owner's decision (#3276): a head without a clean Review 1, or with a conflict, gets no entry while its own task works on it or the hub still reads or judges it.
@@ -57,6 +59,10 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
    GitHub deletes no commit status, so a head that has an entry when its task works on it again keeps one, with true words ("not started: ...") until the next push.
    A head without the entry is neither merged early nor held: no gate, no merge path and no rule reads the entry (decision 6), and a required light check without a run stays missing by itself.
    Review 1 still comes before every light check, except for a pull request no task leads (above).
+   Amended on 2026-12-28 (#3780): while the hub refuses a row of the test runs the pull request ignores ([ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)), the entry names the first row, its reason and how many more there are behind its own words, for example "the start is due; ignore_own_task: hub/tasks".
+   Two pull requests at the same commit share one entry, so it then counts the rows of both and names the number of the pull request before the row (#3801).
+   Such a head gets an entry at once, also before Review 1 and where GitHub lists its runs itself, because no check on the page is red for it and yet nothing merges it.
+   The state stays the one of the light checks alone.
 4. It belongs to exactly its commit, so a push starts again without an entry.
    No result of the checks is ever carried over; where the hub carries Review 1 to a later head (ADR-1525) the entry says so, and that head still needs its own run.
 5. The runs come from the hub's mirror of GitHub's deliveries (ADR-2032), so a run a person starts by hand shows in the same entry, and nothing polls GitHub.
@@ -84,6 +90,10 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
 
 - One GitHub request per change of the text, within the budget the hub's writes share ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), `live.PACE`; before: a bound of its own of 60 a minute).
   An entry that finds no room waits and is judged anew by the next pass, so it may come later but is never outdated.
+  Since 2026-12-28 (#3766) the entries that say how the checks ended go first, then those that say they run, then those that say why they wait, and of each the one due longest (`cistatus._place`).
+  Before, the order of repositories and numbers decided, so in a busy hour the newest pull requests waited longest.
+  A state that another one replaced while it waited costs no request.
+  A refusal by GitHub's rate limit is no failure of the head: it uses up no try and lengthens no wait of it.
   It is about five per head from the order of Review 1 on, and none while its task works on it (no text holds a moving value); a failed one is tried again after 30 s, doubled up to 15 min.
   One sent without a usable answer may show on the page, so the job keeps it as posted when it is the first of its head or says "runs", and corrects it later.
 - `hub.core_head_light` keeps the last entry of each head; what started a run the job reads from `hub.gh_workflow_run` (`event`, #2801).

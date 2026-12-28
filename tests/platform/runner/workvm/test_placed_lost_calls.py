@@ -34,7 +34,7 @@ from agent_runner.workvm.placed_source import PlacedShell, PlacedSource
 from agent_runner.workvm.shell import EXIT_REFUSED
 
 from .kit import FakeGuest, Job, World, pack_tar, session
-from .test_placed_source import ID, OTHER, HubSide, answer, live_session, recorded, rows, wire
+from .test_placed_source import ID, OTHER, HubSide, answer, live_session, party_knowing, recorded, rows, wire
 from .test_remote_calls_stream import PLACEMENT
 from .test_remote_calls_stream import Hub as Sockets
 from .test_remote_shell import JOBS, SimVm
@@ -435,8 +435,9 @@ async def failed(vms: WorkVms, tool: str, arguments: Mapping[str, Any]) -> tuple
 
 
 async def running(world: World, vms: WorkVms) -> tuple[PlacedSource, HubSide]:
+    """The session's VM runs on another own device of its organization, which may use its SSH keys."""
     hub = HubSide()
-    placed = wire(world, vms, hub)
+    placed = wire(world, vms, hub, party_knowing(own=True))
     await recorded(vms)
     return placed, hub
 
