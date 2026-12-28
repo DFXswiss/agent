@@ -15,6 +15,7 @@ import psycopg
 import pytest
 from pydantic import ValidationError
 
+from agent_hub.central import store as central_store
 from agent_hub.outbox.bodies import QuotaNeed
 from agent_hub.subscriptions import jobs, need, outcomes
 from agent_hub.subscriptions.jobs import name_unaddressed
@@ -166,6 +167,22 @@ class Held:
                 self.record, self.owner, at, meter.low.id,
             )  # fmt: skip
 
+    def works(self, at: str, **extra: Any) -> None:
+        """The item of a reading that worked, by the record's ID where the program's items name it."""
+        family = {} if self.kind == CLAUDE else {"family": "openai"}
+        body = {"owner_id": self.owner, "windows": [window("seven_day", 12)], "fetched_at": at, **family, **extra}
+        if self.kind == PROGRAM or not self.primary:
+            body = {"subscription_id": self.record, **body}
+        assert self.meter.status("quota", body, self.meter.low) == ("ok", None)
+
+    def kept(self, cause: str, at: datetime) -> None:
+        """A need of the first version as an earlier hub kept it."""
+        self.meter.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id,"
+            " record_version) VALUES (%s, %s, %s, 'manual', %s, %s, %s, 1)",
+            self.record, self.owner, cause, at, at, self.meter.low.id,
+        )  # fmt: skip
+
     def unread(self) -> None:
         self.meter.execute("DELETE FROM hub.quota_snapshot")
         self.meter.execute("DELETE FROM hub.subscription_quota")
@@ -296,16 +313,94 @@ def test_a_report_counts_only_after_the_last_write_and_not_from_the_future(
 
 
 @EVERY
-def test_a_reading_as_new_as_the_report_says_that_there_is_a_login(
+@pytest.mark.parametrize("ahead", [3, 5, 6, SKEW])
+def test_a_reading_that_worked_says_that_there_is_a_login_whatever_the_time_of_the_report(
+    meter: Meter, which: tuple[str, bool | None], ahead: int
+) -> None:
+    """Both times are of a device, whose clock may have run ahead for the one and be right for the other."""
+    held = Held(meter, which)
+    held.read(meter.time(5))
+    held.report(meter.time(ahead))
+    assert held.needs() == 0
+
+
+@EVERY
+@pytest.mark.parametrize("ahead", [1, 60, SKEW])
+def test_a_report_whose_clock_ran_ahead_never_removes_a_later_version(
+    meter: Meter, which: tuple[str, bool | None], ahead: int
+) -> None:
+    """The record was never removed: the device judged its first version, the owner logged in, and the report arrives
+    after that with a time later than the login."""
+    held = Held(meter, which)
+    late = meter.time(ahead)
+    meter.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", held.record)
+    held.report(late)
+    held.waited()
+    assert (held.needs(), held.removed()) == (0, 0)
+
+
+@EVERY
+def test_the_job_takes_a_reading_that_worked_for_a_login_although_the_report_names_a_later_time(
     meter: Meter, which: tuple[str, bool | None]
 ) -> None:
     held = Held(meter, which)
-    held.read(meter.time(5))
-    for at in (3, 5):
-        held.report(meter.time(at))
-        assert held.needs() == 0
-    held.report(meter.time(6))
+    held.waited()
+    held.report(meter.time(60))
+    held.unread()  # what the hub keeps of the refused reading itself
+    held.read(meter.time(1))
     assert held.needs() == 1
+    assert (held.removed(), held.needs()) == (0, 0)
+
+
+@EVERY
+def test_a_pass_ends_the_report_an_earlier_hub_kept_of_a_record_stored_again(
+    meter: Meter, which: tuple[str, bool | None]
+) -> None:
+    """It would keep the login out of every list: nothing removes the record, and no device ends the report."""
+    held = Held(meter, which)
+    held.again()
+    held.push({"failure": "unreachable", "fetched_at": meter.time()})
+    held.kept(outcomes.INCOMPLETE, meter.hub.clock())
+    assert _pending(meter, held.record) == {held.record}
+    assert (held.removed(), held.needs()) == (0, 0)
+    assert _pending(meter, held.record) == set()
+
+
+@EVERY
+@pytest.mark.parametrize("cause", [outcomes.INCOMPLETE, "token_expired"])
+def test_a_reading_that_worked_ends_the_report_of_a_missing_login_whatever_its_time(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, which: tuple[str, bool | None], cause: str
+) -> None:
+    """The clock ran ahead at the report and was set right before the reading: the record is listed at once. Every other
+    need ends only with a report as new as it."""
+    monkeypatch.setattr(central_store, "measuring", lambda _connection, _root: [UUID(meter.low.id)])
+    held = Held(meter, which)
+    held.kept(cause, meter.hub.clock() + timedelta(seconds=SKEW))
+    assert _pending(meter, held.record) == {held.record}
+    held.works(meter.time())
+    assert held.needs() == int(cause != outcomes.INCOMPLETE)
+    assert _pending(meter, held.record) == set()
+
+
+@pytest.mark.parametrize("which", [OWN, SHARED])
+def test_a_reading_that_worked_and_names_another_need_takes_the_place_of_the_missing_login(
+    meter: Meter, which: tuple[str, bool | None]
+) -> None:
+    """Only the readings of the first program carry a need."""
+    held = Held(meter, which)
+    held.kept(outcomes.INCOMPLETE, meter.hub.clock() + timedelta(seconds=SKEW))
+    held.works(meter.time(), need=UNKNOWN)
+    assert meter.rows("SELECT cause FROM hub.subscription_need") == [(outcomes.ADDRESS_UNKNOWN,)]
+
+
+def test_a_reading_of_an_older_runner_that_names_no_record_ends_the_report_too(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(central_store, "measuring", lambda _connection, _root: [UUID(meter.low.id)])
+    held = Held(meter, SECOND)
+    held.kept(outcomes.INCOMPLETE, meter.hub.clock() + timedelta(seconds=SKEW))
+    assert meter.quota(held.owner, window("seven_day", 12), fetched=meter.time(), family="openai") == ("ok", None)
+    assert held.needs() == 0
 
 
 @EVERY
@@ -316,7 +411,9 @@ def test_the_job_checks_the_report_again(meter: Meter, which: tuple[str, bool | 
     held.report(meter.time())
     held.unread()  # what the hub keeps of the refused reading itself
     held.read(meter.time())
-    assert held.removed() == 0
+    assert (held.removed(), held.needs()) == (0, 0)  # the reading ended the report as well
+    held.unread()
+    held.report(meter.time())
     held.unread()
 
     def stamped(at: datetime) -> None:

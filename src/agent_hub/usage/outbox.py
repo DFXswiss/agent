@@ -88,7 +88,8 @@ Either form may carry `need` (2026-12-01, 05-runner.md section 10.6a): what the 
 owner's primary record - needs before it can be measured again. It is kept, or a report without it clears it
 (`agent_hub.subscriptions.need.store`; a new blocker notifies the owner after the commit); a refused reading without one
 gets the hub's own need `unreadable` (`need.refused`). An item with the need `login_incomplete` that is not about the
-stored record (`need.counts`) changes nothing at all: no reading, no failure and no need.
+stored record (`need.counts`) changes nothing at all: no reading, no failure and no need. A reading that worked ends
+that need whatever its time, for both programs, also one without `subscription_id`.
 
 Without `subscription_id`, either form may carry `limited` (KOR-50, ADR-081 section 6): the latest observed limit of
 the owner's subscription, kept in `hub.quota_limit` (a newer observation replaces an older one, never the reverse). A
@@ -372,6 +373,9 @@ def _program_reading(item: ItemContext, body: QuotaBody, family: str, subscripti
     )
     if subscription is None:
         history.record_family_reading(item.connection, owner, family)
+        read = None if body.unavailable else outcomes.primary(item.connection, owner, kind_of(family))
+        if read is not None:
+            need.read(item.connection, owner=owner, record=read, fetched_at=fetched)
         return
     _program_need(item, body, subscription, fetched)
     history.record_program_reading(item.connection, owner, family, subscription)

@@ -16,8 +16,8 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.central import store as central_store
 from agent_hub.subscriptions import history as samples
-from agent_hub.subscriptions import hours, outcomes, store, summary
-from agent_hub.subscriptions.shared import usable_by
+from agent_hub.subscriptions import hours, outcomes, store, summary, usage
+from agent_hub.subscriptions.shared import Shared, usable_by
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import PROGRAMS, Meter, window
@@ -308,3 +308,27 @@ def test_a_row_without_a_reading_and_without_a_failure_is_left_out(
     _record(meter, writer)
     monkeypatch.setattr(outcomes, "pending", lambda _connection, _records: set())
     assert set(_listed(writer)) == {record}
+
+
+@pytest.mark.parametrize("figures", [False, True])
+@pytest.mark.parametrize("kind", [CLAUDE, PROGRAM])
+def test_a_shared_subscription_that_goes_while_the_list_is_read_leaves_no_row(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, kind: str, figures: bool
+) -> None:
+    """Its owner removed or replaced it after the hub read which subscriptions the caller may use: neither a reading nor
+    a failure is left of it. The other rows stay, whatever its place among them."""
+    writer, now = meter.scene.writer, meter.hub.clock()
+    kept, gone, last = (_with_failure(meter, writer, of) for of in (CLAUDE, kind, CLAUDE))
+    usable = [
+        Shared(UUID(record), UUID(writer.id), of, False, (meter.desk.org,))
+        for record, of in ((kept, CLAUDE), (gone, kind), (last, CLAUDE))
+    ]
+    meter.execute("DELETE FROM hub.credential WHERE id = %s", gone)
+    monkeypatch.setattr(usage.addresses, "annotate", lambda _connection, wanted: [{} for _ in wanted])
+    with meter.hub.pool.connection() as connection:
+        if figures:
+            rows = [row.key for row in summary.shared_rows(connection, usable, now, None)]
+        else:
+            rows = [row["id"] for row in usage._shared_rows(connection, UUID(writer.id), now, usable, brief=False)]
+            assert usage._shared_rows(connection, UUID(writer.id), now, usable[1:2], brief=False) == []
+    assert rows == [kept, last]
