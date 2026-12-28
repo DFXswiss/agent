@@ -43,7 +43,8 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    renewed login settles that the login is refused. The settled login is renewed again after the next settled reading,
    24 h later; one whose access token ends before that is still renewed `RENEW_BEFORE_S` before its end. All of this
    belongs to one version of the record (`refusals`; `tried` and `denied` below): another login that takes its place
-   gets its own renewal. A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any
+   gets its own renewal, and only after a `401` of its own: the record fetched for the renewal is renewed before its
+   time only when it still is the refused version. A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any
    other answer, a hub that is not reached, a newer login that won) says nothing about the login: nothing is reported,
    what was reported stays, only the monitoring counts the time (`need.Watch.waits`), and the reading is tried again
    soon (`EARLY_RETRY_S`), once per outage, then with every round.
@@ -61,7 +62,7 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    (`REPLACED`), the record read after a `version_conflict` has another ID, or this device refuses that record as
    older than the one it holds (`OLDER`). Each asks the owner's list as in step 4; only when it no longer names the
    old record its row goes, and the new record takes the place of the old one in the cache whatever its version, so it
-   is measured and renewed.
+   is measured and renewed. Without a row the read of step 1 shows it as `OLDER`, with the same proof (`_recreated`).
 
 The tokens exist in memory only for the moment of a request or a seal; the store holds ciphertext only. A guest never
 gets the refresh token (`model.operator` hands out `token` alone).
@@ -188,9 +189,9 @@ async def pending_primary(context: Any, owner: str) -> Pending | None:
     return None if row is None else Pending(str(row[0]), owner, int(row[1]), row[2], row[3], primary=True)
 
 
-async def _keep(context: Any, item: Pending, *, forced: bool = False, instead_of: int | None = None) -> None:
-    """Store the row. `forced`: the renewal followed a `401`, so the version it writes is the renewed one (`refusals`);
-    `instead_of`: the version it was to write before it was merged into a newer one."""
+async def _keep(context: Any, item: Pending, *, forced: float | None = None, instead_of: int | None = None) -> None:
+    """Store the row. `forced`: the time of a renewal that followed a `401`, so the version it writes is the renewed one
+    (`refusals`); `instead_of`: the version it was to write before it was merged into a newer one."""
     values = (item.base_version, Jsonb(dict(item.base_record)), Jsonb(dict(item.record)))
     async with store_session(context.pool) as conn, conn.transaction():
         if item.primary:
@@ -207,8 +208,8 @@ async def _keep(context: Any, item: Pending, *, forced: bool = False, instead_of
                 " base_record = EXCLUDED.base_record, record = EXCLUDED.record",
                 (item.id, item.owner, *values),
             )
-        if forced:
-            await refusals.note_renewed(conn, item.id, item.base_version + 1)
+        if forced is not None:
+            await refusals.note_renewed(conn, item.id, item.base_version + 1, forced)
         elif instead_of is not None:
             await refusals.moved(conn, item.id, instead_of, item.base_version + 1)
 
@@ -327,7 +328,7 @@ async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
         asks = item.primary and exc.code == OLDER
     if asks:
         held = await subscriptions.held_at_hub(context, item.owner, item.id)
-        if held is None and (not item.primary or await _replaced(context, item)):
+        if held is None and (not item.primary or await _replaced(context, item.owner, item.id)):
             await _end(context, item, "gone")
             return True
         detail += f" record={held or 'gone'}"
@@ -335,14 +336,23 @@ async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
     return False
 
 
-async def _replaced(context: Any, item: Pending) -> bool:
-    """The owner's primary record is read anew, now that `item`'s is provably gone (module docstring, step 7); False
-    when it was not read: the row stays, so the next try does it."""
+async def _replaced(context: Any, owner: str, record_id: str) -> bool:
+    """The owner's primary record is read anew, now that `record_id` is provably gone (module docstring, step 7); False
+    when it was not read: the next try does it, and a pending row stays until then."""
     try:
-        await cache.fetch(context, item.owner, subscriptions.KIND, gone=item.id)
+        await cache.fetch(context, owner, subscriptions.KIND, gone=record_id)
     except (HubRefusal, HubTransportError, RecordRefused):
         return False
     return True
+
+
+async def _recreated(context: Any, item: Subscription, exc: Exception) -> bool:
+    """The read of a primary record failed because another one was stored in its place at a lower version, and the new
+    one is cached now: this device missed the `404` between them, and no pending row asks for the proof."""
+    if not (item.primary and isinstance(exc, RecordRefused) and exc.code == OLDER):
+        return False
+    held = await subscriptions.held_at_hub(context, item.owner, item.id)
+    return held is None and await _replaced(context, item.owner, item.id)
 
 
 async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pending | None:
@@ -423,8 +433,8 @@ class Renewer:
         return known.settles(item.version, now) and await self.pending_of(item) is None
 
     async def renew(self, item: Subscription, now: float, *, force: bool = False) -> bool:
-        """Renew the record when its fresh version is still due (`force`: after a `401`) (module docstring); True when
-        a new version was written or the record was marked."""
+        """Renew the record when its fresh version is still due (`force`: after a `401` for the version `item`, not for
+        a newer one) (module docstring); True when a new version was written or the record was marked."""
         if self._held(item, now):
             return False
         waiting = await self.pending_of(item)
@@ -437,13 +447,15 @@ class Renewer:
             body = await _body(self.context, current)
         except (CredentialUnavailable, RecordRefused, HubRefusal, HubTransportError) as exc:
             _line(self.context, f"renew_failed id={item.id} stage=record error={type(exc).__name__}")
-            self._hold(item.id, now)
+            if not await _recreated(self.context, item, exc):
+                self._hold(item.id, now)
             return False
         try:
             expiry = expires(body)
-            if expiry is None or not (force or now >= expiry - RENEW_BEFORE_S):
+            forced = force and current.version == item.version  # the `401` says nothing about a login that replaced it
+            if expiry is None or not (forced or now >= expiry - RENEW_BEFORE_S):
                 return False
-            return await self._exchange(current, body, now, forced=force)
+            return await self._exchange(current, body, now, forced=forced)
         finally:
             body.clear()
 
@@ -497,7 +509,7 @@ class Renewer:
             finally:
                 new_body.clear()
             item = Pending(current.id, current.owner, current.version, current.record, sealed, primary=current.primary)
-            await _keep(self.context, item, forced=forced)
+            await _keep(self.context, item, forced=now if forced else None)
             _line(self.context, f"renewal_stored id={current.id} base={current.version}")
             if not current.primary:
                 await self._hand_over(current, token, expires_at)
@@ -518,24 +530,25 @@ class Renewer:
         """Mark the record "log in again" while it still holds the refused refresh token (module docstring, step 5)."""
         _line(self.context, f"renew_refused id={current.id}")
         for _attempt in range(PUT_ATTEMPTS):
-            body = await _body(self.context, current)
+            body: dict[str, Any] = {}
             try:
+                body = await _body(self.context, current)
                 if body.get("refresh_token") != refused:
                     return False
                 marked = {name: value for name, value in body.items() if name not in ("token", "refresh_token")}
                 marked["relogin"] = RELOGIN
                 stored = await _write(self.context, current, marked)
                 marked.clear()
-            except (CredentialUnavailable, HubTransportError, HubRefusal) as exc:
+                if stored is not None:
+                    _line(self.context, f"relogin id={current.id} version={stored}")
+                    return True
+                found = await _current(self.context, current.id, current.owner, primary=current.primary)
+            except (CredentialUnavailable, RecordRefused, HubTransportError, HubRefusal) as exc:
                 _line(self.context, f"relogin_failed id={current.id} error={type(exc).__name__}")
                 self._hold(current.id, now)
                 return False
             finally:
                 body.clear()
-            if stored is not None:
-                _line(self.context, f"relogin id={current.id} version={stored}")
-                return True
-            found = await _current(self.context, current.id, current.owner, primary=current.primary)
             if found is None:
                 return False
             current = found
