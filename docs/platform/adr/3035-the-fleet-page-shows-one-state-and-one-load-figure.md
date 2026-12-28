@@ -126,7 +126,7 @@ The pages of the fleet state what is still free, not how much is in use (contrac
 - The overview opens with the free capacity of the whole platform as one large figure with a short bar, in the look of "Model availability", and beside it how many devices are usable.
 - The figure is 100 less the platform's load of point 4, read from the newest computed 300-s step (`agent_hub.platform.fleet_series.newest_free`).
   It equals the last computed point of the chart in the ranges with 300-s steps (1h, 5h and the default 24h); the last point of 7d, 30d and 90d averages a longer step and may differ.
-- The free percentages of the platform and of each device are stored with their step as the pages show them, and no request computes one (KONZEPT E-101; Review 2 of #3811, point 1).
+- The free percentages of the platform and of each device are stored with their step as the pages show them, and no request computes one ([E-101](../KONZEPT.md#e-101); Review 2 of #3811, point 1).
   Triggers of migration `20261228174450_fleet_step_free` write them with every row, so the steps a hub of the release before writes when it runs on this schema again have them too.
   The migration fills the stored steps the ranges can show (24 hours of 300-s steps, 7 days of 1800-s, 30 days of 7200-s and 90 days of 21600-s steps, each with six hours more), so the charts keep their whole history after the release (Review 1 of #3854, point 2).
   The hub is stopped while it migrates (ADR-1191 section 9), so no request waits for that update; it writes about 1,432 steps of the platform and of each device.
