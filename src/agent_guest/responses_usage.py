@@ -49,11 +49,15 @@ REFUSAL_PARTS = (
     "model is not available",
     "not available for your plan",
     "model is not supported when using",
+    "model requires a newer version of",
 )
-"""Parts of the provider's error message (lower case) that say the access does not cover the requested model; the last
-one is the answer of the subscription endpoint for a model the provider retired for its own sign-in (`400`, "The
-'<model>' model is not supported when using ... with a ... account."), the case of 2026-12-28 in which every session
-of the family's former default failed at its start."""
+"""Parts of the provider's error message (lower case) that say the access does not cover the requested model. The
+next to last is the answer of the subscription endpoint for a model the provider retired for its own sign-in (`400`,
+"The '<model>' model is not supported when using ... with a ... account."), the case of 2026-12-28 in which every
+session of the family's former default failed at its start. The last is its answer for a model that needs a newer
+version of the program than the pinned one (`400`, "The '<model>' model requires a newer version of ... Please upgrade
+to the latest app or CLI."): the pinned program cannot run that model, which for the hub is the same as a refused
+model until a newer program is pinned."""
 MODEL_NOT_IN_PLAN = "model_not_in_plan"
 
 

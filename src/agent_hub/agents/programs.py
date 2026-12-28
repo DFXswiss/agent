@@ -77,7 +77,9 @@ FAMILY_MODELS: dict[str, tuple[FamilyModel, ...]] = {
 newest Sol model and the family's default (`FAMILY_DEFAULTS`); `gpt-6.3-astra` is the preferred Review 2 model of
 `develop` (ADR-1882); both run on a subscription login and an API key, with the context window their provider documents
 (1,050,000 tokens). `gpt-5.2-codex` runs only on an API key: the provider retired it for a subscription login and
-answers every such request with `400`. Listing a model grants no access. The list prices of the
+answers every such request with `400`. A model of the table must also run on the pinned program: its provider names
+the pinned version 0.166.0 as the least for `gpt-6.2-sol`, while the older Sol model `gpt-6.1-sol` needs a newer one
+and is left out (ADR-1027 amendment of 2026-12-28, point 1). Listing a model grants no access. The list prices of the
 family `openai` stand in the model catalog (`contracts/model-catalog.example.json`), which offers none of these
 models."""
 

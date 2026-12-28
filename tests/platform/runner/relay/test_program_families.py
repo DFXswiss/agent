@@ -438,3 +438,5 @@ def test_the_relay_reads_every_refusal_the_guests_direct_path_reads() -> None:
             assert rf.OPENAI_RESPONSES.refusal_of(400, json.dumps(body).encode()) == rf.MODEL_NOT_IN_PLAN
     retired = {"detail": "The 'gpt-5.2-codex' model is not supported when using Codex with a ChatGPT account."}
     assert rf.OPENAI_RESPONSES.refusal_of(400, json.dumps(retired).encode()) == rf.MODEL_NOT_IN_PLAN
+    newer = {"detail": "The 'gpt-6.1-sol' model requires a newer version of Codex. Please upgrade to the latest app."}
+    assert rf.OPENAI_RESPONSES.refusal_of(400, json.dumps(newer).encode()) == rf.MODEL_NOT_IN_PLAN

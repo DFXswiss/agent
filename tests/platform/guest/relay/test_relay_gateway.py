@@ -901,25 +901,30 @@ class Through:
 
 RETIRED = "The 'gpt-5.2-codex' model is not supported when using Codex with a ChatGPT account."
 """The subscription endpoint's answer for a model its provider retired for its own sign-in (the case of 2026-12-28)."""
+NEWER = "The 'gpt-6.1-sol' model requires a newer version of Codex. Please upgrade to the latest app or CLI."
+"""Its answer for a model the pinned program's version is too old for."""
 
 
 @pytest.mark.parametrize(
-    "answer",
+    ("text", "answer"),
     [
-        pytest.param({"detail": RETIRED}, id="detail"),
-        pytest.param({"error": {"message": RETIRED, "type": "invalid_request_error"}}, id="error-message"),
+        pytest.param(RETIRED, {"detail": RETIRED}, id="retired-detail"),
+        pytest.param(RETIRED, {"error": {"message": RETIRED, "type": "invalid_request_error"}}, id="retired-message"),
+        pytest.param(NEWER, {"detail": NEWER}, id="newer-detail"),
+        pytest.param(NEWER, {"error": {"message": NEWER, "type": "invalid_request_error"}}, id="newer-message"),
     ],
 )
 def test_a_retired_model_of_a_subscription_is_a_refused_model_and_its_text_stays_unjournaled(
-    answer: dict[str, Any],
+    text: str, answer: dict[str, Any]
 ) -> None:
-    """The refusal of the second program's subscription endpoint is a refused model, as the first program's gateway
-    reads its provider's (`gateway.refusal_of`): the record carries `model_not_in_plan`, never the message itself."""
+    """The refusal of the second program's subscription endpoint - a model retired for its sign-in, or one that needs a
+    newer program than the pinned one - is a refused model, as the first program's gateway reads its provider's
+    (`gateway.refusal_of`): the record carries `model_not_in_plan`, never the message itself."""
     meter = ResponsesMeter(status=400)
     meter.feed(json.dumps(answer).encode())
     meter.finish()
     assert meter.refusal == "model_not_in_plan"
-    assert RETIRED not in json.dumps(vars(meter), default=str)
+    assert text not in json.dumps(vars(meter), default=str)
     plain = ResponsesMeter(status=400)
     plain.feed(json.dumps({"detail": "Invalid request body."}).encode())
     plain.finish()

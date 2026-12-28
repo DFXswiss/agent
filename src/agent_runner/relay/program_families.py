@@ -78,10 +78,12 @@ REFUSAL_PARTS = (
     "not available for your plan",
     "permission denied on resource project",
     "model is not supported when using",
+    "model requires a newer version of",
 )
 """Parts of a provider's error message (lower case) that say the access does not cover the requested model; the last
-one is the subscription endpoint's answer for a model the provider retired for its own sign-in, as the guest's direct
-path reads it (``agent_guest.responses_usage.REFUSAL_PARTS``)."""
+two are the subscription endpoint's answers for a model the provider retired for its own sign-in and for one that needs
+a newer version of the program than the pinned one, as the guest's direct path reads them
+(``agent_guest.responses_usage.REFUSAL_PARTS``)."""
 UPSTREAM_OPENAI = "MODEL_UPSTREAM_OPENAI"
 UPSTREAM_OPENAI_SUBSCRIPTION = "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION"
 OWN_UPSTREAMS = {UPSTREAM_OPENAI: "api_key", UPSTREAM_OPENAI_SUBSCRIPTION: "subscription"}

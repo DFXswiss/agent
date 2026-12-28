@@ -815,8 +815,13 @@ Decided by the pull request, each with its reason:
    `model_allowed`, the model list of the device state and of a child, the choice of a model (`models.choice`) and the model a session runs (`programs.session_model`) read the access kind, so an access is never offered or sent a model it refuses.
    Reason: the default was hard-coded without the access dimension (amendment of 2026-12-13, point 2), and the provider retired the model for subscription logins later.
    An organization's or a workgroup's own setting stays as it is.
+   The default must also be a model the pinned program runs: the provider names version 0.166.0 of the program as the least for `gpt-6.2-sol`, which is exactly the pinned version, while the older Sol model `gpt-6.1-sol` is refused for clients older than 0.167.1 and is therefore not in the table.
+   The pin is not raised here, because every pinned version needs its own attack-suite gate run (amendment of 2026-12-14, point 5.1).
+   The provider names 0.177.1 as the least version for `gpt-6.3-astra` with a subscription sign-in; it stays on both access kinds by the owner's order, and a refusal of it is recognised by point 2.
+   Until a real start proves it, the decision rests on the provider's published minimum versions; the probe is a main session of the pinned program on a subscription with `gpt-6.2-sol`, and one with `gpt-6.3-astra`.
 2. **A refused model of the second program is recognised like one of the first.**
    The guest's meter (`agent_guest.responses_usage`) and the relay (`agent_runner.relay.program_families`) read the subscription endpoint's refusal from `error.message` and from a top-level `detail`, and classify it `model_not_in_plan`.
+   This covers both of its answers: a model retired for the sign-in ("is not supported when using"), and a model that needs a newer version of the program than the pinned one ("requires a newer version of"), which the pinned program cannot run either.
    The runner reports it and the hub writes the `refused_model` limit, which takes the access out for that model and names the wait reason `model` on the task, as for the first program.
    Only the classification and the model are stored, never the provider's text: a journal record holds no answer text, and a provider message may echo the request.
 3. **The model decides the program of a new task.**
