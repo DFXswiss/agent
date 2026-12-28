@@ -8,6 +8,8 @@
   "wg.unnamed": "Workgroup",
   "loading": "Loading the whiteboard…",
   "page.title": "Whiteboard of {task}",
+  "page.search": "Search the text and the author",
+  "page.whole": "Reading every entry …",
   "not-found": "This whiteboard was not found.",
   "readonly": "You have read access.",
   "empty": "No entries yet.",

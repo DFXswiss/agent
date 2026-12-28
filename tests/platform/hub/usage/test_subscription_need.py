@@ -12,6 +12,7 @@ import pytest
 from agent_hub.subscriptions import need
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_quotas import _further
 
@@ -115,7 +116,8 @@ def test_a_403_alone_is_shown_as_unreadable_and_a_stored_need_goes_before_it(
 ) -> None:
     """The usage endpoint refused the reading alone (`403`): the device reports it unreadable without a need, and
     the hub names `unreadable`. A need of a `401` the device reports goes before it, while the platform's own login runs
-    (blocker null) and after it stopped at a check for humans; a later report without a need withdraws it."""
+    (blocker null) and after it stopped at a check for humans; a later report without a need withdraws it. The owner is
+    told once of the refusal and once of the check, and `since` is the first refusal (ADR-1892 section 6f)."""
     writer = meter.scene.writer
     meter.subscribe(writer)
     if which == "further":
@@ -125,15 +127,16 @@ def test_a_403_alone_is_shown_as_unreadable_and_a_stored_need_goes_before_it(
     first, second, third = meter.time(-30), meter.time(-20), meter.time(-10)
     assert _unavailable(meter, writer, first, None, **extra) == ("ok", None)
     assert _needs(writer)[record] == {"cause": "unreadable", "blocker": "manual", "since": first}
-    assert _notices(writer) == []
+    told = [f"manual:{record}:unreadable"]
+    assert [notice["ref"] for notice in _notices(writer)] == told
     wanted = {"cause": "renewal_failed", "blocker": blocker}
     assert _unavailable(meter, writer, second, wanted, **extra) == ("ok", None)
-    assert _needs(writer)[record] == {**wanted, "since": second}
-    assert len(_notices(writer)) == (0 if blocker is None else 1)
+    assert _needs(writer)[record] == {**wanted, "since": first}
+    told += [] if blocker is None else [f"{blocker}:{record}:renewal_failed"]
+    assert sorted(notice["ref"] for notice in _notices(writer)) == sorted(told)
     assert _unavailable(meter, writer, third, None, **extra) == ("ok", None)
-    # a primary record keeps since when no reading of it came, a further one the time of its last report
-    since = first if which == "primary" else third
-    assert _needs(writer)[record] == {"cause": "unreadable", "blocker": "manual", "since": since}
+    assert _needs(writer)[record] == {"cause": "unreadable", "blocker": "manual", "since": first}
+    assert sorted(notice["ref"] for notice in _notices(writer)) == sorted(told)  # still unread: not told again
 
 
 def test_a_read_notification_is_sent_again_for_the_next_occasion(meter: Meter) -> None:
@@ -161,7 +164,8 @@ def test_a_read_notification_is_sent_again_for_the_next_occasion(meter: Meter) -
 def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, kind: str) -> None:
     """ADR-1882, section "Built: the need of every login": the device that renews the records of an owner reports what
     each of them needs by its ID, the same way for both programs and for a person and an organization; a report without
-    a need clears exactly that one. Who can log in is told once per record: the person, or the organization's
+    a need clears exactly that one - for the first program it is a refused reading, so the hub's own need `unreadable`
+    takes its place (ADR-1892 section 6f). Who can log in is told once per record: the person, or the organization's
     admin."""
     now = meter.hub.clock()
     if holder == "organization":
@@ -188,6 +192,7 @@ def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, k
             " VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, %s)",
             record, owner, kind, b"ct", bytes(64), now, owner_kind, now, record == first,
         )  # fmt: skip
+    seen(meter.hub)
     assert meter.poll_owners(meter.low) == [owner]
 
     def report(record: str, at: str, need_: dict[str, Any] | None) -> object:
@@ -204,4 +209,7 @@ def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, k
         told = told or [f"manual:{record}:{cause}" for record in records]
         assert sorted(notice["ref"] for notice in _notices(told_to)) == sorted(told)
     assert report(records[-1], meter.time(-3), None) == ("ok", None)
-    assert meter.rows(kept) == [(record, CAUSES[-1], "manual") for record in records[:-1]]
+    left = [(record, CAUSES[-1], "manual") for record in records[:-1]]
+    if kind == "claude_subscription":
+        left.append((records[-1], "unreadable", "manual"))
+    assert meter.rows(kept) == sorted(left)

@@ -7,24 +7,24 @@
 // the own sessions (one per provider) links to "Model access", where it is logged in; the first provider's is changed
 // there only. No token is ever shown.
 // KOR-73 (ADR-100 section 1): its own mailbox (address shown, set, removed, checked); a subscription with one logs in
-// automatically from it. Every form opens below the row and works as before. ADR-1882 as amended on 2026-12-25 and
-// 2026-12-27: the same card is every subscription of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`)
-// as its active admin manages it: no "Use" (its use mirror says whom it serves, by default its organization; an admin
-// changes it with the agent tool) and "Move back to me"; an own one offers "Move to an organization" to an admin of one
-// (`MoveSubscription.tsx`). Every card names its provider beside the state; a mailbox is the first provider's only until
-// #3379 builds the second one's automatic login.
+// automatically from it. Every form opens below the row and works as before. One whose newest measurement
+// failed says why below its line. ADR-1882 as amended on 2026-12-25 and 2026-12-27: the same card is every subscription
+// of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`) as its active admin manages it: no "Use" (its use
+// mirror says whom it serves, by default its organization; an admin changes it with the agent tool) and "Move back to
+// me"; an own one offers "Move to an organization" to an admin of one (`MoveSubscription.tsx`). Every card names its
+// provider beside the state.
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  type Labels,
   type Program,
   removeSubscription,
   type Subscription,
   type SubscriptionStatus,
 } from '../../core/credentials/subscriptions';
 import { isLabel } from '../../core/requests/bodies';
-import type { RequestsContext } from '../../core/requests/client';
 import { needsLogin, kindOfUse } from '../../core/subscriptions/manage-view';
-import { logoutManaged, noteManaged, renameManaged, revokeUrl } from '../../core/subscriptions/orgmanage';
+import { labelManaged, logoutManaged, revokeUrl } from '../../core/subscriptions/orgmanage';
 import { loginPath, providerName, startLoginPath, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { type Action, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
@@ -37,23 +37,18 @@ import { useAppEnv } from '../shell/context';
 import { useFocusReturn } from './focusReturn';
 import { MoveBack, MoveToOrg } from './MoveSubscription';
 import { useAdminOrgs } from './orgNames';
-import { OrgProgramLogin } from './OrgProgramLogin';
 import { useRefusal } from './refusal';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
 import { useTexts } from './texts';
 import { UseEditor } from './UseEditor';
-import { type Failure, type Labels, useWrites } from './writes';
+import { type Failure, isOpened, rest, useWrites, type Writes } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 
 type Open = 'none' | 'login' | 'edit' | 'use' | 'mailbox' | 'move' | 'remove';
 
-/** Whether the person changed a field that opened with `seen`: a stored value nobody touched is never written again,
- *  also one with spaces around it, and neither is a change that is stored as `seen` (it is stored trimmed). */
-const edited = (value: string, seen: string): boolean => value !== seen && value.trim() !== seen;
-
 /** What failed and why, so a late failure below a form opened after it says which write it was. */
-function CardFailure({ code, what }: Failure) {
+function CardFailure({ code, what }: Pick<Failure, 'code' | 'what'>) {
   const { t } = useI18n();
   const reason = useRefusal()(code, what);
   const text = () => {
@@ -90,8 +85,8 @@ export const STATUS_TONE: Readonly<Record<SubscriptionStatus, Tone>> = {
 };
 
 /** A managed subscription as a row of the one naming rule (`subscriptionNames`): an own record that does not verify
- *  says so, one not checked yet whose address nobody read says that it is not loaded (with the reload), every other one
- *  names the address its record holds. */
+ *  and one not checked yet whose address nobody read are named by their ID, every other one by the address its record
+ *  names (else the one stored for it). */
 export function cardRow(item: Subscription): SubscriptionRow {
   const own = item.owned === undefined;
   const broken = item.status === 'unverifiable';
@@ -117,29 +112,31 @@ export function cardRow(item: Subscription): SubscriptionRow {
   };
 }
 
-/** The login of the card's subscription: of the second provider the one with a code (`OrgProgramLogin`) - an own
- *  primary one and an organization's primary one without a name and a note by the plain login every device takes, any
- *  other one by its ID, so the device fills that record and keeps what it holds
- *  (`agent_platform.subscriptions._login_program`) -, else the first one's. */
+/** The login of the card's subscription, of either provider: by its ID, so the device fills that record and keeps what
+ *  it holds, but an own primary one of the second provider and an organization's that holds nothing to keep by the plain
+ *  login every device takes (`agent_platform.subscriptions.login`). */
 function CardLogin({
   item,
+  provider,
+  writes,
   onDone,
   onClose,
 }: {
   readonly item: Subscription;
+  readonly provider: Program;
+  readonly writes: Writes;
   readonly onDone: () => void;
   readonly onClose: () => void;
 }) {
-  if (item.provider === 'openai') {
-    const org = item.owned?.org;
-    const plain = item.primary && (org === undefined || (item.name === null && item.note === null));
-    const target =
-      org === undefined && plain
-        ? null
-        : { ...(org !== undefined && { org }), ...(!plain && { subscriptionId: item.id }) };
-    return <OrgProgramLogin target={target} onDone={onDone} onClose={onClose} />;
-  }
-  const input = { subscriptionId: item.id, mode: 'manual' as const, ownMailbox: item.mailbox !== null };
+  // nothing to keep only when that is sure: a save may have stored something the record on the screen does not say yet
+  const plain = item.provider === 'openai' && item.primary && (item.owned === undefined || writes.holdsNothing(item));
+  const input = {
+    program: provider,
+    subscriptionId: item.id,
+    mode: 'manual' as const,
+    ownMailbox: item.mailbox !== null,
+    ...(plain && { plain }),
+  };
   return (
     <SubscriptionLogin
       input={input}
@@ -187,7 +184,7 @@ export function SubscriptionCard({
   const adminOf = useAdminOrgs();
   const { id, owned } = item;
   // the writes go on and are told when a search or another page has taken this card away
-  const { writes, failures, changed } = useWrites(id, owned?.org, onChanged);
+  const { writes, failures } = useWrites(id, owned?.org);
   useEffect(() => writes.show(item), [writes, item]);
   const [open, setOpen] = useState<Open>('none');
   const busy = open !== 'none';
@@ -196,46 +193,44 @@ export function SubscriptionCard({
     onOpen(id, true);
     return () => onOpen(id, false);
   }, [busy, id, onOpen]);
-  // the labels the edit form opened with: only a field changed against what the person saw there is written, also when
-  // the record is read again below the open form
-  const [seen, setSeen] = useState<Labels>({ name: '', note: '' });
-  const [name, setName] = useState('');
-  const [note, setNote] = useState('');
+  // what the edit form opened with, and the fields the person typed in: only such a one is written, never one that the
+  // record holds in another form below the open one
+  const [from, setFrom] = useState(() => writes.startLabels(item));
+  const [typed, setTyped] = useState<Partial<Labels>>({});
+  const { name, note } = { ...from.values, ...typed };
+  const type = (label: Partial<Labels>) => setTyped((before) => ({ ...before, ...label }));
   // the edit forms are counted: a save goes on when its form is closed, and then changes none opened after it
   const [form, setForm] = useState(0);
   const lastForm = useRef(form);
   useEffect(() => {
     lastForm.current = form;
   }, [form]);
-  const wrote = (labels: Partial<Labels>, shown: boolean) => {
-    if (shown) setSeen((before) => ({ ...before, ...labels }));
-    writes.wrote(labels);
-  };
+  // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all -
+  // unless it opened and only what it needs is not known (`needCode`)
+  const locked = owned === undefined && item.primary && item.provider !== 'openai';
+  const changeable = !locked && isOpened(item);
   // the use the record was last read with: a read that fails below the open form "Use" leaves the form and what the
   // person chose there
   const [lastUse, setLastUse] = useState(item.use);
   if (item.use !== null && item.use !== lastUse) setLastUse(item.use);
   const edit = () => {
     setForm(form + 1);
-    const labels = { name: item.name ?? '', note: item.note ?? '', ...writes.labels(item) };
-    setSeen(labels);
-    setName(labels.name);
-    setNote(labels.note);
+    setFrom(writes.startLabels(item));
+    setTyped({});
     setOpen('edit');
   };
   const [revoke, setRevoke] = useState(false);
-  const run = async (
-    what: () => Failure['what'],
-    work: () => Promise<void>,
-    after: () => void = () => setOpen('none'),
-  ) => {
+  // what got no answer and reached the hub all the same, as a record read after it shows, did not fail; after a logout the
+  // token is still to be revoked at the provider
+  const told = failures.map((failure) => rest(failure, item));
+  if (!revoke && failures.some(({ what }, index) => what === 'logout' && told[index] === null)) setRevoke(true);
+  const run = async (what: Failure['what'], work: () => Promise<void>, after: () => void = () => setOpen('none')) => {
     writes.start();
     try {
       await work();
       after();
-      changed();
     } catch (error) {
-      writes.failed(what(), error);
+      writes.failed(what, error);
     }
   };
   // the form whose save runs or waits for its turn: it closes with that save, so nothing is typed there meanwhile, and
@@ -244,60 +239,34 @@ export function SubscriptionCard({
   const holdFocus = useFocusReturn();
   const saveLabels = (event: FormEvent) => {
     event.preventDefault();
+    const labels = writes.changes(from, typed);
+    if (Object.keys(labels).length === 0) {
+      // nothing is written, so what failed before is still to say
+      setOpen('none');
+      writes.reload();
+      return;
+    }
     const returnFocus = holdFocus();
     const shown = () => lastForm.current === form;
-    let unsaved: Partial<Labels> = {
-      ...(edited(name, seen.name) && { name: name.trim() }),
-      ...(edited(note, seen.note) && { note: note.trim() }),
-    };
-    const save = async (context: RequestsContext) => {
-      const { name: newName, note: newNote } = unsaved;
-      if (newName !== undefined) {
-        await renameManaged(context, item, newName);
-        wrote({ name: newName }, shown());
-        unsaved = newNote === undefined ? {} : { note: newNote };
-      }
-      if (newNote === undefined) return;
-      try {
-        await noteManaged(context, item, newNote);
-      } catch (error) {
-        // the new name is written all the same, so the list is read again below the open form
-        if (newName !== undefined) changed();
-        throw error;
-      }
-      wrote({ note: newNote }, shown());
-    };
     setSaving(form);
-    void run(
-      () => unsaved,
-      async () => {
-        try {
-          await writes.inTurn(app.tasks, save);
-        } catch (error) {
-          returnFocus();
-          throw error;
-        } finally {
-          setSaving((now) => (now === form ? null : now));
-        }
-      },
-      () => {
+    writes.start();
+    writes
+      // one write, so either both are stored or neither
+      .saveLabels(app.tasks, labels, (context) => labelManaged(context, item, labels))
+      .then(
         // closes its own form alone, neither a later one nor another form opened meanwhile
-        if (shown()) setOpen((now) => (now === 'edit' ? 'none' : now));
-      },
-    );
+        () => shown() && setOpen((now) => (now === 'edit' ? 'none' : now)),
+        returnFocus,
+      )
+      .finally(() => setSaving((now) => (now === form ? null : now)));
   };
   // a new name has to be one; one nobody changed stays as it is, also none (the subscription is titled by its address)
-  const named = !edited(name, seen.name) || isLabel(name.trim(), 64);
-  // the one name of a subscription (`subscriptionNames`, owner order of 2026-12-23): its address, else the sentence
-  // with its ID and the repair; its own name or "own sessions" is the second line
+  const named = writes.changes(from, typed).name === undefined || isLabel(name.trim(), 64);
+  // the one name of a subscription (`subscriptionNames`, owner order of 2026-12-23): its address; its own name or "own
+  // sessions" is the second line
   const row = cardRow(item);
   const title = names.title(row);
   const detail = names.detail(row);
-  // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all -
-  // unless it opened and only what it needs is not known (`needCode`)
-  const locked = owned === undefined && item.primary && item.provider !== 'openai';
-  const changeable =
-    !locked && item.status !== 'unverifiable' && (item.status !== 'unchecked' || item.needCode !== undefined);
   const removable = !locked && item.status === 'unverifiable';
   const asksLogin = needsLogin(item.status);
   const use = owned === undefined ? kindOfUse(item) : null;
@@ -316,7 +285,7 @@ export function SubscriptionCard({
     t('subscription-login.logout'),
     () =>
       void run(
-        () => 'logout',
+        'logout',
         () => writes.atOnce(app.tasks, (context) => logoutManaged(context, item)),
         () => setRevoke(true),
       ),
@@ -326,7 +295,7 @@ export function SubscriptionCard({
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
         <div className="flex min-w-0 flex-1 basis-44 flex-col">
           {/* the address its own record names (also through an expired login), never the address of another record
-              (`shownEmail`); without one the sentence why, with its ID and the repair */}
+              (`shownEmail`) */}
           <h3 className="font-semibold [overflow-wrap:anywhere]" data-testid="subcard.title">
             {title}
           </h3>
@@ -402,8 +371,7 @@ export function SubscriptionCard({
                       // the use of a further one alone is a choice: a primary one serves the own sessions, an
                       // organization's its own
                       ...(item.use === null ? [] : [action('use', t('subscription-login.use.open'))]),
-                      // the second provider's automatic login from a mailbox comes with #3379
-                      ...(item.provider === 'claude' ? [action('mailbox', t('subscription-login.mailbox'))] : []),
+                      action('mailbox', t('subscription-login.mailbox')),
                       ...(owned !== undefined
                         ? [action('move', t('subscription-login.move.back'))]
                         : adminOf.length > 0
@@ -420,6 +388,11 @@ export function SubscriptionCard({
           </span>
         )}
       </div>
+      {item.failure !== null && item.status !== 'unverifiable' && item.status !== 'unchecked' && (
+        <p className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="subcard.failure">
+          {names.failureText(item.failure)}
+        </p>
+      )}
       {owned !== undefined && owned.sameAs !== null && (
         <p className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="subcard.same-account">
           {t('subscription-login.org.same-account-listed', { title: owned.sameAs })}
@@ -433,9 +406,11 @@ export function SubscriptionCard({
           </a>
         </p>
       )}
-      {open === 'login' && (
+      {open === 'login' && item.provider !== null && (
         <CardLogin
           item={item}
+          provider={item.provider}
+          writes={writes}
           onDone={() => {
             setOpen('none');
             onChanged();
@@ -452,7 +427,7 @@ export function SubscriptionCard({
             className="min-h-11 rounded border border-gray-400 px-4"
             value={name}
             disabled={saving === form}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => type({ name: event.target.value })}
             data-testid="subcard.name"
           />
           <label htmlFor={`subnote-${item.id}`}>{t('subscription-login.note')}</label>
@@ -462,7 +437,7 @@ export function SubscriptionCard({
             className="min-h-11 rounded border border-gray-400 px-4"
             value={note}
             disabled={saving === form}
-            onChange={(event) => setNote(event.target.value)}
+            onChange={(event) => type({ note: event.target.value })}
             data-testid="subcard.note"
           />
           <button type="submit" className={PRIMARY} disabled={!named || saving === form} data-testid="subcard.save">
@@ -475,19 +450,19 @@ export function SubscriptionCard({
       )}
       {open === 'use' && lastUse !== null && (
         <>
-          <UseEditor id={item.id} use={lastUse} writes={writes} onSaved={changed} />
+          <UseEditor id={item.id} from={writes.useNow(item, lastUse)} writes={writes} />
           <button type="button" className={BUTTON} onClick={() => setOpen('none')} data-testid="subcard.use.close">
             {t('subscription-login.close')}
           </button>
         </>
       )}
-      {open === 'mailbox' && (
+      {open === 'mailbox' && item.provider !== null && (
         <SubscriptionMailbox
           id={item.id}
           email={item.mailbox}
+          program={item.provider}
           {...(owned !== undefined && { org: owned.org })}
           writes={writes}
-          onChanged={changed}
           onClose={() => setOpen('none')}
         />
       )}
@@ -511,12 +486,10 @@ export function SubscriptionCard({
             type="button"
             className={PRIMARY}
             onClick={() =>
-              void run(
-                () => 'remove',
-                () =>
-                  writes.atOnce(app.tasks, (context) =>
-                    removeSubscription(context, item.id, owned === undefined && item.provider === 'openai'),
-                  ),
+              void run('remove', () =>
+                writes.atOnce(app.tasks, (context) =>
+                  removeSubscription(context, item.id, owned === undefined && item.provider === 'openai'),
+                ),
               )
             }
             data-testid="subcard.remove.yes"
@@ -528,9 +501,7 @@ export function SubscriptionCard({
           </button>
         </div>
       )}
-      {failures.map((failure, index) => (
-        <CardFailure key={index} {...failure} />
-      ))}
+      {told.map((failure, index) => failure !== null && <CardFailure key={index} {...failure} />)}
     </article>
   );
 }

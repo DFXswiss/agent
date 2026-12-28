@@ -1,0 +1,2 @@
+00775514,2026-12-28T12:10:42.369Z,5.9,,PUT /v1/device/credentials/{owner}/{kind}
+00775514,2026-12-28T12:09:47.010Z,16.7,,PUT /v1/me/credentials/{kind}

@@ -115,6 +115,8 @@ def test_the_newest_version_counts_and_a_removed_secret_is_none(kem: X25519Priva
         (lambda kem: item(kem, "platform_model_key", "K", owner=OWNER), secrets.INVALID),
         (lambda kem: item(kem, "platform_model_key", "has space"), secrets.INVALID),
         (lambda kem: item(kem, "operator_subscription", "T", owner=OWNER, expires_at="soon"), secrets.INVALID),
+        (lambda kem: item(kem, "operator_subscription", "T", owner=OWNER, email="nobody"), secrets.INVALID),
+        (lambda kem: item(kem, "platform_model_key", "K", email="pool@example.com"), secrets.INVALID),
         (lambda kem: "x", secrets.INVALID),
     ],
 )
@@ -147,7 +149,8 @@ def test_a_refused_item_is_logged_once(kem: X25519PrivateKey) -> None:
 def test_the_pool_becomes_further_subscriptions_with_use_pool(kem: X25519PrivateKey) -> None:
     lines: list[str] = []
     found = held(kem, lines)
-    found.take([item(kem, "operator_subscription", "POOLTOKEN", owner=OWNER, expires_at="2027-01-01T00:00:00.000Z")])
+    named: dict[str, Any] = {"owner": OWNER, "email": "pool@example.com"}
+    found.take([item(kem, "operator_subscription", "POOLTOKEN", expires_at="2027-01-01T00:00:00.000Z", **named)])
     written: list[tuple[str, str, dict[str, object]]] = []
     failing = [True]
 
@@ -165,8 +168,11 @@ def test_the_pool_becomes_further_subscriptions_with_use_pool(kem: X25519Private
         found.take([item(kem, "operator_subscription", None, version=2, owner=OWNER)])
         assert await found.import_pool(store) == 1
         # a token without an end: the record carries none
-        found.take([item(kem, "operator_subscription", "NEWTOKEN", version=3, owner=OWNER)])
+        found.take([item(kem, "operator_subscription", "NEWTOKEN", version=3, **named)])
         assert await found.import_pool(store) == 1
+        # a token whose account the operator did not name is never stored, and logged once (ADR-1892 section 6e)
+        found.take([item(kem, "operator_subscription", "UNNAMED", version=4, owner=OWNER)])
+        assert [await found.import_pool(store) for _pass in range(2)] == [0, 0]
 
     asyncio.run(main())
     assert written == [
@@ -178,7 +184,7 @@ def test_the_pool_becomes_further_subscriptions_with_use_pool(kem: X25519Private
                 "use": {"pool": True, "orgs": []},
                 "token": "POOLTOKEN",
                 "kind": "setup_token",
-                "email": None,
+                "email": "pool@example.com",
                 "expires_at": "2027-01-01T00:00:00.000Z",
             },
         ),
@@ -191,12 +197,15 @@ def test_the_pool_becomes_further_subscriptions_with_use_pool(kem: X25519Private
                 "use": {"pool": True, "orgs": []},
                 "token": "NEWTOKEN",
                 "kind": "setup_token",
-                "email": None,
+                "email": "pool@example.com",
             },
         ),
     ]
     assert lines[0] == f"pool_import_failed id={IDS['operator_subscription']} error=OSError"
-    assert all("POOLTOKEN" not in line and "NEWTOKEN" not in line for line in lines)
+    refused = f"pool_import_refused id={IDS['operator_subscription']} reason=no_address"
+    assert (lines.count(refused), lines[-1]) == (1, refused)
+    hidden = ("POOLTOKEN", "NEWTOKEN", "UNNAMED", "pool@example.com")
+    assert all(text not in line for line in lines for text in hidden)
 
 
 def test_refresh_reads_the_hubs_answer(kem: X25519PrivateKey) -> None:

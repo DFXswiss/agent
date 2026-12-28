@@ -1,20 +1,20 @@
 // U-WEB-ui-subscriptions (ADR-1892, ADR-1882 as amended on 2026-12-27): "Manage subscriptions" of an active admin of an
 // organization: its subscriptions of both providers stand in one list below the own ones of both, with the same card
-// and actions - add, log in, name and note, mailbox (first provider), log out, remove and move back - and an own
+// and actions - add, log in, name and note, mailbox, log out, remove and move back - and an own
 // subscription of either provider moves to the organization. Every failure says what to do; the full list is the page of
 // the own ones with the organization in its address. Nobody but an active admin sees anything of it.
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Subscription } from '../../src/core/credentials/subscriptions';
+import { REVOKE_URL, type Subscription } from '../../src/core/credentials/subscriptions';
 import { Secret } from '../../src/core/crypto/secret';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { setPhase } from '../../src/core/store/slices/session';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
-import { programTarget } from '../../src/ui/subscriptions/AddOrgSubscription';
+import { newLogin } from '../../src/ui/subscriptions/AddOrgSubscription';
 import { OrgChecks } from '../../src/ui/subscriptions/OrgChecks';
 import { OrgPicker } from '../../src/ui/subscriptions/OrgPicker';
 import { SubscriptionCard } from '../../src/ui/subscriptions/SubscriptionCard';
@@ -41,6 +41,26 @@ import { device } from './device-requests';
 import { readBack, readOn } from './reach';
 
 const SECOND_ORG = '0190f000-0000-7000-8000-0000000000e7';
+const NAMELESS = '0190f000-0000-7000-8000-0000000000f7';
+/** A login of either provider as its device stores it, a stored record of `fill` and the page that ends the login. */
+const BOTH = [
+  {
+    program: 'claude' as const,
+    login: (extra: Record<string, unknown> = {}) => body({ email: null, ...extra }),
+    place: {},
+    known: A,
+    end: REVOKE_URL,
+    shown: 'Claude',
+  },
+  {
+    program: 'openai' as const,
+    login: programBody,
+    place: { program: true },
+    known: P2,
+    end: 'https://chatgpt.com/',
+    shown: 'ChatGPT',
+  },
+];
 const FURTHER = '0190f000-0000-7000-8000-0000000000fb';
 const PAGES = [
   { path: '/subscriptions/manage', element: <SubscriptionManager /> },
@@ -111,15 +131,16 @@ describe('the list of the organization', () => {
       /^Same account as First@example\.com: both share one quota\. Remove one of them\.$/,
     );
     expect(within(await card(P3)).queryByTestId('subcard.same-account')).toBeNull();
-    expect(await entries(P1)).toEqual(['Log in again', 'Name and note', 'Move back to me', 'Log out', 'Remove']);
-    expect(await entries(A)).toEqual([
-      'Log in again',
-      'Name and note',
-      'Mailbox',
-      'Move back to me',
-      'Log out',
-      'Remove',
-    ]);
+    // the same actions for both providers
+    for (const id of [P1, A])
+      expect(await entries(id)).toEqual([
+        'Log in again',
+        'Name and note',
+        'Mailbox',
+        'Move back to me',
+        'Log out',
+        'Remove',
+      ]);
     expect(await entries(SEAT)).toContain('Move to an organization');
     // every row of both lists names its provider
     for (const [id, provider] of [
@@ -134,6 +155,7 @@ describe('the list of the organization', () => {
     expect(await entries(MINE)).toEqual([
       'Log in again',
       'Name and note',
+      'Mailbox',
       'Move to an organization',
       'Log out',
       'Remove',
@@ -484,8 +506,10 @@ describe('while the list of the organization is read again', () => {
 describe('the full list of the organization', () => {
   const many = async (w: ManageWorld) => {
     await fill(w);
-    for (let index = 0; index < 8; index += 1)
-      await w.put(`0190f000-0000-7000-8000-00000000080${index}`, body({ name: `Seat ${index}`, email: null }));
+    for (let index = 0; index < 8; index += 1) {
+      const seat = body({ name: `Seat ${index}`, email: `seat-${index}@example.com` });
+      await w.put(`0190f000-0000-7000-8000-00000000080${index}`, seat);
+    }
   };
 
   it('is reached by "Show all" and has search, order and the filters provider and state', async () => {
@@ -554,18 +578,23 @@ describe('adding a subscription to the organization', () => {
   };
 
   it('logs a new one of the first provider in on a device of the key', async () => {
-    const { t, d } = await page();
-    await start({});
-    // the first provider's needs a name
+    const w = await page();
+    const { t, d } = w;
+    // a name is optional for both providers, a malformed one is refused
+    await start({ name: 'x'.repeat(65) });
     expect(screen.getByTestId('orgadd.start')).toBeDisabled();
     fireEvent.click(screen.getByTestId('orgadd.close'));
     await start({ program: 'claude', name: 'Docs', note: 'for the docs' });
     await waitFor(() => expect(d.sent).toHaveLength(1));
     expect(await d.opened(0)).toMatchObject({ mode: 'manual', name: 'Docs', note: 'for the docs', owner: t.org });
     const reads = t.client.of(`GET /v1/orgs/${t.org}/subscriptions`).length;
+    // the device stores the record with the account's address, then ends the login
+    const { subscription_id: id } = (await d.opened(0)) as { subscription_id: string };
+    await w.put(id, body({ name: 'Docs', email: 'docs@example.com' }));
     await d.respond(0, { step: 'done', email: 'docs@example.com' }, true);
     await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
-    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`)).toHaveLength(reads + 1));
+    // once for the check of its account, once for the list with the new one
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`)).toHaveLength(reads + 2));
   });
 
   it('logs a further one of the second provider in by its new ID', async () => {
@@ -578,46 +607,38 @@ describe('adding a subscription to the organization', () => {
     expect(d.sent[0]!.posted).toMatchObject({ slot: sent.subscription_id, org_id: t.org });
     await d.respond(0, { step: 'authorize', url: 'https://auth.example.com/device', user_code: 'ABCD-1234' });
     expect(await screen.findByTestId('openai-login.code')).toHaveTextContent('ABCD-1234');
-    fireEvent.click(screen.getByTestId('orgprogram.close'));
-    expect(screen.queryByTestId('orgprogram')).toBeNull();
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
   });
 
-  it('gives every new login of the second provider an ID of its own', () => {
-    const [plain, other] = [programTarget(SECOND_ORG, ' ', ''), programTarget(SECOND_ORG, '', '')];
-    expect(Object.keys(plain)).toEqual(['org', 'subscriptionId']);
-    expect(plain.subscriptionId).toMatch(/^[0-9a-f-]{36}$/);
+  it.each(['claude', 'openai'] as const)('gives every new %s login an ID of its own', (program) => {
+    const [plain, other] = [newLogin(program, ' ', ''), newLogin(program, '', '')];
+    expect(plain).toEqual({ program, mode: 'manual', subscriptionId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
     expect(other.subscriptionId).not.toBe(plain.subscriptionId);
-    expect(programTarget(SECOND_ORG, '', ' for reviews ')).toMatchObject({ note: 'for reviews' });
+    expect(newLogin(program, '', ' for reviews ')).toMatchObject({ note: 'for reviews' });
   });
 
-  it.each([
-    // the first provider's always has a name
-    { program: 'claude' as const, name: 'Same' },
-    { program: 'openai' as const, name: '' },
-  ])('never replaces the first $program one by a second, also after a failed read', async ({ program, name }) => {
+  it.each(BOTH)('never replaces the first $program one by a second, also after a failed read', async (side) => {
+    const { program, login, place } = side;
     // an organization without any subscription
     const w = await page({}, undefined, () => Promise.resolve());
     await screen.findByTestId('orgmanage.empty');
-    await start({ program, name });
+    await start({ program });
     await waitFor(() => expect(w.d.sent).toHaveLength(1));
     const first = (await w.d.opened(0)) as { subscription_id: string };
     expect(first.subscription_id).toMatch(/^[0-9a-f-]{36}$/);
     // the device stores it, and the list cannot be read again
-    const login = { email: 'one@example.com', ...(name !== '' && { name }) };
-    const content = program === 'openai' ? programBody(login) : body(login);
-    await w.put(first.subscription_id, content, { program: program === 'openai' });
+    await w.put(first.subscription_id, login({ email: 'one@example.com' }), place);
     w.t.client.on(`GET /v1/orgs/${w.t.org}/subscriptions`, () => {
       throw new HubError('unavailable', 503);
     });
     await w.d.respond(0, { step: 'done', ...(program === 'claude' && { email: 'one@example.com' }) }, true);
-    if (program === 'openai') {
-      expect(await screen.findByTestId('orgprogram.unchecked')).toBeVisible();
-      fireEvent.click(screen.getByTestId('orgprogram.close'));
-    }
+    expect(await screen.findByTestId('sublogin.unchecked')).toBeVisible();
+    fireEvent.click(screen.getByTestId('sublogin.close'));
     expect(await screen.findByTestId('orgmanage.failed')).toBeVisible();
     // the list shown is still the empty one of before
     expect(screen.queryByTestId(`subcard.${first.subscription_id}`)).toBeNull();
-    await start({ program, name });
+    await start({ program });
     await waitFor(() => expect(w.d.sent).toHaveLength(2));
     const second = (await w.d.opened(1)) as { subscription_id: string };
     expect(second.subscription_id).toMatch(/^[0-9a-f-]{36}$/);
@@ -648,81 +669,84 @@ describe('adding a subscription to the organization', () => {
     // the device answers the check of its keys, but cannot serve the login
     manageDevices(w, []);
     fireEvent.click(screen.getByTestId('orgadd.start'));
-    const none = await screen.findByTestId('orgprogram.no-device');
-    expect(none).toHaveAttribute('data-outdated', 'true');
+    const none = await screen.findByTestId('sublogin.no-device');
+    expect(none).toHaveAttribute('data-code', 'device_outdated');
     expect(none).toHaveTextContent('after their next release');
     w.t.client.on('GET /v1/me/devices', () => ({ devices: [], preferred: null }));
-    fireEvent.click(screen.getByTestId('orgprogram.retry'));
+    fireEvent.click(screen.getByTestId('sublogin.retry'));
     await waitFor(() =>
-      expect(screen.getByTestId('orgprogram.no-device')).toHaveTextContent("holds the organization's key"),
+      expect(screen.getByTestId('sublogin.no-device')).toHaveTextContent("holds the organization's key"),
     );
     manageDevices(w);
     w.d.refuse(new HubError('request_invalid', 400, { pointers: ['/slot'] }));
-    fireEvent.click(screen.getByTestId('orgprogram.retry'));
-    const failed = await screen.findByTestId('orgprogram.failed');
+    fireEvent.click(screen.getByTestId('sublogin.retry'));
+    const failed = await screen.findByTestId('sublogin.failed');
     expect(failed).toHaveAttribute('data-code', 'program_further_off');
     expect(failed).toHaveTextContent('further ones are not switched on');
     w.d.refuse(new HubError('conflict', 409, { reason: 'in_use' }));
-    fireEvent.click(screen.getByTestId('orgprogram.retry'));
-    await waitFor(() => expect(screen.getByTestId('orgprogram.failed')).toHaveAttribute('data-code', 'in_use'));
+    fireEvent.click(screen.getByTestId('sublogin.retry'));
+    await waitFor(() => expect(screen.getByTestId('sublogin.failed')).toHaveAttribute('data-code', 'in_use'));
   });
 
-  it('refuses a login of an account the organization already has, and checks again when it could not', async () => {
+  it.each(BOTH)('refuses a login of an account the organization already has ($program)', async (which) => {
+    const { program, login, place, known, end } = which;
     const w = await page({}, undefined, async (world) => {
       await fill(world);
-      await world.put(P2, programBody({ name: 'Second', email: 'second@example.com' }), {
-        program: true,
-        ts: '2026-01-01T00:00:00.000Z',
-      });
+      const first = login({ name: 'Second', email: 'second@example.com' });
+      await world.put(known, first, { ...place, ts: '2026-01-01T00:00:00.000Z' });
     });
-    await start({ program: 'openai', name: 'Twin' });
+    await start({ program, name: 'Twin' });
     await waitFor(() => expect(w.d.sent).toHaveLength(1));
     const sent = (await w.d.opened(0)) as { subscription_id: string };
-    await w.put(sent.subscription_id, programBody({ name: 'Twin', email: 'second@example.com' }), { program: true });
+    await w.put(sent.subscription_id, login({ name: 'Twin', email: 'Second@example.com' }), place);
+    // the check that could not be made is made again
     const list = `GET /v1/orgs/${w.t.org}/subscriptions`;
     const answer = w.t.client.routes.get(list)!;
     w.t.client.on(list, () => {
       throw new HubError('unavailable', 503);
     });
     await w.d.respond(0, { step: 'done' }, true);
-    expect(await screen.findByTestId('orgprogram.unchecked')).toHaveAttribute('data-code', 'unavailable');
+    expect(await screen.findByTestId('sublogin.unchecked')).toHaveAttribute('data-code', 'unavailable');
     w.t.client.on(list, answer);
-    fireEvent.click(screen.getByTestId('orgprogram.check'));
-    const refused = await screen.findByTestId('orgprogram.refused');
-    expect(refused).toHaveTextContent('already has a subscription of this account: Second.');
-    expect(refused).toHaveTextContent('https://chatgpt.com/');
+    fireEvent.click(screen.getByTestId('sublogin.check'));
+    const refused = await screen.findByTestId('sublogin.refused');
+    expect(refused).toHaveTextContent('already has a subscription of this account: second@example.com (Second).');
+    expect(refused).toHaveTextContent(end);
     expect(w.hub.rows.has(sent.subscription_id)).toBe(false);
     // closing it reads the list again
     const reads = w.t.client.of(list).length;
-    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    fireEvent.click(screen.getByTestId('sublogin.close'));
     await waitFor(() => expect(w.t.client.of(list).length).toBeGreaterThan(reads));
-    expect(screen.queryByTestId('orgprogram')).toBeNull();
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
   });
 
-  it('names the ones that do not open here after a login, which were not compared with it', async () => {
+  it.each(BOTH)('names the ones a login was not compared with, and why ($program)', async (which) => {
+    const { program, login, place, known, shown } = which;
     const w = await page({}, undefined, async (world) => {
       await fill(world);
-      await world.put(P3, programBody({ email: 'third@example.com' }), { program: true, key: world.t.credKey });
+      await world.put(known, login({ email: 'third@example.com' }), { ...place, key: world.t.credKey });
+      await world.put(NAMELESS, login(), place);
     });
-    await start({ program: 'openai', name: 'Third' });
+    await start({ program, name: 'Third' });
     await waitFor(() => expect(w.d.sent).toHaveLength(1));
     const sent = (await w.d.opened(0)) as { subscription_id: string };
-    await w.put(sent.subscription_id, programBody({ name: 'Third', email: 'third@example.com' }), { program: true });
+    await w.put(sent.subscription_id, login({ name: 'Third', email: 'third@example.com' }), place);
     await w.d.respond(0, { step: 'done' }, true);
-    const note = await screen.findByTestId('orgprogram.not-compared');
+    const note = await screen.findByTestId('sublogin.not-compared');
     expect(note).toHaveTextContent('whether one of them is of the same account is unknown');
-    const [item, ...others] = within(note).getAllByRole('listitem');
-    expect([item!.dataset.code, others]).toEqual(['decrypt_failed', []]);
+    const items = within(note).getAllByRole('listitem');
+    expect(items.map((item) => item.dataset.code)).toEqual(['decrypt_failed', 'no_address']);
+    const [item] = items;
     // the short ID; the whole one is its tooltip and its copy (calm pages C9)
-    expect(within(item!).getByTitle(P3)).toHaveTextContent(P3.slice(0, 8));
-    expect(note).not.toHaveTextContent(P3);
-    expect(within(item!).getByTestId('orgprogram.not-compared.provider')).toHaveTextContent('ChatGPT');
+    expect(within(item!).getByTitle(known)).toHaveTextContent(known.slice(0, 8));
+    expect(note).not.toHaveTextContent(known);
+    expect(within(item!).getByTestId('sublogin.not-compared.provider')).toHaveTextContent(shown);
     // the login stays, and closing the note reads the list with it
     expect(w.hub.rows.has(sent.subscription_id)).toBe(true);
-    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    fireEvent.click(screen.getByTestId('sublogin.close'));
     const list = screen.getByTestId('orgmanage.list');
     expect(await within(list).findByTestId(`subcard.${sent.subscription_id}`)).toBeVisible();
-    expect(screen.queryByTestId('orgprogram')).toBeNull();
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
   });
 
   it('keeps silent when it was closed during the check', async () => {
@@ -744,12 +768,12 @@ describe('adding a subscription to the organization', () => {
           }),
       );
       await w.d.respond(index, { step: 'done' }, true);
-      await screen.findByTestId('orgprogram.checking');
+      await screen.findByTestId('sublogin.checking');
       w.t.client.on(list, answer);
-      fireEvent.click(screen.getByTestId('orgprogram.close'));
+      fireEvent.click(screen.getByTestId('sublogin.close'));
       end();
       await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(screen.queryByTestId('orgprogram')).toBeNull();
+      expect(screen.queryByTestId('sublogin.flow')).toBeNull();
       await screen.findByTestId('orgmanage.list');
     }
   });
@@ -762,7 +786,7 @@ describe('adding a subscription to the organization', () => {
       const before = held.length;
       await start({ program: 'openai' });
       await waitFor(() => expect(held.length).toBeGreaterThan(before));
-      fireEvent.click(screen.getByTestId('orgprogram.close'));
+      fireEvent.click(screen.getByTestId('sublogin.close'));
       return held.at(-1)!;
     };
     (await waiting())({ devices: [], preferred: null });
@@ -773,10 +797,10 @@ describe('adding a subscription to the organization', () => {
     w.t.client.on('POST /v1/device-requests', () => new Promise((resolve) => (answer = resolve)));
     await start({ program: 'openai' });
     await waitFor(() => expect(w.t.client.of('POST /v1/device-requests')).toHaveLength(1));
-    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    fireEvent.click(screen.getByTestId('sublogin.close'));
     answer({ state: 'pending' });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(screen.queryByTestId('orgprogram')).toBeNull();
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
     expect(w.d.sent).toHaveLength(0);
   });
 
@@ -791,11 +815,11 @@ describe('adding a subscription to the organization', () => {
     });
     await start({ program: 'openai' });
     await waitFor(() => expect(w.t.client.of('POST /v1/device-requests')).toHaveLength(1));
-    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    fireEvent.click(screen.getByTestId('sublogin.close'));
     go();
     await waitFor(() => expect(w.d.sent).toHaveLength(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.queryByTestId('orgprogram')).toBeNull();
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
     expect(screen.queryByTestId('openai-login.waiting')).toBeNull();
   });
 });
@@ -808,7 +832,7 @@ describe("the actions of the organization's subscriptions", () => {
     expect(await d.opened(0)).toEqual({ kind: 'openai_subscription', owner: t.org });
     await screen.findByTestId('openai-login.waiting');
     await d.respond(0, { step: 'done' }, true);
-    await waitFor(() => expect(screen.queryByTestId('orgprogram')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
   });
 
   it('logs the primary one in plainly while it has no name, every other one by its ID', async () => {
@@ -816,7 +840,7 @@ describe("the actions of the organization's subscriptions", () => {
     for (const [index, id] of [P1, P2].entries()) {
       const found = await act(id, 'login');
       await waitFor(() => expect(d.sent).toHaveLength(index + 1));
-      fireEvent.click(await found.findByTestId('orgprogram.close'));
+      fireEvent.click(await found.findByTestId('sublogin.close'));
     }
     expect(await d.opened(0)).toEqual({ kind: 'openai_subscription', owner: t.org });
     expect(d.sent[0]!.posted).not.toHaveProperty('slot');
@@ -828,10 +852,86 @@ describe("the actions of the organization's subscriptions", () => {
     await waitFor(() => expect(d.sent).toHaveLength(3));
     expect(d.sent[2]!.posted).toMatchObject({ slot: P1 });
     await d.respond(2, { step: 'done' }, true);
-    await waitFor(() => expect(screen.queryByTestId('orgprogram')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
     await act(A, 'login');
     await waitFor(() => expect(d.sent).toHaveLength(4));
     expect(await d.opened(3)).toMatchObject({ subscription_id: A, owner: t.org });
+  });
+
+  it('logs the primary one in by its ID once it was named, also before the list is read again', async () => {
+    const { t, d } = await page();
+    const found = await act(P1, 'edit');
+    const request = t.client.request.bind(t.client);
+    t.client.request = async (...sent: Parameters<typeof request>) =>
+      sent[0] === 'GET' && /\/subscriptions(\?|$)/.test(sent[1]) ? new Promise(() => undefined) : request(...sent);
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'The main one' } });
+    fireEvent.click(found.getByTestId('subcard.save'));
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    await act(P1, 'login');
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    expect(d.sent[0]!.posted).toMatchObject({ slot: P1 });
+  });
+
+  // the plain login of the second provider keeps nothing of the primary record, so it is taken only when it surely has
+  // neither a name nor a note nor a mailbox; the first provider's login names the record in every case, here a further
+  // one, as a primary one of that provider takes none of them (`changeSubscription` refuses it)
+  it.each(
+    [
+      { provider: 'openai', id: P1 },
+      { provider: 'claude', id: A },
+    ].flatMap((one) =>
+      (['name', 'note', 'mailbox'] as const).flatMap((field) =>
+        (['runs', 'waits', 'got no answer'] as const).map((save) => ({ ...one, field, save })),
+      ),
+    ),
+  )('logs an unnamed one in by its ID while a save of its $field $save ($provider)', async ({ id, field, save }) => {
+    const { t, d } = await page({}, undefined, async (world) => {
+      await fill(world);
+      await world.put(A, body({ email: 'claude@example.com' }));
+    });
+    await card(id);
+    const request = t.client.request.bind(t.client);
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let puts = 0;
+    t.client.request = async (...sent: Parameters<typeof request>) => {
+      const [method, target] = sent;
+      if (method === 'GET' && /\/subscriptions(\?|$)/.test(target)) return new Promise(() => undefined);
+      if (method !== 'PUT' || !target.endsWith(`/${id}`)) return request(...sent);
+      puts += 1;
+      if (save === 'got no answer') throw new HubError('unavailable', 0);
+      await released;
+      return request(...sent);
+    };
+    const other = field === 'name' ? 'note' : 'name';
+    for (const typed of save === 'waits' ? [other, field] : [field]) {
+      if (typed === 'mailbox') {
+        const box = await act(id, 'mailbox.open');
+        for (const [part, value] of [
+          ['host', 'imap.example.com'],
+          ['user', 'box'],
+          ['password', 'not-real'],
+          ['email', 'box@example.com'],
+        ] as const)
+          fireEvent.change(box.getByTestId(`submailbox.fields.${part}`), { target: { value } });
+        fireEvent.click(box.getByTestId('submailbox.save'));
+        if (save === 'got no answer') await box.findByTestId('submailbox.failed');
+        else await waitFor(() => expect(puts).toBe(1));
+        fireEvent.click(box.getByTestId('submailbox.close'));
+        continue;
+      }
+      const found = await act(id, 'edit');
+      fireEvent.change(found.getByTestId(`subcard.${typed}`), { target: { value: 'The main one' } });
+      fireEvent.click(found.getByTestId('subcard.save'));
+      if (save === 'got no answer') await found.findByTestId('subcard.failed');
+      else await waitFor(() => expect(puts).toBe(1));
+      fireEvent.click(found.getByTestId('subcard.cancel'));
+    }
+    await act(id, 'login');
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    expect(await d.opened(0)).toMatchObject({ owner: t.org, subscription_id: id });
+    release();
+    if (save !== 'got no answer') await waitFor(() => expect(puts).toBe(save === 'waits' ? 2 : 1));
   });
 
   it('changes name and note; one that never had a name may stay without', async () => {
@@ -868,6 +968,7 @@ describe("the actions of the organization's subscriptions", () => {
       email: 'seat@example.com',
       use: null,
       reading: null,
+      failure: null,
       mailbox: null,
       ...(provider === 'openai' && { owned: { org: w.t.org, sameAs: null } }),
     };
@@ -913,23 +1014,24 @@ describe("the actions of the organization's subscriptions", () => {
     { provider: 'ChatGPT', id: P2, own: false, name: 'Second', note: 'for reviews' },
   ];
 
-  it.each(LABELLED)('writes a name that is set back after the note failed ($provider)', async ({ id, name }) => {
+  it.each(LABELLED)('stores name and note together or neither ($provider)', async ({ id, name, note }) => {
     const w = await page();
     const found = await act(id, 'edit');
     fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'New' } });
     fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'a new note' } });
-    // the name is written, the note is not
-    w.hub.failPut = [undefined as never, new HubError('forbidden', 403)];
+    w.hub.failPut = [new HubError('forbidden', 403)];
     fireEvent.click(found.getByTestId('subcard.save'));
     expect(await found.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'forbidden');
-    expect(await w.opened(id)).toMatchObject({ name: 'New' });
-    // the row says the name it has now, below it the form stays as it was
-    await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^New$/));
+    expect(await w.opened(id)).toMatchObject({ name, note });
+    // the row says the name it still has, below it the form stays as it was
+    expect(found.getByTestId('subcard.detail')).toHaveTextContent(new RegExp(`^${name}$`));
     expect(found.getByTestId('subcard.note')).toHaveValue('a new note');
+    // a name that is set back is no change
     fireEvent.change(found.getByTestId('subcard.name'), { target: { value: name } });
     fireEvent.click(found.getByTestId('subcard.save'));
     await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
     expect(await w.opened(id)).toMatchObject({ name, note: 'a new note' });
+    expect(w.hub.puts.filter((put) => put.id === id)).toHaveLength(2);
   });
 
   it.each(LABELLED)('keeps the open card in a search its new name leaves ($provider)', async (seat) => {
@@ -949,16 +1051,19 @@ describe("the actions of the organization's subscriptions", () => {
     const search = screen.getByRole('searchbox', { name: 'Search subscriptions' });
     fireEvent.change(search, { target: { value: 'quokka' } });
     expect(rows(list)).toEqual([id]);
+    const held = await holdRead(w, id);
     const found = await act(id, 'edit');
     fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'New' } });
-    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'a new note' } });
-    w.hub.failPut = [undefined as never, new HubError('forbidden', 403)];
     fireEvent.click(found.getByTestId('subcard.save'));
-    // the new name is read, which the search does not match
+    await held.begun();
+    fireEvent.click(found.getByTestId('subcard.cancel'));
+    await act(id, 'edit');
+    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'a new note' } });
+    held.release();
+    // the new name is read below the form opened meanwhile, which the search does not match
     await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^New$/));
     expect(rows(list)).toEqual([id]);
     expect(found.getByTestId('subcard.note')).toHaveValue('a new note');
-    expect(found.getByTestId('subcard.failed')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.click(found.getByTestId('subcard.cancel'));
     await waitFor(() => expect(screen.queryByTestId(`subcard.${id}`)).toBeNull());
   });
@@ -1058,18 +1163,21 @@ describe("the actions of the organization's subscriptions", () => {
     expect(failed).toHaveTextContent('Not saved (name “Earlier”): ');
   });
 
-  // the second provider has no mailbox form until #3379
+  // an own further subscription of either provider, and one of the organization
   it.each([
     { what: 'mailbox', id: SEAT },
+    { what: 'mailbox', id: FURTHER },
     { what: 'mailbox', id: A },
+    { what: 'mailbox', id: P2 },
     { what: 'use', id: SEAT },
-    // an own further subscription of the second provider
     { what: 'use', id: FURTHER },
   ])('writes the $what of a subscription after the name that was sent before ($id)', async ({ what, id }) => {
     const w = await page({}, undefined, async (world) => {
       await fill(world);
-      if (id === FURTHER) await world.put(id, programBody({ name: 'Further' }), { program: true, own: true });
-      else await world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
+      const program = id === FURTHER || id === P2;
+      const content = { name: 'Boxed', mailbox: MAILBOX };
+      const given = program ? programBody({ ...content, email: 'further@example.com' }) : body(content);
+      await world.put(id, given, { program, own: id === SEAT || id === FURTHER });
     });
     const held = await holdRead(w, id);
     const found = await act(id, 'edit');
@@ -1147,34 +1255,34 @@ describe("the actions of the organization's subscriptions", () => {
 
   it.each(
     LABELLED.flatMap((seat) => [
-      { ...seat, noteFails: true },
-      { ...seat, noteFails: false },
+      { ...seat, fails: true },
+      { ...seat, fails: false },
     ]),
-  )('changes no form opened after the one it saves ($provider, the note fails: $noteFails)', async (seat) => {
-    const { id, name, note, noteFails } = seat;
+  )('changes no form opened after the one it saves ($provider, it fails: $fails)', async (seat) => {
+    const { id, name, note, fails } = seat;
     const w = await page();
     const found = await act(id, 'edit');
     let release: () => void = () => undefined;
     w.hub.heldGet.set(id, new Promise<void>((resolve) => (release = resolve)));
-    if (noteFails) w.hub.failPut = [undefined as never, new HubError('forbidden', 403)];
+    if (fails) w.hub.failPut = [new HubError('forbidden', 403)];
     fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'New' } });
     fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'a new note' } });
     fireEvent.click(found.getByTestId('subcard.save'));
-    // closed and opened again before the name is written
+    // closed and opened again before it is written
     fireEvent.click(found.getByTestId('subcard.cancel'));
     await act(id, 'edit');
     expect(found.getByTestId('subcard.name')).toHaveValue(name);
     fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'typed later' } });
     release();
     w.hub.heldGet.clear();
-    await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^New$/));
-    if (noteFails) expect(await found.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'forbidden');
-    expect(await w.opened(id)).toMatchObject({ name: 'New', note: noteFails ? note : 'a new note' });
+    if (fails) expect(await found.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'forbidden');
+    else await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^New$/));
+    expect(await w.opened(id)).toMatchObject(fails ? { name, note } : { name: 'New', note: 'a new note' });
     // the later form is still open with what was typed there, and writes that alone
     expect(found.getByTestId('subcard.note')).toHaveValue('typed later');
     fireEvent.click(found.getByTestId('subcard.save'));
     await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
-    expect(await w.opened(id)).toMatchObject({ name: 'New', note: 'typed later' });
+    expect(await w.opened(id)).toMatchObject({ name: fails ? name : 'New', note: 'typed later' });
   });
 
   it.each(LABELLED)('runs the saves of a card one after the other ($provider)', async ({ id }) => {
@@ -1195,8 +1303,8 @@ describe("the actions of the organization's subscriptions", () => {
     release();
     await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
     expect(await w.opened(id)).toMatchObject({ name: 'New', note: 'the later note' });
-    // the name and the note of the first save, then the note of the second one, none of them repeated
-    expect(w.hub.puts.filter((put) => put.id === id)).toHaveLength(3);
+    // the name and the note of the first save together, then the note of the second one, none of them repeated
+    expect(w.hub.puts.filter((put) => put.id === id)).toHaveLength(2);
     expect(screen.queryByTestId('subcard.failed')).toBeNull();
   });
 
@@ -1221,7 +1329,7 @@ describe("the actions of the organization's subscriptions", () => {
     const found = await act(id, 'edit');
     let release: () => void = () => undefined;
     w.hub.heldGet.set(id, new Promise<void>((resolve) => (release = resolve)));
-    // the name of the first save fails, then the note of the second one
+    // the first save fails, then the note of the second one
     w.hub.failPut = [new HubError('forbidden', 403), new HubError('unavailable', 503)];
     fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'New' } });
     fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'typed first' } });
@@ -1257,20 +1365,26 @@ describe("the actions of the organization's subscriptions", () => {
     await waitFor(() => expect(found.getByTestId('subcard.failed')).toHaveTextContent(/^The removal failed: /));
   });
 
-  // the second provider has no mailbox form until #3379: an own one and an organization's one of the first provider
+  // an own subscription and one of the organization, of either provider
   it.each([
     { whose: 'own', id: SEAT, write: 'save', locale: 'en', words: /^The mailbox was not saved: / },
     { whose: 'own', id: SEAT, write: 'remove', locale: 'de', words: /^Das Postfach wurde nicht entfernt: / },
     { whose: 'organization', id: A, write: 'save', locale: 'de', words: /^Das Postfach wurde nicht gespeichert: / },
     { whose: 'organization', id: A, write: 'remove', locale: 'en', words: /^The mailbox was not removed: / },
-  ] as const)('says a mailbox write that failed after its form was closed ($whose, $write)', async (row) => {
+    { whose: 'own', id: MINE, write: 'save', locale: 'en', words: /^The mailbox was not saved: / },
+    { whose: 'own', id: MINE, write: 'remove', locale: 'de', words: /^Das Postfach wurde nicht entfernt: / },
+    { whose: 'organization', id: P1, write: 'save', locale: 'de', words: /^Das Postfach wurde nicht gespeichert: / },
+    { whose: 'organization', id: P1, write: 'remove', locale: 'en', words: /^The mailbox was not removed: / },
+  ] as const)('says a mailbox write that failed after its form was closed ($whose, $id, $write)', async (row) => {
     const { whose, id, write, locale, words } = row;
     const w = await page(
       {},
       undefined,
       async (world) => {
         await fill(world);
-        await world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), whose === 'own' ? { own: true } : {});
+        const { login, place } = BOTH[id === MINE || id === P1 ? 1 : 0]!;
+        const at = { ...place, own: whose === 'own', primary: id === MINE || id === P1 };
+        await world.put(id, login({ name: 'Boxed', email: 'boxed@example.com', mailbox: MAILBOX }), at);
       },
       locale,
     );
@@ -1372,12 +1486,10 @@ describe("the actions of the organization's subscriptions", () => {
     expect((await act(id, 'edit')).getByTestId('subcard.name')).toHaveValue('New');
   });
 
-  it('logs out with the address of the right provider, sets the mailbox and removes', async () => {
+  it.each([A, P1])('sets the own mailbox of either provider, and its login runs by itself from it (%s)', async (id) => {
     const w = await page();
-    await act(P2, 'logout');
-    expect(await screen.findByTestId('subcard.revoke')).toHaveTextContent('https://chatgpt.com/');
-    expect(await w.opened(P2)).toMatchObject({ relogin: 'logged_out', name: 'Second' });
-    const box = await act(A, 'mailbox.open');
+    manageDevices(w, ['subscription_login', 'subscription_parallel', 'program_login', 'program_parallel']);
+    const box = await act(id, 'mailbox.open');
     for (const [field, value] of [
       ['host', 'imap.example.com'],
       ['user', 'box'],
@@ -1386,7 +1498,48 @@ describe("the actions of the organization's subscriptions", () => {
     ] as const)
       fireEvent.change(box.getByTestId(`submailbox.fields.${field}`), { target: { value } });
     fireEvent.click(box.getByTestId('submailbox.save'));
-    await waitFor(async () => expect(await w.opened(A)).toHaveProperty('mailbox'));
+    await waitFor(async () => expect(await w.opened(id)).toHaveProperty('mailbox.email', 'box@example.com'));
+    await waitFor(() => expect(screen.queryByTestId('submailbox')).toBeNull());
+    // the list is read again: the row names its mailbox
+    await waitFor(async () => within(await card(id)).getByTestId('subcard.details.toggle'));
+    await act(id, 'login');
+    await waitFor(() => expect(w.d.sent).toHaveLength(1));
+    const kind = id === P1 ? { kind: 'openai_subscription' } : {};
+    // the primary one as well: a login by its ID keeps what the record holds
+    expect(await w.d.opened(0)).toEqual({
+      ...kind,
+      mode: 'automatic',
+      subscription_id: id,
+      extended: true,
+      owner: w.t.org,
+    });
+  });
+
+  it.each([SEAT, MINE])('an own login by its mailbox waits for the person at a check for humans (%s)', async (id) => {
+    const own = { imap_host: 'imap.example.com', imap_port: 993, imap_user: 'box', imap_password: 'not-real' };
+    const extra = { mailbox: { ...own, email: 'box@example.com' } };
+    const second = id === MINE;
+    const w = await page({}, undefined, async (world) => {
+      await fill(world);
+      if (second) await world.put(id, programBody(extra), { program: true, own: true, primary: true });
+      else await world.put(id, body(extra), { own: true });
+    });
+    manageDevices(w, [
+      ...['subscription_login', 'subscription_parallel', 'subscription_screen'],
+      ...['program_login', 'program_parallel', 'program_screen'],
+    ]);
+    await act(id, 'login');
+    await waitFor(() => expect(w.d.sent).toHaveLength(1));
+    // the device finds the primary record of the second provider, its mailbox and its address without an ID
+    const named = second ? { kind: 'openai_subscription' } : { subscription_id: id };
+    expect(await w.d.opened(0)).toEqual({ ...named, mode: 'automatic', extended: true, vnc: true });
+  });
+
+  it('logs out with the address of the right provider and removes', async () => {
+    const w = await page();
+    await act(P2, 'logout');
+    expect(await screen.findByTestId('subcard.revoke')).toHaveTextContent('https://chatgpt.com/');
+    expect(await w.opened(P2)).toMatchObject({ relogin: 'logged_out', name: 'Second' });
     const gone = await act(P3, 'remove');
     expect(gone.getByTestId('subcard.confirm')).toHaveTextContent("Its members' sessions can no longer use it");
     fireEvent.click(gone.getByTestId('subcard.remove.yes'));
@@ -1416,7 +1569,7 @@ describe("the actions of the organization's subscriptions", () => {
       w.t.client.on(SUMMARY, (sent, target) => answer() ?? figures(sent, target.replace(/\?order=.*/, '')));
       setPhase(w.t.store, 'unlocked');
     });
-  const MANAGE = ['Log in again', 'Name and note', 'Move to an organization', 'Log out', 'Remove'];
+  const MANAGE = ['Log in again', 'Name and note', 'Mailbox', 'Move to an organization', 'Log out', 'Remove'];
 
   it('shows the list of an older hub before its slow figures, and the need when they arrive', async () => {
     let ready = false;
@@ -1473,7 +1626,8 @@ describe("the actions of the organization's subscriptions", () => {
     };
     const bare = () => screen.queryAllByTestId('subscriptions.unfigured');
     const failing = () => {
-      throw new HubError('unavailable', 503);
+      // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+      throw new HubError('unavailable', 200);
     };
 
     it.each([
@@ -1770,6 +1924,7 @@ describe('moving a subscription', () => {
       email: 'seat@example.com',
       use: { pool: false, orgs: [] },
       reading: null,
+      failure: null,
       mailbox: null,
     } as const;
     mount(w.t, [{ path: '/s', element: <SubscriptionCard item={item} onChanged={() => (changed += 1)} /> }], '/s');
@@ -1809,7 +1964,7 @@ describe('moving a subscription', () => {
     expect(await again.d.opened(0)).toEqual({ kind: 'openai_subscription' });
     const reads = again.t.client.of(`GET /v1/orgs/${again.t.org}/subscriptions`).length;
     await again.d.respond(0, { step: 'done' }, true);
-    await waitFor(() => expect(mine.queryByTestId('orgprogram')).toBeNull());
+    await waitFor(() => expect(mine.queryByTestId('sublogin.flow')).toBeNull());
     expect(again.t.client.of(`GET /v1/orgs/${again.t.org}/subscriptions`)).toHaveLength(reads);
     const named = await act(MINE, 'edit');
     fireEvent.change(named.getByTestId('subcard.name'), { target: { value: 'Second' } });
@@ -1826,7 +1981,7 @@ describe('moving a subscription', () => {
     await waitFor(() => expect(again.d.sent).toHaveLength(2));
     expect(await again.d.opened(1)).toEqual({ kind: 'openai_subscription' });
     await again.d.respond(1, { step: 'done' }, true);
-    await waitFor(() => expect(next.queryByTestId('orgprogram')).toBeNull());
+    await waitFor(() => expect(next.queryByTestId('sublogin.flow')).toBeNull());
     // the page itself writes nothing over the record the device stored
     expect(written()).toEqual([true]);
     await act(MINE, 'logout');
@@ -1847,7 +2002,7 @@ describe('moving a subscription', () => {
     // never the plain login, which fills the primary record
     expect(await w.d.opened(0)).toEqual({ kind: 'openai_subscription', subscription_id: further });
     await w.d.respond(0, { step: 'done' }, true);
-    await waitFor(() => expect(found.queryByTestId('orgprogram')).toBeNull());
+    await waitFor(() => expect(found.queryByTestId('sublogin.flow')).toBeNull());
     const shared = await act(further, 'use');
     expect(shared.getByTestId('subuse')).toBeVisible();
   });
@@ -1856,7 +2011,7 @@ describe('moving a subscription', () => {
     const w = await page();
     manageDevices(w, []);
     const found = await act(MINE, 'login');
-    expect(await found.findByTestId('orgprogram.no-device')).toHaveTextContent('No platform device');
+    expect(await found.findByTestId('sublogin.no-device')).toHaveTextContent('No platform device');
   });
 
   it.each([

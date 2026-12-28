@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from agent_hub.outbox.bodies import QuotaBody
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter, window
 
 REF, OTHER = "c" * 64, "d" * 64
@@ -33,6 +34,7 @@ def _further(meter: Meter, owner: Actor, orgs: list[str]) -> str:
         meter.hub.clock(),
         meter.hub.clock(),
     )
+    seen(meter.hub)
     if orgs:
         meter.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"

@@ -207,6 +207,19 @@ describe('parseUsage', () => {
     ]);
   });
 
+  it("reads the address of another owner's subscription and none of an own one (ADR-1892 section 6e)", () => {
+    const address = { sealed: { org_id: ADA, epoch: 2, sealed: 'c2VhbGVk' } };
+    const other = (last: number, overrides: Record<string, unknown>) =>
+      entry({ subscription_id: `${OTHER.slice(0, -1)}${last}`, owner_id: ADA, own: false, ...overrides });
+    const entries = [entry({ address }), other(5, { address }), other(6, { address: { sealed: 'x' } }), other(7, {})];
+    expect(parseUsage(body('week', entries)).subscriptions.map((item) => item.address)).toEqual([
+      null,
+      { orgId: ADA, epoch: 2, sealed: 'c2VhbGVk' },
+      null,
+      null,
+    ]);
+  });
+
   it('leaves out what is malformed and never shows anything twice', () => {
     const found = parseUsage({
       period: 'week',
@@ -405,7 +418,8 @@ describe('loadUsage: a chosen span is ordered (SUB-USAGE-ORDER)', () => {
   it('passes a refused value and every other failure on at once', async () => {
     for (const failure of [
       new HubError('request_invalid', 400, { pointers: ['/since'] }),
-      new HubError('unavailable', 503),
+      // a refusal; a passing failure (a 503) is asked again by the read itself (`ordered`)
+      new HubError('forbidden', 403),
     ]) {
       const { calls, context } = hub(() => failure);
       await expect(loadUsage(context, 'range', span, 'sub')).rejects.toBe(failure);

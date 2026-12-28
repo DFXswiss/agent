@@ -9,13 +9,17 @@ watched it, only for a live session, and `pr list` read every state live through
 from __future__ import annotations
 
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto import context
 from agent_hub.db.whole import WholeCursor
 from agent_hub.http import timing
+from agent_hub.models import access
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import prompts, recovery
@@ -453,6 +457,61 @@ def test_a_missing_access_starts_a_session_only_with_the_credential_that_serves_
     access_cases.stored(desk, owner, case.kind, desk.hub.clock())
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+
+
+@pytest.mark.parametrize("release", access_cases.RELEASES.values(), ids=access_cases.RELEASES)
+@pytest.mark.parametrize("case", access_cases.WALKS.values(), ids=access_cases.WALKS)
+def test_a_further_subscription_starts_a_session_only_when_it_serves_the_task(
+    checkpoints: Checkpoints, case: access_cases.Case, release: str | None
+) -> None:
+    """The watch counts what the platform's own attempt counts (`recovery._applies`): a further subscription of the
+    owner only when the access decision gives it to the task's sessions (`access_cases.walked`)."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    if case.pin is not None:
+        desk.execute(
+            "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+            " VALUES (%s, %s, %s, %s, %s)",
+            task,
+            *case.pin,
+            desk.hub.clock(),
+        )
+    failed(checkpoints, session, case.reason)
+    access_cases.lacking(desk, case, session)
+    settings.bind(desk.hub.config)
+    owner = str(desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
+    access_cases.further(desk, case, owner, desk.hub.clock(), release)
+    serves = access_cases.walked(case, release)
+    expected = answer("started" if serves else "waits")
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [expected]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1 + serves,)]
+
+
+@pytest.mark.parametrize("served", [True, False])
+@pytest.mark.parametrize("case", access_cases.PROGRAMS.values(), ids=access_cases.PROGRAMS)
+def test_a_hosted_orchestrator_is_started_only_while_an_organization_serves_it(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, case: access_cases.Case, served: bool
+) -> None:
+    """Its owner holds no access: the subscriptions of the organization that serves it (`access.pool_org`) count."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    if case.pin is not None:
+        desk.execute(
+            "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+            " VALUES (%s, %s, %s, %s, %s)",
+            task,
+            *case.pin,
+            desk.hub.clock(),
+        )
+    desk.execute("UPDATE hub.task SET agent_profile = %s WHERE id = %s", Jsonb(BUILTIN[ORCHESTRATOR].as_json()), task)
+    failed(checkpoints, session, case.reason)
+    access_cases.lacking(desk, case, session)
+    settings.bind(desk.hub.config)
+    org = UUID(str(desk.org)) if served else None
+    monkeypatch.setattr(access, "pool_org", lambda _connection, _facts: org)
+    expected = answer("started" if served else "waits")
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [expected]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1 + served,)]
 
 
 def test_a_session_that_stopped_gets_a_new_session_for_its_conflict(checkpoints: Checkpoints) -> None:

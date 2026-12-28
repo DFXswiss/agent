@@ -55,6 +55,7 @@ from agent_platform import browser
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import (
+    LOGIN_KINDS,
     Keys,
     device_keys,
     finish,
@@ -600,7 +601,7 @@ def target_of(account: Account, args: Any) -> tuple[str, str, str, str | None]:
     subscription's login it is (ADR-1892, the hub names it with the request: `devicereq.resume`), else None."""
     one_target(args)
     if args.login is not None:
-        prepared = resume(account, args.login, ("claude.login",))
+        prepared = resume(account, args.login, LOGIN_KINDS)
         return "login", str(prepared["id"]), str(prepared["device"]), prepared.get("org")
     if getattr(args, "mac", None) is not None:
         session = uuid_argument(args.mac)
@@ -634,7 +635,7 @@ def register(tree: Tree) -> None:
         "sharing remote control take over human check",
         then="agent-platform subscriptions check --request <request_id>",
     )
-    sub.add_argument("--login", help="the claude.login request whose check for humans waits")
+    sub.add_argument("--login", help="the login request whose check for humans waits")
     sub.add_argument("--session", help="the session whose platform browser is open")
     sub.add_argument("--task", help="the newest open platform browser of this task's sessions")
     sub.add_argument("--mac", help="a session whose dedicated Mac's screen to take over (ADR-325)")

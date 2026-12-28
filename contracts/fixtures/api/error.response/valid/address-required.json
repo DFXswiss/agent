@@ -1,0 +1,7 @@
+{
+  "error": "request_invalid",
+  "detail": {
+    "pointers": ["/address"],
+    "reason": "address_required"
+  }
+}

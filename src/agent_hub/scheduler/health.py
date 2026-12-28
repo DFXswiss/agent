@@ -121,10 +121,12 @@ held no eligible subscription and excluded one because the device's runner refus
 decision was made. Only the organization's subscriptions, of either agent program, are candidates of that kind: the
 owner's own record the runner refuses is never a logged candidate (`agent_hub.models.access`, its own step ends
 `unusable`), and point 2a of the placement keeps such a session off the device
-(`agent_hub.scheduler.reach._OWN_REFUSED`). Read by the unique index `(session_id, seq)` of `hub.access_decision` and
-`access_limit_key` between the decision and `agent_hub.models.limits.RUNNER_REFUSED_TIME` before it - every refusal
-holds that long (`limits.refuse`), so the read stays within the refusals of that time, however long the key's history
-is."""
+(`agent_hub.scheduler.reach._OWN_REFUSED`). An own record that is dead as well - its provider refused it or it needs a
+login - is logged as refused: the candidate `own` with the reason `blocked` or `token` (`access.Reader.logged`), never
+`runner_refused`, so it counts as no failure of the device either. Read by the unique index `(session_id, seq)` of
+`hub.access_decision` and `access_limit_key` between the decision and
+`agent_hub.models.limits.RUNNER_REFUSED_TIME` before it - every refusal holds that long (`limits.refuse`), so the read
+stays within the refusals of that time, however long the key's history is."""
 
 FAILURES_SQL = (
     "SELECT device_id::text, count(*) FROM ("

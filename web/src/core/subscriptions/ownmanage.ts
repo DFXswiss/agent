@@ -4,6 +4,8 @@
 // - Every row is handed on as soon as it is read (`Reading.onPart`), and a failure stays where it is: a listed record
 //   that cannot be read is its row's (`unchecked`), and when the list or the keys cannot be read, the rows shown before
 //   stay and the list says that it is not whole (`failed`).
+// - The hub lists a subscription once its first measurement has an outcome (ADR-1892 section 6d), and one whose record
+//   names no address and for which the hub holds none is in no list (section 6e).
 // - No part is whole before the read has ended, also when the list is read again: the rows shown before stay, but
 //   nobody knows yet whether they still hold. A row whose read failed before loses that failure until its next answer.
 // - What the own login of the second provider needs an older hub says later than the list (`needIn` of `onelist.ts`):
@@ -21,6 +23,8 @@ export interface Reading<T> {
   readonly onPart: (part: T, whole?: boolean) => void;
   /** Whether the page still waits for this read: false once it is left or reads again. */
   readonly live: () => boolean;
+  /** When this read was started (`Subscription.readAt`). */
+  readonly readAt?: number;
 }
 
 export interface OwnManaged {
@@ -46,7 +50,7 @@ const ONCE: Reading<OwnManaged> = { shown: null, onPart: () => undefined, live: 
 /** Every own subscription of both providers (module comment), most room first; `unauthorized` without an identity. */
 export async function loadOwnManaged(
   context: RequestsContext,
-  { shown, onPart, live }: Reading<OwnManaged> = ONCE,
+  { shown, onPart, live, readAt }: Reading<OwnManaged> = ONCE,
 ): Promise<OwnManaged> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) throw new RequestError('unauthorized');
@@ -66,6 +70,7 @@ export async function loadOwnManaged(
       },
       items,
       live,
+      readAt,
     );
     return { items, whole: true, failed: null };
   } catch (error) {

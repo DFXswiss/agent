@@ -202,7 +202,7 @@ const measuredRow = (fable: boolean) =>
   });
 
 /** The rows of the two subscriptions that ask their owner (`ASKING`): verified, without a reading, so without a figure
- *  and left out of the headline as `unmeasured`, but counted in "DFX Workspace". */
+ *  and left out of the headline as `failed`, but counted in "DFX Workspace". */
 const ASKING_ROWS = ASKING_KEYS.map((key) => account(key));
 
 /** The figures of the user's subscriptions in a variant, in the hub's order of the rows: the measured one, then the two
@@ -218,7 +218,7 @@ const measured = (target: string, fable: boolean) =>
   });
 
 /** The figures of the hub in a variant: `measured`, or without a headline the subscription without a reading yet beside
- *  the two that ask, as the hub gives them - no figure, every part left out as `unmeasured`, so "DFX Workspace" has no
+ *  the two that ask, as the hub gives them - no figure, every part left out as `failed`, so "DFX Workspace" has no
  *  headline (`assertHubAnswer` refuses a headline of null beside a part with a figure), and its course and the chart's
  *  preview the same steps without a value. */
 const figures = (target: string, withHeadline: boolean, fable: boolean) => {
@@ -538,7 +538,8 @@ describe('the start page of net free', () => {
     const served = t.client.routes.get(SUMMARY)!;
     t.client.on(SUMMARY, async (body, target) => {
       await held;
-      if (fail) throw new HubError('unavailable', 503);
+      // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+      if (fail) throw new HubError('unavailable', 200);
       return served(body, target);
     });
     start(t);
@@ -561,7 +562,8 @@ describe('the start page of net free', () => {
     const held = new Promise<void>((done) => (release = done));
     t.client.on(SUMMARY, async () => {
       await held;
-      throw new HubError('unavailable', 503);
+      // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+      throw new HubError('unavailable', 200);
     });
     start(t, 'de');
     expect(await screen.findByTestId('subscriptions.loading')).toHaveTextContent(/^Abos werden geladen…$/);
@@ -1178,7 +1180,8 @@ describe('the two charts of the subscriptions (ADR-1189 §11)', () => {
     const t = await world();
     let fail = true;
     t.client.on(HOURS, (_body, target) => {
-      if (fail) throw new HubError('unavailable', 503);
+      // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+      if (fail) throw new HubError('unavailable', 200);
       return hoursOf(target, 1250);
     });
     start(t);

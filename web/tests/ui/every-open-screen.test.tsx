@@ -36,6 +36,7 @@ const row = (n: number) => ({
   task_hidden: false,
   person_id: null,
   next: 'author',
+  work: { kind: 'idle', step: 'no_task', unknown: null, by: null, since: null, until: null, overdue: false },
 });
 
 const NOTHING = { total: 0, uncounted: 0, pulls: [], more: false, next: null };

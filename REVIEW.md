@@ -121,7 +121,8 @@ How a review reads an ignored row of the two lists ([ADR-2777](docs/platform/adr
 
 - A row of `docs/platform/test-results.csv` or `docs/platform/measurements/response-times.csv` whose `ignored_until` lies ahead, at most 30 days, is no finding, whatever it says, and no pull request waits for it.
   A row stands in the CSV file or in an entry of the folder beside it, and the newest run counts ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
-  Whether a new time of a test run names a repair task or an overrun of 100 ms and is short enough, the check `heavy test rows` and the hub judge, not the review ([ADR-3374](docs/platform/adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)).
+  Whether a new time of a test run names a repair task and is short enough, the check `heavy test rows` and the hub judge, not the review ([ADR-3374](docs/platform/adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)).
+  No test run is red for a time over a bound any more ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)); an existing ignore for an overrun stays until its time.
 - A failure the pull request causes itself and ignores is a `merge_blocker` with the harm `regression`.
 - So is a functional failure the pull request ignores as an overrun: no check can see that, because a row says only that its run failed.
   An overrun that a later commit of CSV files alone names comes after the review; the next review that reads the row judges it.
@@ -304,16 +305,54 @@ This is a binding rule of the owner of 2026-12-28 ([ADR-3670](docs/platform/adr/
 Each of these is a finding of the class `merge_blocker` with the harm `rule`:
 
 - A change draws a time series past the shared `Chart` (`web/src/ui/charts`) and `LineChart` (`web/src/ui/calm`): its own SVG path, polyline or bars, its own canvas, another chart library, or an import of uPlot, the sparkline or the uPlot chart outside `web/src/ui/charts`.
-  The check finds the forms ADR-3670 point 11 lists; the review looks for the others, such as a relative path command alone in its template, bars of `<div>`s sized in a style or a path built by a helper of another name.
-- At some viewport width a chart does not span the content width of its card or container, or is lower than a readable course needs (below 861 px 128 px, 64 px in a compact card).
-- Below 861 px a chart is narrower than its card because its container (a table cell, a grid column, a flex item that shrinks) does not give it the card's width.
-- From 861 px a chart in a cell of a table does not span its cell, or the open chart's cell is narrower than 18 rem (288 px), or it makes the page scroll sideways.
-- A small drawing beside a label is the only drawing of a chart that has a card of its own, a chart below 861 px has a fixed width, or it lacks the value range above or the time range below its drawing.
-- A range does not name the real ends of the scale (the fixed top or else the largest value or highest stack, and the axis the wide chart computes), or a point does not stand at its time on that axis.
-- A screen reader hears a text of the chart twice, or a text of the visible rows is not in the drawing's name.
+  The check finds the forms ADR-3670 points 11 and 13 list; the review looks for the others, such as a relative path command alone in its template, bars of `<div>`s sized in a style or a path built by a helper of another name.
+- At some viewport width a chart does not span the content width of its card or container (`LineChart`: of its card body less the card's inset of 16 px left and right), or is lower than a readable course needs: the shared `Chart` below 861 px 128 px, 64 px in a compact card, and from 861 px a plot of at least 80 px; `LineChart` at least 180 px.
+- Below 861 px a chart is narrower than its card because its container (a table cell, a grid column, a flex item that shrinks) does not give it the card's width,
+  also through any form the check does not find: ADR-3670 point 13 holds the complete list of what it finds, and every other form is the review's.
+- From 861 px a chart stands in a cell of a table beside other cells instead of a row of its own across every column, or it makes the page scroll sideways ("Every chart fills the full width (web client)" below).
+- A small drawing beside a label is the only drawing of a chart that has a card of its own, or a chart has a fixed width.
+- The narrow drawing of the shared `Chart` lacks the value range above or the time range below it, or a range does not name the real ends of the scale (the fixed top or else the largest value or highest stack, and the axis the wide chart computes), or a point does not stand at its time on that axis, or a point without a neighbour is no dot.
+- `LineChart` lacks its largest value with its unit and 0 at its left or its first and last x label below it, or a page shows it without the table of its figures in the same card.
+- A screen reader hears a text of the narrow drawing of the shared `Chart` twice, or a text of its visible rows is not in the drawing's name; the wide chart and `LineChart` are named by their title, and their table carries the figures.
 - An entry is added to `ACCEPTED` of `web/tests/ui/charts-span-their-card.test.ts` for something that is a time series, or the check is weakened.
 
 Not a defect: a chart that a change does not touch and that met the rule before; an icon, an arrow or an illustration, which is no chart.
+
+## Every chart fills the full width (web client)
+
+This is a binding rule ([ADR-3757](docs/platform/adr/3757-every-chart-fills-the-full-width.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout), CONTRIBUTING.md "Every chart fills the full width").
+A chart is every use of the shared `Chart` or `LineChart`, every component that renders one, and anything else that draws a series of values (ADR-3757 point 2).
+Its content area is the page's content column, or the innermost container it stands in that itself spans the full width up to it: a card, a section, the panel of a disclosure, a dialog, a drawer, a popover or a row of a table across every column (ADR-3757 point 3).
+In a dialog, a drawer or a popover the content area is the full content box of that dialog, drawer or popover: a chart there fills it, and two charts never stand side by side in it.
+The timeline of a topic (`web/src/ui/screens/timeline/TimelineScreen.tsx`, bars of tasks over dates beside their names) is no chart of this rule: it draws a plan of tasks, no series of values, as ADR-3670 already holds for that screen.
+Each of these is a finding of the class `merge_blocker` with the harm `rule`, for the chart and for every element between it and the content column, at any viewport width:
+
+- Two charts stand side by side: their boxes share a horizontal line of the page, also two compact charts, two charts of one card or the charts of two cards.
+- A grid with more than one column at any breakpoint: `grid-cols-<n>` with n above 1, with or without a variant; `grid-cols-[…]` with more than one track; `grid-flow-col` or `auto-cols-…`; `grid-template-columns` with more than one track in a style.
+  Such a grid is a defect as an ancestor of a chart even where the chart or its wrapper spans every column (`col-span-full`, a span over all columns): a chart stands outside such a grid.
+- CSS columns: `columns-<n>`, `columns-[…]`, or `column-count` or `column-width` in a style.
+- A flex row (`flex` or `inline-flex` without `flex-col`, also `flex-row`, a variant such as `md:flex-row`, or a `flex-wrap` row) that holds a chart beside other content or beside another chart at some width.
+- A chart in a table cell or a table column shared with other content (`<td>`, `<th>`, a cell of `ResponsiveTable`), at any width; a chart that a row opens takes a row of its own across every column.
+- A fraction or percentage of the width below the full: `w-1/2` and every `w-<a>/<b>` below 1, `basis-1/2` and every `basis-<a>/<b>` below 1, `w-[50%]` and every width or basis below `100%` in a class or a style, a `calc(…)` that subtracts from the full.
+- A maximum width that keeps the chart below the full width of its content area (`max-w-…` of any size, `max-w-[…]`, `maxWidth` in a style), other than the page's own maximum width of its content column.
+- A width that does not stretch: a fixed width, `w-fit`, `w-min`, `w-max`, `inline-block`, a float, `mx-auto` with a width below the full, a `justify-self-…` other than `stretch` in a grid, or in a flex column (`flex-col`) or a grid an alignment that does not stretch the chart's element (`items-start`, `items-center`, `items-end`, `self-start`, `self-center`, `self-end`).
+  In a flex row these alignments only align vertically and are no finding, so the phone row of `ResponsiveTable` with its full-width cell `line` stays allowed.
+- A horizontal margin (`mx-…`, `ml-…`, `mr-…`, `ms-…`, `me-…`, `space-x-…`, or a left, right or inline margin in a style) on any element between the chart and the page's content column, such as `ml-4 sm:ml-8` of an indented row of a chat.
+- A horizontal padding (`px-…`, `pl-…`, `pr-…`, `ps-…`, `pe-…`, or a left, right or inline padding in a style) on a plain wrapper between the chart and the content box of its container.
+  The own horizontal padding of a container of ADR-3757 point 3 is no finding: the card's inset, the page's padding, `pl-6` of the panel of the shared `Disclosure` and the padding of a row of a table across every column (such as `md:px-4`); vertical spacing (`mt-2`, `pb-2`, `gap-y-…`) is none either.
+  A chart in an indented row of a chat, such as a test run card with its memory timeline in a subagent's row of the chat (`web/src/ui/task-tabs/chat/Timeline.tsx`), is such a finding.
+- The same placement through a wrapper in a component of its own or in another file, or a width from a prop, a function or a computation, which no check sees.
+- A text of this repository (an ADR, the specification, a design acceptance or a code comment) that a change adds or changes and that sets charts side by side or below the full width, or grants an exception to this rule.
+- A page made lower by charts side by side to keep C2, or a chart made lower than the heights of "Every chart spans its card" to fit beside something.
+
+Not a defect:
+
+- the chart's own header line (title, i symbol, value, range switch, switch "Preview", the control of its data table), its legend, its range rows and its axis labels;
+- one row of controls shared by charts one below the other;
+- text, figures, tiles or cards without a chart that stand side by side above or below a chart;
+- a chart in a collapsible section, disclosure or card that itself fills the full width;
+- a chart that a change does not touch, until the implementation pull request of ADR-3757 has brought the web client into line;
+- a missing feature switch.
 
 ## The hub does not delete (E-66)
 

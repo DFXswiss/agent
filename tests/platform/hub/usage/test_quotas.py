@@ -24,7 +24,7 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.walking import refused, walk
-from tests.platform.kind_cases import each_kind
+from tests.platform.kind_cases import KINDS, each_kind
 
 
 def _expected_owners(meter: Meter, device: str, owners: list[str]) -> list[str]:
@@ -55,7 +55,11 @@ def test_the_smallest_online_eligible_device_polls(meter: Meter, subscription_ki
     # the admin may use both devices as well, but has no subscription
     assert _expected_owners(meter, meter.low.id, [scene.admin.id]) == [scene.admin.id]
     # an API-key credential is no subscription
-    meter.execute("UPDATE hub.credential SET kind = 'anthropic_api_key' WHERE owner_id = %s", scene.reader.id)
+    meter.execute(
+        "UPDATE hub.credential SET kind = 'anthropic_api_key', address = NULL, address_epoch = NULL"
+        " WHERE owner_id = %s",
+        scene.reader.id,
+    )
     assert meter.poll_owners(meter.low) == [scene.writer.id]
 
 
@@ -104,22 +108,15 @@ def test_unassigned_or_disabled_devices_do_not_poll(meter: Meter, subscription_k
         assert polling.poll_owners(connection, meter.high.id, meter.hub.clock(), 30) == [UUID(writer.id)]
 
 
-def test_an_owner_of_the_second_programs_subscription_has_one_measuring_device(meter: Meter) -> None:
-    """The owner decision of 2026-12-14: an owner whose only subscription login is the second agent program's
-    (`openai_subscription`) gets one measuring device exactly like an owner of the first program's - the one renewing
-    party of that login (`agent_hub.credentials.renewal`); an owner with neither gets none."""
+@each_kind()
+def test_an_owner_of_one_subscription_has_one_measuring_device(meter: Meter, subscription_kind: str) -> None:
+    """The owner decision of 2026-12-14: an owner whose only subscription login is of any registered kind gets one
+    measuring device - the one renewing party of that login (`agent_hub.credentials.renewal`); an owner without one
+    gets none."""
+    meter.kind = subscription_kind
     writer, reader = meter.scene.writer, meter.scene.reader
-    meter.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " created_at, is_primary) VALUES (%s, %s, 'openai_subscription', 1, 1, 'h', %s, %s, %s, %s, true)",
-        new_id(),
-        writer.id,
-        b"ct",
-        bytes(64),
-        meter.hub.clock(),
-        meter.hub.clock(),
-    )
-    assert polling.SUBSCRIPTION_KINDS == ("claude_subscription", "openai_subscription")
+    meter.subscribe(writer)
+    assert sorted(polling.SUBSCRIPTION_KINDS) == sorted(KINDS)
     with meter.hub.pool.connection() as connection:
         now = meter.hub.clock()
         found = {
@@ -130,6 +127,9 @@ def test_an_owner_of_the_second_programs_subscription_has_one_measuring_device(m
         assert not any(
             polling.polls_for(connection, device.id, reader.id, now, 30) for device in (meter.low, meter.high)
         )
+
+
+# The two tests of the switch `multi_agent` are about the kinds it turns on, so they name one of each side.
 
 
 def _second_program_owner(meter: Meter) -> tuple[str, str]:
@@ -185,7 +185,9 @@ def test_with_multi_agent_off_the_second_programs_owner_is_not_measured(meter: M
     assert polling.subscription_kinds(SWITCHED_OFF) == ("claude_subscription",)
 
 
-def test_quota_snapshots_keep_the_newest_fetch(meter: Meter) -> None:
+@each_kind()
+def test_quota_snapshots_keep_the_newest_fetch(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     writer = meter.scene.writer.id
     meter.subscribe(meter.scene.writer)
     resets = meter.time(3600)
@@ -235,7 +237,9 @@ def test_a_quota_of_the_wrong_device_or_owner_is_rejected_and_audited(meter: Met
     assert response.json()["results"][0]["error"] == "request_invalid"
 
 
-def test_me_quotas_shows_only_own_rows_newest_first(meter: Meter) -> None:
+@each_kind()
+def test_me_quotas_shows_only_own_rows_newest_first(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     scene = meter.scene
     for owner in (scene.writer, scene.reader):
         meter.subscribe(owner)

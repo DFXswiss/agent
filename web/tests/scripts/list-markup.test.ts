@@ -50,14 +50,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'what holds one release pull request: a line per kind of the hub (closed), and in it its counts or the items of the ' +
       'gate (a handful)',
   },
-  'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
     reason: 'the rows and the progress of one batch of subscriptions (at most 200, ADR-090, ADR-100)',
   },
   'src/ui/subscriptions/fields.tsx': {
-    count: 1,
-    reason: 'the three consents of a new account (closed list)',
+    count: 2,
+    reason: 'the two agent programs and the three consents of a new account (closed lists)',
   },
   'src/ui/settings/SettingsScreen.tsx': {
     count: 2,
@@ -302,8 +301,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/chat-items/operation/Card.tsx': {
     count: 2,
     reason:
-      'the facts of one operation (a handful) and the first ten labels of one entry (OVERVIEW_LIMIT, the rest at ' +
-      'GitHub); its issues, pull requests and comments are OverviewLists, whole on their list page operation.result',
+      'the facts of one operation (a handful) and the first ten labels of one entry (OVERVIEW_LIMIT); ' +
+      'its labels, issues, pull requests and comments are whole on their list page operation.result',
   },
   'src/ui/claude-items/file-group.tsx': {
     count: 1,
@@ -384,11 +383,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the first people of a workspace above its bars (at most PEOPLE_SHOWN, five; ADR-896 section 8)',
   },
   'src/ui/charts/Sparkline.tsx': {
-    count: 4,
+    count: 5,
     reason:
       'the series of one chart (a closed list: the metrics of a chart or the providers of the platform), as lines or ' +
-      'as one path of bars each (SUB-HOURS), the dots of its preview (at most one per series, ADR-091 section 3d) and ' +
-      'the names of the series with the drawing across the card (ADR-3670)',
+      'as one path of bars each (SUB-HOURS), the dots of its preview (at most one per series, ADR-091 section 3d), ' +
+      'the dots of a point alone in the measured or the foreseen part of a preview (SVG marks of its points, no list ' +
+      'of the page, ADR-3670) and the names of the series with the drawing across the card (ADR-3670)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
@@ -723,13 +723,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the subscriptions of one organization and of the second program that do not open in this browser (at most 200, ' +
       'as a rule none), named one by one in the note after a login or a move until it is closed (ADR-1882)',
   },
-  'src/ui/subscriptions/AddressOutcomes.tsx': {
-    count: 1,
-    reason:
-      "the summary of the page's own writes of the members' addresses: one line per kind of outcome, a closed set " +
-      '(unreadable, unwritable, one per reason of a refusal), at most OVERVIEW_LIMIT = 10 with the rest counted on ' +
-      "the last line; each record's outcome stands on its own row (ADR-1892 section 6c)",
-  },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 3,
     reason:
@@ -836,7 +829,6 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason: 'the two times of the merge, the two choices of whose pull requests and the two for ignored test runs',
   },
-  'src/ui/screens/milestones/MilestonesScreen.tsx': { count: 1, reason: 'the two orders' },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },
   'src/ui/screens/open-pulls/LinkedPulls.tsx': { count: 1, reason: 'the three orders (LINK_SORTS)' },

@@ -40,6 +40,14 @@ from agent_core.record.connection import parse_connection_string
 from agent_core.record.runtime import NO_HOOKS, RecordRuntime
 from agent_core.record.storage import MemoryState
 from agent_core.signing import Clock, HubSigner
+from tests.platform.timing_guard import skip_time_bounds
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Every test marked `timing` of the legacy run is skipped outside a measuring run of the response times: a test of
+    the software never fails for a time over a bound (docs/a38.md, ADR-3753, `tests/platform/timing_guard.py`)."""
+    skip_time_bounds(config, items)
+
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))

@@ -42,6 +42,23 @@ first row of a key, and a stop loses only those of a window whose first row was 
 in the log (`unplaced`). The reads a runner reports through its outbox count in a window whose first row waits like
 in any other (`_recorded`).
 
+**A read whose answer holds no figure** (ADR-063 section 3 as amended on 2026-12-28, PR-3672): a route may say so for
+its request (`Deferred` in the scope under `DEFERRED_KEY`) - the first answer of an order of the summary or of the
+hours, which names the order and no figure, and an answer of an order whose own reads are on the disk already. For an
+answer with one of its statuses the first row of the key commits without waiting for the disk (`synchronous_commit`
+off for that transaction only, as `agent_hub.http.nonces` does), and the request learns what only that row is
+(`Stored`: in the chain its `seq` and `hash`, while it waits its waiting `id`, time and actor; a repeat learns the one
+of its window's first row). A crash of the database before the log is on the disk loses such a row, and the database
+then gives its `seq` or its `id` to another row; the identity tells the two apart. The order hands out its figures only
+once a thread outside every request found every such row of it and committed that finding with a commit that waits for
+the disk (`agent_hub.subscriptions.orders`), so no figure leaves before its read is durable, and no request waits for
+the disk. The same thread confirms the rows of such reads that order nothing (`orders.unordered`: a fetch, a page told
+to repeat its read, a request that takes a failure). Where it finds a row missing, it drops the windows of that row
+(`forget`): the next read of the key stores a row of its own instead of counting as a repeat of the lost one, and no
+`audit.repeat` row names a position another row took. Such reads have windows of their own (`_key`): a read of
+the same key that holds figures never counts as a repeat of a row that may not be on the disk yet. Every other read
+commits as before.
+
 The reads a runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`) go through
 the same windows: the push appends the first row of a key in its own transaction, and after its commit opens the
 window (`opened`) or counts the read in the window that was open (`repeat_window`, `count`).
@@ -88,6 +105,90 @@ from agent_hub.auth.keys import Principal
 from agent_hub.clock import Clock, system_clock
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
+
+DEFERRED_KEY = "agent_hub.read_deferred"
+"""The scope key of a request's `Deferred`, set by its route."""
+NO_WAIT = "SELECT pg_catalog.set_config('synchronous_commit', 'off', true)"
+"""The commit of this transaction alone does not wait for the disk (module docstring, "A read whose answer holds no
+figure")."""
+
+
+@dataclass(frozen=True)
+class Stored:
+    """What only one stored first row is (module docstring, "A read whose answer holds no figure"): appended to the
+    chain, its `seq` and its `hash`, which names its content and the row before it; waiting for its place, its `id` in
+    `hub.audit_read_wait` with its time and its actor, which rows are never deleted from and which a pass only marks as
+    appended (`agent_hub.audit.readwait`)."""
+
+    seq: int | None = None
+    hash: str | None = None
+    waiting: int | None = None
+    at: datetime | None = None
+    actor: UUID | None = None
+
+
+PRESENT = (
+    "SELECT true, r.n FROM unnest(%s::bigint[], %s::text[]) WITH ORDINALITY AS r(seq, hash, n)"
+    " JOIN hub.audit a ON a.seq = r.seq AND a.hash = r.hash"
+    " UNION ALL SELECT false, r.n FROM unnest(%s::bigint[], %s::timestamptz[], %s::uuid[]) WITH ORDINALITY"
+    " AS r(id, at, actor, n) JOIN hub.audit_read_wait w"
+    " ON w.id = r.id AND w.at = r.at AND w.actor_id IS NOT DISTINCT FROM r.actor"
+)
+"""The rows of a list of `Stored` that are there, each by its place in its list (`present`): one statement by the
+primary keys of both tables, which matches the whole identity of each row."""
+
+
+def present(connection: Any, rows: Iterable[Stored]) -> set[Stored]:
+    """The rows of `rows` the caller's transaction sees (`PRESENT`)."""
+    chained = [row for row in rows if row.seq is not None]
+    waiting = [row for row in rows if row.seq is None and row.waiting is not None]
+    if not chained and not waiting:
+        return set()
+    found = connection.execute(
+        PRESENT,
+        (
+            [row.seq for row in chained],
+            [row.hash for row in chained],
+            [row.waiting for row in waiting],
+            [row.at for row in waiting],
+            [row.actor for row in waiting],
+        ),
+    ).fetchall()
+    return {(chained if in_chain else waiting)[place - 1] for in_chain, place in found}
+
+
+@dataclass(eq=False)
+class Deferred:
+    """What a route says of its request's read (module docstring, "A read whose answer holds no figure"): with an answer
+    of one of `statuses` it holds no figure, or only figures whose read is on the disk already, so its row may commit
+    without waiting for the disk. The pipeline calls `recorded` with the identity of the row once the read is recorded
+    so (`Stored`), and else `settle`: `abandoned` runs then, once."""
+
+    statuses: frozenset[int]
+    on_recorded: Callable[[Stored | None], None] | None = None
+    on_abandoned: Callable[[], None] | None = None
+    settled: bool = False
+
+    def recorded(self, row: Stored | None) -> None:
+        if not self.settled:
+            self.settled = True
+            if self.on_recorded is not None:
+                self.on_recorded(row)
+
+    def settle(self) -> None:
+        if not self.settled:
+            self.settled = True
+            if self.on_abandoned is not None:
+                self.on_abandoned()
+
+
+@dataclass(frozen=True)
+class Recorded:
+    """A read that is recorded: `row` is what the first row of its window is when that row committed without waiting
+    for the disk, else None."""
+
+    row: Stored | None = None
+
 
 LOG = logging.getLogger("agent_hub.readlog")
 READ_WINDOW_SECONDS = 300.0
@@ -205,6 +306,19 @@ class _Window:
     repeats: int = 0
     failed: bool = False
     stored: threading.Event = field(default_factory=threading.Event)
+    lazy: Stored | None = None
+    """What the first row is when it committed without waiting for the disk (`Stored`)."""
+
+
+LAZY = "lazy"
+"""Marks the key of a read whose row commits without waiting for the disk (`_key`)."""
+
+
+def _key(row: AuditRow, query: str, lazy: bool) -> Key:
+    """The key of a read's window: `read_key`, and for a read whose first row commits without waiting for the disk a key
+    of its own (module docstring)."""
+    key = read_key(row, query)
+    return (LAZY, *key) if lazy else key
 
 
 def _recorded(window: _Window) -> bool:
@@ -255,11 +369,12 @@ class ReadLog:
         lengths, read without the lock and without a walk; a figure may be one window behind)."""
         return len(self._open), len(self._ended)
 
-    def admit(self, row: AuditRow, query: str = "") -> None:
+    def admit(self, row: AuditRow, query: str = "", *, lazy: bool = False) -> Recorded:
         """Record one read (validated now; `query` is its `query_key`): append the first row of its key, or count a
-        repeat once that row is stored. Raises when the read is not recorded (the answer must not leave the hub)."""
+        repeat once that row is stored. Raises when the read is not recorded (the answer must not leave the hub).
+        `lazy`: the first row commits without waiting for the disk (module docstring)."""
         validate_row(row)
-        key = read_key(row, query)
+        key = _key(row, query, lazy)
         now = self._monotonic()
         with self._lock:
             found = self._open.get(key)
@@ -278,9 +393,9 @@ class ReadLog:
                 with self._lock:
                     found.repeats -= 1
                 raise ReadNotStored(row.action)
-            return
+            return Recorded(found.lazy)
         try:
-            first, first_seq, waiting = self._store_first(row)
+            first, first_seq, waiting, stored = self._store_first(row, lazy=lazy)
         except BaseException:
             with self._lock:
                 mine.failed = True
@@ -292,39 +407,72 @@ class ReadLog:
             mine.first = first  # placed: the repeats carry exactly the IDs of the first row (review M1)
             mine.first_seq = first_seq
             mine.waiting = waiting
+            mine.lazy = stored
         mine.stored.set()
+        return Recorded(stored)
 
-    def repeated(self, row: AuditRow, query: str = "") -> bool:
+    def repeated(self, row: AuditRow, query: str = "", *, lazy: bool = False) -> Recorded | None:
         """Count a read whose key has an open window with its first row stored, from memory alone: the event loop calls
-        it, so the many polls of a device take no worker thread for it (ADR-1191). False, with nothing counted, for
-        every other read: `admit` records it."""
+        it, so the many polls of a device take no worker thread for it (ADR-1191). None, with nothing counted, for
+        every other read: `admit` records it. `lazy` as for `admit`."""
         validate_row(row)
-        key = read_key(row, query)
+        key = _key(row, query, lazy)
         now = self._monotonic()
         with self._lock:
             found = self._open.get(key)
             if found is None or not _recorded(found) or now - found.opened >= self.window:
-                return False
+                return None
             found.repeats += 1
-            return True
+            return Recorded(found.lazy)
 
-    def _store_first(self, row: AuditRow) -> tuple[AuditRow, int | None, int | None]:
+    def forget(self, lost: Iterable[Stored]) -> None:
+        """Drop the windows whose first row committed without waiting for the disk and is not there (module docstring):
+        a crash of the database lost it, so the next read of its key stores a row of its own, and no repeat row names
+        the `seq` or the waiting `id` that another row has now. Their repeats are lost and named in the log."""
+        gone = set(lost)
+        with self._lock:
+            keys = [key for key, window in self._open.items() if window.lazy in gone]
+            ended = [window for window in self._ended if window.lazy in gone]
+            repeats = sum(self._open[key].repeats for key in keys) + sum(window.repeats for window in ended)
+            for key in keys:
+                del self._open[key]
+            self._ended = [window for window in self._ended if window.lazy not in gone]
+        if keys or ended:
+            LOG.error(
+                "read log: %d first rows committed without waiting for the disk were lost; %d repeats with them",
+                len(keys) + len(ended),
+                repeats,
+            )
+
+    def _store_first(
+        self, row: AuditRow, *, lazy: bool = False
+    ) -> tuple[AuditRow, int | None, int | None, Stored | None]:
         """Store the first row of a key in a transaction of its own, committed before the read's answer leaves: a read
         (`read.*`) is appended to the chain at once when the audit lock is free, else stored to wait for its place
         (`agent_hub.audit.readwait`), so it never waits for a writer of the chain (ADR-1191); so is a write log row of
         a route of `readwait.ROUTES` (`readwait.deferrable_write`, ADR-1191 V51, ML-20); every other row (the write
         log's of every other route) is appended as before. The stored row, its `seq` when appended, its waiting `id`
-        when not."""
+        when not, and with `lazy`, whose commit does not wait for the disk (module docstring), what only this row is
+        (`Stored`)."""
         with transaction(self._pool) as connection:
-            placed = place(connection, row)
-            if not (placed.action.startswith(DEFERRABLE) or readwait.deferrable_write(placed)):
-                stored = append_audit(connection, placed)
-                return stored.row, stored.seq, None
-            appended = try_append_audits(connection, [placed])
-            if appended is not None:
-                return appended[0].row, appended[0].seq, None
-            prepared = prepare(placed)  # in the request's context: its acting agent (`chain.ACTING_AGENT`)
-            return prepared, None, readwait.store(connection, prepared)
+            if lazy:
+                connection.execute(NO_WAIT)
+            first, seq, waiting, stored = self._first_row(connection, row)
+        return first, seq, waiting, stored if lazy else None
+
+    @staticmethod
+    def _first_row(connection: Any, row: AuditRow) -> tuple[AuditRow, int | None, int | None, Stored]:
+        """The first row of a key placed and stored in the caller's transaction (`_store_first`)."""
+        placed = place(connection, row)
+        if not (placed.action.startswith(DEFERRABLE) or readwait.deferrable_write(placed)):
+            appended = append_audit(connection, placed)
+            return appended.row, appended.seq, None, Stored(seq=appended.seq, hash=appended.hash)
+        found = try_append_audits(connection, [placed])
+        if found is not None:
+            return found[0].row, found[0].seq, None, Stored(seq=found[0].seq, hash=found[0].hash)
+        prepared = prepare(placed)  # in the request's context: its acting agent (`chain.ACTING_AGENT`)
+        waiting = readwait.store(connection, prepared)
+        return prepared, None, waiting, Stored(waiting=waiting, at=prepared.at, actor=prepared.actor_id)
 
     def repeat_window(self, row: AuditRow, query: str = "") -> _Window | None:
         """For a read whose row the caller appends inside a transaction of its own (the reads a runner reports through

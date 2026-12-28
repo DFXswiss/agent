@@ -36,6 +36,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load
+from agent_hub.subscription_kinds import BY_PROGRAM
 from agent_hub.subscriptions import shared, verdict
 from agent_hub.subscriptions.store import readings_of
 from agent_hub.subscriptions.verdict import VERIFIED
@@ -43,7 +44,6 @@ from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 FIRST, SECOND = combinations.CLAUDE_CODE, combinations.CODEX
-SECOND_KIND = "openai_subscription"
 NOBODY = UUID(int=0)
 """The session the placements are counted for: none yet, so no session is left out."""
 UNUSABLE, REFUSED = "unusable", "refused"
@@ -195,13 +195,15 @@ def _first(connection: Connection, org: UUID, platform: PlatformState | None) ->
 
 
 def _second(connection: Connection, org: UUID, platform: PlatformState | None) -> Pool:
-    """The second program's: the organization's primary login and its further ones, those the hub verified."""
-    primary = access.org_record(connection, org, SECOND_KIND)
-    records = [*(() if primary is None else (primary,)), *shared.org_further(connection, org, SECOND_KIND)]
-    judged = verdict.of_records(connection, ((record, org) for record in records), platform, kinds=(SECOND_KIND,))
+    """The second program's: the organization's primary login and its further ones, each while its use names the
+    organization, as the walk reads them (`access.org_record`, `shared.org_further`), and those the hub verified."""
+    entry = BY_PROGRAM[SECOND]
+    primary = access.org_record(connection, org, entry.kind)
+    records = [*(() if primary is None else (primary,)), *shared.org_further(connection, org, entry.kind)]
+    judged = verdict.of_records(connection, ((record, org) for record in records), platform, kinds=(entry.kind,))
     records = [record for record in records if judged[record] == VERIFIED]
     readings = readings_of(connection, records)
-    family = (limits.own_key(org, combinations.OPENAI),)
+    family = (limits.own_key(org, entry.family),)
     return Pool(
         [
             Access(SECOND, org, record, readings.get(record), family if record == primary else (), record != primary)

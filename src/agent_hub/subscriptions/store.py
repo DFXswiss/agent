@@ -26,8 +26,8 @@ readings are kept with the record (`subscription_quota`), those of its primary o
   record. `need` is what the record needs before it can be measured or used again (`{cause, blocker, since}`,
   `need_of`): the measuring device's (`agent_hub.subscriptions.need`), else a login by its owner while the provider
   refuses it (a `blocked` limit of `agent_hub.models.limits`: a further record's by its ID, the primary record's by
-  `limits.own_key`) or for an unreadable reading that came without a need and without a stored one; null when it needs
-  nothing.
+  `limits.own_key`) or for a reading the provider refused and that came without a need (the hub's own cause
+  `unreadable`); null when it needs nothing.
   `reading_of(...)`: that reading of one record (also
   of another owner's record, for the usage overview of ADR-103); `readings_of(...)` those of many further records in
   one read (the subscriptions of other owners of the list and the summary, ADR-703); `readings_for(...)` those of any
@@ -74,9 +74,10 @@ from agent_hub.errors import HubError
 from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
-from agent_hub.models.quotas import further_state, own_usage
-from agent_hub.subscriptions import need
+from agent_hub.models.quotas import further_state, own_usage, unread
+from agent_hub.subscriptions import need, outcomes
 from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.subscriptions.reported import by_owner
 from agent_hub.subscriptions.shared import released_in, walk_kinds
 from agent_hub.usage.routes import quota_rows
 
@@ -131,6 +132,12 @@ def owner_records(connection: Connection, owner: UUID, kind: str = SUBSCRIPTION)
         (owner, kind),
     ).fetchall()
     return [identity_of(row) for row in rows]
+
+
+def listed(connection: Connection, identities: Sequence[Identity]) -> list[Identity]:
+    """Those of `identities` a list shows (`outcomes.LISTED`), in their order: what a page is cut from and counts."""
+    unlisted = outcomes.pending(connection, [identity.id for identity in identities])
+    return [identity for identity in identities if identity.id not in unlisted]
 
 
 def place(identity: Identity) -> tuple[int, int]:
@@ -228,7 +235,7 @@ def readings_for(connection: Connection, records: Sequence[tuple[UUID, UUID, str
     return found
 
 
-PROVIDER_REFUSED, UNREADABLE, MANUAL = "provider_refused", "unreadable", "manual"
+PROVIDER_REFUSED, UNREADABLE, MANUAL = "provider_refused", need.UNREADABLE, need.MANUAL
 """The causes the hub derives itself (`need_of`) and their blocker: a login by the owner."""
 
 
@@ -245,17 +252,20 @@ def need_of(
       an answered request that shows its current version works after the block - unless the block is confirmed
       (`agent_hub.models.limits`, "A record that works again") -, never a reset. It is never stored, so it ends with
       the block;
-    - else, for a reading that could not be read and came without a need, a login by its owner since that reading
-      (cause `unreadable`, blocker `manual`): the usage endpoint refused the reading alone (`403`), so the record may
-      still work, or an older device reported it, which names no need. A stored need wins, also while the platform's own
-      login runs (blocker null) or after it stopped at a check for humans (`human_check`). The hub cannot see whether
-      the sealed record still holds a token, so this need also stands for a record whose token its owner removed after
-      such a reading (the browser's former rule asked only when the opened record held one): it asks for a login until
-      a device reads the subscription again."""
-    if stored is not None:
+    - else, for a reading its provider refused and that came without a need, a login by its owner since the first
+      refusal (cause `unreadable`, blocker `manual`): the usage endpoint refused the reading alone (`403`), so the
+      record may still work, or an older device reported it, which names no need. It is the hub's own stored need
+      (`need.refused`), or derived from the reading for one from before the hub stored it. A need the device reported
+      wins, also while the platform's own login runs (blocker null) or after it stopped at a check for humans
+      (`human_check`). The hub cannot see whether the sealed record still holds a token, so this need also stands for a
+      record whose token its owner removed after such a reading (the browser's former rule asked only when the opened
+      record held one): it asks for a login until a device reads the subscription again."""
+    if stored is not None and stored["cause"] != UNREADABLE:
         return stored
     if blocked is not None:
         return {"cause": PROVIDER_REFUSED, "blocker": MANUAL, "since": format_time(blocked)}
+    if stored is not None:
+        return stored
     if reading is None or not reading["unreadable"]:
         return None
     return {"cause": UNREADABLE, "blocker": MANUAL, "since": reading["fetched_at"]}
@@ -307,23 +317,33 @@ def rows_for(
     keys = {identity.id: access_keys(identity) for identity in records}
     asked = [own, *(key for found in keys.values() for key in found)]
     active = limits.active(connection, asked, now) if held is None else held
+    owned = {identity.id for identity in records if by_owner(identity.kind, identity.primary)}
+    own_reading = _primary_reading(connection, user) if owned else None
+    read = {i.id: own_reading if i.id in owned else readings.get(i.id) for i in records}
+    # a record is listed only with an outcome of its measurement (ADR-1892 section 6d): its reading, its failure or both
+    # and only as a finished one with an address (`outcomes.LISTED`, section 6e)
+    failed = outcomes.failures(connection, read)
+    unlisted = outcomes.pending(connection, read)
     found = []
     for identity in records:
+        reading = read[identity.id]
+        if identity.id in unlisted:
+            continue
         its = [limit for key in keys[identity.id] for limit in active.get(key, [])]
         blocked = blocked_since(its)
         if identity.primary and identity.kind == SUBSCRIPTION:
-            reading = _primary_reading(connection, user)
             state, fable = (
                 None if reading is None else own_usage(connection, user, reading["windows"], now, fable=f, held=its)
                 for f in (False, True)
             )
         else:
-            reading = readings.get(identity.id)
             # the state everybody reads, with the limit the hub keeps centrally (ADR-818 section 6)
             windows, limit = None if reading is None else reading["windows"], limits.state(its)
             state = further_state(windows, now, limit)
             fable = further_state(windows, now, limit, fable=True)
+        state, fable = unread(state, reading), unread(fable, reading)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
+        row["failure"] = outcomes.beside(failed.get(identity.id), reading)
         wanted = need_of(needs.get(identity.id), reading, blocked)
         found.append({**row, "duplicate": identity.primary and identity.kind in duplicate, "need": wanted})
     return found
@@ -446,31 +466,37 @@ class FamilyRecord:
     family: str
     identity: Identity
     reading: dict[str, Any] | None
+    failure: dict[str, Any] | None = None
+    """Why its newest measurement gave no reading (`outcomes.beside`)."""
     need: dict[str, Any] | None = None
 
 
 FAMILY_RECORDS = (
     "SELECT "
     + ", ".join(f"c.{column.strip()}" for column in IDENTITY_COLUMNS.split(","))
-    + ", q.windows, q.unreadable, q.fetched_at, q.device_id, n.cause, n.blocker, n.since FROM hub.credential c"
+    + ", q.windows, q.unreadable, q.fetched_at, q.device_id, x.cause, x.failed_at, n.cause, n.blocker, n.since"
+    " FROM hub.credential c"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
-    " LEFT JOIN hub.subscription_need n ON n.credential_id = c.id"
-    " WHERE c.owner_id = %s AND c.kind = ANY(%s) ORDER BY c.kind, c.is_primary DESC, c.id"
+    " LEFT JOIN hub.subscription_failure x ON x.credential_id = c.id"
+    " LEFT JOIN hub.subscription_need n ON n.credential_id = c.id AND n.cause <> ALL(%s::text[])"
+    f" WHERE c.owner_id = %s AND c.kind = ANY(%s) AND {outcomes.LISTED}"
+    " ORDER BY c.kind, c.is_primary DESC, c.id"
 )
 """Every own subscription login of a further program's family of the owner with its newest reading and its stored
-need, in one read (`family_records`), of each kind the primary one first, by the index `credential_owner_kinds`."""
+need, in one read (`family_records`), of each kind the primary one first, by the index `credential_owner_kinds`. A need
+of a record in no list (`outcomes.UNSHOWN`) is none (`need.of_owner`)."""
 
 
 def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
-    """The owner's own subscription logins of the further programs' families (`FAMILY_KINDS`), the primary one and the
-    further ones, by kind, each with its newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`,
-    `unreadable`, `windows`) and its stored need: the rows of "My subscriptions" of the second agent program
-    (`agent_hub.subscriptions.summary.program_rows`)."""
+    """The listed own subscription logins (`outcomes.LISTED`) of the further programs' families (`FAMILY_KINDS`), the
+    primary one and the further ones, by kind, each with its newest reading in the form of `rows_for` (`fetched_at` as
+    text, `device_id`, `unreadable`, `windows`) and its stored need: the rows of "My subscriptions" of the second agent
+    program (`agent_hub.subscriptions.summary.program_rows`)."""
     width = len(IDENTITY_COLUMNS.split(","))
     found = []
-    for row in connection.execute(FAMILY_RECORDS, (owner, list(KIND_FAMILIES))).fetchall():
+    for row in connection.execute(FAMILY_RECORDS, (list(outcomes.UNSHOWN), owner, list(KIND_FAMILIES))).fetchall():
         identity = identity_of(row[:width])
-        windows, unreadable, fetched, device, cause, blocker, since = row[width:]
+        windows, unreadable, fetched, device, failed, failed_at, cause, blocker, since = row[width:]
         reading = (
             None
             if fetched is None
@@ -481,8 +507,11 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
                 "windows": [] if windows is None else list(windows),
             }
         )
+        named = None if failed is None else {"cause": str(failed), "at": format_time(failed_at)}
+        failure = outcomes.beside(named, reading)
         wanted = None if cause is None else need.body(cause, blocker, since)
-        found.append(FamilyRecord(KIND_FAMILIES[identity.kind], identity, reading, wanted))
+        family = KIND_FAMILIES[identity.kind]
+        found.append(FamilyRecord(family, identity, reading, failure=failure, need=wanted))
     return found
 
 

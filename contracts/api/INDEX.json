@@ -3913,7 +3913,7 @@
       "method": "GET",
       "path": "/v1/workgroups/{wg}/hub-leads",
       "name": "workgroup-hub-leads",
-      "section": "4.15",
+      "section": "4.5",
       "auth": "browser",
       "rights": [
         "wg:read"
@@ -3932,7 +3932,7 @@
       "method": "PUT",
       "path": "/v1/workgroups/{wg}/hub-leads",
       "name": "workgroup-hub-leads-put",
-      "section": "4.15",
+      "section": "4.5",
       "auth": "browser",
       "rights": [
         "org:admin"
@@ -6447,6 +6447,42 @@
       "read_resource": null,
       "streaming": false,
       "owner": "KOR-69"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/subscription-addresses",
+      "name": "device-subscription-addresses-list",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_eligible"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-subscription-addresses-list.request.json",
+      "response": "api/device-subscription-addresses-list.response.json",
+      "read_resource": "device.subscription_addresses",
+      "streaming": false,
+      "owner": "PR-3327"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/subscriptions/{id}/addresses",
+      "name": "device-subscription-addresses",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_eligible"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-subscription-addresses.request.json",
+      "response": "api/device-subscription-addresses.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "PR-3327"
     },
     {
       "method": "GET",
