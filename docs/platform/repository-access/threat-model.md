@@ -171,7 +171,8 @@ All of these are closed by RA-07 unless another package is named; until then the
 - **T74:** the list of a workgroup is sealed, so a person of the workgroup publishes it, and one writer is enough.
   Whatever that person adds would become an assignment for the whole workgroup, also after the admins looked at the proposal.
   Therefore an admin confirms one version with its source event, its repository IDs and its exclusions.
-  The cutover applies exactly that version, and nothing of the proposal when it has changed since (sections 2.9 and 10.3 of the specification).
+  The cutover applies the newest confirmation and can only narrow it: what was added since is reported to the admins and never assigned (sections 2.9 and 10.3 of the specification).
+  So a later change by a writer neither opens a repository nor takes the confirmed ones from the workgroup.
   Without the confirmation the severity would be high.
 - **T56:** GitHub keeps the objects of a fork network together.
 

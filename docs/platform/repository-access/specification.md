@@ -270,7 +270,8 @@ History: `hub.keep_row('wg','wg_id','wg_id','','','')`.
 - An admin confirms in person the version the page shows (R26); while the live `digest` is another one, the answer is `409 stale`, and nothing is confirmed.
   An `unknown` or `disputed` list cannot be confirmed.
 - The page shows who published the list and when, what has come and gone since the last confirmation, and which entries the workgroup never used.
-- A later publication, exclusion or recomputation changes no confirmation; it makes another version, which an admin confirms again.
+- A later publication, use or exclusion changes no confirmation, and the confirmation stays in force: the cutover applies the newest one, narrowed as section 10.3 says.
+  What is new since then is never assigned by it; the page offers the admin the newer version to confirm.
 - A repository the connection reaches for the first time after a confirmation does not enter the proposal of that workgroup, unless a task of it used the repository.
   It is a new repository and stays closed until it is assigned, so new repositories do not force every workgroup to be confirmed again.
 - R9, R11, R26, the job and the migration first lock the workgroup's row of `hub.repository_cutover_count`, so version and contents always fit together.
@@ -380,7 +381,7 @@ Strictness, where several workgroups differ:
 
 - Indexes: `(request_id) WHERE ended_at IS NULL`; `(task_id, held_at DESC)`; `(device_id) WHERE ended_at IS NOT NULL AND told_at IS NULL`.
 - A hold has no deadline of its own: it ends with `expires_at` of its request, also when it joined on the last day.
-- A request has at most 500 open holds; a further operation is refused with the text of section 7.4.
+- A workgroup has at most 500 open holds over all its requests, so one transaction can end them all; a further operation is refused with the text of section 7.4.
 - History: `hub.keep_row('task','task_id','operation_id,request_id','','','')`.
 
 ### 2.13 Deploy targets (RA-09)
@@ -963,7 +964,10 @@ The way is the central executor of ADR-538, so the minting on devices ends with 
 - The device asks again after `retry_after_seconds`, 60 at most; an assignment also sends the content-free hint `repository_access` to the device, so the operation usually goes on within a second.
   The hint is only an accelerator: a lost one costs a minute.
 - **The assignment ends the hold.**
-  The transaction that inserts the assignment ends every open request of that workgroup whose name resolves to the record, and every hold on them.
+  The transaction that inserts the assignment ends every open request of that workgroup whose name resolves to the record, old names included, and every hold on them.
+  Nothing of it is left to a job, whoever inserts: R4, R18, the job `repositories.resolve` or the cutover.
+  The transaction that gives an assigned record a further name does the same for that name.
+  A request whose deadline has passed ends as `lapsed` instead, also when the job has not run yet.
   An operation that waits for two repositories goes on when both are assigned.
 - **When the session's turn or the session has ended meanwhile**, the hub sends a notice of the new kind `repository` (ADR-1316 P4, `src/agent_hub/notices/`): it wakes the task's main session, names the operation type and says that the repository is released now, or refused.
   A session that is gone is started again as `openpulls.store.start_main` does it today.
@@ -982,6 +986,8 @@ The way is the central executor of ADR-538, so the minting on devices ends with 
   - `lapsed`: its holds end as `lapsed`, and the operation ends in the same way.
 - **An ended hold is final.**
   The runner's next ask with the same operation ID gets the outcome and never opens a new request or a new hold.
+  After `assigned` the ask is judged by the live assignment; if that was removed meanwhile, the operation ends with `repository_not_released` and is not held again.
+  No later removal, withdrawal or deadline changes the outcome of a request or a hold, and the notice names the stored outcome.
   An operation that waited for two repositories ends as soon as one of them ends otherwise than `assigned`; its other hold ends as `ended` in the same transaction, and the other request goes on without it.
 - **Notices.**
   Every end sends the hint `repository_access` to the device; where turn or session has ended, the notice `repository` above says "released" or "not released".
@@ -990,7 +996,9 @@ The way is the central executor of ADR-538, so the minting on devices ends with 
   After a withdrawal or a lapse it opens a new request with a deadline of its own.
   The exception is a task whose hold ended by a withdrawal in the last 24 hours: it gets the refusal, as after a refused request, so an agent does not repeat it in a loop.
 - **Two at the same time.**
-  Joining, deciding, withdrawing, lapsing and assigning lock the request's row first, several in the order of their IDs.
+  Joining, deciding, withdrawing, lapsing and assigning take the workgroup's advisory lock for requests first, before every other lock, and then the rows of the requests in the order of their IDs.
+  So whichever commits first decides, and the second finds the request ended: a withdrawal after the assignment is `409 decided`, an assignment after the withdrawal is made and changes no ended hold.
+  An ask runs S1 again once it holds the lock, so no request is opened beside an assignment.
   An operation that meets a request that has just ended does not join it and is judged anew.
 - Restart of the device, restart of the hub and a restored checkpoint change nothing: the hold is a row, and the runner asks again.
 
@@ -1399,7 +1407,7 @@ Every route and body gets its entry in `contracts/` (changed in the source the c
 | S6 repositories of a workgroup | R7 | one page | unique assignment |
 | S7 proposal of the organization | R10 | one page of entries, and at most 200 stored rows of counts | `(org_id, wg_id, name)`, `(org_id, wg_id)` |
 | S8 open requests | R14 to R18 | one page | the three indexes of section 2.11 |
-| S9 end of the holds of a request | R4, R16, R18 | open holds of the ended requests | `(request_id) WHERE ended_at IS NULL` |
+| S9 end of requests with their holds | R4, R16, R18 | at most 50 open requests and 500 open holds of the workgroup | `(request_id) WHERE ended_at IS NULL` |
 | S10 due requests with their holds | job every minute, one request per transaction | | `(expires_at) WHERE state = 'open'` |
 | S11 stored figures of a reader | every route that shows a figure | the reach row, and one row per number | keys of section 2.17 |
 | S12 chart | `/pulls/open-history` | the reach row, and at most 31 rows of one line | unique key of `core_pull_open_day` |
@@ -1408,8 +1416,8 @@ Every route and body gets its entry in `contracts/` (changed in the source the c
 
 - No route calls GitHub, waits for a device or builds a derived row (E-101).
 - No statement of a route counts, adds up or groups: a test reads the statements of the routes of section 6.2 and fails on an aggregate function that is not entered with its reason.
-- R16 and R18 end all holds of their one request, at most 500, in their own transaction.
-  R4 can end several requests under different names of one repository: it ends the first in its transaction, and the job the others, whose operations the live assignment lets go on meanwhile.
+- R4, R16 and R18 end every request concerned with all its holds in their own transaction; the bounds of the workgroup, 50 open requests and 500 open holds, keep it within 100 ms.
+  RA-08 and RA-05 measure it at both bounds.
 - The figures are measured at the hub per single request (ADR-1191) before each package leaves its pull request.
 
 ## 9. Command line and web
@@ -1464,9 +1472,9 @@ RA-05, RA-06 and RA-07 follow each other in the same release or in directly foll
 | before RA-05 | as today: the sealed list on the device | all of today |
 | after RA-05 | the hub, for every operation of a task | hub executors, read routes, deploy targets |
 | after RA-06 | also the hub's own work | read routes, deploy targets |
-| after RA-07 | also every way out | deploy targets, wide tokens |
-| after RA-09 | also rollouts of a named target | unnamed deploy targets, wide tokens |
-| after RA-10 | every rollout | wide tokens |
+| after RA-07 | also every way out | deploy targets, wide tokens, minting on devices |
+| after RA-09 | also rollouts of a named target | unnamed deploy targets, wide tokens, minting on devices |
+| after RA-10 | every rollout | wide tokens, minting on devices |
 | after RA-11 and RA-12 | also the tokens themselves | what `threat-model.md` calls not closable |
 
 What each package closes, by the numbers of `threat-model.md`:
@@ -1478,7 +1486,14 @@ What each package closes, by the numbers of `threat-model.md`:
 - **RA-09:** T24 for a target that names its repository, and RA-10 for the others.
 - **RA-11 and RA-12:** the rest of T3, and the manipulated device.
 
-No single package protects a repository: the full protection of the reach stands once RA-05 to RA-09 are deployed.
+No single package protects a repository.
+**Once RA-05 to RA-09 are deployed**, the hub decides the operations of tasks, its own work, every read route and way out, and the rollout of every target that names its repository.
+Still open then:
+
+- the rollout of a deploy target without a named repository, until RA-10 (T24);
+- tokens of the reader App and of the controller of checks that reach more than one repository, until RA-11 (T3);
+- the minting of tokens on devices, so a manipulated device can pass the decision, until RA-12 (section 6 of the threat model, point 6);
+- for good, what the threat model calls not closable, for example a key from the vault used in a VM (T67) and copies made before.
 
 ### 10.2 Before the cutover
 
@@ -1493,7 +1508,8 @@ No single package protects a repository: the full protection of the reach stands
 The condition for releasing RA-05 to an environment is a query with the result 0 there, the sum of:
 
 - not archived workgroups whose list state is `unknown` or `disputed`;
-- not archived workgroups without a confirmation of the newest version, compared by `digest`, because withholding an entry would interrupt somebody's work;
+- not archived workgroups without a confirmation of the newest version, compared by `digest`, because an entry that is not assigned could interrupt somebody's work;
+  a change after this query costs a workgroup nothing that was confirmed (section 10.3);
 - rule rows of a proposed repository with an entry in `undecided`, because a missing choice or stopped merges would interrupt somebody's work (R13 empties `undecided`, because it sets every rule);
 - active devices without the runner release.
 
@@ -1501,17 +1517,24 @@ The condition for releasing RA-05 to an environment is a query with the result 0
 
 It runs in one transaction of the deployment of RA-05:
 
-1. It locks the rows of `hub.repository_cutover_count`, so nothing is published, excluded or confirmed beside it, and checks each confirmation; it computes no list.
-   A confirmation is **valid** when its `digest` is that of the live proposal, its source event is the workgroup's newest `settings.workgroup` event, and the list is neither `unknown` nor `disputed`.
-2. **It applies exactly the confirmed version.**
-   For a valid confirmation it inserts one assignment with `origin = 'cutover'` per ID in `repository_ids`, and sets `applied_at` on confirmation and entry.
+1. **It locks before it reads.**
+   Per workgroup it locks the row of `hub.repository_cutover_count` first, as every writer does, then its published list, its confirmation, its proposal entries and with them the exclusions.
+   Checking and assigning happen under these locks and commit together, so a publication, an exclusion or a confirmation is either complete before the cutover or finds it done (`409 applied`).
+2. **It applies the newest confirmation of each workgroup, and only narrows it.**
+   It inserts one assignment with `origin = 'cutover'` per ID in `repository_ids`, and sets `applied_at` on confirmation and entry.
+   Left out are:
+   - what an admin excluded since;
+   - what the newest published list no longer names; an empty list names everything, and a disputed one takes nothing away;
+   - a record that is gone.
+
    Assignments admins made before stay.
+   Another `digest` than the confirmed one does not matter here: a settings save or the first use of another repository takes nothing from the workgroup.
 3. It sets `effective_at` on the rule rows, computed from the assigned workgroups with the strictness of section 2.10; a row an admin already set keeps the admin's values.
-4. **A workgroup without a valid confirmation gets none of its proposal entries**, also not the repositories it verifiably used; assignments admins made stay.
-   - At a regular release this cannot occur, because the condition of section 10.2 is checked right before, so nobody is interrupted.
-   - The migration does not fail on it, because a failed migration would stop the deployment for everybody.
-   - The hub notifies the admins at its start and names the workgroup; what its tasks then ask for waits and is released in one step.
-5. It counts, per workgroup, the assignments made and the entries not applied into one audit row, with the ID and the digest of the confirmation.
+4. **What is new since the confirmation is never assigned.**
+   It is reported to the admins at the hub's start, and from then on follows the normal rule: a new repository for the admins, and a request once somebody asks for it or a task needs it.
+5. **Only a workgroup that was never confirmed gets nothing**, apart from assignments admins made.
+   The condition of section 10.2 excludes it at a release; the migration does not fail on it, because that would stop the deployment for everybody, and the admins are told.
+6. It counts, per workgroup, the assignments made, the entries left out with the reason and the new ones into one audit row, with the ID and the digest of the confirmation.
 
 A name of a published list without a record is not assigned.
 It is shown to the admins as unresolved, before and after the cutover.
@@ -1524,13 +1547,16 @@ Its first use after the cutover is held and can be released in one step.
 "Reach before equals reach after plus what admins took out or did not confirm", per workgroup and repository:
 
 - **Test:** a database with confirmed workgroups of the list states `empty` and `listed`, a shared repository, a renamed one, an unresolved name, an excluded entry and an archived workgroup runs the migration; for every pair the test compares today's rule (`WorkgroupSettings.allows` and the reach of the connection) with `decide`.
-- **Test of the confirmation:** a list published after the confirmation adds a private repository, removes one, or is disputed; an admin excludes an entry; a workgroup was never confirmed.
-  In each case the workgroup gets no entry of its proposal, the admins are told, and the other workgroups get exactly their confirmed versions.
-  Publication, exclusion and confirmation also run against the migration at the same time, in both orders: no repository outside a valid confirmation is assigned.
+- **Test of the confirmation:** each of these happens between the confirmation and the migration, and also at the same time as the migration, in both orders:
+  - a settings save that changes no repository, and the first use of another one: every confirmed entry is assigned, and nothing new;
+  - a publication that adds a private repository: the confirmed entries are assigned, the new one is not and is reported to the admins;
+  - a publication that no longer names a confirmed repository, and an exclusion by an admin: that one is not assigned, all others are;
+  - a second publication that makes the list disputed, and a save nobody published yet: the confirmed entries are assigned;
+  - a workgroup that was never confirmed gets nothing, the admins are told, and the other workgroups get theirs.
 - **Query before:** `repository_ids` of the confirmations, per workgroup the sorted IDs and their number, kept in the release note.
 - **Query after:** the active assignments per workgroup.
-  Both must be equal, apart from repositories created or assigned in between, which the query names.
-- **In operation:** the number of new holds per workgroup in the first 24 hours; a hold on a repository with an entry in `hub.workgroup_repository_use` is a defect of the cutover and is looked at.
+  Both must be equal, apart from what section 10.3 leaves out and what admins assigned in between, which the query names.
+- **In operation:** the number of new holds per workgroup in the first 24 hours; a hold on a repository that was confirmed and not left out is a defect of the cutover and is looked at.
 
 ### 10.5 The way back
 
@@ -1726,6 +1752,9 @@ Deployed before RA-05.
     no request for a tip, a comparison or an object of the parent leaves the device, also not through the fork, and the operation is held;
   - the same operations with an assigned parent run as before and need no assignment of the fork;
   - `waiting` of a request equals its open holds after every change, for random orders of joining, assigning, refusing, withdrawing and lapsing, also at the same time;
+  - one assignment ends the requests under the current and two old names of the repository, with all their holds, in its transaction;
+  - with every job stopped, an assignment runs against a withdrawal and against the passing deadline, in both orders and for a request under an old name:
+    request and holds have one outcome, `waiting` is 0, retries and the notice give that outcome, and removing the assignment afterwards changes none of it;
   - an operation that joins on day 13 ends with the request on day 14, and every answer named that time;
   - a withdrawal ends the holds of all tasks on the request in its transaction, each session is told once, and the same operation ID opens no new request;
   - an operation that waits for two repositories ends when one request is withdrawn, and the other request counts one less;
@@ -1873,7 +1902,7 @@ They complete the frame of ADR-3765 and are not the owner's decisions.
 2. A request lasts 14 days, then it lapses with all its holds; a hold has no deadline of its own, and a withdrawal ends the holds too (section 4.5).
 3. The uses of a workgroup are recorded before the cutover, because the hub cannot know which repositories a person's own account reaches.
 4. The cutover assigns only what an organization admin confirmed in person, version by version; the release of RA-05 waits for every confirmation, so nobody is interrupted (section 10.2).
-   A workgroup whose confirmation is not valid at the migration gets none of its entries, and the migration does not fail (section 10.3).
+   The migration applies the newest confirmation, minus what was excluded or is no longer listed since, and assigns nothing new; only a workgroup that was never confirmed gets nothing (section 10.3).
 5. RA-08 is deployed before RA-05.
 6. Rules without an order of strictness are chosen by an admin, and the cutover waits for that choice and for every rule that would stop merges.
 7. A merge an admin asks for in person needs no assignment.

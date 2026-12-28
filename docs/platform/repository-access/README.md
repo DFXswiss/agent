@@ -63,6 +63,9 @@ The number is a name, not the place in the order: RA-08 is deployed before RA-05
 3. A person's own act on GitHub needs that person's reach, and a merge request in person needs their own write access to the repository.
 
 No package before RA-05 refuses anything.
-RA-05 assigns what every workgroup reaches today, as an admin confirmed it, and is released only when every confirmation is there, so no step locks anybody out.
-The full protection stands once RA-05 to RA-09 are deployed, and no revert takes back the check of a deployed package.
+RA-05 assigns what every workgroup reaches today, as an admin confirmed it, and is released only when every confirmation is there.
+A change after the confirmation takes nothing confirmed away, except what an admin excluded or the workgroup's own list no longer names, so no step locks a workgroup out.
+Once RA-05 to RA-09 are deployed, the hub decides the operations of tasks, its own work, every read route and way out, and the rollout of every target that names its repository.
+Still open then are deploy targets without a named repository (until RA-10), wide tokens (until RA-11), the minting of tokens on devices (until RA-12), and what the threat model calls not closable.
+No revert takes back the check of a deployed package.
 There is no feature switch: each package is active where it is deployed.
