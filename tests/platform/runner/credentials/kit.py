@@ -399,8 +399,11 @@ class Env:
             )
 
     async def cache_rows(self) -> list[tuple[Any, ...]]:
+        """What this device caches for the form without an ID: `(owner, kind, version, record)`."""
         return await self.rows(
-            "SELECT owner_id::text, kind, version, record FROM runner.credential_cache ORDER BY kind"
+            "SELECT owner_id::text, kind, version, record FROM runner.credential_cache"
+            " UNION ALL SELECT o.owner_id::text, o.kind, s.version, s.record FROM runner.own_order o"
+            " JOIN runner.subscription_cache s ON s.id = o.id ORDER BY kind"
         )
 
 

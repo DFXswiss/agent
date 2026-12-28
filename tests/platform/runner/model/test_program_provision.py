@@ -16,7 +16,7 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.model import access, ordered, orders, provision, selection, served
 from agent_runner.model.selection import load_catalog
 from agent_runner.sessions import records as session_records
@@ -141,8 +141,14 @@ def test_the_secret_and_account_of_the_family_records() -> None:
     assert provision.owner_account("claude_subscription", login) is None
     assert provision.owner_secret("openai_api_key", {"key": KEY}) == KEY
     assert provision.owner_secret("openai_api_key", {"key": "two words"}) is None
-    # a further subscription's fields concern the first program only
-    assert provision.owner_secret("openai_subscription", {**login, "name": "x"}) == TOKEN
+    # a record stored before `own_sessions` may have a name or a note and serves its owner; one with a use does not
+    assert provision.owner_secret("openai_subscription", {**login, "name": "x", "note": "n"}) == TOKEN
+    shared = {**login, "use": {"pool": False, "orgs": []}}
+    assert provision.owner_secret("openai_subscription", shared) is None
+    # the owner's sealed consent decides, as for the first program
+    assert provision.owner_secret("openai_subscription", {**shared, "own_sessions": True}) == TOKEN
+    for refused in (False, None, "true", 1):
+        assert provision.owner_secret("openai_subscription", {**login, "own_sessions": refused}) is None
 
 
 def test_the_upstreams_of_the_family_are_fixed_in_the_code() -> None:
@@ -217,7 +223,7 @@ def order(kind: str | None = "api_key", source: str = orders.OWN) -> orders.Orde
 @pytest.fixture
 def provide(monkeypatch: pytest.MonkeyPatch) -> Any:
     def run(env: Env, wanted: Desired, given: orders.Order, *, start: bool = True) -> access.Resolved:
-        async def opened(_env: Any, owner: str, kind: str) -> access.Opened | str:
+        async def opened(_env: Any, owner: str, kind: str, _record: str | None = None) -> access.Opened | str:
             assert owner == OWNER
             env.asked.append(kind)
             return env.opened
@@ -246,7 +252,7 @@ def test_a_family_outside_the_permitted_list_is_checked_on_the_direct_path(
     read the order is refused `logs_read` and nothing is opened; without it (and with no `outside_claims`) the start
     provisions the family's own record as before."""
 
-    async def opened(_env: Any, _owner: str, credential: str) -> access.Opened | str:
+    async def opened(_env: Any, _owner: str, credential: str, _record: str | None) -> access.Opened | str:
         env.asked.append(credential)
         return env.opened
 
@@ -604,7 +610,7 @@ def cached(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         found: tuple[int, dict[str, Any]] | None = state["rows"].get(kind)
         return found
 
-    async def opened(_env: Any, owner: str, kind: str) -> access.Opened | str:
+    async def opened(_env: Any, owner: str, kind: str, _record: str | None = None) -> access.Opened | str:
         return access.Opened(TOKEN, state["rows"][kind][0], ACCOUNT)
 
     async def stored(_env: Any, _session: Any) -> str | None:
@@ -622,6 +628,11 @@ def cached(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(gateways, "store_session", session)
     monkeypatch.setattr(gateways, "stored_program", stored)
+
+    async def by_id(_conn: Any, _record: str, _kind: str) -> None:
+        return None  # no record is kept by its ID here (`credentials/test_program_records.py` has those)
+
+    monkeypatch.setattr(subscriptions, "cached", by_id)
     monkeypatch.setattr(cache, "cached", row)
     monkeypatch.setattr(access, "owner_opened", opened)
     monkeypatch.setattr(access, "held", held)
@@ -838,7 +849,7 @@ def test_a_failed_switch_from_the_organizations_record_to_the_own_one_keeps_noth
     async def report(_env: Any, _session_id: str, _given: orders.Order, reason: str) -> None:
         reported.append(reason)
 
-    async def unreadable(_env: Any, _owner: str, _kind: str) -> str:
+    async def unreadable(_env: Any, _owner: str, _kind: str, _record: str | None) -> str:
         return access.UNUSABLE
 
     monkeypatch.setattr(ordered, "report", report)
@@ -889,7 +900,7 @@ def test_after_a_restart_the_kept_organizations_holder_decides_the_renewal_and_t
     async def report(_env: Any, _session_id: str, _given: orders.Order, reason: str) -> None:
         reported.append(reason)
 
-    async def unreadable(_env: Any, _owner: str, _kind: str) -> str:
+    async def unreadable(_env: Any, _owner: str, _kind: str, _record: str | None) -> str:
         return access.UNUSABLE
 
     async def unbound(_context: Any, _session_id: str) -> None:
@@ -1132,7 +1143,7 @@ def test_another_own_record_of_the_same_version_reaches_the_gateway(
     env, session = _renewal_env(monkeypatch, None)
     delivered = _guest(monkeypatch, env, ["ok"])
 
-    async def opened(_env: Any, owner: str, _kind: str) -> access.Opened:
+    async def opened(_env: Any, owner: str, _kind: str, _record: str | None) -> access.Opened:
         assert owner == OWNER
         return access.Opened("test-not-a-real-token-own-b", 5, ACCOUNT, "own-b")
 
@@ -1761,7 +1772,7 @@ def test_a_record_of_the_family_that_does_not_open_now_keeps_the_gateways_creden
     credential: the gateway keeps what it holds (`KEEP`), as for the first program's records."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
-    async def unusable(_env: Any, _owner: str, _kind: str) -> str:
+    async def unusable(_env: Any, _owner: str, _kind: str, _record: str | None) -> str:
         return access.UNUSABLE
 
     monkeypatch.setattr(access, "owner_opened", unusable)

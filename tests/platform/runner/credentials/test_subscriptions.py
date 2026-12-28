@@ -43,7 +43,7 @@ def test_a_record_is_verified_cached_opened_and_purged(store_dsn: str) -> None:
         record_id = hub.add(subscription_body(name="Team"), owner=ALICE)
         found = await subscriptions.fetch(env.context, record_id)
         assert found is not None
-        assert (found.id, found.owner, found.primary, found.version, found.epoch) == (record_id, ALICE, False, 1, 1)
+        assert (found.id, found.owner, found.unnamed, found.version, found.epoch) == (record_id, ALICE, False, 1, 1)
         async with subscriptions.opened(env.context, found) as opened:
             assert opened["name"] == "Team"
             kept = opened
@@ -73,7 +73,7 @@ def test_a_refused_record_is_not_cached_and_audited(store_dsn: str) -> None:
         hub.served[record_id] = hub.served[other]
         with pytest.raises(RecordRefused, match="header_invalid"):
             await subscriptions.fetch(env.context, record_id)
-        # the answer names no owner or no primary mark
+        # the answer names no owner, or not whether the forms without an ID mean the record
         for answer in ({"owner_id": "x", "primary": False}, {"owner_id": ALICE, "primary": "no"}):
             hub.refusals[other] = (200, {**answer, "record": hub.served[other].record})
             with pytest.raises(RecordRefused, match="header_invalid"):
@@ -152,7 +152,7 @@ def test_a_login_creates_a_record_or_keeps_name_note_and_use(store_dsn: str) -> 
         new_id = "01930099-0000-7000-8000-0000000000a1"
         fields = {"token": "double-new-token", "email": None, "kind": "setup_token", "name": "Spare"}
         assert await subscriptions.store_login(env.context, ALICE, new_id, fields, request) == 1
-        assert hub.opened(new_id) == fields
+        assert hub.opened(new_id) == {**fields, "own_sessions": False}  # until the owner chooses it
         assert hub.puts[-1]["request_id"] == request
         use = {"pool": True, "orgs": []}
         existing = hub.add(subscription_body(token=None, name="Team", note="for reviews", use=use), owner=ALICE)
@@ -169,10 +169,13 @@ def test_a_login_creates_a_record_or_keeps_name_note_and_use(store_dsn: str) -> 
 
 
 @pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
-def test_a_new_record_of_an_organization_names_it_for_the_first_program(store_dsn: str, kind: str) -> None:
+def test_a_new_record_names_its_organization_and_no_new_one_of_a_person_serves_the_own_sessions(
+    store_dsn: str, kind: str
+) -> None:
     """ADR-1882, amendment of 2026-12-27: an older runner refuses an organization's record of the first program whose
     body names no use, so a login seals the organization into a new one; it opens one of the second program without. A
-    later login keeps what the record says, also that it says nothing, and a person's new record names nobody."""
+    later login keeps what the record says, also that it says nothing. A person's new record of either program says that
+    it does not serve the own sessions, until the owner chooses it."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
@@ -193,20 +196,27 @@ def test_a_new_record_of_an_organization_names_it_for_the_first_program(store_ds
         hub.add(dict(fields), owner=ORG_A, kind=kind, record_id=stored)
         assert await subscriptions.store_login(env.context, ORG_A, stored, fields, request, kind=kind) == 2
         assert hub.opened(stored) == fields
+        env.hub.stored_requests[request] = Stored({"header": {"id": request, "user": ALICE, "follows": ""}})
+        own = "01930099-0000-7000-8000-0000000000b3"
+        assert await subscriptions.store_login(env.context, ALICE, own, fields, request, kind=kind) == 1
+        assert hub.opened(own) == {**fields, "own_sessions": False}
 
     run(store_dsn, body)
 
 
-def test_a_login_never_writes_the_primary_or_anothers_record(store_dsn: str) -> None:
+def test_a_login_writes_the_record_of_the_forms_without_an_id_by_its_id_and_never_anothers(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
         await env.add_ck(BOB)
         request = _login_request(env)
-        primary = hub.add(subscription_body(), owner=ALICE, primary=True)
+        own = hub.add(subscription_body(name="Mine", own_sessions=True), owner=ALICE, primary=True)
         fields = {"token": "t", "email": None, "kind": "setup_token"}
-        with pytest.raises(CredentialUnavailable, match="refused") as caught:
-            await subscriptions.store_login(env.context, ALICE, primary, fields, request)
-        assert caught.value.code == "primary"
+        assert await subscriptions.store_login(env.context, ALICE, own, fields, request) == 2
+        assert hub.opened(own) == {**fields, "name": "Mine", "own_sessions": True}  # it stays the owner's own one
+        async with env.pool.connection() as conn:
+            kept = await subscriptions.cached(conn, own)
+        assert kept is not None
+        assert (kept.version, kept.unnamed) == (2, True)
         theirs = hub.add(subscription_body(), owner=BOB, author="bob")
         with pytest.raises(CredentialUnavailable, match="refused") as caught:
             await subscriptions.store_login(env.context, ALICE, theirs, fields, request)
@@ -242,17 +252,16 @@ def test_a_login_retries_a_concurrent_write_and_reports_refusals(store_dsn: str)
     run(store_dsn, body)
 
 
-def test_a_record_under_an_older_epoch_is_resealed(store_dsn: str) -> None:
+@pytest.mark.parametrize("unnamed", [False, True])
+def test_a_record_under_an_older_epoch_is_resealed(store_dsn: str, unnamed: bool) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
-        record_id = hub.add(subscription_body(name="Team"), owner=ALICE)
+        record_id = hub.add(subscription_body(name="Team"), owner=ALICE, primary=unnamed)
         found = await subscriptions.fetch(env.context, record_id)
         assert found is not None
         assert await subscriptions.reseal(env.context, found) is False  # already under the newest epoch
         await env.add_ck(epoch=2)
         env.hub.ck_epoch = 2
-        primary = found.__class__(found.id, ALICE, True, found.version, found.record)
-        assert await subscriptions.reseal(env.context, primary) is False
         hub.put_refusals[:] = [(409, {"error": "version_conflict", "detail": {"expected": 3}})]
         assert await subscriptions.reseal(env.context, found) is False
         hub.put_refusals[:] = [(403, {"error": "forbidden"})]

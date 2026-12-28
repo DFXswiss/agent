@@ -357,7 +357,7 @@ def own_key(monkeypatch: pytest.MonkeyPatch) -> None:
     (`access.record_present`, tested on the real cache in `test_program_provision.py` and `test_orders.py`): its
     storage is not what these tests are about."""
 
-    async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
+    async def opened(_env: Any, _owner: str, _kind: str, _record: str | None) -> access.Opened:
         return access.Opened("test-own-key-not-real", 1)
 
     async def present(*_args: object) -> bool:

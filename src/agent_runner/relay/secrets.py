@@ -10,7 +10,7 @@ values in memory only:
   key whose spend the central executor measures (`quota.openrouter`);
 - `platform_management_key` - the management key of the DFX key issuer, which runs in the central executor
   (`dfxkeys.issuer`);
-- `operator_subscription` - a token of the operator's pool. ADR-538 section 2 replaces the token files by further
+- `operator_subscription` - a token of the operator's pool. ADR-538 section 2 replaces the token files by
   subscriptions of the operator with `use: pool`: the central executor writes each into such a record of the
   operator's account (`credentials.subscriptions.store_login`, the platform's own login of the measuring device), named
   by the secret's ID, with the label as its name (`import_pool`). From then on the hub orders it as a subscription of
@@ -183,7 +183,7 @@ def verify_open(root_public: bytes, device: str, kem: X25519PrivateKey, item: ob
 
 
 Store = Callable[[str, str, Mapping[str, object]], Awaitable[int]]
-"""`store(owner, record_id, fields)`: write a further subscription (`credentials.subscriptions.store_login`)."""
+"""`store(owner, record_id, fields)`: write a subscription (`credentials.subscriptions.store_login`)."""
 
 
 @dataclass
@@ -271,7 +271,7 @@ class CentralSecrets:
         return self._present(APP, slug)
 
     async def import_pool(self, store: Store) -> int:
-        """Write every pool secret whose version this daemon has not written yet into the further subscription of
+        """Write every pool secret whose version this daemon has not written yet into the subscription of
         the operator's account named by its ID (`use: pool`; a removed one with an empty use, so no organization
         takes it any more); the number written. A failed write is logged and tried again by the next pass."""
         written = 0

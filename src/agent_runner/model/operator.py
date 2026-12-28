@@ -31,7 +31,7 @@ runner log and the metrics.
   checks every `tasks.TICK_S`), so a short-lived token replaced in the file never ends the session. The binding
   survives a restart of the daemon. It records what was carried out (the usage of the session names the subscription
   that served it, `model.served`); nothing is decided with it.
-- **Shared subscriptions** (KOR-69, ADR-090 section 3): further Claude subscriptions of users that the desired state
+- **Shared subscriptions** (KOR-69, ADR-090 section 3): Claude subscriptions of users that the desired state
   lists (`subscriptions.shared`) join the pool as entries named `sub-<record ID>` (`refresh_shared`) - **only the
   records an access order of this device names** (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5)
   **and the records its live sessions are bound to or hold as their installed holder** (`_installed`: the gateway of
@@ -82,7 +82,7 @@ from typing import Any
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.crypto.log.platform import PlatformState
-from agent_runner.model import limits, orders
+from agent_runner.model import limits, orders, provision
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
 from agent_runner.sessions import records as session_records
@@ -426,7 +426,7 @@ def pool_allows(state: PlatformState | None, env_orgs: frozenset[str], org_id: s
 
 
 def sealed_allows(state: PlatformState | None, env_orgs: frozenset[str], use: Use, org_id: str | None) -> bool:
-    """The sealed use of a further subscription allows the organization (ADR-090 section 3): it names it, or its `pool`
+    """The sealed use of a subscription allows the organization (ADR-090 section 3): it names it, or its `pool`
     is set, its owner holds the role `operator` in the verified platform log and the organization may use the pool
     (`pool_allows`). Which organizations the pool may serve at all is the hub's: its row names only organizations the
     platform log grants (`Pool.lists`, ADR-788 section 2 c). The rule of `Pool.seals`, of the relay and of the second
@@ -651,9 +651,10 @@ def ensure(context: Any, *, held: bool = False) -> Pool | None:
 
 
 def _use(owner: str, version: int, value: object) -> Use | None:
-    """The sealed use of a record. A body without one names its owner alone: an organization's subscription then serves
-    that organization, as the hub's default mirror says (ADR-1882, amendment of 2026-12-27), and a person's serves
-    nobody, since no organization has a person's ID; one out of form is None."""
+    """The sealed use of a record (`provision.sealed_use`). None names its owner alone: an organization's subscription
+    of the second program without a use serves that organization, as the hub's default mirror says (ADR-1882,
+    amendment of 2026-12-27), and a person's nobody, since no organization has a person's ID; one out of form is
+    None."""
     if value is None:
         return Use(owner=owner, pool=False, orgs=frozenset({owner}), version=version)
     if not isinstance(value, Mapping) or not isinstance(value.get("pool"), bool):
@@ -706,7 +707,7 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
         found = await _fetch(context, pool, record_id, stale=False)
     elif _stale(pool, name):
         found = await _fetch(context, pool, record_id, stale=True) or found
-    if found is None or found.owner != owner or found.primary:
+    if found is None or found.owner != owner:
         return False
     known = pool.uses.get(name)
     if known is not None and known.version == found.version and name in pool.shared:
@@ -720,7 +721,8 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
         return not _expired(pool, name)
     try:
         async with subscriptions.opened(context, found) as body:
-            token, use = parse_token(str(body.get("token", "")).encode()), _use(owner, found.version, body.get("use"))
+            token = parse_token(str(body.get("token", "")).encode())
+            use = _use(owner, found.version, provision.sealed_use(subscriptions.KIND, body))
             expiry = _expiry(body.get("expires_at"))
     except CredentialUnavailable as exc:
         pool.note(f"shared:{record_id}", exc.reason, f"shared_unusable id={record_id} reason={exc.reason}")

@@ -15,7 +15,7 @@ One `Relay` per central executor (`relay.tasks.executor_named`, with `RELAY_URL`
    of the list) - (`grants.issue`), keep its digest (`grants.store`) and post the sealed items
    (`POST /v1/device/relay-grants`); an item the hub refuses is ended at once.
 4. **Resolve** the credential of each session's current order (`resolve`, through the `Resolver` of the executor:
-   the owner's record, the further subscription with its sealed use, the operator's pool, the platform key). A
+   the owner's record, the subscription with its sealed use, the operator's pool, the platform key). A
    check that fails is reported once per order as `access_refused {session_id, seq, reason}` and the session is served
    nothing until the next order; the relay takes no other access.
 5. **Replace** the book the HTTP threads read (`book.Book.replace`).

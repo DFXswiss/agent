@@ -33,8 +33,8 @@ cache (`cache.py`, `credential_cache`), which is what `opened(context, owner, "g
 - `refresh(context, owner)`: the hint `credentials {owner_id}` and `credentials_changed` of the desired state: the
   legacy kinds of a user (`cache.refresh_owner`) and the owner's list (`sync_owner`); without a list every cached
   identity record of the owner is read again by its ID. An organization of the device has no legacy kinds; its
-  subscriptions of the second agent program are read by `program_records.reread`, because the read of the primary one
-  clears the notice that stands for the further ones as well.
+  subscriptions of the second agent program are read by `program_records.reread`, because one list settles the
+  notice for all of them.
 - Purges (`404`, or gone from the list) first hand the decrypted body to the listeners of
   `cache.subscribe_before_purge(context, kinds, listener)` with `(owner, "github", body)`, so a token this device
   minted is revoked at GitHub (`github.revoke`, KOR-40) for an identity record as for the legacy record; a record that

@@ -188,8 +188,10 @@ def test_the_shared_rows_of_the_desired_state_and_a_sealed_use_are_checked() -> 
     assert operator._use(ALICE, 1, {"pool": True, "orgs": [ORG]}) == Use(ALICE, True, frozenset({ORG}), 1)
     for value in ("x", {"pool": "yes", "orgs": []}, {"pool": False, "orgs": "x"}, {"pool": False, "orgs": ["x"]}):
         assert operator._use(ALICE, 1, value) is None
-    # a body without a use names its owner alone: an organization's serves it, a person's nobody
-    assert operator._use(ORG, 1, None) == Use(ORG, False, frozenset({ORG}), 1)
+    # a body of the second program without a use names its owner alone: an organization's serves it, a person's nobody
+    assert operator._use(ORG, 1, provision.sealed_use(PROGRAM_KIND, {})) == Use(ORG, False, frozenset({ORG}), 1)
+    # one of the first program is measured only, an organization's too
+    assert operator._use(ORG, 1, provision.sealed_use(KIND, {"name": "Team"})) == Use(ORG, False, frozenset(), 1)
 
 
 def test_the_rows_of_one_program_are_never_those_of_the_other() -> None:
@@ -366,6 +368,23 @@ def test_a_binding_to_a_shared_subscription_is_seen_after_a_restart(
     run(store_dsn, body)
 
 
+def test_the_record_of_the_owners_own_sessions_is_shared_like_any_other(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No subscription is a primary one (ADR-1882, owner decision of 2026-12-27): the record the forms without an ID
+    mean is an entry of the pool as soon as its sealed use names an organization; without one it is none."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        use = {"pool": False, "orgs": [ORG]}
+        both = hub.add(subscription_body(token=VALID, use=use, own_sessions=True), owner=ALICE, primary=True)
+        listing(monkeypatch, [(both, ALICE)])
+        pool = await operator.refreshed(env.context)
+        assert pool is not None
+        assert sorted(pool.entries()) == ["sub-" + both]
+
+    run(store_dsn, body)
+
+
 def test_a_listed_record_that_cannot_serve_is_no_entry(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A person's record without a use is read like one with the empty use: it opens, and serves no organization, also
     when the hub's list names one."""
@@ -375,7 +394,6 @@ def test_a_listed_record_that_cannot_serve_is_no_entry(store_dsn: str, monkeypat
         use = {"pool": False, "orgs": [ORG]}
         logged_out = hub.add(subscription_body(token=None, use=use), owner=ALICE)
         unused = hub.add(subscription_body(token=VALID), owner=ALICE)
-        primary = hub.add(subscription_body(token=VALID, use=use), owner=ALICE, primary=True)
         theirs = hub.add(subscription_body(token=VALID, use=use), owner=ALICE)
         broken = "01930099-0000-7000-8000-0000000000c9"
         hub.served[broken] = hub.served[unused].__class__(
@@ -386,7 +404,6 @@ def test_a_listed_record_that_cannot_serve_is_no_entry(store_dsn: str, monkeypat
         rows = [
             (logged_out, ALICE),
             (unused, ALICE),
-            (primary, ALICE),
             (theirs, BOB),
             (broken, ALICE),
             (missing, ALICE),
@@ -731,7 +748,7 @@ def test_a_renewal_without_an_order_or_a_daemon_context_follows_the_stored_kind(
     env = SimpleNamespace(context=None, desired=None, log=lambda _text: None)
     owner = (access.Stamp(kind, ALICE), None)
 
-    async def owner_target(_env: Any, renewed: Any, _wanted: Any) -> Any:
+    async def owner_target(_env: Any, renewed: Any, _wanted: Any, _order: Any) -> Any:
         assert renewed is session
         return owner
 
@@ -893,7 +910,7 @@ def test_an_unknown_holder_on_a_device_without_a_pool_or_identity_keeps_what_it_
         assert held.entry == access.UNKNOWN_HOLDER
         assert await gateways._pool_evidence(cast(Any, senv), cast(Any, session), held) is True
 
-        async def owner_target(_env: Any, _renewed: Any, _wanted: Any) -> Any:
+        async def owner_target(_env: Any, _renewed: Any, _wanted: Any, _order: Any) -> Any:
             raise AssertionError("the owner's record must not replace a holder whose evidence is missing")
 
         monkeypatch.setattr(gateways, "owner_target", owner_target)
@@ -932,7 +949,7 @@ def test_a_held_shared_entry_is_kept_while_the_desired_state_carries_no_list(
         senv.desired = {"subscriptions": {"api": 6}, "sessions": [{"session_id": SID}]}
         asked: list[str] = []
 
-        async def owner_target(_env: Any, renewed: Any, _wanted: Any) -> Any:
+        async def owner_target(_env: Any, renewed: Any, _wanted: Any, _order: Any) -> Any:
             asked.append(renewed.id)
             return (access.Stamp("subscription", ALICE), None) if own == "usable" else None
 

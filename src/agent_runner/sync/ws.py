@@ -205,12 +205,13 @@ FEATURES = (
     "subagent.beside",
     "log.capacity",
     "work.placed",
+    "model.own_records",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
 ways of "Connect GitHub" it can run (`features`, KOR-65), so a device without them offers only an existing token;
 `prompt.withdraw` - the withdrawal of waiting prompts through `prompt_queue.withdrawn` of the device state (ADR-083
-section 3); `subscriptions` - `claude.login` for further subscriptions (`subscription_id`, `name`, `note`, `email`;
+section 3); `subscriptions` - `claude.login` for subscriptions (`subscription_id`, `name`, `note`, `email`;
 ADR-094 section 2), so clients send those fields only to such a device;
 `agent.profiles` - the rights profiles of the section `agent_profiles` (ADR-094 section 3); `platform.analysis` - the
 session read tools `get_usage`, `list_audit`, `list_workgroup_operations` and `get_metrics` (ADR-097 section 3), so the
@@ -267,11 +268,12 @@ such a session on such a subscription only on this device and an older runner ne
 `model.program_records` - it keeps an organization's subscriptions of the second agent program by record ID, opens
 exactly the ordered one, renews each on its own, logs one in by its ID (`program.login` with `subscription_id`, `name`,
 `note`) and reports what each needs (`credentials.program_records`, `quota.program_renewal`, ADR-1882 as amended on
-2026-12-24), so the hub orders a further record of an organization only to such a device and sends it such a login;
+2026-12-24), so the hub orders an organization's record by its ID only to such a device and sends it such a login;
 `model.program_personal` - it treats a person's subscriptions of the second agent program like those of the first one:
 kept, logged in and renewed by record ID, opened for a session of an organization only when the sealed use allows it,
 and it reads `kind` of a row of `subscriptions.shared` (ADR-1882 as amended on 2026-12-27), so the hub lists such
-releases and sends the login of a person's further one only to such a device;
+releases, and orders or logs in a person's other than the one the forms without a record ID mean, only on such a
+device;
 `ready.hub` - it decides no Ready and writes none, and names `ready_target` in every registration of
 `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so the hub decides Ready
 for such a device and refuses its registration without the target, while an older runner's passes as before from
@@ -302,7 +304,11 @@ back to its parent's device only when it announced it;
 `work.placed` - as a session's device it takes the answer `placed` of a work start and sends the VM's calls over the
 device sockets (`workvm.placed_source`), as the VM's device it carries out `work_placements` of its desired state
 (`workvm.placed_target`; ML-18, contracts/changes/ML-18-ANNOUNCED.md), so the hub places a work VM only from and to
-devices that announced it."""
+devices that announced it;
+`model.own_records` - it opens exactly the owner's subscription an order of the source `own` names (`subscription_id`,
+`model.ordered`, ADR-1882), so the hub orders another one than the forms without a record ID mean only to such a
+device; and it logs in by its ID the subscription of the second agent program those forms mean
+(`login.program_login`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

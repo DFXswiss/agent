@@ -1,13 +1,17 @@
-"""Quota polling of further Claude subscriptions (KOR-69, ADR-090 section 4; 05-runner.md section 10.6).
+"""Quota polling of Claude subscriptions by record ID (KOR-69, ADR-090 section 4; 05-runner.md section 10.6).
 
-`FurtherPoller.tick(desired, now)` (task `quota`, beside `subscription.SubscriptionPoller` for the primary records)
-measures every further subscription of the owners this device polls (`quota_poll_owners`), only towards a hub whose
-device state carries `subscriptions.api >= 1` (an older hub would refuse the item form):
+`FurtherPoller.tick(desired, now)` (task `quota`) measures every subscription of the owners this device polls
+(`quota_poll_owners`), each by its ID and by the same rules, whether it serves the owner's own sessions, organizations
+or both. Towards a hub below `subscriptions.BY_ID_API` the record the forms without an ID mean (`Subscription.unnamed`)
+is left to `subscription.SubscriptionPoller`, because that hub takes its reading only without an ID; towards one below
+`subscriptions.api` 1 nothing is measured here (it would refuse the item form):
 
 - **which**: the owner's records are listed at the hub (`credentials.subscriptions.sync_owner`) when the owner is new
-  here and then every `POLL_S`; every cached non-primary record of the owner is measured. Before it is measured, a
+  here and then every `POLL_S`; an owner of whom this device caches no record is listed only after the desired state and
+  the logs were refreshed (`subscription.refresh_logs`: the owner may be ahead of this device's log copy); every cached
+  record of the owner is measured. Before it is measured, a
   record under an older `CK` epoch than the newest one this device holds is re-sealed (`subscriptions.reseal`), so a
-  rotation of the owner's key by a client that does not know further subscriptions leaves none behind (a try that
+  rotation of the owner's key by a client that seals only one of the records leaves none behind (a try that
   wrote nothing is not repeated within `POLL_S`);
 - **when**: every `POLL_S` per record; after `429` not before `max(Retry-After, 300 s)`; a record whose token the usage
   endpoint refused is not polled again for `UNAVAILABLE_S` unless its version changed (a new login); a new record and
@@ -19,12 +23,12 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   after `renewal.EARLY_RETRY_S` (30, 60, 120, 240 s), not after `POLL_S`, until it settles (a reading, `401`/`403`,
   `429`) or the tries are used up; then the version is read with every round, without new early tries, until a reading
   settles;
-- **how**: as for the primary record (`Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20`, 8 s, no redirects),
+- **how**: (`Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20`, 8 s, no redirects),
   the token decrypted for this request only and never logged; a record without a token (not logged in) or that does
   not open is skipped and logged by ID;
 - **result**: `quota {owner_id, subscription_id, windows, fetched_at}` for a valid document with windows,
   `quota {owner_id, subscription_id, unavailable: true, fetched_at}` for `401`/`403`; nothing else is sent. The
-  readings mark no limit: further subscriptions serve no session of the owner.
+  readings mark no limit: the hub derives the state of every subscription from its windows.
 - **renewal** (KOR-71, ADR-092 section 2; `renewal.Renewer`): on every tick, first every renewal this device stored
   but the hub has not confirmed is written again (`renewal.flush`, also for owners this device no longer measures);
   once the hub says the measurement runs centrally, a runner device hands each of them to the central executor
@@ -34,7 +38,8 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   readable (a record that was renewed is measured at the next tick, with the new token; a `401` for that version
   settles, also after a restart: `quota.refusals`). When that renewal failed for a passing reason
   (`renewal.Renewer.waits`), nothing is reported and what was reported stays; the record is read and renewed again
-  after `renewal.EARLY_RETRY_S`, then with its round. The expiry of each record version is read once (`expiry`).
+  after `renewal.EARLY_RETRY_S`, then with its round. The expiry of each record version is read once (`expiry`). A login
+  without a refresh token is never renewed here.
 - **account** (HOT-39, ADR-081 section 8): towards a hub with `subscriptions.api >= 3` the windows item carries
   `account_ref`, read from the profile endpoint once per record version after a `200` (`quota.account`), so the hub
   can tell which own subscriptions duplicate this one.
@@ -76,6 +81,7 @@ from agent_runner.quota.subscription import (
     RATE_LIMIT_MIN_S,
     UNAVAILABLE_S,
     OwnerState,
+    refresh_logs,
     retry_after,
 )
 from agent_runner.sessions.records import time_text
@@ -136,6 +142,8 @@ class FurtherPoller:
     """Record ID -> the version that last did not open (`subscription_unusable` is logged once per version)."""
     early: dict[str, tuple[int, int]] = field(default_factory=dict)
     """Record ID -> (a new version whose early reading has not settled yet, its passing failures so far)."""
+    refreshed: bool | None = None
+    """The logs were refreshed in this tick (`known`), None while no owner needed it."""
     spent: dict[str, int] = field(default_factory=dict)
     """Record ID -> the version whose early tries are used up and of which no reading has settled since."""
     handed: set[str] = field(default_factory=set)
@@ -162,6 +170,7 @@ class FurtherPoller:
     def renewals(self) -> renewal.Renewer:
         if self.renewer is None:
             self.renewer = renewal.Renewer(context=self.context)
+        self.renewer.every = subscriptions.every(self.desired)
         self.renewer.client = self.client
         return self.renewer
 
@@ -193,7 +202,8 @@ class FurtherPoller:
         if api(desired):
             await handed.take(self.context, desired)  # a central executor: the renewals runner devices handed to it
             central = handed.hands(self.context, desired)
-            for waiting in await renewal.pending(self.context):
+            # a hub below `subscriptions.BY_ID_API`: `subscription.SubscriptionPoller` writes that of the unnamed record
+            for waiting in await renewal.pending(self.context, every=subscriptions.every(desired)):
                 if central and await handed.hand(self.context, desired, waiting):
                     self.handed.add(waiting.id)
                     continue  # the central executor writes it (ADR-538 step P2)
@@ -201,13 +211,12 @@ class FurtherPoller:
         for owner in [name for name in self.listed if name not in named]:
             del self.listed[owner]
         seen: set[str] = set()
+        self.refreshed = None
         for owner in named:
-            if now - self.listed.get(owner, -POLL_S) >= POLL_S:
+            if now - self.listed.get(owner, -POLL_S) >= POLL_S and await self.known(owner):
                 self.listed[owner] = now
                 await subscriptions.sync_owner(self.context, owner)
-            async with store_session(self.context.pool) as conn:
-                found = [item for item in await subscriptions.cached_of(conn, owner) if not item.primary]
-            for item in found:
+            for item in await self.measured(owner):
                 seen.add(item.id)
                 if now >= self.reseal_after.get(item.id, float("-inf")):
                     if await subscriptions.reseal(self.context, item):
@@ -219,6 +228,21 @@ class FurtherPoller:
                     await self.attend(item, now)
                 await self.due(item, now)
         self.forget(seen)
+
+    async def measured(self, owner: str) -> list[subscriptions.Subscription]:
+        """The owner's cached records this poller measures (module docstring)."""
+        async with store_session(self.context.pool) as conn:
+            found = await subscriptions.cached_of(conn, owner)
+        return found if subscriptions.every(self.desired) else [item for item in found if not item.unnamed]
+
+    async def known(self, owner: str) -> bool:
+        """The owner's records may be read now: this device caches one of them, or its logs were refreshed in this tick
+        (module docstring). A hub below `subscriptions.BY_ID_API` leaves that to `subscription.SubscriptionPoller`."""
+        if not subscriptions.every(self.desired) or await self.measured(owner):
+            return True
+        if self.refreshed is None:
+            self.refreshed = await refresh_logs(self.context)
+        return self.refreshed
 
     def forget(self, seen: set[str]) -> None:
         """Drop what is kept per record for every record that is no longer listed (a running own login is

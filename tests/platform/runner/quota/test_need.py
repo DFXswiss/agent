@@ -132,10 +132,10 @@ def test_the_blocker_says_what_stops_the_platform() -> None:
     assert need.judge(gone, NOW, refused=False, mailbox=True, failed="human_check") == Need(
         "token_expired", "human_check"
     )
-    assert need.judge_primary(gone, NOW, refused=False) == Need("token_expired", "manual")
+    assert need.judge_manual(gone, NOW, refused=False) == Need("token_expired", "manual")
     fine = need.facts(login_token(NOW + 86_400))
     assert need.judge(fine, NOW, refused=False, mailbox=False, failed=None) is None
-    assert need.judge_primary(fine, NOW, refused=False) is None
+    assert need.judge_manual(fine, NOW, refused=False) is None
     assert Need("token_refused", None).body() == {"cause": "token_refused", "blocker": None}
     assert need.api(DESIRED)
     for desired in (None, {}, {"subscriptions": {"api": 3}}, {"subscriptions": {"api": True}}, {"subscriptions": 4}):
@@ -148,17 +148,17 @@ def test_the_watch_keeps_since_when_a_record_cannot_be_measured() -> None:
 
     context = Context()
     assert need.unmeasurable(context) == []
-    further, primary = need.watch_for(context, "further"), need.watch_for(context, "primary")
+    further, unnamed = need.watch_for(context, "further"), need.watch_for(context, "unnamed")
     assert need.watch_for(context, "further") is further
     check, manual = Need("token_expired", "human_check"), Need("token_refused", "manual")
     further.mark("b", check, NOW, measured=False)
     further.mark("b", check, NOW + 60, measured=False)  # since stays
     further.mark("c", None, NOW, measured=False)  # nothing needed: not watched
-    primary.mark("a", manual, NOW + 30, measured=False)
+    unnamed.mark("a", manual, NOW + 30, measured=False)
     assert need.unmeasurable(context) == [("a", NOW + 30, manual), ("b", NOW, check)]
     further.mark("b", check, NOW + 90, measured=True)  # measured again
     assert need.unmeasurable(context) == [("a", NOW + 30, manual)]
-    primary.keep(set())
+    unnamed.keep(set())
     assert need.unmeasurable(context) == []
     assert Watch({}).since == {}
 
@@ -571,16 +571,18 @@ def test_a_cancelled_login_that_was_harvested_is_a_failure(store_dsn: str) -> No
     run(store_dsn, body)
 
 
-def test_the_primary_record_needs_its_owner_and_is_watched(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_towards_an_older_hub_the_record_without_an_id_needs_its_owner_and_is_watched(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         end = NOW + need.EXPIRING_S - 60
         store_record(env, "claude_subscription", login_token(end))
         await cache.fetch(env.context, ALICE, "claude_subscription")
-        primary = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
-        await primary.tick(DESIRED, NOW - 1000)  # far from its end: nothing needed
-        await primary.tick(DESIRED, NOW)  # ends within the window: its owner is asked, still measured
+        polls = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
+        await polls.tick(DESIRED, NOW - 1000)  # far from its end: nothing needed
+        await polls.tick(DESIRED, NOW)  # ends within the window: its owner is asked, still measured
         double.queue(USAGE_PATH, 401, {})
-        await primary.tick(DESIRED, NOW + 900)
+        await polls.tick(DESIRED, NOW + 900)
         items = [item for item in await quota_items(env) if "subscription_id" not in item]
         assert needs(items) == [
             ("windows", None),
@@ -589,15 +591,15 @@ def test_the_primary_record_needs_its_owner_and_is_watched(store_dsn: str, monke
         ]
         [(record, since, wanted)] = need.unmeasurable(env.context)
         assert (since, wanted) == (NOW + 900, Need("token_refused", "manual"))
-        assert record == primary.facts[ALICE][1]
+        assert record == polls.facts[ALICE][1]
         assert f"need owner={ALICE} cause=token_refused blocker=manual" in env.log()
         # the owner leaves the list: forgotten, also by the watch
-        await primary.tick({**DESIRED, "quota_poll_owners": []}, NOW + 1000)
-        assert (primary.facts, need.unmeasurable(env.context)) == ({}, [])
+        await polls.tick({**DESIRED, "quota_poll_owners": []}, NOW + 1000)
+        assert (polls.facts, need.unmeasurable(env.context)) == ({}, [])
         # an older hub hears nothing of it; a record that does not open names nothing
-        await primary.tick({"quota_poll_owners": [ALICE]}, NOW + 2000)
+        await polls.tick({"quota_poll_owners": [ALICE]}, NOW + 2000)
         assert "need" not in (await quota_items(env))[-1]
-        assert await primary.facts_of(ALICE, 99) is not None
+        assert await polls.facts_of(ALICE, 99) is not None
 
         class Unopenable:
             """`cache.opened` of a record that does not open."""
@@ -612,17 +614,17 @@ def test_the_primary_record_needs_its_owner_and_is_watched(store_dsn: str, monke
                 return None
 
         monkeypatch.setattr(cache, "opened", Unopenable)
-        primary.facts.clear()
-        primary.desired = DESIRED
-        assert await primary.with_need(ALICE, 2, {"x": 1}, NOW, refused=True, read=False) == {"x": 1}
+        polls.facts.clear()
+        polls.desired = DESIRED
+        assert await polls.with_need(ALICE, 2, {"x": 1}, NOW, refused=True, read=False) == {"x": 1}
         async with env.pool.connection() as conn:
-            await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s", (ALICE,))
-        assert await primary.facts_of(ALICE, 1) is None
+            await conn.execute("DELETE FROM runner.subscription_cache WHERE owner_id = %s", (ALICE,))
+        assert await polls.facts_of(ALICE, 1) is None
 
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("which", ["primary", "further"])
+@pytest.mark.parametrize("which", ["unnamed", "named"])
 def test_a_403_names_no_need_and_withdraws_none_a_401_showed(store_dsn: str, which: str) -> None:
     """A setup token never may read its quota (`403`) and works: it is not readable, but its owner is not asked and it
     stays in service. A `401` for the same version proves the token refused, until windows of it."""
@@ -630,14 +632,14 @@ def test_a_403_names_no_need_and_withdraws_none_a_401_showed(store_dsn: str, whi
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         setup = {"token": TOKEN, "email": None, "kind": "setup_token"}
         polls: SubscriptionPoller | FurtherPoller
-        if which == "primary":
+        if which == "unnamed":
             store_record(env, "claude_subscription", setup)
             await cache.fetch(env.context, ALICE, "claude_subscription")
             polls = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
         else:
             hub.add(setup, owner=ALICE)
             polls = poller(env, double, Logins())
-        blocker = "manual" if which == "primary" else "mailbox_missing"
+        blocker = "manual" if which == "unnamed" else "mailbox_missing"
         refused = {"cause": "token_refused", "blocker": blocker}
         day = 86_400
         double.queue(USAGE_PATH, 403, {"error": {"type": "permission_error"}})
