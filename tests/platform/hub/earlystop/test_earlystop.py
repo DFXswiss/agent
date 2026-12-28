@@ -1299,8 +1299,9 @@ OWN_OPERATIONS = (
     " (ARRAY['succeeded', 'failed', 'rejected'])[1 + g %% 3], %(now)s - interval '3 days' + make_interval(secs => g)"
     " FROM generate_series(1, %(own_operations)s) g"
 )
-"""The long history of the measured session, all of it ended before its newest turn: every tenth operation is its own, as
-in the measured scene (`test_earlystop_timing.py`), so its values alone make a scan of the whole table look cheap."""
+"""The long history of the measured session, all of it ended before its newest turn: 1,000 of the 11,000 operations,
+every eleventh, are its own, so its values alone make a scan of the whole table look cheap (the measured scene of
+`test_earlystop_timing.py` has such a history too)."""
 
 
 def _filled(database: HubDatabase, now: datetime, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
