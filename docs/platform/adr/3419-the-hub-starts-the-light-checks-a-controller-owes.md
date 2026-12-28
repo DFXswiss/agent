@@ -1,6 +1,8 @@
 # ADR-3419: The hub starts the light checks a CI controller owes a reviewed head
 
-Status: Accepted (2026-12-27), on the owner's order of 2026-12-27 that no open pull request may rest; points 2 to 7 made exact on the same day (DFXswiss/agent#3539), point 6 on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607), and points 5 and 6 once more on that day; points 6 and 7 changed on 2026-12-28 (DFXswiss/agent#3704), and point 6 twice more on that day (DFXswiss/agent#3728, DFXswiss/agent#3706).
+Status: Accepted (2026-12-27), on the owner's order of 2026-12-27 that no open pull request may rest.
+Points 2 to 7 made exact on the same day (DFXswiss/agent#3539), point 6 on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607), and points 5 and 6 once more on that day.
+Points 6 and 7 changed on 2026-12-28 (DFXswiss/agent#3704), and point 6 twice more on that day (DFXswiss/agent#3728, DFXswiss/agent#3706).
 It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-66](../KONZEPT.md#e-66)
