@@ -151,11 +151,13 @@ def test_the_view_that_admits_the_facts_is_read_after_them(
         done(query, seconds, **options)
         owner = timing.CURRENT.get()
         mine = owner is not None and owner.route.endswith(route)
-        if mine and not any(word in str(query) for word in GATE):  # the read log writes its row behind the work
+        if mine and not any(word in str(query) for word in GATE):
             ran.append(str(query))
 
+    client = checkpoints.client()
+    assert right(client.get(path).json())  # the read log writes its row behind the first read of a window
     monkeypatch.setattr(timing, "statement_done", noted)
-    assert right(checkpoints.client().get(path).json())
+    assert right(client.get(path).json())
     assert ran[-1] == logs.MEMBER_ORGS_AT_HEAD
     assert logs.MEMBER_ORGS_AT_HEAD not in ran[:-1]
 
