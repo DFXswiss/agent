@@ -190,6 +190,16 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "orchestration/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "orchestration/store.py": (1, "a handover names an agent paired to no session, or the hosted orchestrator"),
     "modes/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "coordinator/routes.py": (
+        1,
+        "a session rule (E-72): a session never decides whether the hub leads a workgroup's pull requests; the hosted "
+        "orchestrator is its user, like a local agent",
+    ),
+    "personacts/routes.py": (
+        1,
+        "a session rule (E-72): a session never requests a person's own act at GitHub; the hosted orchestrator is its "
+        "user, like a local agent",
+    ),
     "automerge/routes.py": (
         4,
         "a session rule (E-72): the hosted orchestrator is its user, like a local agent; the last one is the merge "
