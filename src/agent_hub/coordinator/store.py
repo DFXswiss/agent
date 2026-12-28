@@ -1649,7 +1649,7 @@ def wake(
         )
     if session is None:
         return state
-    return replace(state, order=_given(order, session))
+    return replace(state, order=_started_for(order, session))
 
 
 Kept = dict[str, dict[str, Any]]
@@ -1996,11 +1996,11 @@ def _shared(item: Decision, session: UUID) -> Decision:
     well; the audit names the start once, with the job it was made for (`Decision.started`)."""
     if item.started or not item.after.waiting:
         return item
-    order = _given(cast(machine.Order, item.after.order), session)
+    order = _started_for(cast(machine.Order, item.after.order), session)
     return replace(item, after=replace(item.after, order=order))
 
 
-def _given(order: machine.Order, session: UUID) -> machine.Order:
+def _started_for(order: machine.Order, session: UUID) -> machine.Order:
     """The undelivered job with the main session the hub started for it (`Order.woken`, `Order.starts`)."""
     starts = order.starts + (order.woken is not None)
     return replace(order, woken=session, starts=starts, able_since=None, able_seen=None)
