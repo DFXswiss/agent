@@ -1,6 +1,6 @@
 """U-HUB-fleet (rule E-87, ADR-1191 sections 2 and 6): `GET /v1/platform/fleet`, every single request and every
 statement behind it, at a fleet far larger than production's (marked `timing`, ADR-3753). What a read runs and shows is
-tested in every test run by `test_fleet_reads.py`, on a small scene and in a file of its own, because
+tested in every test run by `test_fleet_samples.py`, on a small scene and not in this file, because
 `scripts/measure_response_time.py` measures a route by any test of this file that calls it.
 
 The estate (`_fleet`, on top of the estate of `test_runner_version_timing.py`: `DEVICES` online devices, 100,000
