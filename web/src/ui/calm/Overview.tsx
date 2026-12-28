@@ -45,8 +45,9 @@ export interface OverviewProps {
   /** The first rows of the list, rendered by the caller. */
   readonly children?: ReactNode;
   /** The size of the whole list as the hub names it, never a number the page counted itself: the link to the sub-page
-   *  (`allTo`) names it and appears when it is above `limit`. Null or absent: the hub's answer has no total; the link
-   *  then stands without a number (C3) and appears while the hub has more than the rows shown (`more`). */
+   *  (`allTo`) names it and appears when it is above `limit`, or while the hub has more than the rows shown (`more`): a
+   *  page of the hub may end before the rows asked for. Null or absent: the hub's answer has no total; the link then
+   *  stands without a number (C3). */
   readonly total?: number | null;
   /** The most entries the hub counts exactly. A total above it is no number of the list: the link says "more than" this
    *  bound (C3). Absent: the hub counts every entry. */
@@ -65,6 +66,8 @@ export interface OverviewProps {
   readonly inline?: boolean;
   /** Prefix of the test ids: `<testId>.figures`, `.figure.<id>`, `.show-all`, `.remainder`. */
   readonly testId?: string;
+  /** The element around it carries the test id `testId` itself: only the parts have one here, so no id stands twice. */
+  readonly inner?: boolean;
 }
 
 const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
@@ -74,9 +77,9 @@ export function Overview(props: OverviewProps) {
   const { t, locale } = useI18n();
   const { bound } = props;
   const over = total !== null && bound !== undefined && total > bound;
-  const whole = allTo !== undefined && (total === null ? props.more === true : total > limit);
+  const whole = allTo !== undefined && (props.more === true || (total !== null && total > limit));
   return (
-    <section className="flex min-w-0 flex-col gap-4" data-testid={testId}>
+    <section className="flex min-w-0 flex-col gap-4" data-testid={props.inner === true ? undefined : testId}>
       {/* the summary as the design's tiles: as many as fit in a row (at least 180 px each, 140 px below `md`), equal
           heights, the label above and the number at the foot; on a phone the label and the number share one line. An
           inline summary keeps its figures side by side, each as wide as it is. */}

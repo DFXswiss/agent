@@ -54,6 +54,41 @@ export function arranged<T>(groups: Group<T>[], group: GroupProps): Group<T>[] {
   return group.by === PERSON ? personGroups(groups, group.people ?? null, group.narrowed ?? false) : groups;
 }
 
+/** A row of a grouped list: a task in one of its groups (a task with two labels is a row of each). */
+export interface GroupEntry<T> {
+  readonly group: string;
+  readonly id: string;
+  readonly row: T;
+}
+
+export const entryKey = <T,>(entry: GroupEntry<T>): string => `${entry.group}|${entry.id}`;
+
+/** The rows of the groups in the order shown; a collapsed group has none. */
+export const groupEntries = <T,>(
+  groups: readonly Group<T>[],
+  collapsed: readonly string[],
+  idOf: (row: T) => string,
+): GroupEntry<T>[] =>
+  groups
+    .filter((group) => !collapsed.includes(group.key))
+    .flatMap((group) => group.rows.map((row) => ({ group: group.key, id: idOf(row), row })));
+
+/**
+ * The groups a window of `shown` rows stands for: those of its rows and the collapsed ones between them, before the
+ * first row of all only at the start of the list and after the last one only at its end - so the headers in the
+ * document are bounded as the rows are. `held`: the group whose header has the focus, which no move takes away.
+ */
+export function shownGroups<T>(
+  groups: readonly Group<T>[],
+  shown: readonly GroupEntry<T>[],
+  { atStart, atEnd, held }: { readonly atStart: boolean; readonly atEnd: boolean; readonly held: string | null },
+): readonly Group<T>[] {
+  const at = shown.map((entry) => groups.findIndex((group) => group.key === entry.group));
+  const from = atStart || at.length === 0 ? 0 : Math.min(...at);
+  const to = atEnd || at.length === 0 ? groups.length - 1 : Math.max(...at);
+  return groups.filter((group, index) => (index >= from && index <= to) || group.key === held);
+}
+
 /**
  * The hub's figures and the state of a grouping by person above its groups: failed, not every person named, or a
  * filter of the browser that narrows the rows but not the hub's figures (`narrowed`).

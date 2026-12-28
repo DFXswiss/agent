@@ -196,6 +196,9 @@ export function EntryItem({ item }: { readonly item: BoardItem }) {
 /** The key of a board item (stable across projections). */
 export const itemKey = (item: BoardItem): string => item.key;
 
+/** The canvas of the notes: side by side as far as the width allows. */
+export const NOTES = 'grid grid-cols-1 items-start gap-4 sm:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))]';
+
 // the design's sticky note: radius 8, a 1 px line on the surface; the row menu opens beyond the note, so the note
 // keeps no paint containment of the list's rows
 const ENTRY = 'flex min-w-0 flex-col gap-2 rounded-lg border p-4 ![content-visibility:visible]';

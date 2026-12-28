@@ -3,15 +3,17 @@
 // - `/o/:org/milestones/:milestone` (`MilestoneScreen`): its title and goal (sealed, opened here), the summary - the
 //   state with its reasons in words, the target (relative, the exact time and the zone on request), the responsible
 //   person, the hub's figures of pull requests, checklist items and tasks, and how many rows of workgroups the reader
-//   cannot read the hub counted - then "What is missing" (the hub's list, at most ten), then the three sections pull
-//   requests, tasks and checklist, each at most ten rows with "Show all" and closed until asked for, so a missing row
-//   stands only once on the page (C6). A contributor links and unlinks pull requests and tasks and adds, ticks and removes checklist items; a manager
-//   edits it, and "Cancel milestone" stands apart at the end with its confirmation (C13). IDs only behind a copy
-//   control (C9).
-// - `/o/:org/milestones/:milestone/prs`, `…/tasks`, `…/items`: the full lists of the three sections (C4).
+//   cannot read the hub counted - then "What is missing" (the hub's list, at most ten, and its numbers on the ways to
+//   the lists of only the missing ones), then the three sections pull requests, tasks and checklist, each at most ten
+//   rows with "Show all" and closed until asked for, so a missing row stands only once on the page (C6). The page
+//   reads no more rows than these. A contributor links and unlinks pull requests and tasks and adds, ticks and removes
+//   checklist items; a manager edits it, and "Cancel milestone" stands apart at the end with its confirmation (C13).
+//   IDs only behind a copy control (C9).
+// - `/o/:org/milestones/:milestone/prs`, `…/tasks`, `…/items`: the full lists of the three sections (C4), read page by
+//   page as they are scrolled; `?missing=1` only what is missing of the pull requests or of the checklist.
 // Every state, figure and order is the hub's (section 3); the page reads the milestone again after every change and
 // after a reconnect, and keeps nothing.
-import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useState } from 'react';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ensureTask } from '../../../core/attention/load';
 import { exactDate, exactTime } from '../../../core/calm/time';
@@ -24,8 +26,14 @@ import {
   type ItemRow,
   linkPr,
   linkTask,
+  listItems,
+  listPrs,
+  listTasks,
   milestoneErrorCode,
+  PART_LIMIT,
+  type PartPage,
   type PrRow,
+  readEveryPr,
   removeItem,
   tickItem,
   unlinkPr,
@@ -37,15 +45,19 @@ import { itemValid, ITEM_MAX } from '../../../core/milestones/sealed';
 import { WG } from '../../../core/log/state';
 import { parsePullAddress, type PullRef, pullLabel, pullUrl } from '../../../core/pulls/address';
 import type { PullLink } from '../../../core/store/slices/pulls';
+import { selectTaskRows } from '../../../core/attention/view';
+import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import type { Directory } from '../../../core/tasks/directory';
 import { ActionGroup } from '../../calm/ActionGroup';
+import type { FilterDef } from '../../calm/FilterBar';
 import { Disclosure } from '../../calm/Disclosure';
-import { FullListPage } from '../../calm/FullListPage';
+import { FullListPage, type FullListPageProps } from '../../calm/FullListPage';
 import { NameWithId } from '../../calm/NameWithId';
 import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Meter } from '../../calm/Meter';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
+import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -53,6 +65,9 @@ import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { LoadError } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER, PRIMARY } from '../members/ActionDialog';
+import { usePagedList } from '../members/usePagedList';
+import { readLinkedTask, useTaskNames } from '../task/TaskLinks';
+import { type ListOrders, useListSorts } from '../task/work/sorts';
 import { useDirectory, useOrgView, useTitle } from '../tasks/hooks';
 import {
   BackLink,
@@ -89,12 +104,12 @@ interface Context {
   readonly reload: () => void;
 }
 
-/** The milestone of the address, the reader's rights on it and the names. */
-function useDetailPage() {
+/** The milestone of the address with the first `limit` rows of its parts, the reader's rights on it and the names. */
+function useDetailPage(limit: number) {
   const { org, milestone: id } = useParams() as { readonly org: string; readonly milestone: string };
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const read = useMilestoneDetail(org, id);
+  const read = useMilestoneDetail(org, id, limit);
   const detail = read.value;
   const known = state !== null && userId !== null && detail !== null;
   const manage = known && canManage(state, userId, detail.milestone);
@@ -369,18 +384,10 @@ export function heldElsewhere(
  * (`pr_not_linked`, the way is the "Pull requests" view); one: it is added; several: the person chooses the workgroup.
  * A pull request the milestone holds already under another link row (linked to another task or in another workgroup)
  * is refused before anything is sent (`pr_in_milestone`, as `agent-platform milestone link-pr` refuses it): the hub
- * cannot compare repository and number, only this browser can.
+ * cannot compare repository and number, only this browser can. So it reads the milestone's pull requests for the
+ * comparison when one is about to be added, never for the page.
  */
-function LinkPrForm({
-  context,
-  workgroups,
-  prs,
-}: {
-  readonly context: Context;
-  readonly workgroups: readonly string[];
-  /** The milestone's pull requests as the page read them, opened where this browser can. */
-  readonly prs: readonly PrRow[];
-}) {
+function LinkPrForm({ context, workgroups }: { readonly context: Context; readonly workgroups: readonly string[] }) {
   const { t } = useI18n();
   const { app } = useAppEnv();
   const id = useId();
@@ -388,19 +395,20 @@ function LinkPrForm({
   const [asked, setAsked] = useState<{ readonly ref: PullRef; readonly links: readonly PullLink[] } | null>(null);
   const change = useChange(context.reload);
   const [local, setLocal] = useState<string | null>(null);
-  const add = (link: PullLink, ref: PullRef) => {
-    if (heldElsewhere(prs, ref, link)) {
+  const add = async (link: PullLink, ref: PullRef) => {
+    let held: PrRow[] = [];
+    const looked = await change.run(async () => {
+      held = await readEveryPr(app.tasks, context.org, context.milestone.id);
+    }, false);
+    if (!looked) return;
+    if (heldElsewhere(held, ref, link)) {
       setAsked(null);
       setLocal('pr_in_milestone');
       return;
     }
-    void change
-      .run(() => linkPr(app.tasks, context.org, context.milestone.id, link))
-      .then((done) => {
-        if (!done) return;
-        setAddress('');
-        setAsked(null);
-      });
+    if (!(await change.run(() => linkPr(app.tasks, context.org, context.milestone.id, link)))) return;
+    setAddress('');
+    setAsked(null);
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -417,7 +425,7 @@ function LinkPrForm({
     }, false);
     if (!looked) return;
     if (found.length === 0) setLocal('pr_not_linked');
-    else if (found.length === 1) add(found[0]!, ref);
+    else if (found.length === 1) await add(found[0]!, ref);
     else setAsked({ ref, links: found });
   };
   return (
@@ -462,7 +470,8 @@ function LinkPrForm({
               key={`${link.wg} ${link.epoch} ${link.tag}`}
               type="button"
               className={`${BUTTON} self-start`}
-              onClick={() => add(link, asked.ref)}
+              disabled={change.busy}
+              onClick={() => void add(link, asked.ref)}
               data-testid="milestone.link-pr.choice"
               data-wg={link.wg}
             >
@@ -665,24 +674,42 @@ function Summary({ detail, directory }: { readonly detail: Detail; readonly dire
   );
 }
 
-/** "What is missing": the pull requests not merged and the items not done, as the hub names them (at most ten). */
-function Missing({ detail, context }: { readonly detail: Detail; readonly context: Context }) {
+/** The way to the list of only what is missing of one part, with the hub's number of it. */
+function MissingWay(props: { readonly part: 'prs' | 'items'; readonly total: number; readonly context: Context }) {
   const { t, locale } = useI18n();
+  const { part, total, context } = props;
+  return (
+    <Link
+      className={LINK}
+      to={milestonePath(context.org, context.milestone.id, `${part}?${MISSING}=1`)}
+      data-testid={`milestone.missing.${part}`}
+      data-total={total}
+    >
+      {t(`milestone.missing.${part}.all`, { count: formatNumber(total, locale) })}
+    </Link>
+  );
+}
+
+/** "What is missing": the pull requests not merged and the items not done, as the hub names them (at most ten), and
+ *  the ways to the lists of only these with the hub's number of them. */
+function Missing({ detail, context }: { readonly detail: Detail; readonly context: Context }) {
+  const { t } = useI18n();
   const { missing } = detail;
+  const { missingPrs, missingItems } = detail.total;
   if (ended(detail.milestone)) return null;
-  const prs = missing.prs.flatMap((id) => detail.prs.filter((row) => row.pr.id === id));
-  const items = missing.items.flatMap((id) => detail.items.filter((row) => row.item.id === id));
   const lines = [
-    ...prs.map((row) => ({ key: row.pr.id, kind: 'pr' as const, row })),
-    ...items.map((row) => ({ key: row.item.id, kind: 'item' as const, row })),
-  ];
+    ...missing.prs.map((row) => ({ key: row.pr.id, kind: 'pr' as const, row })),
+    ...missing.items.map((row) => ({ key: row.item.id, kind: 'item' as const, row })),
+  ].slice(0, OVERVIEW_LIMIT);
   if (lines.length === 0) return null;
-  const more = lines.length - OVERVIEW_LIMIT;
+  const prs = lines.filter((line) => line.kind === 'pr').length;
+  const morePrs = missingPrs !== null && missingPrs > prs;
+  const moreItems = missingItems !== null && missingItems > lines.length - prs;
   return (
     <section className="flex min-w-0 flex-col gap-2" data-testid="milestone.missing">
       <h2 className="font-semibold">{t('milestone.missing.heading')}</h2>
       <ul className="flex min-w-0 flex-col gap-1 text-sm" data-calm-list="" data-testid="milestone.missing.list">
-        {lines.slice(0, OVERVIEW_LIMIT).map((line) => (
+        {lines.map((line) => (
           <li
             key={line.key}
             className="min-h-11 min-w-0"
@@ -698,22 +725,10 @@ function Missing({ detail, context }: { readonly detail: Detail; readonly contex
           </li>
         ))}
       </ul>
-      {more > 0 && (
+      {(morePrs || moreItems) && (
         <span className="flex min-w-0 flex-wrap gap-x-6" data-testid="milestone.missing.more">
-          <Link
-            className={LINK}
-            to={milestonePath(context.org, context.milestone.id, 'prs')}
-            data-testid="milestone.missing.prs"
-          >
-            {t('milestone.prs.all', { count: formatNumber(detail.prs.length, locale) })}
-          </Link>
-          <Link
-            className={LINK}
-            to={milestonePath(context.org, context.milestone.id, 'items')}
-            data-testid="milestone.missing.items"
-          >
-            {t('milestone.items.all', { count: formatNumber(detail.items.length, locale) })}
-          </Link>
+          {morePrs && <MissingWay part="prs" total={missingPrs} context={context} />}
+          {moreItems && <MissingWay part="items" total={missingItems} context={context} />}
         </span>
       )}
     </section>
@@ -726,7 +741,8 @@ function Section(props: {
   readonly id: 'prs' | 'tasks' | 'items';
   readonly summary: string;
   readonly hint: string;
-  readonly total: number;
+  /** The hub's number of the rows; null: none it names. */
+  readonly total: number | null;
   readonly allTo: string;
   readonly children: ReactNode;
 }) {
@@ -736,7 +752,7 @@ function Section(props: {
       <Disclosure summary={props.summary} hint={props.hint} urlKey={props.id} testId={`milestone.${props.id}.section`}>
         <div className="flex min-w-0 flex-col gap-4">
           {props.children}
-          {props.total > OVERVIEW_LIMIT && (
+          {props.total !== null && props.total > OVERVIEW_LIMIT && (
             <Link
               className={LINK}
               to={props.allTo}
@@ -791,7 +807,7 @@ function CancelSection({ context }: { readonly context: Context }) {
 export function MilestoneScreen() {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
-  const page = useDetailPage();
+  const page = useDetailPage(PART_LIMIT);
   const name = useMilestoneName();
   const workgroups = useLinkWorkgroups(page);
   const { org, id, read, detail, context } = page;
@@ -855,7 +871,7 @@ export function MilestoneScreen() {
           merged: number(milestone.figures.prs.merged),
           total: number(milestone.figures.prs.total),
         })}
-        total={prs.length}
+        total={detail.total.prs}
         allTo={milestonePath(org, milestone.id, 'prs')}
       >
         {prs.length > 0 && (
@@ -868,13 +884,13 @@ export function MilestoneScreen() {
             testId="milestone.prs.list"
           />
         )}
-        {context.change && <LinkPrForm context={context} workgroups={workgroups} prs={detail.prs} />}
+        {context.change && <LinkPrForm context={context} workgroups={workgroups} />}
       </Section>
       <Section
         id="tasks"
         summary={t('milestone.tasks.heading')}
         hint={t('milestone.progress.tasks', { total: number(milestone.figures.tasks.total) })}
-        total={tasks.length}
+        total={detail.total.tasks}
         allTo={milestonePath(org, milestone.id, 'tasks')}
       >
         {tasks.length > 0 && (
@@ -896,7 +912,7 @@ export function MilestoneScreen() {
           done: number(milestone.figures.items.done),
           total: number(milestone.figures.items.total),
         })}
-        total={items.length}
+        total={detail.total.items}
         allTo={milestonePath(org, milestone.id, 'items')}
       >
         {items.length > 0 && (
@@ -920,95 +936,229 @@ export function MilestoneScreen() {
 
 type Part = 'prs' | 'tasks' | 'items';
 
-/** The full list of one section of the milestone of the address. */
-function SectionPage({ part }: { readonly part: Part }) {
+/** The filter "only what is missing" of the lists of the pull requests and of the checklist (`?missing=1`). */
+const MISSING = 'missing';
+const NO_FILTERS: readonly FilterDef[] = [];
+
+const prId = (row: PrRow): string => row.pr.id;
+const taskId = (row: MilestoneTask): string => row.id;
+const itemId = (row: ItemRow): string => row.item.id;
+
+/** The list of one part, read page by page once the milestone is known, and again with every new answer of it (after a
+ *  change and a reconnect). */
+function usePart<T>(
+  detail: Detail | null,
+  read: (milestone: Pick<Milestone, 'id' | 'wg_id'>, cursor: string | null) => Promise<PartPage<T>>,
+  id: (row: T) => string,
+) {
+  const milestone = detail?.milestone.id ?? null;
+  const wg = detail?.milestone.wg_id ?? null;
+  const load = useCallback(
+    // read only while the milestone is known (`active` below)
+    (cursor: string | null) => read({ id: milestone!, wg_id: wg }, cursor),
+    [read, milestone, wg],
+  );
+  return usePagedList(load, id, detail, detail !== null);
+}
+
+/** The page of one part: what all three share, and the list as its caller reads it. */
+function usePartPage(part: Part) {
   const { t } = useI18n();
-  const page = useDetailPage();
-  const name = useMilestoneName();
-  const workgroups = useLinkWorkgroups(page);
-  const { org, id, read, detail, context } = page;
-  const rows = useMemo(() => {
-    if (detail === null || context === null) return [];
-    if (part === 'prs') return detail.prs.map((row) => ({ context, row }));
-    if (part === 'tasks') return detail.tasks.map((task) => ({ context, task }));
-    return detail.items.map((row) => ({ context, row }));
-  }, [detail, context, part]);
-  if (read.code !== null) {
-    return <LoadError code={read.code} testId={`milestone.${part}.page.error`} retry={read.reload} />;
-  }
-  const title = t(`milestone.${part}.heading`);
-  const shell = {
-    title,
-    back: { to: milestonePath(org, id), label: name(detail?.profile ?? null) },
-    ready: detail !== null,
-    intro: (
-      <>
-        {detail !== null && (
-          <MilestoneStateLabel milestone={detail.milestone} testId={`milestone.${part}.page.state`} />
-        )}
-        {context?.change === true && part === 'prs' && (
-          <LinkPrForm context={context} workgroups={workgroups} prs={detail!.prs} />
-        )}
-        {context?.change === true && part === 'tasks' && <LinkTaskForm context={context} />}
-        {context?.change === true && part === 'items' && <AddItemForm context={context} />}
-      </>
-    ),
-    empty:
-      detail === null ? (
-        <Loading testId={`milestone.${part}.page.loading`} />
-      ) : (
-        <p className="text-gray-600" data-testid={`milestone.${part}.page.empty`}>
-          {t(`milestone.${part}.empty`)}
-        </p>
-      ),
-    testId: `milestone.${part}.page`,
+  // the milestone's name, state and rights; the rows are the list's own read
+  const page = useDetailPage(1);
+  const [value] = useQueryParam(MISSING);
+  const filters = useMemo<readonly FilterDef[]>(
+    () =>
+      part === 'tasks'
+        ? NO_FILTERS
+        : [
+            {
+              key: MISSING,
+              label: t('milestone.filter.missing'),
+              options: [{ value: '1', label: t(`milestone.filter.missing.${part}`) }],
+            },
+          ],
+    [part, t],
+  );
+  return { ...page, filters, missing: part !== 'tasks' && value === '1' };
+}
+
+/** The full list of one part of the milestone of the address. */
+function PartList<T, R>({
+  part,
+  page,
+  list,
+  form,
+  rows,
+}: {
+  readonly part: Part;
+  readonly page: ReturnType<typeof usePartPage>;
+  readonly list: ReturnType<typeof usePagedList<T>>;
+  /** What a contributor adds to the list with. */
+  readonly form: (context: Context) => ReactNode;
+  readonly rows: Pick<FullListPageProps<R>, 'listId' | 'getKey' | 'Row' | 'rowAttributes'> & {
+    readonly item: (context: Context, row: T) => R;
+    readonly text: (item: R) => string;
+    readonly orders: Pick<ListOrders<R>, 'given' | 'back'>;
   };
-  if (part === 'prs') {
-    return (
-      <FullListPage<PrItem>
-        {...shell}
-        listId="milestone.prs"
-        items={rows as PrItem[]}
-        getKey={prKey}
-        Row={PrLine}
-        rowAttributes={prAttributes}
-        text={(item) => pullText(item.row)}
-      />
-    );
-  }
-  if (part === 'tasks') {
-    return (
-      <FullListPage<TaskItem>
-        {...shell}
-        listId="milestone.tasks"
-        items={rows as TaskItem[]}
-        getKey={taskKey}
-        Row={TaskLine}
-        rowAttributes={taskAttributes}
-      />
-    );
-  }
+}) {
+  const { t } = useI18n();
+  const name = useMilestoneName();
+  const { org, id, read, detail, context } = page;
+  const { item, orders, ...shown } = rows;
+  const ready = detail !== null && context !== null && list.rows !== null;
+  const items = ready ? list.rows.map((row) => item(context, row)) : [];
+  const sorts = useListSorts(items, shown.getKey, { ...orders, name: shown.text }, list.paging);
+  // the first page of the list decides like the milestone's own read: a failure of either is the shared error page
+  const code = read.code ?? (list.rows === null ? list.code : null);
+  if (code !== null) return <LoadError code={code} testId={`milestone.${part}.page.error`} retry={read.reload} />;
   return (
-    <FullListPage<ChecklistItem>
-      {...shell}
-      listId="milestone.items"
-      items={rows as ChecklistItem[]}
-      getKey={itemKey}
-      Row={ItemLine}
-      rowAttributes={itemAttributes}
-      text={(item) => item.row.text ?? ''}
+    <FullListPage<R>
+      {...shown}
+      searchLabel={t(`milestone.${part}.search`)}
+      searchPlaceholder={t(`milestone.${part}.search`)}
+      sorts={sorts}
+      title={t(`milestone.${part}.heading`)}
+      back={{ to: milestonePath(org, id), label: name(detail?.profile ?? null) }}
+      items={items}
+      ready={ready}
+      filters={page.filters}
+      filteredByHub={page.missing}
+      hasMore={list.more}
+      loading={list.paging.loading}
+      failed={list.paging.failed}
+      onLoadMore={list.paging.loadMore}
+      intro={
+        <>
+          {detail !== null && (
+            <MilestoneStateLabel milestone={detail.milestone} testId={`milestone.${part}.page.state`} />
+          )}
+          {context?.change === true && form(context)}
+          {list.code !== null && <Failure code={list.code} testId={`milestone.${part}.page.more-error`} />}
+        </>
+      }
+      empty={
+        ready ? (
+          <p className="text-gray-600" data-testid={`milestone.${part}.page.empty`}>
+            {t(page.missing ? `milestone.${part}.empty.missing` : `milestone.${part}.empty`)}
+          </p>
+        ) : (
+          <Loading testId={`milestone.${part}.page.loading`} />
+        )
+      }
+      testId={`milestone.${part}.page`}
     />
   );
 }
 
+const PR_ROWS = {
+  listId: 'milestone.prs',
+  getKey: prKey,
+  Row: PrLine,
+  rowAttributes: prAttributes,
+  text: (item: PrItem) => pullText(item.row),
+  item: (context: Context, row: PrRow): PrItem => ({ context, row }),
+} as const;
+const TASK_ROWS = {
+  listId: 'milestone.tasks',
+  getKey: taskKey,
+  Row: TaskLine,
+  rowAttributes: taskAttributes,
+  item: (context: Context, task: MilestoneTask): TaskItem => ({ context, task }),
+} as const;
+const ITEM_ROWS = {
+  listId: 'milestone.items',
+  getKey: itemKey,
+  Row: ItemLine,
+  rowAttributes: itemAttributes,
+  text: (item: ChecklistItem) => item.row.text ?? '',
+  item: (context: Context, row: ItemRow): ChecklistItem => ({ context, row }),
+} as const;
+
 export function MilestonePrsScreen() {
-  return <SectionPage part="prs" />;
+  const { t } = useI18n();
+  const { app } = useAppEnv();
+  const page = usePartPage('prs');
+  const workgroups = useLinkWorkgroups(page);
+  const { org, missing } = page;
+  const read = useCallback(
+    (milestone: Pick<Milestone, 'id'>, cursor: string | null) =>
+      listPrs(app.tasks, org, milestone.id, { missing, cursor }),
+    [app, org, missing],
+  );
+  return (
+    <PartList<PrRow, PrItem>
+      part="prs"
+      page={page}
+      list={usePart(page.detail, read, prId)}
+      form={(context) => <LinkPrForm context={context} workgroups={workgroups} />}
+      rows={{ ...PR_ROWS, orders: { given: { label: t('milestone.sort.unmerged') } } }}
+    />
+  );
 }
 
+const NO_TASKS: readonly MilestoneTask[] = [];
+
 export function MilestoneTasksScreen() {
-  return <SectionPage part="tasks" />;
+  const { t } = useI18n();
+  const { app } = useAppEnv();
+  const page = usePartPage('tasks');
+  const { org } = page;
+  const read = useCallback(
+    (milestone: Pick<Milestone, 'id'>, cursor: string | null) => listTasks(app.tasks, org, milestone.id, { cursor }),
+    [app, org],
+  );
+  const list = usePart(page.detail, read, taskId);
+  const linked = list.rows ?? NO_TASKS;
+  // a row reads its task when it is shown; the search and the order by name need the title of every task
+  const [query] = useQueryParam(SEARCH_KEY);
+  const [sort] = useQueryParam(SORT_KEY);
+  const whole = query.trim() !== '' || sort === 'name';
+  useEffect(() => {
+    if (whole) for (const { task_id: task } of linked) void readLinkedTask(app, task);
+  }, [app, whole, linked]);
+  const known = useStore(
+    useMemo(() => selectTaskRows(linked.map((task) => task.task_id)), [linked]),
+    app.store,
+  );
+  const name = useTaskNames(org, known, whole);
+  const named = useMemo(() => new Map(known.map((row) => [row.task_id, row])), [known]);
+  const text = ({ task }: TaskItem): string => {
+    const row = named.get(task.task_id);
+    return row === undefined ? '' : name(row);
+  };
+  return (
+    <PartList<MilestoneTask, TaskItem>
+      part="tasks"
+      page={page}
+      list={list}
+      form={(context) => <LinkTaskForm context={context} />}
+      rows={{
+        ...TASK_ROWS,
+        text,
+        orders: { given: { label: t('calm.list.sort.oldest') }, back: { label: t('calm.list.sort.newest') } },
+      }}
+    />
+  );
 }
 
 export function MilestoneItemsScreen() {
-  return <SectionPage part="items" />;
+  const { t } = useI18n();
+  const { app } = useAppEnv();
+  const page = usePartPage('items');
+  const { org, missing } = page;
+  const read = useCallback(
+    (milestone: Pick<Milestone, 'id' | 'wg_id'>, cursor: string | null) =>
+      listItems(app.tasks, org, milestone, { missing, cursor }),
+    [app, org, missing],
+  );
+  return (
+    <PartList<ItemRow, ChecklistItem>
+      part="items"
+      page={page}
+      list={usePart(page.detail, read, itemId)}
+      form={(context) => <AddItemForm context={context} />}
+      rows={{ ...ITEM_ROWS, orders: { given: { label: t('milestone.sort.position') } } }}
+    />
+  );
 }

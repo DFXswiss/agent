@@ -2,44 +2,64 @@
 // design's board: the entries newest first as sticky notes on a canvas (decrypted Markdown, author, time and "edited"),
 // above it the inline "New entry" with the optional notification; Edit and Delete (in each note's row menu) and the
 // form only with the board's write right (org level: admin; workgroup and task level: wg write) – without it the
-// controls are not rendered and a notice says so; and the history drawer with the line diff.
-// New entries of others appear live: their events arrive over the org channel and enter the projection.
+// controls are not rendered and a notice says so; and the history drawer with the line diff. New entries of others
+// appear live: their events arrive over the org channel and enter the projection.
+//
+// Beside other content (`preview`, the tab of a task) the board reads and shows its ten newest entries, and "Show all
+// {n}" with the hub's number leads to the page of the board; the pages of a board show every entry
+// (`BoardEntries.tsx`), read page by page while they are scrolled. The number is read again a moment after a newer
+// entry arrives live.
 //
 // Volume (ADR-086 section 1): the board selects only the whiteboard events of its scope (`select.ts`), so chat traffic
-// in a workgroup scope does not re-project it; the entries are a `WindowedList` (newest first, `WINDOW` rows at first,
-// `PAGE` more per move, at most `MAX_ROWS`: entries are heavy Markdown), memoized on their content; the hub's rows are
-// read page by page on demand (when the window reaches the loaded end, `boardPaging`).
+// in a workgroup scope does not re-project it.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { boardPaging, createEntry, deleteEntry, editEntry, loadBoard } from '../../core/whiteboards/actions';
-import { type BoardLocation, boardKey, boardScope, canWriteBoard } from '../../core/whiteboards/location';
+import {
+  BOARD_FIRST,
+  boardPaging,
+  createEntry,
+  deleteEntry,
+  editEntry,
+  loadBoard,
+  loadBoardTotal,
+  PAGE_SIZE,
+} from '../../core/whiteboards/actions';
+import { formatNumber } from '../../core/i18n';
+import '../../core/i18n/lazy/calm';
+import { COUNTED_MAX } from '../../core/org/pages';
+import {
+  boardKey,
+  boardListPath,
+  type BoardLocation,
+  boardScope,
+  canWriteBoard,
+} from '../../core/whiteboards/location';
 import { type BoardEntry, projectBoard } from '../../core/whiteboards/project';
+import { Overview } from '../calm/Overview';
+import { LIVE_LIST_DEBOUNCE_MS } from '../hooks/useLiveList';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
-import { WindowedList } from '../lists/WindowedList';
+import { BoardEntries } from './BoardEntries';
 import { Editor } from './Editor';
-import { type EntryActions, entryAttributes, EntryContext, EntryItem, itemKey, sameItem } from './EntryItem';
+import { type EntryActions, entryAttributes, EntryContext, EntryItem, itemKey, NOTES } from './EntryItem';
 import { History } from './History';
 import { personName } from '../names/names';
 import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT } from '../screens/task/look';
 import { selectBoardEvents } from './select';
-
-/** Entries rendered at first, added per move, and at most. */
-export const WINDOW = 40;
-export const PAGE = 20;
-export const MAX_ROWS = 60;
 
 export interface BoardProps {
   /** Must be stable (memoized by the caller): a new object reloads the board. */
   readonly location: BoardLocation;
   /** The board as the design's card "Entries" with its count (the whiteboard page; the task tab has its own frame). */
   readonly card?: boolean;
+  /** The board beside other content: its ten newest entries, with one link to its page. */
+  readonly preview?: boolean;
 }
 
-export function Board({ location, card = false }: BoardProps) {
+export function Board({ location, card = false, preview = false }: BoardProps) {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t, error, locale } = useI18n();
   const { state, userId } = useOrgView(location.org);
   const directory = useDirectory(location.org, state !== null);
   const key = boardKey(location);
@@ -50,9 +70,11 @@ export function Board({ location, card = false }: BoardProps) {
   // a new round of the inline form after each saved entry: an empty field again
   const [round, setRound] = useState(0);
   const [history, setHistory] = useState<BoardEntry | null>(null);
-  useEffect(() => {
-    void loadBoard(app.tasks, location);
-  }, [app, location]);
+  const reload = useCallback(
+    () => void loadBoard(app.tasks, location, preview ? BOARD_FIRST : PAGE_SIZE),
+    [app, location, preview],
+  );
+  useEffect(reload, [reload]);
   const rows = load?.rows;
   const checked = load?.checked ?? null;
   const more = load !== null && load.next !== null;
@@ -60,6 +82,16 @@ export function Board({ location, card = false }: BoardProps) {
     () => projectBoard(scope, location, rows ?? [], checked, more),
     [scope, location, rows, checked, more],
   );
+  // an entry newer than the hub's number (an own one, or one that arrived live): the number is read again
+  const newest = view.items[0]?.seq ?? 0;
+  const counted = load?.counted ?? null;
+  const stale = counted !== null && newest > counted;
+  useEffect(() => {
+    if (!stale) return;
+    const timer = setTimeout(() => void loadBoardTotal(app.tasks, location), LIVE_LIST_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [app, location, stale, newest]);
+  const total = load?.total ?? null;
   const paging = useMemo(() => boardPaging(app.tasks, location, load), [app, location, load]);
   const writer = canWriteBoard(state, userId, location);
   const name = useCallback((principal: string) => personName(t, directory, principal), [directory, t]);
@@ -85,11 +117,7 @@ export function Board({ location, card = false }: BoardProps) {
       {load?.status === 'error' && (
         <div role="alert" className="flex items-center gap-2 text-sm text-red-800" data-testid="whiteboard.error">
           <span>{error(load.code!).title}</span>
-          <button
-            type="button"
-            className="min-h-11 min-w-11 underline"
-            onClick={() => void loadBoard(app.tasks, location)}
-          >
+          <button type="button" className="min-h-11 min-w-11 underline" onClick={reload}>
             {t('whiteboard.reload')}
           </button>
         </div>
@@ -116,25 +144,25 @@ export function Board({ location, card = false }: BoardProps) {
           </p>
         )}
         <EntryContext.Provider value={actions}>
-          <WindowedList
-            listId="whiteboard.entries"
-            items={view.items}
-            getKey={itemKey}
-            Row={EntryItem}
-            same={sameItem}
-            newest="start"
-            size={WINDOW}
-            page={PAGE}
-            maxRows={MAX_ROWS}
-            className="grid grid-cols-1 items-start gap-4 sm:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))]"
-            rowAttributes={entryAttributes}
-            rowHeight="lg"
-            testId="whiteboard.list"
-            hasMore={paging.hasMore}
-            loading={paging.loading}
-            failed={paging.failed}
-            onLoadMore={paging.loadMore}
-          />
+          {preview ? (
+            <Overview
+              total={total}
+              bound={COUNTED_MAX}
+              more={more || view.items.length > BOARD_FIRST}
+              allTo={boardListPath(location)}
+              testId="whiteboard.overview"
+            >
+              <ul className={NOTES} data-calm-list="" data-testid="whiteboard.list">
+                {view.items.slice(0, BOARD_FIRST).map((item) => (
+                  <li key={itemKey(item)} data-calm-item="" {...entryAttributes(item)}>
+                    <EntryItem item={item} />
+                  </li>
+                ))}
+              </ul>
+            </Overview>
+          ) : (
+            <BoardEntries items={view.items} paging={paging} />
+          )}
         </EntryContext.Provider>
       </div>
       {open !== null && <History location={location} entry={open} name={name} onClose={() => setHistory(null)} />}
@@ -158,9 +186,12 @@ export function Board({ location, card = false }: BoardProps) {
         <h2 id="whiteboard-entries" className={CARD_TITLE}>
           {t('whiteboard.entries')}
         </h2>
-        {load?.status === 'ready' && (
+        {/* the hub's number of the entries, none where it names none (rule E-58) */}
+        {total !== null && (
           <span className={COUNT} data-testid="whiteboard.count">
-            {view.items.length}
+            {total > COUNTED_MAX
+              ? t('calm.list.over', { count: formatNumber(COUNTED_MAX, locale) })
+              : formatNumber(total, locale)}
           </span>
         )}
       </div>
