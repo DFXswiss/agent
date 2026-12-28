@@ -2703,7 +2703,8 @@ names its own in `combination_detail` (below).
   Absent: the workgroup's `agent_default` is copied into the task at creation; for the migrated default (`agent_program` `auto`, `provider_family` and `access_kind` null) the hub chooses program, family and kind from **the creator's current access** at the creation and stores them with the task.
   The accesses of the first and the second program take part alike (ADR-1027 §5 "One choice across both agent programs", `agent_hub.agents.choice`): the creator's preference and crossing rules, then the best free subscription.
   A `model_id` without a combination decides the program by its family.
-  A task a session captures (`person.request`, `task.capture`, §9) gets its combination in the same way.
+  A repetition without `model_id` and without a combination is the same request when the first one took its model from the workgroup's default, also after an admin changed that default.
+  A task a session captures (`task.capture`, §9) gets its combination in the same way.
   A triple outside the table, a partial triple (each missing field among the pointers) or a model
   outside the combination: `400 request_invalid`.
   A combination whose use waits for the owner (`subscription` of
@@ -2818,7 +2819,8 @@ names its own in `combination_detail` (below).
 - Endpoint: `GET /v1/workgroups/{wg}`
   - Right: wg:read
   - Body / answer: carries in addition (switch on) `agent_default {agent_program, provider_family, access_kind, model_id, set_by, set_at}` - for the migrated default `auto` with the other five null: the hub chooses from the creator's current access - and `agent_combinations` (the rows of the table, each `{agent_program, provider_family, access_kind, runtime_feature, relayed, held}`;
-    `held` is `owner_decision_open` for a combination waiting for the owner, else null - the client shows it and keeps no list of its own)
+    `held` is `owner_decision_open` for a combination waiting for the owner, else null - the client shows it and keeps no list of its own).
+    `agent_program_choice` true: this hub chooses the program of a task without a combination among the first and the second one, so a client may offer the models of both for it; absent from an older hub
 - Endpoint: `PUT /v1/workgroups/{wg}/agent-default`
   - Right: wg:write + org:admin (the workgroup's admins; the vocabulary of §3 has no right of its own for them)
   - Body / answer: `{agent_program, provider_family, access_kind, model_id?}` (an explicit access kind) → `agent_default`; an invalid combination `400 request_invalid`; one waiting for the owner `409 combination_unavailable` (`owner_decision_open`); audit `workgroup.agent_default`; changes no existing task
