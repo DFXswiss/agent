@@ -169,7 +169,7 @@ Only what GitHub already received finishes, and a token already minted lives for
 | `fixed_tasks` | a rule of the repository; the named task must belong to a workgroup the repository is assigned to |
 | `hub.wg_merge_constraints` with its publication and its dispute | ends: the hub holds the rules themselves |
 | auto-merge switch and merge account (`hub.auto_merge_release`) | rules of the repository |
-| auto-merge of one pull request, kept per link | one setting and one state per pull request; "off" on any link wins |
+| auto-merge of one pull request, kept per link | one setting and one state per pull request; "off" on any link today becomes "off" of the pull request |
 | merge grants and merge orders | name person, repository and base; the workgroup only says where they came from |
 | release requests, approvals and exceptions (`hub.release_*`) | belong to the repository; who sees them follows the reach |
 | start of checks (`hub.ci_start`) | belongs to the repository; the workgroup that asked stays named |
@@ -180,9 +180,10 @@ Only what GitHub already received finishes, and a token already minted lives for
 - They are carried over with today's values.
   Where exactly one workgroup reaches the repository, nothing changes.
   Where several do with different values, the strictest value is carried over, and the proposal of section 10 names each difference to the admins before the cutover.
-- The verdict profile, the fixed task and the merge account have no order of strictness: where they differ, an admin chooses in the proposal, and the hub never picks one.
+- The verdict profile, the fixed task and the merge account have no order of strictness: where they differ, the rule is marked undecided, and the hub never picks a value.
 - The hub's merge executor refuses every merge while passed verdicts are asked for or separate duties are on, because it can judge neither ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md)).
-  Where the workgroups differ and one of them has neither rule, the strict value would stop that workgroup's merges; the proposal marks it, and an admin chooses before the cutover.
+  Where the workgroups differ and one of them has neither rule, the strict value would stop that workgroup's merges, so this rule is marked undecided too.
+- An undecided rule waits for an admin's choice, and RA-05 is not released before it is made.
 - Every open merge grant and merge order is kept, because it is a permission; the proposal names each whose effect gets wider.
 - **Whether the hub leads** the pull requests (`hub.wg_hub_leads`) stays a setting of the workgroup.
   The owner ordered that level on the same day ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum of 2026-12-28); it says how the tasks of a workgroup work and opens no repository.
@@ -236,7 +237,7 @@ They hold until the owner decides otherwise.
    Two different publications of one event make the list disputed, and an admin's publication settles it.
 4. A list nobody published is **unknown**, never empty: taking it as empty would open every repository to the workgroup.
 5. Admins see the proposal with every difference of rules, choose where section 8 asks them to, and can take single repositories out.
-6. The package RA-05 is released only when no list is unknown or disputed, no rule waits for an admin's choice or would stop merges unsettled, and every active device runs the runner that asks the hub.
+6. The package RA-05 is released only when no list is unknown or disputed, no rule is undecided (section 8), and every active device runs the runner that asks the hub.
 7. RA-05 applies the proposal in its migration on deployment.
    Should a list be unknown or disputed even then, its workgroup gets only the repositories it verifiably used, and the admins are told.
    From then on the hub enforces, empty means nothing, and the devices no longer read the sealed list.
