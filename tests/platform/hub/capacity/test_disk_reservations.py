@@ -288,10 +288,11 @@ SELECT gen_random_uuid(), w.seq, gen_random_uuid(), w.session_id, %(task)s, w.ca
 def test_the_reservations_and_the_rollout_are_read_by_their_indexes(scene: Moves) -> None:
     """ADR-1191: every work start reads `diskroom.RESERVED_SQL`, and a waiting one in a rollout `starts.ROLLOUT_SQL`.
     Neither reads a whole table - the VMs by the partial indexes of the live and of the stopped ones, the sessions
-    without a VM and the live placed runs by theirs, the ticket by its primary key. The rows and the look share one
-    transaction that is rolled back, so no statistics of them exist and the planner judges the same scene in every run;
-    `enable_seqscan` is off, as it takes that scan for a test's few devices, sessions and placements. What the plan of
-    a whole fleet costs, the next test judges."""
+    without a VM, the granted starts and the live placed runs and work VMs by theirs, the ticket by its primary key. The
+    rows and the look share one transaction that is rolled back, so no statistics of them exist and the planner judges
+    the same scene in every run; `enable_seqscan` is off, as it takes that scan for a test's few devices, sessions and
+    placements. Without its index a table is then walked by another one, so each index is asked for by its name. What
+    the plan of a whole fleet costs, the next test judges."""
     now = scene.now()
     task, session = scene.task()
     grant(scene, session, 1, gib=15, granted=None)
@@ -317,7 +318,14 @@ def test_the_reservations_and_the_rollout_are_read_by_their_indexes(scene: Moves
         assert starts._rollout(connection, seq, now, now) == ({"rollout": True}, now)
     for table in ("vm", "work_start", "run_placement"):
         assert f"Seq Scan on {table} " not in reserving, reserving
-    for index in ("vm_device_counted", "vm_device_stopped", "session_vm_awaited", "run_placement_target"):
+    for index in (
+        "vm_device_counted",
+        "vm_device_stopped",
+        "session_vm_awaited",
+        "run_placement_target",
+        "work_start_granted_at",
+        "work_placement_target",
+    ):
         assert index in reserving, reserving
     assert "Seq Scan on work_start " not in marking, marking
     assert "work_start_pkey" in marking, marking
