@@ -208,6 +208,7 @@ The accesses of the first and of the second agent program are treated the same: 
 - **The API key**: an own key of either program counts alike; of two the one with fewer live sessions wins.
 - **A tie favours no program**: it goes to the access with the fewest placements, then to the smallest ID of the record.
 - **Only what can run takes part**: an access counts only while a device of the workgroup runs its program and opens its record - an online one, or any while none is online.
+  One and the same device has to do all of it, also admit the accesses of the organization an admin's private one is served by ([ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md)): two devices that each do a part of it run no session.
   This holds for own and shared accesses of both programs alike.
   An own subscription no device opens keeps the organization's subscriptions away without the crossing, by the rule of the access decision's walk.
   One its provider refused or that needs a login does not, whether a device opens it or not: that is asked before the device is, as in the walk ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)).
@@ -227,7 +228,8 @@ The accesses of the first and of the second agent program are treated the same: 
 - **What a client offers**: `agent_program_choice` of `GET /v1/workgroups/{wg}` says that the hub makes this choice.
   Only then a client offers the models of both programs for a task without a combination, also while the stored default names the third program.
 - **Subagents**: a subagent that names no model, of a task with `by_hub`, takes part in the same choice with the access kind of its task, at every depth.
-  It runs the other program only when that one's access wins this choice - for a task on a subscription the better free subscription, for a task on an API key the key with fewer live sessions - and a device can take the child now; otherwise it runs its task's program.
+  It runs the other program only when that one's access wins this choice - for a task on a subscription the better free subscription, for a task on an API key the key with fewer live sessions - and a device that can use that access can take the child now; otherwise it runs its task's program.
+  A device whose runner refused that access, or that does not open it, never takes the child, its parent's device included.
   Neither program is a default there: without a free access of the other program the subagent stays with its task's.
   Its combination is stored in `hub.session_combination` and is read before the task's at every place.
   A subagent that names a model of its task's family runs that model, in either program.

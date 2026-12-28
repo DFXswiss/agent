@@ -376,6 +376,11 @@ def parent_starts(
     return all(announced(connection, parent_device, feature) for feature in asked)
 
 
+def _within(among: frozenset[str] | None, device: UUID | str) -> bool:
+    """The device can use the access the child's program was chosen for (`device_for`, `among`)."""
+    return among is None or str(device) in among
+
+
 def _for_setting(connection: Connection, found: list[Candidate]) -> list[Candidate]:
     """The candidates for a child that takes the subagent setting: a device that has not announced
     `model.access_order` counts with `runs_model` False, like one without `task.model` for a task's model
@@ -395,6 +400,7 @@ def device_for(
     runtime: str | None = None,
     needs: str | None = None,
     own: bool = False,
+    among: frozenset[str] | None = None,
 ) -> UUID | Waits | None:
     """The device of the child of the locked task whose parent runs on `parent_device` (module docstring); `Waits`
     when no usable eligible device has room for it now (it waits without a device, or - `routable` False - the request
@@ -414,6 +420,8 @@ def device_for(
     `own`: the hub chose the child's program (`agent_hub.agents.choice.for_child`), whose runtime is `runtime` (None:
     the first program): the task's program is asked of no device, and the parent's device is a candidate like any
     other while its runner starts the child on that program (`parent_starts`).
+    `among`: the devices the access the hub chose that program for can be used on (`combinations.Combination.devices`);
+    no other one, the parent's included, takes the child. None: every device that runs the program.
     That is `_by_order` while the switch `child_anywhere` is on; off, the decision is `_beside_parent`'s, never `Waits`
     (module docstring)."""
     decide = _by_order if load.child_anywhere() else _beside_parent
@@ -427,6 +435,7 @@ def device_for(
         runtime=runtime,
         needs=needs,
         own=own,
+        among=among,
     )
 
 
@@ -441,6 +450,7 @@ def _by_order(
     runtime: str | None,
     needs: str | None,
     own: bool = False,
+    among: frozenset[str] | None = None,
 ) -> UUID | Waits | None:
     """`device_for` while the switch `child_anywhere` is on (module docstring, rule E-92)."""
     outdated = outdated_parent(connection, task, parent_device)
@@ -450,7 +460,9 @@ def _by_order(
     old = below_minimum(connection, parent_device)
     # the parent's device only while its runner starts the child on the child's program (`parent_starts`); another
     # device starts it from its entry of the device state, which names its program and model
-    parent_runs = parent_starts(connection, task, parent_device, runtime=runtime, needs=needs, own=own)
+    parent_runs = _within(among, parent_device) and parent_starts(
+        connection, task, parent_device, runtime=runtime, needs=needs, own=own
+    )
     if _bound(connection, task):
         # a child in its task's one shared VM, or of a task whose dedicated Mac the parent's device steers: no
         # independent VM placed by load (module docstring, ADR-1774 gap V5 (b), open); refused below the minimum
@@ -467,6 +479,7 @@ def _by_order(
     candidates = load.with_runtime(connection, candidates, runtime)  # the child's own program (ADR-1882)
     if needs is not None:  # and what its access needs of the device (ADR-1882, `Combination.needs`)
         candidates = load.with_runtime(connection, candidates, needs)
+    candidates = [item for item in candidates if _within(among, item.device_id)]
     if not parent_runs:
         candidates = [item for item in candidates if item.device_id != str(parent_device)]
     if (runtime is not None or own) and not candidates:
@@ -673,6 +686,7 @@ def _beside_parent(
     runtime: str | None,
     needs: str | None,
     own: bool = False,
+    among: frozenset[str] | None = None,
 ) -> UUID | None:
     """`device_for` while the switch `child_anywhere` is off: the decision before ML-17, unchanged, with the bookings of
     every eligible candidate read at once (`with_room`) instead of once per candidate.
@@ -693,7 +707,9 @@ def _beside_parent(
     old = below_minimum(connection, parent_device)
     # the parent's device only while its runner starts the child on the child's program (`parent_starts`); another
     # device starts it from its entry of the device state, which names its program and model
-    parent_runs = parent_starts(connection, task, parent_device, runtime=runtime, needs=needs, own=own)
+    parent_runs = _within(among, parent_device) and parent_starts(
+        connection, task, parent_device, runtime=runtime, needs=needs, own=own
+    )
     if _bound(connection, task) or not announced(connection, parent_device, CAPACITY_MOVE):
         # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6): the child stays with its parent,
         # or, on a parent below the minimum runner version or whose runner does not start its program, is refused
@@ -705,6 +721,7 @@ def _beside_parent(
     candidates = load.with_runtime(connection, candidates, runtime)  # the child's own program (ADR-1882)
     if needs is not None:  # and what its access needs of the device (ADR-1882, `Combination.needs`)
         candidates = load.with_runtime(connection, candidates, needs)
+    candidates = [item for item in candidates if _within(among, item.device_id)]
     if not parent_runs:
         candidates = [item for item in candidates if item.device_id != str(parent_device)]
     # ADR-1452: the occupancy of now, under the placement lock (the registration holds the audit lock already)
