@@ -353,6 +353,38 @@ def test_a_row_whose_notice_was_never_handed_is_told_to_the_next_session(
     assert _sweep(ops, now + LATER) == {"start": 1}
 
 
+def test_a_row_refused_between_the_order_and_its_handover_is_told_once(ops: Ops) -> None:
+    """Review 2 of #3801. Red before: the handed text named the row, but the order did not keep it, so a second notice
+    of the same row followed at once. A row repaired before the handover is not kept as told."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle", now - LATER)
+    assert _sweep(ops, now) == {"notice": 1}
+    first, second = ("hub/tasks", ignores.CLOSED), ("web", ignores.UNNAMED)
+    _refused(ops, repo, first)
+    assert ignores.told([first]) in _notices(ops)[0]["text"]
+    _refused(ops, repo, second)
+    assert ignores.told([second]) in _delivered(ops, session, now)["text"]
+    assert _sweep(ops, now + timedelta(minutes=1)) == {"left": 1}
+    _refused(ops, repo, first)
+    assert _sweep(ops, now + timedelta(minutes=2)) == {"notice": 1}
+
+
+def test_a_notice_whose_order_another_transaction_holds_follows_with_the_next_fetch(ops: Ops) -> None:
+    """The listing waits for no lock (ADR-1191)."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle", now - LATER)
+    assert _sweep(ops, now) == {"notice": 1}
+    _refused(ops, repo, ("web", ignores.UNNAMED))
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 FROM hub.core_pull_order WHERE repo_id = %s FOR UPDATE", (repo,))
+        assert _notices(ops) == []
+    assert len(_notices(ops)) == 1
+
+
 def test_the_guard_leads_a_supervised_head_it_ordered_for(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #3801: the supervision takes no case for a head the guard ordered for (`Pull.guarded`). Red before:
     the guard left it to the supervision too, so the task heard of the head once and never again."""

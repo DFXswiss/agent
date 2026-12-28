@@ -296,14 +296,15 @@ def lifecycle_open(
 ) -> dict[str, Any] | None:
     """What stands behind the words of `workflows_state` and `required_state`, for a person who has to name it (ADR-1821
     section 12; the hub's own, no copy): `missing` - each required workflow without any run and each required check
-    without a run or a status -, `running` - each required workflow whose deciding run has not completed -, `skipped` -
-    each required workflow GitHub only skipped, named only when there is one -, and `read`: whether the workflow runs
-    read at all (`workflows` None: they did not). None when nothing is missing or running."""
+    without a run or a status -, `running` - each required workflow whose deciding run has not completed -, `read`:
+    whether the workflow runs read at all (`workflows` None: they did not), and `ran`: every workflow with a run of the
+    head that was not only skipped, required or not, so a start leaves it out (`prflow.live`), named only when there is
+    one. None when nothing is open."""
     if not paths:
         return None
     if workflows is None:
         return {"missing": [], "running": [], "read": False}
-    missing, running, idle = [], [], []
+    missing, running = [], []
     for path in paths:
         own = [run for run in workflows if run["path"] == path]
         deciding = newest([run for run in own if not skipped(run)] or own)
@@ -311,14 +312,13 @@ def lifecycle_open(
             missing.append(path)
         elif deciding["status"] != "completed":
             running.append(path)
-        elif skipped(deciding):
-            idle.append(path)
     found = [str(run["name"]) for run in runs if not placeholder(run)]
     found += [str(status["context"]) for status in statuses]
     missing += [name for name in dict.fromkeys(names) if not any(check_matches(ran, name) for ran in found)]
     if not missing and not running:
         return None
-    return {"missing": missing, "running": running, "read": True, **({"skipped": idle} if idle else {})}
+    ran = sorted({str(run["path"]) for run in workflows if not skipped(run)})
+    return {"missing": missing, "running": running, "read": True, **({"ran": ran} if ran else {})}
 
 
 def checks_with(state: str, required: str) -> str:
