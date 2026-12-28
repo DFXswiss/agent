@@ -23,25 +23,12 @@
 // What a caller imposes on a chart is read from the parsed tree of each file (`callerOffences`, ADR-3670 point 13).
 // Every value is read as the list of all values it may have (`values`): a number, a text or an object literal, also
 // through a constant of its own scope (`constantOf`: the nearest block, function or file that declares the name, in
-// any order), on both sides of a condition, on the right of `&&`, on either side of `||` and `??`, and every text a
-// template or a `+` may give; an expression with more alternatives or deeper than it reads is reported as one it
-// cannot judge. It fails on every use of `<Chart>` and `<LineChart>` in `web/src`
-//
-// - with a height lower than the rule allows (`LEAST_HEIGHT`): one of the values of the attribute `height` or of the
-//   property `height` of an object spread into it (also an object chosen by a condition, and a quoted key);
-// - inside an element of the same file, up the tree of its JSX (also through a callback such as `map` or a prop that
-//   takes it), with a fixed width (`w-<n>`, `w-px`, `w-[<n>px|rem|em]`, `size-…` of these, with or without a variant
-//   such as `md:`; the style `width` as a number or a length) or a maximum width below 18 rem (`max-w-<n>`,
-//   `max-w-[…]`, the style `maxWidth`; the named ones start at `max-w-xs`, 20 rem, and pass), in one of the class
-//   strings its `className` or `class` may give (also joined from the parts of a call such as `cn('w-0', grow &&
-//   'flex-1')`, with the keys of an object as classes that may be there, and returned by an arrow function constant of
-//   the same file), each judged on its own, or in one of the objects its `style` may be, whose values are read like a
-//   height. `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant in the same class string fills the rest of
-//   its line and passes; `w-0` alone, or where a condition chooses the growth apart from it
-//   (`grow ? 'flex-1' : 'w-0'`), does not.
-//
-// This list is complete and exact; every other form is for the review, among them those ADR-3670 point 13 names (a
-// computed key, the property of a constant object, a `function` declaration, a growing `w-0` without a flex parent …).
+// any order), on both sides of a condition, on the right of `&&`, on either side of `||` and `??`, as the property of
+// an object literal, and every text a template or a `+` may give; an expression with more alternatives or deeper than
+// it reads is reported as one it cannot judge. It fails on every use of `<Chart>` and `<LineChart>` in `web/src` with a
+// height lower than the rule allows (`LEAST_HEIGHT`), or inside an element of the same file with a fixed width or a
+// maximum width below 18 rem in its classes or its style. ADR-3670 point 13 holds the complete list of the forms it
+// reads, each with a fixture below; every other form is for the review.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
@@ -265,8 +252,9 @@ function joined(parts: readonly (readonly string[])[], separator: string): strin
 
 /** Every value an expression may have in its file, one per alternative: a literal, an object literal, a constant of its
  *  scope (`constantOf`), both sides of a condition, the right side of `&&` or nothing (`''`), either side of `||` and
- *  `??`, and every text a template or a `+` with a text may give; none for what it cannot know (a prop, a call,
- *  arithmetic, a `let`, a property of another object such as `styles.wide`). With `classes` (a `className`) an unknown
+ *  `??`, the property of an object literal it reads (`W.sm`, `W['sm']`; every property for another index such as
+ *  `W[size]`), and every text a template or a `+` with a text may give; none for what it cannot know (a prop, a call,
+ *  arithmetic, a `let`, a property of an object it cannot read). With `classes` (a `className`) an unknown
  *  part of a text gives no text, and any other expression gives the texts of its parts joined by a space
  *  (`cn('w-0', open && 'flex-1')`), so that each class string it may give is judged on its own. */
 function values(node: ts.Expression, classes = false, depth = 0, known = new Map<ts.Node, Value[]>()): Value[] {
@@ -284,7 +272,6 @@ function values(node: ts.Expression, classes = false, depth = 0, known = new Map
       ' ',
     );
   if (ts.isObjectLiteralExpression(plain)) return [plain];
-  if (ts.isPropertyAccessExpression(plain)) return [];
   if (depth >= DEPTH) throw new Unjudged();
   const next = (child: ts.Expression) => values(child, classes, depth + 1, known);
   const either = (...lists: Value[][]): Value[] => {
@@ -293,6 +280,11 @@ function values(node: ts.Expression, classes = false, depth = 0, known = new Map
     return all;
   };
   if (ts.isConditionalExpression(plain)) return either(next(plain.whenTrue), next(plain.whenFalse));
+  // a property of, or an index into, an object of the file (`W.sm`, `W[size]`): the value of a literal key, else each
+  if (ts.isPropertyAccessExpression(plain) || ts.isElementAccessExpression(plain)) {
+    const key = ts.isElementAccessExpression(plain) ? literalText(unwrap(plain.argumentExpression)) : plain.name.text;
+    return either(...objects(plain.expression).flatMap((object) => properties(object, key).map(next)));
+  }
   if (ts.isIdentifier(plain)) {
     // a constant is read once per call, however often it is named
     const init = constantOf(plain);
@@ -301,7 +293,8 @@ function values(node: ts.Expression, classes = false, depth = 0, known = new Map
     known.set(init, found);
     return found;
   }
-  // a function of the file where a class is asked for (`className={look(name)}`): what its returns may give
+  // an arrow function or function expression where a class is asked for, as a constant (`className={look(name)}`) or
+  // written in place: what its returns may give
   if (classes && (ts.isArrowFunction(plain) || ts.isFunctionExpression(plain)))
     return either(...returns(plain).map(next));
   if (ts.isTemplateExpression(plain)) {
@@ -343,6 +336,10 @@ function returns(fn: ts.ArrowFunction | ts.FunctionExpression): ts.Expression[] 
 const objects = (node: ts.Expression): ts.ObjectLiteralExpression[] =>
   values(node).filter((value): value is ts.ObjectLiteralExpression => typeof value === 'object');
 
+/** The text of a literal key or index (`'sm'`, `0`); null for anything else. */
+const literalText = (node: ts.Node): string | null =>
+  ts.isStringLiteral(node) || ts.isNumericLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : null;
+
 /** The name a property is written with: a plain, quoted or numeric key, or a computed key that is a literal. */
 function keyOf(name: ts.PropertyName): string | null {
   const key = ts.isComputedPropertyName(name) ? unwrap(name.expression) : name;
@@ -351,11 +348,14 @@ function keyOf(name: ts.PropertyName): string | null {
   return ts.isIdentifier(key) && !ts.isComputedPropertyName(name) ? key.text : null;
 }
 
-/** The values of the property `name` of an object literal, also of every object that may be spread into it. */
-function properties(object: ts.ObjectLiteralExpression, name: string, depth = 0): ts.Expression[] {
+/** The values of the property `name` of an object literal (null: of every property), also of every object that may be
+ *  spread into it. */
+function properties(object: ts.ObjectLiteralExpression, name: string | null, depth = 0): ts.Expression[] {
   return object.properties.flatMap((property) => {
-    if (ts.isPropertyAssignment(property) && keyOf(property.name) === name) return [property.initializer];
-    if (ts.isShorthandPropertyAssignment(property) && property.name.text === name) return [property.name];
+    if (ts.isPropertyAssignment(property) && (name === null || keyOf(property.name) === name))
+      return [property.initializer];
+    if (ts.isShorthandPropertyAssignment(property) && (name === null || property.name.text === name))
+      return [property.name];
     if (!ts.isSpreadAssignment(property)) return [];
     if (depth >= DEPTH) throw new Unjudged();
     return objects(property.expression).flatMap((inner) => properties(inner, name, depth + 1));
@@ -565,14 +565,32 @@ describe('every chart spans its card (ADR-3670)', () => {
       ["<div className={`w-0 ${grow ? 'flex-1' : ''}`}><Chart id=\"t\" {...props} /></div>", 'a fixed width (w-0)'],
       ["<div className={cn('w-0', grow && 'flex-1')}><Chart id=\"t\" {...props} /></div>", 'a fixed width (w-0)'],
       ["<div className={'w-0 ' + (grow ? 'flex-1' : '')}><Chart id=\"t\" {...props} /></div>", 'a fixed width (w-0)'],
-      // either side of `??`
+      // either side of `??` and `||`, through `satisfies` and `!`
       ['<Chart id="t" height={custom ?? 40} {...props} />', 'height of 40 px'],
+      ['<Chart id="t" height={custom || 40} {...props} />', 'height of 40 px'],
+      ['const LOW = 40 satisfies number;\n<Chart id="t" height={LOW!} />', 'height of 40 px'],
+      // a leading `!`, a width in em, a class and a style given by an object spread into the element
+      ['<div className="!w-32"><Chart id="t" {...props} /></div>', 'a fixed width (!w-32)'],
+      ['<div className="w-[8em]"><Chart id="t" {...props} /></div>', 'a fixed width (w-[8em])'],
+      ['<div {...{ className: \'w-32\' }}><Chart id="t" /></div>', 'a fixed width (w-32)'],
+      ['<div {...{ style: { width: 120 } }}><Chart id="t" /></div>', 'a fixed width (width: 120)'],
       // a class name as the key of an object, and what a function of the file returns where a class is asked for
       ["<div className={cn('flex', { 'w-32': narrow })}><Chart id=\"t\" {...props} /></div>", 'a fixed width (w-32)'],
       [
         "const look = (open: boolean) => (open ? 'w-32' : 'w-full');\n<div className={look(open)}><Chart id=\"t\" /></div>",
         'a fixed width (w-32)',
       ],
+      [
+        "const look = function (open: boolean) {\n  return open ? 'w-32' : 'w-full';\n};\n<div className={look(open)}><Chart id=\"t\" /></div>",
+        'a fixed width (w-32)',
+      ],
+      ["<div className={cn('flex', (() => 'w-32')())}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      // an index into, or a property of, a constant object of the file: each of its values, for a literal key that one
+      [
+        "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={cn('flex', W[size])}><Chart id=\"t\" /></div>",
+        'a fixed width (w-32)',
+      ],
+      ['const SIZES = { compact: 40, wide: 200 };\n<Chart id="t" height={SIZES[size]} />', 'height of 40 px'],
       // more alternatives than the guard judges one by one, and deeper than it reads: reported, never passed
       [
         "<div className={cn(a && 'w-0', b && 'p-1', c && 'p-2', d && 'p-3', e && 'p-4', f && 'p-5', g && 'flex-1')}><Chart id=\"t\" /></div>",
@@ -621,6 +639,7 @@ describe('every chart spans its card (ADR-3670)', () => {
       '<LineChart title="t" series={[]} xLabels={[]} height={compact ? 180 : 220} />',
       "<div className={grow ? 'w-0 flex-1' : 'w-full'}><Chart id=\"t\" {...props} /></div>",
       "<div className={cn({ 'h-32': tall, 'max-w-3xl': wide })}><Chart id=\"t\" {...props} /></div>",
+      "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W.lg}><Chart id=\"t\" /></div>",
       // a computed key is not read as the name of its variable (left to the review)
       '<div style={{ [width]: 120 }}><Chart id="t" {...props} /></div>',
       'function A() { const H = 200; return <Chart id="a" height={H} />; }\nconst H = 40;',
