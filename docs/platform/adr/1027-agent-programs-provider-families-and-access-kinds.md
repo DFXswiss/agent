@@ -247,6 +247,7 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
   The task page and `agent-platform task show`
   name the missing part.
   Nothing is tried on another program, family or access kind.
+  After `credential` the task continues by itself once its owner stores a record of the pinned kind, for both agent programs alike (ADR-079 section 4).
 - **What the hub decides for these sessions** (rule E-76, `agent_hub.agents.programs`): the model a session runs (the
   task's model of the family's table, else the family's named default model, `FAMILY_DEFAULTS`; none - the program's
   own default - only for a family without a named default, amendment of 2026-12-13), the family's allow-list with

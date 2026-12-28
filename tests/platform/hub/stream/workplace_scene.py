@@ -1,5 +1,5 @@
 """The scene of the end-to-end tests of placed work VMs (`test_work_call_stream.py`): two devices, each a process of its
-own (`workplace_side.py`), on the real hub with PostgreSQL, with the switch `work_vm_anywhere` on in these tests only.
+own (`workplace_side.py`), on the real hub with PostgreSQL; the tests set the switch `work_vm_anywhere` on themselves.
 
 Real in each test, as in `test_run_placed_end_to_end.py`: the hub (the harness's app for the scene and the same hub
 served by uvicorn, one database), and on every device the signed `HubClient`, the device socket with its channel, the

@@ -109,7 +109,14 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
     found = Calls([])
     monkeypatch.setattr(hubfacts, "_take", found.take)
     monkeypatch.setattr(hubfacts, "_build_one", found.build_one)
-    monkeypatch.setattr(hubfacts, "_renew", lambda *_: False)  # its jobs are only numbered
+
+    async def carry(*_args: Any) -> bool:
+        return False
+
+    # its jobs are only numbered
+    monkeypatch.setattr(hubfacts, "_renew", lambda *_: False)
+    monkeypatch.setattr(hubfacts, "_carry", carry)
+    monkeypatch.setattr(hubfacts, "_follow", lambda *_: None)
     return found
 
 

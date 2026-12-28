@@ -61,6 +61,27 @@ export function watchEnds(marks: ReadonlyMap<EndName, Element>, onNear: (end: En
   };
 }
 
+/**
+ * Calls `onChange` once, when another row stands at the top or the bottom of `list` than now: the row there was removed
+ * (a focused row the window had left goes with the focus) or the rows were ordered anew, also by the table that shows
+ * them, of which the list itself hears nothing. A row that marks an end (`endMark`) marks it no longer then.
+ */
+export function watchEdges(list: Element, onChange: () => void): () => void {
+  const edges = () => {
+    const rows = list.querySelectorAll('[data-key]');
+    return [rows[0], rows[rows.length - 1]] as const;
+  };
+  const [top, bottom] = edges();
+  const observer = new MutationObserver(() => {
+    const now = edges();
+    if (now[0] === top && now[1] === bottom) return;
+    observer.disconnect();
+    onChange();
+  });
+  observer.observe(list, { childList: true, subtree: true });
+  return () => observer.disconnect();
+}
+
 /** The view and everything below it: an element outside of it is above the view. */
 export const BELOW_MARGIN = '-1px 0px 10000000px 0px';
 

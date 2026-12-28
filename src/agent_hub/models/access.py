@@ -445,7 +445,8 @@ class Step:
     why: str | None = None
     """Why a `refused` own subscription is no access, as the decision log names it (`Reader.logged`): `blocked` (its
     provider refused its current version, `limits.BLOCKED`) or `token` (its current version needs a login,
-    `NEEDS_LOGIN`); None for every other state."""
+    `NEEDS_LOGIN`). `runner_refused` for an `unusable` subscription of a further program's family that the runner of
+    the session's device refused (`_judged`); None for every other state."""
     rank: float | None = None
     """The selection figure of a free subscription (`product`, in percent, unrounded), None without a measured one:
     the walk compares the owner's own subscription with the organization's by it (`walk`)."""
@@ -2065,7 +2066,7 @@ def _judged(facts: Facts, held: Sequence[limits.Limit], reading: dict[str, Any] 
     newest `reading` (`_subscription_step`, `_ranked_steps`); reads nothing."""
     barred_until = limits.refused_by(held, {facts.device}, facts.now, facts.session)
     if barred_until is not None:
-        return Step(UNUSABLE, until=barred_until)
+        return Step(UNUSABLE, until=barred_until, why=RUNNER_REFUSED)
     # every limit that holds has an end after `now` (`limits.active`), except a block
     ends = [
         limit.until
@@ -3058,8 +3059,13 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader, hosted:
     read: list[Step] = []
     free = None
     for step in steps:
-        reader.org_program[str(step.key)] = step
+        key = str(step.key)
+        reader.org_program[key] = step
         read.append(step)
+        if step.why == RUNNER_REFUSED and all(item.key != key for item in reader.candidates):
+            # an organization's only record logs its refusal as one of several does (`_ranked_steps`), so the start
+            # counts for the device that refused it (`agent_hub.scheduler.health.DEVICE_ACCESS`)
+            reader.candidates.append(Candidate(key, SHARED, RUNNER_REFUSED, until=step.until))
         if step.state == FREE:
             free = step
             break

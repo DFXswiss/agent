@@ -17,7 +17,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import holds, review_columns
+from agent_hub.automerge import holds, hubfacts, review_columns
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
@@ -266,6 +266,14 @@ def test_stale_facts_wait_for_the_facts(changes: dict[str, Any]) -> None:
     assert found.passes is False
     assert found.reasons == (FACTS_PENDING,)
     assert found.head_sha == ""
+
+
+def test_a_merge_state_github_has_not_computed_waits_for_the_facts() -> None:
+    """ADR-3487: neither a head that may be merged nor one that may not (`hubfacts.MERGEABLE_UNREAD`). Red on the old
+    state: such facts ended the request `not_mergeable`."""
+    unread = {**stored(feature_facts(APP, mergeable=False)), hubfacts.MERGEABLE_UNREAD: True}
+    found = assessor(row(unread)).assess(request())
+    assert (found.passes, found.reasons) == (False, (FACTS_PENDING,))
 
 
 def test_stale_facts_wait_also_where_the_workgroups_criteria_found_none_to_judge() -> None:

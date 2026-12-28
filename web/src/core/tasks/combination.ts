@@ -19,6 +19,7 @@
 //   (`device_runtime`, `credential`, `relay`, `feature_off`; `subagents`, `profile`, `restore` for a session the further
 //   programs do not run yet, ADR-1027 section 13) from a refused send (the error's `detail.reason`) or a session row
 //   that waits or failed with that reason (`combination_detail`); a refused send may also name `owner_decision_open`.
+// - `missesAccess`: a task that found no model access and continues once its owner logs in, of either program.
 // - `offered` / `heldFor`: whether the hub lets a row be chosen now (its `held`, e.g. `owner_decision_open` for the
 //   subscription logins awaiting the owner's decision) - the client keeps no list of such rows.
 // - The migrated default (`currentAccess`): Claude Code with the creator's current access, which the hub resolves at
@@ -42,6 +43,9 @@ export const fullProgram = (program: string): boolean => program === CLAUDE_CODE
 
 /** The failure reason of a session whose combination cannot run (ADR-1027 section 6). */
 export const COMBINATION_UNAVAILABLE = 'combination_unavailable';
+
+/** The failure reason of a session without a pinned combination that found no model access (ADR-079). */
+export const MODEL_ACCESS_UNAVAILABLE = 'model_access_unavailable';
 
 /** The details of `combination_unavailable` the catalog names (the session's `combination_detail`, and the refusal's
  *  `detail.reason`, which may also be `owner_decision_open`); any other is shown with the generic text. */
@@ -196,6 +200,41 @@ export const programOf = (row: TaskRow): string => taskCombination(row)?.agent_p
 /** Whether the task's page has the tab that shows its text protocol as the agent's terminal does (`?tab=terminal`):
  *  for every program that runs in a terminal, so not for the third (ADR-544); its sessions are followed in the chat. */
 export const terminalTab = (row: TaskRow): boolean => fullProgram(programOf(row));
+
+/** The pinned accesses a login of the task's owner gives, of either agent program (`agent_hub.sessions.model_kinds`). */
+const LOGIN_FAMILIES: readonly string[] = ['claude', 'openai'];
+const LOGIN_KINDS: readonly string[] = ['subscription', 'api_key'];
+
+/** The task's failed main session found no model access, and the task continues once its owner stores one: without a
+ *  pinned combination `model_access_unavailable`, with one `combination_unavailable` with the detail `credential`. */
+export function missesAccess(task: TaskRow, main: Parameters<typeof sessionDetail>[0]): boolean {
+  if (main.state_reason === MODEL_ACCESS_UNAVAILABLE) return true;
+  const pinned = taskCombination(task);
+  return (
+    sessionDetail(main) === 'credential' &&
+    pinned !== null &&
+    LOGIN_FAMILIES.includes(pinned.provider_family) &&
+    LOGIN_KINDS.includes(pinned.access_kind)
+  );
+}
+
+/** What continues a task without model access: a login of the kind, or for `platform` (DFX access) no login at all. */
+export type AskedAccess = 'subscription' | 'api_key' | 'platform';
+
+/** The access to ask for: the kind of the task's pin, without a pin what `settings` prefer (those of its owner; `null`
+ *  for a viewer who does not own the task, as the hub tells nobody else the owner's preference). */
+export function askedAccess(task: TaskRow, settings: unknown): AskedAccess {
+  const pinned = taskCombination(task);
+  const kind = pinned === null ? isRecord(settings) && settings.model_access : pinned.access_kind;
+  return kind === 'api_key' || kind === 'platform' ? kind : 'subscription';
+}
+
+/** The text of the link that leads to the asked access, the same in the chat's card and on the start page. */
+export const CONNECT_KEY: Readonly<Record<AskedAccess, string>> = {
+  subscription: 'task.chat.model-access.connect',
+  api_key: 'task.chat.model-access.connect.key',
+  platform: 'task.chat.model-access.connect.platform',
+};
 
 /** The provider families of the model list of a hub that names no family per model (before ADR-1027). */
 export const LEGACY_FAMILIES: readonly string[] = ['claude', 'openrouter'];

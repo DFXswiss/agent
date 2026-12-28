@@ -47,7 +47,7 @@ Its point 1 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-th
 - GitHub ends a hosted job after 360 minutes; the runs get 330 of them.
   What did not finish has no line and is started again by its name.
 - The check run of a red or cancelled run stays on the commit it ran on; the commit with the rows is a new head without it.
-  That head needs its own Review 1 and light checks ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+  That head keeps its reviews, since a CSV file is no change, and needs only the light checks again ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 - GitHub offers the start only once the file is on the default branch, and runs the file of the branch it is started on.
   So a branch created before this decision takes `develop` once first.
 - The operation `github.workflow_dispatch` of the platform does not allow this workflow ([ADR-1259](1259-sessions-start-allowed-workflows.md)); a session there keeps `test.run`, and a person starts the workflow.
