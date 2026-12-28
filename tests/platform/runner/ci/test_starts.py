@@ -297,3 +297,24 @@ def test_any_other_failure_is_hub_unavailable(failure: Any) -> None:
         with pytest.raises(LinkRefused) as refused:
             asyncio.run(call)
         assert refused.value.code == "hub_unavailable"
+
+
+def test_the_reruns_are_relayed_apart_with_their_workgroup() -> None:
+    """ADR-889, addendum of 2026-12-29: a rerun without a name or without its workgroup is left out, and the three lists
+    together hold at most `STARTS_MAX`."""
+    hub, clock = FakeHub(), [0.0]
+    starts = _starts(hub, clock)
+    area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
+    wg = START[:-1] + "9"
+    again = {**ITEM, "id": START[:-1] + "3", "wg_id": wg}
+    broken = [{**again, "checks": []}, {**again, "wg_id": None}, ITEM]
+    hub.answers = [
+        {"starts": [ITEM], "automatic": [], "reruns": [again, *broken], "cut": False},
+        {"starts": [ITEM], "automatic": [], "reruns": [again] * 30, "cut": True},
+        {"starts": [ITEM], "automatic": [], "cut": False},
+    ]
+    found = asyncio.run(area.handle("starts", {}))
+    assert [start["id"] for start in found["starts"]] == [START]
+    assert [(start["id"], start["wg_id"], start["checks"]) for start in found["reruns"]] == [(again["id"], wg, ["e2e"])]
+    assert len(asyncio.run(area.handle("starts", {}))["reruns"]) == STARTS_MAX - 1
+    assert asyncio.run(area.handle("starts", {}))["reruns"] == []

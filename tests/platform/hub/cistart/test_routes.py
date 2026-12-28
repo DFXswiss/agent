@@ -568,3 +568,65 @@ def test_switched_off_no_route_exists(checkpoints: Checkpoints) -> None:
     assert device_open(checkpoints)[0] == 404
     assert device_end(checkpoints, new_id(), "taken")[0] == 404
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
+
+
+def test_a_writer_runs_ended_checks_again_without_a_review_1(checkpoints: Checkpoints) -> None:
+    """ADR-889, addendum of 2026-12-29: a rerun names its checks and is stored apart from the starts, so the device
+    reads it in `reruns` alone; the head and the open pull request hold as for every start."""
+    writer = checkpoints.scene.writer
+    pull(checkpoints, 61)
+    assert ask(checkpoints, writer, 61, checks=["coverage"]) == _refusal("review1_missing")
+    assert ask(checkpoints, writer, 61, checks=["coverage"], rerun=True, head_sha="e" * 40) == _refusal("not_the_head")
+    status, body = ask(checkpoints, writer, 61, checks=["flow", "coverage"], rerun=True)
+    assert (status, body["checks"], body["rerun"], body["state"]) == (200, ["coverage", "flow"], True, "open")
+    assert [item["rerun"] for item in listed(checkpoints, writer, 61)[1]["starts"]] == [True]
+    status, found = device_open(checkpoints)
+    assert (status, found["starts"], found["automatic"], found["cut"]) == (200, [], [], False)
+    (again,) = found["reruns"]
+    assert (again["id"], again["wg_id"], again["checks"]) == (body["id"], checkpoints.scene.wg, ["coverage", "flow"])
+    assert device_end(checkpoints, body["id"], "taken") == (200, TAKEN)
+    assert device_open(checkpoints)[1]["reruns"] == []
+    set_pull(checkpoints, 61, state="closed")
+    assert ask(checkpoints, writer, 61, checks=["coverage"], rerun=True) == _refusal("not_open")
+
+
+def test_a_rerun_is_a_duplicate_only_of_an_open_one_of_the_same_check(checkpoints: Checkpoints) -> None:
+    writer = checkpoints.scene.writer
+    reviewed(checkpoints, 62)
+    assert ask(checkpoints, writer, 62, checks=["coverage", "flow"], rerun=True)[0] == 200
+    assert ask(checkpoints, writer, 62, checks=["flow"], rerun=True) == _refusal("duplicate")
+    assert ask(checkpoints, writer, 62, checks=["lint"], rerun=True)[0] == 200
+    assert ask(checkpoints, writer, 62)[0] == 200  # a start of the heavy checks beside open reruns
+    assert ask(checkpoints, writer, 62) == _refusal("duplicate")
+
+
+def test_a_rerun_needs_write_rights_a_person_and_a_name(checkpoints: Checkpoints) -> None:
+    scene = checkpoints.scene
+    task = reviewed(checkpoints, 63)
+    assert ask(checkpoints, scene.reader, 63, checks=["flow"], rerun=True)[0] == 403
+    session = session_client(checkpoints, task)
+    assert ask(checkpoints, session, 63, checks=["flow"], rerun=True)[1]["error"] == "mode_needs_instruction"
+    assert ask(checkpoints, scene.writer, 63, checks=[], rerun=True)[1]["error"] == "request_invalid"
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
+
+
+def test_a_release_runs_again_without_a_linked_task_and_nothing_else_does(checkpoints: Checkpoints) -> None:
+    """The case of 2026-12-28: a release pull request no task leads. Its rerun is stored for the member's workgroup,
+    which the controller compares with the repository's own; a pull request that is no release stays `not_found`."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    release(checkpoints, 64, "develop", "staging", fork=False, branch=None)
+    pull(checkpoints, 65)
+    desk.execute("DELETE FROM hub.core_pull_task WHERE number IN (64, 65)")
+    assert ask(checkpoints, writer, 64)[0] == 404
+    assert ask(checkpoints, writer, 65, checks=["flow"], rerun=True)[0] == 404
+    status, body = ask(checkpoints, writer, 64, checks=["flow"], rerun=True)
+    assert (status, body["rerun"]) == (200, True)
+
+
+def test_reruns_and_starts_share_the_device_s_page(checkpoints: Checkpoints) -> None:
+    writer = checkpoints.scene.writer
+    for number in range(70, 70 + store.DEVICE_SHOWN + 1):
+        pull(checkpoints, number)
+        assert ask(checkpoints, writer, number, checks=["flow"], rerun=True)[0] == 200
+    found = device_open(checkpoints)[1]
+    assert (len(found["reruns"]), found["starts"], found["cut"]) == (store.DEVICE_SHOWN, [], True)

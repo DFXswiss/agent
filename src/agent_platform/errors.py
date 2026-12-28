@@ -1019,6 +1019,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "write access starts them with the comment `/agent-ci run <head sha> [<check> ...]` on the pull request, and "
         "run the command again once it is switched on."
     ),
+    ("invalid_argument", "run_unknown"): (
+        "The task holds no readable event of this run; nothing was sent. `agent-platform task ci --task <task_id>` "
+        "lists its runs; for a run whose events are missing use `agent-platform pr ci-start <pull> --head <sha> "
+        "--rerun --check <check>`."
+    ),
+    ("invalid_argument", "nothing_to_rerun"): (
+        "No check of this run ended without passing, so nothing was sent. Add `--all` to run every ended check again, "
+        "or name one with `--check`; a check that still runs is left alone."
+    ),
     ("hub_refused", "workflow_run_not_kept"): (
         "None of your organizations keeps this repository at the hub; nothing was sent. Check its name with "
         "`agent-platform pr list --org <org_id>`, or name the organization with `--org`."

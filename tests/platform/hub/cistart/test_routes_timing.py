@@ -19,8 +19,8 @@ Measured, `CALLS` calls each, by the auto-fix timing test's timer around the hub
 `Bench`, ADR-1191 section 2), every one below 100 ms (section 1); each call starts from its path's state, set through
 the owner's connection before the call and outside the timer (`Bench.resets`):
 
-- `POST /v1/workgroups/{wg}/ci-starts`: a new start stored (the head's earlier start ended by the reset), and the
-  `duplicate` refusal with its audit row in a transaction of its own;
+- `POST /v1/workgroups/{wg}/ci-starts`: a new start and a rerun stored (the head's earlier start ended by the reset),
+  and the `duplicate` refusal with its audit row in a transaction of its own;
 - `GET /v1/workgroups/{wg}/ci-starts`: the newest starts of the measured pull request (`cut`), a page `before` one of
   them deep in its history and the largest page (`limit`), each with the total of its starts;
 - `GET /v1/device/ci-starts`: the oldest open starts of the current heads in the device's workgroups (`cut`);
@@ -98,6 +98,7 @@ BODY = {"repo": REPO, "number": NUMBER, "head_sha": HEAD, "checks": ["e2e"]}
 """The start the writer asks for the measured head."""
 ROUTES = {
     "POST /v1/workgroups/{wg}/ci-starts (stored)": ("create", "ended_open"),
+    "POST /v1/workgroups/{wg}/ci-starts (rerun)": ("rerun", "ended_open"),
     "POST /v1/workgroups/{wg}/ci-starts (duplicate)": ("duplicate", "opened"),
     "GET /v1/workgroups/{wg}/ci-starts": ("listed", "ended_open"),
     "GET /v1/workgroups/{wg}/ci-starts (before)": ("listed_before", "ended_open"),
@@ -161,6 +162,10 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
         hub.clock.advance(1)  # no two signed requests carry the same time
         assert ok(writer.post(path, json=BODY))["state"] == "open"
 
+    def rerun() -> Any:
+        hub.clock.advance(1)
+        assert ok(writer.post(path, json={**BODY, "rerun": True}))["rerun"] is True
+
     def duplicate() -> Any:
         hub.clock.advance(1)
         refused = writer.post(path, json=BODY, extensions=NOT_CONTRACT)
@@ -199,7 +204,7 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
         answer = device.post(end, json={"outcome": "taken", "reason": None}, extensions=NOT_CONTRACT)
         assert (answer.status_code, answer.json()["detail"]["reason"]) == (409, "not_the_head"), answer.text
 
-    named = (create, duplicate, listed, listed_before, listed_most, device_open, taken, superseded_end)
+    named = (create, rerun, duplicate, listed, listed_before, listed_most, device_open, taken, superseded_end)
     return {call.__name__: call for call in named}
 
 
@@ -272,6 +277,7 @@ def plans(owner: psycopg.Connection[Any], org: str, wg: str, now: Any) -> dict[s
     device = "00000000-0000-7000-8000-000000000000"
     statements: dict[str, tuple[str, tuple[Any, ...]]] = {
         "OPEN_HEAD": (store.OPEN_HEAD, (org, REPO, NUMBER, HEAD, since)),
+        "OPEN_RERUN": (store.OPEN_RERUN, (org, REPO, NUMBER, HEAD, since, ["e2e"])),
         "ANCHOR": (store.ANCHOR, (ident, wg, REPO, NUMBER)),
         "OF_PULL": (store.OF_PULL, (wg, REPO, NUMBER, store.SHOWN + 1)),
         "OF_PULL_BEFORE": (store.OF_PULL_BEFORE, (wg, REPO, NUMBER, at, ident, store.SHOWN + 1)),
