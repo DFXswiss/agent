@@ -36,8 +36,10 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    key keep it for the next tick, logged with the reason.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"` means the login is dead: the record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` ("log in
-   again"), but only while the current record still holds the refused refresh token. Any other answer, a malformed
-   one or a network error is tried again after `RETRY_S`.
+   again"), but only while the current record still holds the refused refresh token and still is the same record. One
+   that took its place is left as it is, also with the same refresh token: it keeps an access token that may still
+   work, is read at the next tick and marked only for an answer of its own, which costs one more request at most. Any
+   other answer, a malformed one or a network error is tried again after `RETRY_S`.
 5a. **Refused or waiting** (`Renewer.waits`, `Outcome`), for both programs: after a `401` of the usage endpoint the
    login is renewed once. Only the provider's own refusal of that renewal (`REFUSALS`: `400`, `401`) or a `401` for the
    renewed login settles that the login is refused. The settled login is renewed again after the next settled reading,
@@ -63,7 +65,9 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    older than the one it holds (`OLDER`). Each asks the owner's list as in step 4; only when it no longer names the
    old record its row goes, and the new record takes the place of the old one in the cache whatever its version, so it
    is measured and renewed. Without a row the read of step 1 shows it as `OLDER`, with the same proof (`_recreated`);
-   a login this device does not renew is replaced with the next list of its owner (`subscriptions.sync_owner`).
+   a login this device does not renew is replaced with the next list of its owner (`subscriptions.sync_owner`). A row
+   whose owner the hub no longer names this device for is written as well (`pending_primaries`), as the second
+   program's.
 
 The tokens exist in memory only for the moment of a request or a seal; the store holds ciphertext only. A guest never
 gets the refresh token (`model.operator` hands out `token` alone).
@@ -180,14 +184,21 @@ async def pending(context: Any, record_id: str | None = None) -> list[Pending]:
 
 async def pending_primary(context: Any, owner: str) -> Pending | None:
     """The not yet confirmed renewal of the owner's primary record."""
+    return next(iter(await pending_primaries(context, owner)), None)
+
+
+async def pending_primaries(context: Any, owner: str | None = None) -> list[Pending]:
+    """The not yet confirmed renewals of the primary records of every owner (of one owner), the oldest first."""
+    query = (
+        "SELECT record->'header'->>'id', owner_id::text, base_version, base_record, record"
+        " FROM runner.credential_renewal WHERE kind = %s"
+    )
+    params: tuple[object, ...] = (subscriptions.KIND,)
+    if owner is not None:
+        query, params = query + " AND owner_id = %s", (*params, owner)
     async with store_session(context.pool) as conn:
-        cur = await conn.execute(
-            "SELECT record->'header'->>'id', base_version, base_record, record FROM runner.credential_renewal"
-            " WHERE owner_id = %s AND kind = %s",
-            (owner, subscriptions.KIND),
-        )
-        row = await cur.fetchone()
-    return None if row is None else Pending(str(row[0]), owner, int(row[1]), row[2], row[3], primary=True)
+        rows = await (await conn.execute(query + " ORDER BY created_at, owner_id", params)).fetchall()
+    return [Pending(str(row[0]), str(row[1]), int(row[2]), row[3], row[4], primary=True) for row in rows]
 
 
 async def _keep(context: Any, item: Pending, *, forced: float | None = None, instead_of: int | None = None) -> None:
@@ -461,10 +472,14 @@ class Renewer:
             body.clear()
 
     async def write(self, item: Pending, now: float) -> bool:
-        """Write a pending renewal unless a failed try is too recent; True when no row remains."""
+        """Write a pending renewal unless a failed try is too recent, also one that broke; True when no row remains."""
         if now < self.retry_at.get(item.id, float("-inf")):
             return False
-        return await self._flush(item, now)
+        try:
+            return await self._flush(item, now)
+        except Exception:
+            self._hold(item.id, now)
+            raise
 
     async def _flush(self, item: Pending, now: float) -> bool:
         if await flush(self.context, item):
@@ -550,7 +565,7 @@ class Renewer:
                 return False
             finally:
                 body.clear()
-            if found is None:
+            if found is None or found.id != current.id:  # another record in its place gets its own answer
                 return False
             current = found
         return False

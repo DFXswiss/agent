@@ -177,6 +177,7 @@ from agent_runner.operations.records import Operation
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.profiles.model import Profile
 from agent_runner.profiles.model import parse as parse_profile
+from agent_runner.sessions.desired import Program, named_program
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.sync.outbox import event_draft
@@ -261,6 +262,9 @@ class Decision:
     """`subagent.request` (ADR-1085): the size of a new VM of the child (`child_vm_cpus`, the workgroup's
     `session_vm_cpus`; a size of some class table, the device's class judges it at the placement), None when the hub
     names none (a hub before the field, or a runner that did not announce `vm.cpus`)."""
+    child_program: tuple[str, Program] | None = None
+    """`subagent.request` (ADR-1027): the agent program of a child this device starts and the hub's decision for it
+    (`child_program`); None for the first program."""
     milestone: dict[str, Any] | None = None
     """`milestone.*` (ADR-1049 section 8): the hub's answer, the result the executor returns (or its error)."""
     todo: dict[str, Any] | None = None
@@ -816,6 +820,7 @@ DECISION_FIELDS = frozenset(
         REQUEST_TASK,
         "child_elsewhere",
         "child_vm_cpus",
+        "child_program",
         "milestone",
         TODO_ANSWER,
         CAPTURE_ANSWER,
@@ -891,6 +896,14 @@ def _mapping(value: object) -> Mapping[str, Any] | None:
     return value
 
 
+def _child_program(data: Mapping[str, object], child: object, elsewhere: object) -> tuple[str, Program] | None:
+    """The agent program the hub named for the child, only with a child this device starts; ValueError elsewhere."""
+    program = named_program(data.get("child_program"))
+    if program is not None and (child is None or elsewhere is not None):
+        raise ValueError("decision")
+    return program
+
+
 def parse_decision(data: Mapping[str, object]) -> Decision:
     """The hub's decision (`api/device-operations.response.json`); ValueError for anything else."""
     state = data.get("state")
@@ -917,6 +930,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         cpus = data.get("child_vm_cpus")
         if cpus is not None and (child is None or type(cpus) is not int or cpus not in vm_size.ALL_SIZES):
             raise ValueError("decision")  # a size of some class table, only with the child
+        program = _child_program(data, child, elsewhere)
         return Decision(
             "accepted",
             child_session_id=None if child is None else _uuid(child),
@@ -928,6 +942,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_model=parse_model(data["child_model"]) if "child_model" in data else None,
             child_elsewhere=elsewhere is not None,
             child_vm_cpus=cpus,
+            child_program=program,
             milestone=None if milestone is None else dict(milestone),
             todo=None if todo is None else dict(todo),
             merge_request=None if merged is None else dict(merged),

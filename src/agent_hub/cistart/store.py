@@ -28,17 +28,20 @@ scoped to the same workgroups): `taken` - then it starts the checks exactly as f
 follows the head with does not hold). The end is one conditional update of an open row of a
 current head, so a start is taken at most once, also across the controller's restarts and between two
 controllers; the same end again by the same device answers the same state (a lost answer), any other
-is `409 conflict` `ended`. What the hub's records decide is derived when a start is read,
-never written (`view`, no job): an open start whose pull request is no longer open reads `not_open`, one whose head
-was pushed over `not_the_head`, one no controller ended within `OPEN_FOR_S` `expired`; the device list no longer names
-it, its end is `409 conflict` with that reason, and a new start of the head may be asked. The hub deletes no row.
+is `409 conflict` `ended`. What the hub's records decide needs no controller: an open start whose pull request is no
+longer open reads `not_open`, one whose head was pushed over `not_the_head`, one no controller ended within `OPEN_FOR_S`
+`expired` (`state_of`); the device list no longer names it, its end is `409 conflict` with that reason, and a new start
+of the head may be asked. Within a minute the job `cistart.ended` (`agent_hub.cistart.jobs`) stores that state as the
+end of the start (`end_outdated`), so none stays open for ever. The hub deletes no row.
 
 The hub orders a start itself when the controller owes a head its light checks (`order`, `agent_hub.cistart.jobs`,
-ADR-3419): such a start has no actor (`actor_id` null) and is ended like any other, but the device reads it in a list of
-its own (`automatic`) without names. It orders the light checks of the base's definition, which only the controller
-knows, so it never starts a heavy check; a runner or controller from before this list starts nothing for it. The answer
-to an end says with `automatic` whose start it was, so a controller that saved one with names before that list, and
-lost the answer to its end, still learns that it orders the light checks alone.
+ADR-3419): such a start has no actor (`actor_id` null) and is ended like any other. It orders the light checks of the
+base's definition, which only the controller knows, so the device reads it in a list of its own (`automatic`) without
+names. It stands in `starts` as well, with the names the hub knows those checks by (`light.PLATFORM`): a controller from
+before the list `automatic` reads only `starts` and is updated by hand, so without it the hub's starts would reach none
+(2026-12-28). A controller that reads both takes the start once, by its ID, and starts the light checks alone. The
+answer to an end says with `automatic` whose start it was, so a controller that saved one with names before that list,
+and lost the answer to its end, still learns that it orders the light checks alone.
 """
 
 from __future__ import annotations
@@ -76,7 +79,7 @@ STARTS_TOTAL_MAX = 10_000
 """The starts of a pull request the `total` of a page counts at most, so the count reads at most this many entries of
 one index and one more, whatever the pull request holds; that one more says "more than `STARTS_TOTAL_MAX`"."""
 DEVICE_SHOWN = 20
-"""The most open starts the device's read answers in both lists; `cut` says when more are open. It travels to the
+"""The most entries the device's read answers in both lists; `cut` says when more starts are open. It travels to the
 controller on one line of the runner's socket (`agent_runner.ci.link.LINE_MAX`, 65536 bytes), so it must always fit:
 one start is at most about 1200 bytes as JSON (the ID 36, the repository 140, the number 10, the head 64, 20 names of
 at most 40 characters with their quotes and commas 860, the time 24, the keys and punctuation about 80), so 20 starts
@@ -87,7 +90,8 @@ HUB_REASONS = ("not_open", "not_the_head", "review1_missing", "duplicate")
 CONTROLLER_REASONS = ("unknown_check",)
 """The reason only the controller judges (`EndRequest.reason`, the table's `CHECK`)."""
 DERIVED = ("not_open", "not_the_head", "expired")
-"""The states of an open start that the hub derives when it reads it (`view`), never writes."""
+"""The states the hub decides from its own records: an open start reads one at once (`state_of`), and the job
+`cistart.ended` stores it as the end of the start (`end_outdated`)."""
 COLUMNS = "id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason, created_at, ended_at, device_id"
 S_COLUMNS = ", ".join(f"s.{name}" for name in COLUMNS.split(", "))
 FACTS = (
@@ -163,6 +167,18 @@ END = (
 ONE = (
     f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS} WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[])"
 )
+OUTDATED = (
+    "SELECT s.id FROM hub.ci_start s WHERE s.state = 'open' AND (s.created_at <= %s"
+    " OR (SELECT p.state || ' ' || p.head_sha FROM hub.core_repo r"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = s.number"
+    " WHERE r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL AND r.coordinated)"
+    " IS DISTINCT FROM 'open ' || s.head_sha) ORDER BY s.wg_id, s.created_at, s.id LIMIT %s"
+)
+"""The open starts that read one of `DERIVED` (`state_of`). It walks the index of the open starts (`ci_start_open`) in
+its order and stops at the limit; the pull request is a scalar subquery, asked only for a start of the last
+`OPEN_FOR_S`, so the planner reads no table whole (ADR-1191)."""
+LOCKED = f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS} WHERE s.id = %s FOR UPDATE OF s"
+END_OUTDATED = "UPDATE hub.ci_start SET state = %s, ended_at = %s WHERE id = %s AND state = 'open'"
 
 
 @dataclass(frozen=True)
@@ -443,10 +459,12 @@ def _wgs(found: DeviceView) -> list[str]:
 
 
 def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dict[str, Any]:
-    """`GET /v1/device/ci-starts` (module docstring): at most `DEVICE_SHOWN` open starts of the device's workgroups
-    whose head is the head of the open pull request, `{starts: [{id, repo, number, head_sha, checks, created_at}],
-    automatic: [{id, repo, number, head_sha, created_at}], cut}`: the members' oldest starts, then the hub's own oldest
-    ones in the places that are left (`OPEN_OF_WGS`)."""
+    """`GET /v1/device/ci-starts` (module docstring): the open starts of the device's workgroups whose head is the head
+    of the open pull request, `{starts: [{id, repo, number, head_sha, checks, created_at}], automatic: [{id, repo,
+    number, head_sha, created_at}], cut}`: the members' oldest starts, then the hub's own oldest ones in the places that
+    are left (`OPEN_OF_WGS`). A start of the hub's own stands in both lists and takes a place in each, so both together
+    hold at most `DEVICE_SHOWN` entries and the runner, which bounds them the same way, never cuts one from
+    `automatic` alone."""
     wgs = _wgs(found)
     if not wgs:
         return {"starts": [], "automatic": [], "cut": False}
@@ -454,14 +472,16 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
     rows = connection.execute(OPEN_OF_WGS, (wgs, since, DEVICE_SHOWN + 1)).fetchall()
     starts: list[dict[str, Any]] = []
     automatic: list[dict[str, Any]] = []
-    for row in rows[:DEVICE_SHOWN]:
+    for row in rows:
+        own = row[7] is None
+        if len(starts) + len(automatic) + (2 if own else 1) > DEVICE_SHOWN:
+            break
         start = {"id": str(row[0]), "repo": row[3], "number": row[4], "head_sha": row[5]}
         start["created_at"] = format_time(row[10])
-        if row[7] is None:
+        starts.append({**start, "checks": list(row[6])})
+        if own:
             automatic.append(start)
-        else:
-            starts.append({**start, "checks": list(row[6])})
-    return {"starts": starts, "automatic": automatic, "cut": len(rows) > DEVICE_SHOWN}
+    return {"starts": starts, "automatic": automatic, "cut": len(rows) > len(starts)}
 
 
 def end(
@@ -501,3 +521,37 @@ def end(
         unchanged()  # the same end again by the same device (a lost answer): nothing changes, nothing is audited
         return {"state": state, "automatic": known[7] is None}
     raise HubError("conflict", detail={"reason": "ended"})
+
+
+def outdated(connection: Connection, now: datetime, limit: int) -> list[UUID]:
+    """At most `limit` open starts no controller can take any more (`OUTDATED`)."""
+    since = now - timedelta(seconds=OPEN_FOR_S)
+    return [cast(UUID, row[0]) for row in connection.execute(OUTDATED, (since, limit)).fetchall()]
+
+
+def end_outdated(connection: Connection, start: UUID, now: datetime) -> str | None:
+    """End one open start with the state it reads (`DERIVED`), audited `ended` by the hub; that state, or None when the
+    locked row is no longer open or its head is the head of the open pull request again."""
+    row = connection.execute(LOCKED, (start,)).fetchone()
+    if row is None or row[8] != "open":
+        return None
+    state = state_of(row, now)
+    if state not in DERIVED:
+        return None
+    connection.execute(END_OUTDATED, (state, now, start))
+    append_audit(
+        connection,
+        _row(
+            now=now,
+            kind="hub",
+            actor=None,
+            org=cast(UUID, row[1]),
+            wg=cast(UUID, row[2]),
+            target=str(start),
+            event="ended",
+            state=state,
+            reason=None,
+            checks=len(row[6]),
+        ),
+    )
+    return state

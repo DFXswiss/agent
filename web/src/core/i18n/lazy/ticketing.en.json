@@ -187,6 +187,7 @@
   "links.failed": "The link could not be added: {reason}",
   "links.remove-failed": "The link could not be removed: {reason}",
   "links.page.title": "Links of {task}",
+  "links.page.titles-failed": "Some linked tasks could not be read, so the search and the order by name do not know their titles: {reason}",
   "links.page.search": "Search the links",
   "link.relates": "relates to",
   "link.blocks": "blocks",

@@ -113,6 +113,7 @@ from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write, bind_record, bound_record, login_record
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import (
+    accounts,
     addresses,
     checks,
     choice,
@@ -912,8 +913,8 @@ def _device_write_allowed(
     the stored version."""
     if found is None:
         return False
-    # rules 1 to 4 of a write without a request (`renewal.may_renew`), for a further subscription of either program; the
-    # second program's primary login takes only rules 2 and 3 (`renewal.measures_owner`)
+    # rules 1 to 4 of a write without a request (`renewal.may_renew`), the one rule of every subscription
+    # login of either program
     return renewal.may_renew(
         connection,
         owner=found.owner.id,
@@ -1003,6 +1004,8 @@ async def put_device_subscription(
             # the stored addresses are cleared with the record's write; renewals and re-seals keep them, and so does an
             # idempotent repeat of a login whose version is stored already (an address written since stays)
             addresses.clear_for_login(connection, record_id, now)
+        if body.request_id is None and found is not None and change.stored:
+            accounts.login_renewed(connection, record_id, version=found.version, stored_at=found.updated_at, now=now)
         if org and not program and found is None and change.stored:
             _created_use(connection, device, owner_id, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)

@@ -47,7 +47,7 @@ from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.scheduler import settings
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
-from agent_hub.subscriptions import shared
+from agent_hub.subscriptions import shared, verdict
 
 Connection = psycopg.Connection[Any]
 REASONS = (access.UNAVAILABLE, combinations.UNAVAILABLE)
@@ -139,16 +139,19 @@ STORED_SINCE = (
 def _pool_records(connection: Connection, facts: access.Facts, org: UUID) -> list[UUID]:
     """The subscriptions of `org` the hosted orchestrator of `facts` may run on: those `access.pool_org` found the
     organization by - of a further program the records the organization holds while their use names it
-    (`shared.SERVES_OWNER`), else the releases its device opens."""
+    (`shared.SERVES_OWNER`), else the releases its device opens -, each only while the hub's verdict verifies it."""
     pinned = facts.pinned
     if pinned is not None and pinned.further:
         kind = replace(pinned, kind=combinations.SUBSCRIPTION).credential_kind
         primary = access.org_record(connection, org, kind)
         further = shared.org_further(connection, org, kind) if facts.takes_further else ()
-        return [*(() if primary is None else (primary,)), *further]
-    releases = shared.released_in(connection, [str(org)], facts.platform, kinds=shared.walk_kinds())
-    opened = access.released_owners(connection, facts.device, [release.owner for release in releases])
-    return [release.id for release in releases if release.owner in opened]
+        held = [(record, org) for record in (*(() if primary is None else (primary,)), *further)]
+    else:
+        releases = shared.released_in(connection, [str(org)], facts.platform, kinds=shared.walk_kinds())
+        opened = access.released_owners(connection, facts.device, [release.owner for release in releases])
+        held = [(release.id, release.owner) for release in releases if release.owner in opened]
+    judged = verdict.of_records(connection, held, facts.platform, kinds=SUBSCRIPTION_KINDS)
+    return [record for record, _owner in held if judged[record] == verdict.VERIFIED]
 
 
 def pooled(

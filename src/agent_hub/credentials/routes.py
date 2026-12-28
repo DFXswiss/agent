@@ -33,13 +33,13 @@ frame/hint. Unknown kinds and foreign owners are `404 not_found` for reads and `
 exactly like the first program's; since 2026-12-27 a person's own first-program login, which may be a full login with
 a refresh token, is renewed the same way). A device writes the owner's stored record of a kind of `RENEWABLE` with
 `renewal: true` instead of a `request_id` - exactly one of the two, else `400 request_invalid` with the pointer
-`/renewal` - only from the device the hub names for the owner in `quota_poll_owners` (the one renewing party of the
-first program's further subscriptions, `PUT /v1/device/subscriptions/{id}`, with the central executors that take the
-measurement; `agent_hub.credentials.renewal.measures_owner`), announced with `subscriptions.api` 7 for the second
-program's kind and with `subscriptions.primary_renewal` for the first program's. The record is
+`/renewal` - by the rule of the further subscriptions (`PUT /v1/device/subscriptions/{id}`,
+`agent_hub.credentials.renewal.may_renew`): the device the hub names for the owner in `quota_poll_owners`, or the one
+that wrote the stored version and finishes a renewal after the election moved; announced with `subscriptions.api` 7
+for the second program's kind and with `subscriptions.primary_renewal` for the first program's. The record is
 checked as every device write (`records.put_record`: form, author = the device, header owner and kind, the current
-epoch, `409 version_conflict` against `expected_version`). Any other kind or device `403 forbidden`; the measuring
-device without a stored record `404 not_found`.
+epoch, `409 version_conflict` against `expected_version`). Any other kind or device `403 forbidden`; without a stored
+record `404 not_found`.
 
 **The switch `multi_agent`** (condition 3 of the owner decision of 2026-12-14). The second program's kinds
 (`records.PROGRAM_KINDS`) belong to the feature: while it is off in the hub's environment every route here answers them
@@ -210,11 +210,8 @@ class DevicePutBody(RecordBody):
 
 
 RENEWABLE = frozenset({"claude_subscription", "openai_subscription"})
-"""The kinds a device renews without a request (`renewal: true`): the primary subscription login of both programs,
-renewed only by the elected measuring device (rules 2 and 3 of `agent_hub.credentials.renewal`, the rule is
-`agent_hub.credentials.renewal.measures_owner`; the owner decision of 2026-12-14). The rules 1 and 4 of the first
-program's further subscriptions (`PUT /v1/device/subscriptions/{id}`, ADR-092 section 2: a re-seal under an older
-epoch, the author of the stored version) do not hold here: no device re-seals it, the owner's rotation of `CK` does."""
+"""The kinds a device renews without a request (`renewal: true`): the primary subscription login of both programs, by
+the rule of their further subscriptions (`agent_hub.credentials.renewal.may_renew`)."""
 
 
 class RulesPutBody(RecordBody):
@@ -515,13 +512,19 @@ async def put_device_credential(
             return authorizes_write(connection, device, owner_id, request_id=UUID(body.request_id), kind=kind, now=now)
         if kind not in RENEWABLE:
             return False
-        if not renewal.measures_owner(
-            connection, owner=owner_id, device=device, now=now, root_key=context.config.platform_root_key
-        ):
-            return False
-        if records.stored_epoch(connection, owner_id, kind, owner_kind) is None:
+        stored = records.stored_epoch(connection, owner_id, kind, owner_kind)
+        if stored is None:
             raise HubError("not_found")  # nothing to renew: a new login comes with its request
-        return True
+        epoch, header_text = stored
+        return renewal.may_renew(
+            connection,
+            owner=owner_id,
+            device=device,
+            epoch=epoch,
+            header_text=header_text,
+            now=now,
+            root_key=context.config.platform_root_key,
+        )
 
     def writer(connection: Any, owner_kind: str, *, share: bool) -> bool:
         """The device writes the owner's record: eligible for a user's `CK`, or - for an organization's primary record
@@ -570,6 +573,9 @@ async def put_device_credential(
             same_account=body.renewal is not None,
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
+        renews = body.renewal is not None and owner_kind == records.ORG
+        held = records.primary_id(connection, owner_id, kind, owner_kind) if renews else None
+        renewed = None if held is None else records.load_subscription(connection, held)
         change = records.put_record(
             connection,
             owner=owner_id,
@@ -595,6 +601,11 @@ async def put_device_credential(
             # the stored addresses of the record end with its write; a renewal is the same account and keeps them, and
             # an idempotent repeat of the login stores no version and keeps an address written since
             addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), written)
+        if renewed is not None and change.stored:
+            # the same login of the organization: the account named for it stays the one of the new version
+            accounts.login_renewed(
+                connection, renewed.id, version=renewed.version, stored_at=renewed.updated_at, now=written
+            )
         if owner_kind == records.USER:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079);
             # the renewal of a stored login is no login and starts nothing, as a rotation, nor does a repeat of the

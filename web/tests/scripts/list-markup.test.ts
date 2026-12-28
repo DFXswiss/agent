@@ -161,10 +161,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
   // the agent vault (ADR-904 S1e); its items are the WindowedList `settings.vault`
   'src/ui/settings/sections/vault/VaultPolicy.tsx': {
-    count: 2,
-    reason:
-      'the first ten workgroups of one policy in words (OVERVIEW_LIMIT; the rest on the list page of the item) and the ' +
-      'nine tools (closed list, TOOLS)',
+    count: 1,
+    reason: 'the nine tools (closed list, TOOLS)',
   },
   'src/ui/settings/sections/vault/VaultForm.tsx': { count: 1, reason: 'the seven item kinds (closed list, KINDS)' },
   'src/ui/settings/sections/vault/VaultReveal.tsx': {
@@ -304,8 +302,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/chat-items/operation/Card.tsx': {
     count: 2,
     reason:
-      'the facts of one operation (a handful) and the first ten labels of one entry (OVERVIEW_LIMIT, the rest at ' +
-      'GitHub); its issues, pull requests and comments are OverviewLists, whole on their list page operation.result',
+      'the facts of one operation (a handful) and the first ten labels of one entry (OVERVIEW_LIMIT); ' +
+      'its labels, issues, pull requests and comments are whole on their list page operation.result',
   },
   'src/ui/claude-items/file-group.tsx': {
     count: 1,
@@ -390,7 +388,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the series of one chart (a closed list: the metrics of a chart or the providers of the platform), as lines or ' +
       'as one path of bars each (SUB-HOURS), the dots of its preview (at most one per series, ADR-091 section 3d) and ' +
-      'the names of the series below the drawing over the full width (ADR-1189 section 11)',
+      'the names of the series with the drawing across the card (ADR-3670)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
@@ -659,10 +657,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the notes card per organisation that links or names the pull request (a handful) and its notes, the newest ' +
       'NOTES_SHOWN = 5, the others on its list page, the WindowedList pulls.notes (ADR-2925)',
   },
-  'src/ui/release/ReleaseReviews.tsx': {
-    count: 1,
-    reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',
-  },
   'src/ui/records/TodoList.tsx': {
     count: 1,
     reason:
@@ -717,10 +711,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'an earlier write (a handful, as a rule one), each a sentence below its card',
   },
   'src/ui/subscriptions/OrgSubscriptions.tsx': {
-    count: 1,
+    count: 2,
     reason:
       'the notices of the organisations the user is an admin of (a handful); their subscriptions are the WindowedList ' +
-      'of the page (ADR-1892)',
+      'of the page (ADR-1892); in a row the mailbox writes that failed since the last one was started, as on its card ' +
+      '(`SubscriptionCard.tsx`: a handful, as a rule one)',
   },
   'src/ui/subscriptions/NotComparedNote.tsx': {
     count: 1,
@@ -841,7 +836,6 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason: 'the two times of the merge, the two choices of whose pull requests and the two for ignored test runs',
   },
-  'src/ui/screens/milestones/MilestonesScreen.tsx': { count: 1, reason: 'the two orders' },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },
   'src/ui/screens/open-pulls/LinkedPulls.tsx': { count: 1, reason: 'the three orders (LINK_SORTS)' },

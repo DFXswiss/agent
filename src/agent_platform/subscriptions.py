@@ -41,11 +41,10 @@ measure only). The token is created on the device and never printed here.
   groups `{org_id, org, providers, subscriptions}` ordered by organization ID with the organization's verified name,
   then the operator's pool with `org_id` and `org` null), each subscription once and most room first - `provider` as
   above (null from an older hub), `label` (`shared-` and
-  the last eight characters of its ID), `owner_id` and `owner` (an organization share: its owner's ID and the member
-  name the organization's verified names give, `Account.names`; null while the organization names the owner nowhere
-  or its names cannot be read, which leaves the rest of the list as it is;
-  the pool: both null; never an address or the subscription's own name), `use` (`pool`, the user's organizations it
-  is shared with), the
+  the last eight characters of its ID), `title` (its e-mail address, opened from the hub's `address` of the row, else
+  why there is none, `subaddresses.named`, ADR-1892 section 6c), `owner_id` (the user ID of the
+  member who shared it, the organization's ID for one it owns, null for the pool; never the owner's member name or
+  the subscription's own name), `use` (`pool`, the user's organizations it is shared with), the
   last reading as above without the measuring device, `state`, `mine` (per running window, `five_hour` and `week`, the
   user's requests, tokens, sessions, `token_share` and `estimated_percent`) and `tasks` (the user's tasks with their
   sessions on it in the running week); every one the user's sessions may use, never cut (ADR-788 section 2 l). Nothing
@@ -743,8 +742,9 @@ def shared_org(via: dict[str, Any]) -> str | None:
 
 def _org_names(account: Account, org: str) -> Names | None:
     """The verified names of one organization of a shared subscription, None when they cannot be read now (its log or
-    its profile events do not verify, the hub refuses): that organization's group and owners stay unnamed and the
-    list goes on, as the page shows an unknown person (`Account.display_name` reads names the same way)."""
+    its profile events do not verify, the hub refuses): that organization's group stays unnamed and the list
+    goes on (`Account.display_name` reads names the same way). No row is named by its owner: its title is its
+    address or the reason there is none (`_shared_entry`)."""
     try:
         return account.names(org)
     except (PlatformError, KeyError, TypeError):
@@ -758,9 +758,9 @@ def _shared_groups(
     addresses: dict[str, object] | None = None,
 ) -> list[dict[str, Any]]:
     """`shared` of `list` (module docstring): one group per organization (`shared_org`), ordered by organization ID,
-    with its verified name `org` (null without one), then the operator's pool (`org_id` and `org` null); each
-    subscription once, most room first, an organization share with its owner's member name of that organization
-    (`Account.names`; null while the organization names the owner nowhere or its names cannot be read, `_org_names`).
+    with its verified name `org` (`Account.names`; null without one or while its names cannot be read, `_org_names`),
+    then the operator's pool (`org_id` and `org` null); each subscription once, most room first, with its `title` and
+    its owner's ID, never the owner's member name (`_shared_entry`).
     Without `named` no names and no addresses are read (`org` null, no `title`): for the callers that use the entries
     only; `addresses` then receives the hub's `address` of each row by its ID, for the caller to open."""
     names: dict[str, Names | None] = {}
@@ -798,10 +798,10 @@ def overview(
 ) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
-    Without `named` the organizations and owners of `shared` are not read (the callers that need the own entries only:
-    `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
-    each shared row (`_shared_groups`); `versions` the version of the verified header and the signature of every
-    own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write).
+    Without `named` the organizations' names and the titles of `shared` are not read (the callers that need the own
+    entries only: `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's
+    `address` of each shared row (`_shared_groups`); `versions` the version of the verified header and the signature
+    of every own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write).
     `needs`: the caller shows the status of the own entries, for which an older hub may first have to make its figures
     (`listing`); without it such a hub's login of the second provider has a status that says nothing of its need, so
     the caller must not show it. `summary_code`: why those figures could not be read; only then is it there."""

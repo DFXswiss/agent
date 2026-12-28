@@ -26,7 +26,7 @@ from agent_runner.workvm.placed_target import PlacedTarget
 from agent_runner.workvm.records import WorkVm
 
 from .kit import World
-from .test_placed_vm import AWAY, OTHER, Reports, carrier, nothing_left, order, over, started, until, world
+from .test_placed_vm import AWAY, OTHER, Reports, carrier, lost, nothing_left, order, over, started, until, world
 from .test_remote_calls_stream import ORG, PLACEMENT
 
 __all__ = ["world"]
@@ -80,6 +80,13 @@ def at_the_hub(**script: Sequence[str | Exception]) -> Reports:
 
 
 async def restarted(world: World, former: PlacedTarget, reports: Reports) -> PlacedTarget:
+    """`next_daemon` of a device on which a VM of a placement was left."""
+    target = await next_daemon(world, former, reports)
+    assert target.workvms.placed_left
+    return target
+
+
+async def next_daemon(world: World, former: PlacedTarget, reports: Reports) -> PlacedTarget:
     """The daemon of `former` ends, none of its placements and no renewal of their leases goes on, and a new one took
     its work VMs up."""
     renewals = [
@@ -93,7 +100,6 @@ async def restarted(world: World, former: PlacedTarget, reports: Reports) -> Pla
     await asyncio.gather(*left, return_exceptions=True)
     fresh = WorkVms(world.deps(former.workvms.deps.db))
     await fresh.reconcile()
-    assert fresh.placed_left
     return carrier(fresh, reports)
 
 
@@ -253,7 +259,7 @@ def test_a_lost_disk_is_reported_for_the_newest_attempt_as_well(world: World) ->
     async def body(vms: WorkVms) -> None:
         reports = Reports(ended=["stopped"])
         target, vm = await stopped(vms, reports)
-        assert await vms.delete(vm, reason="idle")
+        await lost(world, vms)
         await told(target, kept())
         assert target.over == {}
         await told(target, kept("placed", FIRST))
@@ -293,7 +299,7 @@ def test_a_disk_that_is_gone_ends_the_placement(world: World, state: str) -> Non
     async def body(vms: WorkVms) -> None:
         reports = Reports()
         target, vm = await stopped(vms, reports)
-        assert await vms.delete(vm, reason="idle")
+        await lost(world, vms)
         await told(target, kept(state))
         assert reports.life()[2:] == [("ended", "disk_gone")]
         assert target.kept == set()
@@ -308,6 +314,7 @@ def test_a_list_from_before_the_stop_changes_nothing(world: World) -> None:
         reports = Reports()
         target, vm = await stopped(vms, reports)
         reports.script["ending"] = ["stopped"]  # the hub's answer decides, not the list
+        target.report_seconds = 60.0  # no renewal hears `stopped` before the question is asked
         await told(target, order("running"))
         assert reports.life() == [*SERVED, ("ending", "restart")]
         assert (target.kept, target.over) == ({PLACEMENT}, {})
@@ -558,6 +565,38 @@ def test_a_resume_with_a_later_time_that_fails_keeps_the_disk_until_then(world: 
         assert await vms.idle_pass() == []
         world.now += timedelta(seconds=1)
         assert await vms.idle_pass() == [vm.id]
+
+    world.run(body)
+
+
+def test_a_kept_disk_is_no_room_a_start_takes_back(world: World) -> None:
+    """The heartbeat's figure leaves it out, and it does not hold back the agent pool, which the hub ordered to yield:
+    no start could drop it. Once its time is over it is the start's own room again."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        _target, vm = await stopped(vms, reports)
+        end = reports.kept_until
+        assert end is not None
+        assert vm.disk_gib
+        world.disk_free_gib = 200
+        claimed: list[str] = []
+
+        async def finish() -> None:
+            """The claimed VM is deleted."""
+
+        async def claim() -> Any:
+            claimed.append("vm-pool")
+            return finish
+
+        vms.deps = dataclasses.replace(vms.deps, claim_agent_pool=claim)
+        assert (await vms.disk_figures())["workvm_disk_reclaim_mib"] == 0
+        assert await vms._yield_agent_pool([], 16, 1, 0)
+        assert claimed == ["vm-pool"]
+        world.now = end
+        assert (await vms.disk_figures())["workvm_disk_reclaim_mib"] == vm.disk_gib * 1024
+        assert not await vms._yield_agent_pool([], 16, 1, 0)
+        assert claimed == ["vm-pool"]
 
     world.run(body)
 
@@ -1460,7 +1499,8 @@ def test_what_is_left_of_a_start_the_hub_does_not_call_unstarted_stays(world: Wo
         former = carrier(vms, reports)
         vm = await started(former, reports)
         script: list[str | Exception] = [AWAY] * REPORT_TRIES if answer == "away" else [answer]
-        again = at_the_hub(ending=script)
+        # the hub counted the VM as running, and a running VM is never refused
+        again = at_the_hub(ending=script, refused=[HubRefusal(400, "request_invalid")])
         target = await restarted(world, former, again)
         await told(target, order("accepted"))
         if answer != "ended":

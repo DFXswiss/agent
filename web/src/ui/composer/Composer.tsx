@@ -27,9 +27,10 @@
 // hub lists for the workgroup, preselected on the workgroup's default; the chosen one goes with the task as
 // `agent_program`, `provider_family` and `access_kind`, and the field "Model" then offers only the models of its
 // family. Rows the hub holds back (`held`) are listed disabled. Where the workgroup's default is the migrated one
-// (Claude Code with the creator's current access), the field starts on "your current access" and sends no combination,
-// so the hub resolves it at creation. A refusal of the hub (`combination_unavailable`) is shown with the part it names
-// as missing. Off: neither the field nor a request field - the composer as before.
+// (the creator's current access), the field starts on "your current access" and sends no combination, so the hub
+// chooses it at creation; the field "Model" then offers the models of both programs, and a chosen one decides which.
+// A refusal of the hub (`combination_unavailable`) is shown with the part it names as missing. Off: neither the field
+// nor a request field - the composer as before.
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
 // How the task is handled (ADR-1012, `HandlingChoice`, only while the hub has the feature on): above the prompt field;
@@ -42,7 +43,7 @@
 // answer is sent again with its IDs until the person chooses, also once the preselection reads "To-do only": never a
 // second task. "Orchestrator session" does not run the third agent program (ADR-1012 section 7): while it is chosen the
 // field "Agent" leaves out its rows, and a workgroup default or a pick of it sends no combination ("your current
-// access"), so the hub gives the task the first program instead of refusing it. The (i)
+// access"), so the hub chooses the first or the second program instead of refusing it. The (i)
 // beside the model names what the hub applies to the default entry of what is sent (`defaultOrder`).
 // The field "To-dos" (`OrderTodos`, `core/tasks/orderTodos.ts`) appears only while the hub has `task_todos` on, for an
 // agent's start and for "To-do only" alike: the listed texts are sealed in the browser as the task's first to-dos of
@@ -58,6 +59,7 @@ import { COORDINATOR, todoMeta } from '../../core/tasks/handling';
 import { selectable } from '../../core/tasks/models';
 import {
   type AgentTriple,
+  automaticModels,
   COMBINATION_UNAVAILABLE,
   type FailureDetail,
   familyModels,
@@ -174,7 +176,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [agentPick, setAgentPick] = useState<AgentTriple | null | undefined>(undefined);
   // an orchestrator session does not run the third agent program (ADR-1012 section 7, `fullProgram`): while
   // "Orchestrator session" is chosen the field leaves out its rows, and a default or a pick of it sends no combination,
-  // so the hub's rule applies (ADR-1027 section 13: the first program with the creator's current access)
+  // so the hub's rule applies (ADR-1027 section 13: it chooses the first or the second program)
   const orchestrator = handling.on && handling.value === 'orchestrator';
   const fullSetup = agentSetup.status === 'ready' ? agentSetup.setup : null;
   const setup =
@@ -183,7 +185,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       : { ...fullSetup, combinations: fullSetup.combinations.filter((row) => fullProgram(row.agent_program)) };
   const otherDefault = orchestrator && fullSetup?.default != null && !fullProgram(fullSetup.default.agent_program);
   // "your current access" is offered where the workgroup's default is the migrated one, and for an orchestrator task
-  // whose workgroup default is the third program (no combination: the hub gives it the first program)
+  // whose workgroup default is the third program (no combination: the hub chooses the program)
   const current = setup?.currentAccess === true || otherDefault;
   const picked = setup?.combinations.find((row) => offered(row) && sameTriple(row, agentPick ?? null));
   const agent: AgentTriple | null = setup === null ? null : (picked ?? (current ? null : initialTriple(setup)));
@@ -196,10 +198,15 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const defaultModel: string | null = sameTriple(agent, agentDefault) ? agentDefault!.model_id : null;
   const wanted: string = model ?? defaultModel ?? DEFAULT_MODEL;
   // with an agent chosen, only the models of its provider family are offered (as the hub names the family); without one
-  // (the migrated default, the creator's current access, or an agent setup not read yet) the task runs the first
-  // program, so only the models of its families - never one of a relayed family, which the hub refuses
+  // the models of both programs where the hub chooses the program (the migrated default, or an orchestrator task whose
+  // workgroup default is the third program), else - an older hub, an agent setup not read yet - those of the first
+  // program's families, never one the hub refuses
   const modelList =
-    models.status !== 'ready' ? null : familyModels(models.list, agent === null ? FIRST_FAMILY : agent.provider_family);
+    models.status !== 'ready'
+      ? null
+      : agent === null && (setup?.automatic === true || otherDefault)
+        ? automaticModels(models.list)
+        : familyModels(models.list, agent === null ? FIRST_FAMILY : agent.provider_family);
   // only a model the list of this organization offers for choice goes with the task; else the default (a model chosen
   // in another organization that this one lists without an access is not kept)
   const chosenModel =
@@ -219,8 +226,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         ? 'model.task.default.order.role'
         : 'model.task.default.program',
     );
-  // an orchestrator task whose workgroup default is the third program takes the first program without that default's
-  // model: the role model, else the settings
+  // an orchestrator task whose workgroup default is the third program runs without that default's model: the
+  // role model, else the settings
   const defaultOrder = !fallback.handling
     ? null
     : agent === null

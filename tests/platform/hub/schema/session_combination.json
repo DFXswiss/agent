@@ -14,7 +14,8 @@
   "notes": {
     "columns": [
       "the own combination of a review child of the second program (ADR-1882, migration",
-      "20261221084416_session_combination)"
+      "20261221084416_session_combination) and of a child the hub chose another program for than its task's (ADR-1027,",
+      "migration 20261227164828_combination_chosen_by_hub)"
     ],
     "triggers": [
       "and the combination of a review child that never changes, before every update (ADR-1882, migration",

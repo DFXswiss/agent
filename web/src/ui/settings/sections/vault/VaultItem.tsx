@@ -15,7 +15,8 @@ import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
 import { Unverifiable } from './Unverifiable';
 import { VaultForm } from './VaultForm';
-import { VaultPolicy, PolicySummary } from './VaultPolicy';
+import { PolicySummary } from './PolicySummary';
+import { VaultPolicy } from './VaultPolicy';
 import { VaultReveal } from './VaultReveal';
 import { VaultConfirm, VaultVm, VmSummary } from './VaultVm';
 

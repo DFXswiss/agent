@@ -8,7 +8,8 @@ and reaches the conversation over the session's socket (``codex_terminal.Endpoin
 
 The session's worker owns one ``SessionTerminal`` per launch: ``open_pane`` with the launch, ``serve`` once the program
 runs its conversation, ``follow`` when a person began a new one, ``close`` with the worker. A pane that cannot be opened
-never ends the session: the work goes on, and attaching says that there is no terminal.
+never ends the session: the work goes on, and attaching says that there is no terminal. A socket or a launch file that
+could not be made is tried again with the looks at the pane (``ready``), which else would wait for it without end.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -63,6 +65,14 @@ class SessionTerminal:
     """Hand what a person asked for to the session's worker."""
     protocol: CodexStdioSession | None = field(default=None, init=False)
     status_file: str = field(default="", init=False)
+    _tap: Tap | None = field(default=None, init=False)
+    """The program's output once it runs its conversation (``serve``); None before."""
+    _thread: str = field(default="", init=False)
+    """The conversation the terminal is to show."""
+    _shown: str = field(default="", init=False)
+    """The conversation of the launch file; empty while there is none."""
+    _failing: bool = field(default=False, init=False)
+    """The last setup failed and was reported."""
     _endpoint: Endpoint | None = field(default=None, init=False)
     _closed: bool = field(default=False, init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
@@ -91,30 +101,49 @@ class SessionTerminal:
             return True
 
     def serve(self, protocol: CodexStdioSession, tap: Tap, thread_id: str) -> bool:
-        """Take terminal clients for the conversation ``thread_id``; False when that is not possible."""
+        """Take terminal clients for the conversation ``thread_id``; False when that is not possible now (``ready``
+        tries it again)."""
         with self._lock:
             if self._closed:
                 return False
-            self.protocol = protocol
-            endpoint = Endpoint(
-                f"{self.sockets}/{self.session_id}/{unit.TERMINAL_SOCKET}", self.uid, tap, self, chown=self.chown
-            )
-            try:
-                self._files()
-                endpoint.open()
-                self._launch(thread_id)
-            except (OSError, unit.UnitError):
-                endpoint.close()
-                sys.stderr.write("agent-guest-control: terminal of a session not served\n")
-                return False
-            self._endpoint = endpoint
-            return True
+            self.protocol, self._tap, self._thread = protocol, tap, thread_id
+            return self._set_up(tap)
 
     def follow(self, thread_id: str) -> None:
         """A person began the conversation ``thread_id``: a client that starts from now on shows that one."""
-        with self._lock, contextlib.suppress(OSError, unit.UnitError):
-            if not self._closed:
-                self._launch(thread_id)
+        with self._lock:
+            if self._closed or self._tap is None:
+                return
+            self._thread = thread_id
+            self._set_up(self._tap)
+
+    def ready(self) -> bool:
+        """Whether a client can start as soon as the program runs its conversation; what failed before (a full disk, a
+        directory that is not there) is tried again. False when it fails again."""
+        with self._lock:
+            return self._closed or self._tap is None or self._set_up(self._tap)
+
+    def _set_up(self, tap: Tap) -> bool:
+        """What is missing of the socket and the launch file; nothing of a step that fails stays behind."""
+        try:
+            if self._endpoint is None:
+                self._files()
+                path = f"{self.sockets}/{self.session_id}/{unit.TERMINAL_SOCKET}"
+                endpoint = Endpoint(path, self.uid, tap, self, chown=self.chown)
+                endpoint.open()
+                self._endpoint = endpoint
+            if self._shown != self._thread:
+                tmux.write_launch(self.launch_file, unit.terminal_command(self.spec, self._thread), self.status_file)
+                self._shown = self._thread
+        except (OSError, unit.UnitError) as error:
+            if not self._failing:
+                sys.stderr.write("agent-guest-control: terminal of a session not served\n")
+            self._failing = True
+            if isinstance(error, unit.UnitError) and self._shown:
+                self._thread = self._shown  # no conversation a client could show: the last one stays
+            return False
+        self._failing = False
+        return True
 
     def left(self) -> bool:
         """Whether the client ended with status 0: the person left it, which ends the session as in the first program's
@@ -148,13 +177,14 @@ class SessionTerminal:
         os.chmod(temporary, 0o444)
         os.replace(temporary, source)
         if not os.path.lexists(home):
-            os.mkdir(home, 0o700)
-            target = f"{home}/{unit.CODEX_CONFIG_TARGET}"
-            Path(target).touch(mode=0o444)
-            self.chown(home, self.uid)
-
-    def _launch(self, thread_id: str) -> None:
-        tmux.write_launch(self.launch_file, unit.terminal_command(self.spec, thread_id), self.status_file)
+            try:
+                os.mkdir(home, 0o700)
+                target = f"{home}/{unit.CODEX_CONFIG_TARGET}"
+                Path(target).touch(mode=0o444)
+                self.chown(home, self.uid)
+            except OSError:
+                shutil.rmtree(home, ignore_errors=True)  # the next attempt would take a half-made one as it is
+                raise
 
     # -- the session's side of the socket (``codex_terminal.Handler``) --------------------------------------------
 

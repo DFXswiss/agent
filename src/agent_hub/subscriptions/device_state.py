@@ -17,12 +17,17 @@ it takes the account of such a reading (11, `quota.family` with `quota.account_r
 - the five only while the feature `multi_agent` is on, else the hub announces 6 (`api_of`);
 `shared` lists the further subscriptions this device may be asked to use, by the one rule of the list
 (`store.shared_for`, `shared.released_in`: their mirrored use names an organization the device is assigned in that their
-owner is an active member of, or - on a platform device - the operator's pool while their owner holds the platform role
-`operator` and the verified platform log grants it to such an organization; and the device holds the owner's `CK`),
+owner is an active member of or that owns them itself, or - on a platform device - the operator's pool while their
+owner holds the platform role `operator` and the verified platform log grants it to such an organization; and the
+device holds the owner's `CK`),
 each with `orgs`, the organizations whose sessions may use it. The runner uses one only for a session of an
 organization `orgs` names and the sealed `use` of the record allows (a device that announced `model.program_personal`
 gets the releases of both programs, each row with its `kind`; every other device those of the first one, as before), and
 - a runner that obeys the access orders - only the one the session's order names (ADR-818 section 5).
+`family_elected: true` tells the runner that this hub takes the reading of the second program's quota from the device it
+elects for the owner, whatever device that is, as the first program's (`agent_hub.usage.polling`, ADR-1027 section 2).
+Without the field - an older hub, which refuses such a reading from every device but a central executor - a runner
+reads that quota only as a central executor (`agent_runner.quota.program_quota.here`).
 `duplicates` lists the owners whose `CK` the device holds and whose own subscription (the primary record) is an account
 that already is a subscription of one of their organizations (`accounts.duplicate_owners`, ADR-081 section 8): the
 hub's walk skips that own subscription when it decides a session's access (`agent_hub.models.access.walk`,
@@ -102,6 +107,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     duplicates = [str(owner) for owner in found if owner in eligible]
     section: dict[str, Any] = {
         "api": api_of(request.config.features),
+        "family_elected": True,
         "shared": shared_for(request.connection, request.device_id, orgs, platform, kinds=kinds, jit_off=True),
         "duplicates": duplicates,
         "usage_unknown": True,

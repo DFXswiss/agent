@@ -16,3 +16,4 @@ Spec: `docs/platform/runner-host-inventory.md` (ML-18, "Brief of ML-18"), `docs/
 - `GET /v1/platform/fleet` may count waiting work starts with the reason `ineligible`.
 - This change alters no runner: the calls of a placed VM need a stream between the devices, which follows with the runner's wiring after #1776.
   Every runner announces `work.placed` since [ML-18-ANNOUNCED.md](ML-18-ANNOUNCED.md); the acceptance run on `dev` with three devices is the condition for switching it on.
+  In `dev` the switch goes on first, as the means of that run, by the owner's order of 2026-12-26; `stg` and `prd` need the passed run.

@@ -279,10 +279,23 @@ async function limited<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Reads a linked task that the store does not hold (at most LINKED_READS_AT_ONCE at a time). */
-export async function readLinkedTask(app: ReturnType<typeof useAppEnv>['app'], task: string): Promise<void> {
-  if (app.store.getState().tasks.tasks[task] !== undefined) return;
-  await limited(() => loadTask(app.tasks, task)).catch(() => null);
+/** What came of reading a linked task: it is known, the hub refuses it to this reader for good, or the read failed with
+ *  a code and may succeed the next time. */
+export type LinkedRead = 'known' | 'refused' | { readonly code: string };
+
+/** The refusals that say this reader has no such task; every other failure is one of the moment. */
+const REFUSED: ReadonlySet<string> = new Set(['not_found', 'forbidden']);
+
+/** Reads a linked task that the store does not hold (at most LINKED_READS_AT_ONCE at a time); never throws. */
+export async function readLinkedTask(app: ReturnType<typeof useAppEnv>['app'], task: string): Promise<LinkedRead> {
+  if (app.store.getState().tasks.tasks[task] !== undefined) return 'known';
+  try {
+    await limited(() => loadTask(app.tasks, task));
+    return 'known';
+  } catch (failure) {
+    const code = sendErrorCode(failure);
+    return REFUSED.has(code) ? 'refused' : { code };
+  }
 }
 
 /**

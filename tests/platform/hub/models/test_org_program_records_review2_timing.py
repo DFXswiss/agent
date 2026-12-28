@@ -19,7 +19,7 @@ from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM
 from agent_hub.http import timing
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_org_program_records_timing import _own_used_up, _report, free
-from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
+from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review2_fallback_timing import _at_hub
 from tests.platform.hub.models.test_review_child_timing import (
     BOUND,
@@ -48,7 +48,7 @@ def test_the_requests_of_a_review_2_over_201_program_records_answer_within_100_m
     desk = _desk(keys)
     _pooled(keys)
     _obeying(keys, CAPACITY_MOVE, RUNTIME, PROGRAM_RECORDS)
-    task, session = desk.started()
+    task, session = desk.started(program=CLAUDE_LOGIN)  # a review of its own program is one of a first-program task
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER, PROGRAM_RECORDS)

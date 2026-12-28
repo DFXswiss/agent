@@ -97,14 +97,19 @@ function MutedList({ engine }: { readonly engine: Community }) {
   const [version, setVersion] = useState(0);
   const again = useCallback(() => setVersion((count) => count + 1), []);
   useEffect(() => {
-    // a state update after the sheet closed is ignored (React 18)
+    // an answer that a newer read replaced, or that comes after the sheet closed, changes nothing
+    let live = true;
     engine.mutes(OVERVIEW_LIMIT).then(
       (page) => {
+        if (!live) return;
         setMutes(page);
         setFailed(null);
       },
-      (failure: unknown) => setFailed(codeOf(failure)),
+      (failure: unknown) => live && setFailed(codeOf(failure)),
     );
+    return () => {
+      live = false;
+    };
   }, [engine, version]);
   const { items, code: refused } = useMuteItems(engine, mutes?.rows ?? NONE, again);
   const code = refused ?? failed;
