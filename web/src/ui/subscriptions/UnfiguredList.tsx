@@ -139,7 +139,7 @@ export function UnfiguredList({
       )}
       {items.length > 0 && (
         <WindowedList
-          listId="subscriptions.unfigured"
+          listId="subscriptions.all"
           items={items}
           getKey={keyOf}
           Row={Row}

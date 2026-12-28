@@ -259,9 +259,7 @@ function ListBody({
   const count = (value: number) => formatNumber(value, locale);
   return (
     <>
-      {bare !== null && (
-        <UnfiguredList {...{ rows: bare, now, onLogin, only, query, provider, category }} />
-      )}
+      {bare !== null && <UnfiguredList {...{ rows: bare, now, onLogin, only, query, provider, category }} />}
       {page !== null && (
         // one live region for all it can say, so a screen reader hears every change of it
         <div role="status">

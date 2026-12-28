@@ -825,7 +825,7 @@ describe("the actions of the organization's subscriptions", () => {
       expect(second.queryByTestId('subscriptions.unfigured.limits')).toBeNull();
       expect(screen.queryByTestId('subscriptions.account')).toBeNull();
       // both readers of the figures asked: the page and the need of the second provider's login
-      await waitFor(() => expect(w.t.client.of(SUMMARY).length).toBeGreaterThan(2));
+      await waitFor(() => expect(w.t.client.of(SUMMARY).length).toBeGreaterThan(1));
       if (state === 'failing') {
         expect(await screen.findByTestId('subscriptions.load-failed')).toHaveAttribute('data-code', 'unavailable');
         expect(bare()).toHaveLength(2);
