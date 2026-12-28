@@ -126,7 +126,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 markers = [
   "no_pg: tests that must not start a PostgreSQL cluster",
-  "timing: wall-clock bounds; only a measuring run of the response times runs them (ADR-3753)",
+  "timing: wall-clock bounds; CI runs them without coverage tracing, which slows the measured code",
 ]
 
 [tool.coverage.run]
