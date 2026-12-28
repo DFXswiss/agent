@@ -156,7 +156,6 @@ export function HoursChart({
           id="subscriptions-hours"
           title={title}
           quietTable={compact}
-          fullSpark
           info={
             <ChartInfo
               title={title}

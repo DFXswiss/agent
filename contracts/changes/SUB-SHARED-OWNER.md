@@ -11,6 +11,7 @@ the other active members of that organization; the operator's pool stays without
   The client shows
   the owner's member name of that organization; the hub sends no name.
   Amended by [SUBSCRIPTION-ADDRESS](SUBSCRIPTION-ADDRESS.md) (ADR-1892 section 6c): the client names the row by `address`, the e-mail address sealed for one of the caller's organizations, or the reason there is none, never by the owner's member name; only the description of `owner_id` changes with it.
+  Amended by ADR-1892 section 3: for a subscription an organization owns `owner_id` is that organization's ID, not a user's; the condition of two active members holds for a person's subscription only.
   An older hub sends none.
   The former invalid
   fixture `shared-with-owner.json` is valid now (`valid/shared-owner.json`); `invalid/shared-owner-not-uuid.json` keeps

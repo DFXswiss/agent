@@ -175,7 +175,9 @@ describe('the charts of the platform overview', () => {
     expect([load.dataset.legend, work.dataset.legend]).toEqual(['false', 'false']);
     const charts = screen.getAllByTestId('monitoring.chart');
     expect(charts.map((chart) => chart.dataset.chart)).toEqual(['platform-fleet-load', 'platform-fleet-work']);
-    for (const chart of charts) expect(chart).toHaveClass('p-3', 'gap-1');
+    // below 861 px (`md`) less room above and below, so the overview with the drawings across its cards keeps the height
+    // of C2 (ADR-3670)
+    for (const chart of charts) expect(chart).toHaveClass('px-3', 'py-2', 'md:py-3', 'gap-1');
     // the devices behind the load stand in its data table: a device without a figure is told, never hidden in the
     // line of the load; newest step first
     fireEvent.click(within(charts[0]!).getByTestId('monitoring.chart.table-toggle'));

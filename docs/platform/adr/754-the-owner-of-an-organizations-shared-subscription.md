@@ -4,13 +4,15 @@ Status: Accepted (2026-12-07); known limit resolved by
 [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) (2026-12-08); amended by
 [ADR-796](796-calm-pages.md) (2026-12-08): §3 and §9 - the ID of a shared subscription is handed out by a copy control
 beside its name instead of standing on a second line; amended by
-[ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6b (2026-12-23): the web titles every shared
-subscription with its e-mail address sealed for the organization's members, no longer with its owner's member name;
-the grouping by organization and the `owner_id` of the list stay
+[ADR-1892](1892-subscriptions-owned-by-an-organization.md) sections 6b and 6c (2026-12-23): the web and the agent
+tool title every shared subscription with its e-mail address sealed for the organization's members, no longer with
+its owner's member name (summary, §3, §4, §9 and the last alternative);
+the grouping by organization and the `owner_id` of the list stay; for a subscription an organization owns the
+`owner_id` is that organization's ID (summary, §1, §2)
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
-- Summary: `shared` of `GET /v1/me/subscriptions` names the owner (`owner_id`) of a subscription released for an organization the caller and the owner are both active members of; page and tool show the owner's member name and group the shared subscriptions by organization, the operator's pool last and without owner
+- Summary: `shared` of `GET /v1/me/subscriptions` names the owner (`owner_id`) of a subscription released for an organization the caller and the owner are both active members of; page and tool show the owner's member name (amended by ADR-1892 §6c: the subscription's e-mail address instead) and group the shared subscriptions by organization, the operator's pool last and without owner
 
 Amends [ADR-703](703-subscriptions-my-tasks-may-use.md) (the subscriptions my tasks may use) and, through it,
 [ADR-091](091-subscriptions-at-a-glance.md) §5 and [ADR-090](090-every-subscription-logged-in-centrally.md) §3.
@@ -51,6 +53,7 @@ only.
    The caller is a member of that
    organization and reads the owner's name in its member list anyway, so the ID discloses nothing new to the caller.
    An older hub sends no `owner_id`; the clients then show the subscription as before.
+   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md): an organization can own a subscription; it is listed to its members while its use names that organization, and its `owner_id` is the organization's ID, which is no member's. The condition of two active members holds for a person's subscription only.)
 3. **The clients show the member name the organization's member list shows.**
    The page takes it from the verified
    names of the organization the subscription is grouped under (`selectDirectory`, `personName`: the member's own name,
@@ -61,6 +64,7 @@ only.
    wording the usage overview already uses for another person's subscription (`subusage.foreign`).
    The page reads the
    logs of those organizations like those of the own records' organizations (`loadSubscriptions`).
+   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6c: page and tool title the row with the subscription's e-mail address or the reason there is none, never with the owner's member name; the tool's entry has no field `owner`.)
 4. **The provider account reference is not shown.**
    The address a subscription signed in with, its own name and its
    note stay sealed under the owner's `CK` and are never opened for anybody else.
@@ -68,6 +72,7 @@ only.
    question "whose quota is this"; the provider account is personal data of the owner and their provider, and
    showing it would need the owner to seal a copy for every organization.
    A member who needs it asks the owner.
+   (Amended by ADR-1892 §6c: the owner's client seals the address for each of the owner's organizations, and it names the row; the own name and the note stay the owner's.)
 5. **Grouped by organization.**
    A shared subscription is listed under the first organization its use names (by ID,
    `sharedOrg` / `shared_org` - one rule in page and tool); groups are ordered by organization ID, the operator's pool
@@ -125,4 +130,4 @@ only.
 - A section per organization that lists a subscription in each of its organizations: shows the same row twice on one
   page (06-web.md §12.3b) and invites counting it twice.
 - Extending `GET /v1/orgs/{org}/quotas` or a new route: a second source for the same rows (§8).
-- Showing the provider account's address: refused (§4).
+- Showing the provider account's address: refused (§4; amended by ADR-1892 §6c: it is shown).

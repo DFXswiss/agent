@@ -4,7 +4,7 @@ Status: Proposed (2026-12-21); amended 2026-12-23 (section 6b: every subscriptio
 Amended again 2026-12-23 (section 6c): the address travels sealed in the record's addresses instead of an event, which replaces the event, the writers, the checks and the reads of section 6b.
 Amended 2026-12-24 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section 1: the store admits several subscriptions of the second program per organization).
 Amended 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): an organization's list holds the subscriptions of both providers in one array and one shape, and the KAS login in a field of its own; where this record says `program_records`, that is the form for older clients.
-Section 6b amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
+Sections 6b and 6c amend [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
 The decision amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
 
 - [KONZEPT](../KONZEPT.md): [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-87](../KONZEPT.md#e-87)
@@ -47,6 +47,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
   *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"): the migration `20261221215857_org_program_subscription` widens it further to at most one primary `openai_subscription` record of the organization; the rule "never primary" below holds for its `claude_subscription` records.*
   *Amended 2026-12-24 by ADR-1882 (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): the migration `20261224093007_org_program_subscriptions` admits further `openai_subscription` records of the organization, never primary like its `claude_subscription` records; the routes by ID create one only while the switch `org_program_subscriptions` is on.
   By the owner decision of 2026-12-24 each agent program has a limit of its own, 200 further records per organization; neither takes places of the other's.*
+  *Amended 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: both programs alike for a person"): the limit counts the primary record too, and a new record of the organization serves it, for the first program by the use its client or login seals and for the second one by the mirror the database writes.*
   *Amended 2026-12-23 (owner decision on the KAS login, below): the migration `20261224120548_org_kas` admits one primary `kas` record of the organization as well.*
 - An organization's subscription is never primary and has the same body, the same API objects and the same mirrors (`hub.subscription_use`, `hub.subscription_quota`, the usage and history rows keyed by the record ID) as a user's further subscription.
 - The record keeps its ID when it moves to the organization, so every reading, limit, usage row and history entry of it stays attached.
@@ -238,8 +239,9 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   The hub stores the sealed text in the append-only table `hub.subscription_address` (migration `20261223200000_subscription_address`; the current address of a pair is its newest row) and never sees the address (KM-36 holds).
 - Reads, no extra request: the address comes with each row in the answers that already list the rows - `shared` of `GET /v1/me/subscriptions`, the served subscriptions of a session (`GET /v1/sessions/{id}` and the consumption of a task), and `GET /v1/orgs/{org}/subscriptions?records=sealed` for an admin.
   Each row carries it as `address`: `{sealed: {org_id, epoch, sealed}, missing: null}` or `{sealed: null, missing: <reason>}`.
-  Each answer reads all of its rows' addresses in two statements (`agent_hub.subscriptions.addresses.annotate`), never a statement or a request per row.
-  The caller's own records come with `own_addresses` (their stored addresses and the organizations an address is due in).
+  The shared rows of a list and the served subscriptions of a session read all of their addresses in two statements (`agent_hub.subscriptions.addresses.annotate`: `CURRENT`, `MEMBERS`), never a statement or a request per row.
+  `addresses` of `?records=sealed` takes three for all records of the organization (`org_addresses`: `OWN_RECORDS`, `CURRENT`, `EPOCHS`).
+  The caller's own records come with `own_addresses` (their stored addresses and the organizations an address is due in), read in the same three statements after the caller's organizations.
   The summary needs none: its rows of other owners take the address of their row of the list, and the owner's own login of the second program takes its address from its opened own record (`ownProgramAddress` of the web, `subaddresses.own_program` of the agent tool), never from an address stored for the members.
 - Writers (`PUT /v1/subscriptions/{id}/addresses`, one request per record with one sealed address per organization): the owner's client for a person's record (its due organizations: every organization the owner is an active member of), an active admin's client for a record its organization owns, both after they opened the record.
   The hub takes only target organizations under their current epoch (`agent_hub.subscriptions.addresses.write`).
@@ -277,7 +279,8 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   Until then the row says why with its ID and the repair (`admins_login`, `owner_login`), never the former account's address.
   The clear runs only when the login stored a new version: a repeat of a login already stored clears nothing.
   The owner's own upload of the primary record (`PUT /v1/me/credentials/{kind}`) clears the same way when it names another account than the stored version, or none, and keeps the addresses for the same account.
-  The second program's record (`openai_subscription`) names no account (`account_ref`), so every new version the owner uploads clears its addresses; a repeat of the stored bytes keeps them.
+  Since 2026-12-27 the second program's record (`openai_subscription`) names its account too (`account_ref`, [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), so it follows the same rule; before, every new version the owner uploaded cleared its addresses.
+  A repeat of the stored bytes keeps them.
 - Limit 2 - the operator's pool in an organization without an operator member: such an organization's scope key is wrapped only for its members, so nobody who opens the record can seal for it; the row stays without an address and says so with its ID and the step that works (`outside`: an admin of the organization adds a platform operator as a member, whose next visit stores it).
 - Existing records get their addresses once: an admin runs `agent-platform subscriptions addresses --org <org_id>` for the organization's records (or opens "My subscriptions"); a person's own records are filled by the person's client on the next visit or by `agent-platform subscriptions addresses`.
   The central executor is no writer in this change: renewals keep the addresses, and an organization's records are written by its admins' clients.
@@ -304,7 +307,7 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   Their addresses are not carried over: the hub cannot open them to seal them in the new form, and the writers above store each address anew.
 - The stop of section 6b ends with this amendment: its rows' sentences without a step give way to the reasons above with their steps, because the writers above store the addresses in the record.
   What the stop kept stays: every subscription search keeps its text in the page's state (`localSearch`, ADR-796), and no client writes the removed kind.
-- Performance (ADR-1191): every new or changed statement is one indexed statement - `CURRENT` on the index (`record_id`, `org_id`, `id` DESC) in the statement's own order, `MEMBERS` and `EPOCHS` on primary keys, the write one insert.
+- Performance (ADR-1191): every new or changed statement is one indexed statement - `CURRENT` on the primary key (`record_id`, `org_id`) of `hub.subscription_address_head`, `MEMBERS` and `EPOCHS` on primary keys, `OWN_RECORDS` on the index (`owner_id`, `kind`) of `hub.credential`, the write one insert.
   `tests/platform/hub/subscriptions/test_subscription_address.py` measures `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed` and `PUT /v1/subscriptions/{id}/addresses` as routes, every single request within 100 ms.
   It measures `PUT /v1/device/subscriptions/{id}`, `PUT /v1/device/credentials/{owner}/{kind}` and `GET /v1/sessions/{id}` statement by statement only: the clear of a login (`addresses.clear_for_login`) and the two statements of `annotate` for the most entries one session serves, each within 100 ms.
   The figures come from the timing job of `platform-runner`, which a person starts.

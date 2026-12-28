@@ -57,6 +57,7 @@ import {
   type RowAddress,
   writeAddresses,
 } from './addresses';
+import { SUBSCRIPTIONS } from './kinds';
 import { NEED_LOADING, needIn, ownList, readById } from './onelist';
 
 /** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
@@ -142,8 +143,10 @@ export interface Use {
 /** What only a subscription of another owner carries (ADR-703). The user's own use of it and tasks on it are on
  *  "Who used how much" (rule E-61, ADR-642: one place), not here. */
 export interface SharedUse {
-  /** The owner's user ID of one shared with an organization (`owner_id`, ADR-754): the page names the owner as that
-   *  organization's member list does; null for one of the operator's pool and from an older hub. */
+  /** Who owns it (`owner_id`, ADR-754, ADR-1892), when the use names an organization: for a person's subscription the
+   *  owner's user ID (the reader and the owner are both active members of that organization), for one an organization
+   *  owns that organization's ID, which no member has; null for one of the operator's pool and from an older hub. Not
+   *  shown: the page shows `address` and the organization that shares the subscription (`sharedOrg`). */
   readonly owner: string | null;
   /** Its address as the hub returns it (`address`, ADR-1892 section 6c): sealed for one of the reader's organizations
    *  or why there is none; null from an older hub. */
@@ -288,9 +291,10 @@ function parseUse(value: unknown): Use | null {
   return { pool: value.pool, orgs: value.orgs.filter((org): org is string => typeof org === 'string') };
 }
 
-/** The owner of a shared row as the hub names it (`owner_id`, ADR-754): a user ID beside an organization, null for
- *  none (the pool, an older hub); undefined for a malformed one (an owner that is no text, or one without an
- *  organization), which leaves the item out. */
+/** The owner of a shared row as the hub names it (`owner_id`, ADR-754, ADR-1892): beside an organization a person's
+ *  user ID or the ID of the organization that owns it, null for none (the pool, an older hub);
+ *  undefined for a malformed one (an owner that is no text, or one without an organization), which leaves the item
+ *  out. */
 function sharedOwner(value: unknown, use: Use): string | null | undefined {
   if (value === undefined || value === null) return null;
   return typeof value === 'string' && use.orgs.length > 0 ? value : undefined;
@@ -300,13 +304,15 @@ function sharedOwner(value: unknown, use: Use): string | null | undefined {
  * The rows of `shared` of `GET /v1/me/subscriptions` (ADR-703): every subscription of another owner the user's
  * sessions may use – the operator's pool, an organization's share. No name: each row carries the hub's `address`
  * (`shared.hub`, sealed for one of the reader's organizations or the reason there is none; ADR-1892 section 6c) and is
- * titled by that address once the load opened it (`shared.address`), else by the sentence of its reason with its ID;
- * the owner of one shared with an organization is named by its member name of that organization (`shared.owner`,
- * ADR-754); their use is `via` (the hub counts them in "DFX Workspace", never
- * "view only"); the reading (without its device) as for an own record – their figures are the hub's (`summary.ts`) –;
- * the hub lists every one, never cut (ADR-788 section 2 l; the page windows them). The hub's `mine` and `tasks` are not
- * read: the user's own use and tasks are on "Who used how much" (rule E-61). An older hub sends none (and its
- * `shared_truncated` is not read); a malformed item and a repeated ID are left out.
+ * titled by that address once the load opened it (`shared.address`), else by the sentence of its reason with its ID,
+ * and shown with the organization that shares it (`sharedOrg`) or as one of the pool. Its owner is not shown; the ID
+ * the hub gives (ADR-754, ADR-1892: a person's user ID to those who share that organization with the owner, the
+ * organization's ID to its members when it owns the subscription) is kept in `shared.owner`. Their use is
+ * `via` (the hub counts them in "DFX Workspace", never "view only"); the reading (without its device) as for an own
+ * record – their figures are the hub's (`summary.ts`) –; the hub lists every one, never cut (ADR-788 section 2 l; the
+ * page windows them). The hub's `mine` and `tasks` are not read: the user's own use and tasks are on "Who used how
+ * much" (rule E-61). An older hub sends none (and its `shared_truncated` is not read); a malformed item and a repeated
+ * ID are left out.
  */
 export function sharedRows(body: unknown): SubscriptionRow[] {
   if (!isRecord(body) || !Array.isArray(body.shared)) return [];
@@ -668,9 +674,10 @@ export async function openSubscriptions(
   const { userId, identity, profile } = context.store.getState().me;
   const own = meOrgs(profile).map((item) => item.org_id);
   const shared = sharedRows(body);
-  // the page names the organization and the owner of a shared one from that organization's verified log and names
-  // (ADR-754): its log is read like the logs of the own records' organizations (each once per load), and so is the log
-  // of the organization a shared row's address is sealed for, whose member key opens it (`openSharedAddresses`)
+  // the page names the organization that shares a subscription (`sharedOrg`), not its owner, from that organization's
+  // verified log (ADR-754): its log is read like the logs of the own records' organizations (each once per load), and
+  // so is the log of the organization a shared row's address is sealed for, whose member key opens it
+  // (`openSharedAddresses`)
   const sealedFor = (row: SubscriptionRow): string[] =>
     row.shared?.hub != null && 'sealed' in row.shared.hub ? [row.shared.hub.sealed.orgId] : [];
   const orgs = new Set([
@@ -795,15 +802,14 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
 /** The search parameter of the list `/subscriptions/all` that starts the login of one subscription at once. */
 export const LOGIN_PARAM = 'login';
 
-/** Whether an own subscription logs in on the page "Model access": the one of the own sessions, and every login of the
- *  second provider, whose device login stands there. */
-export const onAccessPage = (row: Pick<SubscriptionRow, 'primary' | 'provider'>): boolean =>
-  row.primary || row.provider === 'openai';
+/** Whether an own subscription logs in on the page "Model access": the one of the own sessions, of either provider. A
+ *  further one never does: the login there fills the primary record. */
+export const onAccessPage = (row: Pick<SubscriptionRow, 'primary'>): boolean => row.primary;
 
 /** Where one click leads to log a subscription in (or to its check for humans): a further subscription's login on
  *  the list of the subscriptions (started at once), the own subscription's in its credentials on the page "Model access"
  *  (ADR-642). */
-export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary' | 'provider'>): string {
+export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
   if (onAccessPage(row)) return '/subscriptions/access#settings-credentials';
   return `/subscriptions/all?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
 }
@@ -815,10 +821,11 @@ export const RENEW_PARAM = 'renew';
 export const RENEW_OPENAI = 'openai';
 
 /** Where one click starts a login (an action, a notification): `loginPath`, for the own subscription of either provider
- *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). */
+ *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). Of a
+ *  provider this version does not know no login is opened, never the first one's. */
 export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary' | 'provider'>): string {
-  const own = row.source === 'record' && row.primary;
-  if (!own) return loginPath(row);
+  const known = SUBSCRIPTIONS.some((entry) => entry.family === row.provider);
+  if (row.source !== 'record' || !row.primary || !known) return loginPath(row);
   const value = row.provider === 'openai' ? RENEW_OPENAI : '1';
   return `/subscriptions/access?${RENEW_PARAM}=${value}#settings-credentials`;
 }

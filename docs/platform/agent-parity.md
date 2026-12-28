@@ -245,7 +245,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: subscriptions-list
   - Screen: screens/subscriptions, the one place of the subscriptions (ADR-642: every own subscription with status - also `relogin` when the device could not renew it -, use, expiry and the remaining quota per window;
-    apart, every subscription of another owner the user's sessions may use, grouped by the organization it is usable through and the pool last, one shared with an organization named by its owner's member name (ADR-754), its third level linking to "Who used how much" for the user's own use and tasks (rule E-61); the tool gives them with each one; ADR-091, ADR-092, ADR-703, rules E-30, E-31)
+    apart, every subscription of another owner the user's sessions may use, grouped by the organization it is usable through and the pool last, each named by its e-mail address, never by its owner's member name (ADR-1892), its third level linking to "Who used how much" for the user's own use and tasks (rule E-61); the tool gives them with each one; ADR-091, ADR-092, ADR-703, rules E-30, E-31)
     Every entry names its provider and the page counts the subscriptions per provider; the tool gives both as `provider` and `providers` (ADR-1882 as amended on 2026-12-27).
   - Command: `subscriptions list` (its list "shared")
   - State: done

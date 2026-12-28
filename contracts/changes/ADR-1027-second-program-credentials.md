@@ -22,7 +22,7 @@ The family `google` stays as `ADR-1027-credentials.md` describes it.
   The runner's side of this decision (pull request #1070) carries the same file byte for byte.
   With `renewal` the device the hub names for the owner in `quota_poll_owners` - the one renewing party, as for the first
   program's further subscriptions (ADR-092 section 2), with the central executors that take the measurement - renews the
-  owner's stored `openai_subscription` without a request (`agent_hub.credentials.renewal.measures_owner`).
+  owner's stored `openai_subscription` without a request (since [PR-3394](PR-3394.md) by `agent_hub.credentials.renewal.may_renew`).
   Any other kind or device `403 forbidden`; the measuring device without a stored record `404 not_found`; the record
   checks and `409 version_conflict` as for every device write; both or neither of the two fields `400 request_invalid`
   with the pointer `/renewal`.

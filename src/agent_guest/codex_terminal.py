@@ -384,8 +384,9 @@ class Tap:
                 while (end := chunk.find(b"\n", start)) >= 0:
                     self._buffer += chunk[start:end]
                     start = end + 1
+                    self._begun()  # its end may come in the read in which it passes a bound
                     if self._long == "guest":
-                        self._to_guest(bytes(self._buffer) + b"\n")
+                        self._to_guest(b"\n")
                     elif not self._long:
                         self._line(bytes(self._buffer))
                     self._long = ""
@@ -401,9 +402,10 @@ class Tap:
                 self._ready.notify_all()
 
     def _begun(self) -> None:
-        """The begun line in ``_buffer``: past the guest's bound it goes on to the guest as it comes (the guest's own
-        bound ends the session, as without a terminal), or it is a client's and grows to ``MAX_CLIENT_LINE``; past that
-        it is skipped to its end, and the client gets another answer (``_refuse_answer``)."""
+        """The line in ``_buffer``, looked at after every read and before a complete one is handed on: past the guest's
+        bound it goes on to the guest as it comes (the guest's own bound ends the session, as without a terminal), or
+        it is a client's and grows to ``MAX_CLIENT_LINE``; past that it is skipped to its end, and the client gets
+        another answer (``_refuse_answer``)."""
         if not self._long and len(self._buffer) > MAX_LINE:
             owner = self._owner_of(self._buffer)
             if owner is None:
@@ -411,7 +413,7 @@ class Tap:
             elif len(self._buffer) > MAX_CLIENT_LINE:
                 self._long = "skipped"
                 self._refuse_answer(owner)
-        if self._long == "guest":
+        if self._long == "guest" and self._buffer:  # an empty chunk would read as the end of the output
             self._to_guest(bytes(self._buffer))
         if self._long:
             self._buffer.clear()
@@ -564,6 +566,8 @@ class Endpoint:
             server.settimeout(POLL_SECONDS)
         except OSError:
             server.close()
+            with contextlib.suppress(OSError):
+                os.unlink(self.path)  # nobody listens there
             raise
         self._server = server
         threading.Thread(target=self._accept_loop, args=(server,), name="agent-guest-terminal", daemon=True).start()

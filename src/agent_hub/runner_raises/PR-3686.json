@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner may report the reading of a replaced login for the login in its place, or remove that login's tokens because the refresh token of the replaced one was refused; this one compares the record before it does either."}

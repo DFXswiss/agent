@@ -91,12 +91,11 @@ def device_end(
     device: Any = None,
     *,
     checked: bool = True,
-    light_only: bool = True,
 ) -> tuple[int, Any]:
     """`POST /v1/device/ci-starts/{start}` by the scene's device (or `device`); `checked` as of `listed`, for a body
-    out of form; `light_only` false: a controller from before that field, which does not send it."""
+    out of form."""
     checkpoints.outbox.hub.clock.advance(1)
-    body = {"outcome": outcome, "reason": reason, **({"light_only": True} if light_only else {})}
+    body = {"outcome": outcome, "reason": reason}
     return error(checkpoints.client(device).post(f"{DEVICE}/{start}", json=body, extensions={"contract": checked}))
 
 

@@ -113,14 +113,12 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    owes (ADR-3419, the runner's list `automatic`) names none and orders every light check of that definition, never a
    heavy one (`ALL_LIGHT`). While the read of the starts fails, no intent's end is asked for the first time: only the
    next read says whether the hub still lists the start and whether the hub ordered it itself. The hub's answer to an
-   end says the latter again (`automatic`), for a start an older controller saved with names. The end says with
-   `light_only` that this controller runs such a start as the light checks alone; the hub lets no other controller end
-   one, since that would run its names. A name no check holds refuses a start only once it is known to be a member's:
-   the hub's own, listed with names by an older hub, may name a check the base renamed since. Only a `taken` the hub
-   confirmed becomes a pending command exactly as a comment's, from where it starts like a comment (`_take_orders`,
-   `_grow`); an unknown outcome keeps the intent and asks the same end again, also after a restart, and the hub
-   answers the repeat of its own end with the same state. The hub's end is conditional, so a start applies at
-   most once, also across restarts and between two controllers. The hub alone decides the
+   end says the latter again (`automatic`), for a start an older controller saved with names. A name no check
+   holds refuses a start only once it is known to be a member's: the hub's own, listed with names by an older hub, may
+   name a check the base renamed since. Only a `taken` the hub confirmed becomes a pending command exactly as a
+   comment's, from where it starts like a comment (`_take_orders`, `_grow`); an unknown outcome keeps the intent and
+   asks the same end again, also after a restart, and the hub answers the repeat of its own end with the same
+   state. The hub's end is conditional, so a start applies at most once, also across restarts and between two controllers. The hub alone decides the
    head and the open pull request: it no longer lists a start whose head was
    pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it
    until the hub offers the action (the runner's `starts` answers `action` true, the hub's switch `ci_start_action`,
@@ -2474,7 +2472,8 @@ class Controller:
         those of the workgroups the device is assigned to whose head is still the head of the open pull request. None
         while the runner cannot read them (`unknown_op`: an older runner, logged once) or the read failed (asked again
         on the next poll). Each start says with `automatic` whether the hub ordered it itself (the runner's list
-        `automatic`, ADR-3419), None while the answer has no such list.
+        `automatic`, ADR-3419), None while the answer has no such list. The hub lists its own starts in `starts` too,
+        for a controller from before that list; here each counts once, as the hub's, and none becomes a member's.
 
         The read also sets `comments_end`: True while the runner relays that the hub offers the start as an action (the
         answer's `action`, the hub's switch `ci_start_action`), None while the read failed, else False. `fresh` asks
@@ -2500,10 +2499,16 @@ class Controller:
         if not isinstance(found, list):
             return None
         # an older hub or runner names no such list: then a start of `starts` may be one the hub ordered itself
-        own, others = (automatic, False) if isinstance(automatic, list) else ([], None)
+        listed, others = (automatic, False) if isinstance(automatic, list) else ([], None)
+        own = [start for start in listed if isinstance(start, Mapping)]
+        idents = [start.get("id") for start in own]
         return [
-            *({**start, "automatic": others} for start in found if isinstance(start, Mapping)),
-            *({**start, "automatic": True} for start in own if isinstance(start, Mapping)),
+            *(
+                {**start, "automatic": others}
+                for start in found
+                if isinstance(start, Mapping) and start.get("id") not in idents
+            ),
+            *({**start, "automatic": True} for start in own),
         ]
 
     async def _starts(
@@ -2533,16 +2538,17 @@ class Controller:
     def _intend(self, start: Mapping[str, Any]) -> None:
         """A start of the hub's list as an intent (`StartIntent`), once; one that does not fit is left out. One the hub
         ordered itself orders the light checks alone (`ALL_LIGHT`), whatever names it carries: also an intent the ledger
-        of a controller from before the list `automatic` kept with names, as long as its end was not asked. One whose
-        end was asked is no longer listed; the answer to its end says whose it is (`_start_end`), as for a named start
-        of a list that does not tell the two apart."""
+        of a controller from before the list `automatic` kept with names, as long as its end was not asked, and one
+        whose refusal by these names the hub never recorded: it is judged again. A start the hub ended is no longer
+        listed; the answer to its end says whose it is (`_start_end`), as for a named start of a list that does not tell
+        the two apart."""
         ident, automatic, listed = start.get("id"), start.get("automatic") is True, start.get("automatic") is False
         if not isinstance(ident, str) or START_ID.fullmatch(ident) is None:
             return
         known = self.start_intents.get(ident)
         if known is not None:
-            if automatic and known.end is None:
-                known.names = (ALL_LIGHT,)
+            if automatic and known.names != (ALL_LIGHT,) and known.end != "taken":
+                known.names, known.end = (ALL_LIGHT,), None
             elif listed and known.unsure:
                 known.member = True
             return
@@ -2593,7 +2599,7 @@ class Controller:
             self._save_ledger()
         outcome, reason = ("taken", None) if intent.end == "taken" else ("refused", intent.end)
         try:
-            answer = await self._call("start_end", start_id=ident, outcome=outcome, reason=reason, light_only=True)
+            answer = await self._call("start_end", start_id=ident, outcome=outcome, reason=reason)
         except LinkRefused as refused:
             self.log(f"ci.start_refused number={intent.number} outcome={outcome} code={refused.code}")
             if refused.code in ("ended", "not_found", "request_invalid"):

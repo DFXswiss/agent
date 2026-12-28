@@ -41,9 +41,11 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   which names no account, clears them every time.
 - **Limit 2**: the operator's pool reaches organizations the operator is no member of; no writer of such an
   organization exists, so its rows stay without an address and name the reason (`outside`).
-- **Reads** (`annotate`, `own_addresses`): one statement each for every row of an answer (`CURRENT`, `MEMBERS`,
-  `EPOCHS`), each a probe of a primary key per record and organization (`hub.subscription_address_head`, which the
-  history's insert trigger keeps, `hub.org_member` and `hub.scope_epoch`), never a request per row (ADR-1191).
+- **Reads**, each statement once for every row of an answer, never a request per row (ADR-1191): `annotate` two
+  (`CURRENT`, `MEMBERS`), `org_addresses` three (`OWN_RECORDS`, `CURRENT`, `EPOCHS`), `own_addresses` the same three
+  after the caller's organizations. `OWN_RECORDS` reads the index (`owner_id`, `kind`) of `hub.credential`; the
+  others probe a primary key: of `hub.subscription_address_head`, which the history's insert trigger keeps, of
+  `hub.org_member` and of `hub.scope_epoch`.
 
 The missing reasons the hub names (`MISSING`): `admins` - an organization's record no admin stored an address of yet;
 `owner` - a person's record its owner stored none of yet in the row's organization; `admins_login`, `owner_login` - the

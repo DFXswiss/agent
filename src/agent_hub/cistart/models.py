@@ -31,13 +31,11 @@ class StartRequest(BaseModel):
 class EndRequest(BaseModel):
     """Body of `POST /v1/device/ci-starts/{start}`: the controller took the start (`taken`, `reason` null) or refused
     it with the one reason only it can judge (`refused`, `unknown_check`); the head and the open pull request the hub
-    judges itself (`store.state_of`). `light_only`: the controller runs a start the hub ordered itself as the light
-    checks alone; one from before this field does not send it and ends no such start (ADR-3419 point 6)."""
+    judges itself (`store.state_of`)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     outcome: Literal["taken", "refused"]
     reason: Literal["unknown_check"] | None
-    light_only: bool = False
 
     @model_validator(mode="after")
     def _reason_with_refused(self) -> EndRequest:

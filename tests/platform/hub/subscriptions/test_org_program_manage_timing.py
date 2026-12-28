@@ -223,7 +223,7 @@ def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
     _addresses(studio)
     tables = (
         "credential", "access_limit", "subscription_quota", "subscription_need", "subscription_address",
-        "subscription_address_head",
+        "subscription_address_head", "subscription_use",
     )  # fmt: skip
     quiet(migrated_db, *(f"hub.{table}" for table in tables))
 
@@ -363,8 +363,11 @@ def _writes(studio: Studio, routes: Routes, primary: str, further: str) -> None:
 
 def _changes(studio: Studio, routes: Routes, second: list[str], first: list[str]) -> None:
     """A removal and a creation in turn at the limit of each program, by an admin and by a login, and a creation and a
-    login beyond it."""
+    login beyond it. The primary record of the second program takes one of its places (owner order of 2026-12-27), so
+    the scene, which holds what an organization filled before that order, gives one further record up for these
+    calls."""
     admin, device = studio.scene.admin, studio.scene.device
+    studio.execute("DELETE FROM hub.credential WHERE id = %s", second[-1])
     for step, removed in enumerate(second[1 : 1 + TRIES]):
         routes.once(
             "DELETE /v1/subscriptions/{id} (second program)",
@@ -393,6 +396,7 @@ def _changes(studio: Studio, routes: Routes, second: list[str], first: list[str]
             "POST /v1/device-requests (beyond the limit)",
             lambda: _full(_ask(studio, admin, str(uuid7()))[1], "second"),
         )
+    _further(studio, KIND, 1)  # the rotations carry the most records an organization can hold
     for removed in first[1 : 1 + TRIES]:
         routes.once(
             "DELETE /v1/subscriptions/{id} (first program)",

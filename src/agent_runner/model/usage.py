@@ -241,7 +241,8 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
         # measurement only: after a `429` the quota of this access is read at once and reported (ADR-818 section 10);
         # the gateway's own `429` of the daily budget is no limit of the provider, so no read is brought forward for it
         if body.get(orders.GATEWAY_REFUSAL) is not True:
-            after_limit.observe(journal.env, body.get("status"), limits.access_key(journal.env, session, bound))
+            key = after_limit.key_of(stamp, limits.access_key(journal.env, session, bound))
+            after_limit.observe(journal.env, body.get("status"), key)
         seen = revocation.Seen(body.get("status"), stamp, label, body.get("refusal"), body.get("model"))
         revocation.observe(journal.env, session, seen)
     provider = item["last_provider"]

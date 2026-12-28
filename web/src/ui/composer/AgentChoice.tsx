@@ -7,8 +7,8 @@
 // there, the hub answers when the task is sent (its refusal is the composer's error, with the missing part). A row the
 // hub holds back (`held` of the row, e.g. `owner_decision_open` for the subscription logins awaiting the owner's
 // decision) stays listed, disabled and marked with the hub's reason, with a note below the select, and the field never
-// starts on one. The migrated default of a workgroup (Claude Code with the creator's current access) is the composer's
-// first option "your current access": left on it, the task names no combination and the hub resolves it.
+// starts on one. The migrated default of a workgroup (the creator's current access) is the composer's first option
+// "your current access": left on it, the task names no combination and the hub chooses it.
 //
 // `useAgentSetup` reads the default and the list for a workgroup, anew whenever the workgroup or the switch changes (no
 // cache: the page shows what the hub holds now). `useCombinationText` names programs, families and kinds in the
@@ -113,7 +113,7 @@ export function AgentChoice({
   /** The chosen row (one of `setup.combinations`), or null for "your current access" (with `current`). */
   readonly value: AgentTriple | null;
   readonly onChange: (value: AgentTriple | null) => void;
-  /** Offer the migrated default "Claude Code – your current access" first (the composer; never the default editor). */
+  /** Offer the migrated default "your current access" first (the composer; never the default editor). */
   readonly current?: boolean;
   readonly disabled?: boolean;
   readonly testId: string;

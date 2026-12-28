@@ -31,6 +31,8 @@ from .test_controller import DEFINITION, HEAVY_DEFINITION, NEW, FakeLink, _contr
 
 START = "01930000-0000-7000-8000-000000000001"
 OTHER = "01930000-0000-7000-8000-000000000002"
+OWN = "own"
+"""The mark of a start the hub ordered itself in this file's `Hub` (`own_start`)."""
 
 
 @dataclass
@@ -89,13 +91,8 @@ class StartsLink(FakeLink):
             listed = self.hub.listed()
             if self.mixed is not None:
                 return {"starts": [{"checks": list(self.mixed), **item} for item in listed], "automatic": None}
-            return {
-                "starts": [item for item in listed if "checks" in item],
-                "automatic": [item for item in listed if "checks" not in item],
-            }
-        own = "checks" not in self.hub.starts.get(body["start_id"], {"checks": []})
-        if own and body.get("light_only") is not True:
-            raise LinkRefused("ended")  # `409 conflict` `light_only`, as the runner relays it
+            automatic = [{name: item[name] for name in item if name != "checks"} for item in listed if OWN in item]
+            return {"starts": [item for item in listed if "checks" in item], "automatic": automatic}
         state = self.hub.end(self.device, body["start_id"], body["outcome"], body["reason"])
         if self.lose:
             self.lose -= 1
@@ -103,7 +100,7 @@ class StartsLink(FakeLink):
         if self.silent:
             self.silent -= 1
             return {"state": state, "automatic": None}
-        return {"state": state, "automatic": own}
+        return {"state": state, "automatic": OWN in self.hub.starts[body["start_id"]]}
 
 
 def start(ident: str = START, number: int = 7, sha: str = SHA, checks: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -117,9 +114,11 @@ def start(ident: str = START, number: int = 7, sha: str = SHA, checks: tuple[str
     }
 
 
-def own_start(ident: str = START) -> dict[str, Any]:
-    """A start the hub ordered itself (ADR-3419), as the runner relays it: without names."""
-    return {name: value for name, value in start(ident).items() if name != "checks"}
+def own_start(ident: str = START, *, named: bool = True) -> dict[str, Any]:
+    """A start the hub ordered itself (ADR-3419), as the runner relays it: in `automatic` without names and in `starts`
+    with the names the hub knows; `named` false: in `automatic` alone, as a hub before 2026-12-28 answers."""
+    made = {**start(ident, checks=("lint", "unit")), OWN: True}
+    return made if named else {name: value for name, value in made.items() if name != "checks"}
 
 
 MIXED = DEFINITION.replace(b'"lint", "kind": "light"', b'"lint", "kind": "heavy"')
@@ -159,8 +158,8 @@ def _ledger(tmp_path: Path) -> dict[str, Any]:
     return dict(json.loads((tmp_path / "spool" / LEDGER).read_text(encoding="utf-8")))
 
 
-TAKEN = {"start_id": START, "outcome": "taken", "reason": None, "light_only": True}
-UNKNOWN = {"start_id": START, "outcome": "refused", "reason": "unknown_check", "light_only": True}
+TAKEN = {"start_id": START, "outcome": "taken", "reason": None}
+UNKNOWN = {"start_id": START, "outcome": "refused", "reason": "unknown_check"}
 
 
 def test_a_start_becomes_an_intent_first_and_is_taken_once_its_head_is_followed(tmp_path: Path) -> None:
@@ -212,17 +211,19 @@ def test_a_name_the_definition_does_not_hold_is_refused_unknown_check(tmp_path: 
     assert control.start_intents == {}
 
 
+@pytest.mark.parametrize("named", [True, False], ids=["in both lists", "in automatic alone"])
 @pytest.mark.parametrize(
     ("definition", "started"), [(MIXED, ["unit"]), (DEFINITION, ["unit", "lint"])], ids=["mixed", "light"]
 )
 def test_the_hub_s_own_start_runs_the_light_checks_of_the_base_and_no_heavy_one(
-    tmp_path: Path, definition: bytes, started: list[str]
+    tmp_path: Path, definition: bytes, started: list[str], named: bool
 ) -> None:
-    """ADR-3419: the base's definition alone says which checks an automatic order starts; the draft without the label
-    `ci` shows that nothing else starts them."""
+    """ADR-3419: the base's definition alone says which checks an automatic order starts, also when the order stands in
+    `starts` with a name that became heavy, and it is taken once; the draft without the label `ci` shows that nothing
+    else starts them."""
     control, link, github, clock, logs = _setup(tmp_path, definition=definition)
     github.open = [Pull(7, SHA, "develop", draft=True)]
-    link.hub.starts[START] = own_start()
+    link.hub.starts[START] = own_start(named=named)
     _ticks(control, clock, 3)
     for number in range(1, len(started) + 1):
         link.finish(f"ck-{number:012d}")
@@ -319,6 +320,23 @@ def test_the_answer_to_an_end_says_whose_start_an_older_controller_saved(
     assert control.start_intents == {}
 
 
+def test_the_hub_s_own_start_in_both_lists_is_never_a_member_s(tmp_path: Path) -> None:
+    """The controller from before the list `automatic` asked `taken` and the hub never recorded it, so the hub still
+    lists the start in both lists, and a runner from before the answer's `automatic` does not say whose it is; the base
+    made `lint` heavy meanwhile. Red on the old state: the entry in `starts` made it a member's, so `lint` started."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _saved_with_names(tmp_path)
+    link.hub.starts[START] = own_start()
+    link.silent = 2
+    _ticks(control, clock, 2)
+    assert (link.ops("start_end"), _started(link)) == ([TAKEN] * 2, [])
+    _ticks(control, clock, 2)
+    link.finish("ck-000000000001")
+    _ticks(control, clock, 2)
+    assert _started(link) == [(7, SHA, "unit")]
+
+
 def test_a_start_of_unknown_origin_whose_head_was_pushed_over_is_dropped(tmp_path: Path) -> None:
     control, link, github, clock, logs = _setup(tmp_path, definition=MIXED)
     github.open = [Pull(7, NEW, "develop", draft=True)]
@@ -390,6 +408,19 @@ def test_a_renamed_check_refuses_nothing_until_it_is_known_whose_start_it_is(
     assert link.ops("start_end") == [end]
     assert [name for _number, _sha, name in _started(link)] == started
     assert control.start_intents == {}
+
+
+def test_a_refusal_an_older_controller_judged_by_a_renamed_check_is_judged_again(tmp_path: Path) -> None:
+    """The older controller judged the hub's own start by the names it saved, and its refusal never reached the hub,
+    which still lists the start as its own. Red on the old state: the saved refusal was asked again and no light check
+    started."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _saved_with_names(tmp_path, names=["old-lint", "unit"], end="unknown_check")
+    link.hub.starts[START] = own_start()
+    _ticks(control, clock, 3)
+    assert link.ops("start_end") == [TAKEN]
+    assert _started(link) == [(7, SHA, "unit")]
 
 
 def test_a_renamed_check_of_a_start_the_hub_lists_no_more_is_dropped(tmp_path: Path) -> None:

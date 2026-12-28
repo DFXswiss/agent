@@ -1910,6 +1910,9 @@
    "MAX_PERCENT": "integer",
    "MAX_WINDOWS": "page"
   },
+  "src/agent_runner/quota/program_account.py": {
+   "TOKEN_PART_MAX": "size"
+  },
   "src/agent_runner/quota/reader.py": {
    "MAX_RETRY_AFTER_S": "time",
    "RATE_LIMIT_MIN_S": "time"
@@ -3693,6 +3696,9 @@
    "/$defs/transfer/properties/items/maximum": "integer",
    "/properties/items/maxItems": "answer"
   },
+  "contracts/api/org-subscription-transfer-item.request.json": {
+   "/properties/use/properties/orgs/maxItems": "open"
+  },
   "contracts/api/org-subscription-transfer-get.response.json": {
    "/$defs/transfer/properties/done/maximum": "integer",
    "/$defs/transfer/properties/failed/maximum": "integer",
@@ -4021,9 +4027,6 @@
    "/oneOf/1/properties/sessions/items/properties/orchestrator_gate/properties/hold_s/maximum": "time",
    "/oneOf/1/properties/sessions/items/properties/overflowed_sessions/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/pull_repos/maxItems": "answer",
-   "/oneOf/1/properties/sessions/items/properties/program/properties/disabled_tools/maxItems": "answer",
-   "/oneOf/1/properties/sessions/items/properties/program/properties/models_allowed/maxItems": "answer",
-   "/oneOf/1/properties/sessions/items/properties/program/properties/permitted_kinds/maxItems": "answer",
    "/oneOf/1/properties/sessions/maxItems": "answer",
    "/oneOf/1/properties/subscriptions/properties/duplicates/maxItems": "answer",
    "/oneOf/1/properties/subscriptions/properties/shared/items/properties/orgs/maxItems": "answer",
@@ -4457,6 +4460,9 @@
    "/$defs/session_access_candidate/properties/free_percent/anyOf/0/maximum": "integer",
    "/$defs/session_access_candidate/properties/rank/anyOf/0/maximum": "integer",
    "/$defs/session_access_decision/properties/candidates/maxItems": "answer",
+   "/$defs/session_program/properties/disabled_tools/maxItems": "answer",
+   "/$defs/session_program/properties/models_allowed/maxItems": "answer",
+   "/$defs/session_program/properties/permitted_kinds/maxItems": "answer",
    "/$defs/session_row/properties/controls/maxItems": "answer",
    "/$defs/session_subscriptions/properties/served/items/properties/token_share/maximum": "integer",
    "/$defs/session_subscriptions/properties/served/maxItems": "answer",
@@ -5154,6 +5160,10 @@
    "/$defs/imap_port/maximum": "integer",
    "/$defs/use/properties/wgs/maxItems": "answer",
    "/$defs/smtp_port/maximum": "integer"
+  },
+  "contracts/credentials/openai_subscription.json": {
+   "/anyOf/0/properties/use/properties/orgs/maxItems": "open",
+   "/anyOf/1/properties/use/properties/orgs/maxItems": "open"
   },
   "contracts/credentials/orchestrator_instructions.json": {
    "/properties/instructions/maxItems": "answer"

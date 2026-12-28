@@ -530,6 +530,8 @@ describe('memory timeline of a test run', () => {
     expect(open).toHaveAttribute('aria-controls', screen.getByTestId('job.memory').id);
     expect(screen.getByTestId('job.memory')).toHaveTextContent('Loading chart…');
     await waitFor(() => expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'ready'));
+    // outside a cell of a table the panel spans its card and keeps no least width of a cell (ADR-3670)
+    expect(screen.getByTestId('job.memory').className).not.toContain('min-w-[');
     expect(w.t.client.of('GET /v1/monitoring/job')[0]!.target).toBe(`/v1/monitoring/job?id=${REF}`);
     // the peak in the consumption tab's words (`consumption.memory.short`)
     expect(screen.getByTestId('job.memory.peak')).toHaveTextContent('peak 3.0 GiB');

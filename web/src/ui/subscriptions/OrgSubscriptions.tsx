@@ -121,8 +121,8 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
   const reason = useReason();
   const refusal = useRefusal();
   const { writes, failures, changed } = useWrites(row.key, row.org, onChanged);
-  // a mailbox write that failed after its form was closed, until the next one is started
-  const late = failures.find(({ what }) => what === 'mailbox' || what === 'mailbox-remove');
+  // the mailbox writes that failed after their form was closed, until the next one is started
+  const late = failures.filter(({ what }) => what === 'mailbox' || what === 'mailbox-remove');
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
   const toggleLogin = () => onOpen(row.key, 'login');
   const toggleMailbox = () => onOpen(row.key, 'mailbox');
@@ -209,11 +209,11 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           onClose={toggleMailbox}
         />
       )}
-      {late !== undefined && (
-        <p role="alert" data-testid="orgsubs.row.mailbox.failed" data-code={late.code}>
-          {t(`subscription-login.${late.what as MailboxWrite}-failed`, { reason: refusal(late.code) })}
+      {late.map(({ what, code }, index) => (
+        <p key={index} role="alert" data-testid="orgsubs.row.mailbox.failed" data-code={code}>
+          {t(`subscription-login.${what as MailboxWrite}-failed`, { reason: refusal(code) })}
         </p>
-      )}
+      ))}
     </div>
   );
 }
