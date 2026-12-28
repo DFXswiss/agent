@@ -1163,6 +1163,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      (time of the record), and the way to the page "Manage subscriptions" where a subscription is renamed, noted, its use
      set, logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line.
      The third level of an own subscription also leads to its page "Refusals and limits" (`/subscriptions/limits/:subscription`, SUB-LIMITS).
+     The own login of the second provider of a hub before the one list has no such link, because that hub serves no limits by its ID.
      The table
      is gone.
      Every "net x% free" and every "x% free" of a window has an (i) (a button named "How … is computed", a
