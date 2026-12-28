@@ -45,8 +45,8 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   single one), the device logs the record in again by itself (`own_logins`, `login.unattended`, in the background, one
   login per record at a time): at once for a record that is not measurable and has a need (a `403` alone starts none),
   `need.EXPIRING_S` before the end of a token without refresh token. A failed login is the blocker of the
-  record version (`human_check`, `login_failed`) and is tried again after `RETRY_S` of its blocker, also when the daemon
-  restarts meanwhile (`own_logins`, `quota.refusals`); until then the
+  record version (`human_check`, `login_failed`) and is tried again `RETRY_S` of its blocker after its end,
+  also when the daemon restarts meanwhile (`own_logins`, `quota.refusals`); until then the
   record is measured again at once (or once the wait after a `429` ended), so the hub learns the blocker without
   waiting for the next poll. `need.Watch` keeps since when each record cannot be measured, for the monitoring
   (`agent_runner.metrics.textfile`).
@@ -56,7 +56,8 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -68,7 +69,7 @@ from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import account, need, refusals, renewal
-from agent_runner.quota.own_logins import OwnLogins
+from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.quota.subscription import (
@@ -121,7 +122,7 @@ class FurtherPoller(OwnLogins):
     """Record ID -> (version, what the judgement of its need reads)."""
     mailboxes: dict[str, tuple[int, bool, float]] = field(default_factory=dict)
     """Record ID -> (version, the platform can sign in with a mailbox, when that was read)."""
-    logins: dict[str, tuple[int, asyncio.Task[str]]] = field(default_factory=dict)
+    logins: dict[str, tuple[int, asyncio.Task[Ended]]] = field(default_factory=dict)
     """Record ID -> (version, the platform's own login running for it)."""
     failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
     """Record ID -> (version, blocker of the platform's last own login, when it may be tried again)."""
@@ -143,6 +144,10 @@ class FurtherPoller(OwnLogins):
     neither writes it nor renews the record again."""
     login: Any = unattended.login
     """The platform's own login (`login.unattended.login`; tests replace it)."""
+    clock: Callable[[], float] = time.monotonic
+    """What measures how long an own login took (tests replace it)."""
+    began: float = field(default_factory=time.monotonic)
+    """The `clock` at the start of this round, the moment its `now` names."""
 
     def hasten(self, record_id: str, now: float) -> bool:
         """The record is read in the next round (`quota.after_limit`: the read after a `429` of the access); False
@@ -183,7 +188,7 @@ class FurtherPoller(OwnLogins):
         return known is not None and known[1] is not None and self.renewals().waits(item, now)
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
-        self.desired = desired
+        self.desired, self.began = desired, self.clock()
         named = owners(desired) if api(desired) else []
         self.handed.clear()
         if api(desired):
@@ -298,8 +303,8 @@ class FurtherPoller(OwnLogins):
         self.sent[item.id] = (item.version, wanted)
         if wanted is not None:
             base = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
-            await self.enqueue({**base, "fetched_at": time_text(now), "need": wanted.body()})
-            self.line(f"need_reported id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
+            if await self.enqueue(item, {**base, "fetched_at": time_text(now), "need": wanted.body()}):
+                self.line(f"need_reported id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
 
     async def due(self, item: subscriptions.Subscription, now: float) -> None:
         state = self.records.setdefault(item.id, OwnerState())
@@ -420,8 +425,8 @@ class FurtherPoller(OwnLogins):
         known = self.refs.get(item.id)
         if known is not None and known[0] == item.version and account.api(self.desired):
             reading["account_ref"] = known[1]
-        await self.enqueue(await self.with_need(item, reading, now, refused=False, read=True))
-        self.line(f"reported id={item.id} windows={len(windows)}")
+        if await self.enqueue(item, await self.with_need(item, reading, now, refused=False, read=True)):
+            self.line(f"reported id={item.id} windows={len(windows)}")
 
     async def refused(self, item: subscriptions.Subscription, state: OwnerState, status: int, now: float) -> None:
         """The endpoint refused the token (`401`) or its reading (`403`; module docstring, "renewal" and "need")."""
@@ -429,6 +434,11 @@ class FurtherPoller(OwnLogins):
         if status == 401 and not await self.renewals().refused(item, now):
             if await self.renew_due(item, now, force=True):
                 state.next_at = now  # measured again at the next tick, with the new token
+                return
+            async with store_session(self.context.pool) as conn:
+                stands = await subscriptions.stands(conn, item.owner, item.id, item.version)
+            if not stands:  # a new login under the same ID meanwhile: measured at once at the next tick
+                self.line(f"answer_dropped id={item.id} status={status}")
                 return
             if self.renewal_waits(item, now):
                 self.line(f"renewal_waits id={item.id}")
@@ -447,7 +457,7 @@ class FurtherPoller(OwnLogins):
         state.settled_at = now
         self.line(f"quota_unavailable id={item.id} status={status}")
         reading = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
-        await self.enqueue(await self.with_need(item, reading, now, refused=refused, read=False))
+        await self.enqueue(item, await self.with_need(item, reading, now, refused=refused, read=False))
 
     async def with_need(
         self, item: subscriptions.Subscription, reading: dict[str, Any], now: float, *, refused: bool, read: bool
@@ -468,9 +478,15 @@ class FurtherPoller(OwnLogins):
             self.line(f"need id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
         return found
 
-    async def enqueue(self, item: dict[str, Any]) -> None:
+    async def enqueue(self, item: subscriptions.Subscription, reading: dict[str, Any]) -> bool:
+        """One `quota` outbox item about the login `item`; False once another login took its place: the hub would count
+        it for that one, since it names the record alone."""
         sync = runtime(self.context)
         assert sync is not None  # the task runs on an enrolled device only
         async with store_session(self.context.pool) as conn, conn.transaction():
-            await sync.enqueue(conn, "quota", item)
+            if not await subscriptions.stands(conn, item.owner, item.id, item.version):
+                self.line(f"item_dropped id={item.id}")
+                return False
+            await sync.enqueue(conn, "quota", reading)
         sync.pusher.notify()
+        return True

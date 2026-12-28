@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from agent_runner.credentials import subscriptions
@@ -29,13 +31,24 @@ RETRY_S = {unattended.HUMAN_CHECK: 6 * 3600.0, unattended.LOGIN_FAILED: 3600.0, 
 """Blocker of a failed own login -> seconds until the platform tries again (a check for humans waits for its owner)."""
 
 
+@dataclass(frozen=True)
+class Ended:
+    """How an own login of the platform ended (`OwnLogins.own_login`)."""
+
+    outcome: str
+    retry_at: float
+    """When a failed one may be tried again; without a meaning for one that worked."""
+    kept: bool
+    """The store holds the failure."""
+
+
 class OwnLogins:
     """The methods over the fields below, which each poller declares (module docstring)."""
 
     context: Any
     mailboxes: dict[str, tuple[int, bool, float]]
     """Record ID -> (version, the platform can sign in with a mailbox, when that was read)."""
-    logins: dict[str, tuple[int, asyncio.Task[str]]]
+    logins: dict[str, tuple[int, asyncio.Task[Ended]]]
     """Record ID -> (version, the platform's own login running for it)."""
     failed: dict[str, tuple[int, str, float]]
     """Record ID -> (version, blocker of the platform's last own login, when it may be tried again); kept through a
@@ -44,6 +57,10 @@ class OwnLogins:
     """Record ID -> its kept failure was read since the start of the daemon."""
     login: Any
     """The platform's own login (`login.unattended.login`; tests replace it)."""
+    clock: Callable[[], float]
+    """What measures how long an own login took (tests replace it)."""
+    began: float
+    """The `clock` at the start of the poller's round, the moment its `now` names."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -67,25 +84,26 @@ class OwnLogins:
             return
         known = self.failed.get(item.id)
         if known is None or known[0] != item.version or now >= known[2]:
-            self.logins[item.id] = (item.version, asyncio.create_task(self.own_login(item, now)))
+            self.logins[item.id] = (item.version, asyncio.create_task(self.own_login(item, now, self.began)))
 
-    async def own_login(self, item: subscriptions.Subscription, now: float) -> str:
-        """The platform's own login of the record, started in the round of `now`; its outcome. A failure is kept before
-        the task ends, so a restart before the next round (`ended`) starts no second login: its next try counts from the
-        end of this one."""
-        clock = asyncio.get_running_loop().time
-        began = clock()
+    async def own_login(self, item: subscriptions.Subscription, now: float, began: float) -> Ended:
+        """The platform's own login of the record, started in the round of `now`, which began at `began` of `clock`. A
+        failure is kept before the task ends, so a restart before the next round (`ended`) starts no second login. Its
+        next try counts from the end of this one and is set here alone."""
         try:
             outcome = str(await self.login(self.context, item))
         except Exception:
             outcome = unattended.LOGIN_FAILED
-        if outcome != unattended.RENEWED:
-            retry_at = now + clock() - began + RETRY_S.get(outcome, RETRY_S[unattended.LOGIN_FAILED])
-            try:
-                await refusals.own_login_failed(self.context, item.id, item.version, outcome, retry_at)
-            except Exception as exc:  # the next round writes it again, with the same blocker
-                self.line(f"own_login_not_kept id={item.id} error={type(exc).__name__}")
-        return outcome
+        ended = now + self.clock() - began
+        if outcome == unattended.RENEWED:
+            return Ended(outcome, ended, kept=True)
+        retry_at = ended + RETRY_S.get(outcome, RETRY_S[unattended.LOGIN_FAILED])
+        try:
+            await refusals.own_login_failed(self.context, item.id, item.version, outcome, retry_at)
+        except Exception as exc:  # `ended` writes the same again
+            self.line(f"own_login_not_kept id={item.id} error={type(exc).__name__}")
+            return Ended(outcome, retry_at, kept=False)
+        return Ended(outcome, retry_at, kept=True)
 
     async def restore(self, item: subscriptions.Subscription) -> None:
         """The failure of the platform's last own login as the store keeps it, read once per record after a start."""
@@ -97,21 +115,26 @@ class OwnLogins:
             self.failed.setdefault(item.id, known.failed)
 
     async def ended(self, item: subscriptions.Subscription, now: float) -> bool:
-        """Take the outcome of the record's own login; False while none ended (module docstring)."""
+        """Take the outcome of the record's own login; False while none ended (module docstring). The login stays in
+        `logins` until its outcome is stored, so a write that fails here is tried again with a later round."""
         running = self.logins.get(item.id)
         if running is None or not running[1].done():
             return False
-        del self.logins[item.id]
         version, task = running
-        outcome = unattended.LOGIN_FAILED if task.cancelled() or task.exception() is not None else task.result()
-        if outcome == unattended.RENEWED:
-            self.failed.pop(item.id, None)
-            await refusals.own_login_worked(self.context, item.id)
+        if task.cancelled() or task.exception() is not None:  # it ended without setting its next try
+            failed = unattended.LOGIN_FAILED
+            found = Ended(failed, now + RETRY_S[failed], kept=False)
         else:
-            retry_at = now + RETRY_S.get(outcome, RETRY_S[unattended.LOGIN_FAILED])
-            self.failed[item.id] = (version, outcome, retry_at)
-            await refusals.own_login_failed(self.context, item.id, version, outcome, retry_at)
-            self.line(f"own_login_failed id={item.id} blocker={outcome}")
+            found = task.result()
+        if found.outcome == unattended.RENEWED:
+            await refusals.own_login_worked(self.context, item.id)
+            self.failed.pop(item.id, None)
+        else:
+            if not found.kept:
+                await refusals.own_login_failed(self.context, item.id, version, found.outcome, found.retry_at)
+            self.failed[item.id] = (version, found.outcome, found.retry_at)
+            self.line(f"own_login_failed id={item.id} blocker={found.outcome}")
+        del self.logins[item.id]
         return True
 
     def blocker(self, item: subscriptions.Subscription) -> str | None:

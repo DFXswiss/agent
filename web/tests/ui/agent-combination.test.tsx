@@ -57,9 +57,9 @@ const stored = (triple: typeof CLAUDE, model: string | null = null) => ({
   set_by: '0193002d-0000-7000-8000-000000000001',
   set_at: '2026-12-12T10:00:00.000Z',
 });
-/** The migrated default: Claude Code with the creator's current access. */
+/** The migrated default: the creator's current access, from which the hub chooses the program. */
 const MIGRATED = {
-  agent_program: 'claude-code',
+  agent_program: 'auto',
   provider_family: null,
   access_kind: null,
   model_id: null,
@@ -385,13 +385,13 @@ describe('the field "Agent" of a new task', () => {
     });
     const select = await screen.findByTestId('composer.agent');
     expect(select).toHaveValue('');
-    expect(texts(select)[0]).toBe('Claude Code – your current access (workgroup default)');
-    // the whole model list of today, the person's default model - never a model of a relayed family (the hub refuses it
-    // for a task that runs the first program)
+    expect(texts(select)[0]).toBe('Your current access, agent chosen automatically (workgroup default)');
+    // the models of both programs, the person's default model - never one of the third program, which the hub never
+    // chooses by itself
     expect(screen.getByTestId('composer.model')).toHaveValue('');
     expect(texts(screen.getByTestId('composer.model'))).toContain('Opus 5.5');
-    expect(texts(screen.getByTestId('composer.model'))).not.toContain('gpt-5.2-codex');
-    expect(texts(screen.getByTestId('composer.model'))).not.toContain('gemini-4-neon-medium');
+    expect(texts(screen.getByTestId('composer.model')).join()).toContain('gpt-5.2-codex');
+    expect(texts(screen.getByTestId('composer.model')).join()).not.toContain('gemini-4-neon-medium');
     const first = await send(t);
     for (const field of ['agent_program', 'provider_family', 'access_kind', 'model_id'])
       expect(first).not.toHaveProperty(field);
@@ -402,6 +402,32 @@ describe('the field "Agent" of a new task', () => {
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
     expect(t.client.of('POST /v1/tasks')[1]!.body).not.toHaveProperty('agent_program');
+  });
+
+  it.each(['gpt-5.2-codex', 'claude-fable-5-2'])(
+    'sends the model %s with the current access and no combination: it decides the program',
+    async (model) => {
+      const { t } = await composer({
+        workgroup: () => ({ devices: [{}], agent_default: MIGRATED, agent_combinations: ROWS }),
+      });
+      await screen.findByTestId('composer.agent');
+      fireEvent.change(screen.getByTestId('composer.model'), { target: { value: model } });
+      const body = await send(t);
+      expect(body.model_id).toBe(model);
+      expect(body).not.toHaveProperty('agent_program');
+    },
+  );
+
+  it("offers the first program's models alone under the migrated default of an older hub", async () => {
+    await composer({
+      workgroup: () => ({
+        devices: [{}],
+        agent_default: { ...MIGRATED, agent_program: 'claude-code' },
+        agent_combinations: ROWS,
+      }),
+    });
+    await screen.findByTestId('composer.agent');
+    expect(texts(screen.getByTestId('composer.model')).join()).not.toContain('gpt-5.2-codex');
   });
 
   it('shows the refusal owner_decision_open of the hub with its text', async () => {
@@ -779,10 +805,10 @@ describe('the section "Default agent" of the workgroup settings', () => {
     await section({ workgroup: () => ({ devices: [], agent_default: MIGRATED, agent_combinations: ROWS }) });
     const agent = await screen.findByTestId('wg-settings.agent-default.agent');
     expect(screen.getByTestId('wg-settings.agent-default.view')).toHaveTextContent(
-      "Claude Code with the access of each task's creator",
+      "Chosen automatically for each task from its creator's accesses",
     );
     expect(agent).toHaveValue('claude-code/claude/subscription');
-    expect(texts(agent)).not.toContain('Claude Code – your current access (workgroup default)');
+    expect(texts(agent)).not.toContain('Your current access, agent chosen automatically (workgroup default)');
   });
 
   it('keeps a stored model the list does not offer as the current value', async () => {

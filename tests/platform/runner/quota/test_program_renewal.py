@@ -31,7 +31,7 @@ from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login import unattended
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
-from agent_runner.quota import need, program_renewal, renewal
+from agent_runner.quota import need, program_quota, program_renewal, renewal
 from agent_runner.quota.own_logins import RETRY_S
 from agent_runner.quota.renewal import Outcome
 from agent_runner.quota.subscription import POLL_S
@@ -414,6 +414,39 @@ def test_only_the_owners_this_device_measures_are_renewed(store_dsn: str, monkey
         assert [r.target for r in env.hub.requests if f"/{ALICE}/" in r.target] == []
         await found.tick(desired(ALICE), NOW)
         assert len(endpoint.seen) == 1
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("marked", [False, True])
+@pytest.mark.parametrize("named", [(), (BOB,)])
+def test_a_pending_renewal_is_written_after_the_duty_moved(
+    store_dsn: str, named: tuple[str, ...], marked: bool
+) -> None:
+    """The hub names another device for the owner before this one wrote its renewal: the row holds the only copy of
+    the rotated refresh token and is still written, as the first program's (`quota.further`), also when the other
+    device was refused with the replaced one meanwhile. The provider is not asked again."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        env.hub.put_lost.append("before")
+        endpoint.answers.append(tokens())
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE), NOW)
+        assert len(await rows(env)) == 1
+        if marked:
+            kept = {name: value for name, value in login().items() if name not in ("token", "refresh_token")}
+            add(env, {**kept, "relogin": renewal.RELOGIN}, version=2)
+        written = len(puts(env))
+        await found.tick(desired(*named), NOW + 1)  # not before the retry time
+        assert len(puts(env)) == written
+        await found.tick(desired(*named, api=program_renewal.RENEWAL_API - 1), NOW + renewal.RETRY_S)
+        assert len(puts(env)) == written  # no write path
+        await found.tick(desired(*named), NOW + renewal.RETRY_S)
+        assert hub_body(env) == renewed_body()
+        assert await rows(env) == []
+        assert len(endpoint.seen) == 1
+        assert_no_secret(env)
 
     run(store_dsn, body)
 
@@ -1210,6 +1243,23 @@ def test_a_403_names_no_need_and_only_the_monitoring_counts_it(store_dsn: str, w
         assert (need.unmeasurable(record.env.context), record.found.unread) == ([], {})
 
     run_measured(store_dsn, whose, first, body)
+
+
+@pytest.mark.parametrize("elected", [True, False])
+def test_the_renewer_takes_the_readings_where_the_poller_reads(store_dsn: str, elected: bool) -> None:
+    """On a device that is no central executor: towards a hub that takes the reading from whatever device it elects the
+    need of a login follows its readings, as on a central executor; towards an older hub nothing is read here."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        found = renewer(env, endpoint)
+        assert found.central is program_quota.here
+        state = desired(ALICE, api=program_renewal.READING_API)
+        if elected:
+            state["subscriptions"]["family_elected"] = True
+        await found.tick(state, NOW)
+        assert found.measures == (program_renewal.READING_API if elected else 0)
+
+    run(store_dsn, body)
 
 
 @WHOSE

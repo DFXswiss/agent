@@ -205,6 +205,7 @@ FEATURES = (
     "start.confirmed",
     "subagent.beside",
     "log.capacity",
+    "child.program",
     "work.placed",
     "login.program_options",
 )
@@ -306,6 +307,9 @@ option of the first program's (`mode`, `email`, `account`, `extended`, `vnc`, `m
 `relay`; the owner's order of 2026-12-27, ADR-1027), its mailbox check reads the mailbox of such a record, and its
 `credential.check` takes the kind of that program's subscription, so the hub offers those logins, and the clients that
 check, only on a device that announced both (`agent_hub.device.features.PROGRAM_OPTIONS`);
+`child.program` - it reads `child_program` of the registration answer of `subagent.request` and starts the child on that
+agent program (`sessions.desired.with_program`, contracts/changes/ADR-1027-child-program.md), so the hub leaves a child
+of another program than the first one with its parent only on such a device;
 `program.sessions` - it runs every session type on the second agent program as on the first one: it starts a session
 whose entry names `guest_change` only in a VM whose guest holds that change (`sessions.start`), a window of the second
 program needs its terminal (ADR-544), and it opens the record of the second program of an organization of its owner for

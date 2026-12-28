@@ -912,8 +912,8 @@ def _device_write_allowed(
     the stored version."""
     if found is None:
         return False
-    # rules 1 to 4 of a write without a request (`renewal.may_renew`), for a further subscription of either program; the
-    # second program's primary login takes only rules 2 and 3 (`renewal.measures_owner`)
+    # rules 1 to 4 of a write without a request (`renewal.may_renew`), the one rule of every subscription
+    # login of either program
     return renewal.may_renew(
         connection,
         owner=found.owner.id,
