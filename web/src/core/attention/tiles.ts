@@ -43,6 +43,13 @@ export const FIRST_TILE: Tile = 'answer';
 
 export const isTile = (value: unknown): value is Tile => (TILES as readonly unknown[]).includes(value);
 
+/** The tiles of before HOT-53 that an old address or bookmark may name, and the tile that holds their tasks now. */
+const FORMER_TILES: Readonly<Record<string, Tile>> = { no_agent: 'stuck', waiting: 'answer' };
+
+/** The situation an address names (`?show=`; anything else: the first one). */
+export const shownTile = (value: string | null): Tile =>
+  isTile(value) ? value : (FORMER_TILES[value ?? ''] ?? FIRST_TILE);
+
 /** The field of the hub's counters each tile shows. */
 export const TILE_FIELD: Readonly<Record<Tile, keyof AttentionSummary>> = {
   answer: 'open_answer',

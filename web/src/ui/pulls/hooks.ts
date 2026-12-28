@@ -8,7 +8,7 @@
 // read after a fix, and the title of a linked task (its row loaded once when the browser does not hold it).
 import { useEffect, useMemo } from 'react';
 import { ensureTask } from '../../core/attention/load';
-import { OPERATION_KINDS } from '../../core/operations/load';
+import { OPERATION_KINDS } from '../../core/operations/kinds';
 import { type PullRef, pullKey } from '../../core/pulls/address';
 import { type Fixed, selectFixed } from '../../core/pulls/fixed';
 import { checkPulls, refreshAfterFix, type StatusTarget } from '../../core/pulls/status';

@@ -56,7 +56,8 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 
 1. The main session (depth 0) of a task whose walk gives it an access of the organization's subscriptions (source `shared` or `file`) without a wait.
 2. Not a subagent session: the runner never pauses one (ADR-081 §4 point 4); a running child ends its turn, its result waits for its held parent like every other prompt, and a held parent requests no new child.
-3. Not a session on the owner's own subscription or API key, not one on DFX access (credit pays it, ADR-062 §6) and not one in the relay form of ADR-1027: none of them draws on the organization's subscriptions.
+3. Not a session on the owner's own subscription or API key, also in the relay form of ADR-1027, and not one on DFX access (credit pays it, ADR-062 §6): none of them draws on the organization's subscriptions.
+   A session on the organization's subscription is held in the relay form too: the form changes who opens the record, not whose quota the session draws on.
 4. Not the hosted orchestrator (ADR-320), by the owner's decision: it is the person's control channel, through which a held task's urgency is raised.
    The hub knows it by the organization that serves it (`access.pool_org`) or by its effective rights profile `orchestrator`.
 5. Not a session on a runner that does not carry out access orders (ADR-818 §7): nothing could hold it.

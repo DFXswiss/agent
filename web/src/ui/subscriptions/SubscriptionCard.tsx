@@ -61,7 +61,8 @@ export const STATUS_TONE: Readonly<Record<SubscriptionStatus, Tone>> = {
  *  names (else the one stored for it). */
 export function cardRow(item: Subscription): SubscriptionRow {
   const broken = item.status === 'unverifiable';
-  const unchecked = item.status === 'unchecked';
+  // one that opened and whose need alone is not known keeps its name and its address
+  const unchecked = item.status === 'unchecked' && item.needCode === undefined;
   return {
     key: item.id,
     // empty when it is not known: no name and no login page of a provider is guessed from it
@@ -203,8 +204,9 @@ export function SubscriptionCard({
   const row = cardRow(item);
   const title = names.title(row);
   const detail = names.detail(row);
-  // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all
-  const changeable = item.status !== 'unverifiable' && item.status !== 'unchecked';
+  // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all -
+  // unless it opened and only what it needs is not known (`needCode`)
+  const changeable = item.status !== 'unverifiable' && (item.status !== 'unchecked' || item.needCode !== undefined);
   const removable = item.status === 'unverifiable';
   const asksLogin = needsLogin(item.status);
   const uses = owned === undefined ? usesOf(item) : [];

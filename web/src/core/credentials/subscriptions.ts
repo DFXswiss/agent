@@ -107,7 +107,15 @@ import {
   readStoredAddress,
   storedAddress,
 } from '../subscriptions/addresses';
-import { ownList, readById, removeById, writeSecond } from '../subscriptions/onelist';
+import {
+  NEED_LOADING,
+  type NeedFound,
+  needIn,
+  ownList,
+  readById,
+  removeById,
+  writeSecond,
+} from '../subscriptions/onelist';
 import { refusalOf } from '../subscriptions/refusals';
 import { type Failure, failureOf, inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
 import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from './address';
@@ -179,6 +187,9 @@ export interface Subscription {
   readonly status: SubscriptionStatus;
   /** The crypto or form code of an `unverifiable` record, or why an `unchecked` one has no verdict. */
   readonly code: string | null;
+  /** Why what a login needs is not known although its record opened: `NEED_LOADING` until an older hub's figures are
+   *  there, else their code. Only the verdict is missing (`unchecked`, `code` null); absent for every other one. */
+  readonly needCode?: string;
   readonly name: string | null;
   readonly note: string | null;
   readonly email: string | null;
@@ -396,11 +407,11 @@ export async function entryFrom(
   // whether a login is needed is the hub's `need` (a blocker asks the owner), never a guess from the reading (owner
   // rule 2026-12-10; the hub names the need of an unreadable reading itself, `store.need_of`)
   const found = listedNeed(meta.need);
-  // what an older hub says of it could not be read: no verdict, never "logged in"
+  // what an older hub says of it is not read (yet): no verdict, never "logged in"
   const unread = body.token !== undefined && typeof meta.need_code === 'string' ? meta.need_code : null;
-  let status: SubscriptionStatus = unread === null ? 'logged_in' : 'unchecked';
+  let status = statusOf(found);
   if (body.token === undefined) status = 'not_logged_in';
-  else if (found !== null && found.blocker !== null) status = 'login_needed';
+  else if (unread !== null) status = 'unchecked';
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   // a record that names no address (an earlier setup token) shows the one the hub holds sealed for its owner; without
   // one there it is in no list (`holdsNone`)
@@ -416,7 +427,8 @@ export async function entryFrom(
     plainLogin:
       (org === undefined || opened.provider === 'openai') && loginIsPlain(meta.primary, body, opened.provider),
     status,
-    code: unread,
+    code: null,
+    ...(unread !== null && { needCode: unread }),
     name: textOr(body.name),
     note: textOr(body.note),
     email,
@@ -427,14 +439,31 @@ export async function entryFrom(
   return { item, body };
 }
 
+/** The status of a login by the hub's `need`: a blocker asks the owner. */
+const statusOf = (found: ReturnType<typeof listedNeed>): SubscriptionStatus =>
+  found !== null && found.blocker !== null ? 'login_needed' : 'logged_in';
+
+/** `item` with what an older hub's figures say it needs; one that waits for no need stays as it is. */
+function withNeed(item: Subscription, found: NeedFound): Subscription {
+  const { needCode, ...rest } = item;
+  if (needCode === undefined) return item;
+  return 'need_code' in found
+    ? { ...rest, needCode: found.need_code }
+    : { ...rest, status: statusOf(listedNeed(found.need)) };
+}
+
 /** Every own subscription (module comment), most room first, the records read side by side (at most `RECORD_READS` at
  *  once), so one that is slow holds back no other. `onPart` gets the rows read so far after each record, with the ones
  *  of `shown` (an earlier read) for the listed records that are still to come; one that cannot be read is a row of its
- *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. */
+ *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a login needs that an
+ *  older hub names in its figures alone (`needIn`) is read beside the records and holds back none: until it is there
+ *  that login is opened and without a verdict (`needCode`), and `all` says that every record is read and only such a
+ *  need was still to come. The figures are asked for only while `live`. */
 export async function loadSubscriptions(
   context: RequestsContext,
-  onPart: (rows: readonly Subscription[]) => void = () => undefined,
+  onPart: (rows: readonly Subscription[], all: boolean) => void = () => undefined,
   shown: readonly Subscription[] = [],
+  live: () => boolean = () => true,
 ): Promise<Subscription[]> {
   const { metas, held } = await readList(context);
   const { userId, identity } = context.store.getState().me;
@@ -462,10 +491,28 @@ export async function loadSubscriptions(
     if (answer === null) return null;
     return (await entryFrom(context, meta, answer, keys, incomplete, held))?.item ?? null;
   };
-  await inTurn(metas, RECORD_READS, async (meta) => {
-    known.set(meta.id, await read(meta));
-    onPart(rows());
+  const waiting = metas.filter((meta) => meta.need_code === NEED_LOADING);
+  const needs = new Map<string, NeedFound>();
+  let left = metas.length;
+  /** Sets the row `id` with the need read for it so far. */
+  const keep = (id: string, item: Subscription | null) => {
+    const found = needs.get(id);
+    known.set(id, item !== null && found !== undefined ? withNeed(item, found) : item);
+    onPart(rows(), left === 0 && waiting.length > 0);
+  };
+  const records = inTurn(metas, RECORD_READS, async (meta) => {
+    const item = await read(meta);
+    left -= 1;
+    keep(meta.id, item);
   });
+  await Promise.all([
+    records,
+    ...waiting.map(async ({ id }) => {
+      needs.set(id, await needIn(context, id, live));
+      const item = known.get(id);
+      if (item !== undefined) keep(id, item);
+    }),
+  ]);
   return rows();
 }
 
