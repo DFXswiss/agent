@@ -403,6 +403,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   new version of the record or when its current version is shown to work after the block (below).
   A token file had no identity of its content at the hub, so until 2026-12-27 its block ended with a reading of the file taken after the block.
   Amended 2026-12-17: a `401`/`403` of a session that ran on no other access before counts also within these 60 s (amendment entry below).
+  Amended 2026-12-28: so does a `model_not_in_plan` of such a session (amendment entry below).
   Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
   An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
   A block of a record of the organization ends by itself when a readable reading of the record, or an answered request of a session whose order in effect at the request's time named the record, comes after the block and after the record's current version was written (amendment 2026-12-14).
@@ -505,6 +506,11 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The guards around the record's write (`GRACE`, `REACH`), the version a refusal names and the limit of one act per session stay as they are.
   The block is what its owner sees: "My subscriptions" names the need `provider_refused` of the blocked record and its tile "Needs a decision" counts it, as before.
   No further notification is sent, because a renewal or the next readable reading ends many blocks by itself.
+  *Amended 2026-12-28 (amendment entry below): a `model_not_in_plan` of such a session counts within the grace as well.*
+- **Amendment 2026-12-28: a model refused at the start of a first placement counts within the grace.**
+  Review 1 of pull request #3768 found the same gap for a refused model: every observation within the grace but a `401`/`403` of a first placement was graced, also `model_not_in_plan`.
+  A model the provider refuses fails the session at its start, within seconds, so no `refused_model` limit was made, the task showed no wait for the model, and the hub's next attempt (`agent_hub.sessions.recovery`) ran the same model on the same access again - for both agent programs, and on 2026-12-28 for every session of the second program on a subscription.
+  Now `model_not_in_plan` counts within the grace under the same condition as a `401`/`403` (`limits.FIRST_PLACEMENT_FACTS`, `limits.Observed.before`): the limit holds for that model for 6 hours, the hub decides again for the sessions on the access, the session and the next attempt wait for the end of the refusal or move to another access that runs the model, and a session that moved keeps the grace.
 - **Amendment 2026-12-17: a new login of an own subscription ends its used-up mark.**
   The limits of an own subscription are kept per owner (`own:<owner>`, `own:<family>:<owner>`), not per record version, and a new version ended only its block.
   An `exhausted` mark - of a streak, or of a provider's `retry_after` of up to 8 days - held until its time, and a reading that shows the access free ends a `retry_after` mark, but the usage endpoint refuses a setup token, so no reading ever ended it.

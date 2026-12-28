@@ -392,6 +392,82 @@ def test_a_refused_model_is_judged_by_the_model_the_device_runs(
     assert (waits.kind, waits.source, waits.key, waits.wait_until) == (order.kind, order.source, order.key, until)
 
 
+def _attempt(keys: Keys, failed: str) -> str:
+    """The hub's next attempt of the task of `failed` after its start failed (`agent_hub.sessions.recovery`): `failed`
+    ends `failed` with `agent_start_failed`, and a new main session of the same task, pinned as the task is, starts."""
+    keys.execute("UPDATE hub.session SET state = 'failed', state_reason = 'agent_start_failed' WHERE id = %s", failed)
+    attempt = str(uuid7())
+    keys.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 0, 'working', %s FROM hub.session WHERE id = %s",
+        attempt,
+        _now(keys),
+        failed,
+    )
+    return attempt
+
+
+@pytest.mark.parametrize("of", ["own", "organization"])
+def test_a_model_refused_at_the_start_of_a_second_program_session_is_judged_within_the_grace(
+    keys: Keys, of: str
+) -> None:
+    """Review 1 of #3768: within `limits.GRACE` of a session's first order every observation but a `401`/`403` was
+    graced, so a model the provider refused at the session's start - exactly the failed start of the second program on
+    a subscription - made no `refused_model` limit, the task showed no wait, and the next attempt ran the same model
+    again. A session that ran on no other access before is judged at once for its model as for its credential
+    (`limits.FIRST_PLACEMENT_FACTS`): the limit holds for the model it ran, the session waits for its end, and the hub's
+    next attempt after the failed start (`agent_hub.sessions.recovery`) is not ordered to run that model on that access
+    but waits as well."""
+    if of == "own":
+        _record(keys, "subscription")
+        key, order = _keys(keys)[1], Order("subscription", "own")
+    else:
+        key = kinds.SECOND.shared(keys)
+        order = Order("subscription", SHARED, key)
+    _wait(keys, 120)  # the records were written long before: no renewal race
+    session = kinds.SECOND.session(keys)
+    assert _decide(keys, session, _now(keys), applied=True) == order
+    [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
+    ran = entry["program"]["model_id"]
+    assert ran == DEFAULT
+    _wait(keys, 5)  # well within the grace of the first order
+    assert _observe(keys, session, "model_not_in_plan", model=ran) == ("ok", None)
+    until = _now(keys) + limits.REFUSED_MODEL_TIME
+    assert _effects(keys, session) == ["refused_model"]
+    assert _held(keys, key) == [("refused_model", until, None)]
+    # the hub decided again for the session at once (`outbox._again`): it waits for the end of the refusal
+    assert _current(keys, session)[4]["until"] == format_time(until)
+    waits = _decide(keys, session, _now(keys), again=True)
+    assert waits is not None
+    assert (waits.kind, waits.source, waits.key, waits.wait_until) == (order.kind, order.source, order.key, until)
+    # the hub's attempt after the failed start runs the same model of the same task: it waits too, never runs it there
+    attempt = _attempt(keys, session)
+    retried = _decide(keys, attempt, _now(keys), applied=True)
+    assert retried is not None
+    assert (retried.kind, retried.source, retried.key, retried.wait_until) == (
+        order.kind,
+        order.source,
+        order.key,
+        until,
+    )
+    # a session that moved from another access keeps the grace for a refusal of its model (`Observed.before`)
+    with keys.hub.pool.connection() as connection:
+        seen = limits.Observed(
+            UUID(attempt),
+            1,
+            UUID(keys.org),
+            UUID(keys.device.id),
+            key,
+            limits.MODEL_NOT_IN_PLAN,
+            ran,
+            _now(keys),
+            _now(keys) - timedelta(seconds=5),
+        )
+        assert limits._judge(seen, connection) == (limits.GRACED, None)
+        first = dataclasses.replace(seen, before=False)
+        assert limits._judge(first, connection) == (limits.REFUSED_MODEL, _now(keys) + limits.REFUSED_MODEL_TIME)
+
+
 def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys) -> None:
     """`own_step` with the limits the hub keeps of the second program's subscription: used up until the end of a
     streak mark or of a refused model (for the session's model), refused for the session that runs on it while its
