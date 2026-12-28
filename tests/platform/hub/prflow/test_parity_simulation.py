@@ -949,7 +949,9 @@ def test_a_history_that_was_followed_has_no_difference_and_no_intent_stands_for_
 
 def test_an_intent_nobody_followed_is_explained_only_by_what_ended_its_state() -> None:
     """Of every kind some are explained by a refusal, and some are not though their state had been refused."""
-    found = sum((idled(seed, repo) for repo in REPOS for seed in SEEDS), Counter[tuple[str, str, str]]())
+    # in the last two a refusal ends the time of a Review 1
+    seeds = (*SEEDS, 217, 378)
+    found = sum((idled(seed, repo) for repo in REPOS for seed in seeds), Counter[tuple[str, str, str]]())
     assert {kind for kind, _, cause in found if cause == "nothing_followed"} == set(IDLE)
     assert {kind for kind, _, cause in found if cause == "state_ended"} >= {"review_1", "review_2"}
 

@@ -36,8 +36,8 @@ APP = "invented-app[bot]"
 HOUR, PASS, CLOCKS = 3600, 60, 60
 """In seconds: how long an intent can run, a pass of the planner, and how far two clocks may lie apart."""
 YES, WHY, NO, OPEN = parity.AGREE, parity.EXPLAINED_RESULT, parity.UNEXPLAINED, parity.NOT_JUDGED_RESULT
-WORLDS = 300
-"""The worlds of each family."""
+WORLDS = 10_000
+"""The worlds of each family: so many that each rule the second review of #3542 found broken shows in some of them."""
 
 
 def _at(seconds: float) -> datetime:
@@ -169,7 +169,7 @@ class Told:
         runs = tuple(
             Run(
                 *(A, one.ident, one.attempt, one.file, "completed", one.conclusion, one.dispatched),
-                *(_at(one.began), _at(one.ended)),
+                *(_at(one.began), _at(one.ended - 0.5)),  # never at the very time of an intent, whose case it is not
                 rerunnable=one.known,
                 cancellable=one.known,
             )
