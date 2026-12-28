@@ -287,6 +287,7 @@ def _answers(
     forced: psycopg.Connection[Any],
     name: str,
     read: tuple[str, Any],
+    *,
     plan: str,
     answered: int,
 ) -> None:
@@ -344,7 +345,7 @@ def test_every_read_of_the_check_reads_by_its_index_in_its_generic_plan(migrated
             _entered(default, name, plan)
             rows = default.execute(*read).fetchall()
             assert forced.execute(*read, prepare=True).fetchall() == rows, name
-            _answers(default, forced, name, read, plan, len(rows))
+            _answers(default, forced, name, read, plan=plan, answered=len(rows))
 
 
 @pytest.mark.timing
@@ -366,7 +367,7 @@ def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migr
             by_default, answered = _timed(default, statement, params)
             by_force, forced_answered = _timed(forced, statement, params)
             assert answered == forced_answered, name
-            _answers(default, forced, name, (statement, params), plan, answered)
+            _answers(default, forced, name, (statement, params), plan=plan, answered=answered)
             print(
                 f"{name}: ms max default {max(by_default):.1f}, forced generic {max(by_force):.1f}"
                 f" (median {sorted(by_force)[EXECUTIONS // 2]:.1f})"
