@@ -9,9 +9,10 @@
   runner's signed client (`agent_runner.sync.http.HubClient`), whose answers must be signed by the pinned hub key; in
   session mode its transport is the guest's relay (`relay.RelayTransport`), the checks stay the same.
 
-Failures become `PlatformError`s: a connection failure `hub_unreachable`; a verified refusal `hub_refused` with the
-hub's code (`hub_error`, a code of the closed list `agent_runner.sync.codes`) and the refusal's `detail` kept on the
-error (not printed); a `409 peer_outdated` also names the devices that must update first (`devices`, when the hub's
+Failures become `PlatformError`s: a connection failure `hub_unreachable`; a request that went out and got no complete
+answer in time `hub_timeout` (`no_answer` draws the line); a verified refusal `hub_refused` with the hub's code
+(`hub_error`, a code of the closed list `agent_runner.sync.codes`) and the refusal's `detail` kept on the error (not
+printed); a `409 peer_outdated` also names the devices that must update first (`devices`, when the hub's
 `detail.devices` lists UUIDs, ADR-078 section 3); an answer that does not verify `hub_refused` with `reason` (a closed
 code of the signed client).
 
@@ -40,7 +41,7 @@ from urllib.parse import quote
 import httpx
 
 from agent_platform import relay
-from agent_platform.errors import PlatformError
+from agent_platform.errors import PlatformError, unanswered
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.invite import InviteSecrets, sign_lookup
 from agent_runner.crypto.keys import Identity
@@ -118,12 +119,31 @@ def rate_pause(error: PlatformError) -> float | None:
     return float(wait) if isinstance(wait, int) else RATE_FALLBACK_S
 
 
+def no_answer(cause: str | None, sent: bool | None = None) -> PlatformError:
+    """The failure of a request without an answer: `cause` is the class of the transport's error (or a cause of the
+    signed client, `HubTransportError.cause`), `sent` whether the request began to go out where that is known.
+
+    `hub_timeout` says that the hub was reached and did not answer in time, so it is given only where that is true:
+    - `ReadTimeout`: the connection stood, the request was out and the answer, or its rest, did not come;
+    - `DeadlineExceeded` (the lane's bound of a whole attempt) once the request began to go out. A transfer that only
+      trickles ends this way too; the client cannot tell it from a slow answer.
+
+    Everything else is `hub_unreachable`: no connection (`ConnectError`, `ConnectTimeout`), none free on this computer
+    (`PoolTimeout`, `ClientRebuilt`, a deadline before the send), a request that did not go out completely
+    (`WriteTimeout`: the connection stalled, the hub had nothing to answer yet) and a connection that broke
+    (`ReadError`, `WriteError`, `RemoteProtocolError`), which is no timeout. In session mode the relay reports every
+    failure as one of these (`agent_platform.relay`). For a write both codes leave the outcome open
+    (`may_have_taken_effect`)."""
+    late = cause == "ReadTimeout" or (cause == "DeadlineExceeded" and sent is True)
+    return PlatformError("hub_timeout" if late else "hub_unreachable")
+
+
 def may_have_taken_effect(error: PlatformError) -> bool:
-    """Whether a write that failed with `error` may have been carried out all the same: its answer was lost or did not
-    verify, or the hub refused a repeat for the rate (the signed client's repeat after a send whose answer was lost);
-    any other verified refusal of the hub, a key the hub does not accept, and every failure of the tool itself before
-    a send (`invalid_argument` and the other codes) mean the hub did nothing."""
-    if error.code == "hub_unreachable":
+    """Whether a write that failed with `error` may have been carried out all the same: its answer was lost, did not
+    come in time or did not verify, or the hub refused a repeat for the rate (the signed client's repeat after a send
+    whose answer was lost); any other verified refusal of the hub, a key the hub does not accept, and every failure of
+    the tool itself before a send (`invalid_argument` and the other codes) mean the hub did nothing."""
+    if unanswered(error):
         return True
     hub_error = error.fields.get("hub_error")
     return error.code == "hub_refused" and (not isinstance(hub_error, str) or hub_error == "rate_limited")
@@ -144,8 +164,8 @@ def anon_request(origin: str, method: str, path: str, body: object | None = None
     try:
         with httpx.Client(timeout=ANON_TIMEOUT_S, follow_redirects=False, trust_env=False) as client:
             response = client.request(method, origin + path, content=content, headers=headers)
-    except httpx.HTTPError:
-        raise PlatformError("hub_unreachable") from None
+    except httpx.HTTPError as error:
+        raise no_answer(type(error).__name__) from None
     try:
         data = json.loads(response.content[:MAX_ANON_BYTES])
     except ValueError:
@@ -294,5 +314,5 @@ class AgentClient:
             raise refused(refusal.code, refusal.status, refusal.retry_after, refusal.detail) from None
         except HubTransportError as error:
             if error.reason == "hub_unreachable":
-                raise PlatformError("hub_unreachable") from None
+                raise no_answer(error.cause, error.sent) from None
             raise PlatformError("hub_refused", reason=error.reason) from None

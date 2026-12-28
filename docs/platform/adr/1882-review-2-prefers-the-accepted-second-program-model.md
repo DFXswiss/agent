@@ -802,8 +802,9 @@ Build it complete in one go: add, move, move back, list, delete for both program
    Amended 2026-12-27: the own list of that page holds the person's own login of the second program as well, and every row of both lists names its provider.
 5. **The plain login.**
    The primary record is logged in without its ID as long as it holds no name and no note, because every device takes that login.
+   One that holds a mailbox, or does not open at the client, goes only to a device of `program_parallel`: an older runner stores the login without the mailbox.
    Every other record is logged in by its ID, which only a device with `model.program_records` takes; another one is refused with its reason before anybody signs in.
-   Amended 2026-12-28: the web adds every new subscription of an organization by a new ID, also the first one without a name and a note, because its list can be out of date and a login without an ID would then replace a login that is stored.
+   Amended 2026-12-28: both clients add every new subscription of an organization by a new ID, also the first one without a name and a note, because their list can be out of date and a login without an ID would then replace a login that is stored.
 6. **The list of shared subscriptions.**
    A row of `shared` of `GET /v1/me/subscriptions` names its provider family (`provider`), so a page never shows a record of the second program under the first one's name.
 7. **The waiting logins.**
@@ -1177,6 +1178,9 @@ The check of point 8 of the amendment of 2026-12-25 and its marks covered the se
 
 1. **After a login of an organization's subscription ended, the client of its admin compares its account** with the organization's other subscriptions of the same program: `subscriptions add`, `login`, `claude login --request` and `program login` of the agent tool (`orgsubs.refuse_same_account`), and "Manage subscriptions" of the web (`refuseSameAccount`).
    A second login of one account is taken back and refused with the ID or the title of the one that stays: a record the login created is removed, one that existed keeps what its owner set and is logged out.
+   A record the login created that was changed before it is taken back (its version is no longer the first) is only logged out, not removed.
+   Only the compared state is taken back, named by its owner, version and signature: a record written since is compared again, three times at most.
+   A hub that knows no removal of one state alone gets the logout instead, which it compares by the version.
 2. **The list marks it for both**: `same_account_as` of `subscriptions org`, and the same line on the card of the web.
 3. **The comparison is the one of the move** (`_same_account`): the address, and no two different accounts.
    A login of the first program names no account, so its stored address alone tells.
@@ -1186,8 +1190,8 @@ The check of point 8 of the amendment of 2026-12-25 and its marks covered the se
    An older hub names none for the first program; then the list alone marks the second login.
    A `claude.login` can write one record only, as a `program.login` could already.
 
-No client writes a record of either program before its login (ADR-1892 §6e), so a refused login of a new subscription removes its record.
-One that existed, also one an older client wrote first, is left logged out with its owner's words.
+No client writes a record of either program before its login (ADR-1892 §6e), so a refused login of a new subscription removes its record, unless it was changed since.
+One that existed or was changed, also one an older client wrote first, is left logged out with its owner's words.
 
 ### No login of the platform changes a record's account
 
@@ -1203,10 +1207,11 @@ Review 1 of #3379 found two paths on which the platform could store another acco
    Its own mailbox still serves, and so does the general one for a record that never had a login: it has no account to lose.
 4. **The result is compared with the record as it stands when it is stored.**
    Another address or another account ID is refused (`token_invalid`) and nothing is written, for the platform's own login and for an automatic one without `email`.
+   For the second program this holds also when its program ends only after the person was asked to confirm.
    A person changes the account with a manual login or by naming `email`.
 5. **A check for humans waits for the person in every automatic login of the second program**: the clients send `extended` with it.
    `claude login --mode automatic` of the primary record stays without it, because it goes to every device and older ones refuse the field.
-6. **The web says before closing that the chosen use is not saved**, while a login of the second program still runs, as `then` of the agent tool does (decision 3 of "one login for both programs").
+6. **The web says before closing that the chosen use is not saved**, while a login of either program still runs, as `then` of the agent tool does (decision 3 of "one login for both programs").
 
 No contract, table or feature token changes.
 

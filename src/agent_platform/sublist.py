@@ -239,24 +239,39 @@ def store(
 ) -> dict[str, Any]:
     """`PUT /v1/subscriptions/{id}`; the user's own primary login of the second provider (`own_second`) by its kind.
     There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
-    changed); a hub before that field refuses it, points at the body and is asked once more without it."""
-    if not own_second:
-        return account.call("PUT", f"/v1/subscriptions/{segment(record_id)}", put)
-    if same_login:
-        try:
-            return account.call("PUT", SECOND_PATH, {**put, "same_login": True})
-        except PlatformError as error:
-            if _hub_error(error) != "request_invalid" or error.detail.get("pointers") != [""]:
-                raise
-    return account.call("PUT", SECOND_PATH, put)
+    changed). A hub before that field, or before `expected_sig` of `put`, refuses it, points at the body and is asked
+    once more without it; `expected_version` still holds then."""
+    path = SECOND_PATH if own_second else f"/v1/subscriptions/{segment(record_id)}"
+    full = {**put, "same_login": True} if own_second and same_login else put
+    known = {name: value for name, value in put.items() if name != "expected_sig"}
+    if full == known:
+        return account.call("PUT", path, put)
+    try:
+        return account.call("PUT", path, full)
+    except PlatformError as error:
+        if _hub_error(error) != "request_invalid" or error.detail.get("pointers") != [""]:
+            raise
+    return account.call("PUT", path, known)
 
 
-def discard(account: Account, record_id: str, *, by_kind: bool = False) -> object:
+Seen = tuple[int, str]
+"""Exactly one stored state of a record: the version of its signed header and its signature."""
+
+
+def seen(record: object) -> Seen | None:
+    """The `Seen` of a sealed record as the hub sent it, None for a malformed one."""
+    version, sig = _header({"record": record}).get("version"), record.get("sig") if isinstance(record, dict) else None
+    return (version, sig) if isinstance(version, int) and isinstance(sig, str) else None
+
+
+def discard(account: Account, record_id: str, *, by_kind: bool = False, only: Seen | None = None) -> object:
     """Remove a record; the kind the hub names of it, None from an older hub or for one that is gone (no failure).
     `by_kind`: the record `fetch` marked `BY_KIND`; a hub that does not remove it by its ID either is refused with
-    `REMOVAL_OUTDATED`, and nothing is removed (module docstring)."""
+    `REMOVAL_OUTDATED`, and nothing is removed (module docstring). `only`: the hub removes the record in this state
+    alone (`version_conflict` for any other); an older hub refuses that (`older`) and removes nothing."""
+    query = "" if only is None else "?" + urlencode({"version": only[0], "sig": only[1]})
     try:
-        return account.call("DELETE", f"/v1/subscriptions/{segment(record_id)}").get("kind")
+        return account.call("DELETE", f"/v1/subscriptions/{segment(record_id)}{query}").get("kind")
     except PlatformError as error:
         if _hub_error(error) != "not_found":
             raise

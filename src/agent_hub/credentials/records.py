@@ -895,6 +895,7 @@ def put_identity(
     org_subscriptions: bool = False,
     create: bool = True,
     given: Given = NONE,
+    expected_sig: bytes | None = None,
 ) -> Change:
     """Store a version of the owner's record `record_id` of `kind` (module docstring): the checks of `put_record`, with
     the record addressed by its ID (a record of another owner or kind under the ID is `409 id_conflict`). A user's
@@ -914,7 +915,8 @@ def put_identity(
     `/owner`). A subscription of the second program is written by the same rules, a person's and an organization's
     (owner order of 2026-12-27). `create` False: only a stored record is written, a missing one is `403 forbidden` -
     judged under the owner's lock, so no deletion between the caller's check and the write creates a record the caller
-    may not create. `given`: the sealed addresses a subscription comes with (`agent_hub.credentials.given`)."""
+    may not create. `given`: the sealed addresses a subscription comes with (`agent_hub.credentials.given`).
+    `expected_sig`: the signature of the stored record the caller opened, compared like `expected_version`."""
     lock_owner(connection, owner.id, owner.kind)
     _check_key(owner, kind, key, org_subscriptions=org_subscriptions)
     epoch = key.epoch if key is not None else cred_epoch(connection, str(owner.id))
@@ -936,7 +938,8 @@ def put_identity(
     if row is None and not create:
         raise HubError("forbidden")
     current = 0 if row is None else row[2]
-    if expected_version != current:
+    other = expected_sig is not None and row is not None and bytes(row[5]) != expected_sig
+    if expected_version != current or other:
         raise HubError("version_conflict", detail={"expected": current})
     address = given.checked(kind, header["epoch"], new=row is None)
     recipients: frozenset[str] = frozenset()
@@ -975,6 +978,7 @@ def delete_identity(
     now: datetime,
     root_key: bytes,
     wg: UUID | None = None,
+    opened: tuple[int, bytes] | None = None,
 ) -> Change:
     """Hard-delete a record of a kind in `MULTI_KINDS`, an organization's or a person's own, the primary one of the
     second program included (PR-3381); what names it goes with it (foreign keys: defaults, readings, mirrors), no other
@@ -982,8 +986,17 @@ def delete_identity(
     the deletion for the owner `identity` names, read before this owner's lock: the record goes only while it still has
     that owner, else `404 not_found` - a transfer that moved it to another owner meanwhile
     (`subscriptions.orgowned.put_item`, which holds the owners' locks) is never undone by a deletion authorized for the
-    former one. Without `actor` the hub removes it itself (`agent_hub.subscriptions.unfinished`)."""
+    former one. `opened`, the version and the signature of the record the caller opened, removes exactly that one: a
+    newer version, and one created again under the ID, is `409 version_conflict` with the stored version (`expected`).
+    Without `actor` the hub removes it itself (`agent_hub.subscriptions.unfinished`)."""
     lock_owner(connection, identity.owner.id, identity.owner.kind)
+    if opened is not None:
+        stored = connection.execute(
+            "SELECT version, sig FROM hub.credential WHERE id = %s AND owner_id = %s AND owner_kind = %s FOR UPDATE",
+            (identity.id, identity.owner.id, identity.owner.kind),
+        ).fetchone()
+        if stored is not None and (stored[0], bytes(stored[1])) != opened:
+            raise HubError("version_conflict", detail={"expected": stored[0]})
     row = connection.execute(
         "DELETE FROM hub.credential WHERE id = %s AND owner_id = %s AND owner_kind = %s RETURNING version",
         (identity.id, identity.owner.id, identity.owner.kind),

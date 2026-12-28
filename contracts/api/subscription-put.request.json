@@ -11,6 +11,11 @@
     "expected_version": {
       "$ref": "../common.json#/$defs/count"
     },
+    "expected_sig": {
+      "description": "the signature of the stored record the caller opened: another record of the same version (deleted and created again under its ID) is 409 version_conflict too",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    },
     "use": {
       "type": "object",
       "description": "the plaintext mirror of the use sealed in the record (ADR-090 section 3): the one rule of the list and the placement (ADR-788, agent_hub.subscriptions.shared.released_in) reads it - an organization named here counts only while the owner is an active member of it, the pool only while the owner holds the platform role operator and the platform log grants it -; the hub lists the subscription to the devices serving such organizations (or, with pool, to platform devices) with the organizations it is released for, and the runner uses it only for those and only while the sealed use allows them as well. Absent: the mirror stays as it is; a new openai_subscription record of an organization then serves that organization, a new claude_subscription record is measured only.",

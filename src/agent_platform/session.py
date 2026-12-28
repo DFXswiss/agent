@@ -16,7 +16,7 @@ with the input on stdin. Nothing secret is printed: no private key, no handover,
    format of ADR-067: `r` and the platform root key, which must equal the pinned one), claims through the relay and
    stores the state only when the claim opened exactly `user_pub` (and `GET /v1/me` names the same keys). A handover
    for another pairing, one that does not open or a failed claim is `pairing_failed` (with `reason`) and deletes the
-   pending pairing; a transient failure (`hub_unreachable`, another refusal) keeps it for a repeat.
+   pending pairing; a transient failure (`hub_unreachable`, `hub_timeout`, another refusal) keeps it for a repeat.
 """
 
 from __future__ import annotations
