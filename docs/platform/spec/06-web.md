@@ -2878,6 +2878,7 @@ the look of Claude Code started locally.
   `Timeline look="claude"`):
   - each main session's start: Claude Code's header – its logo, "Claude Code v<agent_version>", the model and its access,
     the working directory (`countdown`);
+    a session of another agent program has the same rows with that program's name and its own logo (`parts/Logo.tsx`, one for every program of the registry of the subscriptions);
   - a prompt: `❯ text` on the prompt bar (`prompt`, `session.input`); a waiting prompt is drawn below the conversation
     as Claude Code's queued message (`❯ text` dimmed, `⎿ Queued · <sender> · <state>` with "Withdraw", and the hub's
     `undelivered` mark of section 5.2 as a line below in the warning colour), and in the conversation once it was
@@ -3075,6 +3076,7 @@ The task list links here
   default, and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`).
   A change applies to the task's next session, a session keeps the model it was started on until it ends (ADR-791);
   the card says no sentence about it.
+  The line of the agent program, its provider and its access stands on the task for every program alike, also while `multi_agent` is off; only an older hub that names none shows no line (`TaskCombination`).
   A list that cannot be read is
   an alert with "Reload"; a refused change is an alert in the words of the error catalog.
   Everyone but the owner sees
@@ -3654,6 +3656,8 @@ its task is listed (the hub names `creator.session` apart from the capped `sessi
 shows it; a creator's session without that link (the read does not say its organization) and a person or agent without
 a known name keep their ID behind the copy control of `NameWithId`.
 The header names the time of the data and the number of sessions, in total and per model.
+A model of every provider has the name the hub sends with it (`model_label`) and the same look; without that name the page shows the one it can form from the model's ID, else the ID.
+The list of a task's sessions, a session's page and the head of its conversation name it alike.
 Structure only: no prompt, answer, brief or tool call.
 
 The tree comes from one read (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per session; the
@@ -5305,11 +5309,16 @@ German addresses the person as "du" and says "Session".
   2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices that run this login (`loginDevices`:
   `GET /v1/me/devices?purpose=program_login`, a device that announced `login.program` and
   `subscriptions.addresses`; when the user's devices can't,
-  the section says that a newer release of the device is needed) and sends the device request
+  the section names the cause as for the Claude login) and sends the device request
   `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
   where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
   `CK` itself and answers `done`, and the credentials list reads it again - the token never appears in the UI.
   It is the dialog of the Claude login (`LoginFlow`): on a device that announced `login.program_options` (`purpose=program_parallel`) it offers the automatic login with its progress, its check for humans in the picture and its fallback, too.
+  Both logins use the same words, and the (i) beside the link to the login page says that the device stores the login encrypted and that it never reaches the page.
+  Only the code differs, as the providers do it: the one of Claude is pasted here, the one of ChatGPT is shown here and entered there.
+  A finished login of either closes the dialog, and the section names the connected address: the one the device answered, else the one of the record it stored, once the list is read again.
+  The next login ends that message.
+  A device that announced `login.cli_missing` runs neither login, so the section names the missing login program for both; a device that announced nothing of it needs a newer release.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
   A token that names none is not stored: the field says so and points to the login on a device.
   Both keep the name, the note and the use of the record they replace (PR-3381); the address of a pasted token replaces the stored one.
@@ -5436,7 +5445,7 @@ with provider, status, address and note, which the full list filters by provider
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
 for it (`GET /v1/me/devices?purpose=subscription_login`: online, able to run the login by its announced
 `subscriptions`, rule E-58) – no device choice; without such a device the flow says so and names a missing login
-program when a device announced `login.cli_missing` (`noDeviceCause`, as "Add several" and the check of a
+program of either provider when a device announced `login.cli_missing` (`noDeviceCause`, as "Add several" and the check of a
 subscription's own mailbox do) – and continue as the relay of the credentials section (link in a new
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
 pool of DFX" for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
