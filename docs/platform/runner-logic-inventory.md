@@ -2531,10 +2531,10 @@ covers that.
   - Verdict: moves
   - Kind: schedule, threshold, retry-policy, local-state
   - Where: `src/agent_runner/quota/tasks.py` `run` (57), `tick` (36); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.tick` (160), `SubscriptionPoller.eligible` (110);
-    `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/renewal.py` `EARLY_RETRY_S`; `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
+    `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/renewal.py` `EARLY_RETRY_S`, `REFUSED_AGAIN_S`; `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
   - Where (the second program's login, the schedule of `subscription`): `src/agent_runner/quota/program_quota.py` `ProgramQuotaPoller.tick`, `ProgramQuotaPoller._due`, `ProgramQuotaPoller._again`
   - Where (the addresses the hub names due, on the same intervals): `src/agent_runner/quota/addresses.py` `AddressWriter._owner`
-  - Decides: every 900 s per owner, record or key, also after `401`/`403`; at least 300 s after `429`; early retries of a new version; a provider that names no address is asked once per record version; all schedules in memory.
+  - Decides: every 900 s per owner, record or key, also after `401`/`403`; at least 300 s after `429`; early retries of a new version; a refused login is renewed for a refusal again after 24 h at the earliest (MQ-51); a provider that names no address is asked once per record version; all schedules in memory.
   - Package: WP-24
 - ID: MQ-49
   - Risk: medium

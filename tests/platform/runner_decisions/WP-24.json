@@ -21,6 +21,7 @@
     },
     "agent_runner.quota.renewal": {
       "EARLY_RETRY_S": "MQ-47",
+      "REFUSED_AGAIN_S": "MQ-47",
       "RENEW_BEFORE_S": "MQ-51",
       "RETRY_S": "MQ-51"
     },
