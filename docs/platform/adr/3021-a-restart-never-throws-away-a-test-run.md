@@ -93,6 +93,6 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
 - A placed run whose VM does not outlive the restart of its device, or whose device stays away longer than the lease, still ends `vm_lost` once it has started: the hub gives its one authorization to a run once (ADR-1776 section 3).
   In the first case its device reports that end at once, with the output kept last; in the second the hub ends it without output.
 - A placed run cut off after the hub's authorization and before its job was noted also ends `vm_lost` when the deletion of its VM takes longer than the stop of the runner.
-- A placed run settled by the next runner from its kept end has no result files; the session's device says so.
+- A placed run settled by the next runner from its kept end has its result files only while its VM still runs; else the session's device says that there are none.
 - The start of a child placed here for a parent on another device still fails `device_shutdown` when it is cut off.
 - A device that fails or is reinstalled loses its runs as before ([ADR-087](087-device-failure.md) section 3.3).
