@@ -66,7 +66,7 @@ const QUOTAS = {
   operator: {
     granted: true,
     subscriptions: [
-      subscription({ free_percent: 0, release_at: LATER }),
+      subscription({ provider: 'claude', free_percent: 0, release_at: LATER }),
       subscription({
         label: 'team-b',
         state: 'usable',
@@ -383,6 +383,10 @@ describe('model access and quotas', () => {
     act(() => setActiveOrg(t.store, t.org));
     const rows = await screen.findAllByTestId('model-quotas.subscription');
     expect(within(rows[1]!).getByTestId('model-quotas.subscription.meter')).toHaveAttribute('value', '0.6');
+    // each names its provider (ADR-1882); an entry of an older hub says that none is reported
+    const provider = (row: HTMLElement) => within(row).getByTestId('model-quotas.subscription.provider');
+    expect(provider(rows[0]!)).toHaveTextContent('· Claude');
+    expect(provider(rows[1]!)).toHaveTextContent('· Provider not reported');
   });
 
   it('says it is loading until the first answer', async () => {

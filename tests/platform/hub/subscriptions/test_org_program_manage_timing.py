@@ -238,10 +238,11 @@ def _restart(studio: Studio) -> None:
 
 
 def _lists(studio: Studio, routes: Routes) -> None:
-    """The organization's list, plain and with every sealed record, in the two cases of ADR-1882 ("Built: a limit per
-    program" point 7), every call on its own: without any kept signature check, as after a changed signing key or
-    beyond the kept number - and once more while the background thread makes the checks -, and right after a restart.
-    The request makes none of the checks in any of them; the thread makes each one, outside every request."""
+    """The organization's list in the form of before and as the one list of both providers (`list=one`, PR-3381), each
+    plain and with every sealed record, in the two cases of ADR-1882 ("Built: a limit per program" point 7), every call
+    on its own: without any kept signature check, as after a changed signing key or beyond the kept number - and once
+    more while the background thread makes the checks -, and right after a restart. The request makes none of the checks
+    in any of them; the thread makes each one, outside every request."""
     admin, held = studio.scene.admin, 2 * FURTHER + 1
     base = f"/v1/orgs/{studio.org}/subscriptions"
     context = studio.desk.hub.app.state.hub
@@ -254,7 +255,7 @@ def _lists(studio: Studio, routes: Routes) -> None:
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(verdict, "verify_stored", named)
-        for query in ("", "?records=sealed"):
+        for query in ("", "?records=sealed", "?list=one", "?records=sealed&list=one"):
             name = f"GET /v1/orgs/{{org}}/subscriptions{query}"
 
             def call(q: str = query) -> None:
@@ -300,6 +301,10 @@ def _reads(studio: Studio, routes: Routes, ids: dict[str, str]) -> None:
     assert [row["kind"] for row in rows] == [*[KIND] * (FURTHER + 1), kas.KAS]
     assert (len(found["subscriptions"]), len(found["addresses"])) == (FURTHER, 2 * FURTHER + 1)
     assert all(row["need"] is not None and row["reading"] is not None for row in rows[:-1])
+    one = _list(studio, query="?records=sealed&list=one")
+    assert [len(one[name]) for name in ("subscriptions", "records", "addresses")] == [2 * FURTHER + 1] * 3
+    assert all(row["need"] is not None and row["reading"] is not None for row in one["subscriptions"])
+    assert one["kas"]["kind"] == kas.KAS
     for name, record_id in ids.items():
         path = f"/v1/subscriptions/{record_id}"
         routes.tries(f"GET /v1/subscriptions/{{id}} ({name})", lambda p=path: status(admin.browser.get(p), 200))

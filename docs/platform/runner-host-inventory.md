@@ -327,7 +327,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Since 2026-12-24: the second part of ML-06 (#2885, `develop` 7d69364), the fourth and fifth parts of ML-18 (#2804, `develop` e5e2957; #2802, `develop` 1c0f509), #2806 (`develop` 5f8ed9c) and the follow-ups of ML-15 and ML-16 (#2651, `develop` 7a85da7).
   - On 2026-12-27: step 1 of the second part of ML-05 (#3200, `develop` 564d32f) and the follow-up of ML-06 (#3176, `develop` 84a4ebb).
   - Later on 2026-12-27 (read at `develop` 2ed0221, so the line "Merged" above is short of them): steps 2 and 3 of the second part of ML-05 with their follow-ups (#3292, `develop` 1cbbd9c, and #3342, `develop` 0ae6144; #3348, `develop` 17e2d3b, and #3376, `develop` 37cefb8) and point (a) of ML-17 (#2965, `develop` 457deb2); see their packages.
-- Open in the placement step: the acceptance of ML-17, the rest of ML-18 (its package names it: the announcement of `work.placed`, the wiring of `spawn`, the places of a device socket for calls (#3341), the end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
+- Open in the placement step: the acceptance of ML-17, the rest of ML-18 (its package names it: the announcement of `work.placed`, the wiring of `spawn` (#3456), the places of a device socket for calls (#3341), the end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
 - In work, an open draft of the task of ADR-2020: #3292, step 2 of the second part of ML-05 (the image executor on the archive channel); merged since (`develop` 1cbbd9c, see above).
 - Closed without merge: #2902 (the session VM fetches a checkout itself), closed on 2026-12-27 as superseded by #3055 (`develop` 8699de4, the addendum of [ADR-370](adr/370-github-quota.md) "Git data travels over the Git protocol")
   - Its codeload link would add a counted GitHub request and a read of GitHub from inside the session VM ([E-93](KONZEPT.md#e-93)), and GitHub's archive is not the commit's tree.
@@ -451,7 +451,8 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Title: The hub's work start grants: an unused work VM gives its disk promise back to a waiting ticket instead of holding it for its idle time (defect a), and a device gets several grants at once within its free room (defect b)
   - State: defect b merged (#2232, `develop` 9292064), not behind a switch; the follow-ups of its reviews merged with #2651 (`develop` 7a85da7); defect a closed by ADR-2928 (below); open: the to-dos below
   - Open, read on 2026-12-27 at `develop` 1dcddca:
-    - A timing scene of `room.pick` (`agent_hub/capacity/room.py:519`, its batch `booked_many` at line 540) with many moves booking its candidates: the text of #2651 names it as an open to-do of this task ("one needs a commit"), and no test under `tests/platform/hub/capacity` builds such a volume; `room.pick` is measured only with few booked devices
+    - A timing scene of `room.pick` (`agent_hub/capacity/room.py:522`, its batch `booked_many` at line 543) with many moves booking its candidates: the text of #2651 names it as an open to-do of this task ("one needs a commit")
+    - Built by #3518: `tests/platform/hub/capacity/test_pick_timing.py` picks over every device of the estate of `test_work_start_timing.py`, each booked full by five moves, and asserts every statement within 100 ms and as many statements per pick as for three candidates
     - The review texts of #2232 and #2651 are not readable to the session that wrote this: `github.list_reviews` (operations 01a2b877-9a9d-7a7e-b292-8d414077e732 and 01a2b877-a308-7c8e-b576-1445bc807038) shows only passed verdicts without text, and neither pull request has a comment; the review to-dos of #2232 and #2651 the task holds are open and not judged here
     - Not of ML-15: the placing admission of ML-18 above 100 ms that #2232 measured (2 of 40 calls), the open point of #2142 in [V23](hub-call-inventory/V23.md), belongs to ML-18
   - Defect a: closed on `develop` without a pull request of its own, read again on 2026-12-27 at `develop` 17e2d3b; no code is left, and ML-15 has no change document
@@ -530,6 +531,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by, fifth part, the target: pull request #2802 (merged, `develop` 1c0f509), inert until a device announces `work.placed`
     - `agent_runner/workvm/placed_target.py` carries out `work_placements` (the reconcile step of that name) and joins the calls at the hint `work.call`
     - the scratch files of a placement's calls are sealed with its task's key, and none is written without it (#3335, ADR-776 section 2b)
+    - its bounds: pull request #3466 - at most 1 GiB of kept answers per placement, no file of a call cancelled with its placement, the task volume opened with the target's own key, a stopped VM that no job list starts, and a browser only its source ends
     - a running placement is not taken up again after a restart of the daemon: what makes a repeated call safe lives in memory only (`remote.RemoteServer`), so it ends with the reason `restart`
     - the hub takes the samples of a placed work VM from its target (`agent_hub/outbox/handlers_metrics.py`)
   - Covered by, sixth part, no VM outlives its source: pull request #3319, inert until a device announces `work.placed` ([contracts/changes/ML-18-ORPHANED-PLACEMENTS.md](../../contracts/changes/ML-18-ORPHANED-PLACEMENTS.md))
@@ -539,10 +541,14 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - after a restart of the target's runner no call runs twice, and the source ends an open one with the hub's word on the placement (`PlacedShell`, `remote.Sent`)
     - the tool error says once whether the command ran, did not run or may have run (`manager.CommandLost`), and the VM ends at once
     - a device that becomes unready between its two looks asks the hub before it refuses (`WorkVms.obtain`)
+  - Covered by, seventh part, a stopped VM keeps its disk: pull request #3455, the hub ([contracts/changes/ML-18-STOPPED-PLACEMENTS.md](../../contracts/changes/ML-18-STOPPED-PLACEMENTS.md))
+    - the state `stopped` with `kept_until` (hub migration `20261227192456_work_placement_stopped`), `stop` and `resume` of `agent_hub/workplace/store.py` and the job `workplace.kept`
+    - the runner's part is released only after every hub runs this one: an older hub leaves a stopped placement out of the target's orders, so its disk would be deleted
+    - left, the runner: the source stops and resumes a placed VM instead of ending it (`placed_source.py`, `manager.py`), the target keeps and starts the disk (`placed_target.py`)
   - Left, after the fifth part (each read again at `develop` 7d69364):
     - the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature; the features the runner announces (`agent_runner/sync/ws.py`) do not name it
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))
-      - left is the target's wiring (`placed_target` calls `Calls.add` without `spawn`) and the source's (`PlacedShell` has no `spawn`)
+      - both ends are wired with #3456 (`PlacedShell.spawn`, and `placed_target` gives `Calls.add` its `spawn`), which also adds the browser's screen and the files of `browser_upload` ([contracts/changes/ML-18-CONNECTED-PROCESSES.md](../../contracts/changes/ML-18-CONNECTED-PROCESSES.md))
     - the places of a device socket for placed VMs: done with #3341, 16 ends of the phase `calls` beside the 4 of placed runs, each with its own lane (`agent_hub.runplace.stream`, "Lanes" and "Places")
       - all calls and long-lived processes of one placement share one stream, which holds one place at the source and one at the target, both on the same socket when one device is both
       - it is open while a call or a process runs and `IDLE_SECONDS` longer, so a screencast or relay holds it for its whole duration

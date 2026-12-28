@@ -1574,6 +1574,9 @@ class WorkVms:
         """The placed VMs (`PLACED_SCOPE`) in which a job runs as far as this device knows (`executing_placed`): the
         session's device keeps the jobs' records, so a VM enters with the call that started a job (`placed_target`) and
         enters or leaves with the job list of every answered ask of the health pass (`_note_jobs`)."""
+        self.placed_browsers: set[str] = set()
+        """The placed VMs in which their source opened a browser (`placed_target`): like the VMs of `OWNED_SCOPES` they
+        belong to that browser session, whose own idle time the source keeps, so `idle` and `idle_pass` leave them."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
@@ -4001,14 +4004,18 @@ class WorkVms:
         not, or a condition of the deletion was lost during the mark, and the row goes back to `stopped`: a call began
         to wait for the VM (its start still waits for this lock, so it finds the row stopped), a round of the guard
         began, or the clock moved back before the end of the keep time. The guard renews the keep time only of rows
-        that are `stopped`, so it is renewed here once the row is back when a round began meanwhile."""
+        that are `stopped`, so it is renewed here: with the way back, and again when a round runs or ran during it."""
         guard = (self.guarding, self.guard_rounds)
         if not await records.claim_stopped(self.deps.db, vm, reason):
             return None
         if not (self._guarded(guard) or self.resuming[vm.id] or (claim == "age" and not self._expired(vm))):
             return True
-        await records.update(self.deps.db, vm.id, expect=("deleting",), state="stopped", delete_reason=None)
+        seen = (self.guarding, self.guard_rounds)
+        back: dict[str, Any] = {"state": "stopped", "delete_reason": None}
         if self._guarded(guard):
+            back["stopped_at"] = self.deps.now()
+        await records.update(self.deps.db, vm.id, expect=("deleting",), **back)
+        if self._guarded(seen):
             await records.update(self.deps.db, vm.id, expect=("stopped",), stopped_at=self.deps.now())
         return None
 
@@ -4104,6 +4111,7 @@ class WorkVms:
         self.baselines.pop(vm.id, None)
         self.ci_checks.pop(vm.id, None)
         self.placed_jobs.discard(vm.id)
+        self.placed_browsers.discard(vm.id)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             # not settled (a VM not running, or beyond the slots): it ends with the VM all the same
             self._end(job_id, Ended(vm.id, vm.task_id, "deleted", reason, by))
@@ -4331,11 +4339,16 @@ class WorkVms:
         runs."""
         found: list[tuple[datetime, str, WorkVm]] = []
         for vm in await records.live(self.deps.db, "running"):
-            if vm.scope in OWNED_SCOPES or self.calls[vm.id] or not await self._unused(vm):
+            if self._owned(vm) or self.calls[vm.id] or not await self._unused(vm):
                 continue
             if not jobs or not await self._busy(vm):
                 found.append((self._last_use(vm), vm.id, vm))
         return [vm for _last, _id, vm in sorted(found)]
+
+    def _owned(self, vm: WorkVm) -> bool:
+        """The VM belongs to an owner that ends it: a scope of `OWNED_SCOPES`, or a placed browser's
+        (`placed_browsers`)."""
+        return vm.scope in OWNED_SCOPES or vm.id in self.placed_browsers
 
     def _last_use(self, vm: WorkVm) -> datetime:
         return max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at))
@@ -4354,7 +4367,9 @@ class WorkVms:
         """`limactl stop` a running VM (its jobs end and are recorded `lost`); False when it does not run. A stop for
         `idle` backs off while a call is in progress (a call counts before it reads the VM's state, `call`), with
         `unless_busy` also while a job runs or the VM is no longer `_unused` (a working session used it since the look
-        of `give_way`) - checked under the VM's lock, so nothing started in between is ended. Before the stop, once no
+        of `give_way`) - checked under the VM's lock, so nothing started in between is ended. A placed VM is looked at
+        for a new use at every stop for `idle`: a long-lived process of its session leaves no call in progress and
+        stands in no job list (`placed_target`). Before the stop, once no
         call can begin in it, a task or session VM is looked through for unsaved work (`_unsaved`): only one without
         any is given back while its session is suspended (`give_back_pass`). When Lima fails to stop it, a VM that may
         hold unsaved work is ended by force (`_halted`) and stays stopped with its disk; one that still runs then is
@@ -4368,7 +4383,9 @@ class WorkVms:
             if current is None or current.state != "running":
                 return False
             if reason == "idle" and (
-                self.calls[vm.id] or (unless_busy and (not await self._unused(current) or await self._busy(current)))
+                self.calls[vm.id]
+                or ((unless_busy or current.scope == PLACED_SCOPE) and not await self._unused(current))
+                or (unless_busy and await self._busy(current))
             ):
                 return False
             await records.update(self.deps.db, vm.id, state="stopping")
@@ -4880,7 +4897,7 @@ class WorkVms:
                 continue
             await self._step("idle_pass", f"workvm_id={vm.id}", self._expire(vm, changed))
         for vm in await records.live(self.deps.db, "running"):
-            if vm.scope in OWNED_SCOPES or self.calls[vm.id]:
+            if self._owned(vm) or self.calls[vm.id]:
                 continue
             await self._step("idle_pass", f"workvm_id={vm.id}", self._idle_one(vm, changed))
         return changed
@@ -5193,6 +5210,7 @@ class WorkVms:
             del self.silent[gone]
         self.alerted &= live
         self.placed_jobs &= live
+        self.placed_browsers &= live
         for gone in set(self.asked) - live:
             del self.asked[gone]
         self._keep_running_links(live)

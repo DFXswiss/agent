@@ -85,7 +85,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
-  // the subscriptions of one organization of both agent programs, for its admins (ADR-1882 as amended on 2026-12-25):
+  // the subscriptions of one organization of both providers, for its admins (ADR-1882 as amended on 2026-12-27):
   // below the own ones on "Manage subscriptions", with the one form that adds one; the full list is its sub-page
   OrgManager: 'src/ui/subscriptions/SubscriptionManager.tsx',
   AddOrgSubscription: 'src/ui/subscriptions/OrgManager.tsx',
@@ -662,6 +662,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the login of a row, on the list itself (`loginPath`)
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // `loginPath` as well; the card links only the subscription of the own sessions, whose place is "Model access"
+    'src/ui/subscriptions/SubscriptionCard.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -689,6 +691,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // the subscription of the own sessions of either provider on "Manage subscriptions"
+    'src/ui/subscriptions/SubscriptionCard.tsx',
     // the way back of the full list of the organizations' KAS logins
     'src/ui/settings/sections/credentials/OrgKas.tsx',
   ],

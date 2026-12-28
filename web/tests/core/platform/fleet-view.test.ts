@@ -205,6 +205,9 @@ describe('the figures of the page', () => {
       activeTestVms: null,
       // this hub sends no devices per state: not known, never counted from the rows
       states: null,
+      // nor the devices low on capacity and the test VMs together (FLEET-SUMMARY-TOTALS): not known, never counted
+      capacityLow: null,
+      testVmsTotal: null,
     });
     // a hub that counts the devices per state: its counts as they came
     const counted = parseFleet({
@@ -212,6 +215,15 @@ describe('the figures of the page', () => {
       summary: { ...EMPTY.summary, devices: 7, states: { online: 3, paused: 1, restricted: 2, offline: 1 } },
     });
     expect(fleetCounts(counted).states).toEqual({ online: 3, paused: 1, restricted: 2, offline: 1 });
+    // FLEET-SUMMARY-TOTALS: the hub's devices low on capacity (more than the restricted ones here: a paused device is
+    // low as well) and its test VMs together, as they came; a malformed figure reads as not known
+    const totals = (extra: Record<string, unknown>) =>
+      fleetCounts(parseFleet({ ...EMPTY, summary: { ...EMPTY.summary, ...extra } }));
+    expect(totals({ capacity_low: 3, test_vms_total: 5 })).toMatchObject({ capacityLow: 3, testVmsTotal: 5 });
+    expect(totals({ capacity_low: -1, test_vms_total: 'many' })).toMatchObject({
+      capacityLow: null,
+      testVmsTotal: null,
+    });
     // an older hub counts no paused devices, no active work and no test VMs: not known, never zero
     expect(fleetCounts(parseFleet(EMPTY))).toEqual({
       devices: 0,
@@ -223,6 +235,8 @@ describe('the figures of the page', () => {
       testVms: null,
       activeTestVms: null,
       states: null,
+      capacityLow: null,
+      testVmsTotal: null,
     });
     expect(fleet.devices.map(vmCount)).toEqual([4, 2, 0]);
   });
@@ -366,6 +380,34 @@ describe('the orders of the devices', () => {
     expect(sorted('cpu')).toEqual([THIRD, DEVICE, OTHER]);
     expect(sorted('memory')).toEqual([THIRD, DEVICE, OTHER]);
     expect(sorted('disk_use')).toEqual([THIRD, OTHER, DEVICE]);
+  });
+
+  it('orders a device without a model or a figure before every other, in both directions of the comparison', () => {
+    const base = deviceJson().capacity as Record<string, unknown>;
+    const at = '2026-12-01T10:00:00.000Z';
+    const [known, chipOnly, unnamed] = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({
+          name_hint: 'Mac mini M4',
+          capacity: { ...base, cpus: 10, memory_total_mib: 16_384 },
+          latest: sample(at, { disk_limit_bytes: 500 * GIB }),
+        }),
+        // a Mac's name without a model, and a device without any hardware name: both without a model
+        deviceJson({ device_id: OTHER, name_hint: 'iMac M4', capacity: { ...base, cpus: 0 }, latest: null }),
+        deviceJson({ device_id: THIRD, name_hint: undefined, capacity: { ...base, cpus: 0 }, latest: null }),
+      ],
+    }).devices as [FleetDevice, FleetDevice, FleetDevice];
+    const model = deviceOrder('model', () => '', 'en');
+    expect(model(chipOnly, unnamed)).toBe(0);
+    expect(model(unnamed, known)).toBeLessThan(0);
+    expect(model(known, chipOnly)).toBeGreaterThan(0);
+    for (const column of ['cores', 'disk'] as const) {
+      const compare = deviceOrder(column, () => '', 'en');
+      expect(compare(chipOnly, unnamed)).toBe(0);
+      expect(compare(unnamed, known)).toBeLessThan(0);
+      expect(compare(known, unnamed)).toBeGreaterThan(0);
+    }
   });
 
   it('orders by the active work – sessions, then VMs, a device without the hub’s figure first – and a paused device after an open one', () => {

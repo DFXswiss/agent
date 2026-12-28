@@ -647,8 +647,8 @@ TELL_TEXTS: Mapping[str, str] = {
     ),
     "stopped": (
         "The hub stopped merging pull request {repo}#{number} at head {head} after three refused merges ({code}); the"
-        " last refusal came from {refuser_lower}. A person decides now: once the cause is fixed, a person sets the pull"
-        " request's auto-merge again or merges it."
+        " last refusal came from {refuser_lower}. Fix the cause where it lies in the pull request and push it. The hub"
+        " tries this head no more, so say in your answer that it is not merged and why; ask nobody."
     ),
     "readied": (
         "Pull request {repo}#{number} is finished at head {head} (its reviews hold nothing back), so the hub had the"
@@ -657,27 +657,26 @@ TELL_TEXTS: Mapping[str, str] = {
     ),
     "waiting": (
         "Pull request {repo}#{number} is finished at head {head} (its reviews hold nothing back), but the hub cannot"
-        " merge it: {reason}. Fix it with a new head, or, where only a person can give it, record it as an open step"
-        " with person.request and the reason that applies (missing_access or reserved_approval); the hub decides"
-        " again once it holds."
+        " merge it: {reason}. Fix what a new head can fix; the hub decides again once it holds. What you cannot fix you"
+        " name in one sentence of your answer; ask nobody."
     ),
     NO_WORKFLOW: (
         "The hub had the light checks of pull request {repo}#{number} at head {head} started, but the repository has"
         " no workflow {workflow} on its default branch (GitHub answered 404), so they never start and the hub cannot"
-        " merge it. Record an open step with person.request and the reason missing_access: a person adds the CI gate of"
-        " ADR-902 or starts the checks by hand."
+        " merge it. The repository lacks the CI gate of ADR-902: say so in your answer; ask nobody."
     ),
     NOT_DISPATCHED: (
         "The hub had the light checks of pull request {repo}#{number} at head {head} started, but the start with the"
         " workgroup's merge account failed ({code}), so they did not start and the hub does not start them again for"
-        " this head. Push a new head, or record an open step with person.request and the reason missing_access:"
-        " an admin of the organization grants the merge account `Actions: write` or starts the checks by hand."
+        " this head. Bring the base in with github.merge_base, or commit with allow_empty: true when it answers"
+        " up_to_date, and push the new head, so the hub starts them again. When the start fails again, finish"
+        " everything else and say in your answer that the light checks could not be started, with the code. A merge"
+        " account without `Actions: write` is one possible cause, not a known one. Ask nobody."
     ),
     NOT_READY: (
         "Pull request {repo}#{number} is finished at head {head}, but the hub's own marking of the draft ready for"
         " review did not happen ({code}), so it is still a draft. The hub asks for it again while the head stays"
-        " finished; if it stays a draft, record an open step with person.request and the reason missing_access: a"
-        " person marks it ready."
+        " finished; nothing is left to do for it, so say in your answer that it was still a draft."
     ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""
@@ -686,8 +685,7 @@ NOT_ADMIN_TEXT = (
     "Pull request {repo}#{number} is finished at head {head}, and nothing else holds it, but it comes from no admin of"
     " the organization: the hub neither takes it out of draft nor merges it by itself (ADR-695, owner decision of"
     " 2026-12-26). If it is still a draft, mark it ready yourself (github.update_pull_request with draft false). Then"
-    " name its merge in your last answer as open for a person: a person who may merge does it, or an admin sets a merge"
-    " order."
+    " say in your last answer that it is ready and that you did not merge it. Nothing else is left to do for it."
 )
 """The `waiting` notice of a finished pull request of no admin: nothing of it is to be fixed."""
 NOT_READY_TEXTS: Mapping[str, str] = {
@@ -699,19 +697,18 @@ NOT_READY_TEXTS: Mapping[str, str] = {
     "draft_hold": (
         "Pull request {repo}#{number} is finished at head {head}, but a person set it to draft after its newest Ready"
         " by a person, so the hub does not mark it ready (ADR-1905): only a person's Ready ends that hold."
-        " Record an open step for that person with person.request and the reason order_conflict: they mark it ready."
+        " Say in your answer that it is finished and stays a draft for this reason; ask nobody."
     ),
     "stopped": (
         "Pull request {repo}#{number} is finished at head {head}, but the hub's own marking of the draft ready for"
         " review did not happen three times ({code}), so it is still a draft and the hub does not ask for it again for"
-        " this head. Push a new head, or record an open step with person.request and the reason missing_access: a"
-        " person marks it ready."
+        " this head. Bring the base in with github.merge_base, or commit with allow_empty: true when it answers"
+        " up_to_date, and push the new head, so the hub asks again."
     ),
     "ready_writer_unavailable": (
         "Pull request {repo}#{number} is finished at head {head}, but the hub cannot mark the draft ready for review"
         " for this organization now (its writer is not set up), and this device writes no Ready, so it stays a draft."
-        " Record an open step with person.request and the reason missing_access: a person marks it ready; the hub marks"
-        " it ready itself once it can."
+        " The hub marks it ready itself once it can: say so in your answer; ask nobody."
     ),
 }
 """The notices of a `not_ready` tell with a reason (Review 2 of #1939): the hub stopped asking for the head's Ready,

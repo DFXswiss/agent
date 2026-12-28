@@ -19,9 +19,8 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.credentials.records import SUBSCRIPTION
 from agent_hub.crypto.encoding import format_time
-from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.subscriptions import hours, usagedays
+from agent_hub.subscriptions import hours
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared
 from agent_hub.subscriptions.store import KIND_FAMILIES, provider_of
@@ -166,6 +165,7 @@ def scene(meter: Meter, request: pytest.FixtureRequest) -> dict[str, Any]:
         (mine, writer, writer, _at(12, 0), 4),  # the slot that holds now
     ):
         _use(meter, record, owner=owner, person=person, slot=slot, tokens=tokens)
+    meter.sum_hours()
     records = {"mine": mine, "theirs": theirs}
     return {"writer": writer, "reader": reader, "stranger": stranger, "provider": provider_of(request.param), **records}
 
@@ -252,6 +252,7 @@ def test_the_workspace_counts_the_use_of_its_organizations(meter: Meter, monkeyp
         (measured, writer, reader, _at(11, 0), 5, desk),
     ):
         _use(meter, record, owner=owner, person=person, slot=slot, tokens=tokens, org=org)
+    meter.sum_hours()
     since, until = format_time(_at(9)), format_time(_at(12))
     # the test records do not verify: every own record is in "DFX Workspace", as in the summary
     assert _lines(writer, since=since, until=until) == [("workspace", "claude", [110, 3, 5])]
@@ -308,6 +309,7 @@ def test_each_provider_has_a_line_of_its_own_in_a_category(meter: Meter) -> None
         (theirs_further, stranger, stranger, _at(11, 20), 70, desk),  # neither the writer's subscription nor use
     ):
         _use(meter, record, owner=owner, person=person, slot=slot, tokens=tokens, org=org)
+    meter.sum_hours()
     span = {"since": format_time(_at(9)), "until": format_time(_at(12))}
     assert _lines(writer, **span) == [
         ("workspace", "claude", [100, 1000, 0]),
@@ -317,15 +319,7 @@ def test_each_provider_has_a_line_of_its_own_in_a_category(meter: Meter) -> None
     ]
     assert _course(writer) == [("workspace", "claude"), ("workspace", "openai")]
     assert _overview(writer, _at(9), _at(12)) == 7360
-    # the same from the summed hours, also for the web client, which takes a partial answer (SUB-HOURS-PREPARED)
-    found = _lines(writer, **span)
-    left: bool | None = True
-    while left:
-        with transaction(meter.hub.pool) as connection:
-            left = usagedays.step(connection, usagedays.SUBSCRIPTION_USAGE, meter.hub.clock())
-    assert left is False
-    assert _get(writer, "/v1/me/subscriptions/usage/hours", **span, partial="true")["prepared"] is True
-    assert _lines(writer, **span, partial="true") == _lines(writer, **span) == found
+    assert _get(writer, "/v1/me/subscriptions/usage/hours", **span)["prepared"] is True
 
 
 def test_the_lines_are_ordered_by_category_and_provider() -> None:
@@ -337,13 +331,14 @@ def test_the_lines_are_ordered_by_category_and_provider() -> None:
     ]
 
 
-def test_the_workspace_organizations_of_a_subscription() -> None:
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_workspace_organizations_of_a_subscription(kind: str) -> None:
     """The caller's organizations whose sessions may use a subscription of another owner: named by its use or reached
     through the operator's pool, each once, sorted."""
     record, owner = UUID(new_id()), UUID(new_id())
-    assert Shared(record, owner, True, ("b", "a"), ("c", "a")).workspace() == ["a", "b", "c"]
-    assert Shared(record, owner, False, ("b",)).workspace() == ["b"]
-    assert Shared(record, owner, True, (), ("c",)).workspace() == ["c"]
+    assert Shared(record, owner, kind, True, ("b", "a"), ("c", "a")).workspace() == ["a", "b", "c"]
+    assert Shared(record, owner, kind, False, ("b",)).workspace() == ["b"]
+    assert Shared(record, owner, kind, True, (), ("c",)).workspace() == ["c"]
 
 
 def test_the_span_starts_with_the_hour_that_holds_since_and_ends_before_until(
@@ -417,6 +412,18 @@ def test_a_malformed_span_is_refused(since: str | None, until: str | None, minut
     assert refused.value.detail == {"pointers": [pointer]}
 
 
+def test_a_span_without_an_end_reaches_to_the_time_its_figures_are_read() -> None:
+    """SUB-HOURS-ORDER: the work begins after the request; a named end stays where the request put it."""
+    now = datetime(2026, 11, 21, 12, tzinfo=UTC)
+    later = now + timedelta(minutes=7)
+    since = format_time(now - timedelta(hours=2))
+    opened = hours.checked(since, None, None, now)
+    assert (opened.until, opened.now) == (now, now)
+    assert opened.begun(later) == hours.checked(since, None, None, later)
+    closed = hours.checked(since, format_time(now), None, now).begun(later)
+    assert (closed.until, closed.now) == (now, later)
+
+
 def test_the_longest_span_stays_within_the_contract() -> None:
     now = datetime(2026, 11, 21, 12, tzinfo=UTC)
     query = hours.checked(format_time(now - timedelta(days=92)), None, "55", now)
@@ -424,3 +431,11 @@ def test_the_longest_span_stays_within_the_contract() -> None:
     assert query.minute == 55
     # every hour that begins before the end: 92 days and the part of an hour before `since`
     assert -(-(query.until - query.since) // hours.HOUR) == 92 * 24 + 1 <= 2210
+    # and one more when the hour changes before the figures are read
+    begun = query.begun(now + timedelta(hours=1))
+    assert -(-(begun.until - begun.since) // hours.HOUR) == 2210
+    # but never another one, however long the work waited: with whole hours the longest span begins one hour earlier
+    late = now + timedelta(minutes=59, seconds=59)
+    query = hours.checked(format_time(late - timedelta(days=92)), None, "0", late)
+    begun = query.begun(late + timedelta(minutes=61))
+    assert (begun.since, begun.until) == (query.since, query.since + timedelta(hours=2210))

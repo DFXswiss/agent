@@ -5,8 +5,9 @@
 It reads `docs/platform/test-results.csv` with its entries (`scripts/list_entries.py`), the definition
 `tests/platform/heavy-suites.json` and the source of the tests (`scripts/heavy_tests.py`), and starts no test. It needs
 no dependency of the project. The release `staging` -> `main` requires it (ADR-2559), and the release gate runs it
-there. The light check of a pull request into `develop` and of `develop` itself judges the same rows earlier
-(`platform-pr-check`, step "The two lists of the release gate").
+there. The light check of `develop` judges the same rows earlier (`platform-pr-check`, step "The two lists of the
+release gate"); on a pull request into `develop` that step posts them as the check `heavy test rows`, which is no light
+check (ADR-3478).
 
 With `--commit` it judges the files of that commit of the repository instead of its own directory. It fetches them as
 data: nothing of the commit is run, and a symbolic link in it stays a plain file.

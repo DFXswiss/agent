@@ -22,7 +22,7 @@ import pytest
 from agent_hub.credentials import orgkas as orgkas_hub
 from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.crypto.ids import uuid7
-from agent_hub.subscriptions import store as subscriptions_store
+from agent_hub.subscriptions import orgowned
 from tests.platform.feature_switches import without
 from tests.platform.hub.agents.own import add_batch, paired, submitted, user_uuid
 from tests.platform.hub.agents.support import gesture_client, handover
@@ -812,13 +812,13 @@ def test_a_read_never_serves_a_kas_login_stored_after_its_callers_demotion(
         assert answer.status_code == 200, answer.text
         served = answer.json()["record"]
     else:
-        real_rows = subscriptions_store.rows_for
+        real_records = orgowned.org_records
 
-        def rows_for(*args: Any, **kwargs: Any) -> Any:
+        def org_records(*args: Any, **kwargs: Any) -> Any:
             once()  # right after the right, before every record of the answer is read
-            return real_rows(*args, **kwargs)
+            return real_records(*args, **kwargs)
 
-        monkeypatch.setattr(subscriptions_store, "rows_for", rows_for)
+        monkeypatch.setattr(orgowned, "org_records", org_records)
         answer = second.browser.get(f"/v1/orgs/{studio.org}/subscriptions")
         assert answer.status_code == 200, answer.text
         [served] = [item["record"] for item in answer.json()["program_records"] if item["kind"] == KAS]

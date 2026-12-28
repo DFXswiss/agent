@@ -28,10 +28,13 @@ No feature switch.
   - `limits.api` is 16, and 18 with the query `base`.
   - An older runner reads the field as before; for a rule for the pull requests of admins alone it holds the merge on Review 2 as without the rule.
 
+- Contract: `api/org-merge-rules.response.json`, `api/org-merge-rules-put.request.json`, `api/org-merge-rules-put.response.json`, `audit/org.merge_rule.json` (amendment of 2026-12-27, the release gate)
+  - `merge_after` takes the further value `release_gate`, for the base `main` alone and with `pulls` `all`; `main` still takes no `review1`, and `both` takes its rule back.
+
 ## Fixtures
 
 - `api/org-merge-rules.request/`: `valid/empty.json`, `valid/preview.json`, `invalid/extra-field.json`, `invalid/limit-of-none.json`.
 - `api/org-merge-rules.response/` and `api/org-merge-rules-put.response/`: `valid/basic.json`, `valid/empty.json`, `invalid/missing-pulls.json`, `invalid/unknown-timing.json`; the first also `invalid/missing-total.json`.
-- `api/org-merge-rules-put.request/`: `valid/admins.json`, `valid/both.json`, `invalid/missing-base.json`, `invalid/extra-field.json`, `invalid/unknown-pulls.json`.
+- `api/org-merge-rules-put.request/`: `valid/admins.json`, `valid/both.json`, `valid/release-gate.json`, `invalid/missing-base.json`, `invalid/extra-field.json`, `invalid/unknown-pulls.json`.
 - `api/device-core-reviews.request/`: `valid/follows.json`, `valid/base.json`, `invalid/follows-zero.json`, `invalid/empty-base.json`; `api/device-core-reviews.response/`: `valid/follows.json`, `invalid/follows-text.json`.
 - `audit/org.merge_rule/`: `valid/basic.json`, `invalid/extra-field.json`, `invalid/missing-before.json`; `audit/read.org.merge_rules/`: `valid/basic.json`, `invalid/extra-field.json`.

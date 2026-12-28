@@ -455,7 +455,7 @@ def test_switched_off_no_function_reads_or_writes(board: Board, monkeypatch: pyt
     untouched: Any = _Untouched()
     effects, now, user = Effects(), scene.world.hub.clock(), UUID(scene.writer.id)
     changes.created(untouched, SWITCHED_OFF, task, user, now=now, effects=effects)
-    changes.requested(untouched, SWITCHED_OFF, task, user, actor=TaskActor("main_agent", user), now=now)
+    changes.requested(untouched, SWITCHED_OFF, task, actor=TaskActor("main_agent", user), now=now)
     assert changes.snapshot(untouched, SWITCHED_OFF, task.id) is None
     changes.changed(untouched, SWITCHED_OFF, task, None, user=user, now=now, effects=effects)
     changes.status_moved(untouched, SWITCHED_OFF, task, user=user, now=now, effects=effects)

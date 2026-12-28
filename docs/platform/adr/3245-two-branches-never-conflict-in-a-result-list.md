@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-27), on the owner's order of that day.
 It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md) point 7, [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) points 3, 4 and 7, [ADR-2852](2852-the-hub-measures-develop-every-night.md) point 8 and [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
 [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) stays for the lists of other repositories and for branches from before this decision.
+Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the first field of a line may name a task or an overrun beside the mark, an entry with tasks whose times have all come is tidied although its lines are long, and a time given for an overrun counts for its run alone (points 4 and 5).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -56,6 +57,7 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 6. **Every reader reads both**: the scripts of the lists, the check of the touched runs and endpoints, the release gate and the hub.
    A run counts as one of the branch when the branch added its entry.
    A line with an ignored time may only repeat the run of its row, so it brings a run only when the base branch never held that run, in its CSV file or in an entry.
+   That holds as well for a run whose clock was up to five minutes ahead of the commit that entered it.
    What the branch took in meanwhile, and whether the base branch removed the entry since, says nothing about it.
    A reader holds no lock: a call writes each entry under another name first, and a reader starts again when the folder changed meanwhile.
    A file in place of the folder holds no entries, for the scripts and for the hub.

@@ -263,6 +263,12 @@ def test_whether_review_2_follows_is_asked_only_of_a_hub_that_answers_it(monkeyp
     for answer in (NO_RECORD, {**after, "review2_follows": "true"}, {**after, "pull": None, "review1": None}):
         use(monkeypatch, {HEAD: answer}, switch=True, api=review_records.FOLLOWS_API)
         assert (read().unread, read().follows) == (review_records.BROKEN, None)
+    # said of a head that is not the current one, it contradicts itself; an earlier head is read as before
+    moved = {**after, "pull": {"number": 1, "head_sha": EARLIER}}
+    use(monkeypatch, {HEAD: moved}, switch=True, api=review_records.FOLLOWS_API)
+    assert (read().unread, read().follows) == (review_records.BROKEN, None)
+    use(monkeypatch, {HEAD: {**moved, "review2_follows": False}}, switch=True, api=review_records.FOLLOWS_API)
+    assert (read().unread, read().follows, read().clean(1)) == (None, False, True)
     # without a number and of an older hub the field is neither asked nor admitted
     hub = use(monkeypatch, {HEAD: NO_RECORD}, switch=True, api=review_records.FOLLOWS_API)
     assert (read(number=None).unread, read(number=None).follows) == (None, None)
@@ -416,7 +422,7 @@ def test_with_the_switch_on_the_record_names_review_1(
     github = GitHub()
     found = facts(github)
     assert (found.review1, found.records, found.unread, github.paths) == (review1, True, None, [])
-    assert found.registration() == {"requested": True, "present": False, "review1": review1}
+    assert found.registration() == {"requested": True, "present": False, "review1": review1, "person": False}
 
 
 @pytest.mark.parametrize("switch", [True, False], ids=["records", "comments"])
@@ -432,7 +438,7 @@ def test_a_present_ci_keeps_the_hubs_decision_whether_the_records_decide(
     client: Any = github
     reading = label_ci.read_facts(client, REPO, 1, "github.update_pull_request", pull=present, reviews=reviews)
     found = asyncio.run(reading)
-    assert found.registration() == {"requested": True, "present": True, "review1": None}
+    assert found.registration() == {"requested": True, "present": True, "review1": None, "person": False}
     assert (found.records, found.unread, github.paths) == (switch, None, [])
     assert found.detail().get("records") is (True if switch else None)
     assert hub.calls == ([f"GET /v1/device/core-reviews/{REPO}/{HEAD}?number=1"] if switch else [])

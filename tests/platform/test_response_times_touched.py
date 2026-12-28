@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import logging
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -371,6 +372,53 @@ def test_a_slow_value_of_the_base_the_branch_only_ignored_is_none_of_the_branch(
     if committed:
         commit()
     assert touched.entered(root, "base", ["GET /one"]) == {}
+
+
+@pytest.mark.parametrize("in_file", [False, True])
+def test_a_value_of_the_base_whose_clock_was_ahead_is_none_of_the_branch(
+    listed: Listed, monkeypatch: pytest.MonkeyPatch, in_file: bool
+) -> None:
+    """Its commit is older than the measurement, by less than the clocks may lie apart (`CLOCKS`)."""
+    times, (root, file, enter, commit) = touched.times, listed
+    at, text = "2026-12-24T10:01:00.500Z", file.read_text("utf-8")
+    row = text.replace(f"GET /one,1.0,{OLD}", f"GET /one,150.0,{at}")
+    git(root, "branch", "own")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-12-24T10:00:00+00:00")
+    if in_file:
+        file.write_text(row, "utf-8")
+    else:
+        enter(at, "150.0")
+    commit()
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    if in_file:
+        git(root, "checkout", "-q", "own")
+        file.write_text(row, "utf-8")
+        commit()
+    else:
+        git(root, "checkout", "-q", "-B", "own", "base")
+        times.ignore(file, "GET /one", "2027-01-10T00:00:00Z", datetime.fromisoformat("2026-12-24T10:02:00Z"))
+    assert touched.renewed(root, "base", ["GET /one"]) == {}
+
+
+@pytest.mark.parametrize("place", ["folder", "entry"])
+def test_an_entry_whose_place_something_else_took_is_read_from_its_commit(listed: Listed, place: str) -> None:
+    """A file in place of the folder holds no entries, and those the branch had count as removed ones."""
+    times, (root, file, enter, commit) = touched.times, listed
+    enter("2026-12-24T09:00:00.000Z", "3.0")
+    commit()
+    folder = times.entries.folder(file)
+    [entry] = folder.glob("*.csv")
+    text = entry.read_text("utf-8")
+    if place == "folder":
+        shutil.rmtree(folder)
+        folder.write_text("no folder\n", "utf-8")
+        assert times.held_in(file)["GET /one"].duration_ms == "1.0"
+        assert touched.entered(root, "base~1", ["GET /one"])["GET /one"].duration_ms == "3.0"
+    else:
+        entry.unlink()
+        entry.mkdir()
+    ask, name = touched.asked(root), file.relative_to(root)
+    assert times.entries_at(ask, root, name, "HEAD", times.with_entries) == {entry.name: text}
 
 
 def test_an_entry_a_call_removes_while_it_is_read_is_read_from_its_commit(

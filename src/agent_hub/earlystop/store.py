@@ -35,19 +35,17 @@ turn).
    one) is `final` `paused`; a session a person stopped or whose last turn a person interrupted
    (`agent_hub.sessions.failover.held`) is `final` `stopped`.
 3. **No legitimate reason to stop** (`legitimate`): the legitimate reasons of the moved-target check
-   (`agent_hub.movedtarget.store.legitimate`: a `human.question`, `human.approval` or `person.request` of the session
-   since the last prompt of a person, a `task.complete` or `review.verdict` of the task that succeeded since the turn
-   began, a `test.run` of the task that has not ended, a subagent of the task at work), an operation of the session
-   that has not ended (`OPEN_STATES`: an operation that answered `pending` and wakes the session when it ends, checks
-   it waits for with `wait_seconds`), and a task the task captured with `person.request` that is not closed, also one
-   asked under an earlier instruction of a person (`_REQUESTED`, the read of `agent_hub.tasks.completion._asked`: its
-   answers come on that task's whiteboard, so only its close ends the wait); else `final` `legitimate`.
+   (`agent_hub.movedtarget.store.legitimate`: a `task.complete` or `review.verdict` of the task that succeeded since
+   the turn began, a `test.run` of the task that has not ended, a subagent of the task at work) and an operation of the
+   session that has not ended (`OPEN_STATES`: an operation that answered `pending` and wakes the session when it ends,
+   checks it waits for with `wait_seconds`); else `final` `legitimate`. Waiting for a person is none (ADR-2911 as
+   amended by #3282): neither a question nor an open step recorded before that rule holds a session.
 4. **The bound** (`MAX_CONTINUATIONS` per instruction of a person, as the hub's supervision wakes a task at most
    `agent_hub.supervision.rules.MAX_WAKES` times under one input of a person): the continuations the hub ordered for the
    session since the last instruction of a person (its newest `working` transition before the turn's end without a
    reason - a delivered prompt of a person, `agent_hub.sessions.prompts` - or with the reason `typed_prompt`, text a
    person typed into the session's pane, `TYPED_TURN`, Review 2 at 60f3a92); only a new instruction of a person starts
-   the count anew. The same instruction bounds the legitimate waits of step 3. The queue's count of delivered prompts is
+   the count anew. The queue's count of delivered prompts is
    not changed by it. A session without such an instruction is `final` `no_person`. At the bound `final` `limit` with
    the count. After a continuation, a turn that started
    no operation of the session since the continuation was ordered changed nothing the hub can see, and the next
@@ -87,6 +85,7 @@ from agent_hub.coordinator import store as coordinator
 from agent_hub.coordinator import turns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.movedtarget import store as moved
+from agent_hub.operations.types import HUMAN_TYPES
 from agent_hub.sessions import failover, prompts
 from agent_hub.supervision.rules import DELIVERY_BOUND, MAX_WAKES
 
@@ -275,24 +274,18 @@ _PERSON_AT = (
 )
 """The last instruction of a person before the turn's end, with the hub's time it was received: a delivered prompt of
 a person (no reason, `agent_hub.sessions.prompts`) or text a person typed into the pane (`TYPED_TURN`). The start of
-the count of step 4 and of the legitimate waits of step 3; read backwards by the primary key."""
+the count of step 4; read backwards by the primary key."""
 TYPED_TURN = prompts.TYPED_TURN
 """The reason of a `working` transition that a person's typed text started (`agent_hub.sessions.prompts.TYPED_TURN`):
 an instruction of a person for this check, which the queue's count of delivered prompts leaves out."""
 _RUNNING = (
-    "SELECT 1 FROM hub.operation WHERE session_id = %s AND created_at >= %s AND state = ANY(%s)"
+    "SELECT 1 FROM hub.operation WHERE session_id = %s AND created_at >= %s AND state = ANY(%s) AND type <> ALL(%s)"
     " ORDER BY created_at DESC, id DESC LIMIT 1"
 )
-"""An operation of the session that has not ended (step 3): the newest first, in the order of the index
-`operation_session`, so the planner walks that index from the session's newest operation and stops at the first match
-instead of scanning the table where it expects many matching rows (ADR-1191; the lesson of
+"""An operation of the session that has not ended and turns to no person (step 3): the newest first, in the order of
+the index `operation_session`, so the planner walks that index from the session's newest operation and stops at the
+first match instead of scanning the table where it expects many matching rows (ADR-1191; the lesson of
 `20261222232441_attention_inputs_open`)."""
-_REQUESTED = (
-    "SELECT 1 FROM hub.task r JOIN hub.operation o ON o.id = r.request_operation_id"
-    " WHERE o.task_id = %s AND o.type = 'person.request' AND r.state <> 'closed' LIMIT 1"
-)
-"""A task the case's task captured with `person.request` that is not closed (step 3; the read of
-`agent_hub.tasks.completion._asked`, which keeps the asking task open for it)."""
 _ORDERED = "SELECT count(*), max(at) FROM hub.early_stop_event WHERE session_id = %s AND event = 'ordered' AND at >= %s"
 """The continuations of the session since the last prompt of a person and when the newest was ordered (step 4; the
 partial index `early_stop_event_session`)."""
@@ -309,10 +302,11 @@ by a few rows of the hub's own steps, so one further back is one the machine wen
 _HANDED_JOB = (
     "SELECT 1 FROM (SELECT a.actor_kind, a.at, a.detail FROM hub.audit a WHERE a.org_id = %s AND a.target_id = %s"
     " AND a.action = 'task.mode_driver' ORDER BY (- a.seq) LIMIT %s) n WHERE n.actor_kind = 'device' AND n.at >= %s"
-    " AND n.detail ->> 'mode' = %s LIMIT 1"
+    " AND n.detail ->> 'mode' = %s AND n.detail -> 'mid' IS NULL LIMIT 1"
 )
 """A job of the coordinator a device reported as handed to the task's session (`agent_hub.modes.store.keep_hub_driver`,
-`delivered`) since a time: read among the task's newest rows of that action, in the order `(- seq)` of the index
+`delivered`) since a time, but for one handed into a turn with its own work (`mid`, ADR-3486), which that turn still has
+to carry out: read among the task's newest rows of that action, in the order `(- seq)` of the index
 `audit_org_target_action_newest`, so a task's long audit history is never walked (ADR-1191)."""
 _PENDING = (
     "SELECT s.id FROM unnest(%s::uuid[]) AS s(id) CROSS JOIN LATERAL (SELECT 1 FROM hub.early_stop_event f"
@@ -503,8 +497,9 @@ def person_at(connection: Connection, case: Case) -> datetime | None:
 
 
 def handed_job(connection: Connection, case: Case) -> bool:
-    """Whether the coordinator gave the case's task a job since the person's last instruction (step 1), so its next job
-    continues the session; without an instruction of a person every turn is a job's."""
+    """Whether the coordinator gave the case's task a job since the person's last instruction (step 1) that began a turn
+    of its own (`_HANDED_JOB`), so its next job continues the session; without an
+    instruction of a person every turn is a job's."""
     person = person_at(connection, case)
     if person is None:
         return True
@@ -522,17 +517,14 @@ def pending(connection: Connection, sessions: list[UUID], now: datetime) -> set[
     return {row[0] for row in connection.execute(_PENDING, (sessions, now - PENDING_MAX)).fetchall()}
 
 
-def legitimate(connection: Connection, case: Case, now: datetime, person: datetime | None = None) -> bool:
-    """Step 3: the turn ended for a legitimate reason (module docstring), the waits bounded by `person`, the person's
-    last instruction (`person_at`)."""
+def legitimate(connection: Connection, case: Case, now: datetime) -> bool:
+    """Step 3: the turn ended for a legitimate reason (module docstring)."""
     start = connection.execute(_TURN_START, (case.session_id, case.turn_seq)).fetchone()
     turn_start = None if start is None else start[0]
-    if moved.legitimate(connection, case.as_moved_target(), turn_start, now, person=person):
+    if moved.legitimate(connection, case.as_moved_target(), turn_start, now):
         return True
-    running = (case.session_id, now - OPEN_WINDOW, list(OPEN_STATES))
-    if connection.execute(_RUNNING, running).fetchone() is not None:
-        return True
-    return connection.execute(_REQUESTED, (case.task_id,)).fetchone() is not None
+    running = (case.session_id, now - OPEN_WINDOW, list(OPEN_STATES), sorted(HUMAN_TYPES))
+    return connection.execute(_RUNNING, running).fetchone() is not None
 
 
 def continuations(
@@ -562,7 +554,7 @@ def decide(connection: Connection, case: Case, now: datetime) -> Decided:
     if session.reason is not None:
         return _final(connection, case, now, session.reason)
     person = person_at(connection, case)
-    if legitimate(connection, case, now, person):
+    if legitimate(connection, case, now):
         return _final(connection, case, now, "legitimate")
     counted = continuations(connection, case, person)
     if counted is None:
