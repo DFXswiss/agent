@@ -1813,9 +1813,7 @@ def _admin_records(
     return found
 
 
-def _read_admin_records(
-    connection: Connection, private: UUID, admin: Sequence[UUID], kind: str
-) -> dict[UUID, Held]:
+def _read_admin_records(connection: Connection, private: UUID, admin: Sequence[UUID], kind: str) -> dict[UUID, Held]:
     """The records themselves (`_admin_records`): `shared_rule.admin_records`, which judges the aggregate volume bound
     of `private` in the same statement and fails closed (ADR-1907 section 7a)."""
     found = shared_rule.admin_records(connection, private, admin, kind)

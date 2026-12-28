@@ -24,7 +24,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.credentials import records
-from agent_hub.credentials.given import Given
+from agent_hub.credentials.given import KINDS, Given
 from agent_hub.crypto.encoding import canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -34,7 +34,7 @@ from agent_hub.features import MULTI_AGENT, ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSC
 from agent_hub.health import subscriptions as health_subscriptions
 from agent_hub.models import limits
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions import addresses, checks, refusals, verdict
+from agent_hub.subscriptions import checks, refusals, verdict
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
 from tests.platform.hub.github.support import Studio
@@ -673,11 +673,11 @@ def test_the_contract_takes_every_record_that_can_wait() -> None:
 
 def test_the_contract_names_the_addresses_of_every_record_a_person_can_hold() -> None:
     """`own_addresses` of `GET /v1/me/subscriptions` names every record of a person, at most `MAX_SUBSCRIPTIONS`
-    of each program with the primary one, and so does the one list; `subscriptions` without `list=one` names those of
+    of each program, and so does the one list; `subscriptions` without `list=one` names those of
     the first program only."""
     contract = Path(__file__).resolve().parents[4] / "contracts" / "api" / "subscriptions-list.response.json"
     named = json.loads(contract.read_text(encoding="utf-8"))["properties"]
-    everything = records.MAX_SUBSCRIPTIONS * len(addresses.KINDS)
+    everything = records.MAX_SUBSCRIPTIONS * len(KINDS)
     before, one = (form["maxItems"] for form in named["subscriptions"]["anyOf"])
     # the bound of the one list also covers an owner of 201 records from before 2026-12-27 (PR-3381)
     assert everything <= named["own_addresses"]["maxItems"] == one

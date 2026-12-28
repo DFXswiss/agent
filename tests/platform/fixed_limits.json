@@ -3693,6 +3693,7 @@
    "/properties/items/maxItems": "answer"
   },
   "contracts/api/org-subscription-transfer-item.request.json": {
+   "/properties/addresses/maxItems": "answer",
    "/properties/use/properties/orgs/maxItems": "open"
   },
   "contracts/api/org-subscription-transfer-get.response.json": {
@@ -6861,9 +6862,6 @@
    "/properties/addresses/maxItems": "answer"
   },
   "contracts/api/me-credential-put.request.json": {
-   "/properties/addresses/maxItems": "answer"
-  },
-  "contracts/api/org-subscription-transfer-item.request.json": {
    "/properties/addresses/maxItems": "answer"
   },
   "contracts/api/task-charges-people.response.json": {

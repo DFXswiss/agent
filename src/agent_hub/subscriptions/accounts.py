@@ -129,7 +129,7 @@ UPLOADED = (
 is ahead of the hub's: `same` compares it with the hub's time of the next write only, never with a device's."""
 
 
-def uploaded(  # noqa: PLR0917 - the parts of the one naming
+def uploaded(
     connection: Connection,
     owner: UUID,
     ref: str | None,

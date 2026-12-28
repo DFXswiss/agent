@@ -19,7 +19,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
-from agent_runner.crypto.subaddress import open_owner_address
+from agent_runner.crypto.subaddress import PROFILE_CLAIM, open_owner_address
 from agent_runner.crypto.wrap import unwrap_key
 from agent_runner.quota import program_account
 
@@ -75,7 +75,7 @@ def _token(claims: Any) -> str:
 
 NAMING_TOKEN = _token(
     {
-        program_account.PROFILE_CLAIM: {"email": "seat@example.com"},
+        PROFILE_CLAIM: {"email": "seat@example.com"},
         program_account.AUTH_CLAIM: {"chatgpt_account_id": "test-account-1"},
     }
 )
@@ -190,16 +190,19 @@ def test_bodies(kind: str, body: object, valid: bool) -> None:
     assert credentials.valid_body(kind, body) is valid
 
 
+def _held(hub: HubFake, account: User, kind: str) -> Any:
+    """The opened body of the record of `kind` the fake hub holds for the account."""
+    row = hub.credentials[(account.id, kind)]
+    return parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public()))
+
+
 def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: HubFake, account: User) -> None:
     """`credentials set-api-key --family openai` and `credentials set-subscription --family openai` store the second
     agent program's records sealed under the owner's `CK`, exactly like the first program's API key (the owner
     decision of 2026-12-14); a token out of form stores nothing."""
     key = "test-program-key-" + "q" * 20
     assert tool.run("credentials", "set-api-key", "--family", "openai", stdin=key)[1]["kind"] == "openai_api_key"
-    row = hub.credentials[(account.id, "openai_api_key")]
-    assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == {
-        "key": key
-    }
+    assert _held(hub, account, "openai_api_key") == {"key": key}
     assert (account.id, "anthropic_api_key") not in hub.credentials
     code, answer = tool.run(
         "credentials",
@@ -220,8 +223,7 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
         account.cred_keys[1], owner_id=account.id, epoch=1, record_id=record_id, sealed=sent["sealed"]
     )
     assert address == "gpt@example.com"
-    row = hub.credentials[(account.id, "openai_subscription")]
-    assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
+    assert _held(hub, account, "openai_subscription") == login_body
     # `credentials list` shows of the subscription login only its expiry (`creds.summary`), never the token
     code, listing = tool.run("credentials", "list")
     assert code == 0, listing
@@ -242,9 +244,8 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     again = STORED_TOKEN + "b"
     argv = ("credentials", "set-subscription", "--family", "openai", "--email", "gpt@example.com")
     assert tool.run(*argv, stdin=again)[0] == 0
-    row = hub.credentials[(account.id, "openai_subscription")]
     login_body = {"token": again, "email": "gpt@example.com", **kept}
-    assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
+    assert _held(hub, account, "openai_subscription") == login_body
     listing = tool.run("credentials", "list")[1]
     assert again not in json.dumps(listing)
 
@@ -265,8 +266,7 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     code, _ = tool.run("credentials", "set-api-key", "--family", "openai", stdin=REFUSED_KEY)
     assert code != 0
     assert stored() == before
-    row = hub.credentials[(account.id, "openai_subscription")]
-    assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
+    assert _held(hub, account, "openai_subscription") == login_body
     code, after = tool.run("credentials", "list")
     assert (code, after) == (0, listing)
     for text in (*stored().values(), json.dumps(after)):

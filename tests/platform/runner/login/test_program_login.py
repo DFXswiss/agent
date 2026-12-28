@@ -358,6 +358,7 @@ def test_a_login_is_stored_as_the_named_record(
     tmp_path: Path,
     stored: list[Any],
     monkeypatch: pytest.MonkeyPatch,
+    *,
     extra: dict[str, Any],
     expected: tuple[str | None, dict[str, Any]],
     org: bool,

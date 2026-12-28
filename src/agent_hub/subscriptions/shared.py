@@ -628,9 +628,7 @@ OWN_RECORD = (
     "(c.owner_id = {owner} AND EXISTS (SELECT 1 FROM hub.subscription_own_use ou WHERE ou.credential_id = c.id))"
 )
 """SQL over a record `c`: it serves the sessions of its owner `{owner}` as that person's own subscription."""
-FURTHER = (
-    f"(SELECT f.owner_id FROM hub.credential f WHERE f.id = u.credential_id AND f.kind IN ({_KINDS_SQL}) LIMIT 1)"
-)
+FURTHER = f"(SELECT f.owner_id FROM hub.credential f WHERE f.id = u.credential_id AND f.kind IN ({_KINDS_SQL}) LIMIT 1)"
 """Over a use `u` (`CANDIDATES`): its record when the rule may release it, with its owner - one probe of
 the primary key of `hub.credential` per use read, so no record is read beyond the uses a branch reads (a join the
 planner could build as a hash over every record would read them all)."""

@@ -10,6 +10,8 @@ from dataclasses import replace
 from datetime import timedelta
 from uuid import UUID
 
+import pytest
+
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.device.features import PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState

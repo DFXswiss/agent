@@ -102,7 +102,11 @@ describe('a move to an organization', () => {
     await moveBack(w.t.context, w.t.org, provider, FURTHER);
     expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['me', nobody]);
     // the change and both moves send it as the mirror
-    expect(writes(w).map((call) => (call.body as { use?: unknown }).use)).toEqual([nobody, nobody, { ...nobody, own: false }]);
+    expect(writes(w).map((call) => (call.body as { use?: unknown }).use)).toEqual([
+      nobody,
+      nobody,
+      { ...nobody, own: false },
+    ]);
   });
 
   it('writes the item once more without the use for a hub that does not know it', async () => {
@@ -230,38 +234,33 @@ describe('a move to an organization', () => {
   it.each([
     ['claude', body, false, 'TESSA@example.com'],
     ['openai', programBody, true, 'FIRST@example.com'],
-  ] as const)(
-    'compares the account of a further one of %s before any job',
-    async (provider, login, program, same) => {
-      const w = await filled();
-      const target = { provider, id: FURTHER };
-      await w.put(FURTHER, login({ email: same }), { program, own: true });
-      await expect(moveToOrg(w.t.context, w.t.org, target)).rejects.toMatchObject({ code: 'same_account' });
-      // the same address at the other provider is another account
-      await w.put(FURTHER, provider === 'claude' ? programBody({ email: same }) : body({ email: same }), {
-        program: !program,
-        own: true,
-      });
-      expect(starts(w)).toEqual([]);
-      expect(await moveToOrg(w.t.context, w.t.org, { provider: program ? 'claude' : 'openai', id: FURTHER })).toEqual(
-        [],
-      );
-      await moveBack(w.t.context, w.t.org, program ? 'claude' : 'openai', FURTHER);
-      // an own one whose address nobody can name does not move
-      const nameless = program ? login() : login({ email: null });
-      await w.put(FURTHER, nameless, { program, own: true });
-      await expect(moveToOrg(w.t.context, w.t.org, target)).rejects.toMatchObject({ code: 'address_required' });
-      // the organization's from before without one is of an unknown account: never a duplicate, but named
-      await w.put(FURTHER, nameless, { program });
-      const next = { provider, id: ELSEWHERE };
-      await w.put(ELSEWHERE, login({ email: 'next@example.com' }), { program, own: true });
-      expect(await moveToOrg(w.t.context, w.t.org, next)).toEqual([{ id: FURTHER, provider, code: 'no_address' }]);
-      // nor with one that does not open here
-      await moveBack(w.t.context, w.t.org, provider, ELSEWHERE);
-      await w.put(FURTHER, login({ email: 'next@example.com' }), { program, key: w.t.credKey });
-      expect(await moveToOrg(w.t.context, w.t.org, next)).toEqual([{ id: FURTHER, provider, code: 'decrypt_failed' }]);
-    },
-  );
+  ] as const)('compares the account of a further one of %s before any job', async (provider, login, program, same) => {
+    const w = await filled();
+    const target = { provider, id: FURTHER };
+    await w.put(FURTHER, login({ email: same }), { program, own: true });
+    await expect(moveToOrg(w.t.context, w.t.org, target)).rejects.toMatchObject({ code: 'same_account' });
+    // the same address at the other provider is another account
+    await w.put(FURTHER, provider === 'claude' ? programBody({ email: same }) : body({ email: same }), {
+      program: !program,
+      own: true,
+    });
+    expect(starts(w)).toEqual([]);
+    expect(await moveToOrg(w.t.context, w.t.org, { provider: program ? 'claude' : 'openai', id: FURTHER })).toEqual([]);
+    await moveBack(w.t.context, w.t.org, program ? 'claude' : 'openai', FURTHER);
+    // an own one whose address nobody can name does not move
+    const nameless = program ? login() : login({ email: null });
+    await w.put(FURTHER, nameless, { program, own: true });
+    await expect(moveToOrg(w.t.context, w.t.org, target)).rejects.toMatchObject({ code: 'address_required' });
+    // the organization's from before without one is of an unknown account: never a duplicate, but named
+    await w.put(FURTHER, nameless, { program });
+    const next = { provider, id: ELSEWHERE };
+    await w.put(ELSEWHERE, login({ email: 'next@example.com' }), { program, own: true });
+    expect(await moveToOrg(w.t.context, w.t.org, next)).toEqual([{ id: FURTHER, provider, code: 'no_address' }]);
+    // nor with one that does not open here
+    await moveBack(w.t.context, w.t.org, provider, ELSEWHERE);
+    await w.put(FURTHER, login({ email: 'next@example.com' }), { program, key: w.t.credKey });
+    expect(await moveToOrg(w.t.context, w.t.org, next)).toEqual([{ id: FURTHER, provider, code: 'decrypt_failed' }]);
+  });
 
   it.each([
     ['claude', body, false, 'TESSA@example.com', { kind: 'setup_token', email: null }],

@@ -32,6 +32,12 @@ from agent_hub.usage.polling import central_for, polls_for
 from agent_hub.wraps.rules import cred_epoch
 
 
+def measures_owner(connection: Any, *, owner: UUID, device: UUID, now: datetime, root_key: bytes) -> bool:
+    """The device is the one that measures the owner now (rule 2 of the module docstring): it alone seals the addresses
+    of the owner's stored records (`agent_hub.subscriptions.addresses.write_measured`, ADR-1892 section 6c)."""
+    return polls_for(connection, device, owner, now, binding.online_window(), central=measuring(connection, root_key))
+
+
 def may_renew(
     connection: Any, *, owner: UUID, device: UUID, epoch: int, header_text: str, now: datetime, root_key: bytes
 ) -> bool:

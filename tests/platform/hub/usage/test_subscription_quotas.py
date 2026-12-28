@@ -169,7 +169,7 @@ def test_every_subscription_names_its_state_by_the_rule_of_the_org_summary(meter
     soon, later = meter.hub.clock() + timedelta(hours=1), meter.hub.clock() + timedelta(days=2)
     failed = {"owner_id": writer.id, "subscription_id": used_up, "failure": "unreachable"}
     assert meter.status("quota", {**failed, "fetched_at": meter.time(-30)}, meter.low) == ("ok", None)
-    assert _states(writer) == dict.fromkeys((primary, used_up, free, unread))  # a failure is no reading: no state
+    assert _states(writer) == dict.fromkeys((unnamed, used_up, free, unread))  # a failure is no reading: no state
     # 5 hours used up, the week nearly free: exhausted until the 5 hours reset
     five = window("five_hour", 100, format_time(soon))
     assert _reading(meter, writer, used_up, five, window("seven_day", 13, format_time(later))) == ("ok", None)
@@ -205,7 +205,7 @@ def test_every_subscription_names_its_state_for_using_fable_only(meter: Meter) -
     soon, later = meter.hub.clock() + timedelta(hours=1), meter.hub.clock() + timedelta(days=2)
     failed = {"owner_id": writer.id, "subscription_id": fable_up, "failure": "unreachable"}
     assert meter.status("quota", {**failed, "fetched_at": meter.time(-30)}, meter.low) == ("ok", None)
-    assert _fable_states(writer) == dict.fromkeys((primary, fable_up, free))  # a failure is no reading: no state
+    assert _fable_states(writer) == dict.fromkeys((unnamed, fable_up, free))  # a failure is no reading: no state
     fable = window("weekly:Fable", 100, format_time(later))
     five = window("five_hour", 20, format_time(soon))
     assert _reading(meter, writer, fable_up, five, window("seven_day", 40, format_time(later)), fable) == ("ok", None)
