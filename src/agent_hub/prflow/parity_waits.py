@@ -42,7 +42,7 @@ next one of the same pull request, and `Drive.of` puts them in order as what sto
 decision (`coordinator.machine`), never by what the rows of a day happened to show: a test asks the machine itself, and
 a reason this table does not know fails one. Where the same reason stands in two cases of which one lets the order pass
 and no row says which it was, the order is `unsure`: such a case is not judged. A reason that forbids nothing is no
-cause of a missing order. What a running fix holds beside its own kind depends on the state of the head
+cause of a missing order. What a running fix or re-run holds beside its own kind depends on the state of the head
 (`BESIDE_FIX`), which the comparison reads from its own rows (`Said`).
 """
 
@@ -89,6 +89,8 @@ RERUN = machine.RERUN
 ALL = frozenset({"review_1", "review_2", "fix_review", "fix_checks", "conflict", RETRY})
 """The orders of the coordinator (`parity.ORDERS` and the re-run; a test keeps both equal)."""
 BUT_CONFLICT = ALL - {"conflict"}
+OF_CHECKS = ("review_2", "fix_checks", RETRY)
+"""The orders that need the light checks to be read, as green or as red."""
 
 
 class Held(NamedTuple):
@@ -153,15 +155,18 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
         },
     ),
     # a second start of a light run whose time limit ended it; in the step of the job `rerun` a red run ends the wait
-    machine.RERUN_PENDING: (_held("fix_checks"), {machine.RERUN: _held(unsure={"fix_checks"})}),
-    # in the step `checks`: the checks the coordinator read are not green, or it could not read them; the same while the
-    # fix of a red check stays the head's job and its checks are pending again (`_checking`)
+    machine.RERUN_PENDING: (_held("fix_checks"), {machine.RERUN: _held(OWN, unsure={"fix_checks"})}),
+    # in the step `checks`: the checks the coordinator read are not green; the same while the fix of a red check stays
+    # the head's job and its checks are pending again (`_checking`)
     **dict.fromkeys(
-        (
-            *(machine.CHECKS_HELD, machine.LIGHT_MISSING, machine.FORK_HEAD),
-            *("read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"),
-        ),
+        (machine.CHECKS_HELD, machine.LIGHT_MISSING, machine.FORK_HEAD),
         (_held("review_2"), {machine.FIXING: _held("review_2", OWN)}),
+    ),
+    # it has not read them: they count as pending to it whatever GitHub shows (`coordinator.store`, `wait_of`), and only
+    # a check it read as red is re-run or fixed (`_red`)
+    **dict.fromkeys(
+        ("read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"),
+        (_held(*OF_CHECKS), {machine.FIXING: _held(*OF_CHECKS, OWN)}),
     ),
     # this one also names a check run that goes hours after any fix was given (`_unpushed`)
     machine.CHECKS_PENDING: (_held("review_2"), {machine.FIXING: _held("review_2", OWN), machine.CONFLICT: EVERY}),
@@ -184,10 +189,12 @@ BESIDE_FIX: Mapping[tuple[str, str], str | None] = {
     (machine.FIX_REVIEW, "fix_checks"): REVIEW_2_FLAWED,
     (machine.FIX_REVIEW, RETRY): REVIEW_2_FLAWED,
     (machine.FIX_CHECKS, RETRY): None,  # the fix comes after the one re-run of the head (`_red`)
-    (machine.FIX_CHECKS, "review_1"): LIGHT_RED,  # a red check ends the wait for the reviews (`_ends_wait`)
+    # a red check ends the wait for the reviews (`_ends_wait`), and its re-run and its fix come before them
+    (machine.FIX_CHECKS, "review_1"): LIGHT_RED,
+    (machine.RERUN, "review_1"): LIGHT_RED,
 }
-"""The orders of another kind a delivered fix holds as it holds its own one, each only while the head shows that
-(None: always)."""
+"""The orders of another kind a delivered fix or re-run holds as it holds its own one, each only while the head shows
+that (None: always)."""
 UNDELIVERED: Mapping[str, Held] = {
     machine.CONFLICT: EVERY,  # its merge of the base brings a new head, which no other order would be for
     machine.ASK: Held(BUT_CONFLICT, frozenset({"conflict"})),
@@ -209,6 +216,7 @@ ADR-3486; a test keeps both equal), which the coordinator writes with its next p
 UNLED = frozenset(
     {
         (machine.FIX_CHECKS, "review_1"),
+        (machine.RERUN, "review_1"),
         *((machine.CONFLICT, kind) for kind in ("fix_review", "fix_checks", RETRY)),
     }
 )
@@ -300,6 +308,13 @@ class Standing(NamedTuple):
                 return True
             unsure = unsure or shown is not False
         return None if unsure else False
+
+    def reviews(self, kind: str, head: str, at: datetime) -> bool:
+        """While this stands at `at`, a session has the coordinator's job of the review `kind` for `head`, and no row
+        leaves open when it was given or whether it still ran: the hub led, so an ended reason would have a row."""
+        runs = self.job is None and self.reason in (machine.REVIEW_RUNNING, machine.TURN_OPEN)
+        mine = (self.step, self.own, self.head) == (kind, kind, head) and self.given is not None
+        return runs and mine and any(begin <= at and (end is None or at < end) for begin, end in self.led)
 
     def _unled(self, kind: str, head: str, fact: Callable[[str], bool | None]) -> bool | None:
         """`held` while the hub does not lead (module docstring): a job no session got yet holds every order of its

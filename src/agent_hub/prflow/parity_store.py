@@ -28,7 +28,7 @@ own. The target is the repository's row; the detail names the repository (a priv
 - `counted`: the cases of a kind, result and cause; of an unexplained one also how many of them have no row of their own
   (`unlisted`);
 - `difference`: one unexplained case with its number, head, kind, cause and time, at most `LISTED`, of which every kind
-  and cause has a fair share (`_listed`);
+  and cause has a fair share (`_listed`); of a write that was lost also the code it ended with (`outcome`);
 - `unread`: a pull request that was not judged, at most `LISTED`;
 - `failed`, a transaction of its own with the audit result `failed`: the comparison of the day ended with an error,
   named by its class; once until the repository has another row, however often it fails. It is no result of the day;
@@ -704,6 +704,8 @@ def rows_of(
             "kind": case.kind,
             "cause": case.cause,
             "happened_at": format_time(case.at),
+            # a code by the CHECK of `hub.core_pull_intent_run.outcome`, never a text
+            **({} if case.outcome is None else {"outcome": case.outcome}),
         }
         for number, case in listed
     ]

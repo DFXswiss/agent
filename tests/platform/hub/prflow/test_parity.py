@@ -663,6 +663,28 @@ EXPLAINED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
         ),
         {("ci_rerun", "explained", "run_shared")},
     ),
+    "ordered_before": (
+        AGENT,
+        _steps(
+            lambda s: s.seen("light_pending"),
+            lambda s: s.review(1, YESTERDAY),
+            lambda s: s.run(1, _at(-40), _at(-5), event="pull_request"),
+            lambda s: s.job("review_2", _at(-13)),
+            lambda s: s.job(None, _at(-11), step="review_2"),  # a session got it
+            lambda s: s.job(None, _at(-10.9), step="review_2", reason="turn_open"),
+            lambda s: s.job(None, _at(-5.5), step="review_2", reason="review_running"),
+            lambda s: s.intent("review_2"),
+            lambda s: s.request("merge_order", _at(0.2)),
+            lambda s: s.merge(_at(0.2)),
+            lambda s: s.job(None, _at(1), step="review_2", reason="turn_open"),
+            lambda s: s.closed(_at(2.7)),
+        ),
+        {
+            ("review_2", "explained", "ordered_before"),
+            ("review_2", "explained", "light_not_green"),
+            ("merge_request", "explained", "person_merge"),
+        },
+    ),
     "review_carried": (
         OWN,
         _steps(lambda s: s.job(None, AT), lambda s: s.intent("review_1"), lambda s: s.carried(1, _at(1))),
@@ -2145,6 +2167,8 @@ def test_a_day_is_compared_and_its_result_reads_in_the_default_workgroup(
     listed = {(d["number"], d["head"], d["kind"], d["cause"]) for d in details if d["event"] == "difference"}
     differences = {(kind, cause) for kind, result, cause in expected if result == "unexplained"}
     assert listed == {(7, AT_ANOTHER_HEAD.get((name, *about), A), *about) for about in differences}
+    lost = [(d["cause"] == "write_failed", "outcome" in d) for d in details if d["event"] == "difference"]
+    assert all(failed is named for failed, named in lost)
 
 
 def test_the_mirror_says_itself_which_heads_it_does_not_prove() -> None:

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
@@ -33,6 +34,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.audit.detail_schemas import DETAIL_SCHEMAS
 from agent_hub.automerge.rules import checks
 from agent_hub.prflow import facts, parity, parity_store, parity_waits, plan, routes, unled
 from agent_hub.prflow import runs as own_runs
@@ -1927,6 +1929,41 @@ def test_the_merge_explains_no_review_2_nobody_gave(
     assert _judged("review_2", given) == [("agree", "matched")]
 
 
+HAS_REVIEW_2 = Standing(_at(-12), "review_2", "review_running", None, A, "review_2", _at(-13))
+
+
+@pytest.mark.parametrize(
+    ("stood", "more", "expected"),
+    [
+        ({}, {}, ("explained", "ordered_before")),
+        ({"reason": "turn_open"}, {}, ("explained", "ordered_before")),
+        ({"job": "review_2", "reason": None}, {}, NOTHING),  # no session had it
+        ({"given": None}, {}, NOTHING),  # a row told of it again, and none says since when it was given
+        ({"reason": "review2_unread"}, {}, NOTHING),
+        ({"head": B}, {}, NOTHING),
+        ({"step": "review_1", "own": "review_1"}, {}, NOTHING),
+        ({"at": _at(0.1)}, {}, NOTHING),  # not yet when the planner recorded the step
+        ({"led": ()}, {}, NOTHING),  # an ended reason would have no row
+        ({"led": ((parity.EVER, _at(-1)),)}, {}, NOTHING),
+        ({"led": ((_at(-1), None),)}, {}, ("explained", "ordered_before")),
+        ({}, {"reviews": (Review(2, A, _at(-10), "invalid"),)}, NOTHING),  # what came of it, before the planner's step
+        ({}, {"reviews": (Review(2, B, _at(-10), "invalid"),)}, ("explained", "ordered_before")),
+        ({}, {"changes": (Change("head", _at(-8), A, B), Change("head", _at(-7), B, A))}, NOTHING),  # another stay
+    ],
+)
+def test_a_review_2_a_session_had_before_the_planners_step_answers_it_past_the_merge(
+    stood: dict[str, Any], more: Rows, expected: tuple[str, str]
+) -> None:
+    """The coordinator gave it at -13 minutes, before the light checks were green to the planner, and the merge came
+    seconds after the planner's step. Only rows that prove all of it explain the step; the job from before the state
+    keeps the case of its own it always had, so an order that came too early is never hidden."""
+    state: Rows = {"reviews": (Review(1, A, _at(-300)),), "runs": _both(-40, -5)}
+    drive = Drive((Standing(parity.EVER, "observe"), HAS_REVIEW_2._replace(**stood)))
+    rows = (_intent("review_2"), _merged(0.2, A), _job("review_2")(-13, A), more)
+    found = _judged("review_2", _history("review_2", *rows, state=state, drives=(drive,)))
+    assert (found[0], found[-1]) == (NO_INTENT, expected)
+
+
 @pytest.mark.parametrize("name", ["review_1", "review_2"])
 @pytest.mark.parametrize("end", ["head", "closed", "merged"])
 def test_only_the_merge_and_only_a_review_2_goes_on_after_the_end(name: str, end: str) -> None:
@@ -2826,6 +2863,21 @@ def test_every_kind_and_cause_has_a_fair_share_of_the_rows_and_the_rest_is_count
     assert (last["event"], last["listed"], last["unread"]) == ("compared", sum(listed), 8)
     assert last["unlisted"] == sum(left.values()) + 2
     assert [d["event"] for d in details].count("unread") == 6
+
+
+@pytest.mark.parametrize("outcome", ["failed", "refused:github_403", "refused:unsent_throttled", "done", "stale"])
+def test_the_row_of_a_lost_write_names_the_code_it_ended_with(outcome: str) -> None:
+    """Eighty starts of a day were `write_failed`, and no row said what GitHub had answered."""
+    history = _history("ci_dispatch", _intent("ci_dispatch", "claimed", outcome))
+    cases = parity.judge(history, AT, AT + timedelta(days=1))
+    repo = parity_store.Repo(UUID(int=1), UUID(int=2), "a/b", "a/b", UUID(int=3))
+    rows = parity_store.rows_of(repo, AT.date(), AT, [(7, case) for case in cases], judged=1, unread=())
+    found = [(row.detail["cause"], row.detail.get("outcome")) for row in rows if row.detail["event"] == "difference"]
+    lost = {"done": [("nothing_followed", None)], "stale": []}
+    assert found == lost.get(outcome, [("write_failed", outcome)])
+    pattern = DETAIL_SCHEMAS["pr.parity"]["properties"]["outcome"][0]["pattern"]
+    assert all(code is None or re.search(pattern, str(code)) for _, code in found)
+    assert all("outcome" not in row.detail for row in rows if row.detail["event"] != "difference")
 
 
 def test_only_an_intent_itself_reads_when_it_was_recorded() -> None:

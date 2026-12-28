@@ -82,6 +82,9 @@ GOING: tuple[tuple[dict[str, Any], timedelta], ...] = (
 )
 """What still goes a minute and hours after a fix was given."""
 AGAIN: dict[str, Any] = {"ci": "pending", "light_ran": True}
+CHECKED = ("review_2", "fix_checks", RETRY)
+UNSEEN = ("read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet")
+"""Why the coordinator has not read the checks of a head."""
 
 
 class Wait(NamedTuple):
@@ -132,10 +135,18 @@ WAITS: tuple[Wait, ...] = (
         Wait(delivered(_given("fix_checks")), {"ci": "failure", **more}, later, ("review_1", "fix_checks", RETRY))
         for more, later in GOING
     ),
-    # the checks of the head are pending again while the fix of a red one runs, or cannot be read
+    # and so does the re-run of a red check, which comes before the first Review 1 like its fix
+    Wait(delivered(_given(RETRY)), {"ci": "failure", "rerun": ((5, 1),)}, kinds=("review_1", RETRY)),
+    # the checks of the head are pending again while the fix of a red one runs
     *(
-        Wait(delivered(_given("fix_checks")), {**AGAIN, "wait": why}, MINUTE, ("review_2", "fix_checks", RETRY))
-        for why in (("checks_pending", None, ()), ("light_missing", None, ()), ("read_failed", "http_502", ()))
+        Wait(delivered(_given("fix_checks")), {**AGAIN, "wait": (why, None, ())}, MINUTE, CHECKED)
+        for why in ("checks_pending", "light_missing")
+    ),
+    # the coordinator has not read them, so they count as pending to it whatever GitHub shows
+    *(
+        Wait(state, {**AGAIN, "wait": (why, None, ())}, MINUTE, CHECKED)
+        for why in UNSEEN
+        for state in (State(), delivered(_given("fix_checks")))
     ),
     *(Wait(delivered(_given("conflict")), {"mergeable": "unknown", **more}, later) for more, later in GOING[1:]),
 )
@@ -190,8 +201,25 @@ def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_
                 assert held is not True, (at, reason, own, kind)
     named = {"no_change_yet", "change_unread", "turn_open", "work_running", "review_running", "auto_fix"}
     named |= {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "person_asked", "checks_pending"}
-    named |= {"light_missing", "read_failed"}
+    named |= {"light_missing", "rerun_pending", *UNSEEN}
     assert seen >= named
+
+
+@pytest.mark.parametrize("why", UNSEEN)
+@pytest.mark.parametrize("at", ["checks", "observe", "fixing"])
+def test_checks_the_coordinator_has_not_read_are_neither_red_nor_green_to_it(at: str, why: str) -> None:
+    """GitHub showed a red check for hours that no read of the coordinator had brought: it could order nothing of it."""
+    one = Standing(NOW, at, why)
+    assert [kind for kind in WANTS if one.held(kind, HEAD, lambda fact: True)] == ["review_2", "fix_checks", RETRY]
+
+
+def test_the_re_run_of_a_red_check_holds_the_first_review_as_long_as_it_is_red() -> None:
+    """The review comes once the check runs again, or is no longer red."""
+    one = Standing(NOW, "rerun", "rerun_pending", None, HEAD, machine.RERUN, NOW)
+    said = [one.held("review_1", HEAD, {LIGHT_RED: red}.get) for red in (True, False, None)]
+    assert said == [True, False, None]
+    assert one.held("review_1", HEAD, lambda fact: True, leads=False) is None
+    assert Standing(NOW, "rerun", "checks_pending", None, HEAD, machine.RERUN, NOW).held("review_1", HEAD) is False
 
 
 def test_while_the_hub_does_not_lead_only_a_job_holds_an_order_and_nothing_is_free() -> None:
@@ -347,6 +375,8 @@ def test_a_running_fix_holds_the_orders_the_state_of_the_head_says(reason: str) 
     """Of what no kept row says the case is not judged, and of work that may not be the fix's never explained."""
     sure = None if reason == "work_running" else True
     for (own, kind), fact in parity_waits.BESIDE_FIX.items():
+        if own == machine.RERUN:  # a step of its own, in the test above
+            continue
         one = Standing(NOW, "fixing", reason, None, HEAD, own)
         asked: list[str] = []
 

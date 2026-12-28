@@ -127,6 +127,8 @@ the step where there is none (`no_coordinator`). It is explained where in each o
 coordinator's own code forbids the order stood without a gap from at most a pass after its begin to its end
 (`coordinator_waited`); it stays a difference where the rows name none for a part of one. A Review 2 is owed past
 the merge (ADR-1153): neither the merge nor a wait that stood until then explains one nobody gave (`_over`, `_waits`).
+Only a Review 2 of the head the coordinator had given before the planner recorded the step, and that a session still had
+then, does (`ordered_before`).
 A re-run the hub does not send itself is the coordinator's order as well, so one nothing followed is judged the same.
 
 **The states**: since when the planner orders a step, until when, and what it waits for beyond the state.
@@ -234,6 +236,11 @@ EXPLAINED: Mapping[str, tuple[str, str]] = {
         "ADR-1417 section 3",
         "The coordinator's kept rows show a wait, an open conflict job or a question to a person that by its own rules"
         " forbids this order of the head, all the time it drove the pull request while the state of the order stood.",
+    ),
+    "ordered_before": (
+        "ADR-1417 section 3",
+        "The coordinator had given its Review 2 of the head before the planner recorded the step, and a session still"
+        " had that job then: the order was given, whatever came of it after the merge.",
     ),
     "review_carried": (
         "ADR-2930 section 12",
@@ -444,8 +451,13 @@ class Intent:
     def recorded_by(self, at: datetime) -> bool:
         return self.recorded <= at
 
+    @property
+    def lost(self) -> str | None:
+        """The code its write ended with where it was refused or failed (`failed`, `refused:<code>`)."""
+        return max((o for o in self.outcomes if o == "failed" or o.startswith("refused:")), default=None)
+
     def case(self, result: str, cause: str) -> Case:
-        return Case(self.kind, self.head, self.recorded, result, cause)
+        return Case(self.kind, self.head, self.recorded, result, cause, self.lost if cause == WRITE_FAILED else None)
 
 
 class Made(NamedTuple):
@@ -585,6 +597,8 @@ class Case:
     at: datetime
     result: str
     cause: str
+    outcome: str | None = field(default=None, compare=False)
+    """The code the hub's own write ended with, where that is the difference (`Intent.lost`)."""
     event: datetime | None = field(default=None, compare=False)
     """When the hub saw the merge an intent is judged by, which is a case of its own at that time as long as it is a
     difference: the same event in every comparison, of whatever day (`judge_again`)."""
@@ -685,7 +699,7 @@ def _lost(intent: Intent) -> tuple[str, str] | None:
     """The result of an intent whose write by the hub ended without being carried out; None for every other one."""
     if _done(intent):
         return None
-    if any(o == "failed" or o.startswith("refused:") for o in intent.outcomes):
+    if intent.lost is not None:
         return FAILED
     return STALE if "stale" in intent.outcomes else None
 
@@ -1158,12 +1172,14 @@ def _drove(history: History, intent: Intent) -> Driven | str:
 def _held_back(history: History, intent: Intent, drove: Driven) -> tuple[str, str]:
     """The result of an order nothing followed and nothing but a wait of the coordinator can explain, at each time it
     was owed. A Review 2 is owed past the merge, when the coordinator waits no more: a wait explains one whose state
-    stood at the merge only where the coordinator had let go of the pull request before."""
+    stood at the merge only where the coordinator had let go of the pull request before; else only its own job for it
+    does (`_ordered_before`)."""
     left = _left(history, intent.head, intent.sent)
     if drove.stood[-1][1] is None and left is not None:  # merged (`_over`)
         last = drove.drive.at(left)
         if last is None or last.step not in {*parity_waits.LET_GO, parity_waits.UNREAD}:
-            return UNEXPLAINED, NOTHING_FOLLOWED
+            before = _ordered_before(history, intent, drove.drive)
+            return (EXPLAINED_RESULT, "ordered_before") if before else (UNEXPLAINED, NOTHING_FOLLOWED)
     drive = drove.drive.cleared(c.at for c in history.changes if c.kind == "mergeable" and c.new != "conflict")
     shown = partial(_shown, history, intent.head)
     came = _came(history, intent.head, intent.sent)
@@ -1173,6 +1189,17 @@ def _held_back(history: History, intent: Intent, drove: Driven) -> tuple[str, st
     if drove.cut:
         return NOT_JUDGED_RESULT, "jobs_cut"
     return (NOT_JUDGED_RESULT, parity_waits.NOT_SAID) if None in said else (EXPLAINED_RESULT, "coordinator_waited")
+
+
+def _ordered_before(history: History, intent: Intent, drive: Drive) -> bool:
+    """A session had the coordinator's Review 2 of the head when the planner recorded `intent`, given in the same stay
+    and without a Review 2 of the head since: the order was given, only before the planner saw its state."""
+    stands = drive.at(intent.sent)
+    if stands is None or stands.given is None or not stands.reviews(intent.kind, intent.head, intent.sent):
+        return False
+    given = stands.given
+    came = any(r.run == 2 and r.head == intent.head and given <= r.at <= intent.sent for r in history.reviews)
+    return not came and _stay_of(history, intent.head, given) == _stay_of(history, intent.head, intent.sent)
 
 
 def _shown(history: History, head: str, fact: str, *, since: datetime, until: datetime | None) -> bool | None:
