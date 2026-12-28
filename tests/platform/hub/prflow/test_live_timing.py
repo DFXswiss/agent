@@ -27,6 +27,7 @@ without a clock.
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -158,6 +159,26 @@ def planned(monkeypatch: pytest.MonkeyPatch) -> None:
     for name, value in PLANNED.items():
         monkeypatch.setattr(module, name, value)
     monkeypatch.setattr(module, "_each_call", _once)
+    monkeypatch.setattr(module, "quiet", _vacuumed)
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+def _enters(plan: list[Any], index: str, *conditions: str) -> None:
+    """Every scan of `index` in the rows of `plan` enters it by `conditions`: the line below the scan is its
+    `Index Cond` and holds each of them, so a walk of the whole index that only names it fails."""
+    lines = [str(row[0]) for row in plan]
+    keys = [lines[number + 1] for number, line in enumerate(lines[:-1]) if re.search(rf"\b{index}\b", line)]
+    assert keys != [], "\n".join(lines)
+    for key in keys:
+        assert key.strip().startswith("Index Cond: "), "\n".join(lines)
+        assert [condition for condition in conditions if condition not in key] == [], "\n".join(lines)
 
 
 def _once(_label: str, call: Callable[[], object]) -> None:
@@ -377,8 +398,8 @@ def _statements(
     params = (start, start, UUID(int=0), list(live.ORDER[-1]), live.LIVE_LIMIT)
     first = writer.execute(live._PENDING, params).fetchall()
     assert len(first) == live.LIVE_LIMIT
-    plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + live._PENDING, params).fetchall())
-    assert "core_pull_intent_recorded" in plan
+    plan = writer.execute("EXPLAIN " + live._PENDING, params).fetchall()
+    _enters(plan, "core_pull_intent_recorded", "(recorded_at > ")
     _each_call("pending read", lambda: writer.execute(live._PENDING, params).fetchall())
     # the next page of a pass after a full page of deferred intents (`live.PAGES`)
     page = (start, first[-1][7], first[-1][8], list(live.ORDER[-1]), live.LIVE_LIMIT)
@@ -431,8 +452,8 @@ def _statements(
     quiet(migrated_db, "hub.core_pull_intent")
     starts = (start, start, UUID(int=0), dispatch.LIMIT)
     assert len(writer.execute(dispatch._PENDING, starts).fetchall()) == dispatch.LIMIT
-    plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + dispatch._PENDING, starts).fetchall())
-    assert "core_pull_intent_start" in plan
+    plan = writer.execute("EXPLAIN " + dispatch._PENDING, starts).fetchall()
+    _enters(plan, "core_pull_intent_start", "(recorded_at > ")
     _each_call("dispatch pending read", lambda: writer.execute(dispatch._PENDING, starts).fetchall())
     for measured in (_own_reruns, _hub_readies, _unclear_starts):
         measured(writer, owner, repo, now)
@@ -445,7 +466,7 @@ def _statements(
 
 
 @pytest.mark.usefixtures("planned")
-def test_every_statement_of_the_live_job_and_its_assessor_answers_rightly_and_reads_by_its_index(
+def test_every_statement_of_the_live_job_answers_rightly_and_both_pending_reads_enter_their_index(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     _statements(writer, owner, clock, migrated_db)
