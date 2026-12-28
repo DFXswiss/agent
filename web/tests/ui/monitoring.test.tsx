@@ -859,7 +859,10 @@ describe('chart panel', () => {
     await cards();
     const first = within(device(DEV));
     fireEvent.click(first.getAllByTestId('monitoring.device.charts-toggle')[0]!);
-    const panel = within(await first.findByTestId('monitoring.charts'));
+    const charts = await first.findByTestId('monitoring.charts');
+    // the panel takes its own line and may be narrower than the range switch, so no chart runs past the row (ADR-3757)
+    expect(charts.parentElement).toHaveClass('min-w-0', 'basis-full');
+    const panel = within(charts);
     // what the hub read for the range, once its first chart is loaded
     expect(await panel.findByTestId('monitoring.range.source')).toHaveTextContent('Raw samples, one point per 15 s');
     const cpu = await waitFor(() => panel.getAllByTestId('monitoring.chart').find((n) => n.dataset.chart === 'cpu')!);

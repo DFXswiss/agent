@@ -82,7 +82,9 @@ function Header(props: { readonly item: Sampled; readonly prefix: string; readon
   );
 }
 
-/** The button "Charts" of an entity and its panel (the full width of the row below the buttons). */
+/** The button "Charts" of an entity and its panel (the full width of the row below the buttons). `min-w-0`: without it
+ *  the panel, a flex item, is at least as wide as its widest content (the range switch, `w-max`), and on a phone its
+ *  charts ran past the right edge of the row (ADR-3757); with it the range switch wraps and every chart fits. */
 export function Charts(props: {
   readonly kind: 'device' | 'vm' | 'session' | 'workvm';
   readonly id: string;
@@ -101,7 +103,7 @@ export function Charts(props: {
       >
         {t(props.open ? 'monitoring.charts.hide' : 'monitoring.charts.show')}
       </Toggle>
-      <div id={panel} className="basis-full">
+      <div id={panel} className="min-w-0 basis-full">
         {props.open && <EntityCharts kind={props.kind} id={props.id} />}
       </div>
     </>
