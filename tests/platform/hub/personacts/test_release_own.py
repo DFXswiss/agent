@@ -413,7 +413,7 @@ def test_a_merge_on_github_while_the_platforms_merge_was_refused_is_rolled_out(c
     release.merged_on_github()
     signature = release.key.approve(release.text)
     status, body = release.approve("merged_on_github", rollout=True, signature=signature)
-    assert (status, body["merge_request"]["state"]) == (200, "merged"), body
+    assert (status, body["merge_request"]["state"], body["own_act"]) == (200, "merged", True), body
 
 
 def test_an_open_release_is_not_rolled_out_by_a_plain_approval_after_the_merge(checkpoints: Checkpoints) -> None:

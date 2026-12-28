@@ -13379,6 +13379,10 @@
               "type": "null"
             }
           ]
+        },
+        "own_act": {
+          "type": "boolean",
+          "description": "the merge request is the approving person's own act on GitHub (ADR-3726): their account merges the pull request, or merged it before the approval, so no GitHub approval is waited for; absent from older hubs"
         }
       },
       "required": [

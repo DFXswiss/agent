@@ -1,0 +1,463 @@
+// "With your GitHub account" on the page of a pull request (ADR-3726, rule E-102): beside what the platform refuses, a
+// person does what GitHub lets them do - merge, mark ready, approve, close, reopen, run a workflow again or start one.
+//
+// - The page of every pull request mounts it, linked by a task or not. It asks every organization of the person; one that
+//   does not keep the pull request answers `404`, shows nothing and is not asked again until the page is opened anew.
+// - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
+//   to the hub from the person's sealed record when the hub does not know it (`nameAccount`), once.
+// - An act GitHub would refuse has no button: the wrong state shows nothing, a conflict or missing facts say why, a
+//   missing right says so once. Every other one is offered, with the number of open conditions it passes over, and is
+//   confirmed in a dialog that lists them all (`ActDialog.tsx`).
+// - The newest acts with their state, read again every `EVERY_MS` while the page is visible, faster while one is being
+//   written. What GitHub made of an act shows the page of the pull request itself.
+// - A release of DFXswiss/agent is merged with its approval (`ui/release`): the answer names the workgroup it is given
+//   in, which the page hands to the release action (`onPlaces`), so that needs neither a merge grant nor a linked task.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { meOrgs } from '../../core/account/session';
+import type { PullRef } from '../../core/pulls/address';
+import {
+  loadActs,
+  loadRuns,
+  nameAccount,
+  type Offer,
+  type Order,
+  type PersonAct,
+  type PersonActs as Answer,
+  type Run,
+  WORKFLOW,
+} from '../../core/personacts/acts';
+import { CARD_SECTION, CARD_TITLE, FORM_LABEL } from '../calm/Card';
+import { Disclosure } from '../calm/Disclosure';
+import { Info, InfoField, InfoRow } from '../calm/Info';
+import { OverviewList } from '../calm/Overview';
+import { StateLabel } from '../calm/StateLabel';
+import { TimeLabel } from '../calm/TimeLabel';
+import { useFreshReload } from '../hooks/useFreshReload';
+import { useStore } from '../hooks/useStore';
+import { useI18n } from '../i18n';
+import type { RowProps } from '../lists/WindowedList';
+import { Again, PersonName } from '../merges/parts';
+import { SETTINGS_PAGES } from '../settings/pages';
+import { BUTTON as KIT_BUTTON, FIELD } from '../screens/members/ActionDialog';
+import { useDirectory } from '../screens/tasks/hooks';
+import { useAppEnv } from '../shell/context';
+import { ActDialog, type Asked, useActLabel } from './ActDialog';
+import { Conditions, reasonText } from './words';
+import '../../core/i18n/lazy/acts';
+
+/** How often the page reads again while it is visible, and while an act is being written. */
+export const EVERY_MS = 30_000;
+export const WAITING_MS = 3_000;
+const BUTTON = `${KIT_BUTTON} disabled:opacity-50`;
+const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
+const SHORT = 12;
+/** The refusals that say only that the pull request is in another state than the act needs, or that another place of the
+ *  page has the act: nothing to show. */
+const SILENT: readonly string[] = ['not_open', 'not_closed', 'not_draft', 'own_pull', 'release_approval_required'];
+/** The refusals the line of the person's right says for every act at once. */
+const OF_THE_RIGHT: readonly string[] = ['account_unknown', 'right_unread'];
+
+/** A workgroup of the release action (`ReleaseSection.tsx`). */
+export interface OwnPlace {
+  readonly org: string;
+  readonly wg: string;
+}
+
+type Read = { readonly kind: 'loading' | 'absent' | 'failed' } | { readonly kind: 'ready'; readonly answer: Answer };
+
+/** The acts of one organization (module comment); `connected` is false once the person turned out to have no account. */
+function useActs(org: string, pull: PullRef) {
+  const { app } = useAppEnv();
+  const [read, setRead] = useState<Read>({ kind: 'loading' });
+  const [connected, setConnected] = useState(true);
+  const absent = useRef(false);
+  const newest = useRef(0);
+  const reload = useCallback(() => {
+    if (absent.current) return;
+    newest.current += 1;
+    const mine = newest.current;
+    loadActs(app.tasks, org, pull).then(
+      (answer) => {
+        if (mine !== newest.current) return;
+        absent.current = answer === null;
+        setRead(answer === null ? { kind: 'absent' } : { kind: 'ready', answer });
+      },
+      () => mine === newest.current && setRead({ kind: 'failed' }),
+    );
+  }, [app, org, pull]);
+  useEffect(() => {
+    reload();
+    return () => {
+      newest.current += 1;
+    };
+  }, [reload]);
+  useFreshReload(app.store, reload, EVERY_MS);
+  const answer = read.kind === 'ready' ? read.answer : null;
+  const waiting = answer !== null && answer.newest.some((item) => item.state === 'waiting');
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setInterval(reload, WAITING_MS);
+    return () => clearInterval(timer);
+  }, [waiting, reload]);
+  // the hub does not know the account: the page names it once, and the hub reads its right in the background
+  const unknown = answer?.right.reason === 'account_unknown';
+  useEffect(() => {
+    if (!unknown) return;
+    nameAccount(app.tasks).then(
+      (found) => (found ? reload() : setConnected(false)),
+      // a record that does not open here says nothing: the line of the right keeps saying that it is unknown
+      () => undefined,
+    );
+  }, [app, unknown, reload]);
+  return { read, reload, connected };
+}
+
+/** The person's right on GitHub, and what they do when the hub does not know it. */
+function RightLine({ answer, connected }: { readonly answer: Answer; readonly connected: boolean }) {
+  const { t } = useI18n();
+  const { role, reason } = answer.right;
+  return (
+    <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.right" data-role={role} data-reason={reason}>
+      <span>
+        <span className="text-gray-600">{t('acts.role')}</span> <strong>{t(`acts.role.${role ?? 'unread'}`)}</strong>
+      </span>
+      {reason !== null && (
+        <span className="text-gray-700">{t(connected ? 'acts.right.waiting' : 'acts.right.unconnected')}</span>
+      )}
+      {!connected && reason !== null && (
+        <Link className={LINK} to={SETTINGS_PAGES.connections} data-testid="acts.connect">
+          {t('acts.connect')}
+        </Link>
+      )}
+    </div>
+  );
+}
+
+/** Why an act has no button, with what else holds it. */
+function Held({ offer }: { readonly offer: Offer }) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-1 text-sm"
+      data-testid={`acts.held.${offer.act}`}
+      data-reason={offer.refusal}
+    >
+      <span className="font-medium">{t('acts.held', { act: t(`acts.do.${offer.act}`) })}</span>
+      <span className="text-gray-700">{reasonText(t, offer.refusal!)}</span>
+    </div>
+  );
+}
+
+const RING = { waiting: 'work', done: 'ok', failed: 'bad' } as const;
+
+type ActItem = PersonAct & { readonly org: string };
+const actKey = (item: ActItem): string => item.id;
+
+function ActRow({ item }: RowProps<ActItem>) {
+  const { t } = useI18n();
+  const unclear = item.outcome === 'act_unclear' || item.outcome === 'act_unanswered';
+  return (
+    <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.row" data-act={item.act}>
+      <span className="flex min-w-0 flex-wrap items-center gap-x-4">
+        <StateLabel
+          label={t(`acts.state.${unclear ? 'unclear' : item.state}`)}
+          ring={unclear ? 'wait' : RING[item.state]}
+          code={item.state}
+        />
+        <span>{t(`acts.do.${item.act}`)}</span>
+        <PersonName org={item.org} id={item.person_id} testId="acts.row.person" />
+        <TimeLabel at={Date.parse(item.created_at)} testId="acts.row.at" />
+      </span>
+      {item.outcome !== null && item.outcome !== 'done' && (
+        <span className="text-red-800" data-testid="acts.row.reason" data-reason={item.outcome}>
+          {reasonText(t, item.outcome)}
+        </span>
+      )}
+      {item.passed_over.length > 0 && (
+        <Disclosure summary={t('acts.passed', { count: String(item.passed_over.length) })} testId="acts.row.passed">
+          <Conditions codes={item.passed_over} testId="acts.row.conditions" />
+        </Disclosure>
+      )}
+    </div>
+  );
+}
+
+/** GitHub's words for a run, in the order of what they say: the conclusion of a completed one, else its status. */
+const RUNS: readonly string[] = ['success', 'failure', 'cancelled', 'skipped', 'timed_out', 'queued', 'in_progress'];
+const RUN_RING: Readonly<Record<string, 'ok' | 'bad' | 'cancel' | 'wait' | 'work'>> = {
+  success: 'ok',
+  failure: 'bad',
+  timed_out: 'bad',
+  cancelled: 'cancel',
+  skipped: 'cancel',
+  in_progress: 'work',
+};
+
+type RunItem = Run & { readonly repo: string; readonly onAgain: () => void };
+const runKey = (item: RunItem): string => String(item.id);
+
+function RunRow({ item }: RowProps<RunItem>) {
+  const { t } = useI18n();
+  const state = item.conclusion ?? item.status;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm" data-testid="acts.run" data-run={item.id}>
+      <StateLabel
+        label={t(`acts.run.${RUNS.includes(state) ? state : 'other'}`)}
+        ring={RUN_RING[state] ?? 'wait'}
+        code={state}
+      />
+      <a
+        className={`${LINK} min-w-0 [overflow-wrap:anywhere]`}
+        href={`https://github.com/${item.repo}/actions/runs/${item.id}`}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {item.workflow ?? item.id}
+      </a>
+      <code className="font-mono text-xs">{item.head_sha.slice(0, SHORT)}</code>
+      <TimeLabel at={Date.parse(item.created_at)} testId="acts.run.at" />
+      {item.conclusion !== null && (
+        <button type="button" className={BUTTON} onClick={item.onAgain} data-testid="acts.run.again">
+          {t('acts.do.rerun')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The runs of the head branch, each to run again, and the start of a workflow on it. */
+function Runs({
+  org,
+  answer,
+  onAsk,
+}: {
+  readonly org: string;
+  readonly answer: Answer;
+  readonly onAsk: (order: Order, target: string) => void;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const { repo, head } = answer;
+  const [found, setFound] = useState<Awaited<ReturnType<typeof loadRuns>> | 'failed' | null>(null);
+  const [workflow, setWorkflow] = useState('');
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let live = true;
+    loadRuns(app.tasks, org, repo, head).then(
+      (runs) => live && setFound(runs),
+      () => live && setFound('failed'),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org, repo, head, round]);
+  const named = workflow.trim();
+  if (found === null) return null;
+  if (found === 'failed')
+    return (
+      <div role="alert" className="flex flex-col text-sm" data-testid="acts.runs.failed">
+        <span className="text-red-800">{t('acts.runs.failed')}</span>
+        <Again onClick={() => setRound((value) => value + 1)} testId="acts.runs.retry" />
+      </div>
+    );
+  const items = found.runs.map((run): RunItem => ({
+    ...run,
+    repo,
+    onAgain: () => onAsk({ act: 'rerun', repo, run_id: run.id }, `${run.workflow ?? ''} #${run.id}`.trim()),
+  }));
+  return (
+    <div className="flex min-w-0 flex-col gap-4" data-testid="acts.runs">
+      {items.length === 0 ? (
+        <p className="m-0 text-sm text-gray-700" data-testid="acts.runs.none">
+          {t('acts.runs.none')}
+        </p>
+      ) : (
+        <OverviewList items={items} getKey={runKey} Row={RunRow} label={t('acts.runs')} testId="acts.runs.list" />
+      )}
+      <form
+        className="flex min-w-0 flex-col gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onAsk({ act: 'dispatch', repo, workflow: named, branch: head }, `${named} @ ${head}`);
+        }}
+      >
+        <InfoField
+          info={
+            <Info topic={t('acts.workflow')} testId="acts.workflow.info">
+              {t('acts.workflow.explain')}
+            </Info>
+          }
+        >
+          <label className={FORM_LABEL}>
+            {t('acts.workflow')}
+            <input
+              className={FIELD}
+              value={workflow}
+              onChange={(event) => setWorkflow(event.target.value)}
+              list="acts-workflows"
+              autoComplete="off"
+              data-testid="acts.workflow"
+            />
+          </label>
+        </InfoField>
+        <datalist id="acts-workflows">
+          {found.workflows.map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
+        <button
+          type="submit"
+          className={`${BUTTON} self-start`}
+          disabled={!WORKFLOW.test(named)}
+          data-testid="acts.dispatch"
+        >
+          {t('acts.do.dispatch')}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+/** The acts of one organization that keeps the pull request. */
+function OrgActs({
+  org,
+  pull,
+  named,
+  onPlace,
+}: {
+  readonly org: string;
+  readonly pull: PullRef;
+  /** The organization is said, because the person has several. */
+  readonly named: boolean;
+  readonly onPlace: (org: string, wg: string | null) => void;
+}) {
+  const { t } = useI18n();
+  const label = useActLabel();
+  const directory = useDirectory(org, true);
+  const { read, reload, connected } = useActs(org, pull);
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const answer = read.kind === 'ready' ? read.answer : null;
+  const place = answer === null ? undefined : answer.release_wg;
+  useEffect(() => {
+    if (place !== undefined) onPlace(org, place);
+  }, [org, place, onPlace]);
+  if (read.kind === 'loading' || read.kind === 'absent') return null;
+  if (answer === null)
+    return (
+      <section className={CARD_SECTION} aria-label={t('acts.title')} data-testid="acts" data-org={org}>
+        <h2 className={CARD_TITLE}>{t('acts.title')}</h2>
+        <div role="alert" className="flex flex-col text-sm" data-testid="acts.failed">
+          <span className="text-red-800">{t('acts.failed')}</span>
+          <Again onClick={reload} testId="acts.retry" />
+        </div>
+      </section>
+    );
+  const { repo, number, base, head_sha: head, acts, newest } = answer;
+  const usable = acts.filter((item) => item.refusal === null);
+  const held = acts.filter(
+    ({ refusal }) => refusal !== null && !SILENT.includes(refusal) && !OF_THE_RIGHT.includes(refusal),
+  );
+  const target = `${repo}#${number} @ ${head.slice(0, SHORT)}`;
+  return (
+    <section className={CARD_SECTION} aria-label={t('acts.title')} data-testid="acts" data-org={org}>
+      <InfoRow
+        info={
+          <Info topic={t('acts.title')} testId="acts.info">
+            {t('acts.about')}
+          </Info>
+        }
+      >
+        <h2 className={CARD_TITLE}>{t('acts.title')}</h2>
+      </InfoRow>
+      {named && <span className="text-sm text-gray-600">{directory.orgName}</span>}
+      <RightLine answer={answer} connected={connected} />
+      {usable.length > 0 && (
+        <div className="flex min-w-0 flex-wrap gap-2" data-testid="acts.offered">
+          {usable.map(({ act, conditions }) => (
+            <button
+              key={act}
+              type="button"
+              className={BUTTON}
+              aria-haspopup="dialog"
+              onClick={() => setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target })}
+              data-testid={`acts.do.${act}`}
+              data-count={conditions.length}
+            >
+              {label(act, conditions.length)}
+            </button>
+          ))}
+        </div>
+      )}
+      {held.map((offer) => (
+        <Held key={offer.act} offer={offer} />
+      ))}
+      {newest.length > 0 && (
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="text-xs font-medium text-gray-600">{t('acts.newest')}</span>
+          <OverviewList
+            items={newest.map((item): ActItem => ({ ...item, org }))}
+            getKey={actKey}
+            Row={ActRow}
+            label={t('acts.newest')}
+            testId="acts.newest"
+          />
+        </div>
+      )}
+      <Disclosure summary={t('acts.runs')} testId="acts.runs.toggle">
+        <Runs
+          key={newest[0]?.id}
+          org={org}
+          answer={answer}
+          onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}` })}
+        />
+      </Disclosure>
+      {asked !== null && (
+        <ActDialog
+          org={org}
+          asked={asked}
+          onDone={() => {
+            setAsked(null);
+            reload();
+          }}
+          onClose={() => {
+            // a refusal may have said that the hub knows more than the page shows
+            setAsked(null);
+            reload();
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+/** The section of every organization of the person that keeps the pull request (module comment); `onPlaces` takes the
+ *  workgroups a release is approved in (one function for the life of the page). */
+export function PersonActs({
+  pull,
+  onPlaces,
+}: {
+  readonly pull: PullRef;
+  readonly onPlaces?: (places: readonly OwnPlace[]) => void;
+}) {
+  const { app } = useAppEnv();
+  const profile = useStore((state) => state.me.profile, app.store);
+  const orgs = meOrgs(profile).map((item) => item.org_id);
+  const known = useRef(new Map<string, string>());
+  const onPlace = useCallback(
+    (org: string, wg: string | null) => {
+      if ((known.current.get(org) ?? null) === wg) return;
+      if (wg === null) known.current.delete(org);
+      else known.current.set(org, wg);
+      onPlaces?.([...known.current].map(([place, found]): OwnPlace => ({ org: place, wg: found })));
+    },
+    [onPlaces],
+  );
+  return (
+    <>
+      {orgs.map((org) => (
+        <OrgActs key={org} org={org} pull={pull} named={orgs.length > 1} onPlace={onPlace} />
+      ))}
+    </>
+  );
+}

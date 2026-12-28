@@ -203,11 +203,13 @@ def _audit(connection: Connection, row: tuple[Any, ...], event: str, *, user: UU
     )
 
 
-def _merge_views(connection: Connection, ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
-    if not ids:
-        return {}
-    rows = connection.execute(f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE id = ANY(%s)", (ids,)).fetchall()
-    return {cast(UUID, row[0]): requests.view(row) for row in rows}
+_MERGES = f"SELECT {requests.COLUMNS}, person_act IS NOT NULL FROM hub.merge_request WHERE id = ANY(%s)"
+
+
+def _merge_views(connection: Connection, ids: list[UUID]) -> dict[UUID, tuple[dict[str, Any], bool]]:
+    """The merge requests, each with whether the approving person's own account merges, or merged, the release."""
+    rows = connection.execute(_MERGES, (ids,)).fetchall() if ids else []
+    return {cast(UUID, row[0]): (requests.view(row[:-1]), bool(row[-1])) for row in rows}
 
 
 def _counts(fingerprint: str, active: bool) -> bool:
@@ -262,7 +264,7 @@ def _views(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -
     reviews = review.views(connection, [row[0] for row in rows if row[7] is not None], now)
     views = []
     for row in rows:
-        merge = None if row[7] is None else merges.get(row[7])
+        merge, own = merges.get(row[7], (None, False))
         views.append(
             {
                 "request_id": row[1],
@@ -275,6 +277,7 @@ def _views(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -
                 "state": row[5],
                 "reason": _reason(row, merge, lapsed[row[0]]),
                 "merge_request": merge,
+                "own_act": own,
                 "github_approval": reviews.get(row[0]),
             }
         )
