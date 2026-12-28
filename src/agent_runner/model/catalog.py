@@ -13,7 +13,12 @@ maximum output and the list prices in USD per million tokens.
 - `load_catalog(path)`: the file at `path`, else the packaged catalog.
 - `list_cost_micro_usd(model, tokens)`: the list price of one request in micro-USD (05 section 10.4 `list_price` and
   `subscription_equivalent`): `input`, `output`, `cache_read` and `cache_write` tokens times their price per million
-  tokens. Thinking tokens are part of Anthropic's `output_tokens` and are therefore not priced again.
+  tokens. Thinking tokens are part of Anthropic's `output_tokens` and are therefore not priced again. A model with
+  `long_context_price` is priced by it as a whole when the request's input (`input` + `cache_read` + `cache_write`) is
+  above its `above_input_tokens`; so the counts must be those of one request, never a sum over requests.
+
+A model under `models` that no access allows (the second program's, whose choice is the hub's table
+`agent_hub.agents.programs.FAMILY_MODELS`) is there only to value its use: it opens no access.
 """
 
 from __future__ import annotations
@@ -37,6 +42,8 @@ PRICED_TOKENS = {
     "cache_read_tokens": "cache_read",
     "cache_write_tokens": "cache_write",
 }
+INPUT_TOKENS = ("input_tokens", "cache_read_tokens", "cache_write_tokens")
+THRESHOLD = "above_input_tokens"
 MAX_PRICE = 1_000_000.0
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
 _LABEL_RE = re.compile(r"^[ -~]{1,64}$")
@@ -58,10 +65,26 @@ class Price:
 
 
 @dataclass(frozen=True)
+class LongContextPrice:
+    """The list prices of a whole request whose input is above `above_input_tokens`."""
+
+    above_input_tokens: int
+    price: Price
+
+
+@dataclass(frozen=True)
 class ModelInfo:
     context_window: int
     max_output: int
     price: Price | None = None
+    long_context: LongContextPrice | None = None
+
+    def price_of(self, tokens: Mapping[str, int]) -> Price | None:
+        """The list prices that hold for a request of `tokens`; None for a model without prices."""
+        long = self.long_context
+        if long is not None and sum(tokens.get(name, 0) for name in INPUT_TOKENS) > long.above_input_tokens:
+            return long.price
+        return self.price
 
 
 @dataclass(frozen=True)
@@ -88,11 +111,10 @@ class Catalog:
     def list_cost_micro_usd(self, model: str, tokens: Mapping[str, int]) -> int:
         """List price of one request in micro-USD; 0 for a model without catalog prices."""
         info = self.models.get(model)
-        if info is None or info.price is None:
+        price = None if info is None else info.price_of(tokens)
+        if price is None:
             return 0
-        total: float = sum(
-            tokens.get(name, 0) * float(getattr(info.price, field)) for name, field in PRICED_TOKENS.items()
-        )
+        total: float = sum(tokens.get(name, 0) * float(getattr(price, field)) for name, field in PRICED_TOKENS.items())
         return round(total)
 
 
@@ -124,6 +146,18 @@ def _price(value: object, where: str) -> Price | None:
     return Price(*amounts)
 
 
+def _long_context(value: object, where: str) -> LongContextPrice | None:
+    """`long_context_price` of a model entry: the threshold and the four prices above it."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise CatalogInvalid(where)
+    price = _price({name: amount for name, amount in value.items() if name != THRESHOLD}, where)
+    if price is None:
+        raise CatalogInvalid(where)
+    return LongContextPrice(_int(value.get(THRESHOLD), where), price)
+
+
 def parse_catalog(data: object) -> Catalog:
     """A `Catalog` from the JSON of `model-catalog.json`; `model_catalog_invalid` names the first bad place."""
     if not isinstance(data, dict) or data.get("version") != 1:
@@ -141,6 +175,7 @@ def parse_catalog(data: object) -> Catalog:
             _int(info.get("context_window"), where),
             _int(info.get("max_output"), where),
             _price(info.get("price_per_mtok"), where),
+            _long_context(info.get("long_context_price"), where),
         )
     access: dict[str, AccessPolicy] = {}
     for kind in ACCESS_KINDS:

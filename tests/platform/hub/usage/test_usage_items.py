@@ -132,13 +132,15 @@ def test_the_spend_belongs_to_the_utc_day_of_the_hub_clock(meter: Meter) -> None
         (None, "subscription_equivalent", False),
     ],
 )
+@pytest.mark.parametrize("model", ["claude-opus-5-5", "gpt-6.3-astra"])
 def test_only_platform_work_spends_the_platform_budget(
-    meter: Meter, access: str | None, basis: str, counted: bool
+    meter: Meter, access: str | None, basis: str, counted: bool, model: str
 ) -> None:
+    """Alike for the models of both programs: an own subscription's equivalent counts as value, never as spend."""
     assert platform_work(access, basis) is counted
     _task, session = meter.session(access)
     body = usage_body(session, cost_micro_usd=250)
-    body["cost_basis"] = basis
+    body.update(cost_basis=basis, model=model)
     assert meter.status("usage", body) == ("ok", None)
     assert meter.spent() == ([("2026-11-21", 250)] if counted else [])
     assert meter.rows("SELECT cost_micro_usd FROM hub.usage_counter WHERE session_id = %s", session) == [(250,)]

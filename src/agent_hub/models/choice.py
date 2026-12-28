@@ -65,8 +65,9 @@
   for an admin's private organization also that of an organization it is served for (ADR-1907, the reading of
   `shared.admin_orgs` without a device, as for the pool); for
   the relayed `google` only the access `api_key` (the caller's own record of the family, sealed to the central
-  executor). A model is `available` while one of its accesses is usable, else `no_access`; no output limit and no
-  price (null). While it is off the answer is as before ADR-1027.
+  executor). A model is `available` while one of its accesses is usable, else `no_access`; no output limit (null), and
+  the list prices the catalog names for it (null without: `programs.offered` models stand in the catalog only to value
+  their use, and are never listed as a catalog model). While it is off the answer is as before ADR-1027.
 """
 
 from __future__ import annotations
@@ -416,13 +417,17 @@ def _catalog_family(catalog: ModelCatalog, model: str) -> str:
     return combinations.CLAUDE if claude else combinations.OPENROUTER
 
 
-def _relayed(family: str, item: programs.FamilyModel, *, usable: dict[str, bool]) -> dict[str, Any]:
+def _relayed(
+    family: str, item: programs.FamilyModel, *, usable: dict[str, bool], catalog: ModelCatalog
+) -> dict[str, Any]:
     """A model of a further program's family (`programs.FAMILY_MODELS`, ADR-1027) in the form of a catalog model: its
     accesses are the caller's records of the family (`usable`, by access kind, `_family_access`) - for `openai` the API
     key and the subscription under `CK` like the first program's, the subscription also as the caller's
     organization's `openai_subscription` (ADR-1882 as amended on 2026-12-21), for the relayed `google` the API key
     sealed to the central executor (its subscription waits for the owner's decision) -, every other access is
-    `not_offered`; the family's table names no output limit and no price (null)."""
+    `not_offered`; the family's table names no output limit (null), the list prices are the catalog's, null for a model
+    it does not name."""
+    priced = catalog.models().get(item.model_id)
     found = [
         _entry(kind, available=usable[kind], reason=NO_ACCESS)
         if kind in usable
@@ -438,7 +443,7 @@ def _relayed(family: str, item: programs.FamilyModel, *, usable: dict[str, bool]
         "retires": None,
         "context_window": item.context_window,
         "max_output": None,
-        "price_per_mtok": None,
+        "price_per_mtok": None if priced is None else dict(priced["price_per_mtok"]),
         "available": available,
         "state": state,
         "until": None,
@@ -504,15 +509,21 @@ def _admin_record(connection: Connection, org: UUID, admin: Sequence[str], kind:
 
 
 def _family_models(
-    connection: Connection, user: UUID, root_key: bytes, org: UUID | None = None, admin: Sequence[str] = ()
+    connection: Connection,
+    user: UUID,
+    root_key: bytes,
+    org: UUID | None = None,
+    admin: Sequence[str] = (),
+    *,
+    catalog: ModelCatalog,
 ) -> list[dict[str, Any]]:
-    """The models of every further program's family (`programs.FAMILY_MODELS`), in the order of the table, each
-    available while the caller holds a usable access of the family, its own or the organization's subscription - for
+    """The models of every further program's family (`programs.FAMILY_MODELS`), in the order of the table, each with
+    the list prices of `catalog` and available while the caller holds a usable access of the family, its own or the organization's subscription - for
     an admin's private organization also that of an organization `admin` it is served for (`_family_access`)."""
     listed: list[dict[str, Any]] = []
     for family, items in programs.FAMILY_MODELS.items():
         usable = _family_access(connection, user, family, root_key, org, admin=admin)
-        listed.extend(_relayed(family, item, usable=usable) for item in items)
+        listed.extend(_relayed(family, item, usable=usable, catalog=catalog) for item in items)
     return listed
 
 
@@ -614,8 +625,10 @@ def org_models(
             *(
                 _model(connection, model, info, catalog=catalog, accesses=accesses, now=now, families=families)
                 for model, info in catalog.models().items()
+                # a further program's model is chosen from its family's table, never as a model of the catalog
+                if not programs.offered(model)
             ),
-            *(_family_models(connection, user, root_key, org, admin) if families else ()),
+            *(_family_models(connection, user, root_key, org, admin, catalog=catalog) if families else ()),
         ],
         "withheld": [
             {"model_id": model, "label": entry["label"], "reason": entry["reason"]}
