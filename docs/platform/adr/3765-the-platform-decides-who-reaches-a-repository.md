@@ -174,7 +174,9 @@ Only what GitHub already received finishes, and a token already minted lives for
 | release requests, approvals and exceptions (`hub.release_*`) | belong to the repository; who sees them follows the reach |
 | start of checks (`hub.ci_start`) | belongs to the repository; the workgroup that asked stays named |
 | the claim of a review (`hub.review_claim`) | one per repository, so two workgroups do not review the same head twice |
-| watched repositories (`hub.repo_watch`) | end; the organization's overview setting took their place ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md)) |
+| watched repositories (`hub.repo_watch`) | end; the organization's overview setting took their place |
+
+The overview setting is the one of [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md).
 
 - An admin sets the rules of a repository.
 - They are carried over with today's values.
@@ -298,7 +300,8 @@ So a new workgroup is worth it where the people differ, not where only the repos
 - [ADR-538](538-a-runner-is-only-hardware.md): the hub decides on the assignment before every token, and its steps P4 to P6 also end the minting of the App's tokens on devices.
 - [ADR-695](695-auto-merge-per-task-and-pull-request.md), [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md), [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) D-7: the merge rules are those of the repository.
 - [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md): the level of a deploy target (open for confirmation).
-- [ADR-1035](1035-central-repository-overview.md), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md), [ADR-2032](2032-webhook-deliveries-replace-github-reads.md), [ADR-2895](2895-the-overview-page-of-a-github-owner.md), [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md), [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md): who reads.
+- [ADR-1035](1035-central-repository-overview.md), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md), [ADR-2032](2032-webhook-deliveries-replace-github-reads.md): who reads.
+- [ADR-2895](2895-the-overview-page-of-a-github-owner.md), [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md), [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md): who reads.
 - [ADR-1145](1145-one-review-comment-per-head.md): the claim of a review is unique per repository, no longer per workgroup.
 - [ADR-1759](1759-one-github-app-for-dfx-agent.md), [ADR-1778](1778-github-access-is-the-organizations-decision.md), [ADR-2842](2842-the-hub-acts-through-further-installations-of-its-app.md): the scope of the organization is the outer bound, and the assignment decides within it.
 
