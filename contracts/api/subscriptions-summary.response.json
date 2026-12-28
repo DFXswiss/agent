@@ -531,6 +531,10 @@
               "key": {
                 "type": "string"
               },
+              "provider": {
+                "description": "SUB-PROVIDER: the provider family of this subscription, as `provider` of its item in `subscriptions`; an older hub sends none",
+                "$ref": "#/$defs/provider"
+              },
               "free_percent": {
                 "$ref": "#/$defs/percent_or_null"
               },
@@ -652,6 +656,10 @@
             "properties": {
               "key": {
                 "type": "string"
+              },
+              "provider": {
+                "description": "SUB-PROVIDER: the provider family of this subscription, as `provider` of its item in `subscriptions`; an older hub sends none",
+                "$ref": "#/$defs/provider"
               },
               "free_percent": {
                 "$ref": "#/$defs/percent_or_null"
