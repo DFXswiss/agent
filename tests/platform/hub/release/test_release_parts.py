@@ -241,7 +241,15 @@ def test_a_pair_the_hub_has_not_read_names_no_total(checkpoints: Checkpoints) ->
 def test_a_closed_release_names_no_check_and_still_what_it_brought(checkpoints: Checkpoints) -> None:
     filled(checkpoints)
     release_pull(checkpoints, state="closed")
-    confirmed: dict[str, Any] = {"checks_state": "unread", "open": [], "exception": None, "lock": "not_open"}
+    right = {"account_id": None, "role": None, "read_at": None, "reason": "account_unknown"}
+    own = {"act": "rollout", "refusal": "not_merged", "conditions": [], "right": right}
+    confirmed: dict[str, Any] = {
+        "checks_state": "unread",
+        "open": [],
+        "exception": None,
+        "lock": "not_open",
+        "own": own,
+    }
     short = read(checkpoints, limit="10")
     assert {name: short[name] for name in CONFIRMED} == confirmed
     assert [short["checks"], *(short[name] for name in COUNTS)] == [[], 0, 0, 0]

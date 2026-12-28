@@ -137,7 +137,7 @@ def test_a_custom_role_is_what_it_permits() -> None:
 
 
 class Scope:
-    def __init__(self, org: UUID) -> None:
+    def __init__(self, org: str) -> None:
         self.org_id, self.refreshed = org, 0
 
     def refresh_installed(self) -> None:
@@ -146,13 +146,13 @@ class Scope:
     def refresh(self, _connection: Any) -> None:
         self.refreshed += 1
 
-    def permits(self, org: UUID, _repo: str) -> bool:
+    def permits(self, org: str, _repo: str) -> bool:
         return org == self.org_id
 
 
 def test_the_job_reads_with_the_reader_app(two: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
     github = GitHub({"dfxswiss/agent": [person(ACCOUNT)], KEPT: [person(ACCOUNT)]})
-    scope = Scope(UUID(str(two.outbox.desk.org)))
+    scope = Scope(str(two.outbox.desk.org))
     process = jobs._Process()
     monkeypatch.setattr(jobs, "PROCESS", process)
     monkeypatch.setattr(jobs, "reader_app_of", lambda _config: SimpleNamespace(guard=Guard()))

@@ -251,7 +251,7 @@ def test_the_passkey_stays_necessary(checkpoints: Checkpoints) -> None:
 
 def test_the_act_goes_with_neither_an_exception_nor_a_review(checkpoints: Checkpoints) -> None:
     release = Release(checkpoints)
-    options = {"extensions": {"contract": False}}
+    options: dict[str, Any] = {"extensions": {"contract": False}}
     assert release.approve(exception=["unit"], **options)[0] == 400
     assert release.approve(review=release.sealed(), **options)[0] == 400
 
@@ -366,14 +366,20 @@ def test_a_named_account_alone_rolls_nothing_out(checkpoints: Checkpoints) -> No
     _nothing_stored(release)
 
 
+def _merged_after(release: Release, **change: Any) -> None:
+    """The release merged on GitHub after facts that `change` differs from the text."""
+    facts(release.checkpoints, **change)
+    release.merged_on_github()
+
+
 @pytest.mark.parametrize(
     ("change", "wanted"),
     [
         (lambda r: None, "not_merged"),
         (lambda r: r.merged_on_github(head=OTHER), "stale_head"),
         (lambda r: r.merged_on_github(sha=None), "facts_missing"),
-        (lambda r: (facts(r.checkpoints, parents=(OTHER, HEAD)), r.merged_on_github()), "stale_tree"),
-        (lambda r: (facts(r.checkpoints, tree=OTHER), r.merged_on_github()), "stale_tree"),
+        (lambda r: _merged_after(r, parents=(OTHER, HEAD)), "stale_tree"),
+        (lambda r: _merged_after(r, tree=OTHER), "stale_tree"),
     ],
 )
 def test_only_exactly_the_release_of_the_text_is_rolled_out(checkpoints: Checkpoints, change: Any, wanted: str) -> None:
