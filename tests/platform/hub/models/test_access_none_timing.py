@@ -170,10 +170,10 @@ def estate(keys: Keys, migrated_db: HubDatabase) -> list[str]:
 
 
 def test_the_outage_notice_reads_one_row_by_the_partial_indexes(keys: Keys, migrated_db: HubDatabase) -> None:
-    """`_read_by_index` in every test run, over a log and notifications of `SMALL` rows."""
+    """`_read_by_index` in every test run, over a log and notifications of `SMALL` rows, vacuumed as well as analyzed:
+    without the visibility map the planner rates another index of the notifications nearly the same."""
     admins = _estate(keys, **SMALL)
-    with migrated_db.admin() as admin:  # only the owner of a table or a superuser may analyze it
-        admin.execute(f"ANALYZE {', '.join(SEEDED)}")
+    quiet(migrated_db, *SEEDED)
     _read_by_index(keys, admins[0])
 
 
