@@ -710,18 +710,24 @@ A pull request never lowers it.
 When that manual run measures a floor value above `fail_under`, a pull request of its own raises `fail_under` to it.
 
 Tests marked `timing` assert wall-clock bounds.
-Coverage tracing slows the measured code, so CI runs them in a separate step without it.
-The platform suite runs them in the job `timing` of `platform-runner`, one at a time (`-n 0`) and never next to the other workers of a shard; their calls run without the tracer there (`tests/platform/conftest.py`).
+A test of the software never fails for a time over a bound ([docs/a38.md](docs/a38.md#tests-result-lists-and-coverage), [ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
+So every test marked `timing` is skipped in every test run, legacy and platform, light and heavy (`skip_time_bounds` of `tests/platform/timing_guard.py`, called by `tests/conftest.py` and `tests/platform/conftest.py`).
+It runs only in a measuring run of the response times, which `python scripts/measure_response_time.py` starts with the plugin `response_times_recorder`, and there it is a tool of the measurement.
+A hub statement over 100 ms in a platform test is named with that test (the warning `SlowStatement`, the user property `slow_statement` and the run's closing list) and fails it only in such a measuring run (`JUDGES` of `tests/platform/hub/statement_budget.py`).
+The 100 ms rule is judged by the list of the response times alone (["Every hub call within 100 ms"](#every-hub-call-within-100-ms)).
+The jobs `timing` of `test.yml` and `platform-runner` and the second command of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json` still start these tests, which skip; `scripts/last_test_results.py` counts such a skip as holding, not as missing.
+The rest of this paragraph says how these tests measure where they run.
+Coverage tracing slows the measured code, so they run without it.
+Their calls run without the tracer of `coverage run` (`tests/platform/conftest.py`).
 A hub test that seeds a volume calls `quiet` of `tests/platform/hub/quiet.py` after its seed and before its first timed call (`VACUUM (ANALYZE)` of the seeded tables, a wait for autovacuum, `CHECKPOINT`), so the server's checkpoints and autovacuum of the seed do not fall into the measurement.
 A hub test marked `timing` reports the server's WAL, I/O and checkpoint figures of its measurement (since `quiet`, else since its start) in the section `io figures` of a failure (`tests/platform/hub/io_figures.py`); the CI jobs let the server record their flush times (`scripts/ci_postgres_observe.sql`, observability only, no durability option).
 A backend adds its counters to the server's statistics at most once per second, an idle one up to 10 s later, so the report of a failed call waits until the figures stayed the same for 11 s (at most 30 s per test, 90 s per test process and until 19.5 s before the test's hard limit, one more reading and the teardown, else the section says so).
 The last line of that section says how long after the call its end was taken, since what the server did until then is counted too.
 The beginning waits for nothing, so up to the last second of each backend's work before it is counted into the measurement; the record of a single slow statement is the server's log (`log_min_duration_statement`).
-Run the same measurement locally with:
+Run the coverage measurement locally with:
 
 ```sh
 coverage erase && coverage run -m pytest -m "not timing" && coverage combine && coverage report
-pytest -m timing
 ```
 
 The test marked `volume` (`tests/platform/hub/volume`) measures every call of its table at a volume like production's by the hub's own recording of each request and statement (`agent_hub.http.timing`) and reports every one over 100 ms.
@@ -843,10 +849,11 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - Start by hand: `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow)
 - Suite: `platform-runner`
   - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in parts of their own by their measured seconds, the job `realhub`, the Linux guest tests (`platform-guest-linux`) and `combine` with the 100 % gate.
+    The `timing` tests skip there: only a measuring run judges a time (ADR-3753).
   - The job `realhub`: the tests of `tests/platform/tool/realhub` (a hub, the agent tool and device doubles in one test process) with two workers per part, in as many parts as `plan` computes from their measured seconds (`realhub_parts`); the shards `--ignore` that directory, and their count leaves it out.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
   - With `-f storage_comparison="<test files>"` it runs only these files, once with the test database on the runner's disk and once in memory; such a run measures the storage and is never a result of the suite.
-    Of a file with a test marked `timing` only the tests with that mark run; its other tests run in no part.
+    Of a file with a test marked `timing` only the tests with that mark are collected, and they skip as in every run that does not measure the response times (ADR-3753); its other tests run in no part.
     An input of blanks alone fails in the job `plan`.
     Each part prints the server's own time beside every slow statement of the hub (`scripts/slow_statements.py`).
     There `under 50ms` says that no single entry of the server's log for it (parse, bind or execute, each logged alone) reached 50 ms; together they may have taken more, so it does not clear the server.
@@ -886,8 +893,8 @@ What exists only here:
   A newer start on the same branch replaces the older one; a newer commit does not, and `enter` refuses a line whose test files or commands changed since.
 - `python3 -I scripts/heavy_results_check.py` names the runs that are due; `python3 scripts/heavy_tests.py` names all runs, and with the name of one it prints the commands that start it.
 - `python3 scripts/last_test_results.py --ignore "<run>" <time> <task ID>` ignores a row until then, `--unignore "<run>"` takes that back.
-  For a run that is red only for an overrun, `"106.2 ms: <statement or call>"` stands in place of the task ID.
   Which time and which reason it takes says the rule above ([ADR-3374](docs/platform/adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)).
+  No run is red for a time over a bound any more ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)), so no new ignore names an overrun; an existing one stays until its time.
 - `scripts/last_test_results.py` enters the reports of real runs; three runs are a job of `platform-web`, and their rows come from their commands or from the list of jobs of a run of `heavy-results`.
 - `gh workflow run heavy-results.yml`, started by a person, runs all heavy suites on the newest commit of develop, or with `-f commit=<full SHA>` on that one, and opens a draft pull request with their rows.
 - The release gate reads the rows for `staging` -> `main` as its item `heavy results`.

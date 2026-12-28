@@ -222,6 +222,22 @@ def pytest_junit(classname: str, name: str, root: Path) -> tuple[str, str]:
     raise ReportError(f"{classname}: no such test file in the repository")
 
 
+TIME_BOUND_SKIP = (
+    "a time bound is judged by the measurement of the response times, never by a test run (docs/a38.md, ADR-3753)"
+)
+"""The reason a test marked `timing` is skipped in every test run (`tests/platform/timing_guard.py` `SKIPPED`, the same
+text): the run judges no time, so such a case is no missing result of its run but one that holds (`skip_result`)."""
+
+
+def skip_result(skipped: ET.Element | None) -> str | None:
+    """The result of a skipped JUnit case: `pass` for a test marked `timing` that its run skipped because a test run
+    judges no time (its message is exactly `TIME_BOUND_SKIP`), since nothing of the software failed and nothing of it
+    was left out; `""` (no result) for every other skip; None for a case that was not skipped."""
+    if skipped is None:
+        return None
+    return "pass" if skipped.get("message", "") == TIME_BOUND_SKIP else ""
+
+
 def junit(text: str, cores: str, root: Path) -> Cases:
     cases: Cases = {}
     for suite in ET.fromstring(text).iter("testsuite"):
@@ -230,7 +246,7 @@ def junit(text: str, cores: str, root: Path) -> Cases:
             left_out = case.find("skipped")
             # a test that failed as its `xfail` says ran, and pytest writes it as a skip of this type
             did_run = left_out is None or left_out.get("type") == EXPECTED_FAILURE
-            result = "fail" if bad else "pass" if did_run else ""
+            result = "fail" if bad else "pass" if did_run else skip_result(left_out) or ""
             seconds = float(case.get("time", "0"))
             classname, name = case.get("classname", ""), case.get("name", "")
             if not classname:

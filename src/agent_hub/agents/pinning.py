@@ -54,7 +54,10 @@ from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, Switches
 
 Connection = psycopg.Connection[Any]
-PINNED = "SELECT agent_program, provider_family, access_kind, by_hub FROM hub.task_combination WHERE task_id = %s"
+PINNED = (
+    "SELECT agent_program, provider_family, access_kind, by_hub, model_by_default FROM hub.task_combination"
+    " WHERE task_id = %s"
+)
 COMBINATION_SQL = (
     "(SELECT jsonb_build_object('agent_program', c.agent_program, 'provider_family', c.provider_family,"
     " 'access_kind', c.access_kind, 'model_id', t.model_id) FROM hub.task_combination c WHERE c.task_id = t.id)"
@@ -107,6 +110,10 @@ class Creator:
     """The switch `admin_private_accesses` of the request's configuration (ADR-1907, `defaults.within`)."""
     now: datetime | None = None
     """The hub's time of the request, by which the hub judges the accesses it chooses among (`agents.choice`)."""
+    handling: str | None = None
+    """How the task is handled, whose role model it gets (`choice.Asked.handling`); None: it gets none."""
+    starts: bool = False
+    """The task starts with its creation (`choice.Asked.starts`)."""
 
 
 def for_new_task(
@@ -140,6 +147,7 @@ def for_new_task(
             raise HubError("request_invalid", detail={"pointers": ["/agent_program"]})
         # a field the request leaves out is no known value: `checked` names it among the pointers
         combination, chosen = defaults.checked(catalog, {**requested.values, "model_id": model_id})
+        defaulted = False
         if orchestrator and combination.kind != combinations.SUBSCRIPTION:
             raise HubError("request_invalid", detail={"pointers": ["/access_kind"]})
     else:
@@ -153,12 +161,15 @@ def for_new_task(
             now=creator.now,
             model=model_id,
             window=window,
+            handling=creator.handling,
+            starts=creator.starts,
         )
         chosen = model if model_id is None else model_id
+        defaulted = model_id is None and model is not None
         if not combinations.model_allowed(catalog, combination, chosen):
             raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
     combinations.refuse_open(combination)
-    return combination, chosen
+    return replace(combination, defaulted=defaulted), chosen
 
 
 FIRST = Combination(combinations.CLAUDE_CODE, combinations.CLAUDE, combinations.SUBSCRIPTION)
@@ -190,15 +201,24 @@ def _hosted(
     chosen = model if model_id is None else model_id
     if not combinations.model_allowed(catalog, combination, chosen):
         raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
-    return combination, chosen
+    return replace(combination, defaulted=model_id is None and model is not None), chosen
 
 
 def store(connection: Connection, task_id: UUID, combination: Combination, now: datetime) -> None:
     """Write the row of a new task's combination (in the transaction that creates the task)."""
     connection.execute(
-        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at, by_hub)"
-        " VALUES (%s, %s, %s, %s, %s, %s)",
-        (task_id, combination.program, combination.family, combination.kind, now, combination.by_hub),
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at, by_hub,"
+        " access_key, model_by_default) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            task_id,
+            combination.program,
+            combination.family,
+            combination.kind,
+            now,
+            combination.by_hub,
+            combination.access,
+            combination.defaulted,
+        ),
     )
 
 
@@ -209,7 +229,7 @@ def of_task(connection: Connection, task_id: UUID | str) -> Combination | None:
         connection, (PINNED, str(task_id)), lambda: connection.execute(PINNED, (task_id,)).fetchone()
     )
     found = None if row is None else combinations.find(row[0], row[1], row[2])
-    return None if row is None or found is None else replace(found, by_hub=bool(row[3]))
+    return None if row is None or found is None else replace(found, by_hub=bool(row[3]), defaulted=row[4])
 
 
 @dataclass(frozen=True)

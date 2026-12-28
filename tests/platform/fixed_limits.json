@@ -5183,7 +5183,9 @@
    "/$defs/smtp_port/maximum": "integer"
   },
   "contracts/credentials/openai_subscription.json": {
+   "/anyOf/0/properties/mailbox/properties/imap_port/maximum": "integer",
    "/anyOf/0/properties/use/properties/orgs/maxItems": "open",
+   "/anyOf/1/properties/mailbox/properties/imap_port/maximum": "integer",
    "/anyOf/1/properties/use/properties/orgs/maxItems": "open"
   },
   "contracts/credentials/orchestrator_instructions.json": {
@@ -5670,6 +5672,19 @@
   "contracts/requests/claude.login.response.json": {
    "/oneOf/2/properties/frame/maximum": "answer"
   },
+  "contracts/requests/program.login.picture.json": {
+   "/properties/frame/maximum": "answer",
+   "/properties/image/properties/height/maximum": "size",
+   "/properties/image/properties/width/maximum": "size"
+  },
+  "contracts/requests/program.login.request.json": {
+   "/oneOf/0/properties/account/properties/consents/maxItems": "answer",
+   "/oneOf/1/properties/click/properties/x/maximum": "integer",
+   "/oneOf/1/properties/click/properties/y/maximum": "integer"
+  },
+  "contracts/requests/program.login.response.json": {
+   "/oneOf/2/properties/frame/maximum": "answer"
+  },
   "contracts/requests/github.connect.response.json": {
    "/oneOf/0/properties/expires_in/maximum": "integer",
    "/oneOf/1/properties/scopes/maxItems": "answer"
@@ -5697,7 +5712,8 @@
   },
   "contracts/api/device-work-start.request.json": {
    "/oneOf/1/properties/declared/anyOf/1/properties/memory_mib/anyOf/0/maximum": "size",
-   "/oneOf/1/properties/declared/anyOf/1/properties/disk_gib/anyOf/0/maximum": "size"
+   "/oneOf/1/properties/declared/anyOf/1/properties/disk_gib/anyOf/0/maximum": "size",
+   "/oneOf/1/properties/vault/maxItems": "answer"
   },
   "contracts/ws/sse/objects.json": {
    "/$defs/data_metrics/properties/samples/maxItems": "answer",

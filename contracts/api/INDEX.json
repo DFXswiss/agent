@@ -3913,7 +3913,7 @@
       "method": "GET",
       "path": "/v1/workgroups/{wg}/hub-leads",
       "name": "workgroup-hub-leads",
-      "section": "4.15",
+      "section": "4.5",
       "auth": "browser",
       "rights": [
         "wg:read"
@@ -3932,7 +3932,7 @@
       "method": "PUT",
       "path": "/v1/workgroups/{wg}/hub-leads",
       "name": "workgroup-hub-leads-put",
-      "section": "4.15",
+      "section": "4.5",
       "auth": "browser",
       "rights": [
         "org:admin"

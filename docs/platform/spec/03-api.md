@@ -395,12 +395,14 @@ The hub is operated as exactly one process
   - Right: user
   - Request → Response: → devices eligible for device requests of this user (assigned to a wg in which the user is a member), with presence, announced `features` and the purposes each `can` serve (computed by the hub:
     `github_sign_in` – `github.device_flow` or `github.operator`, or an older runner without `github.ways` –, `github_oauth_app`, `subscription_login` – `subscriptions` –, `subscription_parallel` – also `subscriptions.parallel` –, `subscription_screen` – also `vnc`;
-    each of them and `program_login` only with `subscriptions.addresses` (ADR-1892 §6e: the runner stores a login with its address); none of the three while the device announced `login.cli_missing`, its login program is missing –,
-    `program_login` – `login.program`: the runner runs the second agent program's login `program.login`, its login command is there), `release_review` – `github.release_review`: as a central executor it gives the GitHub approval of a release through the person's own account (ADR-1821 section 7).
-    `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen|program_login|release_review[&org=][&wg=][&task=]`: the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device;
+    each of them and of the three of the second program only with `subscriptions.addresses` (ADR-1892 §6e: the runner stores a login with its address); none of the three while the device announced `login.cli_missing`, its login program is missing –,
+    `program_login` – `login.program`: the runner runs the second agent program's login `program.login`, its login command is there –,
+    `program_parallel` – also `login.program_options`: that login takes every option of the first program's –, `program_screen` – also `vnc` –), `release_review` – `github.release_review`: as a central executor it gives the GitHub approval of a release through the person's own account (ADR-1821 section 7).
+    `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen|program_login|program_parallel|program_screen|release_review[&org=][&wg=][&task=]`:
+    the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device, but a client asks for the check of the second program's subscription with `program_parallel`, whose runners know that kind;
     every other purpose: the devices that serve it), online ones, those assigned to `wg`, by device ID; `org` keeps that organization's rows –, each with `in_wg` while `wg` is given, and `preferred`: the first that serves the purpose and is online, else null (no device serves the state of a pull request: the hub keeps it, ADR-1137, ADR-1316).
     `program_login` with `org` is the login of the organization's subscription of the second program (`agent-platform program login --org`, ADR-1882 amendment of 2026-12-21) and is a subscription purpose here.
-    **(ADR-1892)** For `subscription_login`, `subscription_parallel`, `subscription_screen` or `program_login` with `org` of which the caller is an active admin, while the switch `org_subscriptions` is on,
+    **(ADR-1892)** For `subscription_login`, `subscription_parallel`, `subscription_screen`, `program_login`, `program_parallel` or `program_screen` with `org` of which the caller is an active admin, while the switch `org_subscriptions` is on,
     the rows of that organization are the devices that hold its credential key now (`eligibility.ORG_KEY_HOLDER`), for `program_login` too (ADR-1882 amendment of 2026-12-23: every device that holds the organization's credential key, as for `claude login` of the organization), with `can`, presence and the runner-version rule as for every row.
     These are the devices a login or mailbox check of the organization's subscription goes to, also for an admin admitted without consent (ADR-060) or without own access to the device's workgroup.
     Without `org`, for every other purpose and for a caller that is no active admin the rows stay those of the caller's own `CK`.
@@ -2701,7 +2703,8 @@ names its own in `combination_detail` (below).
   Absent: the workgroup's `agent_default` is copied into the task at creation; for the migrated default (`agent_program` `auto`, `provider_family` and `access_kind` null) the hub chooses program, family and kind from **the creator's current access** at the creation and stores them with the task.
   The accesses of the first and the second program take part alike (ADR-1027 §5 "One choice across both agent programs", `agent_hub.agents.choice`): the creator's preference and crossing rules, then the best free subscription.
   A `model_id` without a combination decides the program by its family.
-  A task a session captures (`person.request`, `task.capture`, §9) gets its combination in the same way.
+  A repetition without `model_id` and without a combination is the same request when the first one took its model from the workgroup's default, also after an admin changed that default.
+  A task a session captures (`task.capture`, §9) gets its combination in the same way.
   A triple outside the table, a partial triple (each missing field among the pointers) or a model
   outside the combination: `400 request_invalid`.
   A combination whose use waits for the owner (`subscription` of
@@ -2816,7 +2819,8 @@ names its own in `combination_detail` (below).
 - Endpoint: `GET /v1/workgroups/{wg}`
   - Right: wg:read
   - Body / answer: carries in addition (switch on) `agent_default {agent_program, provider_family, access_kind, model_id, set_by, set_at}` - for the migrated default `auto` with the other five null: the hub chooses from the creator's current access - and `agent_combinations` (the rows of the table, each `{agent_program, provider_family, access_kind, runtime_feature, relayed, held}`;
-    `held` is `owner_decision_open` for a combination waiting for the owner, else null - the client shows it and keeps no list of its own)
+    `held` is `owner_decision_open` for a combination waiting for the owner, else null - the client shows it and keeps no list of its own).
+    `agent_program_choice` true: this hub chooses the program of a task without a combination among the first and the second one, so a client may offer the models of both for it; absent from an older hub
 - Endpoint: `PUT /v1/workgroups/{wg}/agent-default`
   - Right: wg:write + org:admin (the workgroup's admins; the vocabulary of §3 has no right of its own for them)
   - Body / answer: `{agent_program, provider_family, access_kind, model_id?}` (an explicit access kind) → `agent_default`; an invalid combination `400 request_invalid`; one waiting for the owner `409 combination_unavailable` (`owner_decision_open`); audit `workgroup.agent_default`; changes no existing task
@@ -4153,9 +4157,9 @@ and status only and not retried; the notification stays in the app.
     and it goes only to the device of the newest main session with a device of the user's hosted orchestrator (`403 device_not_assigned` otherwise) whose runner announced the feature `telegram` (`409 peer_outdated` with `detail.devices` otherwise)
 - Endpoint: `GET /v1/device-requests/{id}`
   - Right: user (owner)
-  - Request → Response: → state + responses, and `picture {frame, envelope}` or null: the newest relayed picture of a check for humans of an active `claude.login`, from its arrival until the response after its own `verify`, the request's end or its expiry; else null (ADR-100 amendment of 2026-12-12; never a stored response)
+  - Request → Response: → state + responses, and `picture {frame, envelope}` or null: the newest relayed picture of a check for humans of an active `claude.login` or `program.login`, from its arrival until the response after its own `verify`, the request's end or its expiry; else null (ADR-100 amendment of 2026-12-12; never a stored response)
   - `org_id`: the organization the request names (a company account, or ADR-1892 the organization's subscription of a `claude.login`, `mailbox.check` or `vnc.open`), null for the user's own; a client follows such a request, sends its follow-ups and opens its screen with the device of the organization's key
-  - `subscription_id` (ADR-1882): the record a `program.login` wrote, null before its first stored write, so the client that started it can compare its account; absent for every other kind
+  - `subscription_id` (ADR-1882): the record a `program.login` or a `claude.login` wrote, null before its first stored write and for the primary record of a `claude.login`, so the client that started it can compare its account; a follow-up names the one of its root; absent for every other kind, and from an older hub for `claude.login`
 - ADR-1892 (switch `org_subscriptions`): an active admin's `claude.login`, `mailbox.check` and `vnc.open` of an organization's subscription name the organization (`org_id`, and `owner` in the sealed body, also in every follow-up).
   They go to, are delivered to and stay with a device that holds the organization's key while the sender is an active admin (`store.serves`), and the device end of such a `vnc.open` tunnel is admitted by the same rule.
 - Endpoint: `GET /v1/vnc/{request}` (WebSocket)
@@ -4226,6 +4230,8 @@ The hub stores it only for a device whose runner announced `login.program` (§4.
 The device answers `authorize {url, user_code?}` and, once it stored the owner's `openai_subscription` record under
 `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the `request_id`), `done` with `final`; no response
 carries a token.
+It takes the options, follow-ups and steps of `claude.login` (ADR-1882 as amended on 2026-12-27: `mode`, `email`, `account`, `extended`, `vnc`, `mailbox`, `click`, `relay`; `progress`, `verify`, `needs_human`, `authorize.reason`, `done.email`), and the picture of its check for humans is relayed the same way.
+The hub cannot see these options in the sealed body: a client sends them only to a device named for `program_parallel` (with a screen `program_screen`), because an older runner answers them `failed` `upstream_error`.
 It is a request kind of its own so that the hub sees in the signed header which login it routes.
 While the switch `org_subscriptions` is on, an active admin's `program.login` may name an organization (ADR-1882 as
 amended on 2026-12-21 and 2026-12-23, ADR-1892): `owner` in the sealed body and `org_id` in plaintext; it goes to a
@@ -6211,6 +6217,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: `{session_id,tool}` → `{id,scope,scope_id,kind,version,record}`: the sealed item for one use by the task of the session with one tool (ADR-101 decisions 2 and 4);
     which device may ask follows rule E-62 (ADR-538 §4, ADR-904 section 3): for a session on a platform device only a valid central executor (named in a valid central certificate, §4.16a) assigned to the session's workgroup, never the runner device the session runs on (`403`);
     for a session on a device of an organization (ADR-538 §6, D-538-1) only that device, checked like every `device:session` route (`contexts.store.own_session`, any depth: another device's or one in a workgroup the device is not assigned to `403`); an unknown session `404`, and it must not have ended (`404`);
+    for such a session also the target of a placed `test.run` of it, with the tool `test_env` or `vm_file`, while its attempt there is `running`, its lease holds and the operation is open, and only for an item the run's ticket named (`vault` of `POST /v1/device/work-start`; ADR-1776 section 5):
+    an active own device of the session's organization assigned to the workgroup, for which everything after this is decided and audited as for the session's device;
     the item only for a device that holds the collection's key (personal: the owner's `CK` like the device credential reads, `credentials.eligibility.holds`; workgroup: assigned to it; organization: a device of it) - otherwise, like an unknown item, `404`;
     the hub refuses with `403 forbidden` and `detail.reason` `revoked`, `expired`, `workgroup` (the policy does not name the task's workgroup), `task`, `tool` or `owner` (a personal item for a task of another owner, or in a workgroup that is no longer one of the owner's private organization where the owner is the only writer - ADR-904 decision 13, checked again at each use:
     any other member of the organization added after the release, a further writer of the workgroup, or an active write release of the workgroup to support (ADR-096), ends the use there) or `vm` (a tool of a work or test VM - `work_env`, `test_env`, `vm_file` - without the owner's release of the item for the session's task that has not ended, set by the task's owner,
@@ -6372,6 +6380,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     An operation whose first ticket named no `model` gets none later either (`409 id_conflict`).
     An ask it refuses ends the ticket `{state: impossible, reason: model, message}`.
     The request that opens the first ticket does both, also when its start is left to the hub's judgement after the answer (`starts.first_access`), and an answer read while another transaction holds the ticket's row refuses another ask the same way (`starts.same`).
+    A ticket of the kind `run` whose operation names vault items names their IDs as `vault` (1 to 16 different ones, never a value; ADR-1776 section 5).
+    The first ticket binds them to the operation (`hub.work_start.vault_items`; other ones later, none included, are `409 id_conflict`), and the hub places the run on own devices of the task's organization only, because a platform device never opens a credential (rule E-62).
+    A ticket that a runner without the field opened is answered when the updated runner goes on with it and names them, and stays without items: a target on another device opens none for it.
     `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
     **ML-16** (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer `waiting` of a judgement of the kinds `work` and `ci` adds `held_back` `{reason, short, disk: {need_mib, free_mib}, memory: {need_mib, free_mib}, cores: {need, device}, message}`.
     It names the ticket's reason, the figures of the caller's device the judgement read, the resources below the need and one sentence for the session; a poll before the retry time answers `waiting` without it, and an older runner ignores it.

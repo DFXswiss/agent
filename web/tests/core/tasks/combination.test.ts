@@ -142,6 +142,7 @@ describe('the agents of a workgroup', () => {
     const fixture = contract('fixtures/api/workgroup-agent-default-put.response/valid/basic.json');
     const setup = parseAgentSetup(fixture);
     expect(setup.default).toEqual({ ...CODEX, model_id: null });
+    expect(setup.automatic).toBe(true); // `agent_program_choice`, whatever default is stored
     // the owner decision of 2026-12-14: the second program's subscription is no longer held, the third's still is
     expect(setup.combinations.map((row) => row.held)).toEqual([null, null, 'owner_decision_open']);
     expect(heldFor(setup, 'google', 'subscription')).toBe('owner_decision_open');
@@ -155,8 +156,9 @@ describe('the agents of a workgroup', () => {
 
   it.each([
     ['auto', true],
+    ['auto', false], // a hub that does not say that it chooses the program, whatever its default is called
     ['claude-code', false], // a hub of an older release: its migrated default runs the first program
-  ])("reads the migrated default %s as the creator's current access, never as a combination", (program, automatic) => {
+  ])("reads the migrated default %s as the creator's current access (chooses: %s)", (program, automatic) => {
     const migrated = {
       agent_program: program,
       provider_family: null,
@@ -169,7 +171,8 @@ describe('the agents of a workgroup', () => {
       .addSchema(contract('api/objects.json'))
       .getSchema('https://agent.dfx.swiss/contracts/api/objects.json#/$defs/agent_default')!;
     expect(valid(migrated), JSON.stringify(valid.errors)).toBe(true);
-    expect(parseAgentSetup({ agent_default: migrated })).toEqual({
+    const said = automatic ? { agent_program_choice: true } : {};
+    expect(parseAgentSetup({ agent_default: migrated, ...said })).toEqual({
       default: null,
       currentAccess: true,
       automatic,
