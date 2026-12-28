@@ -56,7 +56,7 @@ export type { Open } from './DeviceCard';
 export { POLL_MS } from './device-org';
 
 const NEWEST: DeviceQuery = { retired: 'none', limit: PREVIEW };
-const RETIRED: DeviceQuery = { retired: 'only', limit: PREVIEW };
+const RETIRED: DeviceQuery = { retired: 'only', kind: 'org', limit: PREVIEW };
 
 const NO_HUB: readonly HubDevice[] = [];
 const NO_RETIRED: readonly RetiredDevice[] = [];

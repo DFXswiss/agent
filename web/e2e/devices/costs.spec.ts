@@ -141,10 +141,10 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   expect(listed).toBe(3);
   await page.getByTestId('costs.headline').scrollIntoViewIfNeeded();
   await shoot(page, 'costs-person-desktop');
-  // three tasks are the whole list: no "Show all"; the list page of every one, its order the hub's
-  await expect(page.getByTestId('costs.person.tasks.overview.show-all')).toHaveCount(0);
+  // three tasks are the whole list, and the way to its search stands there too; its order is the hub's
   const personPath = new URL(page.url()).pathname;
-  await navigateInApp(page, `${personPath}/tasks?period=7d`);
+  await page.getByTestId('costs.person.tasks.overview.show-all').click();
+  await expect(page).toHaveURL(new RegExp(`${personPath}/tasks\\?period=7d$`));
   await expect(page.getByTestId('costs.person.tasks.page.title')).toHaveText('Costs per task: Ada Lovelace');
   await expect(rows).toHaveCount(listed);
   const order = page.getByTestId('costs.person.tasks.page.rows').locator('[data-task]');

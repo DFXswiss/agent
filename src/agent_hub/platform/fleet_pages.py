@@ -15,6 +15,8 @@ part of it:
 - `part=device`: what the page of one `device` shows: the figures as with `limit`, the device, and the first `limit` VMs
   of each of its groups in one `state`; `groups` names of each group the `total` in that state and whether one of its
   VMs needs `attention`, whatever its state.
+- `part=orgs`: one page of the organizations of one `device`, by ID (`orgs_page`). The stored answer names the first
+  `fleet.ORG_IDS_MAX` of a device and their number (`orgs_total`), so the page itself comes from the memberships.
 - `part=queue`: one page of the starts that wait on `device` for a VM. The stored answer holds only their numbers, so
   this part reads the device's newest report itself, with the right in one statement (`queue`).
 
@@ -49,18 +51,19 @@ from uuid import UUID
 from agent_hub import collector
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.events import ordered
+from agent_hub.events import ordered, paging
 from agent_hub.events.routes import parse_uuid
 from agent_hub.monitoring.read import is_stale, share, stale_at
 from agent_hub.platform import fleet, fleet_state
 
-DEVICES, VMS, QUEUE, SUMMARY, OVERVIEW, DEVICE = PARTS = (
+DEVICES, VMS, QUEUE, SUMMARY, OVERVIEW, DEVICE, ORGS = PARTS = (
     "devices",
     "vms",
     "queue",
     "summary",
     "overview",
     "device",
+    "orgs",
 )
 _PARAMETERS = {
     None: (),
@@ -70,6 +73,7 @@ _PARAMETERS = {
     SUMMARY: (),
     OVERVIEW: ("state", "kind", "sort", "dir"),
     DEVICE: ("device", "state"),
+    ORGS: ("device",),
 }
 """The parameters each part takes beside `limit` and `before`."""
 PRESENCES = ("online", "paused", "offline")
@@ -78,8 +82,12 @@ DEVICE_KINDS = ("platform", "org")
 DIRECTIONS = ("asc", "desc")
 SEARCH_MAX = 100
 """The longest `q`: a host name and a hardware name have at most so many characters."""
+ORGS_SHOWN = 10
+"""The organizations a device of a part names, the preview of a list (06-web.md section 12.3c); `part=orgs` has all."""
 _NAME_BYTES = 100
-"""How much of a name its place holds, as the cursor writes it."""
+"""How much of a name a cursor holds, as it writes it."""
+_CHARACTER_BYTES = 12
+"""The most a cursor writes for one character."""
 _STATE = re.compile(r"[a-z_]{1,32}")
 _NUMBER = re.compile(r"\d+")
 
@@ -382,7 +390,7 @@ def asked(*, part: str | None, before: str | None, limit: str | None, **given: s
         device = parse_uuid(named.get("device"))
     except ValueError:
         raise _invalid("device") from None
-    if page.part in (QUEUE, DEVICE) and device is None:
+    if page.part in (QUEUE, DEVICE, ORGS) and device is None:
         raise _invalid("device")
     return Asked(
         page,
@@ -435,16 +443,21 @@ def _attention(flags: int) -> bool:
 
 
 def _name(device: dict[str, Any]) -> tuple[str]:
-    """The name the hub knows, without regard to case and with its numbers in their order ("dfx2" before "dfx10"), cut
-    to what a cursor holds."""
+    """The name the hub knows, without regard to case and with its numbers in their order ("dfx2" before "dfx10")."""
     text = str(device.get("host_name") or device.get("name_hint") or "").casefold()
-    text = _NUMBER.sub(lambda found: found[0].zfill(6), text)
-    text = text[:_NAME_BYTES]
-    while not (text.isascii() and text.isprintable() and len(text) < _NAME_BYTES // 2) and (
-        len(json.dumps(text)) > _NAME_BYTES
-    ):
-        text = text[:-1]
-    return (text,)
+    return (_NUMBER.sub(lambda found: found[0].zfill(6), text),)
+
+
+def _name_place(name: str, rank: int) -> tuple[str, int]:
+    """The place of a name as a cursor holds it: its beginning and, where that is not the whole name, its `rank` among
+    all names, so two long names that differ only at their end keep their order. Whether the beginning goes on after a
+    character depends on the characters before it alone, so the beginnings have the order of the names."""
+    held = 2
+    for end, character in enumerate(name):
+        if held > _NAME_BYTES - _CHARACTER_BYTES:
+            return name[:end], rank + 1
+        held += len(json.dumps(character)) - 2
+    return name, 0
 
 
 def _state(device: dict[str, Any]) -> tuple[int]:
@@ -548,12 +561,18 @@ def _devices(view: View, wanted: Asked) -> ordered.Page[int]:
     if wanted.search is not None:
         numbers = [number for number in numbers if wanted.search in index["names"][number]]
     value, forms = (None, ()) if sort is None else SORTS[sort]
+    if sort == "name":
+        forms = (str, int)
     sign = 1 if descending else -1  # devices of one value: the newest first in both directions
 
     def place(number: int) -> ordered.Key:
         device = view.device(number)
         newest = sign * int(device["device_id"].replace("-", ""), 16)
-        return (newest,) if value is None else (*value(device), newest)
+        if value is None:
+            return (newest,)
+        if sort == "name":
+            return (*_name_place(_name(device)[0], index["by_name"][number]), newest)
+        return (*value(device), newest)
 
     page = wanted.page
     return ordered.page_of_sorted(
@@ -604,7 +623,8 @@ def _cut(view: View, wanted: Asked, orgs: Set[str], own: Mapping[str, Any]) -> b
     if part == VMS:
         page = _vms(view, wanted)
         lists, named = _vm_lists(view, page.rows, orgs)
-        return _object({**lists, "orgs": _orgs(view, named)}, {"part": VMS, **page.extra(), **own})
+        cap = {key: view.rest[key] for key in ("assignment_cap",) if key in view.rest}
+        return _object({**lists, "orgs": _orgs(view, named)}, {"part": VMS, **cap, **page.extra(), **own})
     rest = {key: value for key, value in view.rest.items() if key != "images"}
     totals = {"devices_total": devices_total, "vms_total": vms_total}
     if part == DEVICE:
@@ -631,8 +651,10 @@ def _device_list(view: View, rows: Iterable[int]) -> tuple[bytes, set[int]]:
     numbers = view.index.orgs
     for number in rows:
         device = view.device(number)
-        named.update(numbers[org] for org in (device["owner_org"], *device["org_ids"]) if org in numbers)
-        texts.append(_json({**device, "vms_total": _vms_of(device)}))
+        orgs = device["org_ids"][:ORGS_SHOWN]
+        named.update(numbers[org] for org in (device["owner_org"], *orgs) if org in numbers)
+        cut = {"org_ids_truncated": True} if len(orgs) < len(device["org_ids"]) else {}
+        texts.append(_json({**device, "org_ids": orgs, **cut, "vms_total": _vms_of(device)}))
     return _list(texts), named
 
 
@@ -680,6 +702,45 @@ def _vm_lists(view: View, numbers: list[int], orgs: Set[str]) -> tuple[dict[str,
 def _orgs(view: View, numbers: set[int]) -> bytes:
     """The organizations of `numbers`, by ID (each row begins with it)."""
     return _list(sorted(view.index.text("orgs", number) for number in numbers))
+
+
+ORGS_SQL = (
+    "SELECT g.id::text, g.private, g.created_by::text FROM hub.org_member o JOIN hub.org g ON g.id = o.org_id"
+    " WHERE o.principal_id = %(device)s AND o.kind = 'device' AND o.removed_seq IS NULL"
+    " AND (%(after)s::uuid IS NULL OR o.org_id > %(after)s) ORDER BY o.org_id LIMIT %(limit)s"
+)
+"""The organizations of one device by ID after a cursor, by the index of its memberships (`org_member_principal`)."""
+
+
+def orgs_page(pool: Any, view: View, wanted: Asked, own: Mapping[str, Any]) -> dict[str, Any]:
+    """`part=orgs`: one page of the organizations the device is an active member of, by ID; none for a device the answer
+    does not list. `total` is the number the build stored with the device (`orgs_total`), absent while the stored answer
+    is one of a release before it. The caller read `view`, so its right is checked."""
+    number = view.index.numbers.get(wanted.device or "")
+    if number is None or number in view.dropped:
+        return {"part": ORGS, "orgs": [], "next_before": None, "total": 0, **own}
+    after = None
+    if wanted.page.before is not None:
+        try:
+            after = UUID(str(ordered.parsed(wanted.page.before, (str,))[0]))
+        except ValueError:
+            raise _invalid("before") from None
+    asked = {"device": wanted.device, "after": after, "limit": wanted.page.limit + 1}
+    with pool.connection() as connection:
+        rows, more = paging.cut(connection.execute(ORGS_SQL, asked).fetchall(), wanted.page.limit)
+    orgs = [
+        {"org_id": org, "private": bool(private), "owner_id": owner if private else None}
+        for org, private, owner in rows
+    ]
+    counted = view.device(number).get("orgs_total")
+    total = {} if counted is None else {"total": counted}
+    return {
+        "part": ORGS,
+        "orgs": orgs,
+        "next_before": ordered.cursor((orgs[-1]["org_id"],)) if more else None,
+        **total,
+        **own,
+    }
 
 
 QUEUE_SQL = (

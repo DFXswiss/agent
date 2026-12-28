@@ -61,6 +61,8 @@ export const LIST_IDS = [
   'open-pulls.every.release',
   // the VMs of one group of a device on its page (ADR-796)
   'platform.fleet.vms',
+  // the organizations one platform device serves, the list page of its page
+  'platform.fleet.orgs',
   // the list pages of the billing of an organization (12-billing.md section 9)
   'billing.credits',
   'billing.days',

@@ -551,7 +551,7 @@ def chunks[T](items: Sequence[T], size: int = BATCH) -> Iterator[Sequence[T]]:
 
 NEVER_SEEDED = {
     "list:settings.github": (
-        "a GitHub account of the member is sealed by a device after a sign-in at GitHub (ADR-078), so the member has none"
+        "a GitHub account of the member is sealed by a device after a sign-in at GitHub (ADR-078): the member has none"
     ),
     "list:github.company": (
         "a company account is a GitHub App an admin registers with the agent tool (ADR-681), so the volume org has none"

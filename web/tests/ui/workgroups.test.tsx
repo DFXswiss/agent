@@ -137,6 +137,13 @@ describe('workgroup screen', () => {
     // the most devices first; workgroups with the same number keep the order of the list
     sortBy('devices');
     expect(order()).toEqual([one, main, old]);
+    // the same orders the other way round
+    sortBy('name-reverse');
+    expect(order()).toEqual([main, one, old]);
+    sortBy('access-reverse');
+    expect(order()).toEqual([main, one, old]);
+    sortBy('devices-reverse');
+    expect(order()).toEqual([main, old, one]);
   });
 
   it('shows "Automatic" for a workgroup and saves no device (E-78, ADR-075)', async () => {
@@ -560,7 +567,15 @@ describe('workgroup screen', () => {
     expect(within(row()).getAllByTestId('workgroups.vm-switch.hold')).toHaveLength(10);
     const holds = within(row()).getByTestId('workgroups.vm-switch.holds.show-all');
     expect(holds).toHaveTextContent('Show all 12');
-    expect(holds).toHaveAttribute('href', `${page}?vm=vm-00000000`);
+    expect(holds).toHaveAttribute('href', `${page}?vm=vm-00000000&kind=held`);
+    // the number of the link is what the page shows: the holds, not the VM's sessions as well
+    fireEvent.click(holds);
+    await waitFor(() => expect(screen.getAllByTestId('workgroups.vms.item')).toHaveLength(12));
+    expect(screen.getAllByTestId('workgroups.vms.item').map((item) => item.dataset.kind)).toEqual(
+      Array(12).fill('held'),
+    );
+    fireEvent.click(screen.getByTestId('workgroups.vms.back'));
+    await waitFor(() => expect(within(row()).getAllByTestId('workgroups.vm-switch.item')).toHaveLength(10));
     // the confirmation of the switch: ten sessions of each kind, the number of all of them and the way there
     fireEvent.click(within(row()).getByTestId('workgroups.item.menu.more'));
     fireEvent.click(within(row()).getAllByTestId('workgroups.vm-switch.open')[0]!);
@@ -576,6 +591,8 @@ describe('workgroup screen', () => {
     // the list page keeps the VM and the kind; without them it lists everything of every VM
     await waitFor(() => expect(screen.getAllByTestId('workgroups.vms.item')).toHaveLength(12));
     expect(screen.getAllByTestId('workgroups.vms.item')[0]).toHaveTextContent('fresh – it reads the messages');
+    // "Switch now" stands on the first row of the VM the filter shows
+    expect(screen.getAllByTestId('workgroups.vms.menu.more')).toHaveLength(1);
     expect(screen.getByTestId('workgroups.vms.back')).toHaveAttribute('href', `/o/${w.org}/workgroups`);
     expect(w.client.of(read).at(-1)!.target).toBe(`/v1/workgroups/${one}`);
     // "Switch now" of the VM the row no longer names, once per VM
@@ -630,11 +647,11 @@ describe('workgroup screen', () => {
     });
     mount(w, at, `/o/${w.org}/workgroups/${one}/vms`);
     expect(screen.getByTestId('workgroups.vms.loading')).toBeVisible();
-    expect(await screen.findByTestId('workgroups.vms.error')).toHaveAttribute('data-code', 'unavailable');
-    cleanup();
+    expect(await screen.findByTestId('workgroups.vms.failed')).toHaveAttribute('data-code', 'unavailable');
     failing = false;
-    mount(w, at, `/o/${w.org}/workgroups/${one}/vms`);
+    fireEvent.click(screen.getByTestId('workgroups.vms.reload'));
     expect(await screen.findByTestId('workgroups.vms.empty')).toBeVisible();
+    expect(screen.queryByTestId('workgroups.vms.failed')).toBeNull();
   });
 
   it.each([

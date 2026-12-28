@@ -684,6 +684,46 @@ def test_the_starts_that_wait_on_a_device_are_read_by_pages(watch: Watch) -> Non
     assert reader.get(PATH, params=path).json() == empty
 
 
+def test_the_organizations_of_a_device_are_read_by_pages(watch: Watch) -> None:
+    """A device of a part names its first ten organizations and the number the build counted; `part=orgs` gives all by
+    ID, none for a device that is unknown or removed, and only to a platform admin."""
+    reader = admin(watch).browser
+    own = watch.own.id
+    path = {"part": "orgs", "device": own}
+    watch.desk.execute(
+        "WITH made AS (INSERT INTO hub.org"
+        " (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " SELECT ('0190f000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, n %% 2 = 0, gen_random_uuid(), %s,"
+        " now(), 0, '' FROM generate_series(1, 120) n RETURNING id)"
+        " INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " SELECT id, %s, 'device', 'device', 0 FROM made",
+        watch.admin.id,
+        own,
+    )
+    served = watch.desk.rows(
+        "SELECT org_id::text FROM hub.org_member WHERE principal_id = %s AND removed_seq IS NULL ORDER BY org_id", own
+    )
+    every = [row[0] for row in served]
+    built(reader)
+    device = reader.get(PATH, params={"part": "device", "device": own}).json()["devices"][0]
+    assert (device["org_ids"], device["org_ids_truncated"]) == (every[: fleet_pages.ORGS_SHOWN], True)
+    assert device["orgs_total"] == len(every) > fleet.ORG_IDS_MAX
+    found, totals = walk(reader, PATH, "orgs", limit=50, **path)
+    assert ([org["org_id"] for org in found], totals) == (every, {len(every)})
+    whole = {org["org_id"]: org for org in reader.get(PATH).json()["orgs"]}
+    assert [org for org in found if org["org_id"] in whole] == [whole[org] for org in every if org in whole]
+    for before in ("x", ordered.cursor(("x",)), ordered.cursor((1,))):
+        assert refused(reader, PATH, before=before, **path) == ["/before"]
+    assert refused(reader, PATH, part="orgs") == ["/device"]
+    assert refused(reader, PATH, kind="org", **path) == ["/kind"]
+    for user in (watch.admin, watch.member):
+        assert user.browser.get(PATH, params=path).status_code == 403
+    unknown = reader.get(PATH, params={**path, "device": watch.member.id}).json()
+    assert (unknown["orgs"], unknown["next_before"], unknown["total"]) == ([], None, 0)
+    watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", own)
+    assert reader.get(PATH, params=path).json()["orgs"] == []
+
+
 def _without_total(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{key: value for key, value in device.items() if key != "vms_total"} for device in devices]
 
@@ -802,9 +842,31 @@ def test_an_index_finds_the_rows_whatever_their_texts_hold(watch: Watch) -> None
 
 
 def test_the_names_are_ordered_by_their_numbers_and_fit_a_cursor() -> None:
-    def place(name: str) -> Any:
-        return fleet_pages.SORTS["name"][0]({"host_name": name})
+    def full(name: str) -> str:
+        return str(fleet_pages.SORTS["name"][0]({"host_name": name})[0])
 
-    assert place("DFX2") < place("dfx10") < place("dfx10a")
+    assert full("DFX2") < full("dfx10") < full("dfx10a")
     for name in ("é" * 100, "\U0001f600" * 100, '"' * 100, "1 " * 50, "x" * 100):
-        assert len(ordered.cursor((*place(name), 2**128))) <= paging.CURSOR_MAX
+        assert len(ordered.cursor((*fleet_pages._name_place(full(name), 99_999), -(2**128)))) <= paging.CURSOR_MAX
+    # names that differ only behind what a cursor holds, and at the character where it ends
+    names = [
+        "é",
+        *(f"{'é' * 17}{end}" for end in "az"),
+        *(f"{'x' * length}{end}" for length in range(80, 100) for end in ("", "a", "z", "é", "\U0001f600")),
+    ]
+    ordered_names = sorted(set(names))
+    places = [fleet_pages._name_place(name, rank) for rank, name in enumerate(ordered_names)]
+    assert places == sorted(places)
+    assert len(set(places)) == len(places)
+
+
+def test_long_names_are_walked_in_their_order(watch: Watch) -> None:
+    """Two devices whose names differ only at the end, behind what a cursor holds (Review 2 of #3272)."""
+    reader = admin(watch).browser
+    scene(watch)
+    for device, end in ((watch.own.id, "z"), (watch.shared.id, "a")):
+        watch.desk.execute("UPDATE hub.device SET name_hint = %s WHERE id = %s", "é" * 99 + end, device)
+    built(reader)
+    for direction, expected in (("asc", ["a", "z"]), ("desc", ["z", "a"])):
+        listed, _ = walk(reader, PATH, "devices", limit=1, part="devices", sort="name", dir=direction, q="é" * 99)
+        assert [item["name_hint"][-1] for item in listed] == expected

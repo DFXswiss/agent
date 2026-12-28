@@ -133,7 +133,6 @@
     "pulls.involved.all.failed": "error",
     "pulls.involved.none": "empty",
     "pulls.involved.older": "state",
-    "pulls.involved.rest": "state",
     "pulls.involved.title": "label",
     "pulls.involved.truncated": "state",
     "pulls.involved.unverified": "state",

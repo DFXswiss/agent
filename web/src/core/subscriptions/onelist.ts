@@ -22,7 +22,7 @@
 // it is refused (`removal_hub_outdated`).
 import { fetchRecord, listCredentials } from '../credentials/records';
 import { HubError } from '../net/signedFetch';
-import { pageTotal, PREVIEW } from '../org/pages';
+import { countedTotal, PREVIEW } from '../org/pages';
 import { isRecord } from '../registry';
 import { requestErrorCode, RequestError, type RequestsContext } from '../requests/client';
 import { PROGRAM_KIND } from './addresses';
@@ -166,7 +166,7 @@ export async function orgList(context: RequestsContext, org: string): Promise<un
 export interface FirstRows {
   /** The hub's answer with at most `PREVIEW` rows in `subscriptions`. */
   readonly body: unknown;
-  /** Every row of the list. */
+  /** Every row of the list, null from an answer that names no number. */
   readonly total: number | null;
   /** How many of all wait for a login or a check of a person, null from a hub that names no such number. */
   readonly waiting: number | null;
@@ -179,47 +179,28 @@ export interface FirstRows {
  *  newest change first. The hub knows no status that only an opened record says. */
 const FIRST = `sort=attention&limit=${PREVIEW}`;
 
-const asksPerson = (row: unknown): boolean =>
-  isRecord(row) && isRecord(row.need) && row.need.blocker !== null && row.need.blocker !== undefined;
-
-/** The place of a row among the first ones: 0 what waits for a person, 1 what may do so - an older hub says it later
- *  (`NEED_LOADING`), and a cut row would never tell -, 2 the rest. */
-const placeOf = (row: unknown): number => {
-  if (asksPerson(row)) return 0;
-  return isRecord(row) && row.need_code === NEED_LOADING ? 1 : 2;
-};
-
-/** The first rows of `path`; a hub that has no pages of the one list refuses them or answers with the whole list
- *  (`whole` reads it), whose first rows are then the same ones, those that wait for a person first (`placeOf`). */
+/** The first rows of `path` with the hub's numbers of all. A hub without pages of the one list refuses them, and the page
+ *  says that its read failed: the list is never read whole to count and order it here (KONZEPT E-101); an answer that
+ *  names no total states none. */
 async function firstRows(
   context: RequestsContext,
   path: string,
   total: 'total' | 'subscriptions_total',
-  whole: () => Promise<unknown>,
 ): Promise<FirstRows> {
-  let body: unknown;
-  try {
-    body = await context.client.request('GET', path);
-  } catch (error) {
-    if (!(error instanceof HubError && error.code === 'request_invalid')) throw error;
-    body = await whole();
-  }
+  const body = await context.client.request('GET', path);
   if (!isRecord(body) || !Array.isArray(body.subscriptions))
     return { body, total: null, waiting: null, unlisted: null };
-  const named = pageTotal({ total: body[total] }).total;
-  const waiting = Number.isInteger(body.waiting_total) ? (body.waiting_total as number) : null;
-  const unlisted = Array.isArray(body.unlisted)
-    ? body.unlisted.filter((id): id is string => typeof id === 'string')
-    : null;
-  if (named !== undefined) return { body, total: named, waiting, unlisted };
-  const rows: readonly unknown[] = body.subscriptions;
-  const first = [...rows].sort((a, b) => placeOf(a) - placeOf(b)).slice(0, PREVIEW);
-  return { body: { ...body, subscriptions: first }, total: rows.length, waiting: null, unlisted: null };
+  return {
+    body,
+    total: countedTotal(body[total]),
+    waiting: countedTotal(body.waiting_total),
+    unlisted: Array.isArray(body.unlisted) ? body.unlisted.filter((id): id is string => typeof id === 'string') : null,
+  };
 }
 
 /** The first own subscriptions of both providers. */
 export const ownFirst = (context: RequestsContext): Promise<FirstRows> =>
-  firstRows(context, `${asOne(OWN_LIST)}&part=subscriptions&${FIRST}`, 'total', () => ownList(context));
+  firstRows(context, `${asOne(OWN_LIST)}&part=subscriptions&${FIRST}`, 'total');
 
 /** The first subscriptions of an organization with the sealed record of each. */
 export const orgFirst = (context: RequestsContext, org: string): Promise<FirstRows> =>
@@ -227,7 +208,6 @@ export const orgFirst = (context: RequestsContext, org: string): Promise<FirstRo
     context,
     `${asOne(`/v1/orgs/${encodeURIComponent(org)}/subscriptions?records=sealed`)}&${FIRST}`,
     'subscriptions_total',
-    () => orgList(context, org),
   );
 
 /** The sealed records of an answer of `orgList`, by ID. */

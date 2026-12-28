@@ -583,13 +583,15 @@ DEVICE_DETAILS_SQL = (
     " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
     " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
     f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, d.placement_paused_release,"
-    f" d.runner_commit, d.host_name, d.features, {LOAD_COLUMNS}"
+    f" d.runner_commit, d.host_name, d.features, {LOAD_COLUMNS}, (SELECT count(*) FROM hub.org_member o"
+    " WHERE o.principal_id = d.id AND o.kind = 'device' AND o.removed_seq IS NULL)"
     " FROM unnest(%s::uuid[]) WITH ORDINALITY AS k(id, n) JOIN hub.device d ON d.id = k.id"
     " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
     " WHERE d.state <> 'removed' ORDER BY k.n"
 )
 """The columns of the devices of the keys `%s` (the second parameter), in their order, each device by its primary key:
-one part of `_devices`."""
+one part of `_devices`. The last column counts the organizations of a device while the answer is built, so no request
+counts them (KONZEPT E-101)."""
 
 
 def _devices(
@@ -637,6 +639,7 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
                 "owner_org": row[3],
                 "org_ids": list(row[8][:ORG_IDS_MAX]),
                 **({"org_ids_truncated": True} if len(row[8]) > ORG_IDS_MAX else {}),
+                "orgs_total": int(row[-1]),
                 # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
                 "online": seen is not None and bool(row[12]) and seen > online,
                 "last_seen_at": None if seen is None else format_time(seen),

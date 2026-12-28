@@ -120,9 +120,9 @@ describe("the organization's subscriptions of both providers", () => {
   });
 
   it('reads the first ones alone for the landing page, with the numbers of all', async () => {
-    const [now, older] = [await manageWorld(), await manageWorld({ older: true })];
+    const [now, before] = [await manageWorld(), await manageWorld({ older: true })];
     const seat = (index: number) => `0190f000-0000-7000-8000-0000000008${String(index).padStart(2, '0')}`;
-    for (const w of [now, older]) {
+    for (const w of [now, before]) {
       for (let index = 0; index < 11; index += 1) await w.put(seat(index), body({ name: `Seat ${index}` }));
       // the oldest one, so no row of the first ten names it
       await w.put(P1.replace('00f1', '0001'), programBody(), { program: true, primary: true });
@@ -133,11 +133,11 @@ describe("the organization's subscriptions of both providers", () => {
     expect(found.items.map((item) => item.id)).toEqual([2, 10, 9, 8, 7, 6, 5, 4, 3, 1].map(seat));
     expect(found).toMatchObject({ numbers: { total: 12, waiting: 1, unlisted: [] } });
     expect(now.t.client.of(list(now.t.org)).map((call) => call.target)).toEqual([`${path}&sort=attention&limit=10`]);
-    // a hub without the pages names every one, and the first ones of its list are shown
-    const before = await loadOrgManaged(older.t.context, older.t.org, true);
-    expect(before.items).toHaveLength(10);
-    expect(before.items[0]!.id).toBe(seat(2));
-    expect(before.numbers).toEqual({ total: 12, waiting: null, unlisted: null });
+    // a hub without the pages refuses them: the list is not read whole to count and order it here
+    await expect(loadOrgManaged(before.t.context, before.t.org, true)).rejects.toMatchObject({
+      code: 'request_invalid',
+    });
+    expect(before.t.client.of(list(before.t.org))).toHaveLength(1);
   });
 
   it('holds one with an open form that the first ones no longer name, read again by its ID', async () => {

@@ -21,6 +21,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.kdf import kek_from_recovery_code
 from agent_hub.crypto.keys import ed25519_seed, x25519_private_raw
 from agent_hub.crypto.recovery import generate_recovery_code, recovery_id
+from agent_hub.events import tally
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, point_of, seed_invite
 from tests.platform.hub.conftest import HubHarness, SignedClient, switched_off, uuid7
 from tests.platform.hub.walking import refused, walk
@@ -745,6 +746,22 @@ def test_no_secret_reaches_the_database(browser: FakeBrowser, account: Account, 
     for name, secret in secrets_of_the_user.items():
         assert secret not in dump, name
         assert b64url_encode(secret).encode("ascii") not in dump, name
+
+
+def test_the_number_of_the_passkeys_is_exact_above_the_bound_of_the_lists(
+    browser: FakeBrowser, account: Account, client: SignedClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client numbers the passkeys by it (Review 2 of #3272)."""
+    monkeypatch.setattr(tally, "TOTAL_MAX", 2)
+    now = browser.hub.clock()
+    with browser.hub.pool.connection() as connection:
+        for _ in range(4):
+            connection.execute(
+                "INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at) VALUES (%s, %s, %s, %s)",
+                (secrets.token_bytes(32), uuid.UUID(account.user_id), b"\x04" + bytes(64), now),
+            )
+    assert client.get("/v1/me/passkeys", params={"limit": "1"}).json()["total"] == 5
+    assert client.get("/v1/me", params={"passkeys": "1"}).json()["passkeys_total"] == 5
 
 
 def test_the_passkeys_are_read_by_pages(browser: FakeBrowser, account: Account, client: SignedClient) -> None:

@@ -142,6 +142,7 @@ export const VIEW_PATTERNS = {
     '/platform/fleet/work-starts',
     '/platform/fleet/:device',
     '/platform/fleet/:device/vms',
+    '/platform/fleet/:device/orgs',
   ],
   security: ['/security'],
   invite: ['/invite'],

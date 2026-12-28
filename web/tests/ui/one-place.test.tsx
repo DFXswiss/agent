@@ -817,8 +817,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // and the newest rows of a task lead to every one of them
   '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
   // the tab "Pull requests": the line of the start page and the numbers of the task's pull requests in the sub-line of
-  // the task page's head (the DFX Work design)
-  '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
+  // the task page's head (the DFX Work design), and the way back of the list of its linked pull requests
+  '?tab=pulls': [
+    'src/ui/screens/home/PullLine.tsx',
+    'src/ui/screens/task/TaskHeadLine.tsx',
+    'src/ui/screens/task/TaskPullsScreen.tsx',
+  ],
   // the tab "Browser" of a session, the one place of the live picture and the record: the cards of the browser in the two
   // looks of the conversation, a question that waits for a sign-in, which mostly stands in that browser (ADR-106), and
   // the way back of the full record
@@ -1117,6 +1121,10 @@ const SUB_PAGES: Readonly<
     own: "the VMs of one device in the hub's six groups, each a disclosure with its first VMs",
   },
   '/platform/fleet/:device/vms': {
+    landing: '/platform/fleet/:device',
+    module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  },
+  '/platform/fleet/:device/orgs': {
     landing: '/platform/fleet/:device',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   },

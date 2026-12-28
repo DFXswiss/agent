@@ -565,7 +565,7 @@ describe('hub paging', () => {
     expect(screen.getAllByTestId('devices.item').map((node) => node.dataset.device)).toEqual([w.others.dev2.id]);
     expect(w.client.of(`GET /v1/orgs/${w.org}/devices`).map((call) => call.target)).toEqual([
       `/v1/orgs/${w.org}/devices?retired=none&limit=10`,
-      `/v1/orgs/${w.org}/devices?retired=only&limit=10`,
+      `/v1/orgs/${w.org}/devices?retired=only&kind=org&limit=10`,
     ]);
   });
 
@@ -600,7 +600,7 @@ describe('hub paging', () => {
     expect(screen.queryByTestId('devices.newest.show-all')).toBeNull();
     expect(w.client.of(`GET /v1/orgs/${w.org}/devices`).map((call) => call.target)).toEqual([
       `/v1/orgs/${w.org}/devices?retired=none&limit=10`,
-      `/v1/orgs/${w.org}/devices?retired=only&limit=10`,
+      `/v1/orgs/${w.org}/devices?retired=only&kind=org&limit=10`,
       `/v1/orgs/${w.org}/devices`,
       `/v1/orgs/${w.org}/devices`,
     ]);

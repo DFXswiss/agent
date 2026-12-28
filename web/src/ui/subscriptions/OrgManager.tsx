@@ -109,7 +109,7 @@ function OrgList({
   const whole = state.kind === 'ready';
   const total = found?.numbers?.total ?? null;
   const asking = whole ? (found?.numbers?.waiting ?? null) : null;
-  const more = total !== null && total > limit;
+  const more = whole && total !== null && total > limit;
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="orgmanage.org" data-org={org}>
       {/* once the list was read; an adding never relies on it, so it is there beside a failed read, too */}
@@ -136,12 +136,12 @@ function OrgList({
       {found !== null && found.rotationDue && <RotationDue org={org} />}
       <AddedNote waiting={waiting} testId="orgmanage" />
       <LoadState state={state} reload={reload} testId="orgmanage" rows={count} />
-      {whole && count === 0 && waiting.length === 0 && (
+      {whole && count === 0 && !more && waiting.length === 0 && (
         <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>
       )}
-      {count > 0 && (
+      {(count > 0 || more) && (
         <Overview total={whole ? total : null} more={more} limit={limit} allTo={allTo} testId="orgmanage.overview">
-          {limit > 0 && (
+          {limit > 0 && count > 0 && (
             <OverviewList
               items={shown}
               getKey={managedKey}
