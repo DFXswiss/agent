@@ -5175,7 +5175,9 @@ At its turn it leaves nothing out and reads no row, because the row it was sent 
 An organization's primary subscription of the second provider logs in without its ID only when it surely has no name, no note and no mailbox: while a save of one of them runs, waits or got no answer, it logs in by its ID.
 Without the ID a device keeps the name, the note and the mailbox of the stored record when it can open it; an older device, and any device when the record does not open, keeps none of them.
 A save with nothing to write closes its form, sends nothing and leaves the messages of what failed before.
-A choice of the form "Use" whose save got no answer is in doubt until a later read, and one whose save still runs or waits when the form opens is in doubt as well.
+A choice of the form "Use" whose save got no answer is in doubt until a later read.
+In an open form a choice is in doubt as well while another save of it runs or waits, and once that save was stored or got no answer; when that save ends with nothing sent, the form names it no longer.
+The form follows this while it is open and keeps every choice as it is shown and what the person toggled.
 The form names it, with its check box also when the person is no member of the organization or no operator any more, as long as the person did not toggle it there.
 An access is given or withdrawn only by a choice the person toggled in the open form, or by "Only measure" when that is the choice saved.
 So a choice in doubt that was toggled is written as the form shows it, and a release that was stored without an answer is withdrawn when the person takes it back.
