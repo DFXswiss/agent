@@ -1,7 +1,7 @@
 // What the lists of "Manage subscriptions" share - the user's own subscriptions (`SubscriptionManager.tsx`) and those of
 // an organization (`OrgManager.tsx`): the list read when shown and again after every change (the rows stay while it is
-// read, so an open dialog and its outcome stay visible; a list read in parts shows each part at once), one row (`SubscriptionCard`), and "Loading" or the failure with
-// "Try again".
+// read, so an open dialog and its outcome stay visible; a list read in parts shows each part at once), one row
+// (`SubscriptionCard`), and "Loading" or the failure with "Try again".
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
 import { requestErrorCode } from '../../core/requests/client';
@@ -43,7 +43,6 @@ export function useLoaded<T>(load: (reading: Reading<T>) => Promise<T>): {
     load({
       shown: shown.current,
       onPart: (found) => show({ kind: 'loading', found }),
-      live: () => current,
     }).then(
       (found) => show({ kind: 'ready', found }),
       (error: unknown) => show({ kind: 'error', code: requestErrorCode(error) }),

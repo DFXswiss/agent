@@ -1,5 +1,5 @@
-// How "Manage subscriptions" presents the user's subscriptions of both providers (`ownmanage.ts`, KOR-69, ADR-090) as a
-// calm page (ADR-796): which ones need their owner first (a login, then the ones the page could not
+// How "Manage subscriptions" presents the subscriptions of both providers (`core/credentials/subscriptions.ts`, KOR-69,
+// ADR-090) as a calm page (ADR-796): which ones need their owner first (a login, then the ones the page could not
 // verify), the counts the page opens with, and the use of a subscription in one word. Only presentation: status and
 // use are what the loader read.
 import type { Subscription, SubscriptionStatus } from '../credentials/subscriptions';

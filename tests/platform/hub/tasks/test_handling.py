@@ -30,7 +30,13 @@ decisions/CLI-355.md decision 9 and its amendments)."""
 OWN_OPUS = "claude-opus-5-6" if OPUS == "claude-opus-5-5" else "claude-opus-5-5"
 """The other Opus model of the catalog, not DFX's setting: a row that names it is an organization's own choice and
 stays when DFX's setting changes (the amendments to decisions/CLI-355.md decision 9 move it between the two)."""
-DEFAULTS = {"orchestrator_model": FABLE, "executor_model": OPUS, "session_model": OPUS, "default_handling": "session"}
+DEFAULTS: dict[str, Any] = {
+    "orchestrator_model": FABLE,
+    "executor_model": OPUS,
+    "session_model": OPUS,
+    "default_handling": "session",
+    "default_modes": [],
+}
 NO_CONTRACT: dict[str, Any] = {"extensions": {"contract": False}}
 ANALYSIS = '{"scope": "wg", "since": "2026-11-14T12:00:00.123Z", "until": "2026-11-21T12:00:00.123Z"}'
 TEAM = {
@@ -498,7 +504,8 @@ def test_the_organization_reads_and_an_admin_sets_its_role_models(desk: Desk) ->
     answer = response.json()
     assert (answer["settings"], answer["defaults"], answer["stored"]) == (TEAM, DEFAULTS, True)
     assert answer["set_at"] is not None
-    assert [(row[0], row[2], row[3]) for row in audit_rows(desk, "org.task_handling")] == [("user", desk.org, TEAM)]
+    first = {**TEAM, "default_modes": "none"}  # the first row records every value, a list as flat text
+    assert [(row[0], row[2], row[3]) for row in audit_rows(desk, "org.task_handling")] == [("user", desk.org, first)]
     assert _setting(desk, admin, TEAM).json() == answer  # unchanged: nothing written
     assert len(audit_rows(desk, "org.task_handling")) == 1
     changed = _setting(desk, admin, {**TEAM, "executor_model": FABLE})
@@ -507,6 +514,36 @@ def test_the_organization_reads_and_an_admin_sets_its_role_models(desk: Desk) ->
     assert desk.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'org_task_handling'") == [(1,)]
     # back to the defaults: a row with DFX's values
     assert _setting(desk, admin, DEFAULTS).json()["settings"] == DEFAULTS
+
+
+def test_an_admin_sets_the_default_modes_and_a_client_of_before_keeps_them(desk: Desk) -> None:
+    """ADR-1417 addendum "The default is a setting": none until an admin sets `coordinator`; a request without the
+    field, as a client of before sends it, keeps the stored one; the hub itself gives a task no mode by it."""
+    admin = desk.scene.admin
+    before = {name: value for name, value in DEFAULTS.items() if name != "default_modes"}
+    assert _setting(desk, admin, before).json()["settings"] == DEFAULTS  # the first row without the field: none
+    chosen = _setting(desk, admin, {**DEFAULTS, "default_modes": ["coordinator"]})
+    assert chosen.status_code == 200, chosen.text
+    assert (chosen.json()["settings"]["default_modes"], chosen.json()["defaults"]) == (["coordinator"], DEFAULTS)
+    assert audit_rows(desk, "org.task_handling")[-1][3] == {"default_modes": "coordinator"}
+    kept = _setting(desk, admin, {**before, "default_handling": "orchestrator"}).json()["settings"]
+    assert kept == {**DEFAULTS, "default_handling": "orchestrator", "default_modes": ["coordinator"]}
+    assert audit_rows(desk, "org.task_handling")[-1][3] == {"default_handling": "orchestrator"}
+    response, body = _create(desk)
+    assert response.status_code == 200, response.text
+    assert desk.rows("SELECT count(*) FROM hub.task_mode WHERE task_id = %s", body["task_id"]) == [(0,)]
+    emptied = _setting(desk, admin, {**kept, "default_modes": []}).json()["settings"]
+    assert emptied["default_modes"] == []
+    assert audit_rows(desk, "org.task_handling")[-1][3] == {"default_modes": "none"}
+
+
+@pytest.mark.parametrize("modes", [["a38"], ["coordinator", "coordinator"], "coordinator", None])
+def test_only_the_coordinator_may_be_a_default_mode(desk: Desk, modes: object) -> None:
+    refused = desk.scene.admin.browser.put(
+        f"/v1/orgs/{desk.org}/task-handling", json={**DEFAULTS, "default_modes": modes}, **NO_CONTRACT
+    )
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert desk.rows("SELECT count(*) FROM hub.org_task_handling") == [(0,)]
 
 
 def test_a_model_the_platform_cannot_run_is_refused_in_the_setting(desk: Desk) -> None:

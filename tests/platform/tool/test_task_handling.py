@@ -244,8 +244,8 @@ def test_task_start_changes_the_handling_before_the_first_prompt(tool: Tool, on:
 def test_without_handling_nothing_is_sent_or_read(tool: Tool, hub: HubFake, account: User, features: Any) -> None:
     """The hub applies the organization's preselection and role model itself, so without `--handling` the tool sends
     no handling and reads neither the organization's setting nor the switch, whether it is on or off; a handling
-    chosen before a start stays. (`task create` is given `--no-coordinator`, so it does not read the switch
-    `coordinator_default` either, `test_coordinator_default.py`.)"""
+    chosen before a start stays. (`task create` is given `--no-coordinator`, so it does not read the setting for the
+    default working modes either, `test_coordinator_default.py`.)"""
     org = private_org(hub, account)
     wg = default_wg(hub, account)
     hub.features = {"work_management": True, "task_handling": True}
@@ -452,6 +452,7 @@ def test_org_task_handling_prints_the_setting(tool: Tool, on: HubFake, account: 
         _line("executor_model", OPUS, OPUS),
         _line("session_model", OPUS, OPUS),
         _line("default_handling", "session", "session"),
+        _line("default_modes", "none", "none"),
     ]
     assert shown["values"][0] == {
         "name": "orchestrator_model",
@@ -521,6 +522,40 @@ def test_org_task_handling_set_sends_all_four(tool: Tool, on: HubFake, account: 
     assert _row(on, task)["handling"] == "session"
 
 
+def test_the_default_modes_are_set_and_taken_back(tool: Tool, on: HubFake, account: User) -> None:
+    """ADR-1417 addendum "The default is a setting": an admin's `--set default_modes=coordinator`, and `none` back."""
+    org = private_org(on, account)
+    path = f"/v1/orgs/{org}/task-handling"
+    code, saved = tool.run("org", "task-handling", "--set", "default_modes=coordinator")
+    assert code == 0, saved
+    assert _bodies(on, "PUT", path)[-1] == {**DEFAULTS, "default_modes": ["coordinator"]}
+    assert (saved["changed"], saved["settings"]["default_modes"]) == (["default_modes"], ["coordinator"])
+    assert saved["values"][-1]["text"] == _line("default_modes", "coordinator", "none")
+    # another value keeps it, `none` empties it
+    kept = tool.run("org", "task-handling", "--set", "default_handling=orchestrator")[1]
+    assert kept["settings"]["default_modes"] == ["coordinator"]
+    emptied = tool.run("org", "task-handling", "--set", "default_modes=none")[1]
+    assert (emptied["changed"], emptied["settings"]["default_modes"]) == (["default_modes"], [])
+
+
+def test_a_hub_from_before_the_default_modes_is_neither_shown_nor_sent_them(
+    tool: Tool, on: HubFake, account: User
+) -> None:
+    org = private_org(on, account)
+    path = f"/v1/orgs/{org}/task-handling"
+    before = {name: value for name, value in DEFAULTS.items() if name != "default_modes"}
+    answer = {"settings": before, "defaults": before, "stored": False, "set_at": None}
+    on.hooks[("GET", path)] = on.hooks[("PUT", path)] = _answering((200, answer))
+    shown = tool.run("org", "task-handling")[1]
+    assert shown["settings"] == before
+    assert [row["name"] for row in shown["values"]] == list(before)
+    assert tool.run("org", "task-handling", "--set", f"session_model={SONNET}")[0] == 0
+    assert _bodies(on, "PUT", path)[-1] == {**before, "session_model": SONNET}
+    # named by the person it is sent, and the hub decides
+    assert tool.run("org", "task-handling", "--set", "default_modes=coordinator")[1]["changed"] == ["default_modes"]
+    assert _bodies(on, "PUT", path)[-1] == {**before, "default_modes": ["coordinator"]}
+
+
 def test_org_task_handling_set_checks_the_form_first(tool: Tool, on: HubFake, account: User) -> None:
     org = private_org(on, account)
     seen = len(on.requests)
@@ -530,6 +565,8 @@ def test_org_task_handling_set_checks_the_form_first(tool: Tool, on: HubFake, ac
         ("session_model=/x", "model_invalid"),
         ("session_model=", "model_invalid"),
         ("default_handling=many", "handling_invalid"),
+        ("default_modes=a38", "setting_invalid"),
+        ("default_modes=", "setting_invalid"),
     ):
         refused = tool.run("org", "task-handling", "--org", org, "--set", pair)[1]
         assert (refused["error"], refused["reason"]) == ("invalid_argument", reason), pair
@@ -585,6 +622,13 @@ def test_org_task_handling_set_shows_the_hubs_refusals(tool: Tool, on: HubFake, 
         {"settings": DEFAULTS, "defaults": "x", "stored": False, "set_at": None},
         {"settings": {**DEFAULTS, "executor_model": "bad id"}, "defaults": DEFAULTS, "stored": False, "set_at": None},
         {"settings": {**DEFAULTS, "default_handling": "many"}, "defaults": DEFAULTS, "stored": False, "set_at": None},
+        {
+            "settings": {**DEFAULTS, "default_modes": "coordinator"},
+            "defaults": DEFAULTS,
+            "stored": False,
+            "set_at": None,
+        },
+        {"settings": {**DEFAULTS, "default_modes": [1]}, "defaults": DEFAULTS, "stored": False, "set_at": None},
         {"settings": DEFAULTS, "defaults": DEFAULTS, "stored": "no", "set_at": None},
         {"settings": DEFAULTS, "defaults": DEFAULTS, "stored": True, "set_at": 5},
     ],

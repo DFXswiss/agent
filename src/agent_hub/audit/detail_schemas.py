@@ -2791,6 +2791,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "executor_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
             "session_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
             "default_handling": [{"type": "string", "enum": ["todo", "session", "orchestrator"]}],
+            "default_modes": [{"type": "string", "enum": ["none", "coordinator"]}],
         },
         "required": [],
     },
@@ -3488,6 +3489,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "findings": [{"type": "integer", "minimum": 0, "maximum": 1000}, {"type": "null"}],
         },
         "required": ["event", "pull", "type", "reason", "findings"],
+    },
+    "pr.merge_held": {
+        "properties": {
+            "number": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_:]{0,58}$"}],
+            "merged_by": [{"type": "string", "enum": ["person", "hub"]}],
+        },
+        "required": ["number", "reason", "merged_by"],
     },
     "pr.same": {
         "properties": {
@@ -5218,6 +5227,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
             "number": [{"type": "integer", "minimum": 1}],
+            "mid": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["mode", "step"],
     },

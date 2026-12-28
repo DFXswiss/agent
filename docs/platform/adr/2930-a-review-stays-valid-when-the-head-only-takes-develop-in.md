@@ -42,6 +42,8 @@ Its point 23 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-t
    Where the place is not certain, or the base branch removed and added more than 500 lines of the file, the head gets a new review.
    Otherwise a merge could put the same lines beside another place that looks the same, also where the base branch changed the reviewed place and an equal one was left over or came new elsewhere.
    A file for which GitHub gives no patch, such as an image or a renamed file, is the same when its content is the same at both heads and at both merge bases.
+   A patch that does not hold every added and removed line GitHub counts for the file is read as none.
+   Where the base branch changed the file as well, the patch also has to give exactly the file of each head when it is applied to the file at that head's merge base, by the blob ID of the result; so a patch cut inside a line proves nothing, and the whole texts decide.
    GitHub answers a renamed image whose content changed like one whose content did not, so a missing patch never counts as an unchanged file.
    The mode of every file has to be the same at both heads and at both merge bases as well, because no patch names it.
    What is no regular file, such as a symbolic link, is the same only when its content is, also under the path of a list.
@@ -168,6 +170,9 @@ The harm accepted with it: where code reads a CSV file as its data or configurat
   One outside the core repositories whose head no session named within the last day, for example a head pushed past the platform, is reviewed again.
 - Outside the core repositories the hub marks Ready and merges by itself only with the switch `pull_records_outside_hub`.
   Without it a person does both, and the page of the pull request and the answers to a device show the carried reviews.
-- A comparison costs at most one read per merge commit, one per merged commit of the base branch, two of the changes, one per 50 files, six per file both sides changed other than a CSV file (twice as many where it is over 1 MB) and one of the changes of the base branch; outside the core repositories one of the pull request more.
+- A comparison costs at most two reads per commit after the reviewed head, two of the changes, one per 50 files and one of the history of the base branch; outside the core repositories one of the pull request more.
+  The two reads of a commit are its parents and, for a merge, whether the merged commit is on the base branch, or else the files it changed.
+  Each file whose mode, content and patch alone do not prove the same change costs up to six more for its texts, twice as many where it is over 1 MB; no text of a CSV file is read.
+  Each Markdown file the base branch no longer has costs one more, the changes of the base branch.
 - The commands for the same comparison by hand are `python3 scripts/review_carry_proof.py --help`; the script loads the hub's own comparison.
   A clone does not hold the history of the base branch, so the script cannot name `retargeted`: look at the page of the pull request for it.

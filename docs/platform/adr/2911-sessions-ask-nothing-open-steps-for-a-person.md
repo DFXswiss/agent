@@ -52,7 +52,7 @@ Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.
 6. **The platform refuses each way.**
    - `human.question`, `human.approval` and `person.request`: the hub's check H4a (`rejected`, `question_needs_reason`) for every runner, the runner's pre-check before it; the message says to do the work.
    - `AskUserQuestion`: the guest denies it with the same words.
-   - The last answer: the hub's early-stop rule (version 5) reads the line `Open for a person: ...`, an offered choice and work parked on a person as open work, and the hub continues the session.
+   - The last answer: the hub's early-stop rule (since version 5) reads the line `Open for a person: ...`, an offered choice and work parked on a person as open work, and the hub continues the session.
      The rule no longer takes such a line out unread; it takes out only `Other work worth doing: ...`, and that one only while it parks nothing on a person.
    - Waiting: a question or an open step, also one recorded before, is no legitimate reason for a standstill (`agent_hub.earlystop`, `agent_hub.movedtarget`) and holds no booking of a finished task (`agent_hub.tasks.completion`).
 7. **The list stays, and nothing new of a session enters it.**
@@ -71,6 +71,7 @@ Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.
    When the same cause comes a second time, it takes another way (ADR-3364); when a protection makes the repair impossible, it finishes everything else and reports the cause in one plain sentence.
    A run that still works is no missing head: the coordinator does not stop with `no_push` while an operation or a subagent the hub counts to the pull request or a check run of the head goes on; while the hub leads, a writing subagent counts from its first push.
    After the end of an operation or a check run the session has `DELIVERY_BOUND` to push the result; the whole wait ends `CHECKS_WAIT` after the fix job.
+   Amended by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): while the hub leads, a conflict, fix or `ask` job without a new head is ordered again instead, without an end.
 10. **A conversation stays a conversation.**
     A session a person started only to talk answers in the chat, also with a question back, because it interrupts no work.
     The same holds for the chat of an orchestrator with its user, which starts and steers other sessions and has no operation that asks.

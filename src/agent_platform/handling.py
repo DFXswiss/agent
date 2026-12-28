@@ -12,8 +12,8 @@ before any request to a route of the feature, and `task show`, `task list` and `
   which these two never do) and of `task capture` (only `todo`): the value is checked here first (`invalid_argument`
   `handling_invalid`), then the switch, before anything is written (`chosen`). `task create` sends it as `handling` of
   `POST /v1/tasks`; `task capture` sends `todo` the same way; `task start` changes it with
-  `PUT /v1/tasks/{task}/handling` before the model and the first prompt. Without the option nothing is sent and
-  nothing is read: the hub gives a new task the organization's preselected handling (`session` for `todo`) with its
+  `PUT /v1/tasks/{task}/handling` before the model and the first prompt. Without the option no handling is sent
+  and none is read: the hub gives a new task the organization's preselected handling (`session` for `todo`) with its
   role model, stores a captured task as `todo` and starts a to-do at its first prompt as `session` with its role
   model; a handling chosen before a start stays. A refusal of the hub at `/handling` is `handling_invalid` as well
   (`refusal`).
@@ -25,11 +25,13 @@ before any request to a route of the feature, and `task show`, `task list` and `
   `fixed_for`). Every other refusal stays what it is (a task the account cannot read is `404 not_found`).
 - `task show`, `task list` and `task overview` (`Shown`): the row's `handling` while the switch is on; the switch is
   asked once per command and only when a row carries a handling, so a hub from before ADR-1012 costs no request.
-- `org task-handling [--org]` (`org_setting`): `GET /v1/orgs/{org}/task-handling` - the role models and the preselected
-  handling in effect, DFX's defaults, whether the organization stored its own (`stored`, `set_at`) and per value one
+- `org task-handling [--org]` (`org_setting`): `GET /v1/orgs/{org}/task-handling` - the role models, the preselected
+  handling and the preselected working modes (`default_modes`, ADR-1417 addendum "The default is a setting") in effect,
+  DFX's defaults, whether the organization stored its own (`stored`, `set_at`) and per value one
   line saying where it applies (`values`). Without `--org` the account's only organization (`org_ambiguous` naming them
   otherwise). `org task-handling --set NAME=VALUE` (repeatable; admins) changes it: the named values over the current
-  ones, all four sent with `PUT` (`save`). A model ID is checked here by its form only (`model_invalid`); one the
+  ones, all of them sent with `PUT` (`save`). A hub from before `default_modes` answers without it: then it is neither
+  shown nor sent unless it is named. A model ID is checked here by its form only (`model_invalid`); one the
   catalog does not allow is the hub's `400 params_invalid` at the field, shown as `model_unknown` with the `field`,
   whose next step names `agent-platform models`. A non-admin gets `not_admin`.
 """
@@ -54,7 +56,10 @@ STARTED = ("session", "orchestrator")
 CAPTURED = ("todo",)
 """The handling of a task that is only captured (`task capture`)."""
 MODELS = ("orchestrator_model", "executor_model", "session_model")
-SETTINGS = (*MODELS, "default_handling")
+DEFAULT_MODES = "default_modes"
+SETTINGS = (*MODELS, "default_handling", DEFAULT_MODES)
+MODE_CHOICES: dict[str, list[str]] = {"none": [], "coordinator": ["coordinator"]}
+"""The values of `--set default_modes=…`: `coordinator` is the one mode that may be preselected (KONZEPT E-32)."""
 FIXED = ("orchestrator", "analysis")
 """`detail.reason` of the hub's `403 forbidden`: tasks whose handling is always `session`."""
 CONFLICTS = ("running", "started", "closed")
@@ -76,6 +81,10 @@ APPLIES = {
     "default_handling": (
         "the handling preselected for a new task, and the hub's choice for a task with a prompt that names none "
         "(todo: such a task is handled by one session)"
+    ),
+    DEFAULT_MODES: (
+        "the working modes preselected for a new task: task create names them unless --no-coordinator is given, and"
+        " the web's task form shows them ticked"
     ),
 }
 
@@ -174,13 +183,21 @@ class Shown:
 # --- the organization's setting ---
 
 
-def _values(value: object) -> dict[str, str] | None:
-    """The four values of a setting, None when one is missing or malformed."""
+def _values(value: object) -> dict[str, Any] | None:
+    """The values of a setting, None when one is missing or malformed; `default_modes` only where the hub names it."""
     if not isinstance(value, dict):
         return None
     if any(model_of(value.get(name)) is None for name in MODELS) or value.get("default_handling") not in VALUES:
         return None
-    return {name: str(value[name]) for name in SETTINGS}
+    modes = value.get(DEFAULT_MODES, [])
+    if not isinstance(modes, list) or not all(isinstance(mode, str) for mode in modes):
+        return None
+    return {name: value[name] for name in SETTINGS if name in value}
+
+
+def _shown(value: Any) -> str:
+    """A value of a setting as its line names it: a list by its names, `none` when it is empty."""
+    return (", ".join(value) or "none") if isinstance(value, list) else str(value)
 
 
 def _answer(org: str, answer: dict[str, Any]) -> dict[str, Any]:
@@ -194,11 +211,11 @@ def _answer(org: str, answer: dict[str, Any]) -> dict[str, Any]:
         {
             "name": name,
             "value": settings[name],
-            "default": defaults[name],
+            "default": defaults.get(name, []),
             "applies": APPLIES[name],
-            "text": f"{name}: {settings[name]} (default {defaults[name]}) - {APPLIES[name]}",
+            "text": f"{name}: {_shown(settings[name])} (default {_shown(defaults.get(name, []))}) - {APPLIES[name]}",
         }
-        for name in SETTINGS
+        for name in settings
     ]
     return {
         "org_id": org,
@@ -221,14 +238,31 @@ def org_setting(account: Account, org: str | None) -> dict[str, Any]:
     return _answer(found, account.call("GET", _path(found)))
 
 
-def parsed(pairs: list[str]) -> dict[str, str]:
+def default_modes(account: Account, org: str) -> list[str]:
+    """The working modes the organization preselects for a new task; none on a hub that does not serve the setting
+    (`404 not_found`: before it, or with task handling off) or does not name them. Every other failed read raises."""
+    try:
+        answer = account.call("GET", _path(org))
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "not_found":
+            return []
+        raise
+    modes: list[str] = _answer(org, answer)["settings"].get(DEFAULT_MODES, [])
+    return modes
+
+
+def parsed(pairs: list[str]) -> dict[str, Any]:
     """The `--set NAME=VALUE` pairs, each name once, every value checked by its form."""
-    changes: dict[str, str] = {}
+    changes: dict[str, Any] = {}
     for pair in pairs:
         name, sep, value = pair.partition("=")
         if not sep or name not in SETTINGS or name in changes:
             raise PlatformError("invalid_argument", reason="setting_invalid")
-        if name == "default_handling":
+        if name == DEFAULT_MODES:
+            if value not in MODE_CHOICES:
+                raise PlatformError("invalid_argument", reason="setting_invalid")
+            changes[name] = MODE_CHOICES[value]
+        elif name == "default_handling":
             changes[name] = checked(value, VALUES)
         else:
             changes[name] = str(model_choice(value))
@@ -250,7 +284,7 @@ def _saved(error: PlatformError) -> PlatformError:
 
 
 def save(account: Account, org: str | None, pairs: list[str]) -> dict[str, Any]:
-    """`org task-handling --set …` (module docstring): the named values over the current setting, all four sent."""
+    """`org task-handling --set …` (module docstring): the named values over the current setting, all of them sent."""
     changes = parsed(pairs)
     found = chosen_org(account, org)
     require(account)
@@ -259,7 +293,7 @@ def save(account: Account, org: str | None, pairs: list[str]) -> dict[str, Any]:
         answer = account.call("PUT", _path(found), {**current, **changes})
     except PlatformError as error:
         raise _saved(error) from None
-    return {**_answer(found, answer), "changed": sorted(name for name in changes if changes[name] != current[name])}
+    return {**_answer(found, answer), "changed": sorted(name for name in changes if changes[name] != current.get(name))}
 
 
 # --- commands ---
@@ -300,13 +334,13 @@ def register(tree: Tree) -> None:
         tree.group("org", "organizations"),
         "task-handling",
         _org_task_handling,
-        "the organization's role models (orchestrator, executor, single session) and the preselected handling of a new"
-        " task; --set changes them (admins)",
+        "the organization's role models (orchestrator, executor, single session) and the preselected handling and"
+        " working modes of a new task; --set changes them (admins)",
         writes=True,
         example="agent-platform org task-handling [--org <org_id>]",
         words=(
             "rollenmodelle orchestrator ausführer executor einzelsession vorauswahl standard einstellung handling "
-            "role models default preselected setting workspace"
+            "arbeitsweisen role models default preselected working modes coordinator setting workspace"
         ),
         then="agent-platform models --org <org_id>",
     )
@@ -315,6 +349,7 @@ def register(tree: Tree) -> None:
         "--set",
         action="append",
         metavar="NAME=VALUE",
-        help="orchestrator_model, executor_model or session_model (a model ID of `agent-platform models`), or"
-        " default_handling (todo, session or orchestrator); repeatable, admins only",
+        help="orchestrator_model, executor_model or session_model (a model ID of `agent-platform models`),"
+        " default_handling (todo, session or orchestrator), or default_modes (none or coordinator); repeatable,"
+        " admins only",
     )

@@ -267,6 +267,12 @@ orchestrator session delegates to a subagent.
   hub and runner of this change do not reach; so no VM of an older golden may run when the value is released.
 - **Rollout amendment of 2026-12-23** ([decisions/CLI-355.md](../decisions/CLI-355.md) decision 9, #2346): the release that brings the amendment above ships with DFX's former `executor_model` and `session_model` `claude-opus-5-5`; a later change sets `claude-opus-5-6`, once every runner device is updated.
 - **Rollout carried out on 2026-12-24** (#2367): DFX's `executor_model` and `session_model` are `claude-opus-5-6`, as the amendment above says.
+- **Amendment of 2026-12-27: the preselected working modes** ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The default is a setting").
+  A fifth value, `default_modes`, lists the working modes the clients preselect for a new task: empty (DFX's default) or `coordinator`.
+  `GET` answers it in `settings` and `defaults`.
+  In `PUT` it is optional, and a request without it keeps the stored one, so a client of before changes the four values above without touching it; an unknown mode is `400 request_invalid`.
+  The audit names it flat, as `coordinator` or `none`.
+  The hub switches no mode on by it: the web dialog ticks the mode and `task create` names it, and the person may decline it.
 
 ### 5. Clients
 
@@ -285,6 +291,7 @@ orchestrator session delegates to a subagent.
   edits, a member reads) shows the four values with the defaults and where each applies (section 4); the models come
   from `GET /v1/orgs/{org}/models` (ADR-641 §4).
   Amended 2026-12-26: where each value applies is not visible; it stands behind the i symbol beside its field (criterion C15).
+  Amended 2026-12-27: the page shows the preselected working modes as a fifth value, and "New task" ticks them (section 4).
   Every page keeps the calm-page and colour rules (06-web.md §12.3a,
   §12.3c).
 - **Agent tool.**
@@ -295,6 +302,7 @@ orchestrator session delegates to a subagent.
   Without `--handling` the tool sends no handling: the hub applies the
   organization's preselection and role model.
   The tool asks the hub's switch first, like work management (ADR-906 §11).
+  Amended 2026-12-27: `org task-handling` shows and sets `default_modes` (`none` or `coordinator`), and `task create` reads it unless `--no-coordinator` is given (section 4).
 
 ### 6. Behind the feature switch `task_handling`
 

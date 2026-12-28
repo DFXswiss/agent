@@ -11,7 +11,9 @@ Calls (each `CALLS` times after `WARM`, measured by the auto-fix timing test's t
 before each call), of an idempotent repetition, and of the second approval that orders the merge (request and merge
 request reset outside the timer). The executor's check is timed `CALLS` times on a fresh connection, and so is the
 background void of a collecting request whose head moved (`stale.sweep_once`, the job `release.facts`, ADR-1821
-section 6), each time in a transaction rolled back."""
+section 6), each time in a transaction rolled back. `GET` is also timed with the subscriptions the canary's model
+access reads (`_offers`), for a workgroup's default of either agent program, in an organization and in an admin's
+private one."""
 
 from __future__ import annotations
 
@@ -22,12 +24,15 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.device.features import PROGRAM_RECORDS
 from agent_hub.http import limits
 from agent_hub.mergepolicy import engine
 from agent_hub.merging import requests
 from agent_hub.merging.executor import pinned
 from agent_hub.merging.policy import Assessment
 from agent_hub.release import exception, gate, overview, parts, stale, text
+from agent_hub.scheduler import reach
+from agent_hub.subscriptions import shared
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
@@ -50,6 +55,9 @@ from tests.platform.hub.release.support import (
     scene_release,
     sign_in_key,
 )
+from tests.platform.hub.scheduler.test_reach import WALKS, by_default, features
+from tests.platform.hub.scheduler.test_reach_admin_private import admin_org, as_private
+from tests.platform.hub.scheduler.test_reach_timing import _ADMIN_RELEASES, _RECORDS, RECORDS
 
 CALLS, WARM = 100, 10
 REQUESTS, FACTS = 20_000, 5_000
@@ -132,6 +140,37 @@ def _volume(
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     return writer, device, timer
+
+
+CANARY_TABLES = (
+    "hub.credential",
+    "hub.subscription_use",
+    "hub.org",
+    "hub.org_member",
+    "hub.device",
+    "hub.wg",
+    "hub.wg_device",
+)
+"""What the canary's model access reads and `_offers` writes."""
+
+
+def _offers(checkpoints: Checkpoints, owner: psycopg.Connection[Any], walk: reach.Walk, *, private: bool) -> None:
+    """The subscriptions a canary on `walk`, the workgroup's default, may run on: `RECORDS` of the scene's
+    organization, or with `private` - the organization is then the writer's private one - as many as the volume bound
+    admits (`shared.ADMIN_PRIVATE_LIMIT`), of an organization the writer is an admin of. For the first program further
+    subscriptions of the writer released for that organization, for the second one the organization's own further
+    records, which a device of it opens."""
+    desk = checkpoints.outbox.desk
+    by_default(desk, walk)
+    if private:
+        as_private(desk)
+    org = admin_org(desk) if private else desk.org
+    values = {"now": desk.hub.clock(), "count": shared.ADMIN_PRIVATE_LIMIT if private else RECORDS}
+    if walk.program is None:
+        owner.execute(_ADMIN_RELEASES, {**values, "admin": [org], "writer": desk.scene.writer.id})
+    else:
+        features(desk, PROGRAM_RECORDS, desk.scene.other_device.id)
+        owner.execute(_RECORDS, {**values, "owner": org, "kind": walk.own_kind, "owner_kind": "org"})
 
 
 def _judge(measured: dict[str, list[float]]) -> None:
@@ -225,6 +264,33 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
                 sweeps.append(time.perf_counter() - started)
     measured["background void"] = sweeps
     _judge(measured)
+
+
+@pytest.mark.timing
+@WALKS
+@pytest.mark.parametrize("private", [False, True], ids=["organization", "private-organization"])
+def test_the_canarys_model_access_stays_below_100_ms(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    walk: reach.Walk,
+    private: bool,
+) -> None:
+    """`GET` with `canary.model_access` (ADR-1821 section 13) for a workgroup whose default is the first or the second
+    agent program, in an organization and in an admin's private one, each at its volume of subscriptions (`_offers`).
+    The access is there only through these, so the answer shows that they were read."""
+    writer, _device, timer = _volume(checkpoints, owner, migrated_db, monkeypatch)
+    _offers(checkpoints, owner, walk, private=private)
+    quiet(migrated_db, *CANARY_TABLES)
+    asked = {"repo": "DFXswiss/agent", "number": NUMBER}
+
+    def read() -> None:
+        answer = ok(writer.browser.get(path(checkpoints), params=asked))
+        assert answer["canary"] == {"model_access": True, "created": []}
+
+    _judge({"GET release-approvals (canary)": _measure(timer, read)})
 
 
 PAGE_VOLUME = f"""

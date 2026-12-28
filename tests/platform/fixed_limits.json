@@ -87,6 +87,9 @@
    "MAX_ANSWERS": "retry",
    "SCAN_PAGE_LIMIT": "page"
   },
+  "src/agent_hub/subscriptions/onelist.py": {
+   "MAX_LIMITS": "page"
+  },
   "src/agent_hub/subscriptions/orgowned.py": {
    "MAX_FULL": "answer",
    "MAX_ITEMS": "answer",
@@ -123,6 +126,9 @@
   },
   "src/agent_hub/coordinator/store.py": {
    "LINKS_MAX": "answer"
+  },
+  "src/agent_hub/coordinator/texts.py": {
+   "TEXT_MAX": "size"
   },
   "src/agent_hub/dfx_app/binding.py": {
    "MAX_CHOICES": "answer",
@@ -3664,7 +3670,8 @@
    "/properties/owner_requests/properties/subscriptions/maxItems": "open",
    "/properties/program_records/maxItems": "open",
    "/properties/records/maxItems": "open",
-   "/properties/subscriptions/maxItems": "open",
+   "/properties/subscriptions/anyOf/0/maxItems": "open",
+   "/properties/subscriptions/anyOf/1/maxItems": "open",
    "/properties/unchecked/properties/count/maximum": "open",
    "/properties/unchecked/properties/subscriptions/maxItems": "open"
   },
@@ -4275,6 +4282,8 @@
    "/properties/seq/maximum": "integer"
   },
   "contracts/api/objects.json": {
+   "/$defs/one_subscription/properties/limits/maxItems": "page",
+   "/$defs/one_subscription/properties/use/properties/orgs/maxItems": "open",
    "/$defs/pull_finding/properties/position/maximum": "integer",
    "/$defs/pull_record/properties/codes/anyOf/0/maxItems": "answer",
    "/$defs/pull_record/properties/number/maximum": "integer",
@@ -4661,7 +4670,8 @@
   "contracts/api/subscriptions-list.response.json": {
    "/properties/own_addresses/maxItems": "open",
    "/properties/shared/maxItems": "answer",
-   "/properties/subscriptions/maxItems": "open"
+   "/properties/subscriptions/anyOf/0/maxItems": "open",
+   "/properties/subscriptions/anyOf/1/maxItems": "open"
   },
   "contracts/api/subscriptions-summary.response.json": {
    "/$defs/group/properties/subscriptions/maxItems": "open",
@@ -4991,6 +5001,9 @@
   "contracts/api/pull-notes.response.json": {
    "/properties/notes/maxItems": "page",
    "/properties/total/anyOf/0/maximum": "answer"
+  },
+  "contracts/audit/pr.merge_held.json": {
+   "/properties/number/maximum": "integer"
   },
   "contracts/audit/pr.unattended.json": {
    "/properties/number/maximum": "integer"
@@ -6660,6 +6673,7 @@
    "/properties/checks/maxItems": "answer"
   },
   "contracts/api/device-ci-starts.response.json": {
+   "/properties/automatic/maxItems": "page",
    "/properties/starts/maxItems": "page",
    "/properties/starts/items/properties/checks/maxItems": "answer"
   },

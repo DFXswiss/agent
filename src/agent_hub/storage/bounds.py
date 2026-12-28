@@ -640,7 +640,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
         "agent_profile": ("entity", "the rights profiles of an org"),
-        "org_task_handling": ("entity", "at most one per org: its role models and preselected handling (ADR-1012)"),
+        "org_task_handling": (
+            "entity",
+            "at most one per org: its role models, handling and modes of a new task (ADR-1012)",
+        ),
         "device": ("entity", "one per device"),
         "device_enrollment": ("entity", "one per device enrollment"),
         "device_request": ("entity", "the requests to a user's devices"),
@@ -1386,10 +1389,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per placement of a work VM start on a device (ML-18, 20261222222426_work_placement), ended once"
             " (ended, refused, lost or cancelled) and never deleted (E-66); grows with the placed work VMs, at most one"
-            " live per ticket; readers load one ticket's placements, the live ones of one target or probe a session's"
-            " on one device (indexes work_placement_live, work_placement_target, work_placement_session); a source's"
-            " list, once a minute per device, reads its running ones among the live ones and changes at most 100"
-            " (workplace.store.held, by work_placement_live or work_placement_target)",
+            " live or stopped per ticket, a stopped one for at most the time its target keeps the disk (24 hours unless"
+            " decided otherwise); readers load one ticket's placements, the live and stopped ones of one target or"
+            " probe a session's on one device (indexes work_placement_live, work_placement_target,"
+            " work_placement_session); a source's list, once a minute per device, reads its running and stopped ones"
+            " and changes at most 100 (workplace.store.held, by work_placement_live or work_placement_target)",
         ),
         "vm_image_build": (
             "record",
