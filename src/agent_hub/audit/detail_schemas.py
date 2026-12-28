@@ -3276,8 +3276,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "pr.ci_start": {
         "properties": {
-            "event": [{"type": "string", "enum": ["requested", "refused", "taken"]}],
-            "state": [{"type": "string", "enum": ["open", "taken", "refused"]}],
+            "event": [{"type": "string", "enum": ["requested", "refused", "taken", "ended"]}],
+            "state": [
+                {"type": "string", "enum": ["open", "taken", "refused", "not_open", "not_the_head", "expired"]}
+            ],
             "reason": [
                 {
                     "type": "string",

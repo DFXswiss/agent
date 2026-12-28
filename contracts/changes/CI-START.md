@@ -10,7 +10,7 @@ An older client never names a new route or field.
 An older hub has none of them: the runner reads `404` as switched off and asks again after five minutes; an older runner answers the controller's new operations `unknown_op`, and the controller then reads no starts.
 New refusals reach only a request that names a new route.
 They use existing codes (`400 request_invalid`, `403 forbidden`, `403 mode_needs_instruction`, `404 not_found`, `409 conflict` with the `detail.reason` values `not_open`, `not_the_head` and `duplicate` of the comment command and the merge requests, `review1_missing` of the review rule, and for the device's end `ended`, `expired`, `not_open` and `not_the_head`).
-A start names checks, light or heavy, as the comment command does (ADR-889 section 2 point 5); the controller refuses one only with `unknown_check`, and the hub decides from the pull request it keeps whether the start's head is still the open pull request's head (the derived states `not_open`, `not_the_head` and `expired`, read without rewriting the row).
+A start names checks, light or heavy, as the comment command does (ADR-889 section 2 point 5); the controller refuses one only with `unknown_check`, and the hub decides from the pull request it keeps whether the start's head is still the open pull request's head (the states `not_open`, `not_the_head` and `expired`, read at once and then stored as the start's end, addendum 2026-12-28).
 
 ## Endpoints (`api/INDEX.json`, owner `CI-START`)
 
@@ -49,3 +49,16 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   An older runner or controller does not read the list and starts nothing for it.
 - A member's start is no `duplicate` of an open start the hub ordered.
 - A web client from before this change reads a page with such a start as unavailable until it is loaded again.
+
+## Addendum 2026-12-28: every open start is taken or ends (ADR-3419)
+
+- `api/device-ci-starts.response.json`: a start the hub ordered itself stands in `starts` as well, with the same `id` and with the names the hub knows the light checks by.
+  A controller from before the list `automatic` reads only `starts`, so it takes the hub's starts again, under those names.
+  A controller that reads `automatic` starts the light checks of the base's definition for it, once, whatever `starts` names.
+  Both lists together still hold at most 20 entries, so such a start takes two of them.
+- `api/workgroup-ci-starts.response.json`: the states `not_open`, `not_the_head` and `expired` are read at once as before, and the hub then ends the start with that state.
+  `ended_at` names the time of that end and `device_id` stays `null`; no field and no value is new.
+- `audit/pr.ci_start.json`: the new event `ended` with the actor kind `hub`, whose `state` is `not_open`, `not_the_head` or `expired` and whose `reason` is `null`.
+- `hub.ci_start.state` (text) takes these three values, and `device_id` is set exactly for `taken` and `refused` (migration `20261228104500_ci_start_ended`).
+- A device's end of such a start stays `409 conflict` with the same `detail.reason` as before.
+- A start whose head was pushed over stays ended when that head becomes the head again; a new one may be asked, and the hub orders its own again.

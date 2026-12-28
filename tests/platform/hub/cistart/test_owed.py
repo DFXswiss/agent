@@ -117,9 +117,11 @@ def _starts(checkpoints: Checkpoints) -> int:
 
 @pytest.mark.parametrize("carried", [False, True], ids=["recorded", "carried"])
 def test_a_reviewed_head_without_its_light_checks_gets_their_start(checkpoints: Checkpoints, carried: bool) -> None:
-    """The start stands in the workgroup of the responsible task and is audited as the hub's own; the device reads it
-    apart from the members' starts and without names, so its controller starts the light checks of the base's
-    definition and no heavy one; the Agent API shows it without an actor."""
+    """The start stands in the workgroup of the responsible task and is audited as the hub's own; the device reads it in
+    `automatic` without names, from which a controller starts the light checks of the base's definition and no heavy
+    one, and in `starts` with the names, the only list a controller from before `automatic` reads; the Agent API shows
+    it without an actor. Red on the old state: `starts` was empty, so such a controller never took a start of the hub
+    (2026-12-28)."""
     desk, scene = checkpoints.outbox.desk, checkpoints.scene
     _scene(checkpoints, carried=carried)
     assert _pass(checkpoints) == 1
@@ -129,9 +131,10 @@ def test_a_reviewed_head_without_its_light_checks_gets_their_start(checkpoints: 
     assert audit_rows(desk, store.AUDIT)[0][3] == {"event": "requested", "state": "open", "reason": None, "checks": 2}
     assert desk.rows("SELECT actor_kind, actor_id FROM hub.audit WHERE action = %s", store.AUDIT) == [("hub", None)]
     status, page = device_open(checkpoints)
-    assert (status, page["starts"], page["cut"]) == (200, [], False)
+    assert (status, page["cut"]) == (200, False)
     [start] = page["automatic"]
     assert set(start) == {"id", "repo", "number", "head_sha", "created_at"}
+    assert page["starts"] == [{**start, "checks": NAMES}]
     assert (start["repo"], start["number"], start["head_sha"]) == (BACKEND, NUMBER, HEAD)
     assert device_end(checkpoints, start["id"], "taken") == (200, {"state": "taken"})
     query = {"repo": BACKEND, "number": str(NUMBER)}
@@ -379,7 +382,8 @@ def test_a_member_may_ask_beside_the_hub_s_own_start(checkpoints: Checkpoints) -
     assert _pass(checkpoints) == 1
     _member_asked(checkpoints, repo)
     page = device_open(checkpoints)[1]
-    assert (len(page["starts"]), len(page["automatic"])) == (1, 1)
+    [own] = page["automatic"]
+    assert [start["id"] == own["id"] for start in page["starts"]] == [False, True]  # the member's comes first
 
 
 def test_the_failure_of_one_head_does_not_stop_the_next(
