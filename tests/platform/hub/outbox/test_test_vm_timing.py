@@ -165,13 +165,16 @@ def few_attempts(outbox: Outbox) -> tuple[str, str]:
     the other device, `FEW` ended placements of the second's work VMs on this one. So each hit needs its own lookup."""
     here, there = outbox.device, outbox.scene.other_device
     (ran_task, ran), (placed_task, placed) = outbox.session(there), outbox.session(here)
-    with statement_budget.fixture_setup("few_attempts"):
-        with outbox.hub.pool.connection() as connection, connection.transaction():
-            for seed, session, task, device in (
-                (ATTEMPT_SEED, ran, ran_task, there),
-                (PLACEMENT_SEED, placed, placed_task, here),
-            ):
-                connection.execute(seed, {"session": session, "task": task, "device": device.id, "count": FEW})
+    with (
+        statement_budget.fixture_setup("few_attempts"),
+        outbox.hub.pool.connection() as connection,
+        connection.transaction(),
+    ):
+        for seed, session, task, device in (
+            (ATTEMPT_SEED, ran, ran_task, there),
+            (PLACEMENT_SEED, placed, placed_task, here),
+        ):
+            connection.execute(seed, {"session": session, "task": task, "device": device.id, "count": FEW})
     return ran, placed
 
 
