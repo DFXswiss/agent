@@ -151,11 +151,19 @@ export function UnfiguredList({
     .map((row): UnfiguredItem => ({ row, now, onLogin }));
   return (
     <>
-      {only && (
-        <p role="status" className="text-gray-700" data-testid="subscriptions.unfigured.unknown">
-          {t('subscriptions.waiting.unknown')}
-        </p>
-      )}
+      {/* one live region that stays while it says nothing, so a screen reader hears a choice that shows no row */}
+      <div role="status" className="empty:sr-only" data-testid="subscriptions.unfigured.status">
+        {only && (
+          <p className="text-gray-700" data-testid="subscriptions.unfigured.unknown">
+            {t('subscriptions.waiting.unknown')}
+          </p>
+        )}
+        {items.length === 0 && (query !== '' || provider !== '' || category !== '') && (
+          <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.unfigured.none">
+            {t(noMatch(rows, category, provider))}
+          </p>
+        )}
+      </div>
       {items.length > 0 && (
         <WindowedList
           listId="subscriptions.all"
@@ -172,11 +180,6 @@ export function UnfiguredList({
           // an open row menu paints beyond the box of its row (as the rows with the figures)
           rowClassName="min-w-0 px-2 py-1 sm:px-4 [&:has([role=menu])]:[content-visibility:visible]"
         />
-      )}
-      {items.length === 0 && (query !== '' || provider !== '' || category !== '') && (
-        <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.unfigured.none">
-          {t(noMatch(rows, category, provider))}
-        </p>
       )}
     </>
   );

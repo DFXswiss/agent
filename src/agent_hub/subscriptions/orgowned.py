@@ -256,14 +256,12 @@ _PRIMARY_HELD = "SELECT kind FROM hub.credential WHERE owner_id = %s AND kind = 
 
 @dataclass(frozen=True)
 class Moved:
-    """One record of a new job (`_item_owners`): its ID, kind, former and new owner, and whether it becomes a further
-    subscription of its new owner."""
+    """One record of a new job (`_item_owners`): its ID, kind, former and new owner."""
 
     record_id: UUID
     kind: str
     source: UUID
     target: UUID
-    further: bool
 
 
 def movable(kind: str, primary: bool) -> bool:
@@ -310,10 +308,10 @@ def _item_owners(
         held = {str(row[0]) for row in connection.execute(_PRIMARY_HELD, (target, programs))}
     owners = []
     for record_id, kind in kinds:
-        further = kind == KIND or _becomes_further(kind in held, direction, create_further)
         if kind in PROGRAM_KINDS:
+            _becomes_further(kind in held, direction, create_further)  # refuses one the organization does not take
             held.add(kind)  # the next login of the kind finds this one
-        owners.append(Moved(record_id, kind, source, target, further))
+        owners.append(Moved(record_id, kind, source, target))
     return owners
 
 
@@ -321,13 +319,13 @@ _PENDING_FURTHER = (
     "SELECT count(*) FROM hub.subscription_transfer_item WHERE to_owner = %s AND state = 'pending' AND further"
     " AND further_kind = %s"
 )
-"""The pending items of further subscriptions of one program towards an owner (`start_transfer`'s bound), by the partial
-index `subscription_transfer_item_further_kind_pending` (the migration `20261224204425_transfer_item_program`), no join:
-an item is marked `further` with its program (`further_kind`) when it is inserted, by what the record becomes at its new
-owner (`Moved.further`), and a deleted record ends its pending items (the trigger `credential_ends_transfer_items`), so
-every row read counts, and a start keeps their number within `MAX_ITEMS`. A pending item of a login of `PROGRAM_KINDS`
-that becomes the new owner's primary record, at most one per kind, is not read; the bound of its write (`put_item`) is
-exact."""
+"""The pending items of one program towards an owner (`start_transfer`'s bound), by the partial index
+`subscription_transfer_item_further_kind_pending` (the migration `20261224204425_transfer_item_program`), no join: a
+start marks every item it inserts (`further`) with its program (`further_kind`), whether the record becomes the new
+owner's primary one or a further one, because the limit counts both (`records.held_subscriptions`) and so does the
+bound of its write (`put_item`). A deleted record ends its pending items (the trigger `credential_ends_transfer_items`),
+so every row read counts, and a start keeps their number within `MAX_ITEMS`. An unmarked item, one of a primary record
+inserted by the hub code before 2026-12-28 or past the hub, is not read; the bound of its write stays exact."""
 
 
 def _lock_owners(connection: Connection, user: UUID, org: UUID) -> None:
@@ -492,19 +490,8 @@ def start_transfer(
     with connection.cursor() as cursor:
         cursor.executemany(
             "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
-            " updated_at, further, further_kind) VALUES (%s, %s, %s, %s, 'pending', %s, %s, %s)",
-            [
-                (
-                    transfer_id,
-                    item.record_id,
-                    item.source,
-                    item.target,
-                    now,
-                    item.further,
-                    item.kind if item.further else None,
-                )
-                for item in owners
-            ],
+            " updated_at, further, further_kind) VALUES (%s, %s, %s, %s, 'pending', %s, true, %s)",
+            [(transfer_id, item.record_id, item.source, item.target, now, item.kind) for item in owners],
         )
     _audit(
         connection,

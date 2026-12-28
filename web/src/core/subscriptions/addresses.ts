@@ -27,7 +27,14 @@ import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import type { StoreState } from '../store/store';
 
-export { isAddress, PROFILE_CLAIM, programEmail, tokenAddress } from '../credentials/address';
+export {
+  AUTH_CLAIM,
+  isAddress,
+  PROFILE_CLAIM,
+  programAccount,
+  programEmail,
+  tokenAddress,
+} from '../credentials/address';
 
 /** The record kind of the second program's subscription login (`contracts/credentials/openai_subscription.json`). */
 export const PROGRAM_KIND = 'openai_subscription';
