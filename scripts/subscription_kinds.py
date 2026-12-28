@@ -15,8 +15,9 @@ script scans the platform's code (`ROOTS`) for everything else that names or sin
 
 Comments and docstrings decide nothing and are not scanned. Excluded by rule, never by an entry (`excluded`): applied
 SQL migrations, raise files and records of contract changes, which are immutable history; generated files, which say
-so in their first lines; and the shipped copies of a contract. `contracts/` itself is not scanned, since a schema has
-to list its values.
+so in their first lines; and the shipped copies of a contract, which is read at its source. Of `contracts/` the schemas
+and lists are read (`contract`): a description or a constraint for some of the kinds is a finding, a complete
+enumeration is none.
 
 What is still to be repaired stands in the allow-list `tests/platform/subscription_kinds/<owner>/`, one file per
 source file with the number of places of each shape. The names of functions and constants do not count, so a move or a
@@ -25,7 +26,7 @@ than its entry allows and also more than the merge base with `origin/develop` ha
 two pull requests that pass one by one never turn develop, or the branch of somebody else, red together. When the
 merge base cannot be read the list alone decides, and the output says why. Fewer places than listed are a hint as
 well. The list only shrinks: one that allows more than the list of the merge base fails (`growth`), so nobody lists
-the place they add.
+the place they add. A place moved from one listed file to another counts as added there.
 
 `make platform-lint` runs this script, so it is part of the static checks of every pull request.
 
@@ -70,7 +71,11 @@ ALLOW_LIST = "tests/platform/subscription_kinds"
 CHECK = "scripts/subscription_kinds.py"
 """This script: a merge base without it is from before the allow-list."""
 SHRINK = "python3 scripts/subscription_kinds.py --shrink"
-BASE_REF = "origin/develop"
+BASE_NAME = "origin/develop"
+BASE_REF = f"refs/remotes/{BASE_NAME}"
+"""The remote-tracking reference in full: a local branch or a tag named `origin/develop` would win over the short
+name, and what it holds would count as inherited."""
+GROWN = "a new place is repaired and never listed, also one that moved here from another listed file"
 FETCH = ("fetch", "--quiet", "--no-tags")
 FETCH_SECONDS = 60.0
 """How long one git command that may fetch for the merge base takes at most; then the allow-list alone decides."""
@@ -84,6 +89,12 @@ OWNERS = {
 FIELDS = ("kind", "family", "program", "agent", "api_key_kind", "name")
 KIND = re.compile(r"[a-z]+(?:_[a-z]+)*_subscription")
 """The form of a kind: the scan finds a kind put together from its parts by its ending."""
+SUFFIX = r"_subscription(?![\w$])"
+"""The ending of a kind, as a whole: `_subscriptions` is a word of its own."""
+FILLED = re.compile(rf"(?:%s|%\(\w+\)s|\{{\w*\}}){SUFFIX}")
+"""A kind that `%` or `format` of Python puts together."""
+GAP = "\0"
+"""What stands for a part of a text that is no constant (`Python.pieces`)."""
 PROVIDER_FIELDS = ("family", "program", "agent")
 OTHER_PROVIDERS = frozenset({"google", "openrouter", "antigravity-cli", "agy"})
 """The providers without a registered kind. An object of a script is a table of providers when each of its keys is
@@ -104,6 +115,16 @@ SHAPES = ("kind", "built", "alias", "provider", "value", "term", "text")
 """The shapes of a finding (module docstring), which an entry of the allow-list counts."""
 HISTORY = ("/migrations/", "/runner_raises/", "/contract_changes/")
 """Folders of files that are never changed after their merge."""
+CONTRACTS = "contracts/"
+NO_CONTRACT = tuple(f"{CONTRACTS}{folder}/" for folder in ("changes", "fixtures", "vectors"))
+"""Below `contracts/`: the records of changes, which are history, and the examples of tests."""
+PLAIN_KEYS = frozenset({"$schema", "$id", "$ref", "type", "format", "required", "examples"})
+"""The keywords of a schema that state no rule about a value of their own; what `required` names stands in
+`properties`."""
+VALUE_KEYS = frozenset({"enum", "const"})
+"""The keywords that list the values allowed; the branches of a schema may share an enumeration out."""
+ALONE_KEYS = frozenset({"title", "description", "$comment", "default", "pattern"})
+"""The keywords whose text stands for itself and is no value of a list."""
 GENERATED = re.compile(r"generated[^\n]{0,40}do not edit", re.IGNORECASE)
 LOOKUPS = {"get": 2, "pop": 2, "setdefault": 2, "getattr": 3}
 """The calls whose last argument is a default, with their number of arguments then."""
@@ -225,11 +246,18 @@ def relevant(
 
 @dataclass
 class Module:
-    """What a module binds at its top level: its constants and its imports."""
+    """What a module binds at its top level: its constants and its imports. A function, a class or a comprehension
+    that binds names is a module of its own (`Python.scope`) whose other names are those around it."""
 
-    tree: ast.Module
+    tree: ast.Module = field(default_factory=lambda: ast.Module([], []))
     constants: dict[str, ast.expr] = field(default_factory=dict)
     imports: dict[str, tuple[str, str | None]] = field(default_factory=dict)
+    names: frozenset[str] = frozenset()
+    """The names a scope binds: they hide those of the module, and what they hold is not followed."""
+    outside: frozenset[str] = frozenset()
+    """The names a function takes from the module by `global`."""
+    outer: str = ""
+    """The scope around, none for a module."""
 
 
 def bound(target: ast.expr, value: ast.expr) -> Iterator[tuple[str, ast.expr]]:
@@ -241,27 +269,83 @@ def bound(target: ast.expr, value: ast.expr) -> Iterator[tuple[str, ast.expr]]:
             yield from bound(name, part)
 
 
-def module_of(name: str, text: str) -> Module:
-    """`name` is the dotted name of the module, which a relative import starts from."""
-    module = Module(ast.parse(text))
-    for node in ast.walk(module.tree):
+Scope = ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef
+Loop = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
+
+
+def own_nodes(nodes: Iterable[ast.AST]) -> Iterator[ast.AST]:
+    """The nodes that belong to a scope itself: a function, class or lambda in it is one node, and of a comprehension
+    only what it reads and `:=` belong to it."""
+    for node in nodes:
+        yield node
+        if not isinstance(node, Scope | Loop):
+            yield from own_nodes(ast.iter_child_nodes(node))
+        elif isinstance(node, Loop):
+            yield from (part for part in ast.walk(node) if isinstance(part, ast.NamedExpr))
+
+
+def imports_of(name: str, nodes: Iterable[ast.AST]) -> dict[str, tuple[str, str | None]]:
+    """The names the imports among `nodes` bind, each with its module and its name there; `name` is the dotted name of
+    the module they stand in, which a relative import starts from."""
+    found: dict[str, tuple[str, str | None]] = {}
+    for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.asname:
-                    module.imports[alias.asname] = (alias.name, None)
+                    found[alias.asname] = (alias.name, None)
         elif isinstance(node, ast.ImportFrom):
             base = node.module or ""
             if node.level:
                 base = ".".join([*name.split(".")[: -node.level], *([base] if base else [])])
             for alias in node.names:
-                module.imports[alias.asname or alias.name] = (base, alias.name)
-    for statement in module.tree.body:
+                found[alias.asname or alias.name] = (base, alias.name)
+    return found
+
+
+def names_of(nodes: Iterable[ast.AST]) -> Iterator[str]:
+    """The names the statements among `nodes` bind."""
+    for node in nodes:
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del):
+            yield node.id
+        elif isinstance(node, ast.NamedExpr):
+            yield node.target.id
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            yield node.name
+        elif isinstance(node, ast.Import | ast.ImportFrom):
+            yield from (alias.asname or alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
+            yield node.name
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            yield node.rest
+
+
+def module_of(name: str, text: str) -> Module:
+    """`name` is the dotted name of the module, which a relative import starts from."""
+    tree = ast.parse(text)
+    module = Module(tree, imports=imports_of(name, own_nodes(tree.body)))
+    for statement in tree.body:
         if isinstance(statement, ast.Assign):
             for target in statement.targets:
                 module.constants.update(bound(target, statement.value))
         elif isinstance(statement, ast.AnnAssign) and statement.value and isinstance(statement.target, ast.Name):
             module.constants[statement.target.id] = statement.value
     return module
+
+
+def scope_of(name: str, node: Scope | Loop) -> Module:
+    """What a function, a class or a comprehension of the module `name` binds itself."""
+    if isinstance(node, Loop):
+        targets = (part for loop in node.generators for part in ast.walk(loop.target))
+        return Module(names=frozenset(names_of(targets)))
+    inside = list(own_nodes([node.body] if isinstance(node, ast.Lambda) else node.body))
+    names = set(names_of(inside))
+    if not isinstance(node, ast.ClassDef):
+        names |= {argument.arg for argument in ast.walk(node.args) if isinstance(argument, ast.arg)}
+    outside = {word for part in inside if isinstance(part, ast.Global) for word in part.names}
+    around = {word for part in inside if isinstance(part, ast.Nonlocal) for word in part.names}
+    return Module(
+        imports=imports_of(name, inside), names=frozenset(names - outside - around), outside=frozenset(outside)
+    )
 
 
 class Python:
@@ -276,8 +360,25 @@ class Python:
         self.modules = {name: parsed[name] for name in texts}
         self._held: dict[tuple[str, str], frozenset[str]] = {}
 
+    def scope(self, module: str, node: Scope | Loop) -> str:
+        """The name of the scope `node` opens in the module or scope `module`; one that binds nothing opens none."""
+        found = scope_of(module.partition(":")[0], node)
+        if not (found.names or found.outside):
+            return module
+        name = f"{module}:{id(node)}"
+        self.modules[name] = found
+        found.outer = module
+        return name
+
+    def around(self, module: str, name: str) -> str:
+        """The module or the scope that binds `name` for the code of `module`, by the rules of Python."""
+        while (found := self.modules.get(module)) and found.outer and name not in found.names:
+            module = module.partition(":")[0] if name in found.outside else found.outer
+        return module
+
     def constant(self, module: str, name: str) -> frozenset[str]:
         """The strings the constant `name` of `module` holds, followed through its imports."""
+        module = self.around(module, name)
         key = (module, name)
         if key not in self._held:
             self._held[key] = frozenset()  # a cycle holds nothing
@@ -307,8 +408,8 @@ class Python:
             return self._named(module, node)
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub):
             return self.strings(module, node.left) - self.strings(module, node.right)
-        if isinstance(node, ast.JoinedStr):
-            return frozenset({"".join(" ".join(sorted(self.strings(module, part))) for part in node.values)})
+        if (text := self.joined(module, node)) is not None:
+            return frozenset({text})
         parts: Sequence[ast.expr | None] = ()
         if isinstance(node, ast.BinOp):
             parts = (node.left, node.right)
@@ -326,6 +427,30 @@ class Python:
             module, row = self.defined(module, node)
             parts = (row,)
         return frozenset[str]().union(*(self.strings(module, part) for part in parts))
+
+    def joined(self, module: str, node: ast.expr | None) -> str | None:
+        """The text of an f-string, or of constant texts joined with `+`."""
+        if isinstance(node, ast.JoinedStr):
+            return "".join(" ".join(sorted(self.strings(module, part))) for part in node.values)
+        if isinstance(node, ast.BinOp) and GAP not in (pieces := self.pieces(module, node)):
+            return "".join(pieces)
+        return None
+
+    def pieces(self, module: str, node: ast.expr, steps: int = 8) -> list[str]:
+        """The texts an expression joins with `+` or in an f-string, in their order; `GAP` for a part that is no
+        constant text."""
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return [node.value]
+        if isinstance(node, ast.JoinedStr):
+            return [piece for part in node.values for piece in self.pieces(module, part, steps)]
+        if isinstance(node, ast.FormattedValue):
+            return self.pieces(module, node.value, steps)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return self.pieces(module, node.left, steps) + self.pieces(module, node.right, steps)
+        if steps and isinstance(node, ast.Name | ast.Attribute):
+            place, value = self.defined(module, node)
+            return self.pieces(place, value, steps - 1) if value is not None else [GAP]
+        return [GAP]
 
     def iterated(self, module: str, node: ast.expr) -> frozenset[str]:
         """The strings a loop over an expression meets: of a table its keys alone, of a generator
@@ -355,6 +480,9 @@ class Python:
     def defined(self, module: str, node: ast.expr, steps: int = 8) -> tuple[str, ast.expr | None]:
         """What a name or a lookup in a constant table (`KINDS[FAMILY]["subscription"]`) stands for, with the module it
         is written in; nothing when a key is no constant. `steps` ends a cycle."""
+        root = node.value if isinstance(node, ast.Attribute) else node
+        if isinstance(root, ast.Name):
+            module = self.around(module, root.id)
         found = self.modules.get(module)
         if found is None or steps == 0:
             return module, None
@@ -377,11 +505,20 @@ class Python:
     def _named(self, module: str, node: ast.Name | ast.Attribute) -> frozenset[str]:
         if isinstance(node, ast.Name):
             return self.constant(module, node.id)
-        found = self.modules[module].imports.get(node.value.id) if isinstance(node.value, ast.Name) else None
+        if not isinstance(node.value, ast.Name):
+            return frozenset()
+        found = self.modules[self.around(module, node.value.id)].imports.get(node.value.id)
         if found is None:
             return frozenset()
         package, attribute = found
         return self.constant(f"{package}.{attribute}" if attribute else package, node.attr)
+
+
+def made_of(registry: Registry, pieces: Sequence[str]) -> bool:
+    """Whether a text put together from `pieces` is or holds a kind that none of them names alone."""
+    text = "".join(pieces)
+    alone = frozenset[str]().union(*(registry.named(piece) for piece in pieces))
+    return bool(re.search(GAP + SUFFIX, text) or registry.named(text) - alone)
 
 
 def python_docstrings(tree: ast.Module) -> set[int]:
@@ -400,65 +537,97 @@ class PythonScan:
         self.registry, self.python, self.module, self.source = registry, python, module, source
         self.found: list[Found] = []
         self.silent = python_docstrings(python.modules[module].tree)
+        self.inner: set[int] = set()
+        """The parts of a text put together, which are judged with the whole."""
+        self.classes: set[str] = set()
+        """The scopes that are classes."""
+        self.reads: dict[int, str] = {}
+        """The IDs of expressions that are read in another scope than the one they stand in."""
 
     def run(self) -> list[Found]:
         for statement in self.python.modules[self.module].tree.body:
-            self.visit(statement, "")
+            self.visit(statement, "", self.module)
         return self.found
 
     def add(self, node: ast.AST, where: str, shape: str, what: str) -> None:
         self.found.append(Found(self.source, where or "(module)", shape, what, getattr(node, "lineno", 0)))
 
-    def visit(self, node: ast.AST, where: str) -> None:
+    def visit(self, node: ast.AST, where: str, scope: str) -> None:
+        """`scope` names what binds the names around `node` (`Python.scope`)."""
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             where = f"{where}.{node.name}" if where else node.name
         elif not where and isinstance(node, ast.Assign | ast.AnnAssign):
             target = node.targets[0] if isinstance(node, ast.Assign) else node.target
             where = ",".join(name.id for name in ast.walk(target) if isinstance(name, ast.Name))
-        self.judge(node, where)
-        self.judge_values(node, where)
+        self.judge(node, where, scope)
+        inner, within = self.opened(node, scope)
+        self.judge_values(node, where, inner if isinstance(node, ast.ClassDef) else scope)
         if isinstance(node, ast.Import | ast.ImportFrom):
             return
+        if isinstance(node, Loop):  # the first thing a comprehension loops over is read around it
+            self.reads[id(node.generators[0].iter)] = scope
         for child in ast.iter_child_nodes(node):
-            self.visit(child, where)
+            self.visit(child, where, self.reads.get(id(child), inner if id(child) in within else scope))
 
-    def judge(self, node: ast.AST, where: str) -> None:
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in self.silent:
-            for shape, what in texts_of(self.registry, node.value):
-                self.add(node, where, shape, what)
-        elif isinstance(node, ast.JoinedStr):
-            if any(
-                isinstance(part, ast.Constant) and str(part.value).startswith("_subscription") for part in node.values
-            ):
-                self.add(node, where, "built", "_subscription")
+    def opened(self, node: ast.AST, scope: str) -> tuple[str, set[int]]:
+        """The scope `node` opens and the IDs of its parts that stand in it: the defaults, the annotations and the
+        decorators of a function stand around it. The names of a class are not seen by the functions in it."""
+        if not isinstance(node, Scope | Loop):
+            return scope, set()
+        around = scope
+        while (found := self.python.modules[around]).outer and around in self.classes:
+            around = found.outer
+        inner = self.python.scope(scope if isinstance(node, ast.ClassDef | Loop) else around, node)
+        if isinstance(node, ast.ClassDef) and inner != scope:
+            self.classes.add(inner)
+        if isinstance(node, Loop):
+            return inner, {id(child) for child in ast.iter_child_nodes(node)}
+        return inner, {id(child) for child in ([node.body] if isinstance(node, ast.Lambda) else node.body)}
+
+    def judge(self, node: ast.AST, where: str, scope: str) -> None:
+        if isinstance(node, ast.Constant | ast.JoinedStr | ast.BinOp):
+            self.judge_text(node, where, scope)
         elif isinstance(node, ast.Name | ast.Attribute) and isinstance(node.ctx, ast.Load):
-            if self.one_kind(node):
+            if self.one_kind(node, scope):
                 self.add(node, where, "alias", node.id if isinstance(node, ast.Name) else node.attr)
         elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
             # a row of a table of every kind; a table that is itself a finding is counted where it is named
-            if self.one_kind(node) and not self.one_kind(node.value):
+            if self.one_kind(node, scope) and not self.one_kind(node.value, scope):
                 self.add(node, where, "alias", ast.unparse(node))
         elif isinstance(node, ast.Compare):
             for side in (node.left, *node.comparators):
-                self.provider(side, where, self.python.strings(self.module, side))
+                self.provider(side, where, self.python.strings(scope, side))
         elif isinstance(node, ast.MatchValue):
-            self.provider(node, where, self.python.strings(self.module, node.value))
+            self.provider(node, where, self.python.strings(scope, node.value))
         elif isinstance(node, ast.Dict):
-            keys = [self.python.strings(self.module, key) for key in node.keys if key is not None]
+            keys = [self.python.strings(scope, key) for key in node.keys if key is not None]
             self.provider(node, where, frozenset[str]().union(*keys))
 
-    def one_kind(self, node: ast.expr) -> bool:
+    def judge_text(self, node: ast.Constant | ast.JoinedStr | ast.BinOp, where: str, scope: str) -> None:
+        """A text, or one put together (`Python.pieces`)."""
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, str) and id(node) not in self.silent:
+                for shape, what in texts_of(self.registry, node.value):
+                    self.add(node, where, shape, what)
+                if FILLED.search(node.value):
+                    self.add(node, where, "built", "_subscription")
+        elif id(node) not in self.inner:
+            self.inner |= {id(part) for part in ast.walk(node) if isinstance(part, ast.JoinedStr | ast.BinOp)}
+            if made_of(self.registry, self.python.pieces(scope, node)):
+                self.add(node, where, "built", "_subscription")
+
+    def one_kind(self, node: ast.expr, scope: str) -> bool:
         """Whether the expression holds some of the kinds, but not all of them."""
-        held = [text for text in self.python.strings(self.module, node) if not STATEMENT.match(text)]
+        held = [text for text in self.python.strings(scope, node) if not STATEMENT.match(text)]
         return self.registry.some(kind for text in held for kind in self.registry.named(text))
 
-    def judge_values(self, node: ast.AST, where: str) -> None:
+    def judge_values(self, node: ast.AST, where: str, scope: str) -> None:
         """The names of providers `node` fixes: allowed values and defaults."""
         for value in listed_values(node):
-            self.provider(value, where, self.python.strings(self.module, value), "value")
+            self.provider(value, where, self.python.strings(scope, value), "value")
         for value in defaults(node):
             if isinstance(value, ast.Constant | ast.Name | ast.Attribute):
-                names = self.python.strings(self.module, value)
+                names = self.python.strings(scope, value)
                 if len(names) == 1:  # a name, not a table or a command line that holds it
                     self.provider(value, where, names, "value")
 
@@ -514,7 +683,7 @@ def texts_of(registry: Registry, text: str) -> Iterator[tuple[str, str]]:
 
 TOKEN = re.compile(
     r"(?P<string>'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\")"
-    r"|(?P<template>`(?:\\.|[^`\\])*`)"
+    r"|(?P<template>`)"
     r"|(?P<name>[A-Za-z_$][\w$]*)"
     r"|(?P<sign>[=!]==?|=>|[^\s\w])"
 )
@@ -558,8 +727,47 @@ def without_comments(text: str) -> str:
     return COMMENT_OR_TEXT.sub(blank, text)
 
 
-def tokens_of(code: str) -> list[Token]:
-    return [Token(str(match.lastgroup), match.group(0), match.start()) for match in TOKEN.finditer(code)]
+def tokens_of(code: str, at: int = 0, end: int | None = None) -> list[Token]:
+    """The tokens of a piece of code; a template is one, whatever its expressions hold (`expressions`)."""
+    found: list[Token] = []
+    while match := TOKEN.search(code, at, len(code) if end is None else end):
+        form, at = str(match.lastgroup), match.end()
+        if form == "template":
+            at = template(code, match.start())[0]
+        found.append(Token(form, code[match.start() : at], match.start()))
+    return found
+
+
+def template(code: str, start: int) -> tuple[int, list[tuple[int, int]]]:
+    """Where the template that begins at `start` ends, and the places of its expressions `${...}`."""
+    parts: list[tuple[int, int]] = []
+    at = start + 1
+    while at < len(code) and code[at] != "`":
+        if code.startswith("${", at):
+            parts.append((at + 2, closing(code, at + 2)))
+            at = parts[-1][1]
+        at += 2 if code[at : at + 1] == "\\" else 1
+    return at + 1, parts
+
+
+def closing(code: str, at: int) -> int:
+    """The place of the brace that ends the expression beginning at `at`."""
+    depth = 0
+    while match := TOKEN.search(code, at):
+        at = template(code, match.start())[0] if match.group(0) == "`" else match.end()
+        if match.group(0) == "}" and depth == 0:
+            return match.start()
+        depth += {"{": 1, "}": -1}.get(match.group(0), 0)
+    return len(code)
+
+
+def expressions(code: str, tokens: Iterable[Token]) -> Iterator[list[Token]]:
+    """The tokens of every expression in the templates among `tokens`, also in the templates of an expression."""
+    for token in tokens:
+        for start, end in template(code, token.start)[1] if token.form == "template" else ():
+            inner = tokens_of(code, start, end)
+            yield inner
+            yield from expressions(code, inner)
 
 
 class Script:
@@ -570,6 +778,9 @@ class Script:
         self.code = without_comments(text)
         self.tokens = tokens_of(self.code)
         self.starts = [token.start for token in self.tokens]
+        # the expressions of the templates stand behind the code, each behind a sign that belongs to neither side
+        for inner in expressions(self.code, tuple(self.tokens)):
+            self.tokens += [Token("sign", ";", inner[0].start if inner else 0), *inner]
         self.constants = {match.group("name"): match.end() for match in CONSTANT.finditer(self.code)}
         self.declared = [(match.start(), match.group("name")) for match in DECLARED.finditer(self.code)]
         self.imports: dict[str, tuple[str, str]] = {}
@@ -660,6 +871,26 @@ class Script:
         return None
 
 
+def joined_with(tokens: Sequence[Token]) -> Iterator[list[int]]:
+    """The operands of every chain of `+`, by their place among `tokens`; -1 for one that is more than one name or
+    text, such as a call or a field, which also ends the chain."""
+    chain: list[int] = []
+    ends = {"string", "template", "name"}
+    padded = [*tokens, Token("sign", "", 0), Token("sign", "", 0)]
+    for index, token in enumerate(tokens):
+        if token.text != "+" or index == 0:
+            continue
+        if not chain:
+            alone = tokens[index - 1].form in ends and (index < 2 or tokens[index - 2].text != ".")
+            chain = [index - 1 if alone else -1]
+        after, sign = padded[index + 1], padded[index + 2]
+        whole = after.form in ends and sign.text not in {".", "(", "["}
+        chain.append(index + 1 if whole else -1)
+        if not whole or sign.text != "+":
+            yield chain
+            chain = []
+
+
 class Scripts:
     """The TypeScript modules of the scan and what a constant of one of them holds."""
 
@@ -701,10 +932,13 @@ class Scripts:
             self._held[key] = frozenset()  # a cycle holds nothing
             script = self.modules[source]
             value = script.constant(name)
-            if value is not None:
+            if value is not None and (text := self.sum_of(source, value)):
+                self._held[key] = frozenset({text})
+            elif value is not None:
                 parts = [
                     frozenset({token.value}) if token.form in {"string", "template"} else self.held(source, token.text)
-                    for token in value
+                    for part in (value, *expressions(script.code, value))
+                    for token in part
                     if token.form != "sign"
                 ]
                 self._held[key] = frozenset[str]().union(*parts)
@@ -712,6 +946,26 @@ class Scripts:
                 path, original = script.imports[name]
                 self._held[key] = self.held(self.resolve(source, path), original)
         return self._held[key]
+
+    def pieces(self, source: str, tokens: Sequence[Token], chain: Iterable[int]) -> list[str]:
+        """The texts a chain of `+` joins; `GAP` for an operand that is no constant text."""
+        found: list[str] = []
+        for at in chain:
+            token = tokens[at]
+            if at >= 0 and token.form == "name":
+                held = self.held(source, token.text)
+                found.append(next(iter(held)) if len(held) == 1 else GAP)
+            else:
+                found.append(token.value if at >= 0 and "${" not in token.text else GAP)
+        return found
+
+    def sum_of(self, source: str, value: Sequence[Token]) -> str:
+        """The text of a constant that is one chain of `+` of constant texts, empty for any other."""
+        chains = list(joined_with(value))
+        if len(chains) != 1 or len(value) != 2 * len(chains[0]) - 1:
+            return ""
+        pieces = self.pieces(source, value, chains[0])
+        return "" if GAP in pieces else "".join(pieces)
 
     def holders(self, registry: Registry) -> Iterator[str]:
         """The constants that name a kind or a provider."""
@@ -741,6 +995,9 @@ class Scripts:
 
         for place in (*words_of(registry, script.code), *lists_of(registry, script)):
             add(*place)
+        for chain in joined_with(script.tokens):
+            if made_of(registry, self.pieces(source, script.tokens, chain)):
+                add(script.tokens[max(chain)].start, "built", "_subscription")
         padded: list[Token | None] = [None, None, *script.tokens, None, None]
         for index, token in enumerate(script.tokens, start=2):
             first, before, after = padded[index - 2], padded[index - 1], padded[index + 1]
@@ -767,7 +1024,7 @@ def words_of(registry: Registry, code: str) -> Iterator[tuple[int, str, str]]:
         yield match.start(), "term", match.group(0)
     for match in TEXT.finditer(code):
         yield match.start(), "text", match.group(0).lower()
-    for match in re.finditer(r"\}_subscription\b", code):
+    for match in re.finditer(rf"\}}{SUFFIX}", code):
         yield match.start(), "built", "_subscription"
 
 
@@ -818,6 +1075,85 @@ def catalog_scan(registry: Registry, source: str, text: str) -> list[Found]:
     return found
 
 
+class ContractScan:
+    """The findings of one JSON file of `contracts/`: a description, a list of values or another rule that names some of
+    the kinds, but not all of them, and the words for one kind."""
+
+    def __init__(self, registry: Registry, source: str, text: str) -> None:
+        self.registry, self.source = registry, source
+        self.document, self.lines = json.loads(text), text.splitlines()
+        self.found: list[Found] = []
+        self.line = 0
+        """How many lines the walk has passed; it meets the names and texts in the order they are written."""
+        self.allowed: dict[tuple[str, ...], set[str]] = {}
+        """The values each place allows; the branches of a schema (`oneOf`) count as one place."""
+
+    def run(self) -> list[Found]:
+        self.collect(self.document, ())
+        self.visit(self.document, (), True)
+        return self.found
+
+    def add(self, path: tuple[str, ...], shape: str, what: str) -> None:
+        self.found.append(Found(self.source, ".".join(path) or "(file)", shape, what, self.line))
+
+    def reach(self, text: str, after: str = "") -> None:
+        """Move on to the line that holds `text`; `after` is the colon of a key."""
+        written = {json.dumps(text) + after, json.dumps(text, ensure_ascii=False) + after}
+        rest = range(max(self.line - 1, 0), len(self.lines))
+        self.line = next((at + 1 for at in rest if any(form in self.lines[at] for form in written)), self.line)
+
+    def collect(self, value: Any, path: tuple[str, ...]) -> None:
+        """Gather the values allowed at each place."""
+        for step, part in steps(value, path):
+            self.collect(part, step)
+        if isinstance(value, str):
+            self.allowed.setdefault(path, set()).add(value)
+
+    def visit(self, value: Any, path: tuple[str, ...], rule: bool) -> None:
+        """`rule` is false below a keyword of a schema that states none (`PLAIN_KEYS`)."""
+        if isinstance(value, str):
+            self.reach(value)
+            if rule:
+                self.judge(value, path)
+        elif isinstance(value, dict) and rule and self.registry.some(self.registry.providers(value)):
+            self.add(path, "provider", self.registry.shown(value))
+        # the keys of one object together may name every kind
+        kinds = {kind for key in value for kind in self.registry.named(key)} if isinstance(value, dict) else set()
+        for step, part in steps(value, path):
+            if isinstance(value, dict):
+                key = step[-1] if step[-1] in value else "const"
+                self.reach(key, ":")
+                for shape, what in texts_of(self.registry, key) if rule else ():
+                    if shape != "kind" or self.registry.some(kinds):
+                        self.add(step, shape, what)
+            self.visit(part, step, rule and (step[-1] not in PLAIN_KEYS or path[-1:] == ("properties",)))
+
+    def judge(self, text: str, path: tuple[str, ...]) -> None:
+        """A text of its own, or one of the values its place allows."""
+        last = path[-1] if path else ""
+        together = {text} if last in ALONE_KEYS else self.allowed[path]
+        partial = self.registry.some(kind for value in together for kind in self.registry.named(value))
+        for shape, what in texts_of(self.registry, text):
+            if shape != "kind" or partial:
+                self.add(path, shape, what)
+        names = {text} if last in {"enum", "default"} else set()
+        if last == "pattern":
+            names = together = set(re.findall(r"[\w-]+", text))
+        if self.registry.providers(names) and self.registry.some(self.registry.providers(together)):
+            self.add(path, "value", self.registry.shown(names))
+
+
+def steps(value: Any, path: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...], Any]]:
+    """The parts of a contract's value, each with its place: the values of `VALUE_KEYS` stand at one, and so do the
+    branches of a schema."""
+    if isinstance(value, dict):
+        for key, part in value.items():
+            yield (*path, "enum" if key in VALUE_KEYS else key), part
+    elif isinstance(value, list):
+        for part in value:
+            yield path if path[-1:] == ("enum",) else (*path, "*"), part
+
+
 def prose_scan(registry: Registry, source: str, text: str) -> list[Found]:
     """A Markdown file the platform ships, by the heading a line stands under."""
     found: list[Found] = []
@@ -844,14 +1180,27 @@ def read_tree(root: Path) -> dict[str, bytes]:
     }
 
 
+def contract(source: str) -> bool:
+    """Whether a file below `contracts/` is a schema or a list the scan reads: no history, no example and not the
+    registry."""
+    return (
+        source.endswith(".json")
+        and not source.endswith(".example.json")
+        and source != REGISTRY
+        and not source.startswith(NO_CONTRACT)
+    )
+
+
 def chosen(files: Mapping[str, bytes]) -> dict[str, str]:
     """The scanned files among `files` with their texts."""
-    contracts = {data for name, data in files.items() if name.startswith("contracts/") and name.endswith(".json")}
-    texts = {name: data.decode("utf-8") for name, data in files.items() if not name.startswith("contracts/")}
+    contracts = {data for name, data in files.items() if name.startswith(CONTRACTS) and name.endswith(".json")}
+    texts = {
+        name: data.decode("utf-8") for name, data in files.items() if not name.startswith(CONTRACTS) or contract(name)
+    }
     return {
         name: text
         for name, text in texts.items()
-        if not excluded(name, text, name.endswith(".json") and files[name] in contracts)
+        if name.startswith(CONTRACTS) or not excluded(name, text, name.endswith(".json") and files[name] in contracts)
     }
 
 
@@ -892,6 +1241,10 @@ def scan(registry: Registry, texts: Mapping[str, str]) -> list[Found]:
         elif source.endswith((".ts", ".tsx")):
             if source in scripts.modules:
                 found += scripts.scan(registry, source)
+        elif source.startswith(CONTRACTS):
+            # the schema of one kind is named after it and belongs to its provider, like the provider's module
+            if PurePosixPath(source).stem not in registry.kinds:
+                found += ContractScan(registry, source, text).run()
         elif source.endswith(".json"):
             found += catalog_scan(registry, source, text)
         else:
@@ -937,7 +1290,7 @@ def list_problems(entries: Mapping[str, Mapping[str, Any]]) -> list[str]:
             continue
         if file != entry_name(entry["source"]):
             problems.append(f"{name}: the file of {entry['source']} is {entry_name(entry['source'])}")
-        if not str(entry["why"]).strip():
+        if not isinstance(entry["why"], str) or not entry["why"].strip():
             problems.append(f"{name}: no reason")
         if not entry["found"]:
             problems.append(f"{name}: no place left, delete the file")
@@ -967,10 +1320,18 @@ def more(left: Mapping[str, Counter[str]], right: Mapping[str, Counter[str]]) ->
     ]
 
 
-def growth(base: Mapping[str, Mapping[str, Any]], head: Mapping[str, Mapping[str, Any]]) -> list[str]:
+def growth(
+    base: Mapping[str, Mapping[str, Any]],
+    head: Mapping[str, Mapping[str, Any]],
+    held: Mapping[str, Counter[str]] | None = None,
+) -> list[str]:
     """What the list `head` allows beyond the list `base`: more in an entry, or more of a shape in all files together.
-    A file `base` does not list takes what other entries give up, so a renamed or split file keeps its places."""
+    A file `base` does not list takes what other entries give up, so a renamed or split file keeps its places. `held`
+    are the places of the base that may be listed as well (`raised`)."""
     before, after = listed(base), listed(head)
+    for source, places in (held or {}).items():
+        if room := after.get(source, Counter()) & places:
+            before[source] = before.get(source, Counter()) | room
     totals = [{"all files": sum(lists.values(), Counter[str]())} for lists in (before, after)]
     rows = [row for row in more(after, before) if row[0] in before] + more(totals[1], totals[0])
     return [f"{source}: {shape} {count}, {there} at the base" for source, shape, count, there in rows]
@@ -1035,18 +1396,19 @@ def merge_base(root: Path) -> str:
     found = git(root, "merge-base", BASE_REF, "HEAD")
     if found is None and os.environ.get("GITHUB_ACTIONS") == "true":
         shallow = git(root, "rev-parse", "--is-shallow-repository") == b"true\n"
-        source = ("origin", f"+refs/heads/develop:refs/remotes/{BASE_REF}")
+        source = ("origin", f"+refs/heads/develop:{BASE_REF}")
         unshallow = ["--unshallow"] if shallow else []
-        limited(root, f"the fetch of {BASE_REF}", *FETCH, "--filter=blob:none", *unshallow, *source)
+        limited(root, f"the fetch of {BASE_NAME}", *FETCH, "--filter=blob:none", *unshallow, *source)
         found = git(root, "merge-base", BASE_REF, "HEAD")
     if not found:
-        raise NoBaseError(f"no merge base with {BASE_REF} found")
+        raise NoBaseError(f"no merge base with {BASE_NAME} found")
     return found.decode().strip()
 
 
 def blobs(root: Path, commit: str, *areas: str) -> dict[str, str]:
-    """The files below `areas` in `commit` that this script reads, each with the ID of its contents."""
-    listing = git(root, "ls-tree", "-r", "-z", commit, "--", *areas) or b""
+    """The files below `areas` in `commit` that this script reads, each with the ID of its contents. A clone without
+    trees fetches them here; NoBaseError when it cannot, so a listing that failed never passes for an empty one."""
+    listing = limited(root, "listing the files of the merge base", "ls-tree", "-r", "-z", commit, "--", *areas)
     rows = (row.split("\t", 1) for row in listing.decode().split("\0") if row)
     return {name: meta.split()[2] for meta, name in rows if PurePosixPath(name).suffix in SUFFIXES}
 
@@ -1072,11 +1434,16 @@ def read_commit(root: Path, commit: str, *areas: str) -> dict[str, bytes]:
 
 def raised(root: Path, base: str, entries: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """What `entries` allow beyond the allow-list of the commit `base` (`growth`): nothing when `base` has no check yet,
-    NoBaseError when its list cannot be read."""
-    if not git(root, "ls-tree", base, "--", CHECK):
+    NoBaseError when its list cannot be read. A branch that changes this script may also list what `base` holds
+    already: a scan that finds more finds places nobody has listed."""
+    check = blobs(root, base, CHECK)
+    if not check:
         return []
     files = read_commit(root, base, ALLOW_LIST)
-    return growth({name: json.loads(data) for name, data in files.items() if name.endswith(".json")}, entries)
+    before = {name: json.loads(data) for name, data in files.items() if name.endswith(".json")}
+    here = git(root, "hash-object", "--", CHECK)
+    changed = here is not None and here.decode().strip() != check[CHECK]
+    return growth(before, entries, base_counts(root, load_registry(root), base) if changed else {})
 
 
 def base_counts(root: Path, registry: Registry, base: str) -> dict[str, Counter[str]]:
@@ -1086,7 +1453,7 @@ def base_counts(root: Path, registry: Registry, base: str) -> dict[str, Counter[
     files = read_commit(root, base, *AREAS)
     counts = counted(scan(registry_of(files[REGISTRY]) if REGISTRY in files else registry, chosen(files)))
     # in a partial clone git fetches here what it compares and this script does not read, a moved picture for example
-    diff = ("diff", "--name-status", "-z", "-M", "--diff-filter=R", base, "--", *ROOTS)
+    diff = ("diff", "--name-status", "-z", "-M", "--diff-filter=R", base, "--", *AREAS)
     renamed = limited(root, "the comparison of renamed files", *diff)
     parts = renamed.decode().split("\0")  # R<likeness>, old name, new name, ...
     for old, new in zip(parts[1::3], parts[2::3], strict=True):
@@ -1125,7 +1492,7 @@ def main(argv: Sequence[str], root: Path = ROOT) -> int:
     except NoBaseError as reason:
         print(f"{reason}: compared with the allow-list alone")
     for problem in grown:
-        print(f"{ALLOW_LIST}: {problem}: a new place is repaired and never listed")
+        print(f"{ALLOW_LIST}: {problem}: {GROWN}")
     return 1 if added(above, before, places) or grown else 0
 
 
@@ -1139,7 +1506,7 @@ def added(
         before = None if base is None else base.get(source, Counter())[shape]
         figures = f"{source}: {count} places of the shape {shape}, {allowed} allowed"
         if before is not None:
-            figures += f", {before} at the merge base with {BASE_REF}"
+            figures += f", {before} at the merge base with {BASE_NAME}"
             if count <= before:
                 print(f"hint: {figures}: not added by this branch, still to be repaired")
                 continue

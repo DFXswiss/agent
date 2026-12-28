@@ -943,7 +943,8 @@ async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?
   const use = provider === 'openai' ? {} : { use: isUse(body.use) ? body.use : { pool: false, orgs: [] } };
   const put = { record, expected_version: version, ...use };
   try {
-    if (org === undefined && primary) await writeSecond(context, put, loginOf(body) === loginOf(opened.body));
+    if (org === undefined && primary)
+      await writeSecond(context, kindOfProvider(provider), put, loginOf(body) === loginOf(opened.body));
     else await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, { body: put });
     return true;
   } catch (error) {

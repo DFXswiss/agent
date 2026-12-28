@@ -1,0 +1,7 @@
+{
+  "source": "contracts/api/subscriptions-list.response.json",
+  "why": "The addresses of the second program's records are described apart.",
+  "found": {
+    "text": 1
+  }
+}

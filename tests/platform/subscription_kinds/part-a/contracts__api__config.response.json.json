@@ -1,0 +1,8 @@
+{
+  "source": "contracts/api/config.response.json",
+  "why": "The texts of the feature switches speak of one program, and one switch is named after its records.",
+  "found": {
+    "term": 2,
+    "text": 2
+  }
+}
