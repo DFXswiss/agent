@@ -481,15 +481,28 @@ def test_a_record_that_does_not_open_or_lacks_a_key_is_skipped_with_its_reason_a
         entry(SECOND, sealed=[], due=[OTHER_ORG]),
         {"id": PROGRAM, "kind": "openai_subscription", "version": 1, "sealed": [], "due": [ORG]},
     ]
-    account = Account({"/v1/me/subscriptions": {"own_addresses": entries}})
+    # the second program's login does not open as the primary one, nor when it is read by its ID
+    account = Account(
+        {
+            "/v1/me/subscriptions": {"own_addresses": entries},
+            f"/v1/subscriptions/{PROGRAM}": {"owner_id": USER, "record": {"sig": SIG}},
+        }
+    )
     listed = {
         "subscriptions": [
             {"id": REC, "email": "x@example.com", "unverifiable": "decrypt_failed"},
             {"id": SECOND, "email": "two@example.com"},
         ]
     }
+
+    def closed(_account: Any, record: str, _answer: Any, _keys: Any, *, kind: str) -> Any:
+        assert (record, kind) == (PROGRAM, "openai_subscription")
+        raise subscriptions.Unverifiable("decrypt_failed")
+
     monkeypatch.setattr(subscriptions, "overview", overview(listed))
     monkeypatch.setattr(subaddresses, "_own_program_opened", lambda _account: "unopened")
+    monkeypatch.setattr(subscriptions, "open_own", closed)
+    monkeypatch.setattr(Account, "cred_keys", lambda _self: {1: KEY}, raising=False)
     found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
     assert found["written"] == []
     assert found["skipped"] == [skip(REC, "unreadable"), skip(SECOND, "no_key"), skip(PROGRAM, "unreadable")]

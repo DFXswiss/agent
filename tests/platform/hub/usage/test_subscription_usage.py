@@ -258,8 +258,10 @@ def test_a_subscription_the_caller_used_before_leaving_its_organization_is_no_pe
     of the second one."""
     writer, org = meter.scene.writer, meter.desk.org
     record = _second(meter, org, primary=primary, organization=True, kind=kind)
+    # the database wrote the mirror of the second program's record itself (`credential_org_use_insert`)
     meter.execute(
-        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)"
+        " ON CONFLICT (credential_id) DO NOTHING",
         record,
         org,
         Jsonb([org]),
@@ -511,8 +513,7 @@ def test_a_record_the_caller_cannot_open_is_read_the_same_way_for_both_programs(
     measured window: the first program's primary record the one kept with its owner, every other the one kept with the
     record."""
     writer, reader = meter.scene.writer, meter.scene.reader
-    # the database holds one record of the second program per person, the primary one (`credential_primary_check`)
-    kept = [(FIRST, True), (FIRST, False), (SECOND, True)]
+    kept = [(FIRST, True), (FIRST, False), (SECOND, True), (SECOND, False)]
     records = {_record(meter, reader, primary=primary, kind=kind): (kind, primary) for kind, primary in kept}
     used = {record: 10.0 * (index + 1) for index, record in enumerate(records)}
     resets, now = meter.time(3 * 86400), meter.hub.clock()
@@ -553,7 +554,7 @@ def test_a_record_the_caller_cannot_open_is_read_the_same_way_for_both_programs(
     assert {entry["subscription_id"]: (entry["provider"], entry["primary"]) for entry in listed} == {
         record: (BOTH[kind], primary) for record, (kind, primary) in records.items()
     }
-    assert [(entry["own"], entry["workspace"], entry["total"]) for entry in listed] == [(False, False, None)] * 3
+    assert [(entry["own"], entry["workspace"], entry["total"]) for entry in listed] == [(False, False, None)] * 4
     assert {entry["subscription_id"]: entry["measured"]["used_percent"] for entry in listed} == used
     # the caller alone used each of them: the estimated share is the whole measured use
     assert {entry["subscription_id"]: entry["people"][0]["estimated_percent"] for entry in listed} == used

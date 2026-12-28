@@ -68,8 +68,8 @@ class Value:
         )
 
     def subscription(self, created: datetime, owner: Actor | None = None, kind: str = "claude_subscription") -> str:
-        """A further record of `owner` (default `writer`), created at `created`; one of the second program is a
-        person's only one, the primary (`credential_primary_check`)."""
+        """A further record of `owner` (default `writer`), created at `created`; of the second program the person's
+        primary one."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
