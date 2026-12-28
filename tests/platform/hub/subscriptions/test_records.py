@@ -106,7 +106,8 @@ def test_further_subscriptions_are_never_primary_and_the_legacy_record_stays(des
     assert (listed[0]["owner_id"], listed[0]["version"], listed[0]["epoch"]) == (writer.id, 1, 1)
     # every entry names its provider, the primary one too (ADR-1882 as amended on 2026-12-27)
     assert [item["provider"] for item in listed] == [PROVIDERS[kind]] * 3
-    # the owner's own list of both providers names the same ones in the same order
+    # the owner's own list of both providers names the same ones in the same order, once each has its first outcome
+    seen(desk.hub)
     mine = writer.browser.get("/v1/me/subscriptions?list=one").json()["subscriptions"]
     fields = ("id", "kind", "provider", "primary", "version")
     assert [tuple(row[name] for name in fields) for row in mine] == [
@@ -118,7 +119,7 @@ def test_further_subscriptions_are_never_primary_and_the_legacy_record_stays(des
     got = writer.browser.get(f"/v1/subscriptions/{first['header']['id']}")
     assert got.json() == {"owner_id": writer.id, "primary": False, "record": first}
     assert desk.audit("credential.put")[-1][5] == {"kind": kind, "version": 1, "owner_kind": "user"}
-    # an update keeps the record; the legacy record is written through its own endpoint only
+    # an update keeps the record; the legacy record without a use through its own endpoint only
     newer = _record(desk, writer, kind=kind, record_id=first["header"]["id"], version=2)
     assert _put(writer, newer, 1).json() == {"version": 2}
     again = _record(desk, writer, kind=kind, record_id=legacy["header"]["id"], version=2)

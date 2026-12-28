@@ -59,10 +59,10 @@ Corrected on 2026-12-28 ([Correction](#correction-2026-12-28-the-order-by-its-co
 ## Correction 2026-12-28: the order by its content and the adopters that have the table
 
 - The first point of the context quoted the order word for word in German.
-  This repository is written in English and its texts quote no person, so that line now gives the content of the order; nothing of the decision changes with it.
+  An ADR is written in English, so that line now gives the content of the order in English; nothing of the decision changes with it.
 - The second point of the context names two repositories with the table, which is wrong.
   Seven adopters have `docs/ci-workflows.md` with a test of their own: this repository, the private API repository, `DFXswiss/app`, `DFXswiss/docs`, `DFXswiss/front-api`, `DFXswiss/wallet-api` and `DFXswiss/packages`.
-  Ten other adopters have no such file; these are the ones the first point of the consequences means.
+  Ten other adopters have no such file, counted over the repositories of the organizations; these are the ones the first point of the consequences means.
 - The summary says that in every other repository the reviews judge the table, which is incomplete.
   A repository that has the table holds it by its own test, which compares the table with that repository's workflow files.
   The A38 rule itself, that every adopter has the file and that it meets rule 8, is enforced across the repositories by Review 1 and Review 2, as the section "Enforcement" says.

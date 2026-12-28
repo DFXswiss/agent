@@ -2,8 +2,8 @@
 
 A subscription is a `claude_subscription` credential record (`agent_hub.credentials.records`, kind
 `SUBSCRIPTION`). The **primary** record is the one the endpoints from before address; it serves the owner's own
-sessions and is written only through them, so the endpoints of this area refuse to write it (`forbidden`) but read
-and delete it. Further records are created without the mark and never get it.
+sessions. The endpoints of this area read and delete it, and write it with the use its owner chose, which ends its
+mark (`carry`). Further records are created without the mark and never get it.
 
 An organization's records of the second program (`openai_subscription`, ADR-1882) are read by the same functions: their
 readings are kept with the record (`subscription_quota`), those of its primary one too.
@@ -380,6 +380,23 @@ def store_reading(
             "device": device,
         },
     )
+
+
+def carry(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime) -> None:
+    """A person's record of `kind` is no primary one any more (`records.unmark`): what is kept by its owner is kept with
+    the record from now on, so its lists show the same figures and no session is placed on a used-up quota: the marks
+    that hold (`limits.carry`) and, where the owner keeps the reading (`by_owner`), the newest reading."""
+    limits.carry(connection, limits.own_key(owner, KIND_FAMILIES.get(kind)), record_id, now)
+    reading = _primary_reading(connection, owner) if by_owner(kind, True) else None
+    if reading is not None:
+        store_reading(
+            connection,
+            subscription=record_id,
+            owner=owner,
+            windows=None if reading["unreadable"] else reading["windows"],
+            fetched_at=datetime.fromisoformat(reading["fetched_at"]),
+            device=UUID(reading["device_id"]),
+        )
 
 
 _UPSERT_PROGRAM_READING = (

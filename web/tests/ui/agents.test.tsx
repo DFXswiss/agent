@@ -424,7 +424,7 @@ describe('AgentsSection', () => {
       expect(within(screen.getByTestId('agents.list')).getAllByTestId('agents.item')).toHaveLength(1),
     );
     expect(within(screen.getByTestId('agents.list')).getByTestId('agents.item')).toHaveAttribute('data-agent', AGENT);
-    // the ended ones are a read of their own
+    // the history is a read of its own and may come after the list
     expect(within(await screen.findByTestId('agents.history')).getByTestId('agents.item')).toHaveAttribute(
       'data-agent',
       OTHER,

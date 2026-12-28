@@ -417,7 +417,7 @@ function Buttons({
   const open = own === null ? 0 : own.conditions.length;
   const named =
     own === null
-      ? shown && words(shown.checks.length)
+      ? shown && words(flow.state.overview!.totals.open)
       : own.act === 'rollout'
         ? t('release.own.rollout')
         : open === 0

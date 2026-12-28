@@ -512,6 +512,22 @@ describe('changes', () => {
     expect(new Set(kinds.map((header) => header.kind))).toEqual(new Set([kind]));
   });
 
+  it.each(KINDS)('of a $kind take a use as well when they serve the own sessions', async (one) => {
+    const { t, hub } = await world();
+    const { kind } = one;
+    await hub.add(A, one.login({ name: 'First' }), { kind, primary: true });
+    const login = await hub.opened(A);
+    const use = { pool: false, orgs: [t.org] };
+    expect(await setSubscriptionUse(t.context, A, NOBODY, use)).toEqual(use);
+    // by its ID with the use, whatever the program: the hub ends the mark
+    expect(hub.puts).toHaveLength(1);
+    expect(hub.puts[0]).toMatchObject({ id: A, body: { expected_version: 1, use } });
+    expect(hub.puts[0]!.body.addresses).toHaveLength(1);
+    expect(await hub.opened(A)).toEqual({ ...login, use });
+    await labelSubscription(t.context, A, { name: 'Team' });
+    expect((await hub.opened(A)).name).toBe('Team');
+  });
+
   it("seals no change the contract of the record's program refuses", async () => {
     const { t, hub } = await world();
     await hub.add(A, programBody({ email: 'team@example.com' }), { kind: 'openai_subscription' });

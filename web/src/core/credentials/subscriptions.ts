@@ -31,8 +31,10 @@
 //   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
 //   when the edit left the login alone (`same_login`), so a new name or note never counts as a new login.
 //   `labelSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
-//   what the person changed, onto the use the record holds then) build on it. The primary record of the first provider
-//   is never changed here (`invalid_argument`), and no primary one of a person is released to others.
+//   what the person changed, onto the use the record holds then) build on it. Of the first provider's primary record
+//   the use alone is changed here (else `invalid_argument`). A primary record of either provider whose use is set is
+//   written by its ID with that use, and the hub ends its mark: it is a subscription like any other from then on
+//   (ADR-1882, amendment of 2026-12-28).
 // - No record is stored without its account's address (ADR-1892 section 6e, `address.ts`) and none is created here: a
 //   new one is stored by the device that ran its complete login, with the address the account itself names, never a
 //   typed one. A new use brings the address sealed for the organizations it is released to; a changed login of the
@@ -1148,8 +1150,9 @@ async function changeOnce(
   context: RequestsContext,
   id: string,
   edit: Edit,
-  org?: string,
-  only?: Seen,
+  org: string | undefined,
+  only: Seen | undefined,
+  released: boolean,
 ): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
@@ -1158,7 +1161,7 @@ async function changeOnce(
   const keys = await changeKeys(context, userId, identity, org);
   const opened = await openSubscription(context, id, answer, keys.opening, org);
   const { provider } = opened;
-  const primary = (answer as Record<string, unknown>).primary !== false;
+  const primary = (answer as Record<string, unknown>).primary !== false && !released;
   if (provider === 'claude' && primary) refuse('invalid_argument');
   const latest = keys.latest;
   const version = opened.header.version as number;
@@ -1177,7 +1180,7 @@ async function changeOnce(
   const before = isUse(opened.body.use) ? opened.body.use.orgs : [];
   // the account stays, and with it the stored addresses: the organizations this write releases it to read the address
   // from the same step, and a use that is set again also stores it for the ones it was released to before
-  const released = use.orgs.filter((item) => !before.includes(item));
+  const added = use.orgs.filter((item) => !before.includes(item));
   const kept = body.use === opened.body.use ? [] : use.orgs;
   const state = context.store.getState();
   // the user's primary record of the second provider: a changed login is a new one to the hub (`writeSecond`)
@@ -1186,7 +1189,7 @@ async function changeOnce(
   const addresses =
     second && !same
       ? await addressFields(state, { id, owner, epoch: latest.epoch, key: latest.key }, email, [], ownOrgs(state))
-      : await orgAddresses(state, id, email, released, kept);
+      : await orgAddresses(state, id, email, added, kept);
   const header = newHeader({
     id,
     owner,
@@ -1210,19 +1213,21 @@ async function changeOnce(
 
 /** Changes an own subscription (module comment), or with `org` one of that organization the user is an
  *  active admin of (ADR-1892: sealed under the organization's newest epoch, the user its author). With `only` the record
- *  in this state alone: any other is `version_conflict`, and nothing is written. */
+ *  in this state alone: any other is `version_conflict`, and nothing is written. `released`: the edit sets the use, which
+ *  every own subscription takes, the primary one too. */
 export async function changeSubscription(
   context: RequestsContext,
   id: string,
   edit: Edit,
   org?: string,
   only?: Seen,
+  released = false,
 ): Promise<void> {
-  if (await changeOnce(context, id, edit, org, only)) return;
-  if (!(await changeOnce(context, id, edit, org, only))) refuse('version_conflict');
+  if (await changeOnce(context, id, edit, org, only, released)) return;
+  if (!(await changeOnce(context, id, edit, org, only, released))) refuse('version_conflict');
 }
 
-/** A change of the sealed body of a provider's subscription; `primary`: it is its owner's primary one. */
+/** A change of the sealed body of a provider's subscription; `primary`: it is its owner's primary one and stays it. */
 export type Edit = (body: Record<string, unknown>, provider: Program, primary: boolean) => void;
 
 /** What its owner calls a subscription and notes of it, '' for no note. */
@@ -1307,7 +1312,7 @@ export class UseChanged extends RequestError {
   }
 }
 
-/** Writes what the person changed of the use of a further subscription onto the one its record holds at the write:
+/** Writes what the person changed of the use of an own subscription onto the one its record holds at the write:
  *  `seen` is the use the person started from, `wanted` the chosen one, `null` "only measure". An organization or the pool
  *  the person left alone stays as another device set it meanwhile. "Only measure" with a release the person has not seen
  *  is refused (`UseChanged`): neither withdrawing it unseen nor leaving it would be what was chosen. A choice both sides
@@ -1323,9 +1328,7 @@ export async function setSubscriptionUse(
   const mine: SubscriptionUse = wanted ?? { pool: false, orgs: [] };
   if (!isUse({ ...mine, orgs: [...new Set(mine.orgs)] })) refuse('invalid_argument');
   let written = mine;
-  await changeSubscription(context, id, (body, _provider, primary) => {
-    // a person's primary one of either provider serves its owner's sessions alone
-    if (primary) refuse('invalid_argument');
+  const edit: Edit = (body) => {
     const now: SubscriptionUse = isUse(body.use) ? body.use : { pool: false, orgs: [] };
     const unseen = now.orgs.filter((org) => !seen.orgs.includes(org));
     if (wanted === null && (unseen.length > 0 || (now.pool && !seen.pool))) throw new UseChanged(now);
@@ -1337,7 +1340,8 @@ export async function setSubscriptionUse(
     };
     if (!isUse(written)) refuse('invalid_argument');
     body.use = written;
-  });
+  };
+  await changeSubscription(context, id, edit, undefined, undefined, true);
   return written;
 }
 
