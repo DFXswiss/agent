@@ -34,6 +34,7 @@ Amended by [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md) (
 - The existing checks of these types stay: the comment rules, the Ready rule, and the label `ci` only after Review 1 stands at the current head.
 - A standing order of the user is an order to merge: the orchestrator asks the hub with `pr merge` without asking the user again for each pull request, and the hub checks every condition at the current head.
 - The hub starts and re-runs workflows for the user's agents, local and hosted alike, as an action of its own; the session operations `github.workflow_dispatch` and `github.rerun` keep their limit to the pull request of the session's own task.
+  [ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md) widens `github.rerun` outside the repositories the hub coordinates.
   The hub does not see the parameters of a session's operation, so only an action of the hub can hold the list of workflows, the branches and the limit of one heavy run at a time.
 - An ordinary task session gains nothing: no other profile changes, and only the platform gives the profile `orchestrator`.
 
@@ -78,6 +79,7 @@ With write rights such a text could do harm, so the bound does not rest on the m
   While the switch `ci_start_action` is off, a comment `/agent-ci run <head sha>` of an account with write access starts such checks as well; the rules allow it only on an order of the user.
   Either start needs a Review 1 of exactly that head without a merge blocker, so no unreviewed code runs.
   It can also have the hub start or re-run a GitHub workflow (`workflow-run start`, `workflow-run rerun`), only one of the hub's reviewed list, never one that deploys, releases or publishes, with the list's inputs and one heavy run at a time per branch.
+  In a repository the hub does not coordinate it re-runs any run for an admin of the organization, and GitHub judges it ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md)).
   On the branch of a pull request that needs the clean Review 1 of the head the hub knows; a push the hub does not know yet at its last check runs unreviewed ([ADR-1259](1259-sessions-start-allowed-workflows.md)).
   On develop, staging and main it needs no Review 1 but the user's admin right in the organization: their commits were reviewed in their own pull requests, and what a deceived orchestrator can cause there is a run that takes the branch's one slot.
   A task that gets a wrong prompt still needs both reviews before anything of it is merged.

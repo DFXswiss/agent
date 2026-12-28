@@ -4689,6 +4689,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Any other older text that refuses the owner on the platform what GitHub allows is superseded as far as it contradicts this rule.
 - **Umsetzung:** offen – the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules").
   A pull request of its own brings the platform and the older texts in line; until then the platform refuses what it refuses today; examples stand under [Offene Abweichungen](#d-offen).
+  Built for the re-run of workflow runs in every repository: [ADR-3800](adr/3800-re-run-of-workflow-runs-in-every-repository.md).
 
 <a id="regel-pull-request-records"></a>
 
