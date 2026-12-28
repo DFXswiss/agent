@@ -392,7 +392,7 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
     rollout, counted_from = starts._rollout(db, seq, since, now)
     if reason in starts.BOUNDED and now - counted_from >= starts.BACKSTOP + GRACE:
         most = None if req.kind == "run" or placed else starts.source_max(db, device)
-        answer = starts.waited(most, disk_need, req.cpus, now - since, reason)
+        answer = starts.waited(most, disk_need, req.cpus, now - counted_from, reason)
         return starts._end(db, seq, reason, answer, now)
     db.execute(KEEP_SQL, (lease, seq))
     held_back = None if judged is None else judged.answer.get(HELD_BACK)

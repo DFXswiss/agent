@@ -27,7 +27,9 @@ import pytest
 from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
+from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.runplace import store, stream
+from agent_runner.sync.ws import VERSION_HEADER
 from tests.platform.forward_loop import forward
 from tests.platform.forward_loop import run as run_forward
 from tests.platform.hub.capacity.test_moves import Moves
@@ -521,10 +523,12 @@ def _key(scene: Moves, device: Actor) -> SigningKey:
 
 
 def _socket(live: LiveHub, key: SigningKey) -> ClientConnection:
-    """A device socket `GET /v1/device/ws` of the device of `key` (its `hello` read)."""
+    """A device socket `GET /v1/device/ws` of the device of `key` (its `hello` read). It names a runner version that
+    keeps the disks of placed VMs: the hub stores what each connection names, and none counts as below every minimum."""
+    version = {VERSION_HEADER: str(KEPT_DISK_VERSION)}
     opener = ws_connect(
         f"ws://127.0.0.1:{live.port}/v1/device/ws",
-        additional_headers=signed_headers(key, live.clock, "/v1/device/ws"),
+        additional_headers=signed_headers(key, live.clock, "/v1/device/ws") | version,
         open_timeout=10,
     )
     socket = opener.__enter__()

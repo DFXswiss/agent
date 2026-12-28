@@ -1128,6 +1128,64 @@ def test_a_start_that_waited_for_the_disk_past_the_backstop_ends(scene: Moves) -
     assert ticket_of(scene, session)[2] is True
 
 
+def test_a_placement_lets_the_backstop_count_anew(scene: Moves) -> None:
+    """A placement found the disk, so the wait before it is over (`starts.anew`): once its target refused it, a wait
+    for the disk has the whole backstop. Red before: the first poll that found the disk short again ended the start."""
+    _task, session = scene.task(state="working")
+
+    def asked(room: dict[str, int] = FULL) -> Any:
+        scene.desk.online(scene.short, FULL)
+        scene.desk.online(scene.room, room)
+        return poll(scene, session)
+
+    assert waits(asked()) == ("waiting", starts.DISK)
+    scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()) - 10)
+    placed = asked(ROOMY)
+    assert placed["state"] == "placed"
+    assert store_report(scene, placed["placement_id"], "refused", "no_room") == {"state": "refused"}
+    scene.desk.hub.clock.advance(120)  # past the time the target is held back after its refusal
+    assert waits(asked()) == ("waiting", starts.DISK)
+    scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()))
+    answer = asked()
+    assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
+
+
+@pytest.mark.parametrize("end", ["ended", "lost", "source_gone"])
+def test_the_backstop_counts_from_the_end_of_a_placement_that_outlived_it(scene: Moves, end: str) -> None:
+    """A placement that lived longer than the backstop before it ended without a start (`_give_back`, `_cancelled`):
+    the wait for the disk after it has the whole backstop. Red before: its first poll ended the start."""
+    _task, session, placement = placed_on_room(scene)
+    assert store_report(scene, placement, "accepted") == {"state": "accepted"}
+    lived = 0
+    while lived <= int(starts.BACKSTOP.total_seconds()):
+        scene.desk.hub.clock.advance(60)
+        lived += 60
+        assert store_report(scene, placement, "alive") == {"state": "accepted"}
+        assert poll(scene, session)["placement_state"] == "accepted"
+    if end == "ended":
+        assert store_report(scene, placement, "ended") == {"state": "ended"}
+    else:
+        scene.desk.hub.clock.advance(int(work.ATTEMPT_LEASE.total_seconds()) + 1)
+        if end == "source_gone":
+            assert store_report(scene, placement, "alive") == {"state": "cancelled"}
+
+    def asked() -> Any:
+        for device in (scene.short, scene.room):
+            scene.desk.online(device, FULL)
+        return poll(scene, session)
+
+    assert waits(asked()) == ("waiting", starts.DISK)
+    [(_target, state, reason)] = placements(scene, session)
+    assert (state, reason) == {
+        "ended": ("ended", None),
+        "lost": ("lost", work.REASON_LOST),
+        "source_gone": ("cancelled", work.SOURCE_GONE),
+    }[end]
+    scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()))
+    answer = asked()
+    assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
+
+
 def test_a_placed_start_that_waits_during_a_rollout_is_not_ended_and_says_so(scene: Moves) -> None:
     """PR 3021: the wait for the disk of any device counts from the end of the rollout that holds the caller closed."""
     _task, session = scene.task(state="working")

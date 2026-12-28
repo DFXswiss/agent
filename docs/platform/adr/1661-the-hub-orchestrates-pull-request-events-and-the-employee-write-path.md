@@ -503,7 +503,7 @@ Both faults were in `prflow.live` and showed only while `hub_pr_live` was on.
     The reconciliation therefore reads it for that alone (`store.Stored.miscounted`), once: the read writes `none`, or the checks that do count.
   - Limit: where a head has other checks as well, an old `ci_counts` keeps the one status too many until the next check or read; its `ci` is right.
 
-## Addendum: the parity comparison (section 6 step 3, pull requests #3287, #3354, #3400, #3542, #3633, #3690 and #3766)
+## Addendum: the parity comparison (section 6 step 3, pull requests #3287, #3354, #3400, #3542, #3633, #3690, #3766 and #3841)
 
 This addendum gives the means of step 3, not its evidence: no parity is shown until the released comparison has run in production and its result was read.
 DEV and STG cannot give it, since they have no access to the core repositories (ADR-1759 section 0).
@@ -595,18 +595,24 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The audit keeps the earlier one; whoever reads a day takes its newest `compared` row and the rows right before it.
     A later comparison sees what came after the first one, and of a run, a pull request and its facts the mirror keeps the newest state alone.
     So a case that is a difference by what the hub had kept at the first comparison, and none any more by what came later, is not judged (`seen_later`): a later value never takes a difference away.
+    Since #3841 each run whose state is newer than the first comparison counts then as absent or as still going, each on its own (`parity._differed`).
+    Where those of one head make more than 100 choices nobody judges them all, and no agreement or explanation of a case from before the first comparison stays there.
     Since #3766 the difference of a merge is found again by when the hub saw the merge (`parity.Case.event`), also where a later run makes it green and its case is the one of its intent again, on an earlier day or not.
     The light workflows of a repository are taken as they are now.
 - Since #3633 the causes the first compared day (2026-12-26) showed are read from the kept rows as well:
   - `coordinator_waited` (`explained`): the coordinator had a reason that by its own code forbids that very order for that pull request and head, without a gap, in every period it drove the pull request while the state of the order stood.
     A period counts from one pass of the coordinator on, however late it began, and needs its reason from at most one pass after its begin to its end: who drives the pull request again after a pause decides anew.
     The table `parity_waits.FORBIDS` says of every reason which orders it forbids, and a test asks the coordinator's machine itself for each, so a new reason or another meaning fails it.
+    Since #3841 a reason that says that the coordinator has not read the checks (`read_throttled`, `read_failed`, `not_tied`, `not_core`, `not_read_yet`) holds the re-run and the fix of a red check like the Review 2, since they count as pending to it until it reads them.
     A gap, a wait that began later than a pass, and a reason that forbids nothing leave the case `unexplained`, whatever another period shows.
     One task alone drives a pull request at a time, and the one that no longer does writes no row of that; so of several the one with the newest row counts (`parity_waits.together`).
     Since #3690 the coordinator is judged by what was so at that time, as the next lines say.
     From the link of another task with the mode on no row keeps which of them was the one, so nobody takes today's responsible task for that time: a row without a number that can be of either pull request counts for neither (`jobs_cut`), and the time before that link stays with the task that had it.
     Since #3766 whose a row without a number is has one answer for all pull requests of its task (`parity_waits._owner`): of those that had its head (`parity_store.HOLDERS`) it belongs to the one the coordinator drives without a number, its newest one.
-    Where two can be that one, or one was handed back beside another, it counts for neither (`jobs_cut`).
+    Where two can be that one, or one was handed back beside another or (since #3841) both were, it counts for neither (`jobs_cut`).
+    Since #3841 the pull requests of the task in every repository are asked, since no row names one: where two of them have one number and the same commit, not even a row with that number says which is meant.
+    Only one that had the head within a pass of the row counts, by the kept changes of its head; where they give it to none then, each that ever had it does.
+    A job that counts for none is asked for only within its own stay at the head, like every other one.
     Before, two pull requests at one commit both took the one job for their own and both agreed.
     `checks_pending` explains no Review 2 once the kept light runs of the head were green for longer than an hour.
     A reason explains or accuses only for the time the hub is proven to have led the workgroup of the task whose coordinator named it; a day led in part is judged for that part.
@@ -620,6 +626,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     Where the same reason stands in two cases of which one lets the order pass, the case is not judged (`reason_not_kept`).
   - The merge ends no Review 2 (ADR-1153): one the planner ordered before it and nobody gave stays `unexplained`, neither `head_left` nor `coordinator_waited` by a wait that stood until the merge.
     Only a status that refused it within the hour, or a hand-back before the merge, explains it.
+    Since #3841 `ordered_before` does as well: the coordinator had given its Review 2 of the head in the same stay, and a session still had that job when the planner recorded the step.
+    It holds only where the kept rows prove all of it: when the job was given, its delivery, that the hub led then, and no Review 2 of the head since.
   - `no_coordinator` is judged per pull request, for all of the time the state of the order stood: no coordinator drove it for a pass then.
     Before the coordinator's first row, after a hand-back, a close of the pull request or the task, or the end of the mode, nobody orders anything until a later row drives it again.
     A hand-back ends without a row of its own once the coordinator can drive the pull request (ADR-3398), so it lasts until the first row that can only come from that; while another open pull request of the task has the rows without a number, that can be later than the end itself.
@@ -629,6 +637,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
   - `start_repeated` (`explained`): a start whose write ended refused or failed, after which the hub itself carried out a later one of the same head, open cycle and reason within the hour the first one could run.
     After an attempt of which nothing was carried out and that the hub therefore plans again (`refused:unsent_<code>`, and `refused:limited_<code>` of GitHub's rate limit) that later start explains it however long after it.
     Without such a start each of these attempts stays `unexplained` (`write_failed`), and a start of another reason explains none of them.
+    Since #3841 the row `difference` of a lost write names the code it ended with (`outcome`), never a text.
     What somebody else starts explains none either: a permission the hub lacks would stay invisible as long as people start the light checks by hand.
     Such a start is of the case of the refused one and no second difference.
   - `event_not_kept` (`not_judged`): the mirror does not keep the event of runs from before #2801, so nobody knows whether such a run was dispatched; it proves no agreement, no difference and no cancel.
@@ -637,6 +646,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
   - A re-run the hub only records (mode `shadow`) is an order of the coordinator as well, whose session does it: one nothing followed is judged by the coordinator's rows like the others (`coordinator_waited`, `no_coordinator`, `reason_not_kept`).
     The coordinator's own job `rerun` excuses nothing, since it decided the same and only a further attempt shows that it was done; nor does a wait excuse a re-run the hub sends itself.
   - A running fix holds more than its own kind (`parity_waits.BESIDE_FIX`), as the machine decides it: the fix of a Review 2 holds the re-run and the fix of a red check, which come before the fix of a Review 1; the fix of a red check holds the re-run, and a Review 1 while the check is red.
+    Since #3841 the coordinator's own job `rerun` holds a Review 1 in the same way, since a red check ends the wait for the reviews.
     While the checks are pending again beside that fix, a Review 2 waits for them.
     Which of them it was is read from the kept reviews and light runs of the head.
   - The writes the hub ended as done after another one of the same Ready are the first one's case (`parity._again`): several sessions ask for one Ready within seconds.
@@ -652,6 +662,13 @@ Since #3542 it also lists since when, until when and after which wait the planne
 - Since #3690 every input a verdict rests on has one place in the code that all rules ask, and one that is not proven gives `not_judged`, never `explained` nor `agree` (the docstring of `agent_hub.prflow.parity`):
   - The light checks of a head: of each run the latest attempt, then the run made last, then the higher ID, as the merge gate decides (`automerge.hubfacts.workflow_runs`).
     Since #3766 the end of a run never stands for the time it was made: where the mirror does not know that time, a run may be the last one or not, and a verdict that depends on it is not judged.
+    Since #3841 the begin of a run is a type without a plain time (`parity.Made`), so every rule has to say what an unknown one means: it lies before the first kept end.
+    So the light checks can have shown one of several things at a time, also where an attempt between or before the kept ones is missing, which may have ended either way (`parity._may_show`), and a state then stands since a time between two bounds (`parity.Since`).
+    A wait or a departure explains no fix, re-run or start that such a run may have ended or followed.
+    A re-run is judged in every possible world of what it could select and what followed it, and only a result all of them share counts; beyond 100 worlds it is not judged (`parity.WORLDS`).
+    Nor does a cancel agree, or have an explanation, while an attempt nobody kept may have gone when it was sent.
+    A dispatched run without a kept begin that no other case speaks of is one start that is not judged (`starter_not_kept`), whatever open cycles it can be of.
+    A start marked `records` leaves out a workflow that ran before (#3801), so one with a run that may be from before is not judged where it decides (`parity._ran`).
     While a reason is open that a delivery about a run of the head was not applied, the kept state of its runs may be an old one, so no case of them is judged (`parity_store.UNSETTLED`, the condition of `ghmirror.ci.UNHELD`).
   - Whose a run was: from when the intent was sent until it expired, one hour after its record, however late in that hour it was sent.
   - The runs of one start: all within one hour, those whose event or begin nobody kept included.
@@ -691,8 +708,38 @@ Since #3542 it also lists since when, until when and after which wait the planne
   Its hub claims a write up to ten minutes after the record, its heads are left and returned to, and it waits for a person and for an earlier pull request at once.
   `test_parity_reference.py` holds the comparison against a judge that knows the truth: in small invented worlds that may go wrong it keeps who did what and why, and says of each intent and of each step without one which results are right.
   Since #3690 it also plays starts torn over more than an hour, other pull requests of the branch that come and go, re-runs that were ordered and never done, jobs of a head that was left, jobs told again, and merges the hub saw late or whose runs it could not apply.
-  Since #3766 it also plays runs nobody knows the begin of; `test_parity_waits.py` and `test_parity_rules.py` hold the rows of a head two pull requests of a task had.
+  Since #3766 it also plays runs nobody knows the begin of.
+  Since #3841 it hides from every kind of world the begin of runs and attempts before the last one, and delivers runs only after a first comparison: no verdict may then be wrong, and each has to hold in every way the hidden part can have been.
+  `test_parity_waits.py` and `test_parity_rules.py` hold the rows of a head two pull requests of a task had.
   The simulation plays no draft hold by the hub and no recovery of a start; it shows that the comparison follows the planner, not that production does.
+
+### Evidence of 2026-12-26 and 2026-12-27
+
+This is a finding and no parity: neither day reaches zero unexplained cases.
+The numbers are those of the comparison before the repairs of #3841.
+
+| Day | Compared | Agree | Explained | Unexplained | Not judged |
+|---|---|---|---|---|---|
+| 2026-12-26 | 4,358 | 722 | 3,574 | 62 | 10,084 |
+| 2026-12-27 | 10,546 | 3,154 | 7,272 | 120 | 25,218 |
+
+The 182 unexplained cases of both days:
+
+- 87 are merges without green light checks at which the planner had recorded no merge intent.
+  The comparison keeps them `unexplained` on purpose (`merged_not_green`); who merged is not proven.
+- 82 are lost starts of the light checks between 2026-12-26 19:42Z and 2026-12-27 09:59Z, repaired by #3056, #3240, #3639 and #3643.
+  Their refusal code is not kept per case; since #3841 the row names it.
+- 6 are false differences of the comparison, repaired in #3841.
+- 3 are returns to draft near a successful update of the pull request by a session of the same task.
+  That the update caused them is not proven, so they stay `unexplained`.
+- 1 is a Review 2 the coordinator had given before the planner recorded it (agent 2787), explained since #3841 (`ordered_before`).
+- 3 are heads with a red light check at which the coordinator ordered a Review 2 (agent 3319, agent 3341 and app 2447).
+  There the planner was right.
+
+What these days do not show:
+
+- `merge_request` has one agreement a day, and `draft_hold` and `ci_cancel` have none.
+  So they are no evidence for `hub_pr_merge_handoff`.
 
 ## Consequences
 

@@ -131,7 +131,7 @@ function Shell() {
     if (!signedIn) return;
     // the hub reads the person's right on GitHub in the background once it knows their account (ADR-3726 point 5), on
     // whichever page the app starts
-    void import('../../core/personacts/acts').then((acts) => acts.nameAccountOnce(app.tasks)).catch(() => null);
+    void import('../../core/personacts/acts').then((acts) => acts.nameAccount(app.tasks)).catch(() => null);
   }, [app, signedIn]);
   // a name no org of the profile has may be new: this tab hears the frame `org` of the org it shows alone, so a push
   // message can carry a name another org took since. The profile is read once more for each navigation to such a name,

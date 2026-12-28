@@ -223,6 +223,7 @@ The overview setting is the one of [ADR-1516](1516-open-pull-request-overview-fr
   The same name before and after the row, or the same number and head of a pull request, prove nothing.
   A later read of GitHub replaces only pure copies of GitHub; it never says which repository an older setting, record, order or rule meant.
   Without such an ID it grants nothing until an admin names the repository, and an "off" on it still holds.
+  An admin can also answer "none of these": the row then grants nothing for good, and what it restricts stays.
 - **Whether the hub leads** the pull requests (`hub.wg_hub_leads`) stays a setting of the workgroup.
   The owner ordered that level on the same day ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum of 2026-12-28); it says how the tasks of a workgroup work and opens no repository.
 - The **link of a pull request to its task** stays with the workgroup and sealed, because the task belongs to it.

@@ -21,7 +21,8 @@ MARK = "hub.measured"
 
 
 def measured(work: str, seconds: float, what: str = "") -> None:
-    """Print the figure of `work` (with `what` it measured, when given) and write its line `MARK`; it judges nothing."""
+    """Print the figure of `work` (with `what` it measured, when given) and write its line `MARK`; it judges nothing.
+    Only the print is rounded: the line carries the figure at full precision, so 100.004 ms stays over 100 ms."""
     ms = seconds * 1000
     print(f"{work}{f' ({what})' if what else ''}: {ms:.2f} ms")
-    logging.getLogger(timing.LOGGER).info("%s work=%s ms=%.2f kind=work", MARK, work, ms)
+    logging.getLogger(timing.LOGGER).info("%s work=%s ms=%r kind=work", MARK, work, ms)

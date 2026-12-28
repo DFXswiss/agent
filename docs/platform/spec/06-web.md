@@ -2829,13 +2829,16 @@ the look of Claude Code started locally.
   it stays where the person left it and shows "↓ Jump to the latest item" / "↓ Zum neuesten Eintrag springen" over its
   lower edge (`task.terminal.newest`): it shows the rows the list window holds back, scrolls to the end and follows
   again, and the newest line takes the focus (the control goes away; without scrolling, as the list's own jump does).
-  While it is away, the first line in view stays in its place: a further page and lines above the view that the
-  browser draws only later at their real height move nothing the person sees.
+  While it is away, the first line that begins in view stays in its place: a further page and lines that begin above the
+  view and that the browser draws only later at their real height move none of the lines from there on.
+  Where no line begins in view, the line that fills it stays.
+  When the line that begins above the view and reaches into it changes itself (the person opens a part of it, or its
+  text grows), that line stays instead until the next scroll, so what is opened comes in below the control.
   The browser's scroll anchoring holds
   them; for a browser without it (Safari before 27) the windowed list's `ScrollKeeper` holds the first line in view
   when the rows change (not the session's header above it, below which the older lines come in; KOR-35 point 3,
-  changed by the same pull request), and `useFollowEnd` notes that line and its place on every scroll and scrolls it
-  back when the content changes or changes its size.
+  changed by the same pull request), and `useFollowEnd` notes the first line that begins in view and its place on every
+  scroll and scrolls it back when the content changes or changes its size.
   While a part of the header is still in view, both hold the first line that begins below it as soon as older lines come
   in between the two.
   In full screen the status line says "esc to exit full screen" /
@@ -5172,7 +5175,9 @@ At its turn it leaves nothing out and reads no row, because the row it was sent 
 An organization's primary subscription of the second provider logs in without its ID only when it surely has no name, no note and no mailbox: while a save of one of them runs, waits or got no answer, it logs in by its ID.
 Without the ID a device keeps the name, the note and the mailbox of the stored record when it can open it; an older device, and any device when the record does not open, keeps none of them.
 A save with nothing to write closes its form, sends nothing and leaves the messages of what failed before.
-A choice of the form "Use" whose save got no answer is in doubt until a later read, and one whose save still runs or waits when the form opens is in doubt as well.
+A choice of the form "Use" whose save got no answer is in doubt until a later read.
+In an open form a choice is in doubt as well while another save of it runs or waits, and once that save was stored or got no answer; when that save ends with nothing sent, the form names it no longer.
+The form follows this while it is open and keeps every choice as it is shown and what the person toggled.
 The form names it, with its check box also when the person is no member of the organization or no operator any more, as long as the person did not toggle it there.
 An access is given or withdrawn only by a choice the person toggled in the open form, or by "Only measure" when that is the choice saved.
 So a choice in doubt that was toggled is written as the form shows it, and a release that was stored without an answer is withdrawn when the person takes it back.
