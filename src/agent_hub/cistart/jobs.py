@@ -1,5 +1,5 @@
-"""The hub's own start of the light checks a CI controller owes a head (ADR-3419): the job `cistart.owed`; and the end of
-every open start no controller can take any more: the job `cistart.ended`.
+"""The hub's own start of the light checks a CI controller owes a head (ADR-3419): the job `cistart.owed`; and the end
+of every open start no controller can take any more: the job `cistart.ended`.
 
 Where the platform runs the light checks of a repository itself (`light.PLATFORM`), the CI controller of a device starts
 them on the clean Review 1 record of the head, and the hub plans no GitHub workflow (`agent_hub.prflow.plan`). When the

@@ -51,7 +51,8 @@ it does not know `.agent/ci.json` of the base, and the CI controller starts for 
 definition names (`agent_runner.ci.controller.ALL_LIGHT`), never a heavy one. Only a controller from before the device's
 list `automatic` starts exactly these names (`agent_hub.cistart.store`), so a light check of the base that is renamed or
 becomes heavy is changed here as well while such a controller may run. The CI controller holds until the clean Review 1
-record of the head and then starts (`agent_runner.ci.controller`, `_review1` answers `BY_RECORD`). No runner takes the GitHub Actions jobs of DFXswiss/backend any more, so the light workflows its trusted
+record of the head and then starts (`agent_runner.ci.controller`, `_review1` answers `BY_RECORD`). No
+runner takes the GitHub Actions jobs of DFXswiss/backend any more, so the light workflows its trusted
 `.github/pr-guard.json` names would only queue: the hub dispatches, recovers and re-runs no GitHub workflow of such a
 repository (`agent_hub.prflow.plan`, `agent_hub.prflow.dispatch`). DFXswiss/agent's `.agent/ci.json` names a light
 check as well, but its light workflows run on GitHub's runners, so it is not listed."""
