@@ -32,9 +32,10 @@ import {
 } from '../../../core/monitoring/capacity';
 import { hasData } from '../../../core/monitoring/series';
 import { formatPercent } from '../../../core/monitoring/units';
+import type { RequestsContext } from '../../../core/requests/client';
 import { Disclosure } from '../../calm/Disclosure';
 import { Info } from '../../calm/Info';
-import { type Figure, Overview, OverviewList } from '../../calm/Overview';
+import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { ReadState } from '../../calm/ReadState';
 import { Chart } from '../../charts/Chart';
 import { RangeSwitch } from '../../charts/RangeSwitch';
@@ -177,12 +178,16 @@ export function RunnersInfo({ topic }: { readonly topic: string }) {
   );
 }
 
+/** The people who used most: the rows of the overview, with the hub's figures of everybody. */
+const loadTopRunners = (context: RequestsContext, org: string, range: string): Promise<RunnerUsageAnswer> =>
+  loadRunnerUsage(context, org, range, null, OVERVIEW_LIMIT);
+
 export function RunnerUsage({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const coreHours = useCoreHours();
   const [range] = useRangeParam(RUNNERS_RANGE_KEY);
-  const read = useHubRead(loadRunnerUsage, org, range.id);
+  const read = useHubRead(loadTopRunners, org, range.id);
   const usage = read.answer;
   const items = useRunnerItems(org, usage?.people ?? null);
   const count = (value: number) => formatNumber(value, locale);
@@ -219,10 +224,10 @@ export function RunnerUsage({ org }: { readonly org: string }) {
           {t('monitoring.runners.empty')}
         </p>
       )}
-      {usage !== null && items.length > 0 && (
+      {total !== null && items.length > 0 && (
         <Overview
           figures={figures}
-          total={items.length}
+          total={total.people}
           allTo={`/o/${encodeURIComponent(org)}/monitoring/runner-usage${query}`}
           testId="monitoring.runners.overview"
         >

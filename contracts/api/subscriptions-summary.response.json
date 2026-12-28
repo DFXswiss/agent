@@ -201,7 +201,11 @@
         "orgs_total": {
           "type": "integer",
           "minimum": 0,
-          "description": "only for a page: every such organization, exact"
+          "description": "only with `holds` or for a page: every such organization, exact"
+        },
+        "next_before": {
+          "$ref": "../common.json#/$defs/next_before",
+          "description": "LISTS-SUBSCRIPTIONS: only with `holds` or for a page: the `before` with which `part=urgency_holds` goes on after the last one, null when these are all"
         }
       },
       "required": [

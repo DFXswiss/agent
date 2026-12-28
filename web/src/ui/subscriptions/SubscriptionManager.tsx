@@ -1,23 +1,25 @@
 // The subscriptions of the user of both providers with "Add a subscription" (KOR-69, ADR-090; rules E-30, E-31), the
 // page "Manage subscriptions" as a calm page (ADR-796): "Add a subscription" and "Add several subscriptions" first
 // (KOR-73, ADR-100: `AddSeveral` when the device runs logins side by side; each finished login reads the list again
-// while the batch stays open), then the figures – how many subscriptions the list holds and how many of them carry each
-// status (rule E-58: numbers of rows, no rule of the page's own) – and the ten subscriptions that need attention first
-// (a login, then the ones not verified), one row each (`SubscriptionCard`). "Show all {n}" leads to the full list
-// `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by provider, use and state). The list
-// is the one of `loadOwnManaged`, read again after every change and, after a login, until the new subscription is
-// listed (`useAdded`); the rows stay while it is read, so an open dialog and its outcome stay visible. A card with an
-// open form keeps its place among the shown rows until the form is closed, whichever rows come before it now
-// (`useShortList`), and in the full list also when it no longer passes the search or a filter or its place is outside
-// the rows shown (`useFullList`). Each row is shown as soon as it is read; while the list is read, at first and again,
-// and when it could not be read, the page states no number of it. ADR-1882 as amended on 2026-12-25: an active admin of
-// an organization manages its subscriptions below the own ones (`OrgManager`), with the same rows; their full list is
-// the same sub-page with the organization in its address (`?org=`). The page keeps the height of a calm page with both
-// lists: beside that section they show at most `ROWS_TOGETHER` rows together, the own ones first.
+// while the batch stays open), then the figures the hub counts – how many subscriptions there are and how many of them
+// wait for a login or a check of a person – and the first ones, one row each (`SubscriptionCard`). The page reads at
+// most ten of them, in the hub's order: what waits for a person first, then the newest change. What only an opened
+// record says (never logged in, not verifiable) the hub does not know, so the line below the list says that the full
+// list is ordered by the status. "Show all {n}" leads to it, `/subscriptions/manage/all` (`SubscriptionManagerAll`:
+// search, order, filters by provider, use and state), which reads every one. The list
+// is the one of `loadOwnManaged`, read again after every change and, after a login, until the new subscription is listed
+// (`useAdded`); the rows stay while it is read, so an open dialog and its outcome stay visible. A card with an open form keeps its place among the shown rows until the form is closed,
+// whichever rows come before it now (`useShortList`), and in the full list also when it no longer passes the search or a
+// filter or its place is outside the rows shown (`useFullList`). Each row is shown as soon as it is read; while the
+// list is read, at first and again, and when it could not be read, the page states no number of it. ADR-1882 as amended
+// on 2026-12-25: an active admin of an organization manages its subscriptions below the own ones (`OrgManager`), with the
+// same rows; their full list is the same sub-page with the organization in its address (`?org=`). The page keeps the
+// height of a calm page with both lists: beside that section they show at most `ROWS_TOGETHER` rows together, the own
+// ones first.
 import { useCallback, useMemo, useState } from 'react';
-import { PROGRAMS } from '../../core/credentials/subscriptions';
+import { type OpenForms, PROGRAMS } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
-import { attention, MANAGE_STATUSES, manageCounts, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
+import { attention, MANAGE_STATUSES, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
 import { nextInOrder } from '../../core/subscriptions/order';
 import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
 import { byTitle, providerName } from '../../core/subscriptions/subscriptions';
@@ -40,33 +42,37 @@ import {
   managedKey,
   ManagedRow,
   managedText,
+  MoreLine,
   sameManaged,
   useAdded,
   useFullList,
   useLoaded,
+  useOpenForms,
   useShortList,
 } from './managed';
 import { useAdminOrgs } from './orgNames';
 import { OrgManager, useOrgManaged } from './OrgManager';
-import { STATUS_TONE } from './SubscriptionCard';
 import { OrgName } from './UseEditor';
 import { OWN, useListReload } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 
 const OWNERS = [OWN];
 
-/** The user's own subscriptions, each as soon as it is read, read again after a write (`useListReload`). `ended`: a read
- *  has ended before or a part of one held every row (`useLoaded`), so what is shown is no longer the first read's
- *  beginning. */
-function useManaged(): {
+/** The user's own subscriptions, or with `first` the first ones, each as soon as it is read, read again after a write
+ *  (`useListReload`). `ended`: a read has ended before or a part of one held every row (`useLoaded`), so what is shown
+ *  is no longer the first read's beginning. `open`: the cards with an open form, which the first ones hold as well. */
+function useManaged(
+  first: boolean,
+  open?: OpenForms,
+): {
   readonly state: Loaded<OwnManaged>;
   readonly reload: () => void;
   readonly ended: boolean;
 } {
   const { app } = useAppEnv();
   const load = useCallback(
-    (reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, { ...reading, readAt: nextInOrder() }),
-    [app],
+    (reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, { ...reading, readAt: nextInOrder() }, first, open),
+    [app, first, open],
   );
   const loaded = useLoaded<OwnManaged>(load);
   useListReload(OWNERS, loaded.reload);
@@ -82,13 +88,16 @@ const ROWS_TOGETHER = 7;
 
 export function SubscriptionManager() {
   const { t, locale } = useI18n();
-  const { state, reload, ended } = useManaged();
+  const forms = useOpenForms();
+  const { state, reload, ended } = useManaged(true, forms.now);
   const [adding, setAdding] = useState<'none' | 'one' | 'several'>('none');
   // a device that runs logins of either program side by side takes several at once
   const several = useAnyParallel(useProgram().offered);
   const own = state.found;
   const items = own?.items;
-  const { waiting, expect } = useAdded(state, items ?? null, reload);
+  // a read that failed keeps what the hub said before it, which knows nothing of a login since
+  const unlisted = own?.whole === true ? (own.numbers?.unlisted ?? null) : null;
+  const { waiting, expect } = useAdded(state, items ?? null, unlisted, reload);
   const added = useCallback(
     (ids: readonly string[]) => {
       setAdding('none');
@@ -103,26 +112,26 @@ export function SubscriptionManager() {
     setRound((value) => value + 1);
   }, [reload]);
   const room = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
-  const { count: listed, shown, limit } = useShortList(items, room, reload, moved);
+  const { count: listed, shown, limit } = useShortList(items, forms, room, reload, moved);
   const whole = state.kind === 'ready' && state.found.whole;
   // what the own list leaves; none until the first read has every row, so no row goes away again: what an older hub
   // still has to say of a login's need changes no number of rows. While the list is read again its rows stay, and so
   // does what they leave
   const left = ended ? Math.max(0, room - listed) : 0;
-  const counts = manageCounts(items ?? []);
+  const total = own?.numbers?.total ?? null;
+  const asking = own?.numbers?.waiting ?? null;
   // no number of a list some of which is not read
-  const count = (value: number) => (whole ? formatNumber(value, locale) : '–');
+  const count = (value: number | null) => (whole && value !== null ? formatNumber(value, locale) : '–');
   const figures: Figure[] = [
-    { id: 'all', label: t('subscription-login.figure.all'), value: count(counts.all) },
-    // rule E-58: one figure per status, each the number of rows that carry exactly that status, in the words of the
-    // rows; the colour of a status only while a row has it
-    ...MANAGE_STATUSES.map((status): Figure => ({
-      id: status,
-      label: t(`subscription-login.state.${status}`),
-      value: count(counts.status[status]),
-      ...(whole && counts.status[status] > 0 && { tone: STATUS_TONE[status] }),
-    })),
+    { id: 'all', label: t('subscription-login.figure.all'), value: count(total) },
+    {
+      id: 'waiting',
+      label: t('subscription-login.figure.waiting'),
+      value: count(asking),
+      ...(whole && asking !== null && asking > 0 && { tone: 'bad' as const }),
+    },
   ];
+  const more = total !== null && total > limit;
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid="submanage.manager">
       {adding === 'one' && <AddSubscription onAdded={added} onClose={() => setAdding('none')} />}
@@ -152,21 +161,21 @@ export function SubscriptionManager() {
       {listed > 0 && (
         <Overview
           figures={figures}
-          total={whole ? listed : null}
-          more={listed > limit}
+          total={whole ? total : null}
+          more={more}
           limit={limit}
           allTo="/subscriptions/manage/all"
           testId="submanage.overview"
         >
           <OverviewList
             items={shown}
-            limit={limit}
             getKey={managedKey}
             Row={ManagedRow}
             label={t('subscription-login.list')}
             rowAttributes={compactRow}
             testId="submanage.list"
           />
+          {more && <MoreLine testId="submanage.order" />}
         </Overview>
       )}
       <OrgManager allTo={allOfOrg} rows={left} round={round} onMoved={moved} />
@@ -199,7 +208,7 @@ export function SubscriptionManagerAll() {
 
 function OwnAll() {
   const { t, locale } = useI18n();
-  const { state, reload } = useManaged();
+  const { state, reload } = useManaged(false);
   const own = state.found;
   const items = own?.items;
   // a list some of which is not read shows its rows, but neither their number nor "no subscription"
@@ -301,7 +310,7 @@ function OrgAll({ org }: { readonly org: string }) {
 
 function OrgAllList({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
-  const { state, reload } = useOrgManaged(org);
+  const { state, reload } = useOrgManaged(org, false);
   const { found } = state;
   // no number of a list that is being read or could not be read, as for the own one
   const whole = state.kind === 'ready';

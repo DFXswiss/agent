@@ -4,12 +4,13 @@
 // groups.
 import type { Locator } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
-import { measureHere, openView } from './views.ts';
+import { openView } from './views.ts';
 
 export const COVERS = [
   'route:/platform/fleet',
   'route:/platform/fleet/all',
   'route:/platform/fleet/:device',
+  'route:/platform/fleet/:device/vms',
   'route:/platform/fleet/work-starts',
   'list:platform.fleet',
   'list:platform.fleet.vms',
@@ -88,21 +89,24 @@ test('route:/platform/fleet/:device', async ({ volume }, info) => {
     id: 'route:/platform/fleet/:device',
     path,
     ready: (page) => page.getByTestId('platform-fleet.groups'),
-    primary: (page) => page.getByTestId('platform-fleet.vms.filter.search'),
+    primary: (page) => page.getByTestId('platform-fleet.vms.search-all'),
   });
   // the VMs of a group: closed until asked for, unless the group needs attention
   const page = volume.page;
   const agents = page.locator('[data-testid="platform-fleet.group"][data-group="agent"]');
-  const since = Date.now();
   if ((await agents.getByTestId('platform-fleet.group.vms').getAttribute('data-open')) !== 'true')
     await agents.getByTestId('platform-fleet.group.vms.toggle').click({ timeout: 30_000 });
-  await measureHere(volume, info, since, {
-    id: 'list:platform.fleet.vms',
-    ready: () => agents.getByTestId('platform-fleet.vm').first(),
-    primary: () => agents.getByTestId('platform-fleet.group.vms.toggle'),
-  });
+  await expect(agents.getByTestId('platform-fleet.vm').first()).toBeVisible({ timeout: 30_000 });
   // the device's chart, closed until asked for (C6): drawn from its own fleet steps once open
   await page.getByTestId('platform-fleet.device.charts.disclosure.toggle').click({ timeout: 30_000 });
   await expect(drawn(page.getByTestId('platform-fleet.device.charts'))).toHaveCount(1, { timeout: 30_000 });
   await expect(page.getByTestId('platform-fleet.device.charts').getByTestId('monitoring.chart.empty')).toHaveCount(0);
+  // every VM of the device, the list page behind "Show all"
+  await openView(volume, info, {
+    id: 'route:/platform/fleet/:device/vms',
+    path: `${path}/vms`,
+    ready: (current) => current.getByTestId('platform-fleet.vm').first(),
+    primary: (current) => current.getByTestId('calm.filter.search'),
+    also: ['list:platform.fleet.vms'],
+  });
 });

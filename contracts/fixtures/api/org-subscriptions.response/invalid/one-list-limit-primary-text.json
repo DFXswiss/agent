@@ -1,0 +1,199 @@
+{
+  "subscriptions": [
+    {
+      "id": "01930060-0000-7000-8000-000000000060",
+      "kind": "claude_subscription",
+      "provider": "claude",
+      "owner_id": "0193000c-0000-7000-8000-00000000000c",
+      "primary": false,
+      "version": 3,
+      "epoch": 2,
+      "created_at": "2026-11-20T12:00:00.000Z",
+      "updated_at": "2026-11-21T12:00:00.000Z",
+      "use": {
+        "pool": false,
+        "orgs": []
+      },
+      "reading": {
+        "fetched_at": "2026-11-21T12:00:00.000Z",
+        "device_id": "01930002-0000-7000-8000-000000000002",
+        "unreadable": false,
+        "windows": [
+          {
+            "window": "five_hour",
+            "used_percent": 20,
+            "resets_at": "2026-11-21T14:00:00.000Z",
+            "severity": null
+          },
+          {
+            "window": "seven_day",
+            "used_percent": 40,
+            "resets_at": "2026-11-26T12:00:00.000Z",
+            "severity": null
+          }
+        ]
+      },
+      "state": {
+        "usable": true,
+        "binding": "seven_day",
+        "release": null
+      },
+      "fable_state": {
+        "usable": true,
+        "binding": "seven_day",
+        "release": null
+      },
+      "duplicate": false,
+      "need": null,
+      "limits": []
+    },
+    {
+      "id": "01930050-0000-7000-8000-00000000005a",
+      "kind": "openai_subscription",
+      "provider": "openai",
+      "owner_id": "0193000c-0000-7000-8000-00000000000c",
+      "primary": true,
+      "version": 3,
+      "epoch": 2,
+      "created_at": "2026-11-20T12:00:00.000Z",
+      "updated_at": "2026-11-21T12:00:00.000Z",
+      "use": {
+        "pool": false,
+        "orgs": []
+      },
+      "reading": {
+        "fetched_at": "2026-11-21T12:00:00.000Z",
+        "device_id": "01930002-0000-7000-8000-000000000002",
+        "unreadable": false,
+        "windows": [
+          {
+            "window": "five_hour",
+            "used_percent": 20,
+            "resets_at": "2026-11-21T14:00:00.000Z",
+            "severity": null
+          },
+          {
+            "window": "seven_day",
+            "used_percent": 40,
+            "resets_at": "2026-11-26T12:00:00.000Z",
+            "severity": null
+          }
+        ]
+      },
+      "state": {
+        "usable": false,
+        "binding": "seven_day",
+        "release": null
+      },
+      "fable_state": null,
+      "duplicate": null,
+      "need": {
+        "cause": "provider_refused",
+        "blocker": "manual",
+        "since": "2026-11-21T12:00:00.000Z"
+      },
+      "limits": [
+        {
+          "kind": "blocked",
+          "at": "2026-11-21T12:00:00.000Z",
+          "until": null,
+          "model": null
+        }
+      ]
+    }
+  ],
+  "kas": {
+    "kind": "kas",
+    "record": {
+      "header": {
+        "v": 1,
+        "alg": "A256GCM-HKDF",
+        "id": "01930070-0000-7000-8000-000000000070",
+        "owner": "0193000c-0000-7000-8000-00000000000c",
+        "kind": "kas",
+        "version": 3,
+        "epoch": 2,
+        "author": "0193000a-0000-7000-8000-00000000000a",
+        "ts": "2026-11-21T12:00:00.000Z",
+        "salt": "FRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRU",
+        "nonce": "FhYWFhYWFhYWFhYW"
+      },
+      "ct": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcX",
+      "sig": "GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGA"
+    }
+  },
+  "records": [
+    {
+      "id": "01930050-0000-7000-8000-00000000005a",
+      "record": {
+        "header": {
+          "v": 1,
+          "alg": "A256GCM-HKDF",
+          "id": "01930050-0000-7000-8000-00000000005a",
+          "owner": "0193000c-0000-7000-8000-00000000000c",
+          "kind": "openai_subscription",
+          "version": 3,
+          "epoch": 2,
+          "author": "0193000a-0000-7000-8000-00000000000a",
+          "ts": "2026-11-21T12:00:00.000Z",
+          "salt": "FRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRU",
+          "nonce": "FhYWFhYWFhYWFhYW"
+        },
+        "ct": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcX",
+        "sig": "GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGA"
+      }
+    },
+    {
+      "id": "01930060-0000-7000-8000-000000000060",
+      "record": {
+        "header": {
+          "v": 1,
+          "alg": "A256GCM-HKDF",
+          "id": "01930060-0000-7000-8000-000000000060",
+          "owner": "0193000c-0000-7000-8000-00000000000c",
+          "kind": "claude_subscription",
+          "version": 3,
+          "epoch": 2,
+          "author": "0193000a-0000-7000-8000-00000000000a",
+          "ts": "2026-11-21T12:00:00.000Z",
+          "salt": "FRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRU",
+          "nonce": "FhYWFhYWFhYWFhYW"
+        },
+        "ct": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcX",
+        "sig": "GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGA"
+      }
+    }
+  ],
+  "addresses": [
+    {
+      "id": "01930050-0000-7000-8000-00000000005a",
+      "kind": "openai_subscription",
+      "version": 3,
+      "sealed": [],
+      "due": [
+        "0193000c-0000-7000-8000-00000000000c"
+      ]
+    },
+    {
+      "id": "01930060-0000-7000-8000-000000000060",
+      "kind": "claude_subscription",
+      "version": 3,
+      "sealed": [],
+      "due": []
+    }
+  ],
+  "rotation_due": false,
+  "owner_requests": {
+    "count": 1,
+    "subscriptions": [
+      "01930050-0000-7000-8000-00000000005a"
+    ]
+  },
+  "unchecked": {
+    "count": 0,
+    "subscriptions": []
+  },
+  "subscriptions_total": 137,
+  "waiting_total": 12,
+  "primary_held": "yes"
+}

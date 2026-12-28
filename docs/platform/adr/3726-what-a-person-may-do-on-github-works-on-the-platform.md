@@ -3,6 +3,9 @@
 Status: Accepted (2026-12-28), on the owner's order of that day that the platform is never stricter than GitHub for merges and comparable actions (rule [E-102](../KONZEPT.md#e-102)).
 It amends [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 1, 2 and 4 to 7 and [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) sections 1, 4, 5, 7, 8 and 12, whose new section 16 describes the release.
 It also amends what [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) and the decisions that build on them say about a person; each names this ADR.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, not built yet): an act needs that the person reaches the repository through the platform.
+For everybody else its page and its order answer as for an unknown repository.
+Reading is enough, an admin of the organization always reaches it, and no grant or write access is added; GitHub goes on judging the right at the write.
 
 - [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-62](../KONZEPT.md#e-62), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no

@@ -16,7 +16,10 @@ import type { PeopleCounts } from '../../src/core/tasks/people';
 import { ActionDialog, advance, NO_PROGRESS, Progress } from '../../src/ui/screens/members/ActionDialog';
 import { Dialog } from '../../src/ui/screens/members/Dialog';
 import { expiryLabel } from '../../src/ui/screens/members/InviteSection';
-import { MemberList, MembersScreen } from '../../src/ui/screens/members/MembersScreen';
+import { AllMembersScreen } from '../../src/ui/screens/members/AllMembersScreen';
+import { MemberInvitesScreen } from '../../src/ui/screens/members/MemberInvitesScreen';
+import { MembersScreen } from '../../src/ui/screens/members/MembersScreen';
+import { MemberList } from '../../src/ui/screens/members/MemberTable';
 import { I18nProvider } from '../../src/ui/i18n';
 import { CONFIG } from '../core/account/hub';
 import { idOf } from '../core/log/world';
@@ -351,6 +354,67 @@ describe('invitations', () => {
   });
 });
 
+describe('the list pages of the members and their invitations', () => {
+  const pages = [
+    { path: '/o/:org/members/all', element: <AllMembersScreen /> },
+    { path: '/o/:org/members/invites', element: <MemberInvitesScreen /> },
+  ];
+
+  it('lists every member with the facts and the row menu of the members page', async () => {
+    const { w } = await membersWorld();
+    const { ada, bob, cy } = w.others;
+    names(w, { [ada.id]: 'Ada', [bob.id]: 'Bob', [cy.id]: 'Cy' });
+    mount(w, pages, `/o/${w.org}/members/all`);
+    const order = () => screen.getAllByTestId('members.item').map((item) => item.getAttribute('data-member'));
+    // the admins first, then by name
+    expect(order()).toEqual([ada.id, cy.id, bob.id]);
+    expect(screen.getByTestId('members.all.count')).toHaveTextContent('3');
+    expect(screen.getByTestId('members.all.back')).toHaveAttribute('href', `/o/${w.org}/members`);
+    const row = screen.getAllByTestId('members.item').at(-1)!;
+    expect(within(row).getByTestId('members.item.role')).toHaveTextContent('Member');
+    // the row menu opens the same dialogs
+    rowAction(row, 'members.item.remove');
+    expect(screen.getByTestId('members.remove')).toHaveTextContent('Bob');
+  });
+
+  it('orders and searches every member', async () => {
+    const { w } = await membersWorld();
+    const { ada, bob, cy } = w.others;
+    names(w, { [ada.id]: 'Ada', [bob.id]: 'Bob', [cy.id]: 'Cy' });
+    const { router } = mount(w, pages, `/o/${w.org}/members/all?sort=name`);
+    const order = () => screen.getAllByTestId('members.item').map((item) => item.getAttribute('data-member'));
+    expect(order()).toEqual([ada.id, bob.id, cy.id]);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'bo' } });
+    await waitFor(() => expect(order()).toEqual([bob.id]));
+    // a name never stands in the address
+    expect(`${router.state.location.search}${router.state.location.hash}`).toBe('?sort=name');
+  });
+
+  it('shows the invitations to admins only and asks the hub for none for anyone else', async () => {
+    const { w } = await membersWorld('bob');
+    mount(w, pages, `/o/${w.org}/members/invites`);
+    expect(screen.getByTestId('members.not-found')).toBeInTheDocument();
+    expect(w.client.of(`GET /v1/orgs/${w.org}/invites`)).toHaveLength(0);
+  });
+
+  it('lists the current invitations the hub keeps, an accepted one without an expiry', async () => {
+    const { w } = await membersWorld();
+    names(w, { [w.others.bob.id]: 'Bob' });
+    w.hub.listAccepted(w.me.id);
+    mount(w, pages, `/o/${w.org}/members/invites`);
+    const rows = await screen.findAllByTestId('members.invites.accepted');
+    expect(rows.map((row) => within(row).getByTestId('members.invites.for').textContent)).toEqual([
+      'Invitation without a name',
+      'Invitation for Bob',
+    ]);
+    expect(rows[0]).not.toHaveTextContent('Expires');
+    expect(w.client.of(`GET /v1/orgs/${w.org}/invites`)[0]!.target).toBe(
+      `/v1/orgs/${w.org}/invites?kind=user&state=current&limit=100`,
+    );
+    expect(screen.getByTestId('members.invites-all.back')).toHaveAttribute('href', `/o/${w.org}/members`);
+  });
+});
+
 describe('dialog and progress', () => {
   it('traps the focus, closes on Escape unless busy and returns the focus', async () => {
     const opener = document.createElement('button');
@@ -462,7 +526,14 @@ describe("the hub's counts per member", () => {
     render(
       <I18nProvider value={createI18n(locale)}>
         <MemoryRouter>
-          <MemberList rows={rows} admin={false} directory={EMPTY_DIRECTORY} onOpen={vi.fn()} people={people} />
+          <MemberList
+            rows={rows}
+            admin={false}
+            directory={EMPTY_DIRECTORY}
+            onOpen={vi.fn()}
+            people={people}
+            allTo="/all"
+          />
         </MemoryRouter>
       </I18nProvider>,
     );
@@ -515,6 +586,7 @@ describe("the hub's counts per member", () => {
         <MemoryRouter>
           <MemberList
             rows={[zed, amy, nobody]}
+            allTo="/o/o1/members/all"
             admin={false}
             directory={EMPTY_DIRECTORY}
             onOpen={vi.fn()}

@@ -850,10 +850,8 @@ a few seconds after the job's end: the web reads a missing one again ("Reload", 
   in `hub.row_history`, rule E-66) and reads it with its time and `stale` like every sample (`agent_hub.monitoring.vm_queue`).
   A device that
   never reported one has no queue: the display says "not available", never "nobody waiting".
-- The display: the table "Queue" per device for platform admins (one row per kind: number waiting, enqueued from - to,
-  longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs
-  (`GET /v1/platform/fleet?part=queue`, `03-api.md` §4.11);
-  the web component is `web/src/ui/vm-queue/VmQueue.tsx`.
+- The display for platform admins: the numbers and reasons per kind on the page of a device of the platform overview (`06-web.md`, `/platform/fleet/:device`).
+  The single starts with task, size, reason and since are named by `GET /v1/platform/fleet?part=queue` (`03-api.md` §4.11); no page of the web client lists them.
 - The queue is display only: the scheduler no longer reads it (ADR-819 §4, `03-api.md` §4.6.2).
   A device whose work
   starts wait is not passed over; its load score is the only signal of the placement.

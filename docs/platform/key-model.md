@@ -1479,6 +1479,13 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-103](KONZEPT.md#e-103)
+  - Bearing on the key model: The hub holds the assignments, the repository records, the requests and the rules of a repository in the clear, because it must enforce them ([ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md)).
+    For the cutover a person who holds the key of a workgroup publishes the sealed repository list of its newest settings event in the clear; the hub opens nothing.
+    The copy of a deploy target is sealed with the existing key of each released workgroup, never with the key of the organization.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

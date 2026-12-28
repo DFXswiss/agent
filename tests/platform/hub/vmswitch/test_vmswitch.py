@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agent_hub.outbox.bodies import VmStateBody
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.vmswitch.service import shown as shown_status
@@ -101,6 +103,55 @@ def test_the_hub_derives_the_status_and_the_sessions_without_state(outbox: Outbo
         assert shown["upgrade"] == {**status, "status": expected, "without_state": without}
         preview = switch(outbox, outbox.scene.admin, vm).json()["upgrade"]
         assert preview == shown["upgrade"]
+
+
+def test_a_row_reads_the_first_outdated_vms_with_their_number(outbox: Outbox) -> None:
+    """`outdated` (LISTS-ADMIN): the first outdated VMs alone, at most as many holds and sessions of each, the numbers
+    of all, and neither a current VM nor a member."""
+    impossible = [
+        {"reason": "checkpoint_impossible", "session_id": new_id(), "since": outbox.now(-30)} for _ in range(3)
+    ]
+    held, moving, current = sorted(new_vm() for _ in range(3))
+    outbox.ok(outbox.vm(1, held, state="stopped", upgrade=upgrade(outbox, *impossible)))
+    outbox.ok(outbox.vm(2, moving, state="stopped", upgrade=upgrade(outbox)))
+    outbox.ok(outbox.vm(3, current, state="stopped"))
+    reader, path = outbox.scene.reader, f"/v1/workgroups/{outbox.desk.wg}"
+    whole = reader.browser.get(path).json()
+    assert "outdated_total" not in whole
+    # the whole answer names every device of the workgroup, also those without a VM
+    [listed] = [device["vms"] for device in whole["devices"] if device["vms"]]
+    assert len(listed) == 3
+    first = reader.browser.get(f"{path}?outdated=1").json()
+    [device] = first["devices"]
+    [vm] = device["vms"]
+    status = listed[0]["upgrade"]
+    assert (first["outdated_total"], first["members"], vm["vm_id"]) == (2, [], held)
+    assert vm["upgrade"] == {
+        **status,
+        "holds": status["holds"][:1],
+        "holds_total": 3,
+        "sessions_total": 1,
+        "without_state": status["without_state"][:1],
+        "without_state_total": 3,
+    }
+    # what the row says beside the VMs is that of the whole answer
+    beside = set(whole) - {"devices", "members"}
+    assert {name: first[name] for name in beside} == {name: whole[name] for name in beside}
+    both = reader.browser.get(f"{path}?outdated=50").json()
+    assert [vm["vm_id"] for vm in both["devices"][0]["vms"]] == [held, moving]
+    # no VM is outdated: no device is named
+    outbox.ok(outbox.vm(4, held, state="stopped", upgrade=None))
+    outbox.ok(outbox.vm(5, moving, state="stopped", upgrade=None))
+    none = reader.browser.get(f"{path}?outdated=10").json()
+    assert (none["outdated_total"], none["devices"]) == (0, [])
+
+
+@pytest.mark.parametrize("outdated", ["0", "51", "07", "x", ""])
+def test_a_number_of_outdated_vms_that_does_not_fit_is_refused(outbox: Outbox, outdated: str) -> None:
+    answer = outbox.scene.reader.browser.get(
+        f"/v1/workgroups/{outbox.desk.wg}?outdated={outdated}", extensions={"contract": False}
+    )
+    assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": ["/outdated"]})
 
 
 def test_the_shared_fixture_holds_what_the_hub_serves(outbox: Outbox) -> None:

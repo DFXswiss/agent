@@ -28,11 +28,17 @@ describe('loadAccountAudit', () => {
     const client = {
       request: async (_method: string, target: string) => (
         targets.push(target),
-        { rows: [row, { junk: 1 }], next_before: 'c' }
+        { rows: [row, { junk: 1 }], next_before: 'c', total: 12 }
       ),
     };
-    expect(await loadAccountAudit(client)).toEqual({ rows: [row], next: 'c', actors: {} });
+    expect(await loadAccountAudit(client)).toEqual({
+      rows: [row],
+      nextBefore: 'c',
+      truncated: false,
+      total: 12,
+    });
     await loadAccountAudit(client, 'c');
-    expect(targets).toEqual(['/v1/me/audit?limit=100', '/v1/me/audit?limit=100&before=c']);
+    await loadAccountAudit(client, null, 10);
+    expect(targets).toEqual(['/v1/me/audit?limit=100', '/v1/me/audit?limit=100&before=c', '/v1/me/audit?limit=10']);
   });
 });
