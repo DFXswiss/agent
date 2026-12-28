@@ -14,7 +14,7 @@ difference (one device or two makes none, rule E-92).
 that sends and receives whole records, carries the calls of both directions, multiplexed by a call ID. The stream
 between two devices that implements it is `agent_runner.workvm.calls`: the phase `calls` of the frames `run.*` on the
 device sockets, opened on demand and closed `IDLE_SECONDS` after the last answer. The runner's wiring is
-`placed_source` and `placed_target`; both stay idle until a runner announces `work.placed`.
+`placed_source` and `placed_target`; both stay idle while the hub's switch `work_vm_anywhere` is off.
 
 **Records.** A record is sealed for the placement (`RecordSeal`) and, inside, one kind byte, a JSON header line and a
 body:
@@ -102,8 +102,8 @@ twice; the IDs of every call it ever ran stay known, and a repeated ID whose res
 same ID (`RemoteShell`, at most `ATTEMPTS` times).
 The IDs are in the memory of the target's runner only, so after its restart it takes no placement up again
 (`placed_target`) and a repetition finds nobody: no call runs twice. What the source still knows of such a call is in
-`Sent`: it did not run (its last record was never begun), it ran (a record of its result or `call_expired` came), or
-neither is known.
+`Sent`: it did not run (its last record was never begun), it ran (a record of its result came), or neither is known.
+`call_expired` proves nothing: an input that could not be stored uses up its call ID as well, and nothing ran then.
 
 **The target's scratch files** - the input of a call until it ran, its kept output - are sealed with the key of the
 placement's task (`agent_runner.sealfile`, ADR-776 section 2b): the target binds the scratch directory to the task,
@@ -168,7 +168,8 @@ OPEN_PROCESSES = 16
 `shell.LINGER_LIMIT`: the relays of one VM (`sshagent.MAX_PER_VM`, 8), its one screencast, the connections of a person
 to its screen, and those just ending."""
 START_SECONDS = 30.0
-"""How long `RemoteShell.spawn` waits for the stream and the process's `call.started`."""
+"""How long `RemoteShell.spawn` waits for the stream and the process's `call.started`. A stopped VM that takes longer to
+start goes on starting on its device (`placed_target.PlacedTarget._running`), so a later try finds it running."""
 END_SECONDS = 5.0
 """How long a killed process of the source waits for its `call.close` before it counts as ended here."""
 KILLED = -9
@@ -446,13 +447,14 @@ class Sent:
     heard: bool = False
     """A record of the call's result came: it ran."""
     refused: str | None = None
-    """The word of the target's `x` record that refused the call: `call_expired` for one that ran, any other also for
-    one whose kept answer it may not read any more (module docstring, "The target's scratch files")."""
+    """The word of the target's `x` record that refused the call. None of them says whether it ran: `call_expired` is
+    also the word for a call whose input could not be stored, the others also for one whose kept answer the target may
+    not read any more (module docstring, "Each call once" and "The target's scratch files")."""
 
     @property
     def ran(self) -> bool | None:
         """Whether the target ran the call; None: that is not known."""
-        if self.heard or self.refused == "call_expired":
+        if self.heard:
             return True
         return None if self.whole else False
 
@@ -1077,6 +1079,9 @@ Spawn = Callable[[Sequence[str]], Awaitable[Any]]
 """Starts a long-lived process in the VM on the target: `browser_live.spawn_process` of the VM's own shell, a process of
 `agent_runner.spawner` with stdin and stdout pipes."""
 
+Hold = Callable[[], contextlib.AbstractAsyncContextManager[None]]
+"""Entered before a long-lived process starts on the target and left once it ended: the VM is in use meanwhile."""
+
 
 Input = asyncio.Queue[tuple[bytes, bool] | None]
 """The input of a call as it comes, `(piece, more)`; None: the source gave the call up."""
@@ -1175,7 +1180,8 @@ class _Served:
             self.server.ran.add(self.call)
             self.server.processes += 1
             try:
-                code = await self._process()
+                async with self.server.hold():
+                    code = await self._process()
             finally:
                 self.server.processes -= 1
                 self._drop_input()
@@ -1405,7 +1411,7 @@ class RemoteServer:
     leaves it running - the repetition under the same ID waits for it and gets its kept answer.
 
     A long-lived process (`PROCESSES`) is started through `spawn` (None: each is refused) and belongs to its stream
-    (`_Served`): it ends with it.
+    (`_Served`): it ends with it. `hold` surrounds each of them from before its start to its end.
 
     `scratch` is a directory bound to the placement's task (`bulkio.make_scratch`); bound to none, no call runs
     (module docstring, "The target's scratch files")."""
@@ -1418,12 +1424,14 @@ class RemoteServer:
         scratch: Path,
         clock: Callable[[], float] = time.monotonic,
         spawn: Spawn | None = None,
+        hold: Hold = contextlib.nullcontext,
     ) -> None:
         self.shell = shell
         self.seal = seal
         self.scratch = scratch
         self.clock = clock
         self.spawn = spawn
+        self.hold = hold
         self.processes = 0
         """The long-lived processes that run now (`OPEN_PROCESSES`)."""
         self._served_tasks: set[asyncio.Task[None]] = set()

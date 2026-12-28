@@ -496,6 +496,7 @@ Size limits from `04-crypto.md` E8.
     The next such report, at least 45 seconds later, ends the placement `cancelled` with the reason `source_forgot` (`agent_hub.workplace.store.held`).
   - Columns `kept_until` and `resumed_at` NULL (hub migration `20261227192456_work_placement_stopped`): until when the target keeps the disk of a stopped VM, set at the stop and NULL again once the VM runs, and the time of the last resume, which names the attempt in orders, reports and requests and never repeats.
     `stopped` always has `kept_until`; a `placed` or `accepted` placement with it is a resume.
+    A repeated stop of a `stopped` placement moves `resumed_at` on by one millisecond (from `created_at` before the first resume), so a resume delivered after it names an older attempt.
   - Partial UNIQUE index `work_placement_live` (`work_start`) WHERE the state is live or `stopped` (one such placement per ticket), index `work_placement_ticket` (`work_start`,`created_at`) and partial index `work_placement_target` (`target`,`created_at`) WHERE the state is live or `stopped` (`work_placements` of the desired state).
     Index `work_placement_session` (`session_id`,`target`) (hub migration `20261226000100_work_placement_session`, built concurrently): whether the hub placed a work VM of a session on the device that pushes its samples (`agent_hub.outbox.handlers_metrics`).
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): an ended placement stays as a row.
