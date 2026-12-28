@@ -2523,8 +2523,9 @@ class Controller:
         """Take the hub's starts of the repository (step 2b of the module docstring). A start the hub lists becomes an
         intent (`start_intents`, saved in the ledger) and nothing more; an intent whose end was never asked and that the
         hub no longer lists is dropped - another controller ended it, it expired, its head was pushed over or its pull
-        request closed, all of which the hub decides from its own records. Then each intent of the repository is
-        settled (`_start_end`) against this poll's open pull requests `pulls`. `starts` is None when the read failed:
+        request closed, all of which the hub decides from its own records, or it waits for its turn on the hub's page
+        and becomes an intent again then (ADR-3419, point 6). Then each intent of the repository is settled
+        (`_start_end`) against this poll's open pull requests `pulls`. `starts` is None when the read failed:
         then only an intent whose end was asked goes on. One whose end was not asked waits for the next read that
         succeeds, which says whether the hub still lists it and whether the hub ordered it itself (`_intend`); a start
         that expired meanwhile is no longer listed then, so the hub's expiry bounds this wait too."""

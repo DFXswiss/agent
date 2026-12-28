@@ -961,7 +961,7 @@ async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   const put = { record, expected_version: version, ...addresses };
   try {
-    if (second) await writeSecond(context, put, same);
+    if (second) await writeSecond(context, kindOfProvider(provider), put, same);
     else
       await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, {
         body: { ...put, ...mirrorOfUse(body, org) },

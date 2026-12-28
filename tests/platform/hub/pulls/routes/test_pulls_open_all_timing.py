@@ -11,7 +11,8 @@ the release list, the short pages of 10 rows of a preview, each state, each age 
 `7d`) alone and with each person and `none`, each person and `none`, and each repository - every single request
 through the hub app as a member's signed request, from the client's call to its answer. Every request and every
 statement of the route the hub records (`agent_hub.http.timing`) must hold the bound, and so must every statement of a
-pass of the job that stores the field `work` (`agent_hub.coordinator.nextstore`), every answer of which changed - no
+pass of the job that stores the field `work` (`agent_hub.coordinator.nextstore`), every answer of which changed; the
+feature list is read once more while each page of that pass is written and not committed (`beside_the_job`) - no
 percentile and no second round (ADR-1191 section 2). The test prints the figures a pull request names: the requests,
 the slowest request at the client and at the hub, and the slowest statement with its text. Marked `timing`: CI runs it
 without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
@@ -19,15 +20,20 @@ without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 from __future__ import annotations
 
 import dataclasses
+import functools
+import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub import features
-from agent_hub.coordinator import nextstore
+from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits, timing
 from agent_hub.pulls import every
@@ -219,6 +225,69 @@ def stored(desk: Desk) -> int:
     return pass_(desk.hub.app.state.hub)
 
 
+Pages = tuple[list[dict[str, Any]], int, list[float]]
+"""One list read to its end: its rows, its total and the time of each request in ms."""
+
+
+def pages_of(desk: Desk, query: dict[str, str]) -> Pages:
+    """Every page of one list."""
+    scene = desk.scene
+    path = f"/v1/orgs/{scene.org}/pulls/open-all"
+    rows: list[dict[str, Any]] = []
+    took: list[float] = []
+    after: str | None = None
+    while True:
+        start = time.perf_counter()
+        response = scene.reader.browser.get(path, params={**query, **({"after": after} if after else {})})
+        took.append((time.perf_counter() - start) * 1000)
+        assert response.status_code == 200, response.text
+        answer = response.json()
+        rows += answer["pulls"]
+        after = answer["next"]
+        if after is None:
+            return rows, answer["total"], took
+
+
+def beside_the_job(desk: Desk, monkeypatch: pytest.MonkeyPatch, whole: Callable[[], Pages]) -> list[float]:
+    """A pass of the job in a thread of its own, as in the hub, and the times of the requests of `whole` while each
+    page of it is written and not committed yet: the job holds its transaction until the list was read once. Every row
+    of the list has a whole answer then, the old one or a new one."""
+    keep = nextstore.keep
+    written, answered, failed = threading.Event(), threading.Event(), threading.Event()
+
+    def held(*args: Any, **named: Any) -> list[UUID]:
+        found = keep(*args, **named)
+        if not failed.is_set():  # after a failed read nobody answers any more: the pass ends at once
+            written.set()
+            assert answered.wait(30), "the list was not read"
+            answered.clear()
+        return found
+
+    monkeypatch.setattr(nextstore, "keep", held)
+    took: list[float] = []
+    reads = 0
+    with ThreadPoolExecutor(1) as pool:
+        passed = pool.submit(stored, desk)
+        while not passed.done():
+            if not written.wait(0.05):
+                continue
+            written.clear()
+            try:
+                rows, total, times = whole()
+                assert len(rows) == total
+                assert {row["work"]["kind"] for row in rows} <= set(nextstep.KINDS)
+            except BaseException:
+                failed.set()
+                raise
+            finally:
+                answered.set()
+            took += times
+            reads += 1
+        assert passed.result() == REPOS * OPEN
+    assert reads == REPOS * OPEN // nextstore.PAGE
+    return took
+
+
 def by_age(measured: list[tuple[dict[str, str], list[float]]]) -> str:
     """The slowest request at the client per age of the page's age filter, alone and with a person (the figures of
     the hub call inventory)."""
@@ -289,26 +358,7 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     switch(desk, monkeypatch, records)
     scene = desk.scene
     people = seed(desk, owner, migrated_db, records)
-    path = f"/v1/orgs/{scene.org}/pulls/open-all"
-
-    def pages(query: dict[str, str]) -> tuple[list[dict[str, Any]], int, list[float]]:
-        """Every page of one list: its rows, its total and the time of each request in ms."""
-        rows: list[dict[str, Any]] = []
-        took: list[float] = []
-        after: str | None = None
-        total = -1
-        while True:
-            start = time.perf_counter()
-            response = scene.reader.browser.get(path, params={**query, **({"after": after} if after else {})})
-            took.append((time.perf_counter() - start) * 1000)
-            assert response.status_code == 200, response.text
-            answer = response.json()
-            rows += answer["pulls"]
-            total = answer["total"]
-            after = answer["next"]
-            if after is None:
-                return rows, total, took
-
+    pages = functools.partial(pages_of, desk)
     queries = lists(people)
     # the warm-up, not measured: the lists agree with their totals and with the counts of the overview
     whole, total, _took = pages({})
@@ -329,8 +379,14 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     monkeypatch.setattr(timing, "TIMINGS", figures)
     measured = [(query, pages(query)[2]) for _ in range(ROUNDS) for query in queries]
     took = [ms for _query, times in measured for ms in times]
-    owner.execute("UPDATE hub.core_pull_next SET work = '{}'")
-    assert stored(desk) == REPOS * OPEN
+    # an older answer of every row, as valid as the new one
+    owner.execute(
+        "UPDATE hub.core_pull_next SET work = work || jsonb_build_object('since', %s::text)",
+        (format_time(desk.hub.clock() - timedelta(days=1)),),
+    )
+    beside = beside_the_job(desk, monkeypatch, lambda: pages({}))
+    took += beside
+    print(f"{len(beside)} of the requests while a page of the job was written: slowest {max(beside):.1f} ms")
     snapshot = figures.snapshot()
     statements = [kept for kept in snapshot.statements if kept.owner == ROUTE]
     longest = max(statements, key=lambda kept: kept.largest)
