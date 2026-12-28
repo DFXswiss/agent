@@ -514,7 +514,8 @@ SORTS: dict[str, tuple[Callable[[dict[str, Any]], ordered.Key], tuple[type[order
     "active": (lambda device: (int(device["active"]["sessions"]), int(device["active"]["vms"])), (int, int)),
     "vms": (lambda device: (_vms_of(device),), (int,)),
 }
-"""The orders of the devices, ascending as the web's `deviceOrder`: the values of a device and their types."""
+"""The orders of the devices, ascending: the values of a device and their types. `cpu`, `memory` and `disk_use` compare
+what is in use; the web orders the whole answer itself, by what is free (`deviceOrder`)."""
 
 
 def _flags_kept(flags: int, wanted: Asked) -> bool:

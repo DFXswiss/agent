@@ -126,13 +126,17 @@ it to that workgroup (`not_released`); a copy of the operator's account needs ne
 `github.*` type or instruction of another person ever reaches this function; a foreign copy of the operator's token
 does not open (`shared`).
 
-Approval of a release (ADR-1821 section 7): the GitHub approval of a release is an act of the person who approved it
-with their passkey, no operation of a task, so no task owner and no workgroup decide it. `opened_for_approval(context,
-person)` opens that person's own `github` body for the one review of `github.release_review`, whose request the
-person's own identity signed; the release to a workgroup, which lets the agents of a task act with the connection,
-plays no part. The acts of a person on GitHub (`github.person_act`, ADR-3726), signed by that person's own identity the
-same way, open it too. Only an account of the person's own opens: never the App form (`app_form`), never the operator's
-account or a copy of its token (`shared`).
+Approval of a release (ADR-1821 section 7, as amended on 2026-12-28): the person approved the release with their
+passkey, and the organization's GitHub App writes the approving review in that person's name, so the person needs no
+GitHub account. `opened_for_release(context, person, slug)` opens the App record `slug` of an organization the person is
+an active user member of, by the verified log, for the one review of `github.release_review`, whose request the person's
+own identity signed and whose passkey approval the caller verified. No task owner and no workgroup decide it, and no
+personal record opens there.
+
+Acts of a person on GitHub (`github.person_act`, ADR-3726): `opened_for_approval(context, person)` opens that person's
+own `github` body for the one act that person's own identity signed; the release to a workgroup, which lets the agents
+of a task act with the connection, plays no part. Only an account of the person's own opens: never the App form
+(`app_form`), never the operator's account or a copy of its token (`shared`).
 """
 
 from __future__ import annotations
@@ -147,7 +151,7 @@ from psycopg import AsyncConnection
 from agent_runner.credentials import cache, identities
 from agent_runner.credentials.identities import Identity
 from agent_runner.github import app, operator
-from agent_runner.orgs.book import book_for
+from agent_runner.orgs.book import book_for, user_member
 from agent_runner.orgs.db import session as store_session
 from agent_runner.sync.http import HubRefusal
 
@@ -589,13 +593,42 @@ async def opened_for_start(context: Any, owner_id: str, org_id: str, wg_id: str)
 
 @asynccontextmanager
 async def opened_for_approval(context: Any, person: str) -> AsyncIterator[dict[str, Any]]:
-    """The `github` body of the person who approved a release or acts on GitHub themselves (module docstring)."""
+    """The `github` body of the person who acts on GitHub themselves (module docstring)."""
     async with cache.opened(context, person, "github") as body:
         if app.is_app(body):
             raise cache.CredentialUnavailable("app_form")
         if _exempt(body) or operator.foreign_copy(context, person, body.get("token")):
             raise cache.CredentialUnavailable("shared")
         yield body
+
+
+async def _app_records(context: Any, person: str) -> list[Identity]:
+    """The company `github` records of the organizations `person` is an active user member of, by the verified logs."""
+    book = book_for(context)
+    async with store_session(context.pool) as conn:
+        await book.ensure_loaded(conn)
+    orgs = [org for org in book.acting_orgs() if user_member(book, org, person)]
+    return [
+        record for org in orgs for record in await identities.known(context, org) if record.owner_kind == identities.ORG
+    ]
+
+
+@asynccontextmanager
+async def opened_for_release(context: Any, person: str, slug: str) -> AsyncIterator[app.App]:
+    """The GitHub App `slug` of an organization of the person who approved a release (module docstring).
+    `CredentialUnavailable` with the reason a record did not open for, else `missing`."""
+    reason = "missing"
+    for record in await _app_records(context, person):
+        try:
+            async with identities.opened(context, record) as body:
+                found = app.app_of(body)
+        except cache.CredentialUnavailable as unavailable:
+            reason = unavailable.reason
+            continue
+        if found is not None and found.slug == slug:
+            yield found
+            return
+    raise cache.CredentialUnavailable(reason)
 
 
 async def primary_record_id(conn: AsyncConnection[Any], operation: Acting) -> str | None:

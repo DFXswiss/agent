@@ -210,6 +210,8 @@ its time limit ended (module docstring); it is no recovery of a lost start (`Don
 TRY = "try"
 """The detail with the number of an attempt after the first (`_standing`), from which the next one counts on once the
 hub no longer reads the first (`Done.tried`)."""
+UNNUMBERED = 10
+"""How far, in multiples of the intents read, `_standing_try` looks for an attempt recorded without `TRY`."""
 RECORDS_WRITES: frozenset[IntentKind] = frozenset({"ci_dispatch", "ci_recover"})
 """The writes the hub carries out itself while the review records decide (`hub_starts`, `prflow.dispatch`); every
 other write stays behind `hub_pr_live` (`prflow.live`)."""
@@ -355,6 +357,8 @@ class Done:
     up none of `TRIES` (`standing_key`)."""
     tried: tuple[int, ...] = ()
     """The numbers of the attempts after the first among `keys` (`TRY`), lowest first."""
+    cut: bool = False
+    """The head has more intents than `store.read_done` reads, so the first attempts may be missing in `keys`."""
     waits: Mapping[tuple[str, str], datetime] = field(default_factory=dict)
     """Until when the next attempt of a kind on a head waits, `(head, kind)`, after the last ones never left the hub or
     are repeated (`unsent_wait`)."""
@@ -409,7 +413,8 @@ def _standing_try(
     view: View, head: str, kind: IntentKind, attempt: str, done: Done, *, tries: int, marked: bool
 ) -> tuple[str, int] | None:
     """`standing_key` with the number of its attempt, 0 for the first. The count begins at the oldest attempt
-    `store.read_done` still reads (`Done.tried`), so a head with more intents than it reads never gets an old key."""
+    `store.read_done` still reads (`Done.tried`), so a head with more intents than it reads never gets an old key. An
+    attempt recorded before `TRY` existed names no number: for such a head (`Done.cut`) its key itself tells it."""
     if not marked and (not done.live or kind not in CARRIED):
         return intent_key(view.repo, view.number, head, kind, attempt), 0
     start = "" if marked else "live:"
@@ -420,7 +425,8 @@ def _standing_try(
 
     number = used = 0
     if key_of(0) not in done.keys:
-        number = next((tried for tried in done.tried if key_of(tried) in done.keys), 0)
+        unnumbered = range(1, UNNUMBERED * len(done.keys)) if done.cut else ()
+        number = next((tried for tried in (*done.tried, *unnumbered) if key_of(tried) in done.keys), 0)
     while used < tries:
         key = key_of(number)
         if key not in done.lost:

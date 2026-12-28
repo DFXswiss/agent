@@ -104,22 +104,24 @@ test('the situations show one overview of all tasks, each counted once, a tile l
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
   await expect(page.getByTestId('home.screen')).toBeVisible();
-  await expect(page.getByTestId('home.org-card.tiles').getByRole('button')).toHaveCount(5);
+  await expect(page.getByTestId('home.org-card.tiles').getByRole('link')).toHaveCount(5);
   // the organization's open tasks, the sum the situations split
   await expect(page.getByTestId('home.org-card.open')).toHaveAttribute('data-count', '4', { timeout: 20_000 });
   await expect(page.getByTestId('overview')).toHaveCount(0);
   await expect(page.getByTestId('attention.item')).toHaveCount(0);
-  const order = (await sections(page)).filter((id) =>
-    ['home.head', 'home.new', 'home.org-card', 'home.availability', 'home.card.waiting', 'home.links'].includes(id),
-  );
-  expect(order).toEqual([
+  // the page is an overview (ADR-3861): the period of its charts, the tile of the deploy requests first, no single task
+  expect(await sections(page)).toEqual([
     'home.head',
+    'home.filters',
+    'home.deploys.first',
     'home.new',
     'home.org-card',
+    'home.work',
     'home.availability',
-    'home.card.waiting',
     'home.links',
   ]);
+  await expect(page.getByTestId('home.deploys')).toHaveAttribute('data-count', '0');
+  await expect(page.getByTestId('tasks.row.title')).toHaveCount(0);
   // "New task with agent" (closed: the organization has tasks) opens the composer in place, below the head
   await expect(page.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
   await expect(page.getByTestId('attention.compose')).toHaveCount(0);

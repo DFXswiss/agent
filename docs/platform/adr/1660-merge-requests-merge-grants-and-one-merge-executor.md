@@ -250,7 +250,7 @@ It amends section 5; every other section stays as it is.
   - `separate_duties_unread` when `separate_duties` is on (below);
   - `facts_unread` when checks or approvals are asked for and the hub's kept facts are not fresh for exactly the pinned head, or its checks did not read in the build;
   - `checks_not_green` when `checks_green` and the state of every check run and status of exactly the head (`hub.core_check`, the device's rule, the hub's own status left out) is not `success`, also for a head without any check;
-  - `approvals_missing` when fewer approving GitHub reviews of exactly the head than `github_approvals` are kept (the hub counts only approvers who may write the repository and no App).
+  - `approvals_missing` when fewer approving GitHub reviews of exactly the head than `github_approvals` are kept (the hub counts only approvers who may write the repository and no App; for the release of DFXswiss/agent alone also the App's review a person's passkey approval ordered, [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7).
 - `separate_duties` asks that no identity that made, pushed or rebased a commit of the head merges it.
   Since the owner's decision on one App (section 7) the hub merges as the same App of DFX Agent that also authors and pushes the agents' commits, and the hub keeps no record of who made or pushed the commits of a head, so it cannot show that the rule holds.
   It fails closed: a workgroup with `separate_duties` on is refused (`separate_duties_unread`), and its finished links wait `constraints_unjudged` for a person's merge (WP-29a).
