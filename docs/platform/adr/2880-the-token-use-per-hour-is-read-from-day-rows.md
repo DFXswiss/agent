@@ -122,6 +122,8 @@ Amended by PR-3672 (2026-12-28): a page from before point 9 gets its figures wit
      With every flush of the log 200 ms late, the first request of the summary took up to 845.7 ms before and no request of the three routes over 25.4 ms after, at 1,270,080 rows per source over every range of the page ([V-PR2880-b.PR3672](../hub-call-inventory/V-PR2880-b.PR3672.md)).
    - Follow-up of PR-3672 (2026-12-28): the ordered span of `GET /v1/me/subscriptions/usage` with its agent tool, the read of the request that takes a failure (`orders.failed`) and the failure taken in one step (`orders.taking`), as written above.
      Its figures are in the section "Follow-up of PR-3672" of [V-PR2880-b.PR3672](../hub-call-inventory/V-PR2880-b.PR3672.md).
+   - PR-3797 (2026-12-28): the row of the `429` that tells such a page or agent tool to repeat its read records the result `ok`, since the hub accepted the read and ordered its figures, so the figures leave only through durable `ok` rows of the user, the route and the organization.
+     A repeat row is written only when the transaction that writes it finds the window's first row there; a row that waits for the thread holds no answer, at most 1000 of them wait (`orders.PENDING_MOST`) and the order of a row beyond is dropped; a stop waits for the order being made also when it was dropped meanwhile ([ADR-063](063-audit-completeness-and-volume.md) §3, amendment of 2026-12-28).
 
 ## Rejected
 

@@ -57,8 +57,8 @@ a chosen span and for every request with `order`.
   order is then no longer kept, so the next request leaves a new one, also one that came at the same time. A request
   that left or shared an order and whose read is not recorded (`recording`) drops it when no other request is still
   about to record a read for it and none has, so a lost order never holds up the next one.
-- A hub that stops waits for the order being made (`_MAKING`, also one dropped meanwhile) and for a transaction of the flushing thread with its own rows,
-  before its pool closes, and drops the others (`stop`)."""
+- A hub that stops waits for the order being made (`_MAKING`, also one dropped meanwhile) and for a transaction of
+  the flushing thread with its own rows, before its pool closes, and drops the others (`stop`)."""
 
 from __future__ import annotations
 
@@ -602,8 +602,8 @@ def first_durable(found: Sequence[Order]) -> Order | None:
 
 def stop(context: Any) -> None:
     """Drop the orders of this hub and its rows that wait for the flushing thread, and wait for the order being made
-    (`_MAKING`, also one dropped while it is made) and for a transaction of the thread with the rows of this hub (`_RUNNING`), not for its transactions of other hubs. The
-    hub calls it in its stop, before its pool closes."""
+    (`_MAKING`, also one dropped while it is made) and for a transaction of the thread with the rows of this hub
+    (`_RUNNING`), not for its transactions of other hubs. The hub calls it in its stop, before its pool closes."""
     with _LOCK:
         _STOPPING.add(id(context))
         _PENDING.pop(id(context), None)

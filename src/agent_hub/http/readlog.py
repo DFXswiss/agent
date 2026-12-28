@@ -55,7 +55,10 @@ the disk (`agent_hub.subscriptions.orders`), so no figure leaves before its read
 the disk. The same thread confirms the rows of such reads that order nothing (`orders.unordered`: a fetch, a page told
 to repeat its read, a request that takes a failure). Where it finds a row missing, it drops the windows of that row
 (`forget`): the next read of the key stores a row of its own instead of counting as a repeat of the lost one, and no
-`audit.repeat` row names a position another row took. Such reads have windows of their own (`_key`): a read of
+`audit.repeat` row names a position another row took; the transaction that writes the repeat rows checks that too, so
+it holds also before the thread looked, on every path (`ReadLog._lost`, PR-3797). The `429` that tells a client which
+names no order to repeat its read records the result `ok` (`Deferred.accepted`). Such reads have windows of their own
+(`_key`): a read of
 the same key that holds figures never counts as a repeat of a row that may not be on the disk yet. Every other read
 commits as before.
 
@@ -227,7 +230,7 @@ def read_row(
     at: datetime,
     accepted: bool = False,
 ) -> AuditRow:
-    """The audit row of one authenticated read; `accepted`: its result is `ok` whatever its status (`Deferred.accepted`).
+    """The audit row of one authenticated read; `accepted`: the result `ok` whatever the status (`Deferred.accepted`).
 
     The IDs of the organization, workgroup, task and session come from path parameters of those names, else from
     single query parameters of those names, when they are UUIDv7 text. The target is the last path parameter (kind =

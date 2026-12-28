@@ -742,7 +742,8 @@ def test_the_read_of_a_client_told_to_repeat_is_recorded_as_accepted(
     assert answer.status_code == 200, answer.text
     assert "order" not in answer.json()
     results = _results(migrated_db, action, writer.id)
-    assert results and set(results) == {"ok"}, results
+    assert results, results
+    assert set(results) == {"ok"}, results
 
 
 @pytest.mark.parametrize("name", list(SCOPES))

@@ -51,6 +51,7 @@ For `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`:
 - Since PR-3672 ([ADR-2880](../../docs/platform/adr/2880-the-token-use-per-hour-is-read-from-day-rows.md) point 10) such a page gets its figures.
   It is recognised by `partial=true` without `order`, which the current web client and agent tool never send; it is never answered with null figures.
   Its request gets `429 rate_limited` with `Retry-After` until an answer is made, which that page shows as its error until its next read a minute later.
+  Since PR-3797 the audit row of that `429` records the result `ok`: the hub accepted the read and ordered its figures, and the figures leave only through such durable rows.
   Its next read, with a new `until`, takes the newest made answer whose reads are on the disk (below) for the same user, route, organization, `since` and `minute` whose `until` lies at most 300 s from its own; that answer names its own `until` and is kept 300 s.
   Each read that takes an answer orders the figures of its own span for the next one, so from then on every read of the page draws bars.
   A request with `partial=true` and `order`, and every request without `partial`, is answered as before.
