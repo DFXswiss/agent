@@ -5,6 +5,7 @@
 // every other refusal is passed on.
 import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { putKnown } from '../../../src/core/subscriptions/newer';
 import {
   asked,
   asOne,
@@ -17,6 +18,7 @@ import {
   readById,
   removeById,
   sealedRecords,
+  writeById,
 } from '../../../src/core/subscriptions/onelist';
 import type { RequestsContext } from '../../../src/core/requests/client';
 import { FakeClient } from '../tasks/world';
@@ -303,6 +305,74 @@ describe('the figures of an older hub', () => {
       general: { subscriptions: 'x' },
       fable: 7,
     });
+  });
+});
+
+describe('a write at a hub of any age', () => {
+  const PATH = '/v1/x';
+  const compared = { id: 'o', version: 2, sig: 'z' };
+  const put = { record: 'r', expected_version: 1, expected_sig: 's', compared, same_login: true };
+  /** A hub that knows the fields of a write but `unknown`. */
+  const knowing = (unknown: readonly string[]) => {
+    const client = new FakeClient();
+    client.on(`PUT ${PATH}`, (body) => {
+      if (unknown.some((field) => field in (body as object)))
+        throw new HubError('request_invalid', 400, { pointers: [''] });
+      return 'stored';
+    });
+    const sent = () => client.calls.map((call) => Object.keys(call.body as object));
+    return { client, context: { client } as unknown as RequestsContext, sent };
+  };
+
+  it.each([
+    [[], 1, []],
+    [['compared'], 2, ['compared']],
+    [['compared', 'expected_sig'], 3, ['compared', 'expected_sig']],
+    [['compared', 'expected_sig', 'same_login'], 4, ['compared', 'expected_sig', 'same_login']],
+  ] as const)('leaves out only what the hub does not know (%j)', async (unknown, asks, left) => {
+    const { context, sent } = knowing(unknown);
+    expect(await putKnown(context, PATH, put)).toBe('stored');
+    expect(sent()).toHaveLength(asks);
+    expect(sent().at(-1)).toEqual(Object.keys(put).filter((field) => !(left as readonly string[]).includes(field)));
+  });
+
+  it.each([
+    [[], 1, ['compared', 'expected_sig', 'same_login']],
+    [['same_login'], 2, ['compared', 'expected_sig']],
+    [['same_login', 'compared'], 3, ['expected_sig']],
+    [['same_login', 'compared', 'expected_sig'], 4, []],
+  ] as const)('by the ID still compares what the hub knows, without the fields %j', async (unknown, asks, known) => {
+    const client = new FakeClient();
+    client.on('PUT /v1/subscriptions/p', (body) => {
+      if (unknown.some((field) => field in (body as object)))
+        throw new HubError('request_invalid', 400, { pointers: [''] });
+      return {};
+    });
+    const context = { client } as unknown as RequestsContext;
+    await writeById(context, 'p', { record: 'r' }, true, { version: 1, sig: 's', compared });
+    expect(client.calls).toHaveLength(asks);
+    expect(Object.keys(client.calls.at(-1)!.body as object).sort()).toEqual([...known, 'record'].sort());
+  });
+
+  it('is asked once without such a field, and every other refusal stands', async () => {
+    const plain = knowing(['compared', 'expected_sig']);
+    await putKnown(plain.context, PATH, { record: 'r', expected_version: 1 });
+    expect(plain.sent()).toHaveLength(1);
+    const errors = [
+      new HubError('version_conflict', 409),
+      new HubError('request_invalid', 400),
+      new HubError('request_invalid', 400, { pointers: ['/record'] }),
+      new HubError('request_invalid', 400, { pointers: ['', '/record'] }),
+      new TypeError('offline'),
+    ];
+    for (const error of errors) {
+      const { client, context, sent } = knowing([]);
+      client.on(`PUT ${PATH}`, () => {
+        throw error;
+      });
+      await expect(putKnown(context, PATH, put)).rejects.toBe(error);
+      expect(sent()).toHaveLength(1);
+    }
   });
 });
 

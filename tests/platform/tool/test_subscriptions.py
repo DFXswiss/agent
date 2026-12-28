@@ -927,12 +927,14 @@ def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
     assert (out["status"], out["revoke_at"]) == ("not_logged_in", subscriptions.PROGRAM_REVOKE_AT)
     assert _held(hub, account) == {"name": "Seat", "relogin": "logged_out", "email": "gpt@example.com"}
     assert state_of(hub).puts == []  # the hub takes the user's primary record by its kind alone
-    # the owner's words are no new login, the logout is none of them; an older hub does not know the field
-    changed = [True, False] if form == "older-hub" else [True]
+    # the owner's words are no new login, the logout is none of them; an older hub knows neither the field nor the
+    # signature, and the newer one is left out first
+    older = form == "older-hub"
+    changed, ended = ([True, True, False], [False, False]) if older else ([True], [False])
     said = [put.get("same_login", False) for put in state_of(hub).kind_puts]
-    assert said == [*changed, *changed, *changed, False]
+    assert said == [*changed * 3, *ended]
     # the hub takes the logout for a new login, so it brings the account's address (ADR-1892 section 6e)
-    assert ["address" in put for put in state_of(hub).kind_puts] == [*(False for _ in said[1:]), True]
+    assert ["address" in put for put in state_of(hub).kind_puts] == [*[False] * len(changed) * 3, *[True] * len(ended)]
     removed = tool.run("subscriptions", "remove", "--id", rid)[1]
     if form == "older-hub":
         # it would remove whatever login is there: refused with the way until its update, and nothing is removed
@@ -951,19 +953,20 @@ def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
 def test_the_own_login_of_the_second_provider_is_logged_in_again_by_its_id(
     tool: Tool, hub: HubFake, account: User, form: str
 ) -> None:
-    """The user's primary login of the second provider by its ID: the plain login of that record, which every device
-    takes; the automatic one names its mode, for a device that takes the options."""
+    """The user's primary login of the second provider by its ID: the plain login of that record, for a device that
+    takes the options, because an older one drops the record's mailbox; the automatic one names its mode."""
     state_of(hub).older = form == "older-hub"
     hub.features = {"multi_agent": True}
     _org, _wg, device = assign_device(tool, hub, account)
     state_of(hub).programs.add(device)
     relay(hub).script["program.login"] = [[(SECOND.authorize, False)]]
     rid = second(hub, account, GPT)
+    assert tool.run("subscriptions", "login", "--id", rid)[1]["reason"] == "device_outdated"
+    runs_both(hub, device)
     code, started = tool.run("subscriptions", "login", "--id", rid, "--wait", "5")
     assert code == 0, started
     assert (started["subscription_id"], started["step"]) == (rid, "authorize")
     assert opened(hub, started["request_id"]) == {"kind": PROGRAM_KIND}
-    runs_both(hub, device)
     relay(hub).script["program.login"] = [[({"step": "done", "email": "gpt@example.com"}, True)]]
     again = tool.run("subscriptions", "login", "--id", rid, "--automatic", "--wait", "5")[1]
     assert (again["subscription_id"], again["step"]) == (rid, "done")

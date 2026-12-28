@@ -146,6 +146,8 @@ function device(t: CredWorld) {
 const LOGINS = ['subscriptions', 'subscriptions.addresses'];
 /** What a device that runs the second program's login alone announces. */
 const PROGRAM_ONLY = ['login.program', 'subscriptions.addresses'];
+/** ... and one that takes its options and keeps the mailbox of the record it replaces. */
+const PROGRAM_KEEPS = [...PROGRAM_ONLY, 'login.program_options'];
 
 /** The row of the world's device with the features it announced (a device that runs logins by default). */
 function deviceRow(t: CredWorld, features: readonly string[] = LOGINS) {
@@ -1002,7 +1004,7 @@ async function programWorld(multiAgent = true): Promise<CredWorld> {
   }
   t.client.on('GET /v1/me/model-credentials', () => ({ credentials: [], executors: [] }));
   // the device runs the second program's login as well (`login.program`)
-  t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, [...LOGINS, 'login.program'])] }));
+  t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, [...LOGINS, ...PROGRAM_KEEPS])] }));
   setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: multiAgent } } as unknown as PlatformConfig);
   return t;
 }
@@ -1057,8 +1059,6 @@ describe('the second agent program’s login on a device', () => {
     expect(screen.getByTestId('openai-login.mode.automatic')).toBeDisabled();
     cleanup();
     await seed(t, 'mailbox', MAILBOX);
-    const features = ['subscriptions', 'subscriptions.addresses', 'login.program', 'login.program_options'];
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
     credentialsPage(t);
     // the list of the first visit is shown until the new one, which names the mailbox, is read
     await screen.findByTestId('credentials.item.mailbox');
@@ -1077,20 +1077,34 @@ describe('the second agent program’s login on a device', () => {
   it.each([true, false])('counts the mailbox of its own record for the automatic login (%s)', async (own) => {
     const t = await programWorld();
     await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, ...(own && { mailbox: MAILBOX }) });
+    // a device that would store the login without a mailbox the record holds, or gets meanwhile, is not offered
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_ONLY)] }));
     credentialsPage(t);
     await screen.findByTestId('credentials.item.openai_subscription');
     fireEvent.click(screen.getByTestId('openai-login.connect'));
-    if (own) {
-      // the world's device would store the login without that mailbox: it is not offered, one that keeps it is
-      const failed = await screen.findByTestId('openai-login.devices.failed');
-      expect(failed).toHaveAttribute('data-code', 'device_outdated');
-      const features = [...PROGRAM_ONLY, 'login.program_options'];
-      t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
-      fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
-    }
+    const failed = await screen.findByTestId('openai-login.devices.failed');
+    expect(failed).toHaveAttribute('data-code', 'device_outdated');
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_KEEPS)] }));
+    fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
     const automatic = await screen.findByTestId('openai-login.mode.automatic');
     if (own) expect(automatic).toBeEnabled();
     else expect(automatic).toBeDisabled();
+  });
+
+  it.each([
+    [true, 'own account'],
+    [false, 'the account you want to add'],
+  ])('names the way after a login the device did not store (stored: %s)', async (held, words) => {
+    const t = await programWorld();
+    const d = device(t);
+    if (held) await seed(t, 'openai_subscription', PROGRAM_LOGIN);
+    credentialsPage(t);
+    if (held) await screen.findByTestId('credentials.item.openai_subscription');
+    fireEvent.click(await screen.findByTestId('openai-login.connect'));
+    fireEvent.click(await screen.findByTestId('openai-login.start'));
+    await screen.findByTestId('openai-login.waiting');
+    await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
+    expect(await screen.findByTestId('openai-login.failed')).toHaveTextContent(words);
   });
 
   it('shows an address without a code, the failures of the device, of the start and of the hub, and tries again', async () => {
@@ -1138,11 +1152,11 @@ describe('the second agent program’s login on a device', () => {
     expect(await screen.findByTestId('openai-login.devices.failed')).toHaveAttribute('data-code', 'device_outdated');
     expect(screen.queryByTestId('openai-login.start')).toBeNull();
     // a device that runs it but is offline: no device is online
-    t.client.on('GET /v1/me/devices', () => ({ devices: [{ ...deviceRow(t, PROGRAM_ONLY), online: false }] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [{ ...deviceRow(t, PROGRAM_KEEPS), online: false }] }));
     fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
     await waitFor(() => expect(screen.getByTestId('openai-login.devices.failed')).toHaveAttribute('data-code', ''));
     // once it is online it is offered, and the login goes to it
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_ONLY)] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_KEEPS)] }));
     fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
     expect(await screen.findByTestId('openai-login.start')).toBeVisible();
     expect(d.sent).toEqual([]);

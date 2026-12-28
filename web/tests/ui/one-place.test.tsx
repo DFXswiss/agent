@@ -35,6 +35,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/notifications': 'the bell of the header and the bottom bar',
   '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
   '/o/:org/t/:task/pulls': 'the full list of the pull requests of the task at a glance, below its task page',
+  '/o/:org/t/:task/pulls/linked':
+    'the full list of the linked pull requests of a task: "Show all {n}" of its tab "Pull requests"',
+  '/o/:org/t/:task/ci': 'the full list of the runs of the checks of a task: "Show all" of its tab "CI"',
+  '/o/:org/t/:task/ci/checks': 'the full list of the checks of one of these runs: "Show all" of the run',
   '/o/:org/t/:task/links': 'the full list of the links of a task, below its task page: "Show all {n}" of its links',
   '/o/:org/t/:task/fields': 'the full list of the custom fields of a task, below its task page: "Show all" of them',
   '/o/:org/t/:task/labels': 'the full list of the labels of a task, below its task page: "Show all" of its labels',
@@ -729,6 +733,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/settings/sections/credentials/CredentialList.tsx',
     // the way back of the list of the mailboxes
     'src/ui/settings/sections/mailboxes/MailboxesScreen.tsx',
+    // the way back of the list of the GitHub accounts
+    'src/ui/settings/sections/github/AccountsScreen.tsx',
   ],
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
@@ -786,8 +792,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // and the newest rows of a task lead to every one of them
   '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
   // the tab "Pull requests": the line of the start page and the numbers of the task's pull requests in the sub-line of
-  // the task page's head (the DFX Work design)
-  '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
+  // the task page's head (the DFX Work design), and the way back of the list of its linked pull requests
+  '?tab=pulls': [
+    'src/ui/screens/home/PullLine.tsx',
+    'src/ui/screens/task/TaskHeadLine.tsx',
+    'src/ui/screens/task/TaskPullsScreen.tsx',
+  ],
   // the tab "Browser" of a session, the one place of the live picture and the record: the cards of the browser in the two
   // looks of the conversation, a question that waits for a sign-in, which mostly stands in that browser (ADR-106), and
   // the way back of the full record
@@ -831,6 +841,28 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the one place of the milestones (ADR-1049 section 9): the line on Home, and the addresses of their own pages
   // (`milestonePath`, which the task's tab "Details" uses for its links)
   '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
+  // the one Tasks page at both its addresses, which lists every organization of the user unless the address names one
+  // (`org`; the filters of the start page's tiles: `TASK_TILES`). The bottom bar and the way back of a task page build
+  // the address from a base of their own, which this check does not read
+  '/o/:org/tasks': [
+    // the tiles "Waiting for you" and "My open tasks" of the start page (ADR-3861)
+    'src/ui/screens/home/HomeCards.tsx',
+    // "Capture task" of the start page in either form, the capture form of this page
+    'src/ui/screens/home/HomeScreen.tsx',
+    'src/ui/screens/home/NetFreeScreen.tsx',
+    // "All tasks" of the situations
+    'src/ui/screens/home/Overview.tsx',
+    // the tasks of a topic
+    'src/ui/screens/topics/TopicSummary.tsx',
+  ],
+  '/o/:org/tasks/all': [
+    // the five task states of the organization card of the start page (ADR-3861)
+    'src/ui/screens/home/OrgCard.tsx',
+    // the open tasks by responsible person, from the situations
+    'src/ui/screens/home/Overview.tsx',
+    // the tasks of a member, from the member list
+    'src/ui/screens/members/member-org.tsx',
+  ],
   // an address of the situation view of before (`?show=`): Home leads it to the sub-page of that situation; the paused
   // tasks of an organization on "My subscriptions" (ADR-1148 section 7.3)
   '/o/:org?show=': ['src/ui/subscriptions/UrgencyHolds.tsx'],
@@ -860,6 +892,17 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
+/** The links of the start page's tiles that count tasks (ADR-3861), whole: each names the organization it counts (`org`)
+ *  and the filter of its count, every value put in as `:p`. */
+const TASK_TILES: Readonly<Record<string, readonly string[]>> = {
+  'src/ui/screens/home/HomeCards.tsx': [
+    '/o/:p/tasks?org=:p&mine=1',
+    '/o/:p/tasks?org=:p&mine=1&open=1',
+    '/o/:p/tasks?org=:p&mine=1&overview=waiting',
+  ],
+  'src/ui/screens/home/OrgCard.tsx': ['/o/:p/tasks/all?org=:p&done_today=1', '/o/:p/tasks/all?org=:p&work_state=:p'],
+};
+
 /** The start page of an organization with one tile open (`/o/:org?show=…`), a place of `LINKS` of its own: the start
  *  page without a tile is linked from everywhere. */
 const SHOWN = '/o/:org?show=';
@@ -873,10 +916,18 @@ const LIST_ROUTES: Readonly<Record<string, string>> = {
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
  *  is a route below its landing page, rendered by one module – with the shared sub-page shell (`FullListPage`) unless
- *  `own` names why the page keeps a presentation of its own. `view` names the module of a second full list at the same
- *  address, chosen by the query and rendered by `module`, in the shared shell as well. */
+ *  `own` names why the page keeps a presentation of its own. `view` names the modules of the further full lists at the
+ *  same address, chosen by the query and rendered by `module`, in the shared shell as well. */
 const SUB_PAGES: Readonly<
-  Record<string, { readonly landing: string; readonly module: string; readonly own?: string; readonly view?: string }>
+  Record<
+    string,
+    {
+      readonly landing: string;
+      readonly module: string;
+      readonly own?: string;
+      readonly view?: string | readonly string[];
+    }
+  >
 > = {
   '/subscriptions/all': {
     landing: '/subscriptions',
@@ -953,8 +1004,13 @@ const SUB_PAGES: Readonly<
   },
   '/settings/agents': { landing: '/settings', module: 'src/ui/settings/sections/agents/AgentsScreen.tsx' },
   '/settings/activity': { landing: '/settings', module: 'src/ui/settings/sections/agents/SecurityActivityScreen.tsx' },
-  // every mailbox of the user and the workgroups one is released to, from the card "Mailboxes"; every push device of
+  // every GitHub account of the user, from the section "GitHub"; every mailbox of the user and the workgroups one is
+  // released to, from the card "Mailboxes"; every push device of
   // the account, from the card "Push notifications"
+  '/settings/connections/github': {
+    landing: '/settings/connections',
+    module: 'src/ui/settings/sections/github/AccountsScreen.tsx',
+  },
   '/settings/connections/mailboxes': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/mailboxes/MailboxesScreen.tsx',
@@ -980,6 +1036,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/w/:wg/settings/profiles': {
     landing: '/o/:org/w/:wg/settings',
     module: 'src/ui/screens/wg-settings/ProfilesScreen.tsx',
+  },
+  // every company GitHub account of an organization, from the card of its page
+  '/o/:org/github/all': {
+    landing: '/o/:org/github',
+    module: 'src/ui/screens/github-accounts/CompanyAccountsAllScreen.tsx',
   },
   // the list pages of the members of an organization (06-web.md section 7.1) and of the platform invitations (7.4)
   '/o/:org/members/all': {
@@ -1071,6 +1132,10 @@ const SUB_PAGES: Readonly<
     landing: '/platform/fleet/:device',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   },
+  '/platform/fleet/:device/orgs': {
+    landing: '/platform/fleet/:device',
+    module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  },
   // the muted users: the dialog of the community shows the newest ten
   '/community/mutes': {
     landing: '/community',
@@ -1085,6 +1150,14 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
   },
+  // every pull request linked to the task: the tab "Pull requests" shows the first ten
+  '/o/:org/t/:task/pulls/linked': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/TaskPullsScreen.tsx',
+  },
+  // every run of the platform's own checks and every check of one run (ADR-691): the tab "CI" shows the first ten
+  '/o/:org/t/:task/ci': { landing: '/o/:org/t/:task', module: 'src/ui/screens/task/CiScreen.tsx' },
+  '/o/:org/t/:task/ci/checks': { landing: '/o/:org/t/:task', module: 'src/ui/screens/task/CiScreen.tsx' },
   // the action record of a session's browser: the tab "Browser" of the session shows the newest ten; its address lies
   // below the task of the session, its way back leads to that tab
   '/o/:org/t/:task/sessions/:session/record': {
@@ -1372,11 +1445,12 @@ const SUB_PAGES: Readonly<
   },
   // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK): its overview shows the first ten;
   // with `?list=release` every workgroup of its release action (ADR-1821 section 15), a second list of the same module,
-  // and with `?list=reviews` every organization that keeps the release, each with its reviews
+  // with `?list=reviews` every organization that keeps the release, each with its reviews, and of one organization every
+  // record of its earlier heads, every finding of one review and every task that worked on it
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
-    view: 'src/ui/release/ReleaseReviewsAll.tsx',
+    view: ['src/ui/release/ReleaseReviewsAll.tsx', 'src/ui/records/RecordLists.tsx', 'src/ui/pulls/InvolvedAll.tsx'],
   },
   // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md, "The comments
   // end"): its section "Heavy checks" on the overview shows the newest five
@@ -1612,7 +1686,7 @@ describe('the navigation tree', () => {
     );
     const modules = Object.values(SUB_PAGES)
       .filter((page) => page.own === undefined)
-      .flatMap((page) => (page.view === undefined ? [page.module] : [page.module, page.view]));
+      .flatMap((page) => [page.module, ...[page.view ?? []].flat()]);
     expect(shells.sort()).toEqual([...new Set([...modules, ...Object.values(LIST_ROUTES)])].sort());
   });
 
@@ -1711,5 +1785,13 @@ describe('every view in one place', () => {
     expect(found).toEqual(
       Object.fromEntries(Object.entries(LINKS).map(([target, from]) => [target, [...from].sort()])),
     );
+  });
+
+  it('leads from a tile of the start page to the tasks of its organization with the filter of its count', () => {
+    const links = (path: string) =>
+      [...FILES.find((file) => file.path === path)!.text.matchAll(/`(\/o\/[^`\s]*\/tasks[^`\s]*)`/g)]
+        .map((match) => match[1]!.replace(/\$\{[^}]*\}/g, ':p'))
+        .sort();
+    for (const [path, tiles] of Object.entries(TASK_TILES)) expect(links(path), path).toEqual(tiles);
   });
 });

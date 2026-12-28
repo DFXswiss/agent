@@ -381,7 +381,7 @@ class CredHub(PlatformHub):
         version = 0 if current is None else int(current["header"]["version"])
         if current == record:  # a repeat of the stored bytes: answered with the stored version (like the hub)
             return 200, {"version": version}
-        if body["expected_version"] != version:
+        if body["expected_version"] != version or other_record(body, current):
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
         if header["version"] != version + 1:
             return 400, {"error": "request_invalid"}
@@ -401,6 +401,11 @@ class CredHub(PlatformHub):
 
     def bodies(self, request_id: str, user: str = "alice") -> list[Json]:
         return [body for _header, body in self.responses(request_id, user)]
+
+
+def other_record(body: Any, current: Any) -> bool:
+    """The hub's comparison of `expected_sig`: another record than the one read, or none."""
+    return "expected_sig" in body and (current is None or current["sig"] != body["expected_sig"])
 
 
 @dataclass

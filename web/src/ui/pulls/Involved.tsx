@@ -1,5 +1,5 @@
-// "Who worked on it" (ADR-650, `core/pulls/involvement`): every task involved in a pull request, one row each (at
-// most the hub's 100) – its title (a link to the task; the row's own linked task, whose title the row shows already,
+// "Who worked on it" (ADR-650, `core/pulls/involvement`): the tasks involved in a pull request, one row each, the ten
+// newest with the link to all of them (`InvolvedAll.tsx`) – its title (a link to the task; the row's own linked task, whose title the row shows already,
 // as "the linked task") and one line with each session that took part (and every main session) with its kind, model
 // and roles with their times (a review with the number of its reviewing session, a push after a review), then a
 // person's entries and how many further sessions of the task took no part. Rows that did not verify are counted,
@@ -14,9 +14,11 @@
 //   links one; this only reads.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { addressWith } from '../../core/calm/query';
 import { logTime } from '../../core/calm/time';
-import { localTimeZone } from '../../core/i18n/format';
+import { formatNumber, localTimeZone } from '../../core/i18n/format';
 import { parsePullAddress, type PullRef } from '../../core/pulls/address';
+import { deepLinkPath, INVOLVED_LIST, LIST_KEY } from '../../core/pulls/deeplink';
 import { lookupPull, type PullLookup } from '../../core/pulls/responsible';
 import type { I18n } from '../../core/i18n';
 import {
@@ -28,8 +30,10 @@ import {
 } from '../../core/pulls/involvement';
 import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { useNow } from '../countdown/useNow';
 import { useI18n } from '../i18n';
+import type { RowProps } from '../lists/WindowedList';
 import { useAppEnv } from '../shell/context';
 import { useTaskTitle } from './hooks';
 import { useKeyedText } from '../work/TaskName';
@@ -95,21 +99,73 @@ function taskLine(t: I18n['t'], time: (at: string) => string, task: InvolvedTask
   return parts.join('; ');
 }
 
-/** The found tasks and sessions (module comment); `own` is the task the surrounding row names already. */
-function Found({
-  org,
-  found,
-  own,
-}: {
+/** An involved task with what its row needs; `own`: the task the surrounding row names already. */
+export interface InvolvedItem {
   readonly org: string;
-  readonly found: Involvement;
-  readonly own: string | null;
-}) {
+  readonly task: InvolvedTask;
+  readonly own: boolean;
+}
+
+export const involvedKey = ({ task }: InvolvedItem): string => task.taskId;
+export const involvedAttributes = ({ task }: InvolvedItem) => ({
+  'data-testid': 'pulls.involved.task',
+  'data-task': task.taskId,
+});
+
+/** One task with the line of its sessions. */
+export function InvolvedRow({ item }: RowProps<InvolvedItem>) {
   const { t, locale } = useI18n();
   const now = useNow(false);
   // the times of a log, without milliseconds (ADR-796 C7)
   const time = (at: string) => logTime(Date.parse(at), { locale, timeZone: localTimeZone(), now });
-  const { tasks, unverified, truncated } = found;
+  return (
+    <div className="flex min-w-0 flex-col gap-1 text-sm">
+      <TaskTitle org={item.org} task={item.task.taskId} own={item.own} />
+      <p className="break-words text-gray-700" data-testid="pulls.involved.line">
+        {taskLine(t, time, item.task)}
+      </p>
+    </div>
+  );
+}
+
+/** What the answer says of itself: nothing found, only a part of the list, or rows that could not be verified. */
+export function InvolvedNotes({ found }: { readonly found: Involvement }) {
+  const { t, locale } = useI18n();
+  const { unverified, truncated } = found;
+  return (
+    <>
+      {truncated && (
+        <p className="text-sm text-amber-900" data-testid="pulls.involved.truncated">
+          {t('pulls.involved.truncated')}
+        </p>
+      )}
+      {unverified > 0 && (
+        <p className="text-sm text-amber-900" data-testid="pulls.involved.unverified">
+          {t('pulls.involved.unverified', { count: formatNumber(unverified, locale) })}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The found tasks and sessions (module comment); `own` is the task the surrounding row names already, `pull` null for a
+ *  link whose pull request cannot be read here: it has no page of all, so one line names how many are not shown. */
+function Found({
+  org,
+  wg,
+  pull,
+  found,
+  own,
+}: {
+  readonly org: string;
+  readonly wg: string;
+  readonly pull: PullRef | null;
+  readonly found: Involvement;
+  readonly own: string | null;
+}) {
+  const { t, locale } = useI18n();
+  const { tasks } = found;
+  const rest = tasks.length - OVERVIEW_LIMIT;
   return (
     <section
       className="flex flex-col gap-2 text-sm"
@@ -117,36 +173,35 @@ function Found({
       data-testid="pulls.involved"
     >
       <h3 className="font-semibold">{t('pulls.involved.title')}</h3>
-      {tasks.length === 0 && (
+      {tasks.length === 0 ? (
         <p className="text-gray-700" data-testid="pulls.involved.none" data-older={found.older ? 'yes' : 'no'}>
           {t(found.older ? 'pulls.involved.older' : 'pulls.involved.none')}
         </p>
-      )}
-      <ul className="flex flex-col gap-4">
-        {tasks.map((task) => (
-          <li
-            key={task.taskId}
-            className="flex flex-col gap-1"
-            data-testid="pulls.involved.task"
-            data-task={task.taskId}
-          >
-            <TaskTitle org={org} task={task.taskId} own={task.taskId === own} />
-            <p className="break-words text-gray-700" data-testid="pulls.involved.line">
-              {taskLine(t, time, task)}
+      ) : (
+        <Overview
+          more={rest > 0}
+          {...(pull !== null && {
+            allTo: addressWith(`${deepLinkPath(pull)}/all`, { [LIST_KEY]: INVOLVED_LIST, org, wg }),
+          })}
+          testId="pulls.involved.overview"
+        >
+          <OverviewList
+            items={tasks.map((task): InvolvedItem => ({ org, task, own: task.taskId === own }))}
+            getKey={involvedKey}
+            Row={InvolvedRow}
+            rowAttributes={involvedAttributes}
+            label={t('pulls.involved.title')}
+            framed={false}
+            testId="pulls.involved.list"
+          />
+          {pull === null && rest > 0 && (
+            <p className="text-gray-700" data-testid="pulls.involved.rest">
+              {t('pulls.involved.rest', { count: formatNumber(rest, locale) })}
             </p>
-          </li>
-        ))}
-      </ul>
-      {truncated && (
-        <p className="text-amber-900" data-testid="pulls.involved.truncated">
-          {t('pulls.involved.truncated')}
-        </p>
+          )}
+        </Overview>
       )}
-      {unverified > 0 && (
-        <p className="text-amber-900" data-testid="pulls.involved.unverified">
-          {t('pulls.involved.unverified', { count: String(unverified) })}
-        </p>
-      )}
+      <InvolvedNotes found={found} />
     </section>
   );
 }
@@ -166,7 +221,19 @@ function useInvolvement(org: string, wg: string) {
   return { status, read };
 }
 
-function Reading({ status, org, own }: { readonly status: Status; readonly org: string; readonly own: string | null }) {
+function Reading({
+  status,
+  org,
+  wg,
+  pull,
+  own,
+}: {
+  readonly status: Status;
+  readonly org: string;
+  readonly wg: string;
+  readonly pull: PullRef | null;
+  readonly own: string | null;
+}) {
   const { t, error } = useI18n();
   if (status.kind === 'loading') {
     return (
@@ -182,17 +249,18 @@ function Reading({ status, org, own }: { readonly status: Status; readonly org: 
       </p>
     );
   }
-  return status.kind === 'ready' ? <Found org={org} found={status.found} own={own} /> : null;
+  return status.kind === 'ready' ? <Found org={org} wg={wg} pull={pull} found={status.found} own={own} /> : null;
 }
 
 /** The part of a pull-request row (module comment). */
 export function Involved({ org, link }: { readonly org: string; readonly link: PullLink }) {
   const { t } = useI18n();
   const { status, read } = useInvolvement(org, link.wg);
+  const reading = <Reading status={status} org={org} wg={link.wg} pull={link.pull} own={link.taskId} />;
   if (status.kind === 'closed' || status.kind === 'error') {
     return (
       <div className="flex flex-col gap-2">
-        {status.kind === 'error' && <Reading status={status} org={org} own={link.taskId} />}
+        {status.kind === 'error' && reading}
         <button
           type="button"
           className="min-h-11 self-start rounded border border-gray-300 px-4"
@@ -204,11 +272,14 @@ export function Involved({ org, link }: { readonly org: string; readonly link: P
       </div>
     );
   }
-  return <Reading status={status} org={org} own={link.taskId} />;
+  return reading;
 }
 
 type Lookup =
-  { kind: 'closed' } | { kind: 'loading' } | { kind: 'ready'; found: PullLookup } | { kind: 'error'; code: string };
+  | { kind: 'closed' }
+  | { kind: 'loading' }
+  | { kind: 'ready'; pull: PullRef; found: PullLookup }
+  | { kind: 'error'; code: string };
 
 /** "Who worked on a pull request?" of the workgroup's view (module comment): one read answers who is responsible
  *  first (`ResponsibleAnswer`), then who worked on it in this workgroup. */
@@ -221,7 +292,7 @@ export function InvolvedLookup({ org, wg }: { readonly org: string; readonly wg:
   const read = async (ref: PullRef) => {
     setLookup({ kind: 'loading' });
     try {
-      setLookup({ kind: 'ready', found: await lookupPull(app.tasks, org, wg, ref) });
+      setLookup({ kind: 'ready', pull: ref, found: await lookupPull(app.tasks, org, wg, ref) });
     } catch (failure) {
       setLookup({ kind: 'error', code: sendErrorCode(failure) });
     }
@@ -268,7 +339,9 @@ export function InvolvedLookup({ org, wg }: { readonly org: string; readonly wg:
       {!invalid && lookup.kind === 'ready' && lookup.found.responsible !== null && (
         <ResponsibleAnswer org={org} wg={wg} found={lookup.found.responsible} />
       )}
-      {!invalid && <Reading status={status} org={org} own={null} />}
+      {!invalid && (
+        <Reading status={status} org={org} wg={wg} pull={lookup.kind === 'ready' ? lookup.pull : null} own={null} />
+      )}
     </form>
   );
 }

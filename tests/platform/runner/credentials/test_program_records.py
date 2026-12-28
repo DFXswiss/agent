@@ -583,27 +583,35 @@ def test_a_login_bound_to_a_version_is_written_over_that_version_alone(
         env.hub.renewers.add(owner)
         same = login("fresh", account_id="account-one", email="one@example.com")
 
-        async def store(started: int) -> int:
+        async def store(started: subscriptions.State) -> int:
             return await program_records.store_login(
                 env.context, owner, record, same, None, same_account=True, started=started
             )
 
+        def state() -> subscriptions.State:
+            found = hub.served[record].record if not primary else env.hub.records[(owner, PROGRAM_KIND)]
+            return subscriptions.state_of(found["header"]["version"], found)
+
         record = hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=primary, version=2)
-        with pytest.raises(CredentialUnavailable) as caught:
-            await store(1)
-        assert (caught.value.reason, caught.value.code) == ("refused", "version_conflict")
-        assert await store(2) == 3
+        former = state()
+        hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=primary, version=2, record_id=record)
+        for other in (former, (1, former[1])):  # one created again under the ID at the same version, and an older one
+            with pytest.raises(CredentialUnavailable) as caught:
+                await store(other)
+            assert (caught.value.reason, caught.value.code) == ("refused", "version_conflict")
+        assert await store(state()) == 3
+        written = state()
         del hub.served[record]
         env.hub.records.pop((owner, PROGRAM_KIND), None)
         with pytest.raises(CredentialUnavailable) as caught:
-            await store(3)
+            await store(written)
         assert (caught.value.reason, caught.value.code) == ("refused", "version_conflict")
         if primary:  # another record at the same version
-            other = hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=True, version=3)
+            beside = hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=True, version=3)
             with pytest.raises(CredentialUnavailable) as caught:
-                await store(3)
+                await store(written)
             assert (caught.value.reason, caught.value.code) == ("refused", "version_conflict")
-            assert hub.served[other].record["header"]["version"] == 3
+            assert hub.served[beside].record["header"]["version"] == 3
         assert record not in hub.served
 
     run(store_dsn, body)

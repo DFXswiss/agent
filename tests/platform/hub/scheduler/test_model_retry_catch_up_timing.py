@@ -36,10 +36,14 @@ Measured, each strict below 100 ms, no percentile:
    `READS` runs of the job during the back-off read the mark only (its read with the transaction's `BEGIN` and
    `COMMIT`, at most three statements per pass), each of the `MAX_RETRIES` retries tries the raising task alone, and
    the mark is done after the last: every statement of the job and the worker, and the statements per pass.
+
+The tests marked `timing` hold the bound. The test of every run (ADR-3753) goes through the same four parts with the
+small numbers of `FEW` and judges no time: the rows of each read, the passes and their statements, the back-off.
 """
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from typing import Any
@@ -61,8 +65,6 @@ from tests.platform.hub.scheduler.access_cases import PROGRAMS, Case
 from tests.platform.hub.scheduler.test_after_answer_timing import ROOM
 from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
-
-pytestmark = pytest.mark.timing
 
 TASKS = 60
 """Due tasks of the owner, continued by one run of the job once its mark is due."""
@@ -86,6 +88,21 @@ WORKER = "signal scheduler"
 PASS_STATEMENTS = 3_000
 """The most statements one pass of `continue_later` may run: `RETRY_BATCH` attempts of at most 150 statements each,
 however many tasks of the owner are due (one pass over all `REFUSED` would run more than 100,000)."""
+
+FEW_BATCH = 4
+FEW = {
+    "TASKS": 3,
+    "HISTORY": 2,
+    "OWNER_TASKS": 20,
+    "HISTORIC": 20,
+    "HISTORIC_OWNERS": 5,
+    "DONE_MARKS": 10,
+    "REFUSED": 20,
+    "READS": 2,
+    "PASS_STATEMENTS": 150 * FEW_BATCH,
+}
+"""The volume of the test of every run, with `model_retry.RETRY_BATCH` at `FEW_BATCH`: several passes, the last one not
+full, and the same 150 statements per attempt."""
 
 _HISTORY_SEED = (
     # the owner's further tasks
@@ -227,13 +244,14 @@ def _continued(desk: Desk, tasks: list[str]) -> int:
     return int(count)
 
 
-def _refused(desk: Desk, count: int, below: int = REFUSED + 1) -> set[str]:
+def _refused(desk: Desk, count: int, below: int | None = None) -> set[str]:
     """The `count` oldest tasks of the `REFUSED` newer than the one numbered `below` (`md5('mr-t' || g)`, older at a
-    higher `g`)."""
+    higher `g`; without it the oldest of all)."""
+    end = REFUSED + 1 if below is None else below
     return {
         str(task)
         for (task,) in desk.rows(
-            "SELECT md5('mr-t' || g)::uuid FROM generate_series(%s::int, %s::int) g", below - count, below - 1
+            "SELECT md5('mr-t' || g)::uuid FROM generate_series(%s::int, %s::int) g", end - count, end - 1
         )
     }
 
@@ -310,11 +328,19 @@ def _ms(values: list[float]) -> str:
     return ", ".join(f"{value * 1000:.1f}" for value in values)
 
 
-@pytest.mark.timeout(2400)
-@pytest.mark.parametrize("case", PROGRAMS.values(), ids=PROGRAMS)
-def test_the_reads_after_a_credential_stay_within_100_ms(
+def _largest(measured: list[timing.StatementFigures]) -> dict[str, float]:
+    """The slowest run of every statement in seconds, by its owner and the digest of its shape: the job and the worker
+    run the same statements, and two statements may share the beginning the measure keeps of a text."""
+    found = {f"{item.owner} {item.shape.digest} {item.shape.text}": item.largest for item in measured}
+    assert len(found) == len(measured)  # none is hidden behind another
+    return found
+
+
+def _parts(
     desk: Desk, migrated_db: HubDatabase, statements: timing.Timings, monkeypatch: pytest.MonkeyPatch, case: Case
-) -> None:
+) -> dict[str, float]:
+    """The four parts of the module docstring, judged by their rows, passes and statements; the slowest of every read
+    and statement by name, in seconds."""
     started = _scene(desk, migrated_db, case)
     tasks = [task for task, _ in started]
     owner = desk.scene.writer.id
@@ -383,23 +409,56 @@ def test_the_reads_after_a_credential_stay_within_100_ms(
     assert still_open == 0
     assert len(passes) == -(-(REFUSED + TASKS) // model_retry.RETRY_BATCH)
     assert per_pass[-1] <= PASS_STATEMENTS
-    assert max(write_reads) < BOUND
-    assert max(mark_reads) < BOUND
-    assert max(due_reads) < BOUND
-    assert max(middle_reads) < BOUND
-    over = [(item.shape.text, round(item.largest * 1000, 1)) for item in job + worker if item.largest >= BOUND]
-    assert over == []
+    slowest = {
+        "the write's read": max(write_reads),
+        "the read of the marks": max(mark_reads),
+        "the read of the due tasks": max(due_reads),
+        "the read of the due tasks from the middle": max(middle_reads),
+    }
+    slowest |= {f"mark due: {name}": seconds for name, seconds in _largest(job + worker).items()}
     assert model_retry.catch_up(context) == 0
-    _raising(desk, context, sweep, tasks, monkeypatch=monkeypatch, case=case)
+    raising = _raising(desk, context, sweep, tasks, monkeypatch=monkeypatch, case=case)
+    return slowest | {f"one task raising: {name}": seconds for name, seconds in raising.items()}
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+@pytest.mark.parametrize("case", PROGRAMS.values(), ids=PROGRAMS)
+def test_the_attempts_after_a_credential_go_in_bounded_passes_and_a_raising_one_is_given_up(
+    desk: Desk, migrated_db: HubDatabase, statements: timing.Timings, monkeypatch: pytest.MonkeyPatch, case: Case
+) -> None:
+    for name, few in FEW.items():
+        monkeypatch.setattr(sys.modules[__name__], name, few)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
+    monkeypatch.setattr(model_retry, "RETRY_BATCH", FEW_BATCH)
+    _parts(desk, migrated_db, statements, monkeypatch, case)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(2400)
+@pytest.mark.parametrize("case", PROGRAMS.values(), ids=PROGRAMS)
+def test_the_reads_after_a_credential_stay_within_100_ms(
+    desk: Desk, migrated_db: HubDatabase, statements: timing.Timings, monkeypatch: pytest.MonkeyPatch, case: Case
+) -> None:
+    slowest = _parts(desk, migrated_db, statements, monkeypatch, case)
+    over = {name: round(seconds * 1000, 1) for name, seconds in slowest.items() if seconds >= BOUND}
+    assert over == {}
 
 
 def _raising(
     desk: Desk, context: Any, sweep: Any, tasks: list[str], *, monkeypatch: pytest.MonkeyPatch, case: Case
-) -> None:
+) -> dict[str, float]:
     """Part 4 (defect of Review 1 at 8c3b007): the `TASKS` fail again for want of model access (as data, as the scene
     wrote them), a new write marks the owner due for `REFUSED + TASKS` tasks, and the attempt of the oldest of them
     raises on every try. The walk goes through every due task once, the job's runs during the back-off read the mark
-    only, each retry tries the raising task alone, and after `MAX_RETRIES` retries it is given up and the mark done."""
+    only, each retry tries the raising task alone, and after `MAX_RETRIES` retries it is given up and the mark done.
+    The slowest run of each statement in seconds."""
     owner = desk.scene.writer.id
     broken, tries, attempted = _fail_again(desk, tasks, monkeypatch, case)
     at = desk.hub.clock.advance(1)
@@ -462,8 +521,7 @@ def _raising(
     # the mark's read in a transaction of its own: `BEGIN`, `model_retry.OPEN_SQL` and `COMMIT`, which the measure
     # counts as statements (`timing.COMMANDS`)
     assert all(count <= 3 for _owner, count in waiting)
-    over = [(item.shape.text, round(item.largest * 1000, 1)) for item in job + worker if item.largest >= BOUND]
-    assert over == []
+    return _largest(job + worker)
 
 
 def _fail_again(

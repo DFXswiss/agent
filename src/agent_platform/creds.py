@@ -68,15 +68,15 @@
   chooses it; `devicereq.serving_device`): a device whose login program is missing is never chosen, and without
   another one the answer is `no_device` with `login_cli_missing`.
 - `program login [--org <org>]`: the second agent program's subscription login (`program.login {kind:
-  "openai_subscription"}`, the owner decision of 2026-12-14), to a device that runs it (the purpose `program_login`:
-  it announced `login.program`, as the web chooses it; without one `no_device`, with `device_outdated` when no device
-  can): the device answers the address (opened in the user's browser) and, where the program shows one, the code to
-  confirm there, and stores the `openai_subscription` record under `CK` itself; nothing goes back from the tool. A
-  record that holds a mailbox, or does not open here, needs a device that keeps it (`PROGRAM_PARALLEL`,
-  `loses_mailbox`), and so does `--mode automatic`, which signs in with `--email` or the mailbox's address. With
-  `--org` (an admin of it, ADR-1882 as amended on 2026-12-21) the organization's subscription: a central executor that
-  reads the organization's credential key (KONZEPT E-95) stores it under that key. Only on a hub with `multi_agent` on
-  (`features.multi_agent` of `GET /v1/config`), else `hub_refused` with `multi_agent_off` before anything is sent.
+  "openai_subscription"}`, the owner decision of 2026-12-14), to a device that runs it with the options (the purpose
+  `program_parallel`, as the web chooses it; without one `no_device`, with `device_outdated` when no device can): the
+  device answers the address (opened in the user's browser) and, where the program shows one, the code to confirm there,
+  and stores the `openai_subscription` record under `CK` itself; nothing goes back from the tool. A device without the
+  options would store the login without the record's mailbox. `--mode automatic` signs in with `--email` or the
+  mailbox's address. With `--org` (an admin of it, ADR-1882 as amended on 2026-12-21) the organization's subscription: a
+  central executor that reads the organization's credential key (KONZEPT E-95) stores it under that key. Only on a hub
+  with `multi_agent` on (`features.multi_agent` of `GET /v1/config`), else `hub_refused` with `multi_agent_off` before
+  anything is sent.
 """
 
 from __future__ import annotations
@@ -111,7 +111,6 @@ from agent_platform.devicereq import (
     GITHUB_SIGN_IN,
     LOGIN_KINDS,
     PROGRAM_LOGIN,
-    PROGRAM_LOGIN_PURPOSE,
     PROGRAM_PARALLEL,
     REQUEST,
     SUBSCRIPTION_LOGIN,
@@ -665,7 +664,7 @@ def multi_agent_on(account: Account) -> bool:
 def program_login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`program login`: the second agent program's subscription login on a device (`program.login {kind:
     "openai_subscription"}`, the owner decision of 2026-12-14), like `claude login` but only to a device that runs
-    it (`PROGRAM_LOGIN_PURPOSE`, the device announced `login.program`): the device runs the program's device-code login
+    it with the options (`PROGRAM_PARALLEL`, `run_program_login`): the device runs the program's device-code login
     and answers `authorize` with the address (opened in the user's browser) and, where the program
     shows one, the code to confirm there; it stores the owner's `openai_subscription` record under `CK` itself and
     answers `done`. No code goes back from here. Only on a hub with `multi_agent` on (else `hub_refused`
@@ -726,28 +725,6 @@ def confirm_text(found: dict[str, Any]) -> str:
     return "sign in" if code is None else f"enter the code {code} at"
 
 
-def loses_mailbox(account: Account, org: str | None, kind: str) -> bool:
-    """Whether a login on a device without the options (`PROGRAM_PARALLEL`) would lose a mailbox: its runner stores the
-    login of the owner's primary record of this `kind` without the one the record holds. The record holds one, or
-    whether it does is not known, because it does not open here; an organization's record the list does not name yet
-    may be its primary one."""
-    from agent_platform import orgsubs  # noqa: PLC0415 - it builds on modules that import this one
-
-    if org is not None:
-        return orgsubs.primary_holds_mailbox(account, org)
-    record = fetch_record(account, kind)
-    if record is None:
-        return False
-    try:
-        _version, _header, body = opened_body(account, kind, record)
-    except Unverifiable:
-        return True
-    held = "mailbox" in body
-    body.pop("mailbox", {}).clear()
-    body.clear()
-    return held
-
-
 def run_program_login(
     account: Account,
     context: Context,
@@ -758,33 +735,28 @@ def run_program_login(
     mode: str = "manual",
     email: str | None = None,
 ) -> dict[str, Any]:
-    """Send the login of the owner's primary record of the second program and follow it for `seconds`
-    (`program_login`); a login by the subscription's ID is `subscriptions login`. The manual one sends nothing but the
-    kind and the owner, which every device takes, and goes to every device unless that would lose the record's mailbox
-    (`loses_mailbox`); the automatic one goes to a device that takes the options (`PROGRAM_PARALLEL`) and names its
-    `mode` and `extended`, so a check for humans waits for a person instead of ending it, and the address to sign in
-    with (`email`, default: the mailbox's). `claude login --mode automatic` stays without `extended`: it goes to every
-    device, and an older one refuses it."""
+    """Send the login of the owner's primary record of the second program and follow it for `seconds` (`program_login`);
+    a login by the subscription's ID is `subscriptions login`. It goes only to a device that takes the options
+    (`PROGRAM_PARALLEL`): the runner of another one stores the login without a mailbox the record holds, also one stored
+    after anything this client could read. The manual one sends nothing but the kind and the owner; the automatic one
+    names its `mode` and `extended`, so a check for humans waits for a person instead of ending it, and the address to
+    sign in with (`email`, default: the mailbox's). `claude login --mode automatic` stays without `extended`: it goes to
+    every device, and an older one refuses it."""
     if email is not None and (mode != "automatic" or not is_email(email)):
         # the manual login names its account itself: an address would be ignored
         raise PlatformError("invalid_argument", reason="email")
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     body: dict[str, Any] = {"kind": PROGRAM_KIND}
-    purpose = PROGRAM_LOGIN_PURPOSE
     if mode == "automatic":
-        purpose = PROGRAM_PARALLEL
         body.update(mode=mode, extended=True)
         if email is not None:
             body["email"] = email
-    elif loses_mailbox(account, org, body["kind"]):
-        purpose = PROGRAM_PARALLEL
     if org is None:
-        # only a device that runs this login (`program_login`: its runner announced `login.program`), as the web
-        # chooses it
-        chosen, keys, _can = serving_device(account, device, purpose, assign=True)
+        # as the web chooses it
+        chosen, keys, _can = serving_device(account, device, PROGRAM_PARALLEL, assign=True)
     else:
-        chosen, keys, _can = org_serving_device(account, org, device, purpose)
+        chosen, keys, _can = org_serving_device(account, org, device, PROGRAM_PARALLEL)
         body["owner"] = org
     prepared = submit(account, (chosen, keys), PROGRAM_LOGIN, body, org=org)
     found = wait(account, prepared, seconds, frozenset({"authorize", "verify", "done", "failed"}))

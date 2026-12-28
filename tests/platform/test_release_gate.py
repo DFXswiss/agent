@@ -21,6 +21,7 @@ of the script each and show that a test of this file then fails.
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import os
 import re
@@ -87,6 +88,13 @@ def fail(path):
     for part, times, seconds, after in state.get("hang", []):
         if part in path and after < seen(part) <= times:
             time.sleep(seconds)
+    for part, pids in state.get("until", []):
+        # answers when the check noted itself and its command, at the latest after 60 s
+        ends_at = time.monotonic() + 60
+        while part in path and time.monotonic() < ends_at:
+            if os.path.exists(pids) and len(open(pids).read().split()) == 2:
+                break
+            time.sleep(0.05)
     for part in state.get("fail", []):
         if part in path:
             sys.stderr.write("gh: Server Error (HTTP 500)\n")
@@ -492,6 +500,7 @@ def run_release_gate(
     fail: list[str] | None = None,
     flaky: list[tuple[str, int, str]] | None = None,
     hang: list[Hang] | None = None,
+    until: list[tuple[str, str]] | None = None,
     unfiltered: bool = False,
     number: str | None = None,
     head: str | None = None,
@@ -511,7 +520,8 @@ def run_release_gate(
     what the double of the heavy results check answers (default: passed) and `response` that of the response-time check,
     `scripts` runs the real ones of that directory on `server`. `hang` lets the first calls of a path wait so many
     seconds before they answer (path, calls, seconds); a fourth value lets that many calls before them answer at
-    once. `summary_path` is the job summary file (empty: one in `tmp_path`; None: no `GITHUB_STEP_SUMMARY`, as outside
+    once. `until` lets a call of a path wait for the file of a check's `child` (path, file).
+    `summary_path` is the job summary file (empty: one in `tmp_path`; None: no `GITHUB_STEP_SUMMARY`, as outside
     GitHub). `number` and `head` are the pull request and the commit of the run's event (default: those of the first
     of `pulls`)."""
     default_runs, default_jobs = green_runs()
@@ -539,6 +549,7 @@ def run_release_gate(
         "fail": fail or [],
         "flaky": [list(entry) for entry in flaky or []],
         "hang": [[*entry, 0][:4] for entry in hang or []],
+        "until": [list(entry) for entry in until or []],
         "unfiltered": unfiltered,
         "gate_runs": gate_runs or [],
     }
@@ -1398,28 +1409,40 @@ def test_a_directory_that_cannot_be_created_ends_a_green_status(tmp_path: Path) 
     assert later.final() == "pending"
 
 
-def _ended(pids: Path) -> bool:
-    """Every process of the file is gone within some seconds, or waits only to be collected by its new parent."""
-    found = pids.read_text(encoding="utf-8").split()
-    assert len(found) == 2
-    until = time.monotonic() + 5
-    while time.monotonic() < until:
-        calls = [["ps", "-o", "stat=", "-p", pid] for pid in found]
-        states = [subprocess.run(call, check=False, capture_output=True, text=True).stdout for call in calls]
-        if all(state.strip()[:1] in ("", "Z") for state in states):
-            return True
-        time.sleep(0.1)
-    return False
+def _running(pids: Path) -> list[int]:
+    """The processes of the file that still run; one that waits only to be collected by its new parent has ended."""
+    found = pids.read_text(encoding="utf-8").split() if pids.exists() else []
+    calls = {pid: ["ps", "-o", "stat=", "-p", pid] for pid in found}
+    states = {pid: subprocess.run(call, check=False, capture_output=True, text=True) for pid, call in calls.items()}
+    return [int(pid) for pid, state in states.items() if state.stdout.strip()[:1] not in ("", "Z")]
+
+
+def _ends_with_its_command(tmp_path: Path, heavy: dict[str, Any], **kwargs: Any) -> tuple[Run, bool]:
+    """A run whose heavy results check starts a command of its own, and whether both are gone some seconds after the
+    run. What a mutated script leaves running is ended here."""
+    pids = tmp_path / "pids"
+    try:
+        run = run_release_gate(tmp_path, heavy={**heavy, "child": str(pids)}, **kwargs)
+        assert len(pids.read_text(encoding="utf-8").split()) == 2
+        until = time.monotonic() + 5
+        while _running(pids) and time.monotonic() < until:
+            time.sleep(0.1)
+        return run, not _running(pids)
+    finally:
+        for pid in _running(pids):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
 
 
 def test_a_check_that_started_is_ended_when_the_next_one_cannot_start(tmp_path: Path) -> None:
-    """The post of `pending` takes 3 s here, so the first check surely runs and has started its command."""
-    slow = {**heavy_passed(), "sleep": 60, "child": str(tmp_path / "pids")}
+    """The post of `pending` waits until the first check runs and has started its command."""
     script = committed_script().replace('RESPONSE_KIND, "response_times_check.py"', 'RESPONSE_KIND, "missing/check.py"')
     assert script != committed_script()
-    run = run_release_gate(tmp_path, script=script, heavy=slow, hang=[(f"/statuses/{HEAD}", 1, 3)], expect="red")
+    slow = {**heavy_passed(), "sleep": 60}
+    until = [(f"/statuses/{HEAD}", str(tmp_path / "pids"))]
+    run, ended = _ends_with_its_command(tmp_path, slow, script=script, until=until, expect="red")
     assert run.final() == "pending"
-    assert _ended(tmp_path / "pids")
+    assert ended
 
 
 def test_a_retry_never_waits_past_the_time_limit(tmp_path: Path) -> None:
@@ -2685,6 +2708,11 @@ MUTATIONS = (
     ("time-limit-not-named", "return OUT_OF_TIME.format(limit) if", "return NOT_JUDGED if"),
     ("no-time-to-publish", "    ends_at = STARTED + JUDGE_SECONDS\n", ""),
     ("commands-of-a-check-left", "os.killpg(process.pid, signal.SIGKILL)", "process.kill()"),
+    (
+        "commands-of-an-ended-check-left",
+        "os.killpg(process.pid, signal.SIGKILL)",
+        "process.poll() is None and os.killpg(process.pid, signal.SIGKILL)",
+    ),
     ("no-time-kept", "ends_at = STARTED + JUDGE_SECONDS - PUBLISH_SECONDS", "ends_at = STARTED + JUDGE_SECONDS"),
     (
         "out-of-time-red",
@@ -2887,9 +2915,15 @@ def hanging_call_is_ended(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def slow_check_is_ended_with_its_commands(tmp_path: Path, script: str) -> bool:
-    slow = {**heavy_passed(), "sleep": 60, "child": str(tmp_path / "pids")}
-    run = _gate(tmp_path, script, heavy=slow, judge_seconds="5")
-    return run.final() == "pending" and _ended(tmp_path / "pids")
+    run, ended = _ends_with_its_command(tmp_path, {**heavy_passed(), "sleep": 60}, script=script, judge_seconds="5")
+    return run.final() == "pending" and ended
+
+
+@scenario
+def commands_of_a_check_that_ended_itself_are_ended(tmp_path: Path, script: str) -> bool:
+    # Review 2 of #4117: the check is done at once and its command still runs
+    run, ended = _ends_with_its_command(tmp_path, heavy_passed(), script=script)
+    return run.final() == "success" and ended
 
 
 @scenario
@@ -3327,6 +3361,7 @@ MUTATION_SCENARIO = {
     "no-time-to-publish": "late_verdict_is_posted",
     "no-time-kept": "hanging_call_is_ended",
     "commands-of-a-check-left": "slow_check_is_ended_with_its_commands",
+    "commands-of-an-ended-check-left": "commands_of_a_check_that_ended_itself_are_ended",
     "out-of-time-red": "hanging_call_is_ended",
     "newer-runs-of-one-page": "newer_run_on_the_second_page_supersedes",
     "time-limit-not-named": "hanging_call_is_ended",

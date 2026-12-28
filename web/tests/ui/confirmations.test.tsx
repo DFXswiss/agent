@@ -339,6 +339,35 @@ describe('the confirmations section', () => {
       expect(screen.getByTestId('confirmations.confirm')).toBeEnabled();
     });
 
+    it('confirms more than ten open conditions only after the person opened every page of them', async () => {
+      const names = (count: number) => Array.from({ length: count }, (_, place) => `failed: platform / job-${place}`);
+      const rows = [
+        row({ passed_over: names(21) }),
+        { ...row({ passed_over: names(10) }), confirmation_id: UNKNOWN.confirmation_id },
+      ];
+      mountSection({ 'GET /v1/me/step-confirmations': { confirmations: rows, cut: false } });
+      const [long, short] = (await screen.findAllByTestId('confirmations.item')).map((item) => within(item));
+      const codes = () =>
+        long!.getAllByTestId('confirmations.act.conditions.item').map((condition) => condition.dataset.code);
+      const next = () => long!.getByTestId('confirmations.act.conditions.next');
+      // ten or fewer are all in view: nothing to open first
+      expect(short!.getAllByTestId('confirmations.act.conditions.item')).toHaveLength(10);
+      expect(short!.getByTestId('confirmations.confirm')).toBeEnabled();
+      expect(short!.queryByTestId('confirmations.act.conditions.next')).toBeNull();
+      const confirm = long!.getByTestId('confirmations.confirm');
+      expect(codes()).toEqual(names(21).slice(0, 10));
+      expect(confirm).toBeDisabled();
+      expect(long!.getByTestId('confirmations.act.conditions.unseen')).toBeVisible();
+      // it can be declined without looking at them
+      expect(long!.getByTestId('confirmations.decline')).toBeEnabled();
+      fireEvent.click(next());
+      expect(confirm).toBeDisabled();
+      fireEvent.click(next());
+      expect(codes()).toEqual(names(21).slice(20));
+      expect(confirm).toBeEnabled();
+      expect(long!.queryByTestId('confirmations.act.conditions.unseen')).toBeNull();
+    });
+
     it('names a run and a workflow', async () => {
       const again = row({ ...NO_PULL, act: 'rerun', run_id: 77, failed_only: true });
       const start = row({ ...NO_PULL, act: 'dispatch', workflow: 'ci.yml', branch: 'feature' });

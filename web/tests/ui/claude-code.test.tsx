@@ -355,7 +355,6 @@ const itemsOf = (node: Element) => [...node.querySelectorAll<HTMLElement>('li[da
 const heightOf = (item: HTMLElement) => heights.get(item.dataset.key!) ?? LINE;
 const contentHeight = (node: Element) => itemsOf(node).reduce((sum, item) => sum + heightOf(item), LINE);
 const originalRect = HTMLElement.prototype.getBoundingClientRect;
-const originalScrollBy = window.scrollBy;
 
 function rect(this: HTMLElement): DOMRect {
   if (isBox(this)) return { top: 0, bottom: geometry.client } as DOMRect;
@@ -374,10 +373,19 @@ const topOf = (protocol: HTMLElement, text: string) =>
 
 function installGeometry(): void {
   heights.clear();
-  // the list's own jump scrolls its newest row into view, and its reading position scrolls the window here (jsdom
-  // computes no `overflow`); the protocol's own position is what counts
+  // the list finds the protocol as its scroll box by the style, which jsdom does not take from the classes
+  const style = document.createElement('style');
+  style.textContent = '[data-testid="task.terminal.protocol"] { overflow-y: auto }';
+  style.dataset.geometry = '';
+  document.head.append(style);
+  // the list's own jump scrolls its newest row into view; the protocol's own position is what counts
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: () => undefined });
-  Object.defineProperty(window, 'scrollBy', { configurable: true, writable: true, value: () => undefined });
+  Object.defineProperty(HTMLElement.prototype, 'scrollBy', {
+    configurable: true,
+    value(this: HTMLElement, _left: number, by: number) {
+      this.scrollTop += by;
+    },
+  });
   Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', { configurable: true, value: rect });
   Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
     configurable: true,
@@ -403,9 +411,9 @@ function installGeometry(): void {
 }
 
 function removeGeometry(): void {
-  for (const name of ['scrollIntoView', 'scrollHeight', 'clientHeight', 'scrollTop', 'getBoundingClientRect'])
-    delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
-  Object.defineProperty(window, 'scrollBy', { configurable: true, writable: true, value: originalScrollBy });
+  const names = ['scrollIntoView', 'scrollBy', 'scrollHeight', 'clientHeight', 'scrollTop', 'getBoundingClientRect'];
+  for (const name of names) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
+  document.head.querySelector('style[data-geometry]')!.remove();
 }
 
 /** `count` answers of the main session, from `from` on. */
@@ -772,24 +780,37 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     expect(topOf(protocol, 'Line 0')).toBe(top);
   });
 
-  it('leaves the place to the list while that holds a line, and holds the line in view from there on', async () => {
+  it('holds the line below a run that is drawn late, in its own box, and the line in view after a scroll', async () => {
     const t = await taskWorld();
     await taskPage(t);
     await screen.findByTestId('terminal.input');
     const protocol = screen.getByTestId('task.terminal.protocol');
-    act(() => putEvents(t.store, t.wg, outputs(t, 20)));
+    // a second holder in the browser would move the box as well
+    expect(protocol).toHaveClass('[overflow-anchor:none]');
+    const call = (options: { seq?: number }) =>
+      verified(t, 'session.tool', { name: 'Read', input_summary: 'a.ts' }, { session: MAIN, ...options });
+    act(() => putEvents(t.store, t.wg, [call({}), ...outputs(t, 20)]));
     await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    scrollTo(protocol, LINE * 1.5);
+    const top = topOf(protocol, 'Line 0');
+    // the run is replaced by a row that has an estimated height until it is drawn
+    heights.set('te1', LINE * 2);
+    act(() => putEvents(t.store, t.wg, [call({ seq: 1 })]));
+    await settle();
+    expect(protocol.scrollTop).toBe(LINE * 2.5);
+    expect(settling.has(protocol)).toBe(true);
+    // the scroll event of that correction comes before the row is drawn
+    fireEvent.scroll(protocol);
+    heights.set('te1', LINE);
+    act(() => resized());
+    expect(protocol.scrollTop).toBe(LINE * 1.5);
+    expect(topOf(protocol, 'Line 0')).toBe(top);
+    // the person scrolls: from there on the first line in view is held
     scrollTo(protocol, 300);
-    settling.add(protocol);
-    heights.set(itemsOf(protocol)[1]!.dataset.key!, LINE * 2);
+    expect(settling.has(protocol)).toBe(false);
+    heights.set('te1', LINE * 3);
     act(() => resized());
-    expect(protocol.scrollTop).toBe(300);
-    settling.delete(protocol);
-    act(() => resized());
-    expect(protocol.scrollTop).toBe(300);
-    heights.set(itemsOf(protocol)[1]!.dataset.key!, LINE * 3);
-    act(() => resized());
-    expect(protocol.scrollTop).toBe(300 + LINE);
+    expect(protocol.scrollTop).toBe(300 + LINE * 2);
   });
 
   it.each([

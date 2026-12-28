@@ -318,11 +318,15 @@ CPU and disk.
   - Default: empty / empty
   - Notes: D-538-6, pull request #1632, a central executor only (both or neither, only with `ARCHIVE_URL`, refused on org devices): the `host:port` its archive channel listens on with its own TLS front, and the directory with that front's `cert.pem` and `key.pem` for the name of `ARCHIVE_URL`.
     While one is missing or the TLS material does not load the executor announces no `central.builds` (`agent_runner.central.buildseams.channel_ready`)
+- Name: `CENTRAL_BUILDS`
+  - Default: retired on 2026-12-28
+  - Notes: it turned the image builds of a central executor on; the hub's feature switch `central_builds` decides them now (ADR-538 §4c point 12), and the executor announces `central.builds` by its archive channel alone.
+    A value is accepted without a check on every device and has no effect: the daemon logs `config_ignored` with the name and the reason `decided_by_hub`
 - Name: `BUILD_CREDENTIALS_SOCKET`
   - Default: empty
   - Notes: amendment of #1632, a central executor only (refused on org devices), an absolute path: the secrets socket of the executor's own device, DFX's per-device mechanism of the operator's per-device secrets repository (one age file per value for the attested YubiKey of that device, served as `NAME=value` lines).
     An external image rule reads its credentials there at each step, into memory only (`agent_runner.central.credsocket`); unset, or a socket that is missing, no socket, of another owner, open to others or does not answer, refuses every step of such a rule, which never falls back to a central secret.
-    While the builds are configured and the socket passes those checks, the executor announces `central.builds.socket`, by which alone the hub gives it an external rule
+    While the archive channel is set up and the socket passes those checks, the executor announces `central.builds.socket`, by which alone the hub gives it an external rule
 - Name: `MAC_MDM_COMMAND` / `MAC_OPERATORS`
   - Default: empty / empty
   - Notes: ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`)
@@ -1116,8 +1120,14 @@ the clone failed) is refused with that code (`capacity_exhausted` …; the hub p
 a subagent's parent learns the failed start); a resume that left its own VM and found no room anywhere
 (`capacity_exhausted`) waits (`vm_full` with that code as `stay=`), a real failure (a clone, a VM set aside) fails it
 as before.
-Every wait is logged (`reason=refused code=vm_full stay=`) and alerted (`runner.alert vm_full_wait`);
+Every wait of these is logged (`reason=refused code=vm_full stay=`) and alerted (`runner.alert vm_full_wait`);
 a move is logged as `reason=moved from= via=`.
+A resume whose own VM is stopped and finds no room to start again ends `capacity_exhausted`, and the session fails with it; the hub then goes on elsewhere for a pending prompt, a monitor, a fix order or a conflict notice.
+Every other resume fails the session as well, such as one for a person's terminal, a Telegram message, a merge obligation, a working mode or the end of a model pause.
+Only the wake for a finished subagent, operation or open step (§9) and the continuation of a turn that failed or was paused for credit wait instead: the session stays `suspended` without any transition (`resume_deferred reason=capacity_exhausted`, not counted as an attempt, no alert), and a later run tries again.
+A ping wakes the session only while it is younger than 3600 s; after that the session sees it with its next prompt.
+The two continuations wait without a time limit.
+A prompt that arrives ends the wait: its own resume fails, and the hub places it elsewhere.
 New tasks and new subagents avoid a full VM by the rule above; a
 new subagent passes its parent's VM of an older golden or size over before its room is measured
 (`passed_over=<vm>:golden|size`) and takes it back only as the fallback of `capacity_exhausted` when it has room.
@@ -3911,7 +3921,8 @@ Otherwise the runner provisions the direct form:
   The body takes the options of `claude.login` (§11.2, §11.3; ADR-1882 as amended on 2026-12-27): `mode` (`manual` without it), `email`, `account`, `extended`, `vnc`, `mailbox` (only `automatic` with `subscription_id`; kept in the record) and the follow-ups `{click}` and `{relay: true}`.
   With `mode: "automatic"` the automation of §11.3 confirms at the address in the person's place, enters the one-time code and consents until the program ends; where it cannot, the answer is `authorize {url, user_code, automation: "failed", reason?}` and the person confirms.
   A login the automation finished is stored only for the address it signed in with (`token_invalid` otherwise) and ends with `done {email}`.
-  Every automatic login, also one that ends only after that answer, is stored only for the address the request names, and without one only over a login of the same account (`token_invalid` otherwise).
+  Every login whose automation ran, also one that ends only after that answer, is stored only for the address the request names, and without one only over a login of the same account (`token_invalid` otherwise).
+  Where the automation could not run at all (`automation: "failed"`, `disabled`), the person alone confirms, and the login is stored for the account that person chose, as a manual one.
   Every runner of the release announces `login.program_options`; the hub offers `program_parallel` and `program_screen` only for a device that announced it and `login.program`.
 - **Check.**
   `credential.check {kind: "openai_subscription"}` checks the owner's primary record with one `GET` of the usage endpoint (§10.6) and answers as for the first program's subscription (ADR-1882 as amended on 2026-12-27): 2xx `done {valid: true}`, a refusal of the login `done {valid: false}`, anything else `failed`.
@@ -5769,6 +5780,7 @@ Pipeline for every `request_operation`:
     What the hub does not answer, and `run_id`, is read at GitHub as described above.
 - Type: `github.rerun` (ADR-552)
   - Steps: pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's;
+    registration: these facts as `rerun_target` (towards a hub with `limits.api` 20), on which the hub decides (H4d, rule E-76, ADR-3800): `rights_denied` with its reason, whose sentence the pipeline names; towards an older hub a run that is not the task's own is `rights_denied` on the device ·
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
 - Type: `github.workflow_dispatch` (ADR-1259)
   - Steps: formal checks: the form (`checks.TYPES`), then the operation's contract itself - the allowlist of workflows, the hard deny and no release branch, `refs/`, `heads/`, `tags/` or `remotes/` name or SHA as `ref` (`contracts/workflow-dispatch.json`, the runner's byte copy and the guest's validator, `operations.contract`; `params_invalid`; rule E-76) ·

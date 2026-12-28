@@ -1173,7 +1173,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, admit, fallback
   - Where: `src/agent_runner/prompts/resume.py` `Resumer._place` (289-298), `_resume_once` (226-243)
-  - Decides: whether a suspended session resumes on its own VM, moves to another VM of the workgroup (when its checkpoint is complete), or waits without any transition because its VM is full (`vm_full`).
+  - Decides: whether a suspended session resumes on its own VM, moves to another VM of the workgroup (when its checkpoint is complete), or waits without any transition because its VM is full (`vm_full`) or, for a wake nothing of the hub follows, because the device has no room for its VM (`capacity_exhausted`).
   - Package: WP-07
 - ID: SE-40
   - Risk: high
@@ -1905,8 +1905,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: admit, policy-check, fallback, local-state
-  - Where: `src/agent_runner/github/actions.py` `rerun_check` (288), `_own_pull` (271), `rerun` (319)
-  - Decides: that a run may be re-run only when it belongs to a pull request of the session's own task and has finished; it looks at this device's operation records first and asks the hub's registrations only when none matches.
+  - Where: `src/agent_runner/github/actions.py` `rerun_check`, `_own_pull`, `rerun`; `src/agent_runner/github/rerun_facts.py` `older_hub`
+  - Decides: that a run has finished and whether it belongs to a pull request of the session's own task, a fact on which the hub decides since ADR-3800 (check H4d), and alone towards a hub before `limits.api` 20; it looks at this device's operation records first and asks the hub's registrations only when none matches.
   - Package: WP-27
 - ID: GA-05
   - Risk: medium
@@ -3756,8 +3756,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide
-  - Where: `src/agent_runner/central/buildrun.py` `configured`, `builds_step`, `serve` (`CENTRAL_BUILDS`); `central/archive.py`, `central/external.py`, `central/credsocket.py`
-  - Decides: the image builds' steps run only in a central executor whose setting `CENTRAL_BUILDS` is on and whose archive channel is set up (ADR-538 section 4c point 9); it carries out each step the hub orders once per attempt and reports it - what, when and which head come from the hub.
+  - Where: `src/agent_runner/central/buildrun.py` `configured`, `builds_step`, `serve`; `central/archive.py`, `central/external.py`, `central/credsocket.py`
+  - Decides: the image builds' steps run only in a central executor whose archive channel is set up, and only while the hub orders them (its feature switch `central_builds`, ADR-538 section 4c points 9 and 12); it carries out each step the hub orders once per attempt and reports it - what, when and which head come from the hub.
     The archive channel of the builds (`src/agent_runner/central/archive.py`, `TIMEOUT_S`, settings `ARCHIVE_LISTEN`, `ARCHIVE_TLS`) serves only the placements of the executor's own orders, and the checks of an external rule (`src/agent_runner/central/external.py`, `GIT_TIMEOUT_S`) are fixed format checks of the signed rule.
     An external rule's credentials come only from the secrets socket of the executor's own device (`src/agent_runner/central/credsocket.py`, `TIMEOUT_S`, setting `BUILD_CREDENTIALS_SOCKET`); a socket that is unset or fails refuses the step, nothing is chosen.
     The time limits bound one request or one git call, never a choice of the device.
@@ -5827,6 +5827,8 @@ covers that.
   - Items: none - handler registry only
 - Module: `src/agent_runner/github/review2_decision.py`
   - Items: RG-02
+- Module: `src/agent_runner/github/rerun_facts.py`
+  - Items: GA-02
 - Module: `src/agent_runner/github/review_once.py`
   - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
 - Module: `src/agent_runner/github/review_records.py`

@@ -15,6 +15,7 @@ import shlex
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,18 +32,19 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RUN_FILES
-from agent_runner.workvm import jobs, resultfiles, sync
+from agent_runner.workvm import jobs, resultfiles, runkeep, sync
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.lifetime import Policy as Life
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.resultfiles import Ask, Kept, Policy, PolicyMissing
-from agent_runner.workvm.testrun import Store
+from agent_runner.workvm.testrun import Run, Store
 from agent_runner.workvm.testrun import TestRuns as Runs
 from tests.platform.images.test_workvm_job import load_helper
 
 from .kit import VM_ID, FakeHelper, Job, World, pack_tar, session
 from .test_lifetime import guest
+from .test_testrun_restart import operation
 
 ACTOR = "0193000a-0000-7000-8000-0000000000e3"
 OTHER_TASK = "0193000a-0000-7000-8000-0000000000d7"
@@ -339,6 +341,84 @@ def test_a_task_or_a_device_beyond_its_bytes_keeps_the_reason_only(
     assert first["files"]["reason"] is None
     assert (second["files"]["count"], second["files"]["reason"]) == (0, reason)
     assert (last["files_from"][0]["present"], last["files_from"][0]["reason"]) == (True, reason)
+
+
+@pytest.mark.parametrize("result_kept", [False, True])
+def test_a_runner_cut_off_after_the_files_were_kept_leaves_them_to_the_next_one(
+    world: World, result_kept: bool
+) -> None:
+    """The next runner answers with the kept archive: a second one of the same run would replace and then lose it."""
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any]]:
+        await guest(vms, [RUN_FILES.name])
+        folder = runkeep.Folder(directory=resultfiles.directory(world.tmp), log=world.logs.append)
+        old, new = runs_for(world, vms), runs_for(world, vms)
+        old.keep = new.keep = folder
+        await old.reconcile()
+
+        async def dies(run: Run, _state: str, **_: Any) -> None:
+            if result_kept:
+                await folder.put(runkeep.RESULT, run.identity.task_id, run.operation_id, run.result)
+            raise RuntimeError("the runner is gone")
+
+        old._end = dies  # type: ignore[method-assign, assignment]
+        asked = ctx("echo kept > out", files=["out"])
+        operation(world, asked.operation.id)
+        with pytest.raises(RuntimeError, match="the runner is gone"):
+            await old.execute(asked)
+        assert await new.reconcile() == 1
+        first = await new.execute(replace(asked, resumed=True))
+        return first, await new.execute(ctx("cat .test-runs/tr-*/out", files_from=[first["run_id"]]))
+
+    first, later = world.run(body)
+    assert (first["state"], first["files"]["count"], first["files"]["reason"]) == ("passed", 1, None)
+    assert rows(world) == [first["run_id"]]
+    assert len(archives(world)) == 1
+    assert (later["state"], later["tail"], later["files_from"][0]["present"]) == ("passed", "kept\n", True)
+    assert len(world.started) == 2
+
+
+@pytest.mark.parametrize("vm_left", [True, False])
+@pytest.mark.parametrize("bound", [True, False])
+def test_a_runner_cut_off_before_the_vm_went_leaves_the_files_to_the_next_one(
+    world: World, vm_left: bool, bound: bool
+) -> None:
+    """The scratch directory with the fetched files goes with the restart; the VM still has them while it runs."""
+    if bound:
+        real = world.deps
+
+        def deps(db: Any) -> Any:
+            found = real(db)
+            found.run_lifetime = lambda: Life(5400, 60, 60)
+            return found
+
+        world.deps = deps  # type: ignore[method-assign]
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms, [RUN_FILES.name])
+        folder = runkeep.Folder(directory=resultfiles.directory(world.tmp), log=world.logs.append)
+        old, new = runs_for(world, vms), runs_for(world, vms)
+        old.keep = new.keep = folder
+        await old.reconcile()
+        delete = vms.delete
+
+        async def dies(*_args: Any, **_kwargs: Any) -> bool:
+            raise RuntimeError("the runner is gone")
+
+        vms.delete = dies  # type: ignore[method-assign]
+        asked = ctx("echo kept > out", files=["out"])
+        operation(world, asked.operation.id)
+        with pytest.raises(RuntimeError, match="the runner is gone"):
+            await old.execute(asked)
+        vms.delete = delete  # type: ignore[method-assign]
+        if not vm_left:
+            world.instances.clear()
+        assert await new.reconcile() == 1
+        return await new.execute(replace(asked, resumed=True))
+
+    result = world.run(body)
+    assert (result["state"], len(world.started)) == ("passed", 1)
+    assert (result["files"]["count"], result["files"]["reason"]) == ((1, None) if vm_left else (0, "not_collected"))
 
 
 def test_the_parts_that_wait_for_another_device_count_for_this_one(world: World) -> None:

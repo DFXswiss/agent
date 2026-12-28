@@ -593,7 +593,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - where: `src/agent_runner/prompts/resume.py` `Resumer._place` (289-298), `_resume_once` (226-243)
 - names: agent_runner.prompts.resume:Resumer._place, agent_runner.prompts.resume:Resumer._resume_once, agent_runner.prompts.resume:VM_FULL, agent_runner.prompts.resume:VM_REASONS, agent_runner.prompts.resume:Resumer.waiting, agent_runner.vm.lifecycle:Bond
 - kind: choose, admit, fallback
-- decides: whether a suspended session resumes on its own VM, moves to another VM of the workgroup (when its checkpoint is complete), or waits without any transition because its VM is full (`vm_full`).
+- decides: whether a suspended session resumes on its own VM, moves to another VM of the workgroup (when its checkpoint is complete), or waits without any transition because its VM is full (`vm_full`) or, for a wake nothing of the hub follows, because the device has no room for its VM (`capacity_exhausted`).
 - inputs: the session's VM, `vm_id_pref`, room per VM, the completeness of the checkpoint (`vm.lifecycle`, other group).
 - hub knows today: nothing while the resume waits (no transition is written; only the hub's watchdog of undelivered prompts bounds it); afterwards the new `vm_id`.
 - two devices differ: a prompt waits silently on a full VM while the hub shows the session `suspended` and has room elsewhere it could have used.
@@ -811,7 +811,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - decides: that no executor but that of a new test run starts on this device while a marker in its store is younger than 20 minutes; an operator sets and removes it with `agent-runner operations drain|resume` on the device.
 - inputs: the marker `operations_drain` in `runner.sync_state`, the device wall clock.
 - hub knows today: nothing; the operation stays `accepted` at the hub, which keeps placing sessions on the device and expires the operation after 30 minutes.
-- two devices differ: a device left draining looks healthy to the hub while every operation of its sessions hangs.
+- two devices differ: a device left draining looks healthy to the hub while every new operation of its sessions but a test run hangs.
 - verdict: moves
 - why: a release is orchestrated centrally; the hub should mark the device as draining (stop placing, tell the device to start no executor) so the state is visible and ends centrally.
   The transaction lock that makes the drain exact stays on the device.

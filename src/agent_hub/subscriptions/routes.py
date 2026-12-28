@@ -101,7 +101,7 @@ from agent_hub.central.store import measuring
 from agent_hub.credentials import claims, notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.given import Addresses, OwnerAddressBody, given
-from agent_hub.credentials.routes import bind_scheduler, user_author
+from agent_hub.credentials.routes import Signature, bind_scheduler, sig_bytes, user_author
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.db import snapshot
 from agent_hub.db.pool import single
@@ -184,14 +184,24 @@ class UseBody(BaseModel):
     orgs: list[Uuid] = Field(max_length=50)
 
 
+class ComparedBody(BaseModel):
+    """Another record of the same owner in the state the caller compared this one with (`records.Compared`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: Uuid
+    version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+    sig: Signature
+
+
 class PutBody(BaseModel):
     """Body of `PUT /v1/subscriptions/{id}` (the record form is checked by `records`)."""
 
     model_config = ConfigDict(extra="forbid")
     record: dict[str, Any]
     expected_version: Version
-    expected_sig: Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")] | None = None
-    """The signature of the stored record the caller opened: another one of the same version is a conflict too."""
+    expected_sig: Signature | None = None
+    compared: ComparedBody | None = None
+    """The record this one was compared with (one account, one record): a conflict when it changed since."""
     use: UseBody | None = None
     org_id: Uuid | None = None
     """A new record of the organization (ADR-1892): the caller is an active admin of it; the switch
@@ -206,6 +216,10 @@ class PutBody(BaseModel):
     along (`agent_hub.credentials.claims`). Refused with a new record and with `address`, which names an account."""
 
 
+def _compared(record_id: str, version: int, sig: str) -> records.Compared:
+    return records.Compared(UUID(record_id), version, b64u_decode(sig))
+
+
 class DevicePutBody(BaseModel):
     """Body of `PUT /v1/device/subscriptions/{id}`."""
 
@@ -213,6 +227,7 @@ class DevicePutBody(BaseModel):
     owner_id: Uuid
     record: dict[str, Any]
     expected_version: Version
+    expected_sig: Signature | None = None
     request_id: Uuid | None = None
     address: OwnerAddressBody | None = None
     """The account's address, always with a login (ADR-1892 section 6e)."""
@@ -1020,6 +1035,7 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
     kind = _written_kind(context, body.record)
     create = kind == KIND or _creates_program(context)
     bind_scheduler(context)
+    other = body.compared
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
         owner = _write_owner(connection, record_id, user, body, enabled=enabled, kind=kind, create=create)
@@ -1036,7 +1052,8 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             org_subscriptions=enabled,
             create=create or owner.kind == records.USER,
             given=given(body.address, body.addresses),
-            expected_sig=None if body.expected_sig is None else b64u_decode(body.expected_sig),
+            expected_sig=sig_bytes(body.expected_sig),
+            compared=None if other is None else _compared(other.id, other.version, other.sig),
         )
         if body.same_login is not None and change.stored:
             claims.carry(connection, [record_id])
@@ -1083,13 +1100,22 @@ async def delete_subscription(
     *,
     version: Annotated[str | None, Query(pattern="^[1-9][0-9]{0,8}$")] = None,
     sig: Annotated[str | None, Query(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")] = None,
+    compared_id: Annotated[Uuid | None, Query()] = None,
+    compared_version: Annotated[str | None, Query(pattern="^[1-9][0-9]{0,8}$")] = None,
+    compared_sig: Annotated[str | None, Query(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")] = None,
 ) -> dict[str, Any]:
     """Remove a record; the answer names its `kind`, so the client says at which provider the login ends also while the
-    record itself is not readable (`multi_agent` off). With `version` and `sig` only the record the caller opened."""
+    record itself is not readable (`multi_agent` off). With `version` and `sig` only the record the caller opened, with
+    the three `compared_…` beside them only while the record it was compared with is in that state."""
     user, record_id, now, enabled = user_id(principal), _path(id), context.clock(), _org_on(context)
     if (version is None) is not (sig is None):
         raise HubError("request_invalid", detail={"pointers": ["/version" if version is None else "/sig"]})
     opened = None if version is None or sig is None else (int(version), b64u_decode(sig))
+    compared = None
+    if compared_id is not None and compared_version is not None and compared_sig is not None and opened is not None:
+        compared = _compared(compared_id, int(compared_version), compared_sig)
+    elif (compared_id, compared_version, compared_sig) != (None, None, None):
+        raise HubError("request_invalid", detail={"pointers": ["/compared_id"]})
     effects = Effects()
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], records.Identity]:
@@ -1097,7 +1123,13 @@ async def delete_subscription(
         identity = orgowned.manageable(connection, record_id, user, enabled=enabled, programs=True)
         actor = records.Author(id=user, kind="user", sig_public=b"")
         change = records.delete_identity(
-            connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key, opened=opened
+            connection,
+            identity,
+            actor=actor,
+            now=now,
+            root_key=context.config.platform_root_key,
+            opened=opened,
+            compared=compared,
         )
         # ADR-1892 section 6c: the addresses end with the record, so one created again under its ID shows none of them
         addresses.clear(connection, record_id, now)
@@ -1336,6 +1368,7 @@ async def put_device_subscription(
             kind=kind,
             create=create,
             given=given(body.address, body.addresses, needed=body.request_id is not None),
+            expected_sig=sig_bytes(body.expected_sig),
         )
         if body.request_id is not None and not bind_record(
             connection, UUID(body.request_id), str(record_id), SUBSCRIPTION_LOGINS
@@ -1557,6 +1590,7 @@ class TransferItemBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     record: dict[str, Any] | None = None
     expected_version: Version | None = None
+    expected_sig: Signature | None = None
     failed: Annotated[str, Field(pattern="^[a-z0-9_]{1,64}$")] | None = None
     address: OwnerAddressBody | None = None
     """The account's address sealed for the new owner, always with a record (ADR-1892 section 6e)."""
@@ -1705,6 +1739,7 @@ async def put_subscription_transfer_item(
             record_id=record_id,
             record=dict(body.record or {}),
             expected_version=int(body.expected_version or 0),
+            expected_sig=sig_bytes(body.expected_sig),
             author=user_author(connection, principal),
             now=now,
             root_key=context.config.platform_root_key,

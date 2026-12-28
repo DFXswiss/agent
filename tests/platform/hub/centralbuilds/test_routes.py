@@ -9,7 +9,10 @@ from uuid import UUID
 import pytest
 
 from agent_hub.centralbuilds import jobs, loop, seams, store
+from agent_hub.features import CENTRAL_BUILDS
 from agent_hub.pulls.github_app import GitHubAppError, RateGuard, RestAnswer
+from agent_hub.scheduler import occupancy
+from tests.platform import feature_switches
 from tests.platform.hub.central.test_central import central_state, certificate, features, post
 from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.credentials.support import Desk
@@ -18,6 +21,9 @@ from tests.platform.hub.orgs.support import Actor
 from .test_store import CHANNEL, HEAD, RULE_ID, SESSION_ID, _fixed_task, item
 
 STEPS, REPORTS = "/v1/device/central-builds/steps", "/v1/device/central-builds/reports"
+STATE = "/v1/device/state"
+builds_off = pytest.mark.parametrize("switches", [feature_switches.without(CENTRAL_BUILDS)], ids=["central-builds-off"])
+"""A test hub with every feature on but `central_builds`."""
 
 
 def _waiting(desk: Desk, executor: Actor, *, state: str = loop.JUDGE, device: str | None = None) -> str:
@@ -117,6 +123,87 @@ def test_the_device_reports_a_refused_vm_with_its_placement(desk: Desk, executor
             "SELECT state, reason, device_id::text FROM hub.central_build WHERE id = %s ORDER BY seq", (build,)
         ).fetchall()
     assert [tuple(row) for row in rows] == [("building", None, runner.id), ("placing", "refused", runner.id)]
+
+
+def test_an_upload_whose_archives_are_gone_ends_the_build(desk: Desk, executor: Actor) -> None:
+    """A build that was ordered nowhere for a while (the switch `central_builds` off and on again) lost its archives:
+    the executor's `image_missing` ends its `upload`, so the rule's next head is built."""
+    runner: Actor = desk.fleet.platform_device()[0]
+    build = _waiting(desk, executor, state=loop.UPLOAD, device=runner.id)
+    body = {"build_id": build, "step": "publish", "outcome": "error", "reason": "image_missing"}
+    assert desk.client(executor).post(STEPS, json=body).json() == {"state": "error"}
+    with desk.hub.pool.connection() as connection:
+        ended = store.newest(connection, [RULE_ID])[RULE_ID]
+    assert (ended.running, ended.reason) == (False, "image_missing")
+
+
+def _unread(*_args: Any, **_options: Any) -> Any:
+    raise AssertionError("no build is read while the switch is off")
+
+
+@builds_off
+def test_a_hub_with_the_switch_off_orders_no_build(
+    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Off: a build of before is ordered nowhere and no build is read for a desired state; the executor still reads
+    the rules, both report routes do not exist, and the build's row stays as it was."""
+    runner: Actor = desk.fleet.platform_device()[0]
+    features(desk, runner, store.DEVICE_FEATURE)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        _fixed_task(connection)
+    build = _waiting(desk, executor, state=loop.BUILDING, device=runner.id)
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "newest", _unread)
+        section = central_state(desk, executor)
+        assert (section["builds"], section["build_rules"]) == ([], [item()])
+        patched.setattr(store, "views", _unread)  # the device's part reads no rule either
+        assert desk.client(runner).get(STATE).json()["central_builds"] == []
+        assert "central_builds" not in desk.client(desk.fleet.platform_device()[0]).get(STATE).json()
+    step = {"build_id": build, "step": "judge", "outcome": "build"}
+    unknown = {"contract": False}
+    assert desk.client(executor).post(STEPS, json=step, extensions=unknown).status_code == 404
+    started = {"build_id": build, "outcome": "started"}
+    assert desk.client(runner).post(REPORTS, json=started, extensions=unknown).status_code == 404
+    with desk.hub.pool.connection() as connection:
+        kept = store.newest(connection, [RULE_ID])[RULE_ID]
+    assert (kept.id, kept.state, kept.device) == (build, loop.BUILDING, runner.id)
+
+
+@builds_off
+def test_the_job_does_nothing_while_the_switch_is_off(
+    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Off: a pass reads no rule and no head, writes no row and tells nobody, also with a build it would end on."""
+    app = App()
+    told: list[UUID] = []
+    monkeypatch.setitem(jobs._state, "heads", jobs.Heads(app))  # type: ignore[arg-type]
+    monkeypatch.setattr(jobs, "hint", lambda device, kind: told.append(device))
+    monkeypatch.setattr(store, "to_read", _unread)
+    monkeypatch.setattr(store, "decide", _unread)
+    build = _waiting(desk, executor, state=loop.PLACING)
+
+    class Context:
+        pool = desk.hub.pool
+        config = desk.hub.config
+        clock = staticmethod(desk.hub.clock)
+
+    assert jobs.run(Context()) == 0
+    assert (app.paths, told) == ([], [])
+    with desk.hub.pool.connection() as connection:
+        kept = store.newest(connection, [RULE_ID])[RULE_ID]
+    assert (kept.id, kept.state) == (build, loop.PLACING)
+
+
+@pytest.mark.parametrize(
+    ("switches", "units"), [(None, 1), (feature_switches.without(CENTRAL_BUILDS), 0)], ids=["on", "off"]
+)
+def test_a_build_counts_on_its_device_only_while_the_hub_orders_builds(desk: Desk, executor: Actor, units: int) -> None:
+    """The occupancy of the placements (`occupancy.bind`, bound by the app): on, the build is a work unit of its
+    device; off it runs nowhere, so it takes no room."""
+    runner: Actor = desk.fleet.platform_device()[0]
+    _waiting(desk, executor, state=loop.BUILDING, device=runner.id)
+    with desk.hub.pool.connection() as connection:
+        assert occupancy.counts(connection, [runner.id], locked=False) == {runner.id: units}
 
 
 class App:
