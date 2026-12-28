@@ -11,8 +11,9 @@
    addendum 1) unless the VM has room for the session itself: the placement - made before step 1 for this reason -
    answers `vm_full`, the resume answers `retry` (`resume_deferred ... reason=vm_full`, not counted as an attempt)
    without any transition, so the session stays `suspended` (not working on the VM) and the prompt waits for room
-   while the hub's watchdog of undelivered prompts bounds the wait. A wake without a prompt that finds no room for any
-   VM (`capacity_exhausted`) waits the same way (`NO_ROOM`), and its caller's next round wakes it. On a VM other than
+   while the hub's watchdog of undelivered prompts bounds the wait. A wake that nothing of the hub follows
+   (`waits_for_room`) and that finds no room for any VM (`capacity_exhausted`) leaves the session `suspended` the same
+   way (`NO_ROOM`), for the next round of its caller. On a VM other than
    the session's (deleted, replaced by a new golden, another VM of the workgroup) the session's directories and
    transcript are not there: the session moves to that VM and is restored there from its newest context checkpoint by
    the request amenders (`contexts.restore`, ADR-072 section 7), or - when that is not possible - takes the reported
@@ -154,10 +155,11 @@ UNEXPECTED = "agent_start_failed"
 VM_FULL = "vm_full"
 """The session's own VM has no room and the session may not leave it (`VmManager._stays`): the resume waits."""
 NO_ROOM = "capacity_exhausted"
-"""The device has no room for any VM of the session, its own stopped one included. A resume for a prompt fails with it,
-and the hub places the next attempt on a device with room (03-api.md section 4.6). A wake of a `suspended` session
-without a prompt (`records.WAKE_REASONS`) waits instead, as with `VM_FULL`: with no prompt pending the hub places no next
-attempt, so the failure would end the task."""
+"""The device has no room for any VM of the session, its own stopped one included. The resume fails with it wherever the
+hub then goes on elsewhere: it places the next attempt for a pending prompt (03-api.md section 4.6), and a new session
+for a monitor, a fix order or a conflict notice once the last one ended. A wake nothing of the hub follows
+(`Resumer.wake` with `waits_for_room`) leaves a `suspended` session as it is instead, as with `VM_FULL`: the failure
+would end the task."""
 VM_REASONS = frozenset({"vm_start_failed", NO_ROOM, "vm_set_aside", VM_FULL})
 RESTART_LINE = "- Restarted session: first read the messages of task {task_id} with `get_task_messages`."
 
@@ -267,7 +269,14 @@ class Resumer:
         self.waiting: set[str] = set()
         """Sessions whose last resume waited for room (`vm_full`): their caller names that cause (`subagents.turns`)."""
 
-    async def resume(self, session: LocalSession, amend: Amend | None = None, reason: str | None = None) -> str:
+    async def resume(
+        self,
+        session: LocalSession,
+        amend: Amend | None = None,
+        reason: str | None = None,
+        *,
+        waits_for_room: bool = False,
+    ) -> str:
         """`resumed`, `retry` (guest or VM not reachable now, or the store too busy) or the failure reason the session
         ended with; `amend` completes the request of a child session (module docstring), `reason` is the reason of its
         `resuming` transition (`TERMINAL_WAKE`: woken for a person's terminal; `TELEGRAM_WAKE`: resumed by the Telegram
@@ -280,7 +289,8 @@ class Resumer:
         whose caller read the session `suspended` before another attempt resumed it, also while its agent is not ready
         yet (`_taken`): the guest gets one request. A caller that read it `resuming` asks for another request on
         purpose (a prompt the guest lost). A session on its way back without the prompt it was resumed for answers
-        `retry` (`waking`), also to one that waited or read an outdated state."""
+        `retry` (`waking`), also to one that waited or read an outdated state. `waits_for_room`: a device without room
+        for the session's VM answers `retry` and leaves a `suspended` session as it is (`NO_ROOM`)."""
         if reason is None and await self.waking(session):
             return RETRY
         before = self.brought.get(session.id, 0)
@@ -293,7 +303,7 @@ class Resumer:
                 return ENDED
             made: list[str] = []
             try:
-                outcome = await self._resume_once(session, amend, made, reason)
+                outcome = await self._resume_once(session, amend, made, reason, waits_for_room)
             except PoolTimeout:
                 outcome = await self._store_busy(session.id, made)
             if outcome == RESUMED:
@@ -314,7 +324,14 @@ class Resumer:
             session.state == "resuming" and session.id not in self.attempts and await gate.waking(self.env, session.id)
         )
 
-    async def wake(self, session: LocalSession, amend: Amend | None = None, reason: str = TERMINAL_WAKE) -> str:
+    async def wake(
+        self,
+        session: LocalSession,
+        amend: Amend | None = None,
+        reason: str = TERMINAL_WAKE,
+        *,
+        waits_for_room: bool = False,
+    ) -> str:
         """Resume `session` - read under its caller's lock - for a wake without a prompt of the queue, with `reason`
         as its `resuming` reason: a person's terminal (`TERMINAL_WAKE`, the default; `Deliverer.wake_session` for a main
         session, `Turns.wake_child` for a subagent) or the platform (`records.PLATFORM_WAKE`, `prompts.wake.wake_vm`
@@ -326,8 +343,9 @@ class Resumer:
         `suspended` sessions). A `RETRY` after the request went out keeps `resuming` - the
         guest may have taken it with only its answer lost, and its agent's ready report then makes the session `idle`
         (`sessions.journal`) -, and so does a request of an earlier attempt (another wake, a delivery), also when this
-        attempt's request never went out."""
-        outcome = await self.resume(session, amend, reason)
+        attempt's request never went out. `waits_for_room` is for a wake nothing of the hub follows once the session
+        failed: the ping's (`pings.wake`) and the continuation of a failed turn (`model.retry`)."""
+        outcome = await self.resume(session, amend, reason, waits_for_room=waits_for_room)
         if outcome == RETRY and session.id in self.unsent:
             async with self._lock(session.id):
                 await self._put_back(session.id)
@@ -471,7 +489,12 @@ class Resumer:
         return RETRY
 
     async def _resume_once(
-        self, session: LocalSession, amend: Amend | None, made: list[str], reason: str | None = None
+        self,
+        session: LocalSession,
+        amend: Amend | None,
+        made: list[str],
+        reason: str | None = None,
+        waits_for_room: bool = False,
     ) -> str:
         env = self.env
         sid = session.id
@@ -490,9 +513,8 @@ class Resumer:
                 # wait is not counted as an attempt
                 env.line(f"resume_deferred session_id={sid} reason=vm_full")
                 return RETRY
-            if exc.reason == NO_ROOM and session.state == "suspended" and reason in records.WAKE_REASONS:
-                # a wake without a prompt waits the same way: its failure would be final, because the hub places a next
-                # attempt only where a prompt is pending (`NO_ROOM`)
+            if exc.reason == NO_ROOM and waits_for_room and session.state == "suspended":
+                # this wake waits the same way: its failure would be final (`NO_ROOM`)
                 env.line(f"resume_deferred session_id={sid} reason={NO_ROOM}")
                 return RETRY
             placed = exc
