@@ -54,7 +54,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.features import Switches
 from agent_hub.http import timing
 from agent_hub.notifications import signals as worker
-from agent_hub.scheduler import settings
+from agent_hub.scheduler import reach, settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_retry
 from tests.platform.hub import statement_budget
@@ -430,7 +430,8 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
     switch is on. Before each request its group's tasks become `failed`: `REALISTIC` in `TRIES` requests and
     `CREDENTIAL_HEAVY` in `HEAVY_TRIES`; the record is sealed outside the measure. After the worker every task of the
     group has its attempt, each placed on any of the online devices: each holds the owner's key and so opens the
-    credential just stored (`scheduler.reach`), also the private-only one."""
+    credential just stored (`scheduler.reach`), also the private-only one. With the switch on that device opens the
+    session's access through the owner's own key alone: without it, it still opens none of the released records."""
     on = _on(switches)
     trio, started = failed_tasks
     judged = _judged(monkeypatch)
@@ -485,6 +486,14 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
         route="PUT /v1/me/credentials/{kind}",
         on=on,
     )
+    if on:
+        with keys.hub.pool.connection() as connection:
+            now = keys.hub.clock()
+            walk = reach.walked(connection, started[0][0], writer.id)
+            found = reach.subscriptions(connection, keys.org, writer.id, walk, trio.beside, private=True)
+            assert reach.lacking(connection, trio.beside, found, now) == set(), found
+            released = dataclasses.replace(found, api_key=None)
+            assert reach.lacking(connection, trio.beside, released, now) == {trio.private_only.id}, released
 
 
 def _tag(number: int) -> str:
