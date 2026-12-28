@@ -19,7 +19,8 @@ check `heavy test rows` of the repository judges the time and the form of the re
   So is a task named for the run of the base with a time at most `AHEAD` ahead, because it may take the place of an
   overrun; further ahead it takes the place of none (`list_entries.later`), and `heavy test rows` judges the time.
   Where no entry of the pull request has the run and the time of the base, the row is none of the pull request.
-  The reason is the one of the run that counts (`list_entries.reason_of`), never one an entry gives another run.
+  The reason is the one of the run that counts, and only where that one names none the task of another run, never the
+  overrun of another one (`list_entries.reason_of`).
 - Its task exists in the organization and is not closed. It is no task of this pull request, except one that
   `task.capture` assigned to repair exactly this row (`hub.entry_repair`).
 - What does not hold is kept under `KEY` of the check details as `[row, reason]` (`REASONS`), and the facts `checks`,
@@ -200,7 +201,8 @@ def judge(
     now: datetime,
 ) -> list[list[str]] | None:
     """What does not hold of the rows the pull request ignores, as `[row, reason]` (module docstring); None when it
-    ignores none longer than its `base` does. At most four statements, each by a key."""
+    has none to judge: none longer than its `base`, for a newer run or for a task (`_longer`). At most four statements,
+    each by a key."""
     longer = _longer(connection, repo_id, base, texts, now=now)
     if not longer:
         return None
