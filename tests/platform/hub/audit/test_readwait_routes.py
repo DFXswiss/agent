@@ -22,6 +22,9 @@ from agent_hub.audit import readwait
 from agent_hub.audit.generic_routes import GENERIC
 from agent_hub.db.migrate import compose, load_migrations
 from agent_hub.http.readlog import ReadLog
+from tests.platform.hub.audit import test_readwait_timing
+from tests.platform.hub.audit_api.test_verify_timing import assert_bounded_status_plan
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.core.test_read_log import stored
 from tests.platform.hub.core.test_read_log_wait import (
     Pool,
@@ -162,3 +165,40 @@ def test_the_first_write_log_row_of_a_work_start_or_a_placed_run_waits_durably_a
     assert (found.row.action, dict(found.row.detail)) == (action, dict(row.detail))
     assert status(hub_pool) == {"waiting": 0, "more": False, "oldest_at": None}
     all_placed(hub_pool)
+
+
+def test_the_passes_read_the_waiting_rows_alone_a_batch_at_a_time(
+    hub_pool: Pool, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Beside 20,000 chained rows, which the table keeps (E-66), every statement of a pass and of the status finds the
+    waiting rows by an index. A pass appends at most `readwait.BATCH` of them, in the order of their `id`, and the next
+    one goes on behind it until none waits."""
+    waiting = 2 * readwait.BATCH + 50
+    for name, value in {"ROWS": 20_000, "CHAINED": 20_000, "WAITING": waiting}.items():
+        monkeypatch.setattr(test_readwait_timing, name, value)
+    test_readwait_timing._seed(hub_pool)
+    with migrated_db.admin() as admin:
+        admin.execute("VACUUM (ANALYZE) hub.audit, hub.audit_read_wait")
+    every = readwait._params(readwait.BATCH, readwait.UNBOUNDED)
+    with hub_pool.connection() as connection:
+        for name, query, params in (
+            ("_WAITING", readwait._WAITING, every),
+            ("_OPEN", readwait._OPEN, every),
+            ("_NEWEST", readwait._NEWEST, None),
+            ("_STATUS", readwait._STATUS, (readwait.STATUS_LIMIT + 1,)),
+        ):
+            plan = test_readwait_timing._plan(connection, query, params)
+            assert "Seq Scan" not in plan, (name, plan)
+            # the partial index, or the unique index of `chained_seq`, as the planner chooses
+            assert "audit_read_wait_open" in plan or "Index Cond: (chained_seq IS NULL)" in plan, (name, plan)
+            if name == "_STATUS":
+                assert_bounded_status_plan(plan)
+        assert readwait.status(connection)["waiting"] == waiting
+    passes = [readwait.chain(hub_pool) for _index in range(4)]
+    assert [len(done) for done in passes] == [readwait.BATCH, readwait.BATCH, 50, 0]
+    placed = [place for done in passes for place in sorted(done.items())]
+    assert placed == sorted(placed, key=lambda place: place[1])  # the chain keeps the order of the waiting rows
+    assert readwait.chained(hub_pool, [ident for ident, _seq in placed]) == dict(placed)
+    with hub_pool.connection() as connection:
+        assert readwait.status(connection) == {"waiting": 0, "more": False, "oldest_at": None}
+        assert connection.execute("SELECT max(seq) FROM hub.audit").fetchone() == (placed[-1][1],)
