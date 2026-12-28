@@ -35,7 +35,7 @@ def test_the_reviewer_and_the_model_picker_of_a_private_organization_answer_with
     keys: Keys, alone: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1907: the private organization of an admin holds no record of its own, so its reviewer and its model picker
-    read the organization's (`shared.ADMIN_FURTHER`, `choice._further_record`) - without a primary one, with 180
+    read the organization's (`shared.ADMIN_FURTHER`, `choice._family_pool`) - without a primary one, with 180
     candidates (the most the volume bound serves) and with every record, which the bound withholds after counting."""
     _accepted(monkeypatch, accepted=True)
     _obeying(keys, RUNTIME, PROGRAM_RECORDS)

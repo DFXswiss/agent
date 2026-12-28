@@ -129,7 +129,9 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.workvm')).toHaveTextContent(
       'Work VM wvm-0a1b2c3d of session 0190f000 · measured 1 min · CPU 1 min 30 s (peak 2.00 cores)',
     );
-    expect(screen.queryByTestId('consumption.truncated')).toBeNull();
+    // both lists are whole here: no link to a page of either
+    expect(screen.queryByTestId('consumption.sessions.overview.show-all')).toBeNull();
+    expect(screen.queryByTestId('consumption.breakdown.overview.show-all')).toBeNull();
     // the Macs of the task from their sealed events
     // an assigned Mac runs: its runtime grows from its assignment
     const mac = {
@@ -576,6 +578,35 @@ describe('the tab Consumption', () => {
     expect(new Set(titles).size).toBe(titles.length);
   });
 
+  it('reads and shows the ten newest of each list and links to the page of all', async () => {
+    const body = consumptionBody(TASK);
+    const [session] = body.sessions as Record<string, unknown>[];
+    const [vm] = body.workvms as Record<string, unknown>[];
+    const id = (n: number) => String(n).padStart(2, '0');
+    const answer = (workvms: number) =>
+      consumptionBody(TASK, {
+        total: { ...(body.total as object), sessions: 1234, workvms },
+        sessions: Array.from({ length: 10 }, (_, n) => ({ ...session, session_id: `s${id(n)}` })),
+        workvms: Array.from({ length: 10 }, (_, n) => ({ ...vm, workvm_id: `wvm-${id(n)}` })),
+      });
+    const t = await consumptionTab(() => answer(11));
+    expect(await screen.findAllByTestId('consumption.session.row')).toHaveLength(10);
+    expect(t.client.of(`GET /v1/tasks/${TASK}/consumption`)[0]!.target).toMatch(/\?limit=10$/);
+    // the number of the sessions is the hub's, never that of the rows
+    const sessions = screen.getByTestId('consumption.sessions.overview.show-all');
+    expect(sessions).toHaveTextContent('Show all 1,234');
+    expect(sessions).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/consumption/sessions`);
+    // the breakdown holds sealed test runs nobody counts: its link names no number
+    expect(screen.getAllByTestId('consumption.workvm')).toHaveLength(10);
+    const machines = screen.getByTestId('consumption.breakdown.overview.show-all');
+    expect(machines).toHaveTextContent(/^Show all$/);
+    expect(machines).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/consumption/machines`);
+    cleanup();
+    await consumptionTab(() => answer(10));
+    expect(await screen.findAllByTestId('consumption.workvm')).toHaveLength(10);
+    expect(screen.queryByTestId('consumption.breakdown.overview.show-all')).toBeNull();
+  });
+
   it('says when its page limit left older machine events out', async () => {
     const t = await consumptionTab(
       () => consumptionBody(TASK),
@@ -740,10 +771,9 @@ describe('the tab Consumption', () => {
     expect(screen.queryByTestId('consumption.tab')).toBeNull();
   });
 
-  it('says what was never measured, cuts the list, fails and reloads', async () => {
+  it('says what was never measured, fails and reloads', async () => {
     let answer: () => unknown = () =>
       consumptionBody(TASK, {
-        truncated: true,
         measured_at: null,
         total: {
           ...(consumptionBody(TASK).total as object),
@@ -776,7 +806,6 @@ describe('the tab Consumption', () => {
     );
     expect(infoTexts('consumption.info')[2]).toMatch(/^Der Netzwerk-Egress zählt die Modellanfragen der Sessions/);
     expect(screen.queryByTestId('consumption.models')).toBeNull();
-    expect(screen.getByTestId('consumption.truncated')).toBeVisible();
     await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('keine'));
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent('der Verbrauch steht unter CPU');
     // a failed re-read shows its failure, never the figures of an earlier read as if they were current (owner rule

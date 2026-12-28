@@ -1097,7 +1097,7 @@ def program_rows(
     for the primary one and for one its use releases, else `view`, as the first program's records. Its state is the rule
     of a further subscription over that reading with the limit the hub keeps under its key (`_program_key`: the record's
     ID, the primary one's the family's own key `own:<family>:<owner>`; `quotas.further_state`, the state the family's
-    own step of the decision reads, `agent_hub.models.access.program_step`), so a block of it is the block of that key;
+    own step of the decision reads, `agent_hub.models.access.own_step`), so a block of it is the block of that key;
     its need is `store.need_of` of its stored need (the measuring device's), that block and reading, and it asks the
     caller to act as an own record does. Its verdict is the one rule of the first program's own record
     (`verdict_rule.verdicts`, `platform` the verified platform state): the record is sealed under the owner's `CK` like

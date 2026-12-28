@@ -189,7 +189,7 @@ def _longer(
             counts == (list_entries.moment(line[ran]), list_entries.moment(line[-1])) for _, line, _ in lines[name]
         )
         near = own and until <= now + AHEAD and not list_entries.overrun(why)  # it may take the place of an overrun
-        if old is None or until > old or (why and (near or values[ran] != held[ran])):
+        if old is None or until > old or (why and (near or counts[0] != list_entries.moment(held[ran]))):
             found[name] = values, why
     return found
 
