@@ -966,7 +966,7 @@ describe('every chart spans its card (ADR-3670)', () => {
       "const W = { lg: 'w-32', ...{ lg: 'w-full' } };\n<div className={W.lg}><Chart id=\"t\" /></div>",
       "const I = { lg: 'w-full', ...(wide ? { lg: 'max-w-full' } : {}) };\nconst W = { lg: 'w-32', ...I };\n<div className={W.lg}><Chart id=\"t\" /></div>",
       // parentheses make no call; `concat` is no `.join`; an array made a text keeps its commas
-      "<div className={('w-0 flex-1')}><Chart id=\"t\" /></div>",
+      '<div className={(\'w-0 flex-1\')}><Chart id="t" /></div>',
       "<div className={['w', 32].concat('-')}><Chart id=\"t\" /></div>",
       "<div className={['w', 32]['concat']('-')}><Chart id=\"t\" /></div>",
       '<div style={{ width: `${[1, 20]}px` }}><Chart id="t" /></div>',
@@ -974,7 +974,7 @@ describe('every chart spans its card (ADR-3670)', () => {
       'try {\n  f();\n} catch (H) {\n  g(<Chart id="t" height={H} />);\n}\nconst H = 40;',
       'for (const H of [1]) g(<Chart id="t" height={H} />);\nconst H = 40;',
       'function A() {\n  const [, H] = [1, 2];\n  return <Chart id="t" height={H} />;\n}\nconst H = 40;',
-      "const [W] = ['w-32'];\n<div className={W}><Chart id=\"t\" /></div>",
+      'const [W] = [\'w-32\'];\n<div className={W}><Chart id="t" /></div>',
       // a method of an object is no height, an object spread into an array gives no element, an object no `.join`
       '<Chart id="t" {...{ height() { return 40; } }} />',
       'const S = { height: 40 };\n<Chart id="t" height={[...S][0]} />',
