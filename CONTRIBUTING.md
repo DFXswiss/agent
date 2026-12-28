@@ -347,16 +347,17 @@ The review does not change files.
   the creation of a branch at an existing commit, such as the tip of `develop`, by the platform, by `git push` or on GitHub's web page, would otherwise put the six cancel checks on the release pull request whose head is that commit.
   So an empty commit, or a forced push to a commit with the same tree, does not cancel the runs of the older commit; they go on until they end or until the next push with a change, the close of the pull request or a newer run of the same target cancels them.
   The close of a pull request into `staging` or `main` starts no canceller run: such a pull request is a release pull request, its close ran on its head (the tip of `develop` or `staging`) and keyed only its own `refs/pull/<n>/merge`, in which no light workflow or heavy suite runs.
-  On a push to `develop`, each light workflow has a group of its own per head, so every head gets a finished result and no later merge replaces or cancels its run.
-  Only the release head's own results count.
-  New pushes to `staging` and `main` still cancel their older light runs, and a manual heavy run still replaces the older run of the same suite on the same branch.
+  New pushes to `develop`, `staging` and `main` cancel the older light runs of their branch, queued or running, through the light workflow's own group.
+  Only the release head's own results count, and a cancelled run is no success.
+  A manual heavy run still replaces the older run of the same suite on the same branch.
   On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`:
   each newer commit that leaves the pull request without a merge conflict starts a newer run, also when the newer commit drops every change such a filter would match.
   Neither `release source branch` nor the release gate has a concurrency group, so GitHub cancels none of their runs: a run of an older head ends by itself and reports on that older head only, and no cancelled check run of a second run for the same head turns the release pull request red.
   Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until they end or a person cancels them (`gh run cancel <run id>`).
   For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: the run of the older head goes on to its end, and its check runs stay on the older head.
   So the new head has no run of `release source branch`, and where the branch protection requires that check, the missing check blocks the merge until the conflict is resolved and a newer commit starts a run; a missing required check never passes.
-  The light checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, the run of every head of `develop` goes on to its end and a push on `staging` cancels the older run.
+  The light checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` or `staging` cancels the light run of the older head.
+  So `develop` -> `staging` reads the light run of the newest head of `develop`, which is the head it carries, and the hub's own merge of it needs that run green.
   Every head of `develop` also carries the commit status `light checks of develop`, so a head without a finished run shows on the release pull request as not passed ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md) names the exceptions under "Limits"); no ruleset requires it.
   A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it;
   the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files.
