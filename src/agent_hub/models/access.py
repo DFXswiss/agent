@@ -439,13 +439,17 @@ class Step:
     why: str | None = None
     """Why a `refused` own subscription is no access, as the decision log names it (`Reader.logged`): `blocked` (its
     provider refused its current version, `limits.BLOCKED`) or `token` (its current version needs a login,
-    `NEEDS_LOGIN`). `runner_refused` for an `unusable` subscription of a further program's family that the runner of
-    the session's device refused (`_judged`); None for every other state."""
+    `NEEDS_LOGIN`), also of an organization's subscription of a further program's family. `runner_refused` for an
+    `unusable` one of such a family that the runner of the session's device refused (`_judged`) and that is not
+    blocked or used up besides (`_unbarred`); None for every other state."""
     rank: float | None = None
     """The selection figure of a free subscription (`product`, in percent, unrounded), None without a measured one:
     the walk compares the owner's own subscription with the organization's by it (`walk`)."""
     measured_at: datetime | None = None
     """The time of the reading behind `rank` (the decision log, `Reader.logged`)."""
+    barred: tuple[limits.Limit, ...] = field(default=(), repr=False, compare=False)
+    """The limits that hold for a subscription of a further program's family the runner of the session's device refused
+    (`_judged`), from which `_unbarred` tells what an organization's record is besides; empty for every other one."""
 
 
 @dataclass
@@ -1884,8 +1888,8 @@ def _ranked_steps(connection: Connection, facts: Facts, org: OrgRecords, reader:
     for record, key in zip(records, keys, strict=True):
         held = [*active.get(key, []), *(active.get(family, []) if record == org.primary else [])]
         reading = readings.get(record)
-        step = Step(REFUSED, why=TOKEN) if key in stale else _judged(facts, held, reading)
-        reason, until = _RECORD_REASON.get(step.state, step.why), None if step.probe else step.until
+        step = Step(REFUSED, why=TOKEN) if key in stale else _unbarred(facts, _judged(facts, held, reading), reading)
+        reason, until = _RECORD_REASON.get(step.state, step.why), _release(step)
         if step.state == USED_UP and not _spent(held, reading, facts.now):
             reason = REFUSES_MODEL
         if step.state == FREE:
@@ -2017,7 +2021,8 @@ def _judged(facts: Facts, held: Sequence[limits.Limit], reading: dict[str, Any] 
     newest `reading` (`_subscription_step`, `_ranked_steps`); reads nothing."""
     barred_until = limits.refused_by(held, {facts.device}, facts.now, facts.session)
     if barred_until is not None:
-        return Step(UNUSABLE, until=barred_until, why=RUNNER_REFUSED)
+        # first, as for the first program's own record (`own_step`); an organization's is judged on by `_unbarred`
+        return Step(UNUSABLE, until=barred_until, why=RUNNER_REFUSED, barred=tuple(held))
     # every limit that holds has an end after `now` (`limits.active`), except a block
     ends = [
         limit.until
@@ -2235,12 +2240,13 @@ class Reader:
 
     def org_program_of(self, key: str) -> Step | None:
         """The step of the record `key` of the pinned family: one `_program_order` read, else the next ones of
-        `org_program_rest` up to it (None when it is none of them)."""
+        `org_program_rest` up to it (None when it is none of them), judged as those are (`_reread`) but not logged."""
         found = self.org_program.get(key)
         while found is None:
             step = next(self.org_program_rest, None)
             if step is None:
                 return None
+            step = _reread(self.connection, self.facts, step)
             self.org_program[str(step.key)] = step
             found = step if str(step.key) == key else None
         return found
@@ -2969,7 +2975,11 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader, hosted:
     outside the list (`_logs_bar`) is left out once the
     task has read them, whatever its record says - fail closed, before any record is read - and, nothing else being
     left, the session gets no access with `model_quota_exhausted` (`order_of` with `Outcome.logs`), as a first-program
-    session whose only serving step is DFX access."""
+    session whose only serving step is DFX access.
+
+    **An organization's record its provider or the runner of the session's device refused** is no access either, but
+    with nothing to wait for it gives a time to look again, exactly as the first program's (`pool`, `HELD`): a main
+    session waits for it without a kind (`model_access_unavailable`), a child session with `model_quota_exhausted`."""
     pinned = facts.pinned
     if pinned is None or not pinned.further or pinned.relayed:
         return None
@@ -2987,22 +2997,21 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader, hosted:
     steps = org_program_steps(connection, serving, reader.admin, reader)
     read: list[Step] = []
     free = None
-    for step in steps:
-        key = str(step.key)
-        reader.org_program[key] = step
+    for item in steps:
+        step = _alone(connection, facts, item, reader)
+        reader.org_program[str(step.key)] = step
         read.append(step)
-        if step.why == RUNNER_REFUSED and all(item.key != key for item in reader.candidates):
-            # an organization's only record logs its refusal as one of several does (`_ranked_steps`), so the start
-            # counts for the device that refused it (`agent_hub.scheduler.health.DEVICE_ACCESS`)
-            reader.candidates.append(Candidate(key, SHARED, RUNNER_REFUSED, until=step.until))
         if step.state == FREE:
             free = step
             break
     reader.org_program_rest = steps
     reader.program[ORG_PROGRAM] = free or (read[0] if read else None)
     for step in [free] if free is not None else read:
-        if step.state not in (MISSING, REFUSED):
+        if step.state not in (MISSING, REFUSED) and step.why != RUNNER_REFUSED:
             _take(out, OPERATOR, step)
+    if out.found is None and not out.releases and any(step.why in HELD for step in read):
+        # blocked or refused by the runner, and none to wait for: only a time to look again, as in `pool`
+        _take(out, OPERATOR, Step(UNUSABLE, until=recheck(facts.now, limits.PROBE, facts.waiting)))
     if out.found is None and hosted is None:
         found = program_step(connection, facts)
         reader.program[OWN_PROGRAM] = found
@@ -3012,6 +3021,48 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader, hosted:
         if found.state not in (MISSING, REFUSED):
             _take(out, pinned.kind, found)
     return _pinned_order(facts, order_of(out, depth=facts.depth, credit_exhausted=False))
+
+
+def _release(step: Step) -> datetime | None:
+    """The release the decision log names for a record that is not free: none for the next try of a time nobody knows,
+    nor for a refusal by the runner (as `candidates`)."""
+    return None if step.probe or step.why == RUNNER_REFUSED else step.until
+
+
+def _unbarred(facts: Facts, step: Step, reading: dict[str, Any] | None) -> Step:
+    """The step of an organization's record in the first program's order of judgement (`candidates`): one that is
+    blocked or used up is that first, also while the runner of the session's device refused it. A record that only
+    refuses the session's model besides stays refused by the runner, as there. Every other step is unchanged."""
+    if step.why != RUNNER_REFUSED:
+        return step
+    held = [limit for limit in step.barred if limit.kind != limits.RUNNER_REFUSED]
+    found = _judged(facts, held, reading)
+    if found.state != REFUSED and not _spent(held, reading, facts.now):
+        return step
+    return replace(found, source=step.source, key=step.key, barred=step.barred)
+
+
+def _reread(connection: Connection, facts: Facts, step: Step) -> Step:
+    """`_unbarred` for a record that was read without its organization's others: with its newest reading, one statement
+    more only for one the runner of the session's device refused."""
+    if step.why != RUNNER_REFUSED:
+        return step
+    record = UUID(str(step.key))
+    return _unbarred(facts, step, readings_of(connection, [record]).get(record))
+
+
+def _alone(connection: Connection, facts: Facts, step: Step, reader: Reader) -> Step:
+    """The step of a record an organization offers alone, judged (`_reread`) and logged as one of several is
+    (`_ranked_steps`, which logged its own): blocked, used up besides a refusal by the runner, or refused by the runner
+    alone - only the last can count for the device (`agent_hub.scheduler.health.DEVICE_ACCESS`). A free one, one that
+    is only used up and one that is not released to the device are not logged."""
+    key = str(step.key)
+    if step.why is None or any(item.key == key for item in reader.candidates):
+        return step
+    step = _reread(connection, facts, step)
+    reason = _RECORD_REASON.get(step.state, step.why)
+    reader.candidates.append(Candidate(key, SHARED, reason, until=_release(step)))
+    return step
 
 
 def _logs_bar(facts: Facts) -> bool:
@@ -3238,8 +3289,8 @@ def _holds_organization(current: Sequence[Any], reader: Reader) -> bool:
     # an organization it is served for (`org_program_steps`, ADR-1907)
     steps = org_program_steps(reader.connection, facts, reader.admin)
     held = next((step for step in steps if step.key == current[2]), None)
-    if held is None or held.state != REFUSED:
-        return False
+    if held is None or held.state != REFUSED or held.barred:
+        return False  # the runner of the session's device refused it as well: the session cannot go on there
     return program_step(reader.connection, facts).state != FREE
 
 
