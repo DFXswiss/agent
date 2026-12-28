@@ -221,6 +221,7 @@ The overview setting is the one of [ADR-1516](1516-open-pull-request-overview-fr
 - **A stored name is no proof of the repository**, because another repository can take the name after a rename.
   An older row gets its repository only by an immutable ID of GitHub bound to the row itself or to an immutable object it refers to, such as the webhook delivery of exactly its event.
   The same name before and after the row, or the same number and head of a pull request, prove nothing.
+  A later read of GitHub replaces only pure copies of GitHub; it never says which repository an older setting, record, order or rule meant.
   Without such an ID it grants nothing until an admin names the repository, and an "off" on it still holds.
 - **Whether the hub leads** the pull requests (`hub.wg_hub_leads`) stays a setting of the workgroup.
   The owner ordered that level on the same day ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum of 2026-12-28); it says how the tasks of a workgroup work and opens no repository.

@@ -183,6 +183,7 @@ All of these are closed by RA-07 unless another package is named; until then the
 - **T76:** a row without such an ID grants nothing until an admin names the repository; an "off" on it still holds (section 2.14 of the specification).
   The same name before and after the row is no proof, because another repository can bear it unobserved in between.
   The number and head of a pull request are none either, because two repositories can share both.
+  A later read replaces only pure copies of GitHub and resolves no older setting, record, order or rule.
 - **T77:** constraints that are missing, stale or disputed stop the hub's merges of a workgroup today, and a published list does not prove them.
   They are checked before the release and again when a workgroup is switched over, under the lock a settings save takes (sections 2.10, 10.2 and 10.3 of the specification).
   During the cutover the block holds for every workgroup of a shared repository; an admin ends it in one step by setting the rules.
