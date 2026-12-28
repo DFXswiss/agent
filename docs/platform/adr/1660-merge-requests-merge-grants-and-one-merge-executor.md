@@ -142,6 +142,8 @@ What existed before this decision:
   - A cancel of an enqueued request marks it `cancel_requested` instead of ending it at once.
 - A refusal of GitHub first reads whether an earlier unclear write of the request merged it, then ends the request `merged` or `refused` with `github_refused`.
   Amended on 2026-12-28: a refusal for the missing permission `workflows`, and a token of `merge.workflows` the installation does not grant for good for a head whose facts name a workflow change, end it `refused` with `workflows_permission_missing` instead ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3).
+  That token refused for good where the second write is sent, also after a `401`, ends it the same way; a refused token sent nothing, so it never counts as unwritten or as enqueued.
+  The ended request stays; auto-merge orders the same head again once the installation grants `workflows` (ADR-1759 section 3).
 - A cancellation, a revoke or a freeze that arrives between the second check and the write is not honoured for that write; GitHub's expected head still refuses a moved head.
 - An unclear answer (a timeout, a lost response) and a lost lease are never written again blindly: the request returns to `queued`, and every later attempt first reads whether the pull request is merged at the pinned head and then ends `merged` without a second write.
 - After three attempts, and only after that read found no merge, the request ends `failed` (`attempts_exhausted`).

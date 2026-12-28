@@ -222,6 +222,7 @@ from agent_hub.automerge.conditions import (
     method_of,
     ready_wanted,
     review2_holds,
+    same_facts,
 )
 from agent_hub.automerge.reads import READ_REASONS
 from agent_hub.automerge.rules import policy
@@ -969,7 +970,7 @@ def _facts(
             # itself stayed (a pending check that fails, a gate red for a check that fails, reviews that became clean)
             decision.waiting = named
         return
-    if state.facts_key == facts.facts_key:
+    if same_facts(state.facts_key, facts):
         # refused on these facts: wait for new ones, and say so - also after a report in between that was unread or
         # missed a condition (its reason would stay shown although every condition holds now)
         decision.state = replace(state, state=WAITING, reason="refused")
@@ -1342,7 +1343,8 @@ HEAD_REFUSALS = (
     | merging_policy.HEAD_CRITERIA
 )
 """The ends of an executor's request that refuse exactly the head, as a device's refusal does - GitHub's refusal of a
-workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) - and the
+workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759), whose facts key
+changes once the installation grants it (`hubfacts.WORKFLOWS_MISSING`) - and the
 workgroup's own criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`,
 `checks_not_green`, `approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an
 approval, a green check); every other end of the hub's side (a new policy version, an assessment without fresh facts,
@@ -1631,7 +1633,7 @@ skipped (`SKIP LOCKED`), never waited for, and stopped at a later report."""
 
 def _gone(link: Link, state: State, facts: Facts | None) -> bool:
     """Whether the ground of a handed attempt went (`_stopped`)."""
-    moved = facts is not None and facts.facts_key != state.facts_key
+    moved = facts is not None and not same_facts(state.facts_key, facts)
     return not merging_policy.hands_over() or not link.candidate or state.restarted or moved
 
 

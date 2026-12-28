@@ -213,6 +213,9 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
         # only the organizations that token source can give a writer's token for now are handed over, read per report
         # from memory: the executor claims no other organization's request (`merging.policy.hand_over_orgs`)
         writable=merging_jobs.writable_of(context, config),
+        # whether an installation grants `workflows`, from the provider's synchronized verification in memory: a head
+        # refused for its lack is decided again once it is granted (`merging.policy.workflows_granted`)
+        granted=merging_jobs.granted_of(context, config),
     )
     # the writer of the installation's organization: the full one of the orchestration while the switch `hub_pr_live` is
     # on, else the Ready-only one while the hub marks a pull request ready itself; without the one App none

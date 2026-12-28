@@ -209,6 +209,7 @@ from agent_hub.features import FINDING_CLASSES
 from agent_hub.ghmirror import ci as mirror_checks
 from agent_hub.jobs import wake
 from agent_hub.mergepolicy import inputs as merge_inputs
+from agent_hub.merging import policy as merging_policy
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls import core_repos
 from agent_hub.pulls import metrics as pull_metrics
@@ -259,6 +260,13 @@ list the build reads anyway (`changed_files`, the old path of a rename and a rem
 for a list that may be cut or does not read. The merge executor reads it of exactly the pinned head right before a
 write, so the writer asks GitHub for the permission `workflows` for true and not known
 (`agent_hub.merging.policy.Pinned.workflows`, ADR-1759 section 3)."""
+WORKFLOWS_MISSING = "workflows_missing"
+"""The part of the facts key of a head whose `WORKFLOWS` is not false while the hub's synchronized verification of the
+installation of its repository names no `workflows` at write (`facts_of`, `merging.policy.workflows_granted`, from
+memory): no kept fact and no decision, only the key, so a head refused for the missing permission is ordered again once
+the organization grants it, with the same head and the same kept facts. A granted permission adds nothing, so every
+other head keeps its key; one not known (no verification kept yet, a start of the hub) adds nothing either, and the key
+with the lack names the same facts then (`conditions.Facts.facts_alike`), so a start decides nothing again."""
 WORKFLOWS_DIR = ".github/workflows/"
 RULE_MODULES = ("gate", "guard", "guard_config", "migrations", "policy", "text")
 """The rule modules that read through the backbone (`agent_hub.automerge.rules.__init__`, the interface)."""
@@ -3694,7 +3702,9 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     decided = {**facts, "named_checks": named, "criteria": facts.get("criteria", True)}
     # the key covers everything kept, the decision takes the fields of `Facts` (a kept value it does not know changes
     # the key, never the decision)
-    known = {name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha")}
+    known = {
+        name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha", "facts_alike")
+    }
     # a hold is part of the key only while it stands: without one the key is that of the same facts before the two holds
     # existed, so an attempt refused then is not ordered again; who wrote the pull request is no fact of its head, and
     # the summary blocks decide no merge
@@ -3703,6 +3713,16 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         for name, value in decided.items()
         if name not in (admins.FROM_ADMIN, SUMMARY_BOTH) and (name not in holds.NAMES or value is not False)
     }
+    # a refusal for the missing permission `workflows` keeps the key (`store._against_head`): its known lack, read from
+    # memory, is part of the key of exactly the heads that need it, so granting it decides them again (ADR-1759)
+    granted = None if decided.get(WORKFLOWS) is False else merging_policy.workflows_granted(found.repo)
+    if granted is False:
+        keyed[WORKFLOWS_MISSING] = True
+    alike: frozenset[str] = frozenset()
+    if granted is None and decided.get(WORKFLOWS) is not False:
+        # the grant not known yet (a start of the hub): the key of a known lack names the same facts (`same_facts`)
+        lacking = {**keyed, WORKFLOWS_MISSING: True, "merge_methods": methods_found}
+        alike = frozenset({facts_key(found.head_sha, lacking)})
     return Facts(
         **{
             **{name: value for name, value in decided.items() if name in known},
@@ -3712,5 +3732,6 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "head_at": parse_time(str(facts["head_at"])),
             "merge_methods": None if methods_found is None else tuple(methods_found),
             "rows_open": rows_open,  # Ready's alone, so no part of the key
+            "facts_alike": alike,
         }
     )

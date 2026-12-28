@@ -23,6 +23,8 @@ from agent_hub.jobs import Job
 LOG = logging.getLogger("agent_hub.dfx_app")
 INTERVAL_SECONDS = 300.0
 DELAY_SECONDS = 20.0
+WORKFLOWS = "workflows"
+"""The permission whose change of grant wakes auto-merge's decisions (`_granted`)."""
 
 
 def verify(context: Any) -> int:
@@ -39,6 +41,7 @@ def verify(context: Any) -> int:
             return 0
         shared.configure(provider)
         LOG.info("dfx_app.delivery ok key=%s", provider.key_fingerprint)
+    before = provider.granted_levels(WORKFLOWS)
     try:
         provider.verify()
     except DfxAppError as error:
@@ -52,7 +55,21 @@ def verify(context: Any) -> int:
     )
     _further(provider)
     _head_read(context, provider)
+    _granted(before, provider.granted_levels(WORKFLOWS))
     return 1
+
+
+def _granted(before: dict[str, str | None], after: dict[str, str | None]) -> None:
+    """A grant of `workflows` an installation kept before and names otherwise now: auto-merge's links are decided again
+    at once (`hubdecide.again`), so a head refused for the missing permission is ordered again with the same head and
+    facts (`hubfacts.WORKFLOWS_MISSING`, ADR-1759 section 3). Memory only; an installation verified for the first time
+    after a start changes nothing, since a lack not known never keyed a head."""
+    if not any(account in before and before[account] != level for account, level in after.items()):
+        return
+    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - auto-merge's sweep; the provider's module stays light
+
+    LOG.info("dfx_app.verify workflows_changed")
+    hubdecide.again(every=True)
 
 
 def _further(provider: Any) -> None:

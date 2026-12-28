@@ -352,6 +352,9 @@ Notes:
 10. The writer identity is the DFX Agent App with the operations `merge.read`, `merge` and `merge.workflows` through `HubTokens`, or the reader App's own installation with `writer=yes`.
     H-64 and H-65 ask for WRITE (operation `merge`) for a head whose kept facts rule out a change below `.github/workflows/`, whatever the merge method, and for WORKFLOWS (operation `merge.workflows`) first for every other head (fact `changes_workflows`, `executor.scoped`, `github_writer._chosen`, ADR-1759 section 3).
     Only when GitHub refuses a call with WRITE and names the missing permission `workflows` does H-64 or H-65 go exactly once more with WORKFLOWS, at the same pinned head (`github_writer._again`); an unclear answer never does.
+    Only GitHub's `message` as a string counts, and only with GitHub's wording of that refusal, both parts with word boundaries (`github_writer.workflows_refusal`).
+    An error of H-65 naming `workflows` is GitHub's definite refusal and is followed by no H-63; only another error of H-65 is read once, so H-63 goes at most twice per attempt.
+    The token of the write with WORKFLOWS is asked where it is sent, also again after a `401`; a lasting refusal of it there ends the request `refused` with `workflows_permission_missing`, and nothing is sent.
     H-66 changes no file and always asks for WRITE.
     `AppWriter` has no rate guard and only maps GitHub's rate-limit answers to `unclear` or `rate_limited`.
 11. Since #2801 (2026-12-26) the hub's start sets `live.WRITER` to the full writer `prflow.full_writer` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the one App of DFX Agent is configured.
@@ -546,8 +549,9 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-42 | Once per new baseline blob SHA |
 | H-57 to H-60 | ≤ 120 passes per hour × ≤ 5 tasks × (2 per run head + 1; 3 for the scope) |
 | H-61 | 120 per hour × open release pulls |
-| H-62, H-63 | 60 per hour × enqueued merge requests, plus 1 to 3 per merge attempt |
-| H-64 to H-66 | One per merge request (≤ 3 attempts) |
+| H-62, H-63 | 60 per hour × enqueued merge requests, plus 1 to 3 per merge attempt (H-63 at most 2 of them, note 10) |
+| H-64, H-65 | Per merge request ≤ 3 attempts × ≤ 2 each: the write and at most one more with WORKFLOWS after GitHub's refusal naming `workflows` (note 10) |
+| H-66 | One per stopped enqueued request |
 | H-71, H-73, H-75 to H-77, H-82 | One per intent, workflow file or run; ≤ 100 intents per pass of 30 s (note 11) |
 | H-72, H-74, H-78 to H-81 | 0 (removed by #2801) |
 | H-83 to H-92 | One per call of the named legacy route |

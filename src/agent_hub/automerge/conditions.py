@@ -245,6 +245,16 @@ class Facts:
     rows_open: bool = False
     """The check of the rows of the heavy runs is red or has no result yet (`rules.checks.LIGHT_ALONE`, ADR-3478);
     Ready alone asks it (`ready_wanted`), since a merge waits for `checks`."""
+    facts_alike: frozenset[str] = frozenset()
+    """Further facts keys of the same facts (`same_facts`, `hubfacts.facts_of`): while the hub's synchronized grant of
+    `workflows` is not known (after a start, before the first verification), the key with its known lack
+    (`hubfacts.WORKFLOWS_MISSING`) too, so neither a refusal for that lack nor an attempt ordered on it is decided again
+    on a guess; empty otherwise."""
+
+
+def same_facts(key: str | None, facts: Facts) -> bool:
+    """Whether a kept facts key (`State.facts_key`) names the facts of `facts`: its key or one of `facts_alike`."""
+    return key is not None and (key == facts.facts_key or key in facts.facts_alike)
 
 
 def classed(facts: Facts) -> bool:
