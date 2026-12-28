@@ -1,6 +1,6 @@
-"""U-RUN-quota (05-runner.md section 10.6a): a report about a login is stored for that login or not at all, one that could
-not be stored is made again, and the wait after an own login of the platform is set once, when it ends. One rule for
-every login of both programs, in the scenes of `test_passing_renewal_failures`."""
+"""U-RUN-quota (05-runner.md section 10.6a): a report about a login is stored for that login or not at all, one that
+could not be stored is made again, and the wait after an own login of the platform is set once, when it ends. One rule
+for every login of both programs, in the scenes of `test_passing_renewal_failures`."""
 
 from __future__ import annotations
 
