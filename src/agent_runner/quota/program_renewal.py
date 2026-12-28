@@ -873,7 +873,7 @@ class ProgramRenewer(OwnLogins):
             moved = replace(item, slot=Slot(item.slot.owner, item.id))
             await _keep(self.context, moved, moved=True)
             _line(self.context, f"program_pending_moved {moved.slot}")
-            await subscriptions.read_primary(self.context, item.slot.owner, KIND, former=item.id)
+            await subscriptions.read_primary(self.context, item.slot.owner, item.base_record)
             return moved
         return None if held is None else f" record={held}"
 

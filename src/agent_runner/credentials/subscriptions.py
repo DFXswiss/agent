@@ -428,17 +428,18 @@ async def _primary_replaced(context: Any, owner: str, kind: str, primary: frozen
     async with session(context.pool) as conn:
         current = await cache.cached(conn, owner, kind)
     held = None if current is None else current[1]["header"].get("id")
-    if held is not None and held not in primary:
-        await read_primary(context, owner, kind, former=held)
+    if current is not None and held is not None and held not in primary:
+        await read_primary(context, owner, current[1])
 
 
-async def read_primary(context: Any, owner: str, kind: str, *, former: str) -> bool:
-    """The owner's primary record read anew, now that the list proved that `former` is it no more; False when it was not
-    read: the owner is read again with the next reconcile."""
+async def read_primary(context: Any, owner: str, former: Mapping[str, Any]) -> bool:
+    """The owner's primary record of the kind of `former` read anew, now that the list proved that `former` is
+    it no more; False when it was not read: the owner is read again with the next reconcile."""
+    header = former["header"]
     try:
-        await cache.fetch(context, owner, kind, gone=former)
+        await cache.fetch(context, owner, header["kind"], gone=header["id"])
     except Exception as exc:
-        _line(context, f"primary_fetch_failed owner={owner} id={former} error={type(exc).__name__}")
+        _line(context, f"primary_fetch_failed owner={owner} id={header['id']} error={type(exc).__name__}")
         cache.read_failed(context, owner, exc)
         return False
     return True

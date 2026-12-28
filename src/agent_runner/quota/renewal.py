@@ -396,11 +396,10 @@ async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
         held = await subscriptions.held_at_hub(context, item.owner, item.id, primary=item.primary)
         if held == subscriptions.FURTHER:
             moved = await _further(context, item)
-            await subscriptions.read_primary(context, item.owner, subscriptions.KIND, former=item.id)
+            await subscriptions.read_primary(context, item.owner, item.base_record)
             return await flush(context, moved)
         if held is None and (
-            not item.primary
-            or await subscriptions.read_primary(context, item.owner, subscriptions.KIND, former=item.id)
+            not item.primary or await subscriptions.read_primary(context, item.owner, item.base_record)
         ):
             await _end(context, item, "gone")
             return True
@@ -418,7 +417,7 @@ async def _recreated(context: Any, item: Subscription, exc: Exception) -> bool:
     held = await subscriptions.held_at_hub(context, item.owner, item.id, primary=True)
     if held not in (None, subscriptions.FURTHER):
         return False
-    return await subscriptions.read_primary(context, item.owner, subscriptions.KIND, former=item.id)
+    return await subscriptions.read_primary(context, item.owner, item.record)
 
 
 def follows(base: Mapping[str, Any], base_version: int, current: Mapping[str, Any], version: int) -> bool:
@@ -604,9 +603,8 @@ class Renewer:
                 return await self._flush(item, now)
             if status in (400, 401) and answer.get("error") == "invalid_grant":
                 marked = await self._refused(current, body["refresh_token"], now)
-                await self._give_back(
-                    current, grant
-                )  # a mark that was not written leaves the refusal to the next device
+                # a mark that was not written leaves the refusal to the next device
+                await self._give_back(current, grant)
                 return marked
             _line(self.context, f"renew_failed id={current.id} status={status}")
             self._hold(current.id, now, current.version)
