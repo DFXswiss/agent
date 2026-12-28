@@ -365,5 +365,7 @@ describe('task tab CI', () => {
       expect(within(row('ended')).getByTestId('job.memory')).toHaveAttribute('data-status', 'missing'),
     );
     expect(t.client.of('GET /v1/monitoring/job')[0]!.target).toBe(`/v1/monitoring/job?id=${JOB_ID}`);
+    // from `md` the open timeline keeps a readable least width in its cell, so its charts read a course (ADR-3670)
+    expect(within(row('ended')).getByTestId('job.memory')).toHaveClass('self-stretch', 'md:min-w-[18rem]');
   });
 });

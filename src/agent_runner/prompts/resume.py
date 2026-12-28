@@ -92,7 +92,14 @@ from agent_runner.model import access, orders
 from agent_runner.orchestrator import gate
 from agent_runner.prompts import queue
 from agent_runner.sessions import failure, lifetime, pull_repos, records
-from agent_runner.sessions.desired import Desired, desired_sessions, program_fields, vm_choice, workgroup_cpus
+from agent_runner.sessions.desired import (
+    Desired,
+    desired_sessions,
+    program_fields,
+    vm_choice,
+    with_program,
+    workgroup_cpus,
+)
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
@@ -171,7 +178,7 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
                 if (found.task_id, found.org_id, found.wg_id) == (session.task_id, session.org_id, session.wg_id):
                     return found
     model, required = orders.model_pref(orders.remembered_model(env.context, session.id), session.model_id)
-    return Desired(
+    found = Desired(
         session_id=session.id,
         task_id=session.task_id,
         org_id=session.org_id,
@@ -189,6 +196,8 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
         # a child the hub does not list yet: the order its registration answer named (ADR-818 section 5)
         access=orders.remembered(env.context, session.id),
     )
+    # and the agent program that answer named, with its model (ADR-1027)
+    return with_program(found, orders.remembered_program(env.context, session.id))
 
 
 def _named_cpus(env: SessionEnv, session: LocalSession) -> int | None:

@@ -31,16 +31,27 @@ export interface Units {
   readonly money: (usd: number) => string;
   readonly number: (value: number) => string;
   readonly time: (epochMs: number) => string;
-  /** An axis tick (unix seconds) of a chart spanning `spanSeconds`: hours and minutes, with the date beyond a day. */
+  /** An axis tick (unix seconds) of a chart spanning `spanSeconds`: hours and minutes, with the date beyond a day and
+   *  with the seconds on an axis shorter than `SHORT_AXIS` (a short job), so its ticks and ends never read alike. */
   readonly tick: (seconds: number, spanSeconds: number) => string;
   readonly of: (unit: ChartUnit) => (value: number) => string;
 }
 
-/** Axis tick formats per locale, time zone and span (with the date beyond a day). */
+/** The longest axis whose ticks name seconds (`Units.tick`): below 5 minutes the ticks of the wide chart stand less
+ *  than a minute apart, and the two ends of a narrow chart may fall into one minute. */
+export const SHORT_AXIS = 300;
+
+/** What a tick names besides hours and minutes: the date beyond a day, the seconds on a short axis. */
+type TickKind = 'date' | 'plain' | 'seconds';
+
+const tickKind = (spanSeconds: number): TickKind =>
+  spanSeconds > 86_400 ? 'date' : spanSeconds < SHORT_AXIS ? 'seconds' : 'plain';
+
+/** Axis tick formats per locale, time zone and kind (`TickKind`). */
 const ticks = new Map<string, Intl.DateTimeFormat>();
 
-function tickFormat(locale: Locale, timeZone: string, long: boolean): Intl.DateTimeFormat {
-  const key = `${locale} ${timeZone} ${String(long)}`;
+function tickFormat(locale: Locale, timeZone: string, kind: TickKind): Intl.DateTimeFormat {
+  const key = `${locale} ${timeZone} ${kind}`;
   let format = ticks.get(key);
   if (format === undefined) {
     format = new Intl.DateTimeFormat(locale, {
@@ -48,7 +59,8 @@ function tickFormat(locale: Locale, timeZone: string, long: boolean): Intl.DateT
       hourCycle: 'h23',
       hour: '2-digit',
       minute: '2-digit',
-      ...(long && { day: '2-digit', month: '2-digit' }),
+      ...(kind === 'date' && { day: '2-digit', month: '2-digit' }),
+      ...(kind === 'seconds' && { second: '2-digit' }),
     });
     ticks.set(key, format);
   }
@@ -75,7 +87,7 @@ function makeUnits(t: I18n['t'], locale: Locale): Units {
     // the words of `TimeLabel`'s log time (no milliseconds on a page, 06-web.md section 12.4): a chart's tooltip and
     // data table are text, where the label itself cannot stand
     time: (epochMs) => logTime(epochMs, { locale, timeZone, now: Date.now() }),
-    tick: (seconds, spanSeconds) => tickFormat(locale, timeZone, spanSeconds > 86_400).format(seconds * 1000),
+    tick: (seconds, spanSeconds) => tickFormat(locale, timeZone, tickKind(spanSeconds)).format(seconds * 1000),
   };
   const byUnit = {
     bytes: units.bytes,

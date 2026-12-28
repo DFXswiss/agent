@@ -1,5 +1,6 @@
 // U-WEB-ui-monitoring-units: the axis ticks of the monitoring charts (06-web.md section 9.1) in the active locale and
-// the browser's time zone – hours and minutes on the 24-hour clock, the date beyond a day – and their formats made once
+// the browser's time zone – hours and minutes on the 24-hour clock, the date beyond a day, the seconds on an axis shorter
+// than five minutes – and their formats made once
 // per locale, time zone and span; and the units of the CPU health charts (CPU-HEALTH: busy share, pressure in percent,
 // load).
 import { renderHook } from '@testing-library/react';
@@ -8,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import type { Locale } from '../../src/core/i18n/locale';
 import { I18nProvider } from '../../src/ui/i18n';
-import { useUnits } from '../../src/ui/screens/monitoring/units';
+import { SHORT_AXIS, useUnits } from '../../src/ui/screens/monitoring/units';
 
 const units = (locale: Locale) =>
   renderHook(() => useUnits(), {
@@ -35,6 +36,17 @@ describe('axis ticks of the monitoring charts', () => {
     const de = units('de');
     expect(de.tick(AT, HOUR)).toBe('13:05');
     expect(de.tick(AT, 7 * DAY)).toBe('04.12., 13:05');
+  });
+
+  it('names the seconds on an axis shorter than five minutes, so the ends of a short job differ', () => {
+    const en = units('en');
+    // a job of 50 s within one minute: both ends and every tick between them read apart
+    expect([en.tick(AT + 5, 50), en.tick(AT + 55, 50)]).toEqual(['13:05:05', '13:05:55']);
+    expect(en.tick(AT + 30, SHORT_AXIS - 1)).toBe('13:05:30');
+    expect(units('de').tick(AT + 30, 120)).toBe('13:05:30');
+    // from five minutes on, the axis of the wide chart stays as it was: hours and minutes
+    expect(en.tick(AT + 30, SHORT_AXIS)).toBe('13:05');
+    expect(en.tick(AT + 30, HOUR)).toBe('13:05');
   });
 
   it('makes each format once per locale, time zone and kind of span', async () => {

@@ -503,7 +503,7 @@ describe('VaultSection', () => {
     openDetails();
     const summary = screen.getByTestId('vault.policy.summary');
     expect(within(summary).getAllByRole('listitem')).toHaveLength(10);
-    expect(within(summary).getByTestId('vault.policy.show-all')).toHaveAttribute(
+    expect(within(summary).getByTestId('vault.policy.workgroups.show-all')).toHaveAttribute(
       'href',
       `/settings/connections/vault/workgroups?item=${ITEM}`,
     );

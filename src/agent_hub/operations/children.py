@@ -136,6 +136,7 @@ def child_device(
     requested_model: str | None = None,
     runtime: str | None = None,
     needs: str | None = None,
+    own: bool = False,
 ) -> UUID | placement.Waits | None:
     """The device of the child of a `subagent.request` the registration is about to accept (module docstring), decided
     before the decision is written; None while the task's model is chosen and the parent's device has not announced
@@ -145,7 +146,8 @@ def child_device(
     denies the request. Else `agent_hub.operations.placement.device_for`, which places a child on the setting only on a
     device that announced the feature; whether it names a device now, a waiting decision (`placement.Waits`) or None -
     also for a parent's device below the minimum runner version (KONZEPT E-89, `placement.below_minimum`) - is its
-    decision by the switch `child_anywhere` (`agent_hub.operations.placement`, module docstring)."""
+    decision by the switch `child_anywhere` (`agent_hub.operations.placement`, module docstring). `runtime`, `needs` and
+    `own` name the child's own program (`placement.device_for`)."""
     setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
     # `device_for` answers None for both outdated parents first, so they are not asked here as well (ADR-1191)
     return placement.device_for(
@@ -157,6 +159,7 @@ def child_device(
         setting=setting,
         runtime=runtime,
         needs=needs,
+        own=own,
     )
 
 
@@ -259,9 +262,10 @@ def create_child(
         target=("session", child),
         on_behalf_of=triggered_by,
     )
-    if combination is not None and requested_model is not None:
-        # a review subagent of the accepted second program (ADR-1882): its own combination, read by its access below,
-        # or, while it waits without a device, by the sweep that places it (`child_retry.waiting_candidates`)
+    if combination is not None:
+        # a review subagent of the accepted second program (ADR-1882), or one that names no model and that the hub chose
+        # the other program for (`choice.for_child`): its own combination, read by its access below, or, while it waits
+        # without a device, by the sweep that places it (`child_retry.waiting_candidates`)
         review_child.pin(connection, child, combination, requested_model, now)
     if elsewhere:
         # ADR-631 section 7: the request is the child's first instruction there; the parent's device learns of it

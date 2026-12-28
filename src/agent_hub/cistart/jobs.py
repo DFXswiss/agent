@@ -1,10 +1,12 @@
-"""The hub's own start of the light checks a CI controller owes a head (ADR-3419): the job `cistart.owed`.
+"""The hub's own start of the light checks a CI controller owes a head (ADR-3419): the job `cistart.owed`; and the end
+of every open start no controller can take any more: the job `cistart.ended`.
 
 Where the platform runs the light checks of a repository itself (`light.PLATFORM`), the CI controller of a device starts
 them on the clean Review 1 record of the head, and the hub plans no GitHub workflow (`agent_hub.prflow.plan`). When the
 controller does not start them, nothing else would: so every `INTERVAL_SECONDS` one pass orders the start of every head
 that is owed one (`OWED`), as an open start without an actor (`store.order`, `hub.ci_start`), which the controller takes
-on its next poll. The order says "the light checks": which these are the controller reads from the definition on the
+on its next poll when it follows the head already, else (after its restart or a failed read) one poll after it does. The
+order says "the light checks": which these are the controller reads from the definition on the
 base, so it never starts a heavy check (`store.open_starts`). A head is owed one when
 
 - its pull request is open in a listed, coordinated repository of `light.PLATFORM`, has a responsible task, whose
@@ -21,8 +23,15 @@ base, so it never starts a heavy check (`store.open_starts`). A head is owed one
 
 Each start is a transaction of its own, which asks the whole condition again for its head once it holds the lock of the
 pull request's starts, in the statement that stores the start (`order`, `STILL`): a member's start, a push or a
-withdrawn review since the pass began leaves no second and no stale start. The job runs where the starts themselves
-exist (`ci_start_action`, without which no controller reads one) and has no switch of its own."""
+withdrawn review since the pass began leaves no second and no stale start.
+
+The job `cistart.ended` ends the open starts whose pull request closed (`not_open`), whose head was pushed over
+(`not_the_head`) or that no controller took within `store.OPEN_FOR_S` (`expired`), a member's as well as the hub's own,
+each in a transaction of its own (`store.end_outdated`). Such an end is no `refused` and no `taken`, so it holds back no
+new order of the head.
+
+Both jobs run where the starts themselves exist (`ci_start_action`, without which no controller reads one) and have no
+switch of their own."""
 
 from __future__ import annotations
 
@@ -46,6 +55,7 @@ repositories whose light checks run on GitHub)."""
 AGAIN_AFTER_S = 600
 """How long after a start was taken the controller has to post `light.STATUS`."""
 PASS_LIMIT = 100
+"""The most starts one pass of either job orders or ends; the next pass goes on."""
 
 
 def _owed(records: bool, only: str = "") -> str:
@@ -138,5 +148,26 @@ def sweep(context: Any) -> int:
     return ordered
 
 
-JOBS = (Job("cistart.owed", INTERVAL_SECONDS, sweep),)
+def end_outdated(context: Any) -> int:
+    """One pass of `cistart.ended` (module docstring); the number of starts ended."""
+    if not context.config.features.enabled(CI_START_ACTION):
+        return 0
+    now = context.clock()
+    with transaction(context.pool) as connection:
+        found = store.outdated(connection, now, PASS_LIMIT)
+    ended = 0
+    for start in found:
+        try:
+            with transaction(context.pool) as connection:
+                state = store.end_outdated(connection, start, now)
+        except Exception:  # one start's failure is logged and never stops the others' ends
+            LOG.exception("cistart.ended start=%s failed", start)
+            continue
+        if state is not None:
+            ended += 1
+            LOG.info("cistart.ended start=%s state=%s", start, state)
+    return ended
+
+
+JOBS = (Job("cistart.owed", INTERVAL_SECONDS, sweep), Job("cistart.ended", INTERVAL_SECONDS, end_outdated))
 """The hub discovers jobs only here."""

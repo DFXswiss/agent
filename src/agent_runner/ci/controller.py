@@ -2471,7 +2471,8 @@ class Controller:
         those of the workgroups the device is assigned to whose head is still the head of the open pull request. None
         while the runner cannot read them (`unknown_op`: an older runner, logged once) or the read failed (asked again
         on the next poll). Each start says with `automatic` whether the hub ordered it itself (the runner's list
-        `automatic`, ADR-3419), None while the answer has no such list.
+        `automatic`, ADR-3419), None while the answer has no such list. The hub lists its own starts in `starts` too,
+        for a controller from before that list; here each counts once, as the hub's, and none becomes a member's.
 
         The read also sets `comments_end`: True while the runner relays that the hub offers the start as an action (the
         answer's `action`, the hub's switch `ci_start_action`), None while the read failed, else False. `fresh` asks
@@ -2497,10 +2498,16 @@ class Controller:
         if not isinstance(found, list):
             return None
         # an older hub or runner names no such list: then a start of `starts` may be one the hub ordered itself
-        own, others = (automatic, False) if isinstance(automatic, list) else ([], None)
+        listed, others = (automatic, False) if isinstance(automatic, list) else ([], None)
+        own = [start for start in listed if isinstance(start, Mapping)]
+        idents = [start.get("id") for start in own]
         return [
-            *({**start, "automatic": others} for start in found if isinstance(start, Mapping)),
-            *({**start, "automatic": True} for start in own if isinstance(start, Mapping)),
+            *(
+                {**start, "automatic": others}
+                for start in found
+                if isinstance(start, Mapping) and start.get("id") not in idents
+            ),
+            *({**start, "automatic": True} for start in own),
         ]
 
     async def _starts(

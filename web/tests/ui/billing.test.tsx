@@ -565,6 +565,30 @@ describe('task costs', () => {
     ]);
   });
 
+  it('keeps the figures of the newest read when an older answer arrives last', async () => {
+    const t = await credWorld();
+    const page = (id: string, micro: number, total: number) => ({
+      sessions: [session(id)],
+      total_micro_usd: micro,
+      next_before: 'c1',
+      total,
+    });
+    const waiting: ((answer: unknown) => void)[] = [];
+    t.client.on('GET /v1/tasks/task-1/charges', () => new Promise((resolve) => waiting.push(resolve)));
+    mount(t, [{ path: '/', element: <ChargesTab orgId={t.org} taskId="task-1" /> }], '/');
+    fireEvent.click(screen.getByTestId('charges.reload'));
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    waiting[1]!(page('s2000000', 900, 12));
+    expect(await screen.findByTestId('charges.total')).toHaveTextContent('Total $0.0009');
+    await act(async () => {
+      waiting[0]!(page('s1000000', 448_200, 11));
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(screen.getByTestId('charges.total')).toHaveTextContent('Total $0.0009');
+    expect(screen.getByTestId('charges.sessions.overview.show-all')).toHaveTextContent('Show all 12');
+    expect(screen.getByTestId('charges.sessions')).toHaveTextContent('Session s2000000');
+  });
+
   it('links to the list when the newest page holds no session but older ones exist', async () => {
     const t = await credWorld();
     t.client.on('GET /v1/tasks/task-1/charges', () => ({ sessions: [], total_micro_usd: 900, next_before: 'c1' }));

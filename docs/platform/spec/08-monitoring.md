@@ -1187,8 +1187,7 @@ The count of VMs and work VMs with a memory alarm is a figure of VM monitoring, 
 Only presentation stays in the
 client: units and locale (a byte count in GiB, a share in percent, the hub's `cost_micro_usd` in USD) and the age of a
 value on its own clock, greyed once that clock is past the hub's `stale_at`.
-Smartphone: one column, sparklines
-(`06-web.md`).
+Smartphone: one column, every chart drawn across the content width of its card with its value range and its time range (`06-web.md` §12.1, ADR-3670).
 
 CPU state of a VM (CPU-HEALTH): the overview gives every VM and work VM `cpu_state` - `ok`, `tight` or `full`, the
 light names of the memory state - from its newest fresh sample that measured the CPU, null without one (`cpu_state`,

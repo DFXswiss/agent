@@ -69,8 +69,8 @@ describe('the answer', () => {
     ['no number of the checks that did not pass', { checks_not_passed: null }],
     ['more checks that did not pass than checks', { checks_not_passed: 3 }],
     ['no number of required checks', { exception: { reason: null, checks: [] } }],
-    ['no number of migrations', { migrations: [{ series: 'hub', names: [] }] }],
-    ['fewer migrations than listed', { migrations: [{ series: 'hub', names: ['a'], total: 0 }] }],
+    ['no number of migrations', { migrations_total: undefined }],
+    ['fewer migrations than listed', { migrations_total: 0 }],
     ['fewer switches than listed', { switches_total: 0 }],
   ])('refuses a short answer with %s', async (_name, change) => {
     const { context } = hubOf(releaseOverview({ checks: answered(FAILED), open: RED }), change);
@@ -80,8 +80,10 @@ describe('the answer', () => {
   it('counts nothing of what the hub has not read, and refuses a number of it', async () => {
     const { totals } = await loadOverview(hubOf(releaseOverview(NONE)).context, 'w', 2274, 10);
     expect(totals).toEqual({ checks: 1, notPassed: 0, open: 0, required: 0, migrations: 0, switches: 0 });
-    const wrong = hubOf(releaseOverview(NONE), { switches_total: 0 });
-    await expect(loadOverview(wrong.context, 'w', 2274, 10)).rejects.toThrow('unavailable');
+    for (const change of [{ switches_total: 0 }, { migrations_total: 0 }]) {
+      const wrong = hubOf(releaseOverview(NONE), change);
+      await expect(loadOverview(wrong.context, 'w', 2274, 10)).rejects.toThrow('unavailable');
+    }
   });
 
   it('reads one list after the other, page by page, and passes over an empty one', async () => {

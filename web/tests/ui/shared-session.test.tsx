@@ -192,6 +192,36 @@ describe('queue of the task', () => {
     expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/queue`);
   });
 
+  it('keeps every waiting prompt reachable while the queue cannot be read again after a withdrawal', async () => {
+    let fail = false;
+    const waiting = (t: TaskWorld) => ({
+      task_id: TASK,
+      prompts: Array.from({ length: 10 }, (_, n) => queued(`e${n}`, t.me.id, { scope_seq: n + 1 })),
+      next_after: 10,
+      total: 11,
+      withdrawals: [],
+    });
+    let answer: () => unknown = () => ({ task_id: TASK, prompts: [], withdrawals: [] });
+    const { t } = await page('?tab=chat', () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return answer();
+    });
+    for (let n = 0; n < 10; n += 1)
+      t.client.on(`POST /v1/tasks/${TASK}/prompts/e${n}/withdraw`, () => ({ state: 'withdrawn' }));
+    answer = () => waiting(t);
+    act(() => putSession(t.store, sessionRow(t, { state: 'idle' }) as never, [], 0));
+    await waitFor(() => expect(screen.getAllByTestId('chat.queue.item')).toHaveLength(10), { timeout: 3000 });
+    fail = true;
+    // the prompt that stands on no row is the eleventh, whatever number of rows is left here
+    for (let left = 9; left >= 0; left -= 1) {
+      fireEvent.click(screen.getAllByTestId('chat.queue.withdraw')[0]!);
+      await waitFor(() => expect(screen.queryAllByTestId('chat.queue.item')).toHaveLength(left));
+      const all = screen.getByTestId('chat.queue.show-all');
+      expect(all).toHaveTextContent(`Show all ${left + 1}`);
+      expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/queue`);
+    }
+  });
+
   it('offers no withdrawal to readers', async () => {
     const { t } = await page('?tab=chat', () => ({
       task_id: TASK,

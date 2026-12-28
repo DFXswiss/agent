@@ -147,6 +147,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         ],
     },
 }
+EMPTY_SECTIONS["subscriptions"]["family_elected"] = True  # the elected device reads both programs (ADR-1027)
 
 
 PLATFORM_DECISIONS: dict[str, Any] = {

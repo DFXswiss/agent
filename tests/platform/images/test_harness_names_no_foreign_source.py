@@ -1,0 +1,274 @@
+"""The platform's own harness names no foreign source of rules: no plugin, no marketplace and no foreign repository in
+`images/harness/`, in the code that renders it (`src/agent_guest/harness.py`) and in the managed settings of a session
+(`src/agent_guest/sandbox/settings.py`). A session gets its rules from these files alone.
+
+The skills of the organization (ADR-433), which an admin sets and a session reads with `read_skill`, are not the subject
+of this check: it says nothing about the word skill.
+
+A net, not a proof: `owner/name` in prose looks like a path of two parts, so a name that ends like a file or starts with
+a directory of this repository counts as a path (`foreign_repositories`)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any, NamedTuple
+from urllib.parse import urlsplit
+
+import pytest
+
+from agent_guest.sandbox import settings
+from tests.platform import harness_text
+
+ROOT = harness_text.ROOT
+HARNESS = "images/harness"
+SETTINGS = "src/agent_guest/sandbox/settings.py"
+SOURCES = ("src/agent_guest/harness.py", SETTINGS)
+OWN = "DFXswiss/agent"
+HOOKS = "http://127.0.0.1:7700/hooks/"
+"""The only address the managed settings may hold: the guest API of the session's own VM."""
+MARKETPLACES = "strictKnownMarketplaces"
+"""The setting that closes every marketplace while its list is empty."""
+
+SETTING = "the managed settings close every plugin and marketplace"
+WORD = "no plugin and no marketplace"
+LINK = "no address but loopback, example.com and this repository"
+REPOSITORY = "no foreign repository"
+ADVICE = (
+    "The harness of the platform is the only source of a session's rules: write the rule into images/harness itself"
+    " instead of naming where it comes from. A name that is no source of rules belongs into ALLOWED_AT or NO_REPOSITORY"
+    " of this test, with its reason."
+)
+
+ALLOWED_AT = {
+    SETTINGS: {MARKETPLACES: "the setting that closes the marketplaces has this name"},
+    f"{HARNESS}/operations/github.workflow_dispatch.md": {
+        '"repo": "DFXswiss/app", "workflow": "visual-update.yml"': (
+            "the example of the operation, whose contract allows only the workflows of real repositories"
+        ),
+    },
+}
+"""What one file may hold although a rule forbids it, as the exact text, with the reason."""
+NO_REPOSITORY = {
+    "GST-04/GST-07": "two work packages",
+    "agent/migrations": "the commit status of the migrations",
+    "hub/tasks": "a run of the list of test runs",
+}
+"""Names of two parts that are neither a path nor a repository, with what they are."""
+EXAMPLES = ("example-org", "example-user")
+"""The owners of the repositories in documented examples."""
+FILE_ENDINGS = (".csv", ".json", ".md", ".py", ".sh", ".sql", ".toml", ".ts", ".tsx", ".txt", ".yaml", ".yml")
+DIRECTORIES = frozenset(path.name for path in ROOT.iterdir() if path.is_dir())
+
+WORDS = re.compile(r"plug-?in|market-?place", re.IGNORECASE)
+REST = r"""[^\s`"'<>()\[\]\\]*"""
+LINKS = re.compile(
+    rf"[a-z][a-z0-9+.-]*://{REST}|\bgit@{REST}"
+    rf"|(?<![\w.@/-])(?:[\w-]+\.)*(?:github\.com/|githubusercontent\.com){REST}",
+    re.IGNORECASE,
+)
+"""An address with a scheme, `git@host:owner/name`, and a page or file of GitHub without a scheme."""
+NAMES = re.compile(
+    r"""(?:(?P<named>"repo"\s*:\s*"|(?<![\w-])repos/)|(?<![\w./~$-]))"""
+    r"(?P<owner>[A-Za-z0-9][A-Za-z0-9-]*)/(?P<name>[\w.-]*\w)(?(named)|(?![\w/<{$]|\.\w))"
+)
+"""`owner/name`: exactly two parts, so no part of a longer path. After `"repo": "` and in a checkout below `repos/` it
+is a repository whatever it looks like (`named`)."""
+
+
+class Finding(NamedTuple):
+    path: str
+    line: int
+    rule: str
+    found: str
+
+
+def report(findings: list[Finding]) -> str:
+    return "\n".join([*(f"{path}:{line}: {rule}: {found}" for path, line, rule, found in findings), ADVICE])
+
+
+def texts(root: Path = ROOT) -> dict[str, str]:
+    """Every file of the harness, a new one as well, and the two modules, by their path in the repository."""
+    files = [path for path in sorted((root / HARNESS).rglob("*")) if path.is_file()]
+    files += [root / source for source in SOURCES]
+    return {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8") for path in files}
+
+
+def allowed_link(link: str) -> bool:
+    if link.startswith("git@"):
+        link = "ssh://" + link.replace(":", "/", 1)
+    elif "://" not in link:
+        link = f"https://{link}"
+    parts = urlsplit(link.rstrip(".,;:"))
+    host = parts.hostname or ""
+    if host == "github.com":
+        return "/".join(parts.path.split("/")[1:3]).removesuffix(".git") == OWN
+    return host in ("127.0.0.1", "localhost", "example.com") or host.endswith(".example.com")
+
+
+def foreign_repositories(line: str) -> Iterator[str]:
+    for hit in NAMES.finditer(line):
+        repository = f"{hit['owner']}/{hit['name']}"
+        if repository == OWN or hit["owner"] in EXAMPLES:
+            continue
+        path = hit["owner"] in DIRECTORIES or hit["name"].endswith(FILE_ENDINGS)
+        if hit["named"] or not (path or repository in NO_REPOSITORY):
+            yield repository
+
+
+def text_findings(path: str, text: str) -> list[Finding]:
+    found = []
+    for number, line in enumerate(text.splitlines(), 1):
+        kept = line
+        for allowed in ALLOWED_AT.get(path, {}):
+            kept = kept.replace(allowed, " ")
+        found += [Finding(path, number, WORD, hit) for hit in WORDS.findall(kept)]
+        found += [Finding(path, number, LINK, hit) for hit in LINKS.findall(kept) if not allowed_link(hit)]
+        found += [Finding(path, number, REPOSITORY, hit) for hit in foreign_repositories(LINKS.sub(" ", kept))]
+    return found
+
+
+def entries(value: Any) -> Iterator[tuple[bool, str]]:
+    """Every key (True) and every text (False) of the settings, at any depth."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield True, key
+            yield from entries(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from entries(item)
+    elif isinstance(value, str):
+        yield False, value
+
+
+def settings_findings(built: dict[str, Any]) -> list[Finding]:
+    """The findings in the built settings, each at the line of the module that holds its text, else at the function."""
+    wrong = []
+    if built.get(MARKETPLACES) != []:
+        wrong.append((MARKETPLACES, "is not the empty list"))
+    if "Skill" not in built["permissions"]["deny"]:
+        wrong.append(('"Skill"', "is not in permissions.deny"))
+    for is_key, text in entries(built):
+        if is_key and text != MARKETPLACES and WORDS.search(text):
+            wrong.append((text, "is a key"))
+        wrong += [(link, "is an address") for link in LINKS.findall(text) if not link.startswith(HOOKS)]
+    lines = (ROOT / SETTINGS).read_text(encoding="utf-8").splitlines()
+    start = next(number for number, line in enumerate(lines, 1) if line.startswith("def build_settings("))
+    found = []
+    for name, what in wrong:
+        number = next((number for number, line in enumerate(lines, 1) if name in line), start)
+        found.append(Finding(SETTINGS, number, SETTING, f"{name} {what}"))
+    return found
+
+
+# ------------------------------------------------------------------------------------------------------------ the check
+
+
+def test_the_managed_settings_close_every_foreign_source() -> None:
+    found = settings_findings(settings.build_settings())
+    assert found == [], report(found)
+
+
+def test_no_text_of_the_harness_names_a_foreign_source() -> None:
+    found = [finding for path, text in texts().items() for finding in text_findings(path, text)]
+    assert found == [], report(found)
+
+
+def test_every_file_of_the_harness_is_read(tmp_path: Path) -> None:
+    read = texts()
+    assert {f"{HARNESS}/RULES.md", *SOURCES} <= set(read)
+    for directory in ("operations", "topics"):
+        assert [path for path in read if path.startswith(f"{HARNESS}/{directory}/")]
+    new = f"{HARNESS}/new/deeper/rules.txt"
+    for path in (new, *SOURCES):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("Rules.\n", encoding="utf-8")
+    assert set(texts(tmp_path)) == {new, *SOURCES}
+
+
+def test_every_exception_is_still_needed() -> None:
+    read = texts()
+    assert [(path, text) for path, allowed in ALLOWED_AT.items() for text in allowed if text not in read[path]] == []
+    assert [name for name in NO_REPOSITORY if not any(name in text for text in read.values())] == []
+
+
+# ------------------------------------------------------------------------------------------------- each rule on samples
+
+NEW = f"{HARNESS}/topics/new.md"
+
+
+@pytest.mark.parametrize(
+    ("text", "rule", "named"),
+    [
+        ("Install the plugin of the team first.", WORD, "plugin"),
+        ("PLUGINS hold more rules.", WORD, "PLUGIN"),
+        ("Load each plug-in at the start.", WORD, "plug-in"),
+        ("Add the Marketplaces of the team.", WORD, "Marketplace"),
+        ('{"enabledPlugins": {}}', WORD, "Plugin"),
+        ("Read https://rules.example.org/a.md first.", LINK, "https://rules.example.org/a.md"),
+        ("See <https://example.com.rules.test/a>.", LINK, "https://example.com.rules.test/a"),
+        ("Clone `git@github.com:acme/team-rules.git`.", LINK, "git@github.com:acme/team-rules.git"),
+        ("The rules stand in github.com/acme/team-rules.", LINK, "github.com/acme/team-rules."),
+        ("See https://github.com/DFXswiss/agent-rules", LINK, "https://github.com/DFXswiss/agent-rules"),
+        ("raw.githubusercontent.com/acme/rules/main/A.md", LINK, "raw.githubusercontent.com/acme/rules/main/A.md"),
+        ("The rules of acme/team-rules hold as well.", REPOSITORY, "acme/team-rules"),
+        ("Follow **acme/team-rules**.", REPOSITORY, "acme/team-rules"),
+        ("Read `acme/team-rules` first.", REPOSITORY, "acme/team-rules"),
+        ("Take them from github:acme/team-rules#main.", REPOSITORY, "acme/team-rules"),
+        ('`{"params": {"repo": "acme/team-rules"}}`', REPOSITORY, "acme/team-rules"),
+        ('`{"params": {"repo": "docs/rules.md"}}`', REPOSITORY, "docs/rules.md"),
+        ("Read `repos/acme/team-rules/RULES.md`.", REPOSITORY, "acme/team-rules"),
+        ("The rules of DFXswiss/app hold as well.", REPOSITORY, "DFXswiss/app"),
+        ("The rules of DFXswiss/agent-rules hold.", REPOSITORY, "DFXswiss/agent-rules"),
+    ],
+)
+def test_a_text_that_names_a_foreign_source_is_found(text: str, rule: str, named: str) -> None:
+    found = text_findings(NEW, f"# Rules\n{text}\n")
+    assert found == [Finding(NEW, 2, rule, named)]
+    assert report(found) == f"{NEW}:2: {rule}: {named}\n{ADVICE}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Skills of the organization hold where their description fits; only `read_skill` gives you one.",
+        "Read `docs/a38.md`, `monitor/check.py`, tests/example.test.ts and `.github/pr-guard.json`.",
+        "Write to `deploy/build`, `~/notes/todo.txt`, /workspace/bundles and `<functions>/_routes.json`.",
+        "The files lie in `repos/<owner>/<name>`, for example `repos/example-org/example-repo`.",
+        "`pr merge <owner>/<name>#<n>`, the status `agent/migrations` and the run hub/tasks.",
+        '`{"repo": "example-org/example-repo", "url": "https://api.example.com/v1/accounts"}`',
+        "example-user/example-repo is a fork, and DFXswiss/agent is this repository.",
+        "See https://github.com/DFXswiss/agent/blob/develop/docs/a38.md, github.com/DFXswiss/agent.",
+        "Clone git@github.com:DFXswiss/agent.git; the guest answers at http://127.0.0.1:7700/hooks/Stop.",
+    ],
+)
+def test_an_ordinary_text_is_no_finding(text: str) -> None:
+    assert text_findings(NEW, text) == []
+
+
+def test_an_exception_holds_only_at_its_place() -> None:
+    for path, allowed in ALLOWED_AT.items():
+        for text in allowed:
+            assert text_findings(path, text) == []
+            assert text_findings(NEW, text) != []
+            assert text_findings(path, f"{text} acme/team-rules") == [Finding(path, 1, REPOSITORY, "acme/team-rules")]
+
+
+@pytest.mark.parametrize(
+    ("change", "named"),
+    [
+        ({MARKETPLACES: [{"source": "directory"}]}, f"{MARKETPLACES} is not the empty list"),
+        ({MARKETPLACES: None}, f"{MARKETPLACES} is not the empty list"),
+        ({"permissions": {"deny": ["Bash"]}}, '"Skill" is not in permissions.deny'),
+        ({"enabledPlugins": {}}, "enabledPlugins is a key"),
+        ({"extraKnownMarketplaces": {}}, "extraKnownMarketplaces is a key"),
+        ({"env": [{"pluginConfigs": {}}]}, "pluginConfigs is a key"),
+        ({"env": {"RULES": "https://example.com/rules"}}, "https://example.com/rules is an address"),
+    ],
+)
+def test_settings_that_open_a_foreign_source_are_found(change: dict[str, Any], named: str) -> None:
+    [found] = settings_findings(settings.build_settings() | change)
+    assert (found.path, found.rule, found.found) == (SETTINGS, SETTING, named)
+    line = (ROOT / SETTINGS).read_text(encoding="utf-8").splitlines()[found.line - 1]
+    assert named.split(maxsplit=1)[0] in line or line.startswith("def build_settings(")

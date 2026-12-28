@@ -576,15 +576,19 @@ def _owner(value: str) -> str:
 
 
 @router.get("/v1/orgs/{org}/github/{owner}", auth="browser", right="org:member", read_resource="org.github")
-async def get_github_owner(context: Context, principal: CurrentPrincipal, org: str, owner: str) -> dict[str, Any]:
-    found, now = _owner(owner), context.clock()
+async def get_github_owner(
+    context: Context, principal: CurrentPrincipal, org: str, owner: str, *, limit: str | None = None
+) -> dict[str, Any]:
+    found, now, rows = _owner(owner), context.clock(), _limit(limit, overview.MAX_REPOS)
     decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
         context,
         principal,
         org,
         "github",
-        lambda connection, org_id, user: owner_page.overview(connection, org_id, user, found, now=now, records=decides),
+        lambda connection, org_id, user: owner_page.overview(
+            connection, org_id, user, found, now=now, records=decides, limit=rows
+        ),
         one_state=True,
     )
 

@@ -885,7 +885,7 @@ milestone_task: milestones | id:uuid milestone_id:uuid task_id:uuid added_at:tim
 milestone_transition: milestones | milestone_id:uuid seq:number state:code reasons:codes at:time cause:code
   notified:uuid
 model_retry_due: tasks | owner_id:uuid written_at:time done_at:time writes:number after_at:time after_id:uuid
-  raised_ids:uuids failures:number due_at:time
+  raised_ids:uuids failures:number due_at:time kinds:json
 monitor: monitors | task_id:uuid org_id:uuid wg_id:uuid state:code reason:code interval_s:number wakes_per_hour:number
   daily_cost_cap_micro_usd:number check_version:number last_started_at:time last_ok_at:time last_reported_at:time
   last_hit_at:time last_error_code:code paused_by:uuid cap_since:time cost_day:time cost_base_micro_usd:number

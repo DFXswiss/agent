@@ -37,9 +37,9 @@ export interface ListPage<T> {
   readonly nextBefore: string | null;
   /** The hub cut its unpaged answer at its cap (only an unpaged answer says so). */
   readonly truncated: boolean;
-  /** How many entries the whole list has under the filters of the request, as the hub counted them; absent where the
-   *  answer names no number, or one past the bound of its count (`pageTotal`). */
-  readonly total?: number;
+  /** The hub's number of the whole list under the filters of the request; null or absent where the answer names none, or
+   *  one past the bound of its count (`pageTotal`). */
+  readonly total?: number | null | undefined;
 }
 
 /** A page as the hub sent it: the named array's items (for the caller's own check) and the paging fields. */
@@ -106,7 +106,7 @@ export async function readHubPage(
 
 /**
  * The first `count` pages of a list (at least one), following `nextBefore`, each row once; stops at the end. `pages`
- * is how many were read – the range a later re-read covers.
+ * is how many were read – the range a later re-read covers -, `total` the number the last of them names.
  */
 export async function readPages<T>(
   read: (before: string | null) => Promise<ListPage<T>>,
@@ -116,8 +116,6 @@ export async function readPages<T>(
   let page = await read(null);
   let rows = page.rows;
   let truncated = page.truncated;
-  // the number is that of the newest page: the pages after it are read later
-  const { total } = page;
   let pages = 1;
   while (pages < count && page.nextBefore !== null) {
     page = await read(page.nextBefore);
@@ -125,7 +123,7 @@ export async function readPages<T>(
     truncated ||= page.truncated;
     pages += 1;
   }
-  return { rows, nextBefore: page.nextBefore, truncated, pages, ...(total !== undefined && { total }) };
+  return { rows, nextBefore: page.nextBefore, truncated, total: page.total, pages };
 }
 
 /** `older` appended to `loaded`, without rows `loaded` already holds (a row moved between two pages). */

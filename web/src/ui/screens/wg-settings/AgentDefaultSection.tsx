@@ -175,7 +175,7 @@ function Section({ org, wg, admin }: SectionProps) {
     read.status !== 'ready'
       ? null
       : stored?.wg === wg
-        ? { ...read.setup, default: stored.value, currentAccess: false }
+        ? { ...read.setup, default: stored.value, currentAccess: false, automatic: false }
         : read.setup;
   return (
     <section className={CARD_SECTION} data-testid="wg-settings.agent-default" aria-labelledby={`${id}-title`}>

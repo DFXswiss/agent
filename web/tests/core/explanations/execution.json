@@ -581,6 +581,7 @@
     "release.lock.separate_duties_unread": "state",
     "release.overview.failed": "error",
     "release.overview.missing": "error",
+    "release.reviews.all.empty": "empty",
     "release.reviews.gate": "state",
     "release.reviews.no_base": "state",
     "release.reviews.reason.no_grant": "error",

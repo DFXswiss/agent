@@ -8,6 +8,7 @@ import { useParams } from 'react-router-dom';
 import { type DeployTarget, type TargetPage, targetsPage } from '../../core/deploy/targets';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
 import { asGiven, byText, useWholeList } from '../calm/orders';
+import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { useI18n } from '../i18n';
 import { PAGE_ROWS, useHubPages } from '../merges/pages';
 import { ListState } from '../merges/parts';
@@ -30,7 +31,9 @@ export function DeployTargetsAllScreen() {
   // a record opens only with the verified log: nothing is read before it
   const read = useHubPages<TargetPage>(
     `${org} ${wg}`,
-    log === null ? null : (before) => targetsPage(app.tasks, org, wg, { limit: PAGE_ROWS, before }),
+    log === null
+      ? null
+      : (before) => targetsPage(app.tasks, org, wg, { limit: PAGE_ROWS, before, people: OVERVIEW_LIMIT }),
   );
   // the targets changed here: their rows say it in their place
   const [changed, setChanged] = useState<Readonly<Record<string, DeployTarget>>>({});

@@ -95,7 +95,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
   '/github/:owner/:repo/pull/:number/all':
     'every link of that pull request, below its overview: "Show all {n}"; with `?list=release` every workgroup of its ' +
-    'release action (ADR-1821), below that action on the overview: "Show all"',
+    'release action (ADR-1821), below that action on the overview: "Show all"; with `?list=reviews` every organization ' +
+    'that keeps the release, below its reviews on the overview: "Show all"',
   '/github/:owner/:repo/pull/:number/ci-starts/:wg':
     'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
   '/github/:owner/:repo/pull/:number/notes/:org':
@@ -281,6 +282,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   // the one place of the task's review verdict, the actions, the migration check and the responsible person
   GlanceWaiting: 'src/ui/screens/task/TaskScreen.tsx',
   PullCard: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
+  // one subscription as a row (`subscriptions/SubscriptionRows.tsx`): in the one list of the subscriptions only
+  // (ADR-796 section 13), rendered by the row of that list, which also holds the subscriptions without figures
+  ListRow: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
 };
 
 /** Figures that are no component of their own, by the name of their label and test id, with the one module that shows
@@ -1386,10 +1390,12 @@ const SUB_PAGES: Readonly<
     module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
   },
   // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK): its overview shows the first ten;
-  // with `?list=release` every workgroup of its release action (ADR-1821 section 15), a second list of the same module
+  // with `?list=release` every workgroup of its release action (ADR-1821 section 15), a second list of the same module,
+  // and with `?list=reviews` every organization that keeps the release, each with its reviews
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+    view: 'src/ui/release/ReleaseReviewsAll.tsx',
   },
   // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md, "The comments
   // end"): its section "Heavy checks" on the overview shows the newest five
