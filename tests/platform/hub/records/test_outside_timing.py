@@ -199,9 +199,11 @@ def _vacuumed(database: HubDatabase, *tables: str) -> None:
             admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
 
 
-def test_the_calls_outside_the_core_repositories_answer_their_rows_without_the_core_list(
+def test_the_calls_outside_the_core_repositories_answer_their_own_rows_and_ask_the_core_list_for_the_name(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The findings and the device's read ask the core list only whether it lists the repository's name
+    (`outside.LISTED`); the answers come from the rows of `hub.pull_record_pull` and what hangs on them."""
     # more earlier records than one page, so the page after the first one holds the rest
     for name, small in {"PULLS": 3, "BUSY": 60, "ROUNDS": 1}.items():
         monkeypatch.setattr(sys.modules[__name__], name, small)
