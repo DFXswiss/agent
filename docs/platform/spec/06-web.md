@@ -4989,14 +4989,18 @@ The Claude one is changed there only, so its link reads "Log in now" and opens t
 Every form opens below the line and works
 as before; while one is open the actions are away.
 A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
-In the full list it stays as well when a read changes its name, its state, its use or its place in the order: it passes the search and the filters "State" and "Use", and while a form is open the list shows every row, wherever its window stood; closed, the window is there again.
+In the full list it stays as well when a read changes its name, its state, its use or its place in the order, and when the person searches, filters or scrolls: only such a row is rendered beside the window (`kept`, §12.4), so the rows in the document stay bounded by the window and the open forms.
 "Name and note" opens with what the record holds now, or with what was just written until the record is read again, and saving writes only the field the person changed there.
 A name that was written stays written when the note could not be saved; the form then compares with that name.
 A save whose form was closed goes on and changes no form opened after it; the same holds for a mailbox that is stored.
-The saves of one subscription's name and note run one after the other, so an older one never writes over a later one; while its save runs or waits, a form sends no second one.
+The saves of one subscription's name and note, use and mailbox run one after the other, so an older one never writes over a later one; while its save runs or waits, a form is locked but for its way out, so nothing typed there is lost with it.
+That order and what failed belong to the subscription and its owner, not to the row on the screen (`ui/subscriptions/writes.ts`): both hold when a search, a filter or another page took the row away meanwhile, until the browser is locked.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
 A mailbox that could not be stored or removed is said in its form, and on the row when that form was closed before.
 The form "Use" stays open with what the person chose there when the record cannot be read again; the row says "Not checked yet" until it is read.
+Saving it writes only what the person changed there onto the use the record holds then: a release another device withdrew meanwhile is not given again, and one it added stays; the form then shows the result.
+"Only measure" is refused with its reason when another device released the subscription further meanwhile; nothing is written, and the form shows the current use.
+A use that could not be saved is said in its form, and on the row when that form was closed before.
 German addresses the person as "du" and says "Session".
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`).
@@ -5037,7 +5041,7 @@ German addresses the person as "du" and says "Session".
   `/subscriptions/all`, the one place of the single subscriptions with what is left, the own one included (ADR-642: the card
   and the own subscription's windows that stood here are gone; the answer has no count of its own), then "Your
   subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
-  on that list), then "The organization's subscriptions" (the operator's pool): whether shared subscriptions are released for the organization; the list shows them one by one, this section none –
+  on that list), then "The operator's pool": whether the organization may use the operator's pool (`operator.granted`, the permission alone, which says nothing of a released subscription); the list shows which are released, this section none –
   and whether DFX access over OpenRouter is available.
   The section reads again while it is open.
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
@@ -7472,7 +7476,8 @@ Every list of the client is the shared windowed list (`ui/lists/WindowedList.tsx
 `tests/scripts/list-markup.test.ts`, allows other list markup only for fixed small lists named there): only a window
 of at most `maxRows` rows is rendered (chat 150, tables 200, heavy rows fewer), in follow mode at the newest end or
 anchored after a move away from it.
-While a person works in a row, a caller can have every row rendered (`every`), so no read takes that row away: the full lists of "Manage subscriptions" do so while a form is open.
+A row a person works in stays in the document when the window leaves it or never held it (`kept`), at the window's edge and with its own position, so no read takes it away: the full lists of "Manage subscriptions" keep the rows with an open form.
+The window keeps its bound meanwhile: the rows in the document are at most the window and the kept ones.
 On a list page the window moves by itself while scrolling: near either end of the window the next rows are shown and the
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.
@@ -7663,6 +7668,17 @@ of them (`14-community.md` §4.2).
   The
   agent tool shows and sets the same with `agent-platform wg auto-merge --wg <id> [--on|--off] [--identity <id> |
   --no-identity]`.
+
+### 12.8d The hub leads the pull requests of a workgroup (ADR-1417, addendum of 2026-12-28)
+
+- **Workgroup settings, section "Hub leads pull requests"** next to "Auto-merge" (readers of the workgroup; the switch
+  only for admins of the organization; `ui/screens/wg-settings/HubLeadsSection.tsx`, `core/wg-settings/hubLeads.ts`):
+  whether the hub leads the pull requests of the workgroup, and since when; a setting never set reads off without a
+  time.
+  `GET /v1/workgroups/{wg}/hub-leads` reads `{enabled, set_by, set_at}`; a change sends
+  `PUT /v1/workgroups/{wg}/hub-leads {enabled}` and shows the answer; a refusal is shown in words.
+  Readers see the state without a control.
+  The agent tool shows and sets the same with `agent-platform wg hub-leads --wg <wg_id> [--on|--off]`.
 
 ### 12.9 UI health (early warning, ADR-086 §5)
 

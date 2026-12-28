@@ -163,7 +163,7 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
               />
             )}
             {code !== null && (
-              <pclassName="text-sm text-red-800" role="alert" data-testid="task.links.remove-error" data-code={code}>
+              <p className="text-sm text-red-800" role="alert" data-testid="task.links.remove-error" data-code={code}>
                 {t('ticketing.links.remove-failed', { reason: error(code).title })}
               </p>
             )}

@@ -140,7 +140,7 @@ The lines are those of commit `5b474bac3`.
 | 1106-1107 | A task may have working modes: ways of working a person … | topic `working-modes` | |
 | 1108 | None is on unless a person chose it, or the hub … | topic `working-modes` | |
 | 1109 | While the switch `coordinator_default` is on (`src/agent_hub/features.json`), a new task may … | deleted | changes nothing a session does |
-| 1110 | While the switch `hub_leads_pulls` is on, the hub itself switches `coordinator` … | topic `working-modes` | |
+| 1110 | While the switch `hub_leads_pulls` is on, the hub itself switches `coordinator` … | topic `working-modes` | since 2026-12-28 the workgroup's setting `hub_leads` decides in place of the switch, which is gone (ADR-1417) |
 | 1111-1115 | The context of this session names the modes that are on … | core | section "Working modes" |
 | 1115-1118 | A person chooses a mode in the web, with their agent … | topic `working-modes` | |
 | 1119 | The platform checks the quote against that instruction; … | deleted | enforced: `src/agent_runner/modes/op_prechecks.py` `mode_check` |
@@ -328,7 +328,7 @@ The lines are those of commit `e83726b99`.
 | 383 | Never ask a person for logs. | topic `ci` | |
 | 384 | In DFXswiss/agent never retry CI automatically (the ten-minute budget in CONTRIBUTING.md). | deleted | repository-specific: `CONTRIBUTING.md`; topic `ci` says that a repository may set its own rule |
 | 385 | Fix the cause or report an unrelated failure and leave the retry … | deleted | repository-specific, as the line before |
-| 386-387 | While the switch `hub_leads_pulls` is on, the hub itself starts a light … | deleted | discoverable: the hub does it; a session only learns that it starts none |
+| 386-387 | While the switch `hub_leads_pulls` is on, the hub itself starts a light … | deleted | discoverable: the hub does it; since 2026-12-28 the workgroup's setting `hub_leads` decides, not the switch |
 | 388-389 | In other repositories re-run a run of your pull request with `github.rerun` … | topic `ci` | |
 | 390-391 | Never re-run a run held for Review 1: the repository re-runs it … | topic `reviews-by-comment` | a record leaves no held run: the platform starts the light checks after it |
 | 393-394 | Where records decide (section "Where records decide", case (a)), the platform starts … | topic `ci` | |

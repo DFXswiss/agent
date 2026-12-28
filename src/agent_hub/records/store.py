@@ -57,9 +57,10 @@ Writes
   decision in the caller's transaction. The caller sends the frame `pulls` after its commit when the answer says
   `changed`.
 - `carry_record` (ADR-2930, migration `20261226150000_review_carry`): the copy of a clean review record for a later head
-  that only takes the base branch in, stored under a kind of its own (`lists.CARRIED`) and answered as a review that
-  names the reviewed head (`Record.carried`); written by `agent_hub.pulls.review_carry` alone, two statements in its
-  transaction, and it decides as a review record does (`decide_review`). It opens no to-do.
+  that only takes the base branch in or changes only CSV files (ADR-3588), stored under a kind of its own
+  (`lists.CARRIED`) and answered as a review that names the reviewed head (`Record.carried`); written by
+  `agent_hub.pulls.review_carry` alone, two statements in its transaction, and it decides as a review record does
+  (`decide_review`). It opens no to-do.
 - `insert_visual` (migration `20261223202000_pull_record_visual`): a record of the kind `visual_review` with its clear
   facts (`Visual`, `check_visual`) on the one insert path (`insert_record` with `NewRecord.visual`) in one transaction
   of at most four statements - the organization of the giver's task, the pull request's row held to the end, the record,

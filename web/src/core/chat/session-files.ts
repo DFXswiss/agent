@@ -1,7 +1,7 @@
 // The file changes of one session for their list page (06-web.md section 5.2, HOT-05): the `session.file` events
 // between two events of the workgroup, both included, read newest first page by page (`GET
-// /v1/scopes/{wg}/events?kinds=session.file&task=…&session=…`). The chat shows a run of them as one row with the newest ten
-// and links here with the span of that run. The events are opened by the reader of the page and not stored.
+// /v1/scopes/{wg}/events?kinds=session.file&task=…&session=…`). The chat shows a run of them as one row with the
+// newest ten and links here with the span of that run. The events are opened by the reader of the page and not stored.
 import { parseTime } from '../encoding/time';
 import { eventsBefore } from '../net/pages';
 import type { SignedClient } from '../net/signedFetch';

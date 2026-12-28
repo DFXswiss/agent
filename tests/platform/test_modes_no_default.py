@@ -44,8 +44,9 @@ def test_only_the_ways_of_the_adr_switch_a_mode_on(repo_root: Path) -> None:
     }
     enrol = "src/agent_hub/coordinator/enrol.py"  # the hub leads every pull request (ADR-098 addendum of 2026-12-24)
     assert callers == {"src/agent_hub/modes/choice.py", "src/agent_hub/modes/routes.py", enrol}
-    jobs = (repo_root / "src/agent_hub/coordinator/jobs.py").read_text(encoding="utf-8")
-    assert "if store.leads(context.config.features):" in jobs  # only behind the switch `hub_leads_pulls`
+    wanted = (repo_root / enrol).read_text(encoding="utf-8")
+    # only for a workgroup whose admin set it to lead its pull requests (`hub.wg_hub_leads`, off without a row)
+    assert "AND {hubleads.on('t.wg_id')}" in wanted
     service = (repo_root / "src/agent_hub/tasks/service.py").read_text(encoding="utf-8")
     assert "if modes:" in service  # task creation chooses only the modes the request names
 

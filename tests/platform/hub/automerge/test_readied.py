@@ -19,14 +19,15 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts, ignores, readied, review_columns, standing
+from agent_hub.automerge import hubdecide, hubfacts, ignores, readied, review_columns, standing, unchanged
 from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.merging import requests
 from agent_hub.pulls import derive, handoff
-from agent_hub.pulls.github_app import GitHubAppError
+from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.told import TOLD
+from tests.platform.hub.automerge.test_hubfacts_device_parity import base as base_of
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import built as finished_build
-from tests.platform.hub.automerge.test_hubfacts_requests import HEAD, NUMBER, PULL, REPO, Desk, stored
+from tests.platform.hub.automerge.test_hubfacts_requests import HEAD, NUMBER, PULL, REPO, STORED, Desk, stored
 from tests.platform.hub.automerge.test_hubfacts_told import told_scene
 from tests.platform.hub.automerge.test_hubfacts_unchanged import NEXT, OWN, Lane, red
 from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, _many, _row
@@ -239,6 +240,147 @@ def test_a_counted_approval_is_asked_again(stored: Desk, monkeypatch: pytest.Mon
     assert (facts["draft"], facts["approvals"], now) == (False, 0, draft.scene.clock())
 
 
+def test_an_approval_that_does_not_count_yet_is_asked_again(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #3649: its author may get the right to write. Red before: the facts stayed without the approval."""
+    draft = Readied(stored, monkeypatch, State(pull=DRAFT, reviews=APPROVED))
+    permission = f"/repos/{REPO}/collaborators/person/permission"
+    draft.github.world.answers[permission] = {"permission": "read"}
+    draft.due()
+    draft.build()
+    assert draft.kept()[0]["approvals"] == 0
+    assert readied.DRAFTS.of(draft.key) is None
+    draft.github.world.answers[permission] = {"permission": "write"}
+    draft.out_of_draft()
+    draft.build()
+    facts, now, *_rest = draft.kept()
+    assert (facts["draft"], facts["approvals"], now) == (False, 1, draft.scene.clock())
+
+
+def after_another(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch, between: Callable[[Callable[..., Any]], Any]
+) -> None:
+    """A due build uses the answers another build of its pass asked for, and `between` happens between the two; it gets
+    the build of another pass."""
+    plain = hubfacts.build
+    ran: list[Any] = []
+
+    async def build(read: Any, *args: Any, **named: Any) -> Any:
+        async def alone(own: Any) -> None:
+            with hubfacts.one_build():
+                await plain(own, *args, **named)
+
+        using = hubfacts.USED.set(None)
+        try:
+            await alone(read)
+            await between(alone)
+        finally:
+            hubfacts.USED.reset(using)
+        ran.append(named)
+        return await plain(read, *args, **named)
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    unchanged.UNCHANGED.keep(draft.key, None)  # a renewal would build nothing
+    draft.due()
+    draft.build()
+    assert len(ran) == 1
+
+
+@pytest.mark.parametrize("pushed", [False, True])
+def test_a_shared_answer_of_a_file_counts_from_when_it_was_asked(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch, *, pushed: bool
+) -> None:
+    """Review 1 of #3649, second round: the first build of a pass asked right after the push. Red before: the second one
+    began after the tip settled and was remembered, with the files of before the push."""
+
+    async def settles(_alone: Any) -> None:
+        draft.scene.clock.advance(standing.SETTLES_S + 2)
+
+    if pushed:
+        draft.branch("develop", NEXT)
+    after_another(draft, monkeypatch, settles)
+    assert (readied.DRAFTS.of(draft.key) is None) is pushed
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_rule_that_changed_after_the_build_read_it_is_no_proof(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch, *, changed: bool
+) -> None:
+    """Review 1 of #3649, second round: another build read the new rules meanwhile, so answers about them stand. Red
+    before: they were taken for the ones this build had used."""
+
+    async def rule(alone: Any) -> None:
+        if changed:
+            standing.said("repository_ruleset", b"{}")
+        app: Any = draft.github
+        other = hubfacts.AppRead(app, draft.scene.clock, settled=hubfacts.SETTLED, stands=standing.STANDING)
+        await alone(other)
+
+    after_another(draft, monkeypatch, rule)
+    stood = standing.STANDING.stood(STORED, "develop", draft.scene.clock())
+    assert standing.whole(stood, STORED, "develop")
+    assert (readied.DRAFTS.of(draft.key) is None) is changed
+
+
+def test_a_build_notes_the_oldest_answer_it_used() -> None:
+    used, first = hubfacts.Used(), datetime.now().astimezone()
+    ref = (("ref", "develop"),)
+    for path, query, after in (
+        ("/repos/a/b/contents/one", ref, 5),
+        ("/repos/a/b/contents/two", ref, 0),
+        ("/repos/a/b/contents/three", ref, 9),
+        ("/repos/a/b/pulls/1", (), -60),
+    ):
+        used.note(("one", path, query, 0), first + timedelta(seconds=after), 4)
+    assert used.branches == {"develop": first}
+    assert used.begun == set()  # none of them is about the repository or its rules
+    assert used.current()
+    used.note(("one", "/repos/a/b", (), 0), first, standing.STANDING.begin())
+    assert used.current()
+    used.note(("list", "/repos/a/b/rules/branches/develop", (), 0), first, standing.STANDING.begin() - 1)
+    assert not used.current()
+    assert not used.people
+    used.note(("one", "/repos/a/b/collaborators/person/permission", (), 0), first, 4)
+    assert used.people
+
+
+def test_a_missing_file_is_as_old_as_the_listing_that_says_so() -> None:
+    """Review 1 of #3676: a listing asked right after a push, a file it does not name asked once the tip settled. Red
+    before: the file counted as asked then, for every later build of that tip."""
+    clock, ref, folder = [datetime.now().astimezone()], {"ref": "develop"}, "/repos/a/b/contents/.github"
+    answers: dict[str, Any] = {folder: [{"name": "one.json"}]}
+
+    async def rest(path: str, _params: Any = None, **_named: Any) -> Any:
+        if path not in answers:
+            raise GitHubAppError("not_found", 404)
+        return RestAnswer(answers[path])
+
+    app: Any = SimpleNamespace(rest=rest)
+    stands, settled = standing.STANDING, KeptAnswers()
+    key = (f"missing:{folder}/two.json", (("ref", "develop"),))
+    settled.keep(key, (clock[0].isoformat(), None, ""), 1, 9, 9)  # known to be missing from an earlier pass
+    used, first = hubfacts.Used(), clock[0]
+
+    async def missing(read: Any) -> None:
+        with pytest.raises(GitHubAppError, match="not_found"):
+            await read.get(f"{folder}/two.json", ref)
+
+    async def one_pass() -> None:
+        tips, using = hubfacts.TIPS.set({"develop": NEXT}), hubfacts.USED.set(used)
+        try:
+            read = hubfacts.AppRead(app, lambda: clock[0], settled=settled, stands=stands)
+            await read.get(folder, ref)
+            clock[0] += timedelta(seconds=standing.SETTLES_S + 2)
+            used.branches.clear()
+            await missing(read)
+        finally:
+            hubfacts.USED.reset(using)
+            hubfacts.TIPS.reset(tips)
+
+    asyncio.run(one_pass())
+    assert used.branches == {"develop": first}
+    assert stands.get((f"one:{folder}/two.json", (("ref", "develop"),)), NEXT, clock[0]) is None
+
+
 def test_answers_about_the_repository_that_do_not_all_stand_are_no_proof(
     stored: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -289,12 +431,14 @@ AFTER: dict[str, Callable[[Readied], object]] = {
         draft, checks.run(9, "completed", 6, conclusion="failure", name="test", sha=OWN)
     ),
 }
+BASE_OF = base_of("develop")
 ANSWERS: dict[str, dict[str, Any]] = {
     "a body": {"body": "EN:\nAnother text."},
     "a title": {"title": "Another title"},
     "a label": {"labels": [{"id": 4, "name": "ci", "color": "ededed"}]},
     "a comment": {"comments": 4},
     "still a draft": {"draft": True},
+    "another default branch": {"base": {**BASE_OF, "repo": {**BASE_OF["repo"], "default_branch": "next"}}},
 }
 """What GitHub answers although no delivery of it arrived yet."""
 
