@@ -17,9 +17,10 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   only narrow it. Each `Release` names its `kind`, and every caller names the `kinds` it takes: a list shows both
   programs (`KINDS`), a reader that gives a record to a session asks for the kind of that session's program alone, so no
   release ever reaches a session of the other one. A subscription of the second program an organization owns serves
-  that organization from the moment it is the organization's: the database writes its mirror (the trigger
-  `credential_org_use`). One of the first program does so by the use the client or the login seals into it, which the
-  hub mirrors: a runner from before 2026-12-27 refuses one that names none. An admin's `use` replaces either.
+  that organization from the moment it is the organization's: the database writes its mirror (the triggers
+  `credential_org_use_insert` and `credential_org_use_move`). One of the first program does so by the use the client or
+  the login seals into it, which the hub mirrors: a runner from before 2026-12-27 refuses one that names none. An
+  admin's `use` replaces either.
 - `usable_by(connection, user, platform)`: the rule over the organizations the caller is an active member of
   (`agent_hub.orgs.logs.member_orgs`), without the caller's own records (they are listed as such), newest change
   first, then ID descending - every one, never cut (ADR-788 section 2 l: what a session may be placed on is shown;
