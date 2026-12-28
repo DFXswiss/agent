@@ -1292,6 +1292,15 @@ KEYS = {
 }
 """What the index condition of each index of `INDEXES` holds: by less of its key the index would still be named, but
 give the rows of other sessions or cases too."""
+OWN_OPERATIONS = (
+    "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)"
+    " SELECT gen_random_uuid(), %(org)s, %(wg)s, md5('mt0')::uuid, md5('ms0')::uuid, %(device)s, %(owner)s,"
+    " (ARRAY['github.commit', 'human.question', 'test.run', 'task.complete', 'review.verdict'])[1 + g %% 5],"
+    " (ARRAY['succeeded', 'failed', 'rejected'])[1 + g %% 3], %(now)s - interval '3 days' + make_interval(secs => g)"
+    " FROM generate_series(1, %(own_operations)s) g"
+)
+"""The long history of the measured session, all of it ended before its newest turn: every tenth operation is its own, as
+in the measured scene (`test_earlystop_timing.py`), so its values alone make a scan of the whole table look cheap."""
 
 
 def _filled(database: HubDatabase, now: datetime, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
@@ -1317,6 +1326,7 @@ def _filled(database: HubDatabase, now: datetime, monkeypatch: pytest.MonkeyPatc
             measured=sessions,
         )
         admin.execute(plans._OWN_STEPS, {**values, "steps": SMALL_STEPS})
+        admin.execute(OWN_OPERATIONS, {**values, "own_operations": SMALL_STEPS})
         admin.execute(f"VACUUM ANALYZE {', '.join(plans._SEEDED)}")
     measured = {"session": UUID(sessions[0]), "task": task, "case": case, "sessions": sessions}
     return {"device": device, "org": org, **measured}
@@ -1326,13 +1336,16 @@ def test_every_read_of_the_check_names_its_index_in_its_generic_plan(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Once the server keeps a generic plan for a prepared statement of the check, that plan still reads none of the
-    large tables in a sequential scan and reads the statement's index (`INDEXES`) by its key (`KEYS`), the listing's
-    custom plan as well; both plans answer the same. The job's read of undecided cases stops at one page, bounded by
-    its index condition alone."""
+    large tables in a sequential scan and reads the statement's index (`INDEXES`) by its key (`KEYS`); both plans answer
+    the same. So do the custom plans of the listing and of the reads that bound a session with a long history of
+    operations. The job's read of undecided cases stops at one page, bounded by its index condition alone."""
     now = datetime.now().astimezone() - timedelta(seconds=1)
     ids = _filled(migrated_db, now, monkeypatch)
     statements = plans._statements(ids, now)
     assert set(INDEXES) <= set(statements)
+    custom = {name: statements[name][1] for name in (*plans.CUSTOM, "store._ORDERED", "store._RUNNING")}
+    # the whole history came after this time
+    custom["store._PROGRESS"] = (ids["session"], now - timedelta(days=4), list(store.REFUSED))
     with (
         migrated_db.connect(migrated_db.writer_role, autocommit=True) as default,
         migrated_db.connect(migrated_db.writer_role, autocommit=True) as forced,
@@ -1344,8 +1357,9 @@ def test_every_read_of_the_check_names_its_index_in_its_generic_plan(
         answered = {}
         for name, (statement, params) in statements.items():
             shown = [_plan(forced, statement)]
-            if name in plans.CUSTOM:
-                shown.append("\n".join(row[0] for row in default.execute("EXPLAIN " + statement, params).fetchall()))
+            if name in custom:
+                rows = default.execute("EXPLAIN " + statement, custom[name]).fetchall()
+                shown.append("\n".join(row[0] for row in rows))
             for plan in shown:
                 assert not plans._SCANNED.search(plan), f"{name}\n{plan}"
                 for index in INDEXES.get(name, ()):
