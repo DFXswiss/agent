@@ -426,9 +426,7 @@ def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PL
     op = operation(scene, session)
 
     def attempts() -> list[tuple[Any, ...]]:
-        return scene.desk.rows(
-            "SELECT target::text, state, reason FROM hub.run_placement WHERE operation_id = %s", op
-        )
+        return scene.desk.rows("SELECT target::text, state, reason FROM hub.run_placement WHERE operation_id = %s", op)
 
     def asks() -> int:
         return sum(route == "/v1/device/work-start" for _method, route, _kind, _seconds in recorded)

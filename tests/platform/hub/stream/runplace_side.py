@@ -119,8 +119,10 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
     (home / "tmp").mkdir(parents=True, exist_ok=True)
     machine.workspace = {name: bytes.fromhex(data) for name, data in spec.get("workspace", {}).items()}
     machine.executable = set(spec.get("executable", [])) or None
-    ended = ("running", None) if spec.get("never_ends") else ("exited", 0)
-    machine.scripts["pytest -q"] = (bytes.fromhex(spec["output"]), *ended)
+    machine.scripts["pytest -q"] = (
+        bytes.fromhex(spec["output"]),
+        *(("running", None) if spec.get("never_ends") else ("exited", 0)),
+    )
     machine.free_mib = int(spec.get("free_mib", machine.free_mib))
     if spec["role"] == "source":
 
