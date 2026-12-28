@@ -8,9 +8,15 @@ the rig's hub, and the sessions' reads (`get_operation` through the real `Subage
 
 Before HOT-40 every outbox writer waited for the outbox lock with a pooled connection, so under this load almost every
 connection of the eight waited there (measured: 6.8 of 8 on average) and the rest of the daemon waited for a
-connection - with the pool timeout of this test (3 s) that is `PoolTimeout`. The test fails on any `PoolTimeout`, on a
-read that gets no answer, and on a transaction that runs anything but its outbox write while it holds the outbox lock
-(`UNDER_LOCK`; the server's `pg_locks` and `pg_stat_activity`, sampled). It judges no duration (ADR-3753).
+connection. The test fails on any `PoolTimeout`, on a read that gets no answer, and on a transaction that runs anything
+but its outbox write while it holds the outbox lock (`UNDER_LOCK`; the server's `pg_locks` and `pg_stat_activity`,
+sampled). It judges no duration (ADR-3753).
+
+The pools keep the daemon's own waiting times (`WRITE_WAIT_S`, `READ_WAIT_S`), so a slow machine that makes progress
+fails nothing. They only end a hang: with every connection held by a task that waits for another one, the requests get
+`PoolTimeout` after them, well within the limit per test of `tests/platform/pytest.ini`, which ends any other hang.
+Work under the outbox lock, as before HOT-40, shows in the sampled statements at any speed; so does a holder that waits
+for a row lock of a writer queued behind it, until PostgreSQL ends that deadlock (`deadlock_timeout`, 1 s).
 
 What a holder runs, not how long it holds: the time also counts the holder waiting for the daemon's event loop for its
 next round trip, which the whole process shares. Measured on 2026-12-08 on 4 CPUs: at most 0.17 s, but 0.9 to 1.2 s
@@ -44,7 +50,7 @@ from agent_runner.queries.tools.get_operation import get_operation
 from agent_runner.sessions import records
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.service import SessionService
-from agent_runner.store.pool import open_store, reader, stats, store_size
+from agent_runner.store.pool import open_store, stats, store_size
 from agent_runner.subagents.controller import Subagents
 from agent_runner.sync.outbox import LOCK_ID
 
@@ -62,7 +68,6 @@ ARCHIVE_BYTES = 2 * 1024 * 1024 + 4096
 READS = 4
 TASKS = 21
 """Daemon tasks of a platform device (the default size is one per task plus the sessions' share)."""
-POOL_TIMEOUT_S = 3.0
 UNDER_LOCK = (
     "SELECT pg_advisory_xact_lock(",
     "SELECT GREATEST(COALESCE(MAX(origin_seq), 0),",
@@ -201,11 +206,9 @@ class Load:
 
 
 async def prepared(env: Env, dsn: str, guest: LoadGuest | None = None) -> tuple[Load, HubContexts]:
-    """The daemon's pools (default size, short pool timeout), 30 working sessions and their exports."""
+    """The daemon's pools (default size, their own waiting times), 30 working sessions and their exports."""
     await env.context.pool.close()
     pool = await open_store(dsn, store_size(None, TASKS), log=io.StringIO())
-    pool.timeout = POOL_TIMEOUT_S
-    reader(pool).timeout = POOL_TIMEOUT_S
     env.context.pool = pool
     guest = guest or LoadGuest()
     pk = await setup(env, guest=guest)
