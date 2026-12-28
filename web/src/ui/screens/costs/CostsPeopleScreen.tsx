@@ -55,14 +55,7 @@ export function CostsPeopleScreen() {
       onLoadMore={read.loadMore}
       intro={
         <>
-          <CostBar
-            org={org}
-            current="people"
-            state={state}
-            bucket={null}
-            refused={read.refused}
-            reload={read.reload}
-          />
+          <CostBar org={org} current="people" state={state} bucket={null} refused={read.refused} reload={read.reload} />
           <StaleFailure read={read} />
         </>
       }

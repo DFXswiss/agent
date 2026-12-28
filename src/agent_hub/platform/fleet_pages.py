@@ -336,6 +336,15 @@ def _invalid(name: str) -> HubError:
     return HubError("request_invalid", detail={"pointers": [f"/{name}"]})
 
 
+def _search(text: str | None) -> str | None:
+    """The text of `q` as the names are compared, None without one (`400 request_invalid` for one out of its form)."""
+    if text is None:
+        return None
+    if len(text) > SEARCH_MAX or not text.strip() or _SEPARATOR in text:
+        raise _invalid("q")
+    return text.strip().casefold()
+
+
 def asked(*, part: str | None, before: str | None, limit: str | None, **given: str | None) -> Asked | None:
     """The request of the query parameters, None without one. `400 request_invalid` at the first parameter its part does
     not take (`_PARAMETERS`) or whose value is none of its own."""
@@ -368,9 +377,7 @@ def asked(*, part: str | None, before: str | None, limit: str | None, **given: s
         raise _invalid("dir")
     if "state" in named and _STATE.fullmatch(named["state"]) is None:
         raise _invalid("state")
-    search = named.get("q")
-    if search is not None and (len(search) > SEARCH_MAX or not search.strip() or _SEPARATOR in search):
-        raise _invalid("q")
+    search = _search(named.get("q"))
     try:
         device = parse_uuid(named.get("device"))
     except ValueError:
@@ -385,7 +392,7 @@ def asked(*, part: str | None, before: str | None, limit: str | None, **given: s
         attention="attention" in named,
         sort=named.get("sort"),
         descending=named.get("dir") == "desc",
-        search=None if search is None else search.strip().casefold(),
+        search=search,
         group=named.get("group"),
         state=named.get("state"),
     )

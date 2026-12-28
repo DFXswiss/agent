@@ -24,7 +24,7 @@ export const LIST_IDS = [
   'members.invites',
   'devices',
   'devices.invites',
-  // the VMs of the user's workgroups on one device with their sessions and work VMs, the page of the device
+  // the VMs of the workgroups of the user on one device with their sessions and work VMs, the page of the device
   'devices.vms',
   'workgroups',
   // the outdated VMs of one workgroup with what holds each, and the sessions a switch concerns

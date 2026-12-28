@@ -875,7 +875,8 @@ def test_the_first_people_come_without_the_entries(meter: Meter, monkeypatch: py
     _row(meter, further, writer, user=writer.id, session=session, tokens=200)
     _row(meter, primary, writer, user=agent, session=session, tokens=100)
     whole = _usage(writer, "period=week")
-    assert "subscriptions_total" not in whole and "subscriptions_total" not in whole["people"][0]
+    assert "subscriptions_total" not in whole
+    assert "subscriptions_total" not in whole["people"][0]
     first = _usage(writer, "period=week&people=1")
     assert first == {
         "period": "week",

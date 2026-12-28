@@ -4637,7 +4637,8 @@
    "/properties/images/maxItems": "page",
    "/properties/orgs/maxItems": "page",
    "/properties/vms/maxItems": "page",
-   "/properties/entries/maxItems": "page"
+   "/properties/entries/maxItems": "page",
+   "/properties/waiting/maxItems": "page"
   },
   "contracts/api/platform-github-capacity-breakdown.response.json": {
    "/$defs/part/properties/callers/maxItems": "page",

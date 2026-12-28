@@ -177,8 +177,7 @@ export function treeBuilder(input: TreeInput, cut: Cut | null = null): Builder {
     });
     if (!open) return;
     // a VM whose sessions are not read yet says nothing: the hub's number stands in its row
-    if (count === 0)
-      rows.push({ kind: 'none', key: `ns ${item.vm_id}`, level: level + 1, of: 'vm', id: item.vm_id });
+    if (count === 0) rows.push({ kind: 'none', key: `ns ${item.vm_id}`, level: level + 1, of: 'vm', id: item.vm_id });
     for (const child of firstOf(node.sessions, cut)) session(child, level + 1, item.vm_id);
     linkAll({ rows, cut }, count, item.vm_id, `as ${item.vm_id}`, level + 1);
   };

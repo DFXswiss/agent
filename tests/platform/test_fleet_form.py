@@ -18,6 +18,7 @@ TEXTS = frozenset({"description", "$comment", "title", "examples"})
 FORMS = {
     1: "e57c2a1678aab01824513f225e06b6641b22fb0966a00dff962fb7c5eab2b393",
     2: "36ae9bfb9783ee6a81de0daffc9b3a5169d1ecb8df2e556d78b6f1542847e857",
+    3: "782b9b1868e564cf961fb0f985b269f219d1bb6c2ed28052f6701833459a4824",
 }
 """The form -> the digest of the contract's fields and of every definition they name, without the texts."""
 

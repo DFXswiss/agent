@@ -93,7 +93,12 @@ describe('passkey list', () => {
   });
 
   it('reads one page of GET /v1/me/passkeys with its cursor and the total of the hub', async () => {
-    const good = { credential_id: 'Y3JlZA', created_at: '2026-11-21T12:00:00.000Z', last_used_at: null, prf_seen: true };
+    const good = {
+      credential_id: 'Y3JlZA',
+      created_at: '2026-11-21T12:00:00.000Z',
+      last_used_at: null,
+      prf_seen: true,
+    };
     const request = vi.fn().mockResolvedValue({ passkeys: [good, null], next_before: 'b', total: 12 });
     const page = await loadPasskeys({ request }, null, 10);
     expect(page.rows.map((row) => row.credentialId)).toEqual(['Y3JlZA']);

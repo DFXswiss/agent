@@ -314,7 +314,7 @@ def narrowed(
             found[name] = parse_uuid(value)
         except ValueError:
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
-    narrow = Narrow(**found)
+    narrow = Narrow(session=found["session"], task=found["task"], subscription=found["subscription"])
     if by_session is not None:
         narrow = replace(narrow, most=_number("by_session", by_session, BY_SESSION_MAX, fits=narrow.lists))
     if people is not None:

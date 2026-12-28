@@ -28,7 +28,11 @@ const itemKey = (item: Item) => entryKey(item.row);
 const itemAttributes = (item: Item) => entryAttributes(item.row);
 
 export function MemberAccessScreen() {
-  const { org, member, kind: named } = useParams() as {
+  const {
+    org,
+    member,
+    kind: named,
+  } = useParams() as {
     readonly org: string;
     readonly member: string;
     readonly kind: string;

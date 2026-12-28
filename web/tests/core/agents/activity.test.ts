@@ -39,10 +39,6 @@ describe('loadAccountAudit', () => {
     });
     await loadAccountAudit(client, 'c');
     await loadAccountAudit(client, null, 10);
-    expect(targets).toEqual([
-      '/v1/me/audit?limit=100',
-      '/v1/me/audit?limit=100&before=c',
-      '/v1/me/audit?limit=10',
-    ]);
+    expect(targets).toEqual(['/v1/me/audit?limit=100', '/v1/me/audit?limit=100&before=c', '/v1/me/audit?limit=10']);
   });
 });

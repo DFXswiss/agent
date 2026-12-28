@@ -150,7 +150,7 @@ export function SubscriptionCard({
   const reason = useReason();
   const refusal = useRefusal();
   const adminOf = useAdminOrgs();
-  const { id, owned } = item;
+  const { owned } = item;
   const [open, setOpen] = useState<Open>('none');
   const busy = open !== 'none';
   useEffect(() => {

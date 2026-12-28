@@ -80,10 +80,7 @@ const title = (t: CredWorld, task: string, text: string, seq: number): EventEntr
   body: { title: text },
 });
 
-async function world(
-  people: (t: CredWorld) => unknown[],
-  at = `/subscriptions/usage/${SUB}`,
-): Promise<CredWorld> {
+async function world(people: (t: CredWorld) => unknown[], at = `/subscriptions/usage/${SUB}`): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));

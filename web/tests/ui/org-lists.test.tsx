@@ -48,12 +48,6 @@ function show(node: ReactNode) {
   );
 }
 
-/** Rendered rows and the list's own counts. */
-function shown(testId: string) {
-  const list = screen.getByTestId(testId);
-  return { rows: list.querySelectorAll(':scope > li').length, total: list.dataset.total, shown: list.dataset.shown };
-}
-
 const member = (id: string, i: number): MemberRow => ({
   id,
   name: `Member ${i}`,
@@ -121,9 +115,7 @@ describe('organization lists at volume', () => {
       complete: true,
       workStates: true as const,
     };
-    show(
-      <MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} allTo="/all" />,
-    );
+    show(<MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} allTo="/all" />);
     // `by_work_state.waiting` alone (the merge state is not added); open and running are the hub's `open` and `active`
     expect(screen.getAllByTestId('members.item.waiting').map((cell) => cell.textContent)).toEqual([
       '0 waiting',
@@ -153,9 +145,7 @@ describe('organization lists at volume', () => {
       ]),
       complete: true,
     };
-    show(
-      <MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} allTo="/all" />,
-    );
+    show(<MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} allTo="/all" />);
     const open = () => screen.getAllByTestId('members.item.open').map((cell) => cell.textContent);
     expect(open()).toEqual(['0 open', '4 open', '7 open']);
     expect(screen.getAllByTestId('members.item.running').map((cell) => cell.textContent)).toEqual([

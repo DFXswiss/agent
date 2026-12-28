@@ -88,11 +88,7 @@ export function MailboxCard({ item: { mailbox: item, known, onChanged } }: RowPr
     </button>
   );
   return (
-    <article
-      className="flex min-w-0 flex-col gap-2 py-2"
-      data-testid={`mbcard.${item.id}`}
-      data-name={item.name ?? ''}
-    >
+    <article className="flex min-w-0 flex-col gap-2 py-2" data-testid={`mbcard.${item.id}`} data-name={item.name ?? ''}>
       <p className="font-semibold">{item.name ?? t('mailbox.unnamed')}</p>
       {item.primary && !provider && (
         <p className="self-start rounded bg-gray-100 px-2 text-sm" data-testid="mbcard.primary">

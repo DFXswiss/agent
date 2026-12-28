@@ -57,9 +57,7 @@ export function DisconnectDialog(props: {
       busy={busy}
       onClose={onClose}
     >
-      <p data-testid="agents.dialog.body">
-        {target === 'all' ? t('agents.dialog.all-body') : t('agents.dialog.body')}
-      </p>
+      <p data-testid="agents.dialog.body">{target === 'all' ? t('agents.dialog.all-body') : t('agents.dialog.body')}</p>
       {held && (
         <p className="font-semibold" data-testid="agents.dialog.held">
           {t('agents.dialog.held')}

@@ -539,8 +539,7 @@ describe('workgroup screen', () => {
         golden_version: 'g2',
         golden_built_at: since,
         state: 'waiting',
-        holds:
-          i === 0 ? sessions.map((session_id) => ({ reason: 'checkpoint_impossible', session_id, since })) : [],
+        holds: i === 0 ? sessions.map((session_id) => ({ reason: 'checkpoint_impossible', session_id, since })) : [],
         sessions: i === 0 ? sessions : [],
         status: i === 0 ? 'held' : 'moves',
         without_state: i === 0 ? sessions.map((session_id) => ({ session_id, checkpoint_at: null })) : [],
@@ -582,8 +581,7 @@ describe('workgroup screen', () => {
     expect(w.client.of(read).at(-1)!.target).toBe(`/v1/workgroups/${one}`);
     // "Switch now" of the VM the row no longer names, once per VM
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
-    const last = () =>
-      screen.getAllByTestId('workgroups.vms.item').filter((item) => item.dataset.vm === 'vm-00000010');
+    const last = () => screen.getAllByTestId('workgroups.vms.item').filter((item) => item.dataset.vm === 'vm-00000010');
     await waitFor(() => expect(last()).toHaveLength(1));
     const route = `POST /v1/workgroups/${one}/vms/vm-00000010/switch`;
     w.client.on(route, () => ({ requested: true, requested_at: since, upgrade: vms[10]!.upgrade }));
@@ -612,9 +610,7 @@ describe('workgroup screen', () => {
       without_state: [],
     };
     const vms = [{ vm_id: 'vm-aaaaaaaa', state: 'stopped', sessions: 0, upgrade }];
-    w.client.on(`GET /v1/workgroups/${one}`, (_body, target) =>
-      outdatedAnswer(w.others.dev1.id, vms, String(target)),
-    );
+    w.client.on(`GET /v1/workgroups/${one}`, (_body, target) => outdatedAnswer(w.others.dev1.id, vms, String(target)));
     mount(w, at, `/o/${w.org}/workgroups/${one}/vms`);
     await waitFor(() => expect(screen.getAllByTestId('workgroups.vms.item')).toHaveLength(13));
     // the menu stands on the first row of the VM only

@@ -659,9 +659,7 @@ const cellsOf = (t: T): Readonly<Record<'action' | 'result' | 'actor' | 'target'
     );
   },
   wg: (item) =>
-    item.row.wg_id === null ? null : (
-      <span data-testid="audit.row.wg">{item.wg ?? t('names.workgroup.unknown')}</span>
-    ),
+    item.row.wg_id === null ? null : <span data-testid="audit.row.wg">{item.wg ?? t('names.workgroup.unknown')}</span>,
   detail: (item) => <AuditDetail org={item.org} row={item.row} />,
 });
 

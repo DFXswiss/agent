@@ -50,9 +50,7 @@ describe('the tables of the overview', () => {
       real_micro_usd: real,
       computed_micro_usd: computed,
     });
-    open(COSTS, () =>
-      overview({ topTasks: [task(TASK_B, 42, 5, 3), task(TASK_A, 7, 1, 9)], extra: whole(2) }),
-    );
+    open(COSTS, () => overview({ topTasks: [task(TASK_B, 42, 5, 3), task(TASK_A, 7, 1, 9)], extra: whole(2) }));
     const tasks = () => screen.getAllByTestId('costs.task.row').map((row) => row.dataset.task);
     await waitFor(() => expect(tasks()).toEqual([TASK_B, TASK_A]));
     for (const [column, order] of [

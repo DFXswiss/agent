@@ -170,42 +170,44 @@ export function usePasskeys(limit: number): PasskeyRows {
   return {
     list,
     columns,
-    notice: said === null ? null : (
-      <p role="status" className="text-sm text-gray-700" data-testid="passkeys.notice">
-        {said}
-      </p>
-    ),
-    dialog: removing === null ? null : (
-      <Dialog
-        title={t('passkeys.remove.title')}
-        testId="passkeys.remove-dialog"
-        busy={busy}
-        onClose={() => setRemoving(null)}
-      >
-        <p>
-          {removing.credentialId === app.credentialId ? t('passkeys.remove.body-current') : t('passkeys.remove.body')}
+    notice:
+      said === null ? null : (
+        <p role="status" className="text-sm text-gray-700" data-testid="passkeys.notice">
+          {said}
         </p>
-        <DialogActions>
-          <button
-            type="button"
-            className={DIALOG_BUTTON}
-            onClick={() => setRemoving(null)}
-            disabled={busy}
-            data-testid="passkeys.remove.cancel"
-          >
-            {t('passkeys.remove.cancel')}
-          </button>
-          <button
-            type="button"
-            className="min-h-11 rounded bg-red-800 px-4 font-semibold text-white disabled:opacity-60"
-            onClick={() => void remove(removing)}
-            disabled={busy}
-            data-testid="passkeys.remove.confirm"
-          >
-            {t('passkeys.remove.confirm')}
-          </button>
-        </DialogActions>
-      </Dialog>
-    ),
+      ),
+    dialog:
+      removing === null ? null : (
+        <Dialog
+          title={t('passkeys.remove.title')}
+          testId="passkeys.remove-dialog"
+          busy={busy}
+          onClose={() => setRemoving(null)}
+        >
+          <p>
+            {removing.credentialId === app.credentialId ? t('passkeys.remove.body-current') : t('passkeys.remove.body')}
+          </p>
+          <DialogActions>
+            <button
+              type="button"
+              className={DIALOG_BUTTON}
+              onClick={() => setRemoving(null)}
+              disabled={busy}
+              data-testid="passkeys.remove.cancel"
+            >
+              {t('passkeys.remove.cancel')}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded bg-red-800 px-4 font-semibold text-white disabled:opacity-60"
+              onClick={() => void remove(removing)}
+              disabled={busy}
+              data-testid="passkeys.remove.confirm"
+            >
+              {t('passkeys.remove.confirm')}
+            </button>
+          </DialogActions>
+        </Dialog>
+      ),
   };
 }

@@ -1076,7 +1076,7 @@ of nulls beside that number when none follows. The open ones come from the index
 
 
 def of_device(
-    connection: Connection, org: UUID, user: UUID, now: datetime, part: Part, online_seconds: int
+    connection: Connection, org: UUID, user: UUID, now: datetime, part: Part, *, online_seconds: int
 ) -> dict[str, Any]:
     """`part=device`: a device of the org as the overview shows it, and one page of the VMs the member sees on it, each
     with the number of its visible sessions, but not the sessions themselves. `404 not_found` for a device that is not

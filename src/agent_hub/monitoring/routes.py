@@ -85,7 +85,7 @@ def _overview(context: HubContext, user: UUID, org: UUID, part: read.Part | None
             return read.of_vm(connection, org, user, context.clock(), part)
         online = context.config.device_online_seconds
         if part is not None:
-            return read.of_device(connection, org, user, context.clock(), part, online)
+            return read.of_device(connection, org, user, context.clock(), part, online_seconds=online)
         return read.overview(connection, org, user, context.clock(), online)
 
 

@@ -238,8 +238,7 @@ export async function loadOrgDevices(
   const filters: Readonly<Record<string, string>> = retired === undefined ? {} : { retired };
   const page = await readHubPage(context.client, path, 'devices', before, limit, filters);
   if (!page.items.every(isHubDevice)) throw new HubError('unavailable', 200);
-  const asked = (row: HubDevice) =>
-    retired === undefined || ((row.retired ?? null) !== null) === (retired === 'only');
+  const asked = (row: HubDevice) => retired === undefined || ((row.retired ?? null) !== null) === (retired === 'only');
   return {
     rows: page.items.map(hubDevice).filter(asked),
     nextBefore: page.nextBefore,

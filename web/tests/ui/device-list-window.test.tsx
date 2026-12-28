@@ -168,8 +168,7 @@ describe('the detail beside the page', () => {
       vm: { vm_id: id, wg_id: null, latest: null },
       sessions: Array.from({ length: sessions }, (_, index) => session(`${id}-s${index}`)),
     }) as unknown as VmNode;
-  const node = (vms: VmNode[]) =>
-    ({ device: { device_id: 'd1', latest: null }, vms }) as unknown as DeviceNode;
+  const node = (vms: VmNode[]) => ({ device: { device_id: 'd1', latest: null }, vms }) as unknown as DeviceNode;
   const input = (device: DeviceNode, opened: string[]): TreeInput => ({
     tree: { devices: [device], vms: [], sessions: [] } as unknown as TreeInput['tree'],
     workvms: [],
@@ -219,8 +218,7 @@ describe('the detail beside the page', () => {
 
 describe('the total of a page', () => {
   it('is the number of the hub, and none past the bound of its count or in another form', () => {
-    const total = (value: unknown) =>
-      pageTotal({ total: value });
+    const total = (value: unknown) => pageTotal({ total: value });
     expect(total(0)).toEqual({ total: 0 });
     expect(total(10_000)).toEqual({ total: 10_000 });
     for (const other of [undefined, null, 10_001, -1, 1.5, '12']) expect(total(other)).toEqual({});

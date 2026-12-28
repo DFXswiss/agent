@@ -522,6 +522,15 @@ def _after_mutation(browser: Any, mutation: Mutation, per_warm: int) -> dict[str
     return answer
 
 
+def _pages(browser: Any) -> None:
+    """What the first page and the page of one device ask, in every order of the first page (`fleet_pages`)."""
+    device = _get(browser)["devices"][0]["device_id"]
+    asked = [{"part": "overview", "limit": "10", "sort": sort, "dir": "desc"} for sort in fleet_pages.SORTS]
+    asked += [{"part": "overview", "limit": "10", "state": "restricted"}, {"part": "device", "device": device}]
+    for params in asked:
+        assert browser.get(ROUTE, params=params).status_code == 200, params
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
 def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
@@ -572,15 +581,7 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     per_warm, rest = divmod(_statement_count() - after_cold, TRIES)
     assert rest == 0
 
-    def pages() -> None:
-        # what the first page and the page of one device ask, in every order of the first page (`fleet_pages`)
-        device = _get(browser)["devices"][0]["device_id"]
-        asked = [{"part": "overview", "limit": "10", "sort": sort, "dir": "desc"} for sort in fleet_pages.SORTS]
-        asked += [{"part": "overview", "limit": "10", "state": "restricted"}, {"part": "device", "device": device}]
-        for params in asked:
-            assert browser.get(ROUTE, params=params).status_code == 200, params
-
-    phases.run("pages", pages)
+    phases.run("pages", lambda: _pages(browser))
     # the clients in processes of their own over a socket, as browsers are, each checking every request and answer
     # inside its call: a client in the hub's own process would spend the hub's interpreter on its own checks
     with served(hub.app) as url:

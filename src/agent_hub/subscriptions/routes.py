@@ -262,6 +262,22 @@ def _choice(
     return asked
 
 
+def _sealed(
+    connection: Any,
+    org: UUID,
+    held: Sequence[records.Identity],
+    *,
+    every: bool,
+    of: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """`records` and `addresses` of `records=sealed`: of every held record, or with `of` of those among these rows;
+    without `every` the records of the first program alone."""
+    ids = None if of is None else {str(row["id"]) for row in of if "id" in row}
+    kept = [item for item in held if (every or item.kind == KIND) and (ids is None or str(item.id) in ids)]
+    found = addresses.org_addresses(connection, org, None if ids is None else sorted(ids))
+    return {"records": onelist.sealed(kept), "addresses": found}
+
+
 LISTS = ("subscriptions", "shared")
 """The lists of `GET /v1/me/subscriptions` a request with `part` reads page by page."""
 
@@ -1084,10 +1100,7 @@ async def get_org_subscriptions(
                 )
             if wanted.part is not None:
                 if sealed:
-                    ids = {str(row["id"]) for row in lists[wanted.part] if "id" in row}
-                    kept = [item for item in held if (one or item.kind == KIND) and str(item.id) in ids]
-                    lists["records"] = onelist.sealed(kept)
-                    lists["addresses"] = addresses.org_addresses(connection, found, sorted(ids))
+                    lists |= _sealed(connection, found, held, every=one, of=lists[wanted.part])
                 return lists, []
         else:
             read = onelist.read(connection, found, now, held)  # every row once, for the list and for what asks
@@ -1099,13 +1112,9 @@ async def get_org_subscriptions(
         due = orgowned.rotation_due(connection, found, root)
         platform = platform_state(connection, root)
         asking, unchecked = summary.org_asking(connection, found, platform, now, programs=programs, found=read)
-        if sealed and one and wanted is not None:
-            ids = {str(row["id"]) for row in lists["subscriptions"]}
-            lists["records"] = onelist.sealed([item for item in held if str(item.id) in ids])
-            lists["addresses"] = addresses.org_addresses(connection, found, sorted(ids))
-        elif sealed:
-            lists["records"] = onelist.sealed([item for item in held if one or item.kind == KIND])
-            lists["addresses"] = addresses.org_addresses(connection, found)
+        if sealed:
+            listed = lists["subscriptions"] if one and wanted is not None else None
+            lists |= _sealed(connection, found, held, every=one, of=listed)
         shown = None if wanted is None else wanted.limit
         answer = {
             **lists,

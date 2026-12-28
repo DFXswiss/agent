@@ -725,8 +725,11 @@ def test_a_page_of_one_list_of_the_summary_names_its_wrong_parameter(keys: Keys)
 def test_the_first_holds_of_the_summary_name_their_number_and_the_next_page() -> None:
     """`holds` bounds the organizations of the summary, the most held tasks first and then by ID; the cursor is the one
     `part=urgency_holds` reads, and a list that fits has none."""
-    orgs = [{"org_id": f"0193000d-0000-7000-8000-{index:012x}", "held": 1 + index % 3} for index in range(12)]
-    held = {"thresholds": {"low": 10.0}, "orgs": sorted(orgs, key=lambda item: (-item["held"], item["org_id"]))}
+    orgs: list[dict[str, Any]] = [
+        {"org_id": f"0193000d-0000-7000-8000-{index:012x}", "held": 1 + index % 3} for index in range(12)
+    ]
+    orgs.sort(key=lambda item: (-item["held"], item["org_id"]))
+    held: dict[str, Any] = {"thresholds": {"low": 10.0}, "orgs": orgs}
     first = summary.first_holds(held, 10)
     assert (first["thresholds"], first["orgs"], first["orgs_total"]) == (held["thresholds"], held["orgs"][:10], 12)
     part = summary.Part("urgency_holds", 10, first["next_before"], False, None, None, summary.SORTS[0])

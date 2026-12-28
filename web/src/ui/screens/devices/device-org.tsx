@@ -66,10 +66,7 @@ export function useHubDevices(
 ): PagedList<HubDevice> {
   const { app } = useAppEnv();
   const tick = useTick(poll);
-  const read = useCallback(
-    (before: string | null) => loadOrgDevices(app.tasks, org, before, query),
-    [app, org, query],
-  );
+  const read = useCallback((before: string | null) => loadOrgDevices(app.tasks, org, before, query), [app, org, query]);
   return usePagedList(read, hubKey, `${head}/${tick}`, head !== null);
 }
 
@@ -132,9 +129,7 @@ export function DeviceDialogs({ view }: { readonly view: DeviceOrg }) {
     case 'assign':
       return <AssignPlatformDialog org={org} state={state} directory={directory} onClose={onClose} />;
     case 'to-wg':
-      return (
-        <AssignToWorkgroupDialog org={org} row={open.row} state={state} directory={directory} onClose={onClose} />
-      );
+      return <AssignToWorkgroupDialog org={org} row={open.row} state={state} directory={directory} onClose={onClose} />;
     case 'rename':
       return <RenameDialog org={org} row={open.row} onClose={onClose} />;
     case 'assign-org':

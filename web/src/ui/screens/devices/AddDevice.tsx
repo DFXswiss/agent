@@ -257,7 +257,5 @@ export function DeviceInvites(props: {
 }) {
   const label = useInviteLabel(props.state, props.directory);
   // the list follows the log: a new, revoked or accepted invitation changes its head
-  return (
-    <OpenInvites org={props.org} version={props.state.head} label={label} allTo={deviceInvitesPath(props.org)} />
-  );
+  return <OpenInvites org={props.org} version={props.state.head} label={label} allTo={deviceInvitesPath(props.org)} />;
 }

@@ -2039,13 +2039,7 @@ function DeviceDetail(
       <DeviceWorkStarts device={device} />
 
       <h2 className="font-semibold">{t('platform-fleet.vms')}</h2>
-      <FilterBar
-        filters={filters}
-        values={values}
-        onChange={set}
-        onReset={reset}
-        testId="platform-fleet.vms.filter"
-      />
+      <FilterBar filters={filters} values={values} onChange={set} onReset={reset} testId="platform-fleet.vms.filter" />
       {/* the page reads the first VMs of each group alone, so the search over all of them is on their list page */}
       <Link
         className={`${LINK} self-start`}

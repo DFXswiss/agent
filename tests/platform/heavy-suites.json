@@ -2466,7 +2466,6 @@
         "web/tests/ui/device*",
         "web/tests/ui/platform-*",
         "web/tests/ui/workvm*",
-        "web/tests/ui/vm-*",
         "web/tests/ui/mac*"
       ]
     },
@@ -3029,7 +3028,8 @@
       "web/tests/ui/platform-fleet-charts.test.tsx"
     ],
     "web/src/core/platform/fleet-view.ts": [
-      "web/tests/core/platform/fleet-view.test.ts"
+      "web/tests/core/platform/fleet-view.test.ts",
+      "web/tests/ui/platform-fleet.test.tsx"
     ],
     "web/src/core/platform/fleet.ts": [
       "web/tests/core/platform/fleet.test.ts"
@@ -3039,8 +3039,7 @@
     ],
     "web/src/core/platform/invites.ts": [
       "web/tests/core/platform/invites.test.ts",
-      "web/tests/ui/platform-invites.test.tsx",
-      "web/tests/ui/org-lists.test.tsx"
+      "web/tests/ui/platform-invites.test.tsx"
     ],
     "web/src/core/platform/work-starts.ts": [
       "web/tests/core/platform/work-starts.test.ts"

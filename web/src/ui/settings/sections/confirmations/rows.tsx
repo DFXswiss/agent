@@ -166,16 +166,14 @@ export function useConfirmations(limit: number, active = true) {
   const { rows, code } = list;
   const items = useMemo(
     () =>
-      (rows ?? []).map(
-        (row): ConfirmationItem => ({
-          row,
-          agent:
-            agents.entries?.find((entry) => entry.agentId === row.agentId)?.label?.name ??
-            t('confirmations.agent-unknown'),
-          busy,
-          onAct: (asked, confirm) => void act(asked, confirm),
-        }),
-      ),
+      (rows ?? []).map((row): ConfirmationItem => ({
+        row,
+        agent:
+          agents.entries?.find((entry) => entry.agentId === row.agentId)?.label?.name ??
+          t('confirmations.agent-unknown'),
+        busy,
+        onAct: (asked, confirm) => void act(asked, confirm),
+      })),
     [rows, agents, busy, act, t],
   );
   return { list, items, notice: notice ?? (code === null ? null : error(code).title) };

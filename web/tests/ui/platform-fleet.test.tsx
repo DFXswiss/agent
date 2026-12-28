@@ -1667,7 +1667,10 @@ describe('platform overview: one device', () => {
       const query = new URL(`https://hub.invalid${target}`).searchParams;
       return query.has('before')
         ? page([vmJson('vm-00000003', { org_id: null, wg_id: null })], null)
-        : page([vmJson('vm-00000001', { org_id: w.org }), vmJson('vm-00000002', { org_id: null, wg_id: null })], 'next');
+        : page(
+            [vmJson('vm-00000001', { org_id: w.org }), vmJson('vm-00000002', { org_id: null, wg_id: null })],
+            'next',
+          );
     });
     const { router } = mount(w, at, `/platform/fleet/${DEVICE}/vms?group=agent&state=running`);
     expect(await screen.findAllByTestId('platform-fleet.vm')).toHaveLength(2);
@@ -3475,9 +3478,7 @@ describe('platform overview: short names, the model below them and the rows of a
     expect(within(row(0)).getByRole('img', { name: 'Load of runner-02: 10 %' })).toBeInTheDocument();
     // the other four come onto the page with the highest load first
     sortBy('load');
-    await waitFor(() =>
-      expect([5, 6].map((index) => link(index).textContent)).toEqual(['runner-06', 'runner-07']),
-    );
+    await waitFor(() => expect([5, 6].map((index) => link(index).textContent)).toEqual(['runner-06', 'runner-07']));
     // a label without hardware has no title
     expect(link(5)).not.toHaveAttribute('title');
     expect(model(5)).toHaveTextContent(/^Mac Studio M4 Max$/);

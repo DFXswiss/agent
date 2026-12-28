@@ -453,7 +453,10 @@ describe('the cases of the review', () => {
     async function personReads() {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
       const pending: { resolve: (value: unknown) => void; reject: (failure: unknown) => void }[] = [];
-      open(`/o/${ORG}/costs/people/${BOB}/tasks`, () => new Promise((resolve, reject) => pending.push({ resolve, reject })));
+      open(
+        `/o/${ORG}/costs/people/${BOB}/tasks`,
+        () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+      );
       await waitFor(() => expect(pending).toHaveLength(1));
       await act(async () => pending[0]!.resolve(personAnswer(BOB, [personTask(task(1), 1, true)])));
       await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #1'));

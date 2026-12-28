@@ -50,12 +50,7 @@ export function cardOf(row: DeviceRow, context: CardContext, input: TreeInput | 
 
 /** The rows of the detail: the card and, while it is open, the VMs of the user's workgroups on the device, at most ten
  *  entries per opened level (`Cut`) - "No VMs" for a device the overview does not list. */
-export function detailRows(
-  org: string,
-  row: DeviceRow,
-  context: CardContext,
-  input: TreeInput | null,
-): DetailRow[] {
+export function detailRows(org: string, row: DeviceRow, context: CardContext, input: TreeInput | null): DetailRow[] {
   const card = cardOf(row, { ...context, detail: true }, input);
   if (input === null || !card.open) return [card];
   const node = input.tree.devices.find((found) => found.device.device_id === row.id);
@@ -88,11 +83,7 @@ function OpenVm(props: { readonly org: string; readonly vm: string; readonly dat
 }
 
 /** The detail in the dialog of the device table (one mount per device). */
-export function DeviceDetail(props: {
-  readonly org: string;
-  readonly row: DeviceRow;
-  readonly context: CardContext;
-}) {
+export function DeviceDetail(props: { readonly org: string; readonly row: DeviceRow; readonly context: CardContext }) {
   const { org, row, context } = props;
   const { t } = useI18n();
   const data = useDeviceDetail(org, row.id);

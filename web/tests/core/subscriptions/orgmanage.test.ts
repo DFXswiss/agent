@@ -98,9 +98,7 @@ describe("the organization's subscriptions of both providers", () => {
     const found = await loadOrgManaged(now.t.context, now.t.org, true);
     expect(found.items.map((item) => item.id)).toEqual([2, 10, 9, 8, 7, 6, 5, 4, 3, 1].map(seat));
     expect(found).toMatchObject({ primaryHeld: true, numbers: { total: 12, waiting: 1 } });
-    expect(now.t.client.of(list(now.t.org)).map((call) => call.target)).toEqual([
-      `${path}&sort=attention&limit=10`,
-    ]);
+    expect(now.t.client.of(list(now.t.org)).map((call) => call.target)).toEqual([`${path}&sort=attention&limit=10`]);
     // a hub without the pages names every one, and the first ones of its list are shown
     const before = await loadOrgManaged(older.t.context, older.t.org, true);
     expect(before.items).toHaveLength(10);

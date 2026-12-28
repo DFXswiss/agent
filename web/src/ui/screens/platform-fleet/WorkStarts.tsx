@@ -129,8 +129,7 @@ function Oldest({ starts }: { readonly starts: WorkStarts }) {
   );
 }
 
-const stateOf = (total: number | null): string =>
-  total === null ? 'unreported' : total === 0 ? 'none' : 'waiting';
+const stateOf = (total: number | null): string => (total === null ? 'unreported' : total === 0 ? 'none' : 'waiting');
 
 /** What the section says in one line, open or closed: on how many devices starts wait, as the hub counts them. */
 function useSummary(total: number | null): string {

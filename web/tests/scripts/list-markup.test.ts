@@ -291,8 +291,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'VMs: at most three)',
   },
   'src/ui/screens/devices/DeviceDetail.tsx': {
-    count: 1,
-    reason: 'the card of one device and at most ten entries of each opened level (`Cut`), with a link to every one',
+    count: 2,
+    reason:
+      'the card of one device and at most ten entries of each opened level (`Cut`), with a link to every one, and ' +
+      'the reads of its opened VMs, which render nothing',
   },
   'src/ui/browser/BrowserTab.tsx': {
     count: 2,
@@ -356,9 +358,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'its caller, `ChartProps.columns`: the two device counts of the platform load) in its header and its rows',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 6,
+    count: 7,
     reason:
-      "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the hub's three " +
+      "the orgs whose names are read, on the overview and on the page of a device's VMs (GET /v1/me, a handful, they " +
+      "render nothing), the hub's three " +
       'hardware sums in the information of the device list (cores, RAM, disk; closed list), the four state tiles ' +
       'and the four states of the filter "State" (offline, paused, restricted, online; closed list), the seven ' +
       'fixed VM ' +

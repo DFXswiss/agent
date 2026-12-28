@@ -58,14 +58,7 @@ export function CostsTasksScreen() {
       onLoadMore={read.loadMore}
       intro={
         <>
-          <CostBar
-            org={org}
-            current="tasks"
-            state={state}
-            bucket={null}
-            refused={read.refused}
-            reload={read.reload}
-          />
+          <CostBar org={org} current="tasks" state={state} bucket={null} refused={read.refused} reload={read.reload} />
           <StaleFailure read={read} />
         </>
       }
