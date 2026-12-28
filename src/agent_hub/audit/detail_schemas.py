@@ -779,6 +779,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.login",
                         "program.login",
                         "github.release_review",
+                        "github.person_act",
                         "github.pull_status",
                     ],
                 }
@@ -806,6 +807,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.login",
                         "program.login",
                         "github.release_review",
+                        "github.person_act",
                         "github.pull_status",
                     ],
                 }
@@ -833,6 +835,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.login",
                         "program.login",
                         "github.release_review",
+                        "github.person_act",
                         "github.pull_status",
                     ],
                 }
@@ -860,6 +863,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.login",
                         "program.login",
                         "github.release_review",
+                        "github.person_act",
                         "github.pull_status",
                     ],
                 }
@@ -887,6 +891,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.login",
                         "program.login",
                         "github.release_review",
+                        "github.person_act",
                         "github.pull_status",
                     ],
                 }
@@ -3447,6 +3452,65 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["event", "repository", "day"],
     },
+    "pr.person_act": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["ordered", "ended"]}],
+            "act": [
+                {
+                    "type": "string",
+                    "enum": ["merge", "ready", "approve", "close", "reopen", "rerun", "dispatch", "rollout"],
+                }
+            ],
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}],
+            "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}, {"type": "null"}],
+            "count": [{"type": "integer", "minimum": 0, "maximum": 80}],
+            "passed_over": [{"type": "string", "minLength": 2, "maxLength": 256}],
+            "part": [{"type": "integer", "minimum": 1, "maximum": 80}],
+            "parts": [{"type": "integer", "minimum": 1, "maximum": 80}],
+            "role": [
+                {"type": "string", "enum": ["none", "read", "triage", "write", "maintain", "admin"]},
+                {"type": "null"},
+            ],
+            "role_read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
+            "outcome": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "done",
+                        "act_not_connected",
+                        "act_no_access",
+                        "act_refused",
+                        "act_stale",
+                        "act_invalid",
+                        "act_unclear",
+                    ],
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": [
+            "event",
+            "act",
+            "pull",
+            "head",
+            "count",
+            "passed_over",
+            "part",
+            "parts",
+            "role",
+            "role_read_at",
+            "outcome",
+        ],
+    },
     "pr.release_approval": {
         "properties": {
             "event": [
@@ -3696,6 +3760,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.merge_rules": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
+    "read.org.person_acts": {"properties": {}, "required": []},
     "read.org.pr_intents": {"properties": {}, "required": []},
     "read.org.pull": {"properties": {}, "required": []},
     "read.org.pull_changes": {"properties": {}, "required": []},

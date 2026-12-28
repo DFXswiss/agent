@@ -268,6 +268,12 @@ the approving person's GitHub review of exactly the released commit through that
 central executor only. Every runner of the release announces it; the hub offers the purpose `release_review` only to a
 central executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device,
 `409 peer_outdated` for an executor without it)."""
+PERSON_ACT = "github.person_act"
+"""The runner carries out `github.person_act` (ADR-3726): one act of a person on GitHub - a merge, Ready, an approval, a
+close, a reopening, a re-run or a start of a workflow - through that person's own connected account, as a central
+executor only. Every runner of the release announces it; the hub offers the purpose `person_act` only to a central
+executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device, `409
+peer_outdated` for an executor without it)."""
 CAPACITY_MOVE = "capacity.move"
 """The runner takes part in the moves of ADR-631 and ADR-1284 (protocol compatibility, no switch): it takes
 `child_elsewhere` in the registration answer of `subagent.request` (an older runner's parser refuses that answer,

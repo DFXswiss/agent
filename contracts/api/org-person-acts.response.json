@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-person-acts.response.json",
+  "title": "GET /v1/orgs/{org}/person-acts response",
+  "description": "What the caller may do on the pull request with their own GitHub account (ADR-3726), from the hub's own tables only: right is the account's right in the repository, acts names each act with refusal - why GitHub would refuse it too, or why the hub does not know the right - and conditions, what the platform or GitHub's rules hold and the caller passes over with it. merge of a release of DFXswiss/agent is refused release_approval_required: it goes with the release approval. newest are the newest 10 acts on the pull request.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}$"
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "open",
+        "closed",
+        "merged"
+      ]
+    },
+    "draft": {
+      "type": "boolean"
+    },
+    "base": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "right": {
+      "$ref": "objects.json#/$defs/github_right"
+    },
+    "acts": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "properties": {
+          "act": {
+            "type": "string",
+            "enum": [
+              "merge",
+              "ready",
+              "approve",
+              "close",
+              "reopen"
+            ]
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conditions": {
+            "type": "array",
+            "maxItems": 80,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2112
+            }
+          }
+        },
+        "required": [
+          "act",
+          "refusal",
+          "conditions"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "newest": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "objects.json#/$defs/person_act"
+      }
+    }
+  },
+  "required": [
+    "repo",
+    "number",
+    "state",
+    "draft",
+    "base",
+    "head_sha",
+    "right",
+    "acts",
+    "newest"
+  ],
+  "additionalProperties": false
+}

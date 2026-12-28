@@ -61,7 +61,8 @@
                 "subscription_parallel",
                 "subscription_screen",
                 "program_login",
-                "release_review"
+                "release_review",
+                "person_act"
               ]
             },
             "minItems": 0,
