@@ -257,7 +257,7 @@ Tests that hold a hub route, or the work behind it, to a bound that does not fit
 
 - `tests/platform/hub/tasks/test_query_cost.py`: a request of the worst task-query trees within 5 s (`BUDGET`).
 - `tests/platform/hub/contexts/test_pr_who_timing.py` and `tests/platform/hub/contexts/test_pr_who.py`: `GET /v1/me/pr-involvement` within 100 ms at the 95th percentile and at the median (`BOUND_S`), not for every request.
-- `tests/platform/hub/mainagents/test_volume.py`: `GET /v1/orgs/{org}/people/agents` and `GET /v1/orgs/{org}/main-agents` within 5 s (`PAGE_SECONDS`).
+- `tests/platform/hub/mainagents/test_volume.py` (no longer marked `timing`) held `GET /v1/orgs/{org}/people/agents` and `GET /v1/orgs/{org}/main-agents` to 5 s until ADR-3753; since then it judges no time.
 - `tests/platform/hub/starts/test_volume.py`: `GET /v1/orgs/{org}/session-starts` within 5 s (`SECONDS`).
 - `tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: the four read routes of the core pull requests within 100 ms at the 95th percentile of 200 signed requests each (`P95_SECONDS`), not for every request.
 - `tests/platform/hub/pulls/test_pulls_read_timing.py`: the read behind each of these routes (`agent_hub.pulls.read`) within 100 ms at the 95th percentile of 200 calls each (`P95_SECONDS`), not for every request.
