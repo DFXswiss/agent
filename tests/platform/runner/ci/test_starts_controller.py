@@ -95,7 +95,7 @@ class StartsLink(FakeLink):
             }
         own = "checks" not in self.hub.starts.get(body["start_id"], {"checks": []})
         if own and body.get("light_only") is not True:
-            raise LinkRefused("ended")  # `409 conflict` `light_only`: the hub's own start is not this controller's to end
+            raise LinkRefused("ended")  # `409 conflict` `light_only`, as the runner relays it
         state = self.hub.end(self.device, body["start_id"], body["outcome"], body["reason"])
         if self.lose:
             self.lose -= 1

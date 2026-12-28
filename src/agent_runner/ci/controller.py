@@ -2569,10 +2569,11 @@ class Controller:
         definition, it waits (`_pull` follows such a head, as for a pending command; the hub's expiry bounds the wait).
         Then its names are judged with the definition the controller follows that head with and the comment command's
         rule (`orders_check`, `Head.checks`): a name no check holds - or a start of the hub's own under a definition
-        without a light check - ends it `refused` `unknown_check`, else `taken`. While nothing says whether a named start
-        is a member's (`StartIntent.unsure`), such a name refuses nothing, because the hub's own start runs the light
-        checks whatever they are called by now: the intent waits for a list that tells the two apart, or until the hub
-        no longer lists it. The end is written into the intent and the ledger before it is asked, so a restart asks the same end again. Only an
+        without a light check - ends it `refused` `unknown_check`, else `taken`. While nothing says whether a named
+        start is a member's (`StartIntent.unsure`), such a name refuses nothing, because the hub's own start runs the
+        light checks whatever they are called by now: the intent waits for a list that tells the two apart, or until
+        the hub no longer lists it. The
+        end is written into the intent and the ledger before it is asked, so a restart asks the same end again. Only an
         end the hub confirmed counts: a confirmed `taken` - also the hub's answer to the repeat of this device's own
         end, after a lost answer - becomes a pending command exactly as a comment's (none: every heavy check), from
         where it starts like a comment (`_take_orders`, `_grow`), but only while this poll's list of the open pull
