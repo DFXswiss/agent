@@ -33,6 +33,7 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
    This is the only form of the drawing; the small form and its switch `fullSpark` are removed.
 4. A row above the drawing names its value range from 0 to the top of the scale, written as the value axis of the wide chart writes it (`formatAxis`, else `format` where `formatAxis` gives no text), with a unit both ends share written once at the end (`0–100 %`).
    A row below the drawing names the start of the time axis at the left and its end at the right, written as the ticks of the wide chart's time axis (`formatTick`); an axis longer than 12 hours names the date of both ends, so a day back from now never reads as a time running backwards.
+   An axis shorter than 5 minutes, such as the timeline of a short job, names the seconds (`13:05:05 – 13:05:55`), on the narrow and on the wide chart, so its two ends never read alike; from 5 minutes on, the wide chart's axis names hours and minutes as before.
 5. The rows name the real ends of the scale.
    The top is the fixed top of the chart (`yMax`), else its largest value, else the highest stack of a bar chart.
    The time axis is the one the wide chart computes (`xRange`): the axis shared with the chart above it, else the span of the preview, else up to the end of the last bar, else from the first to the last point.
@@ -52,9 +53,17 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
     24 rem made the German table scroll sideways at 861 px, and 20 rem broke the name of a check inside a word; 18 rem keeps every word whole in English and German and leaves the plot about 180 px with three times on its axis.
     A cell that fills the row (`fill`) was refused: with `[overflow-wrap:anywhere]` it squeezed the name of the check to 69 px even at 1280 px.
 11. The rule is binding (CONTRIBUTING.md "Every chart spans its card"); a new chart that breaks it is a `merge_blocker` with harm `rule` (REVIEW.md "Every chart spans its card").
-    `web/tests/ui/charts-span-their-card.test.ts` scans `web/src` and fails on a chart drawn past the shared charts, on the switch `fullSpark` and on a fixed width or height of the sparkline; its fixtures prove that a new offender fails.
-    The arrows of the timeline screen are no time series and are its one accepted exception.
-12. The rendering is checked by `web/tests/ui/chart-narrow.test.tsx` for lines, bars, a preview and isolated points, and in the browser by `web/e2e/devices/pulls.spec.ts` at 360, 735 and 1280 px.
+    `web/tests/ui/charts-span-their-card.test.ts` scans the text of `web/src` and fails on:
+    - uPlot, the sparkline or the uPlot chart imported outside `web/src/ui/charts`, also lazily and with `.tsx` at the end of the path;
+    - another chart library anywhere (recharts, Chart.js, d3, visx, nivo, ECharts, ApexCharts, Highcharts, Plotly and the others of its list);
+    - outside the shared charts: a polyline, a polygon, `points={…}`, a `<rect>` whose width or height is no plain number, a `Path2D`, a 2D canvas context, and the commands of an SVG path built from values;
+    - the commands of a path: an absolute command (`M L H V C Q`) at the start of a template or after a value, with or without a space (`M${x}`, `M ${x}`, `${a} L${b}`), relative commands where a template holds two of them, a command chosen by a condition (`${i ? 'L' : 'M'}`, `(i ? 'L' : 'M') + …`) or joined with `+`;
+    - the switch `fullSpark`, and a fixed width or height of the sparkline.
+    Its fixtures prove that each form fails and that an ID, a duration or a date that looks alike does not.
+    It cannot see a relative command alone in its template, bars of `<div>`s sized from values in a style, or a path built by a helper of another name; these are for the review (REVIEW.md "Every chart spans its card").
+    The two arrows of the timeline screen are no time series: `ACCEPTED` names their exact code, and the rest of that file is guarded like every other.
+12. The rendering is checked by `web/tests/ui/chart-narrow.test.tsx` for lines, bars, a preview and isolated points, and in the browser by `web/e2e/devices/pulls.spec.ts` at 360, 735 and 1280 px and by `web/e2e/devices/ci-timeline.spec.ts`, which opens the timeline of a check in the CI tab at 861 and 1280 px in English and German.
+    The browser helper `expectSpansItsCard` compares the drawing with the frame of its chart and that frame with the content box of the card or cell it stands in.
 
 ## Consequences
 

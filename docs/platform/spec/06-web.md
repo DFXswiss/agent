@@ -6014,6 +6014,7 @@ The long-task monitor
   Below 861 px it is an SVG drawing across the content width of its card, 128 px high, 64 px in a compact card (the only form of the drawing).
   A row above the drawing names its value range from 0 to the top of its scale, written as the value axis of the wide chart writes it, with a unit both ends share written once at the end (`0–100 %`, `0.00–4.50 core hours`).
   A row below the drawing names the start of its time axis at the left and its end at the right, written as the ticks of the wide chart's time axis; an axis longer than 12 hours names the date of both ends, so a day back from now never reads as `11:05 – 11:00`.
+  An axis shorter than 5 minutes (a short job) names the seconds, here and on the axis of the wide chart, so its ends never read alike (`SHORT_AXIS` of `units.tick`).
   These are the real ends of the scale: the top is the fixed top of the chart or else its largest value (the highest stack of a bar chart), and the time axis is the one the chart shares with the chart above it, else the span of its preview, else up to the end of its last bar, else from its first to its last point.
   Every point stands at its time on that axis, so charts that share an axis begin and end at the same x; an axis of one point puts it in the middle and names its one time once.
   Hairlines mark the top and 0; there is no gutter at the left.
@@ -6024,7 +6025,9 @@ The long-task monitor
   The line chart `LineChart` spans the content width of its card at 220 px, 180 px below `md`, with its largest value and 0 at the left and the first, middle and last time below it.
   Below 861 px (`md`) a place inside a card that is narrower than the card (a cell of a table, a column of a grid) gives the chart the width of the card: the cell of the CI checks that opens the memory and CPU timeline takes a line of its own (`line` of `ResponsiveTable`).
   From 861 px that cell is a column of the table, and the open timeline keeps a least width of 18 rem (288 px) there (`inCell` of `OpenJobMemory`), so its charts span a cell that is wide enough to read their course and the page does not scroll sideways (C12).
-  `web/tests/ui/charts-span-their-card.test.ts` fails on a chart drawn past `Chart` and `LineChart` in `web/src`.
+  `web/tests/ui/charts-span-their-card.test.ts` reads the text of `web/src` and fails on uPlot or a part of the shared chart imported outside `web/src/ui/charts` (also lazily and with `.tsx`) and on another chart library anywhere.
+  Outside the shared charts it fails on a polyline, a polygon, `points={…}`, a `<rect>` sized from values, a `Path2D`, a 2D canvas and the commands of an SVG path built from values (the forms of ADR-3670 point 11).
+  A relative path command alone in its template, bars of `<div>`s sized in a style and a path built by a helper of another name are not seen by it and are for the review; the two arrows of the timeline screen are accepted by their exact code, not by their file.
 
 ### 12.1a The navigation of work management (WM-18; [ADR-906](../adr/906-work-management.md) §§2, 10)
 

@@ -165,7 +165,8 @@ The review does not change files.
   Below 861 px its container gives it the card's width: a table cell, a grid column or a flex item that shrinks takes a line of its own across the card.
   From 861 px a chart in a cell of a table spans its cell, and the cell is at least 18 rem (288 px) wide while the chart is open, so the course stays readable without sideways scrolling of the page.
   A small drawing beside a label is never the only drawing of a chart that has a card of its own.
-  `web/tests/ui/charts-span-their-card.test.ts` names a chart drawn past the shared charts when it fails; what counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-spans-its-card-web-client).
+  `web/tests/ui/charts-span-their-card.test.ts` reads the text of `web/src` and names what it finds: uPlot or a part of the shared chart imported outside `web/src/ui/charts`, another chart library, a polyline, polygon, `points={…}`, `<rect>` sized from values, `Path2D` or 2D canvas outside the shared charts, and the commands of an SVG path built from values in the forms ADR-3670 point 11 lists.
+  It cannot see a relative path command alone in its template, bars of `<div>`s sized in a style, or a path built by a helper of another name: the review finds those, and what counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-spans-its-card-web-client).
 - Branch from the current head of `develop`; stack on another pull request only as [docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md) ("Draft publication") allows.
   Never push to `develop`, `staging` or `main`.
 - **Three environments, each follows its branch** ([ADR-758](docs/platform/adr/758-three-environments-each-follows-its-branch.md)): `develop` → DEV, `staging` → STG, `main` → production.

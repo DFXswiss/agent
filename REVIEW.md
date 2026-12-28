@@ -303,7 +303,8 @@ Not a defect of the pull request either: a visible explanation (C15) that was on
 This is a binding rule of the owner of 2026-12-28 ([ADR-3670](docs/platform/adr/3670-every-chart-spans-its-card.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout), CONTRIBUTING.md "Every chart spans its card").
 Each of these is a finding of the class `merge_blocker` with the harm `rule`:
 
-- A change draws a time series past the shared `Chart` (`web/src/ui/charts`) and `LineChart` (`web/src/ui/calm`): its own SVG path or polyline, its own canvas, or an import of uPlot, the sparkline or the uPlot chart outside `web/src/ui/charts`.
+- A change draws a time series past the shared `Chart` (`web/src/ui/charts`) and `LineChart` (`web/src/ui/calm`): its own SVG path, polyline or bars, its own canvas, another chart library, or an import of uPlot, the sparkline or the uPlot chart outside `web/src/ui/charts`.
+  The check finds the forms ADR-3670 point 11 lists; the review looks for the others, such as a relative path command alone in its template, bars of `<div>`s sized in a style or a path built by a helper of another name.
 - At some viewport width a chart does not span the content width of its card or container, or is lower than a readable course needs (below 861 px 128 px, 64 px in a compact card).
 - Below 861 px a chart is narrower than its card because its container (a table cell, a grid column, a flex item that shrinks) does not give it the card's width.
 - From 861 px a chart in a cell of a table does not span its cell, or the open chart's cell is narrower than 18 rem (288 px), or it makes the page scroll sideways.
