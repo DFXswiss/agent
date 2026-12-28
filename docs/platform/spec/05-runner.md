@@ -3878,7 +3878,11 @@ Otherwise the runner provisions the direct form:
   Reading the usage never interrupts an answer of either program (`gateway.guarded`): should the meter fail, every byte still reaches the program and the record is still written with what was read before, else with zero tokens, and a line on the guest API's error output names the kind of the failure and nothing of the answer.
   A failure while such a request is charged or journaled, or while its connection is closed, does not end the answer either (`gateway.append_record`), and its model-request slot always comes back.
   The central relay reads a run's answer under the same guard, and a run whose meter failed counts as one whose usage is not known.
-  An answer in the compaction window whose reading fails is refused as one that cannot be read (§10.2), and so is a stream without any event and a JSON answer behind a byte order mark.
+  The last event of a stream counts for both programs also when the answer ends without the empty line after it, as long as its data arrived whole.
+  An answer in the compaction window whose reading fails, or that is JSON behind a byte order mark, is refused as one that cannot be read (§10.2).
+  A stream without any event reaches either program empty, also in the compaction window: it holds nothing that could make the agent act.
+  Checked with the pinned first program 2.1.355: it asks again at once without streaming when it gets such a stream, and the compaction succeeds; after a `502` it only repeats the streaming request, so a compaction would be lost where the provider's streams stay empty.
+  An answer without any byte counts as what the request asked for: empty in the window it is passed on for a stream and refused for JSON.
   That the provider's endpoint for a subscription login streams without naming one is inferred from reports of other projects, not captured in the platform's own traffic.
   The program then gets `text/event-stream` for an answered request, the form it asked for.
   An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output, with the answer's media type or that it named none (`content_type=absent`), and nothing else of the answer.

@@ -114,19 +114,25 @@ def test_the_first_programs_usage_is_read_from_the_answer_itself(answer: bytes) 
 
 
 @pytest.mark.parametrize(
-    ("answer", "unread"),
+    ("answer", "streamed", "unread"),
     [
-        pytest.param(b"data: " + START + b"\n\n", False, id="stream"),
-        pytest.param(WHOLE, False, id="json"),
-        pytest.param(MARK + WHOLE, True, id="mark-before-json"),
-        pytest.param(b": only a comment\n\n", True, id="stream-without-an-event"),
-        pytest.param(b"not an answer", True, id="neither"),
-        pytest.param(b"", True, id="empty"),
+        pytest.param(b"data: " + START + b"\n\n", True, False, id="stream"),
+        pytest.param(WHOLE, False, False, id="json"),
+        pytest.param(MARK + WHOLE, False, True, id="mark-before-json"),
+        pytest.param(b": only a comment\n\n", True, False, id="stream-without-an-event"),
+        pytest.param(b"event: ping\n\n", True, False, id="event-without-data"),
+        pytest.param(b"not an answer", True, True, id="neither"),
+        pytest.param(b"", True, False, id="empty-stream"),
+        pytest.param(b"\r\n", True, False, id="white-space-stream"),
+        pytest.param(b"", False, True, id="empty-json"),
+        pytest.param(b"\r\n", False, True, id="white-space-json"),
     ],
 )
-def test_a_window_answer_in_no_readable_form_is_refused(answer: bytes, unread: bool) -> None:
+def test_a_window_answer_in_no_readable_form_is_refused(answer: bytes, streamed: bool, unread: bool) -> None:
+    """A stream without any event is no such answer: it is passed on empty. One that holds nothing at all is what the
+    request asked for."""
     for pieces in splits(answer):
-        meter = UsageMeter(window=True)
+        meter = UsageMeter(window=True, streamed=streamed)
         for piece in pieces:
             meter.feed(piece)
         meter.finish()
@@ -198,6 +204,19 @@ def answered(program: str, gateway: Any, upstream: Any) -> tuple[Any, Any]:
     )
     journal = relay_gateway._journal(relayed, credential, upstream)
     return relay_gateway._Metered(upstream, upstream, meter, journal, slot), meter
+
+
+@pytest.mark.parametrize("program", [FIRST, SECOND])
+@pytest.mark.parametrize(("missing", "counts"), [(0, True), (1, True), (2, True), (3, False)])
+def test_the_last_event_counts_without_its_empty_line(program: str, missing: int, counts: bool) -> None:
+    """One rule for both programs: an answer broken off after the last byte of an event's data has said what it used;
+    broken off one byte earlier it has not, and what the events before said stays."""
+    answer = b"".join(ANSWERS[program])
+    control: Any = Journal(None)
+    body, _meter = answered(program, Gateway(control), Upstream([answer[: len(answer) - missing]], closes=True))
+    assert b"".join(body) == answer[: len(answer) - missing]
+    [record] = control.records
+    assert record["output_tokens"] == (9 if counts else 1 if program == FIRST else 0)
 
 
 def broken(*_args: Any) -> None:

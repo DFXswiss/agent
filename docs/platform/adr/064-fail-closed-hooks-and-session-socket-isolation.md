@@ -95,6 +95,8 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
   end of the stream, an event above 1 MiB or an answer above 16 MiB), and an answer that did not arrive whole (a read
   error such as a reset or a cut chunked body, the read timeout, or a body shorter than its `Content-Length`): `502
   api_error` and `guest.error turn_unconfirmed` in each case.
+  An event stream without any event is passed on empty: nothing in it can make the agent act, and the client then asks
+  again without streaming, which it does not do after a refusal.
   **Canonical re-serialization:** the upstream's
   bytes of a window answer never reach the client.
   The client gets only the gateway's own serialization of exactly

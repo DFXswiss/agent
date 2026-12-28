@@ -328,6 +328,8 @@ class UsageMeter:
     is unknown."""
     window: bool = False
     """The answer of a window request (`Gateway._gate`): every event is read and checked for a tool call."""
+    streamed: bool = False
+    """The request asked for an event stream: the form of an answer that holds nothing to read it from."""
     provider_wait: int | None = None
     """The seconds of the provider's ``Retry-After`` (``provider_wait``), journaled with an error answer."""
     events: list[dict[str, Any]] = field(default_factory=list)
@@ -343,8 +345,9 @@ class UsageMeter:
 
     @property
     def streaming(self) -> bool:
-        """The answer is an event stream by what it holds (``answers``); not before its first byte."""
-        return self._reader.json is False
+        """The answer is an event stream by what it holds (``answers``); one that holds nothing but white space is what
+        the request asked for (`streamed`)."""
+        return self.streamed if self._reader.json is None else not self._reader.json
 
     def lose(self) -> None:
         """Reading failed (`guarded`): nothing more of the answer is read. What was read before stays."""
@@ -368,15 +371,17 @@ class UsageMeter:
 
     def finish(self) -> None:
         """The end of the answer. An ordinary stream's last event counts also without its empty line. A window answer
-        is not passed on (`unread`, fail closed) when it ends in such an event or in a line without its end, when it
-        is a stream without any event or a JSON answer behind a byte order mark, or when it does not parse."""
+        is not passed on (`unread`, fail closed) when it ends in such an event or in a line without its end, when it is
+        a JSON answer behind a byte order mark, or when it does not parse, as an empty answer to a request for JSON.
+        A stream without any event is passed on empty: it cannot make the agent act, and the client asks again without
+        streaming at once, where it only repeats the streaming request after a refusal."""
         if self._lost:
             return
         if self._reader.json:
             if not self._reader.unread:
                 self._json(self._reader.text)
         elif self.window:
-            self.unread = self.unread or self._reader.unfinished or not self.events
+            self.unread = self.unread or self._reader.unfinished or not self.streaming
         else:
             self._read(self._reader.finish())
         self._reader.clear()
@@ -623,7 +628,7 @@ class Gateway:
             for name, value in upstream.getheaders():
                 if name.lower() not in RESPONSE_DROPPED:
                     headers[name] = f"{headers[name]}, {value}" if name in headers else value
-            meter = UsageMeter(window=call.window)
+            meter = UsageMeter(window=call.window, streamed=call.data.get("stream") is True)
             meter.provider_wait = provider_wait(upstream.getheader("Retry-After"))
             # The answer keeps the slot until it ended (``Gateway._finish``), also while the rest is read on.
             relay = self._relay(connection, upstream, call, credential=credential, meter=meter, slot=slot)

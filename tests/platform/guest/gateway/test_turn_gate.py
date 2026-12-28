@@ -30,7 +30,17 @@ from agent_guest.gateway import Gateway, UsageMeter, can_act, overflow_of, windo
 from agent_guest.server import ApiContext
 from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_ID
-from tests.platform.guest.gateway.conftest import DEEPSEEK, OPUS, Api, Started, journal_bodies, messages, text_step
+from tests.platform.guest.gateway.conftest import (
+    DEEPSEEK,
+    OPUS,
+    PROGRAM_ROUTE,
+    Api,
+    Started,
+    journal_bodies,
+    messages,
+    responses_body,
+    text_step,
+)
 
 MESSAGES = "/model/v1/messages?beta=true"
 COUNT = "/model/v1/messages/count_tokens?beta=true"
@@ -224,6 +234,45 @@ def test_a_window_answer_too_large_to_read_is_refused(
     idle(context, session)
     compaction(context, True)
     assert api.request("POST", MESSAGES, {**messages(OPUS, stream=True), "tools": TOOLS}).status == 502
+    assert errors(context) == [{"code": "turn_unconfirmed"}]
+
+
+@pytest.mark.parametrize("way", ["window", "ordinary", "second-program"])
+def test_a_stream_without_any_event_reaches_the_program_empty(
+    *,
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    request: pytest.FixtureRequest,
+    way: str,
+) -> None:
+    """The same for both programs, and in the window: nothing in it can make the agent act, and the first program asks
+    again without streaming at once when it gets it, but only repeats the streaming request after a refusal."""
+    if way == "second-program":
+        request.getfixturevalue("second_program")
+        provision("openai_api_key", raw_upstream(empty=True).url)
+        answer = api.request("POST", PROGRAM_ROUTE, responses_body())
+    else:
+        provision("api_key", raw_upstream(empty=True).url, models={OPUS: 200_000})
+        if way == "window":
+            idle(context, session)
+            compaction(context, True)
+        answer = api.request("POST", MESSAGES, {**messages(OPUS), "tools": TOOLS})
+    assert (answer.status, answer.body) == (200, b"")
+    assert answer.headers["Content-Type"].startswith("text/event-stream")
+    assert [(body["status"], body["input_tokens"]) for body in usages(context, 1)] == [(200, 0)]
+    assert errors(context) == []
+
+
+def test_an_empty_window_answer_to_a_request_for_json_is_refused(
+    raw_upstream: Callable[..., Any], provision: Provision, api: Api, context: ControlContext, session: Session
+) -> None:
+    provision("api_key", raw_upstream(empty=True).url, models={OPUS: 200_000})
+    idle(context, session)
+    compaction(context, True)
+    assert api.request("POST", MESSAGES, {**messages(OPUS, stream=False), "tools": TOOLS}).status == 502
     assert errors(context) == [{"code": "turn_unconfirmed"}]
 
 
