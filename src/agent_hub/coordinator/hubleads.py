@@ -64,30 +64,38 @@ def _answer(row: tuple[Any, ...] | None) -> dict[str, Any]:
 
 
 def answer(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
-    """`GET /v1/workgroups/{wg}/hub-leads`: the setting as it is (module docstring)."""
+    """`GET /v1/workgroups/{wg}/hub-leads`: the setting as it is (module docstring). The stored row is read before the
+    right is checked and answered only after it passed: each statement reads the newest committed state, so the answer
+    holds only what was committed before the reader's right was checked, never a value written after a removal."""
+    row = connection.execute(_ROW, (wg,)).fetchone()
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
-    return _answer(connection.execute(_ROW, (wg,)).fetchone())
+    return _answer(row)
 
 
 def _checked(connection: Connection, user: UUID, wg: UUID, org: UUID, *, session: bool) -> tuple[Any, ...] | None:
-    """The checks of a change - the admin right, no session, the workgroup not archived - and then the stored row
-    (`_ROW`); each a plain read of the newest committed state."""
+    """The stored row (`_ROW`), read first, and then the checks of a change - the admin right, no session, the
+    workgroup not archived - each a plain read of the newest committed state. Read in this order, the row returned was
+    committed before the right was checked, so a change never answers a value another admin wrote after the caller lost
+    the right; a refusal keeps its code and the order of the checks."""
+    row = connection.execute(_ROW, (wg,)).fetchone()
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     if session:
         raise HubError("mode_needs_instruction")  # a session reads the setting and never changes it
     if rights.wg_archived(connection, wg):
         raise HubError("forbidden")
-    return connection.execute(_ROW, (wg,)).fetchone()
+    return row
 
 
 def put(
     connection: Connection, user: UUID, wg: UUID, *, enabled: bool, now: datetime, session: bool = False
 ) -> dict[str, Any]:
     """`PUT /v1/workgroups/{wg}/hub-leads` in the caller's transaction (module docstring), which runs in READ COMMITTED
-    as every append to the audit chain does. It locks nothing until it changes something: the checks and the stored
-    value are plain reads, and a refusal or the same value again (`unchanged`) answers from them alone, so it never
-    waits for an append to the organization's log, which holds the organization's row from its first check to its
-    commit.
+    as every append to the audit chain does. It never waits for the organization's row, which an append to the
+    organization's log holds from its first check to its commit: it locks no row. A refusal or the same value found by
+    the first `_checked` takes no lock and answers from its plain reads. A new value takes the global audit lock, which
+    such an append also holds for its audit rows, so it may wait for that append; a refusal or `unchanged` answer of the
+    second `_checked` comes after that wait. The write log of the request (`agent_hub.http.writelog.settle`) waits for
+    the same lock.
 
     A change takes the global audit lock (`agent_hub.audit.chain.wait_audit_lock`, the lock `append_audit` takes in this
     transaction anyway, so it is taken once) and reads the admin right, the archived state and the stored value again

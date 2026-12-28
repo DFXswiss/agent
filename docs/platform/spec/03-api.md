@@ -755,7 +755,11 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read / org:admin
   - Request → Response: → `{enabled, set_by, set_at}` / `{enabled:bool}` → the same: whether the hub leads the pull requests of the workgroup (`hub.wg_hub_leads`; without a row `enabled` false and the rest null).
     Only an admin of its organization switches it, not on an archived workgroup (`403 forbidden`), never an agent that acts as a session (`403 mode_needs_instruction`); the same value again changes nothing (an `unchanged` repeat without a row `workgroup.hub_leads`); audit `workgroup.hub_leads {enabled}`; read audit `read.workgroup.hub_leads`
-    The change never waits for an append to the organization's log, which holds the row of `hub.org`: a refusal and the same value again lock nothing, and only a new value takes the global audit lock, under which it reads the admin right, the archived state and the stored value again before it writes (`agent_hub.coordinator.hubleads.put`).
+    The `PUT` does not wait for the row of `hub.org`, which an append to the organization's log holds from its first check to its commit; a refusal or the same value found by the first check takes no lock.
+    A new value takes the global audit lock, under which it reads the stored value, the admin right and the archived state again before it writes (`agent_hub.coordinator.hubleads.put`).
+    So it may wait for an append that holds that lock (a batch of 1,000 entries held it 102.7 to 125.4 ms, [V-PR2943](../hub-call-inventory/V-PR2943.md)), and a refusal or an unchanged answer of that second check comes after the wait.
+    The request's write log (`agent_hub.http.writelog.settle`) waits for the same lock.
+    Both routes read the stored value before they check the right, so an answer holds only what was committed before the right was checked.
 - Endpoint: `GET /v1/workgroups/{wg}/merge-orders` / `POST …/merge-orders` / `POST …/merge-orders/{order}/end` **(ADR-1433)**
   - Right: wg:read / org:admin / org:admin
   - Request → Response: → `{orders:[merge_order], cut}` / `{person_id, repo, base?, until?}` → `merge_order` / → `merge_order`: the merge orders of a person (`hub.auto_merge_order`, `objects.json#/$defs/merge_order`); the hub merges every covered pull request once the mechanical conditions of auto-merge hold, without a class.

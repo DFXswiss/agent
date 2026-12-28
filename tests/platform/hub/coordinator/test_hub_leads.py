@@ -24,6 +24,7 @@ from agent_hub.modes import catalog
 from agent_hub.modes import choice as mode_choice
 from agent_hub.modes import store as mode_store
 from agent_hub.modes.catalog import Mode
+from agent_hub.orgs import rights
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.agents.support import stored_agent
@@ -260,6 +261,75 @@ def test_two_admins_who_switch_it_on_at_once_write_it_once(ops: Ops) -> None:
     assert _rows(ops) == [(desk.wg, desk.org, True, scene.admin.id)]
     assert len(audit_rows(desk, hubleads.AUDIT)) == 1
     assert history(desk.hub.pool, "wg_hub_leads") == []
+
+
+def _after_the_first_right_check(monkeypatch: pytest.MonkeyPatch, step: Any) -> None:
+    """Run `step` - committed by connections of its own - once, right after the first check of a right of the
+    `hubleads` call under test passed: the moment Review 2 of #3815 named, at which the old order had not read the
+    stored row yet. Deterministic: no thread and no timing decides where `step` falls."""
+    real = rights.require
+    done: list[bool] = []
+
+    def require(*args: Any, **options: Any) -> None:
+        real(*args, **options)
+        if not done:
+            done.append(True)
+            step()
+
+    monkeypatch.setattr(rights, "require", require)
+
+
+def _remove(ops: Ops, member: str) -> None:
+    ops.desk.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+        ops.desk.org,
+        member,
+    )
+
+
+def test_a_change_never_answers_a_value_written_after_its_admin_lost_the_right(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3815: admin A passes the check of the right, is removed, admin B switches the setting on, and A puts
+    on. Read after the right, the stored row would be B's, never there while A had the right, and A would get it as an
+    `unchanged` 200. Read before the right, A's stored row is off: A goes on to the audit lock, the second check finds
+    A removed and refuses, and only B's change is written and audited."""
+    desk, scene = ops.desk, ops.scene
+    desk.execute(
+        "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s", desk.org, scene.writer.id
+    )
+
+    def removed_then_switched_on() -> None:
+        _remove(ops, scene.admin.id)
+        assert _change(ops, scene.writer.id)["enabled"] is True
+
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        _after_the_first_right_check(monkeypatch, removed_then_switched_on)
+        now = ops.hub.app.state.hub.clock()
+        with pytest.raises(HubError) as refused:
+            hubleads.put(connection, UUID(scene.admin.id), UUID(desk.wg), enabled=True, now=now)
+    assert refused.value.code == "forbidden"
+    assert _rows(ops) == [(desk.wg, desk.org, True, scene.writer.id)]
+    assert [str(row[1]) for row in audit_rows(desk, hubleads.AUDIT)] == [scene.writer.id]
+
+
+def test_a_read_never_answers_a_value_written_after_its_reader_lost_the_right(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same order for `GET`: the reader passes the check of the right, is removed, the admin switches the setting
+    on. Read after the right, the answer would be the admin's value, written once the reader had no right; read before
+    it, the answer is the setting as it was before the right was checked, the default."""
+    desk, scene = ops.desk, ops.scene
+
+    def removed_then_switched_on() -> None:
+        _remove(ops, scene.reader.id)
+        assert _change(ops, scene.admin.id)["enabled"] is True
+
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        _after_the_first_right_check(monkeypatch, removed_then_switched_on)
+        read = hubleads.answer(connection, UUID(scene.reader.id), UUID(desk.wg))
+    assert read == DEFAULT
+    assert _rows(ops) == [(desk.wg, desk.org, True, scene.admin.id)]
 
 
 def test_a_session_reads_it_and_only_the_hosted_orchestrator_sets_it(ops: Ops) -> None:
