@@ -4652,6 +4652,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Extends [E-93](#e-93) from GitHub data to every piece of data a page shows.
   Keeps [E-87](#e-87) (every call within 100 ms), [E-50](#e-50) (everything is stored centrally) and [E-70](#e-70) (search, filters and a sort on the pages of full lists).
   Changes, as far as they contradict it, [E-84](#e-84) point 8 (the hub computes the result of the public price calculator from the visitor's input) and [E-39](#e-39) (the live picture of the remote control on agent.dfx.swiss); both functions stay ordered, and how they are built today is an open deviation.
+  Keeps [E-46](#e-46) (no recording of screen content): how a live picture meets both rules is not solved yet and stands in the same row of the open deviations.
   What E-58 leaves in the client stays there: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds") and `REVIEW.md` ("A page shows only what the database holds").
   No complete list of the places that still compute or fetch at request time exists yet, only the partial ones [frontend-logic-inventory.md](frontend-logic-inventory.md) and [github-request-inventory.md](github-request-inventory.md); the complete list comes first, then one pull request per area.
@@ -5274,7 +5275,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-101](#e-101) Computing and fetching when a page asks
   - Gebauter Stand heute: The hub still computes shown values while it answers a request, for example the figures of the AI value overview ([ADR-1164](adr/1164-ai-value-overview.md)) and of the cost monitoring ([ADR-1010](adr/1010-cost-monitoring.md)), which their records describe as computed or summed in SQL from one snapshot of the request.
     The hub computes the estimate of the public price calculator from the visitor's input while it answers ([E-84](#e-84) point 8, `GET /v1/public/vm-offers` in [03-api.md](spec/03-api.md)).
-    The live picture of the platform browser ([13-work-vm.md](spec/13-work-vm.md) section 13.6, [Idee 28](#k-idee-28)) is streamed only while a page watches it, and the live picture of the remote control ([E-39](#e-39)) is no stored value either.
+    The live picture of the platform browser ([13-work-vm.md](spec/13-work-vm.md) section 13.6, [Idee 28](#k-idee-28)) reaches the hub only while a page watches it; the relay table `hub.browser_live` holds only the newest frame.
+    The picture of a check for humans in a subscription login ([E-39](#e-39), [ADR-100](adr/100-parallel-subscription-logins.md)) reaches the hub only while its login request is active; the relay table `hub.request_picture` holds only the newest one.
+    [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
     No complete list of such places exists yet.
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
