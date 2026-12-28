@@ -100,9 +100,14 @@ COLD_GAP_MIN = 100
 HEAP_SLACK = 32
 """The pages besides the target's rows one scan of `hub.audit` may touch in the cold phase: the index's root, inner
 and leaf pages and the member clause's lookup (`assert_cold_first_calls`)."""
-SMALL_AUDIT_ROWS, SMALL_COLD_ROWS, SMALL_GAP_MIN = 130_000, 300, 40
-"""The volume of the test every run executes: its audit rows, the rows of a cold target (still more than
-`query.TARGET_SCAN`) and the fewest rows between two cold targets' rows (still more than a page holds)."""
+SMALL_AUDIT_ROWS, SMALL_TARGET_ROWS, SMALL_FREEZE_EVERY = 200_000, 800, 16
+"""The volume of the test every run executes, in place of `CI_AUDIT_ROWS`, `TARGET_ROWS` and `FREEZE_EVERY`: with the
+statistics of these rows PostgreSQL plans the index scans of the large table. It expects well over `query.TARGET_SCAN`
+rows of the target, and of the freezes behind a cursor, or at most one row (the target's merge requests); where it
+expects a few rows up to a window's, a bitmap scan costs it about the same or less, by the order of the random IDs."""
+SMALL_COLD_ROWS, SMALL_GAP_MIN = 300, 40
+"""The rows of a cold target in that test (still more than `query.TARGET_SCAN`) and the fewest rows between two cold
+targets' rows (still more than a page holds)."""
 TARGET = "0193002d-0000-7000-8000-0000000000aa"
 FIRST, WARM = 5, 15
 """Executions of each statement on a new connection: the first ones (custom plans) and the warm ones after them."""
@@ -153,6 +158,9 @@ def _audit(
     org: str,
     wg: str,
     count: int,
+    *,
+    target_rows: int = TARGET_ROWS,
+    freeze_every: int = FREEZE_EVERY,
     cold_rows: int = COLD_ROWS,
     gap_min: int = COLD_GAP_MIN,
 ) -> int:
@@ -179,11 +187,11 @@ def _audit(
         "third": str(uuid7()),
         "mine": mine,
         "target": TARGET,
-        "every": count // TARGET_ROWS,
+        "every": count // target_rows,
         "cold_every": cold_every,
         "cold_gap": cold_gap,
         "cold_targets": COLD_TARGETS,
-        "freeze": FREEZE_EVERY,
+        "freeze": freeze_every,
         "count": count,
     }
     # no statistics of the seed until the test measured that state (`test_...`): no ANALYZE, no autovacuum
@@ -651,21 +659,23 @@ def test_each_page_of_a_target_reads_its_window_alone_through_the_index_of_its_f
     generic plan. A target scattered over the table costs the rows of one page of the list, or the window of
     `query.TARGET_SCAN` rows where no row matches, and at most a page of the table per row."""
     org, wg, member = str(checkpoints.scene.org), str(checkpoints.scene.wg), checkpoints.scene.reader.id
-    deep = _audit(owner, org, wg, SMALL_AUDIT_ROWS, SMALL_COLD_ROWS, SMALL_GAP_MIN)
+    deep = _audit(
+        owner,
+        org,
+        wg,
+        SMALL_AUDIT_ROWS,
+        target_rows=SMALL_TARGET_ROWS,
+        freeze_every=SMALL_FREEZE_EVERY,
+        cold_rows=SMALL_COLD_ROWS,
+        gap_min=SMALL_GAP_MIN,
+    )
     all_cases = cases(org, wg, checkpoints.scene.admin.id, member, deep)
     windows, connect = statements(org, all_cases), _connects(checkpoints)
     for name, (plan, _took) in explained_first(connect, statements(org, cold_cases(org, wg, member, deep)[1])).items():
         assert_cold_scans(name, plan)
     assert_plans("no statistics", plans(connect, windows), all_cases)
     owner.execute("ANALYZE hub.audit")
-
-    def no_bitmap() -> psycopg.Connection[Any]:
-        """A target's few rows lie so close in so small a table that a bitmap scan of the same index looks cheaper."""
-        connection = connect()
-        connection.execute("SET enable_bitmapscan = off")
-        return connection
-
-    assert_plans("analyzed", plans(no_bitmap, windows), all_cases)
+    assert_plans("analyzed", plans(connect, windows), all_cases)
 
 
 @pytest.mark.timing
