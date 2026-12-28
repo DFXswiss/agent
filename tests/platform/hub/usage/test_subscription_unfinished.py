@@ -139,8 +139,14 @@ class Held:
 
     def report(self, at: str) -> None:
         """The measuring device opened the first version and found no login."""
-        body = {"owner_id": self.owner, "subscription_id": self.record, "unavailable": True, "fetched_at": at}
-        assert self.meter.status("quota", {**body, "need": INCOMPLETE}, self.meter.low) == ("ok", None)
+        self.push({"unavailable": True, "fetched_at": at, "need": INCOMPLETE})
+
+    def push(self, body: dict[str, Any]) -> None:
+        """An item about the record, taken while the hub's clock stands (`pace`): its time is compared exactly."""
+        body = {"owner_id": self.owner, "subscription_id": self.record, **body}
+        found = self.meter.push("quota", body, self.meter.low, pace=False)
+        assert found.status_code == 200, found.text
+        assert found.json()["results"][0]["status"] == "ok"
 
     def read(self, at: str) -> None:
         """A reading that worked, where the hub keeps the one of this record."""
@@ -210,8 +216,7 @@ def test_a_report_counts_only_after_the_last_write_and_not_from_the_future(
     """One that does not count changes nothing: the failure of the measurement before it stands as well."""
     held = Held(meter, which)
     # a report of the second program that carries a need ends no failure (`outcomes.ended`)
-    failure = {"owner_id": held.owner, "subscription_id": held.record, "failure": "unreachable"}
-    assert meter.status("quota", {**failure, "fetched_at": meter.time(-2)}, meter.low) == ("ok", None)
+    held.push({"failure": "unreachable", "fetched_at": meter.time(-2)})
     held.report(meter.time(after))
     failures = meter.rows("SELECT cause FROM hub.subscription_failure WHERE credential_id = %s", held.record)
     assert held.needs() == int(counts)
@@ -267,10 +272,12 @@ def test_a_report_without_the_id_of_the_record_removes_nothing(meter: Meter) -> 
 
 @pytest.mark.parametrize("wanted", [{"cause": outcomes.INCOMPLETE, "blocker": "manual"}, {**EXPIRED, "version": 1}])
 def test_the_version_belongs_to_the_removing_cause_alone(meter: Meter, wanted: dict[str, Any]) -> None:
+    """The contract refuses it as well, and so does the hub without it."""
     record = _record(meter, meter.scene.writer)
     body = {"owner_id": meter.scene.writer.id, "subscription_id": record, "unavailable": True}
-    code, _ = meter.status("quota", {**body, "fetched_at": meter.time(), "need": wanted}, meter.low)
-    assert code != "ok"
+    body |= {"fetched_at": meter.time(), "need": wanted}
+    found = meter.push("quota", body, meter.low, extensions={"contract": False})
+    assert found.status_code != 200 or found.json()["results"][0]["status"] != "ok"
     assert _stored(meter, record)
 
 

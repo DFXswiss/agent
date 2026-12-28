@@ -225,8 +225,9 @@ def _read_meanwhile(meter: Meter, monkeypatch: pytest.MonkeyPatch, record: str, 
 def _with_failure(meter: Meter, owner: Actor, kind: str) -> str:
     record = _record(meter, owner, kind)
     meter.execute(
-        "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at) VALUES (%s, %s, %s, %s)",
-        record, owner.id, "unreachable", meter.hub.clock() - timedelta(seconds=5),
+        "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at, device_id)"
+        " VALUES (%s, %s, 'unreachable', %s, %s)",
+        record, owner.id, meter.hub.clock() - timedelta(seconds=5), meter.low.id,
     )  # fmt: skip
     return record
 
@@ -238,7 +239,10 @@ def test_a_reading_stored_while_a_list_is_read_leaves_no_row_without_an_outcome(
     writer = meter.scene.writer
     record = _with_failure(meter, writer, kind)
     _read_meanwhile(meter, monkeypatch, record, writer)
-    row = _listed(writer)[record]
+    answer = writer.browser.get("/v1/me/subscriptions", params={"list": "one"})  # the list of both programs
+    assert answer.status_code == 200, answer.text
+    [row] = answer.json()["subscriptions"]
+    assert row["id"] == record
     assert row["reading"] is not None or row["failure"] is not None
 
 
