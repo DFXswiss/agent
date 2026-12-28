@@ -252,8 +252,7 @@ const ALWAYS: When = new Map();
 /** An alternative that stands under no condition. */
 const sure = <T extends Value>(value: T): Alt<T> => ({ value, when: ALWAYS });
 
-/** The same value under no condition: what leaves the function whose conditions it gathered, whose names mean
- *  something else outside. */
+/** The same value under no condition: what is read from another function, whose names mean something else outside. */
 const loose = ({ value }: Alt): Alt => sure(value);
 
 /** What the reading of the values around one chart shares: the steps it may still take, and the values of each constant
@@ -341,7 +340,12 @@ function values(node: ts.Expression, budget: Budget, classes = false, depth = 0)
     );
   if (ts.isObjectLiteralExpression(plain)) return [sure(plain)];
   if (depth >= DEPTH) throw new Unjudged();
-  const next = (child: ts.Expression) => values(child, budget, classes, depth + 1);
+  // what is read from a node in another function than this expression (a constant, a property of an object, also
+  // through a spread, what a function returns) keeps none of its conditions: the same name may mean something else here
+  const home = ts.findAncestor(plain.parent, ts.isFunctionLike);
+  const from = (child: ts.Expression, found: Alt[]) =>
+    ts.findAncestor(child.parent, ts.isFunctionLike) === home ? found : found.map(loose);
+  const next = (child: ts.Expression) => from(child, values(child, budget, classes, depth + 1));
   const either = (...lists: Alt[][]): Alt[] => {
     const all = lists.flat();
     if (all.length > ALTERNATIVES) throw new Unjudged();
@@ -362,16 +366,14 @@ function values(node: ts.Expression, budget: Budget, classes = false, depth = 0)
     const init = constantOf(plain);
     if (init === undefined) return [];
     const known = classes ? budget.classes : budget.values;
-    const found = known.get(init) ?? next(init);
+    const found = known.get(init) ?? values(init, budget, classes, depth + 1);
     known.set(init, found);
-    // a constant of another function than the one it is read in keeps none of its conditions
-    const here = ts.findAncestor(init, ts.isFunctionLike) === ts.findAncestor(plain, ts.isFunctionLike);
-    return here ? found : found.map(loose);
+    return from(init, found);
   }
   // an arrow function or function expression where a class is asked for, as a constant (`className={look(name)}`) or
-  // written in place: what its returns may give, without the conditions inside it
+  // written in place: what its returns may give
   if (classes && (ts.isArrowFunction(plain) || ts.isFunctionExpression(plain)))
-    return either(...returns(plain).map(next)).map(loose);
+    return either(...returns(plain).map(next));
   if (ts.isTemplateExpression(plain)) {
     const spans = plain.templateSpans.flatMap((span) => [texts(next(span.expression)), [sure(span.literal.text)]]);
     return joined([[sure(plain.head.text)], ...spans], '');
@@ -688,6 +690,15 @@ describe('every chart spans its card (ADR-3670)', () => {
       // a condition inside a function is not the caller's condition of the same name
       [
         "const look = (open: boolean) => (open ? 'w-0' : 'w-full');\n<div className={cn(look(!open), open && 'flex-1')}><Chart id=\"t\" /></div>",
+        'a fixed width (w-0)',
+      ],
+      // nor is one inside an object of another function, read as its property, also through a spread
+      [
+        "function A({ open }) { const W = { sm: open ? 'w-0' : 'w-full' }; return rows.map((open) => <div className={cn(W.sm, open && 'flex-1')}><Chart id=\"t\" /></div>); }",
+        'a fixed width (w-0)',
+      ],
+      [
+        "function A({ open }) { const W = { sm: open ? 'w-0' : 'w-full' }; const S = { ...W }; return rows.map((open) => <div className={cn(S.sm, open && 'flex-1')}><Chart id=\"t\" /></div>); }",
         'a fixed width (w-0)',
       ],
       // an index into, or a property of, a constant object of the file: each of its values, for a literal key that one
