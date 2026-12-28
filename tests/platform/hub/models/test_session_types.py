@@ -484,5 +484,5 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     stored(record, 1)
     assert judged() == ({failed: True}, True, True, True)
     # a record whose use names the organization no more serves it no more, whoever owns it (`shared.SERVES_OWNER`)
-    keys.execute("UPDATE hub.subscription_use SET orgs = '[]' WHERE credential_id = %s", record)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
     assert judged() == ({}, False, False, True)
