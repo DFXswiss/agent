@@ -42,7 +42,7 @@ imports the secrets that so far lay in files on runner devices - once, from the 
 agent-hub platform secret --key-file root.key --hub https://<hub> --kind platform-key --file <platform key file>
 agent-hub platform secret --key-file root.key --hub https://<hub> --kind management-key --file <management key file>
 agent-hub platform secret --key-file root.key --hub https://<hub> --kind pool --name <label> --owner <operator account> \
-  --file <token file>      # once per token file of OPERATOR_SUBSCRIPTION_DIR
+  --email <address of the token's account> --file <token file>      # once per token file of OPERATOR_SUBSCRIPTION_DIR
 ```
 
 Each command seals the secret to every valid central executor (the device keys from the platform log the CLI
