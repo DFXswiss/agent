@@ -122,6 +122,7 @@ Stage S1a builds the foundation; nothing of it uses an item yet.
   session's workgroup - the shape of `tasks.completion._central_session` -, never the runner device the session runs
   on (`403 forbidden`); for a session on a device of an organization, the recorded exception of ADR-538 §6 until open
   decision D-538-1, only that device (`contexts.store.own_session`).
+  One exception: the target of a placed `test.run`, an own device of the organization, asks for the items of that run while its attempt runs ([ADR-1776, amendment of 2026-12-28](1776-placed-test-runs.md#amendment-of-2026-12-28-the-hub-knows-the-vault-items-of-a-run)).
   The session must not have ended, and the item
   is asked for the session's task; the device gets the sealed record only when it holds the collection's key
   (otherwise the item is not found) and nothing refuses it (`revoked`, `expired`, `workgroup`, `task`, `tool`,
