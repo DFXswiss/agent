@@ -892,7 +892,7 @@ org_current_name: logs | org_id:uuid unique_name:code set_by:uuid set_at:time
 org_rotation_record: credentials | org_id:uuid user_id:uuid rotation_id:uuid credential_id:uuid kind:code
   version:number epoch:number header_text:json ct:bytes@ciphertext sig:bytes author_key:bytes created_at:time
 org_task_handling: tasks | org_id:uuid orchestrator_model:code executor_model:code session_model:code
-  default_handling:code set_by:uuid set_at:time
+  default_handling:code set_by:uuid set_at:time default_modes:codes
 org_unique_name: logs | name:code org_id:uuid set_by:uuid set_at:time
 platform_cred_wrap: platformkey | user_id:uuid cred_epoch:number platform_epoch:number wrap:bytes@ciphertext
   wrapped_by:uuid sig:bytes created_at:time
