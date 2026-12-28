@@ -553,6 +553,7 @@ export function MilestonesAllScreen() {
       searchLabel={t('milestone.all.search')}
       sorts={sorts}
       filters={filters}
+      filteredByHub
       ready={all.ready}
       hasMore={all.next !== null}
       loading={all.loading}

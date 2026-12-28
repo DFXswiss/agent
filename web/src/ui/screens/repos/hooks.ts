@@ -2,7 +2,17 @@
 // the org's live frame `pulls` arrives (`store/slices/repos.ts`) - the page shows the hub's answer as it is and keeps
 // none across loads (owner rule 2026-12-10). An answer of a read a newer one replaced is dropped.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { loadPulls, loadSummary, type PullQuery, type RepoPull, type RepoSummary } from '../../../core/repos/overview';
+import {
+  loadPulls,
+  loadSummary,
+  PULL_PAGE,
+  type PullPage,
+  type PullQuery,
+  type RepoPull,
+  type RepoSummary,
+  type SummaryView,
+} from '../../../core/repos/overview';
+import type { TasksContext } from '../../../core/tasks/pull';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
@@ -10,7 +20,12 @@ import { useAppEnv } from '../../shell/context';
 export type SummaryStatus =
   | { readonly kind: 'loading' }
   | { readonly kind: 'error'; readonly code: string }
-  | { readonly kind: 'ready'; readonly summary: RepoSummary };
+  | {
+      readonly kind: 'ready';
+      readonly summary: RepoSummary;
+      /** Whether the read asked for some of the repositories only: none of them is not "no repository at all". */
+      readonly narrowed: boolean;
+    };
 
 /** How often the org's pull requests changed (frames `pulls`): a page reads again when it moves. */
 export function useChanges(org: string): number {
@@ -18,16 +33,18 @@ export function useChanges(org: string): number {
   return useStore((state) => state.repos.changes[org] ?? 0, app.store);
 }
 
-/** The summary of `org`, read again on every live frame. */
-export function useSummary(org: string): SummaryStatus {
+/** The summary of `org` with the repositories `view` asks for, read again on every live frame and when `view`
+ *  changes; the answer shown stays until the new one is there. */
+export function useSummary(org: string, view: SummaryView = {}): SummaryStatus {
   const { app } = useAppEnv();
   const changes = useChanges(org);
   const [status, setStatus] = useState<SummaryStatus>({ kind: 'loading' });
+  const { show, repo, sort, limit } = view;
   const read = useCallback(() => {
     let current = true;
-    loadSummary(app.tasks, org).then(
+    loadSummary(app.tasks, org, { show, repo, sort, limit }).then(
       (summary) => {
-        if (current) setStatus({ kind: 'ready', summary });
+        if (current) setStatus({ kind: 'ready', summary, narrowed: show !== undefined || repo !== undefined });
       },
       (failure: unknown) => {
         if (current) setStatus({ kind: 'error', code: sendErrorCode(failure) });
@@ -36,7 +53,7 @@ export function useSummary(org: string): SummaryStatus {
     return () => {
       current = false;
     };
-  }, [app, org]);
+  }, [app, org, show, repo, sort, limit]);
   useEffect(() => read(), [read, changes]);
   return status;
 }
@@ -48,6 +65,8 @@ export type PullsStatus =
       readonly kind: 'ready';
       readonly pulls: readonly RepoPull[];
       readonly next: string | null;
+      /** The hub's number of all of them where the page asked for it (`PullPage.total`). */
+      readonly total: number | null;
       /** A further page is being read. */
       readonly more: boolean;
       /** The last read of a further page failed: the pull requests read before it stay. */
@@ -58,6 +77,8 @@ export interface Pulls {
   readonly status: PullsStatus;
   /** Reads the page after the loaded ones (paging with `after`). */
   readonly loadMore: () => void;
+  /** Reads the list again from its first page, after that read failed. */
+  readonly reload: () => void;
 }
 
 const LOADING: PullsStatus = { kind: 'loading' };
@@ -68,12 +89,35 @@ interface Held {
   readonly status: PullsStatus;
 }
 
-/** The pull requests of one repository with `query`'s filters: the first page, read again on every live frame (the
- *  pages loaded beyond it are dropped then), and further pages on request. The rows of one filter never stand under
- *  another one: from the change on the list is loading until the new filter is answered. */
+/** The first `pages` pages of `query`, read one after the other while `current` holds: the rows of all of them, the
+ *  total of the first and `next` of the last. */
+async function readPages(
+  tasks: TasksContext,
+  org: string,
+  query: PullQuery,
+  pages: number,
+  current: () => boolean,
+): Promise<PullPage> {
+  const first = await loadPulls(tasks, org, query);
+  let pulls = first.pulls;
+  let next = first.next;
+  for (let page = 1; page < pages && next !== null && current(); page += 1) {
+    const further = await loadPulls(tasks, org, { ...query, total: undefined, after: next });
+    pulls = [...pulls, ...further.pulls];
+    next = further.next;
+  }
+  return { pulls, next, total: first.total };
+}
+
+/** The pull requests of one repository with `query`'s filters: the first page of `limit`, and further pages on
+ *  request. A live frame reads as many pages as the list holds and shows them at once, so a reader further down keeps
+ *  the place. The rows of one filter never stand under another one: from the change on the list is loading until the
+ *  new filter is answered. */
 export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
   const { app } = useAppEnv();
   const changes = useChanges(org);
+  // how often the reader read the list again
+  const [turn, setTurn] = useState(0);
   const [held, setHeld] = useState<Held>({ of: null, status: LOADING });
   // the status as last set (before React renders it): a further page reads from it, never from an older render
   const latest = useRef<Held>(held);
@@ -82,7 +126,7 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
     setHeld(latest.current);
   }, []);
   const generation = useRef(0);
-  const { repo, cls, author, withoutTask, release, ignored, countedAs } = query;
+  const { repo, cls, author, withoutTask, release, ignored, countedAs, limit = PULL_PAGE, total } = query;
   // the filter the page shows now, set when it is committed (before the first page's read starts): a further page
   // read for another filter is dropped even before that read bumps `generation`
   const filter = JSON.stringify([org, repo, cls, author, withoutTask, release, ignored, countedAs]);
@@ -97,17 +141,25 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
     const mine = (generation.current += 1);
     // what another filter left goes for good: back at it before the one between is answered, it does not return
     if (latest.current.of !== filter) put(filter, LOADING);
-    loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, countedAs }).then(
+    const now = latest.current.status;
+    // a read for the filter shown is as long as its list
+    const loaded = now.kind === 'ready' ? now.pulls.length : 0;
+    const asked = { repo, cls, author, withoutTask, release, ignored, countedAs, limit, total };
+    readPages(app.tasks, org, asked, Math.ceil(loaded / limit), () => generation.current === mine).then(
       (page) => {
         if (generation.current !== mine) return;
         listed.current = mine;
-        put(filter, { kind: 'ready', pulls: page.pulls, next: page.next, more: false, failed: false });
+        put(filter, { kind: 'ready', ...page, more: false, failed: false });
       },
       (failure: unknown) => {
         if (generation.current === mine) put(filter, { kind: 'error', code: sendErrorCode(failure) });
       },
     );
-  }, [app, org, repo, cls, author, withoutTask, release, ignored, countedAs, filter, changes, put]);
+  }, [app, org, repo, cls, author, withoutTask, release, ignored, countedAs, limit, total, filter, changes, turn, put]);
+  const reload = useCallback(() => {
+    put(filter, LOADING);
+    setTurn((value) => value + 1);
+  }, [filter, put]);
   const loadMore = useCallback(() => {
     const now = latest.current.status;
     if (now.kind !== 'ready' || now.next === null || now.more) return;
@@ -118,16 +170,17 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
     // a further page lands only on the list it extends: a newer read (a new filter or a live frame) replaces that
     // list, and the further page is dropped then, in whichever order the answers arrive
     const extending = () => latest.current.status === asked && generation.current === mine && shown.current === filter;
-    loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, countedAs, after: now.next }).then(
+    const further = { repo, cls, author, withoutTask, release, ignored, countedAs, after: now.next, limit };
+    loadPulls(app.tasks, org, further).then(
       (page) => {
         if (!extending()) return;
         const pulls = [...now.pulls, ...page.pulls];
-        put(filter, { kind: 'ready', pulls, next: page.next, more: false, failed: false });
+        put(filter, { ...now, pulls, next: page.next, more: false, failed: false });
       },
       () => {
         if (extending()) put(filter, { ...now, more: false, failed: true });
       },
     );
-  }, [app, org, repo, cls, author, withoutTask, release, ignored, countedAs, filter, put]);
-  return { status: held.of === filter ? held.status : LOADING, loadMore };
+  }, [app, org, repo, cls, author, withoutTask, release, ignored, countedAs, limit, filter, put]);
+  return { status: held.of === filter ? held.status : LOADING, loadMore, reload };
 }
