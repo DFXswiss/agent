@@ -1035,6 +1035,11 @@ ASKS: contextvars.ContextVar[dict[Ask, None] | None] = contextvars.ContextVar("h
 """The reads of the build that runs in this context, in their order; None outside one."""
 
 
+def _changes_said() -> int:
+    """The number of the changes of repositories and rules the deliveries said so far (`Used.begun`)."""
+    return standing.STANDING.begin()
+
+
 @dataclass
 class Used:
     """What a later due time or a Ready must know of the shared answers one build used (`_seen`, `_drafted`): a build of
@@ -1048,13 +1053,13 @@ class Used:
     people: bool = False
     """The build asked what someone may do in the repository, an approver or the poster of a visual review, whatever the
     answer was: no delivery names a change of it."""
-    begun: int = field(default_factory=lambda: standing.STANDING.begin())
+    begun: int = field(default_factory=_changes_said)
     """The number of the changes said when the build began (`changed`)."""
 
     def changed(self) -> bool:
         """Whether a delivery said a change of a repository or of a rule since the build began. The build may hold an
         answer of before it: it waited for that read already, or it read it earlier (Review 2 of #3748)."""
-        return standing.STANDING.begin() != self.begun
+        return _changes_said() != self.begun
 
     def note(self, key: Key, asked: datetime, data: Any) -> None:
         """The build used the answer `data` (None: it failed or was empty) of the read `key`, asked at `asked`."""
