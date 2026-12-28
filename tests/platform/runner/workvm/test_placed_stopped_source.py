@@ -554,8 +554,8 @@ def test_the_pass_follows_the_hubs_word_on_a_stopped_vm(
 
 def test_a_vm_its_target_reported_stopped_is_stopped_here_too(world: World) -> None:
     """After a restart of the target's runner (`placed_target`): it serves no call of before, so the next call resumes
-    the disk under a fresh key. A command until then did not run and says so. Of a job from before nobody says that it
-    did not finish: the VM had stopped as an idle one, so it probably had."""
+    the disk under a fresh key. A command until then is refused at its first step, the volume, and may be tried again.
+    Of a job from before nobody says that it did not finish: the VM had stopped as an idle one, so it probably had."""
     live_session(world)
 
     async def body(vms: WorkVms) -> None:
@@ -570,7 +570,7 @@ def test_a_vm_its_target_reported_stopped_is_stopped_here_too(world: World) -> N
         kit, vms.deps.shell_for = vms.deps.shell_for, cast(Any, placed.shell)
         with pytest.raises(CallFailed) as caught:
             await vms.call(None, session(), "workvm_exec", RUN)
-        assert caught.value.message == manager_module.UNANSWERED[False]
+        assert caught.value.message == manager_module.VOLUME_FAILED
         assert (rows(world), list(vms.runs)) == ([("running", None, PLACEMENT, True)], [job])
         assert await placed.settle(vms) == []
         assert (rows(world), hub.told, placed.over) == ([KEPT], ["stop"], {})

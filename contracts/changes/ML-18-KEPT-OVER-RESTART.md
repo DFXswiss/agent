@@ -7,9 +7,9 @@ Spec: `docs/platform/spec/13-work-vm.md` section 12.2d, `docs/platform/spec/03-a
   The placement becomes `stopped`, and `kept_until` is now plus the target's `decisions.idle.workvm_keep_stopped_s`, as after a `stop` of its source.
   The answer is `{state: "stopped"}`; for a placement that does not run yet it is 400 `request_invalid`.
 - The session's device reads `stopped` from its poll of a VM it counts as running, stops it on its side too, and resumes it at the next call under a new call key.
-  A command before that pass did not run and says so, and it may be run again.
+  A command before that pass does not run: it fails `unavailable`, mostly because the volume of the VM cannot be opened, and its message says to try again.
   Of a job the target gave no word on, `workvm_output` and `workvm_kill` say that it is not known whether it finished, as after any other end of a placed VM whose device does not answer.
-  A runner of before does not follow the stop: its commands are answered that they did not run until the VM is released, stopped for another reason or its kept time ends.
+  A runner of before does not follow the stop: its commands fail that way until the VM is released, stopped for another reason or its kept time ends.
 - After a restart of its runner the target deletes no VM whose row names a placement before the hub's list decides: it stops the VM and keeps the disk.
   Listed `stopped` the disk stays, listed `running` a VM that ran at the restart ends with `restart` as before, and not listed it goes.
 - A refusal of a report ends a placement only as `not_found`.

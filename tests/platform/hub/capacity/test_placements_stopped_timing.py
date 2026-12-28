@@ -129,10 +129,11 @@ def test_a_stop_and_a_resume_answer_within_100_ms_at_production_volume(
                 _first_rows(hub.app.state.hub.read_log)
             started = time.perf_counter()
             body = {"placement_id": placement, "resumed_at": attempts.get(placement)}
-            if name == BY_TARGET:
-                response = target.post(REPORT, json={**body, "event": action, "reason": "restart"})
-            else:
-                response = source.post(CANCEL, json={**body, "action": action})
+            response = (
+                target.post(REPORT, json={**body, "event": action, "reason": "restart"})
+                if name == BY_TARGET
+                else source.post(CANCEL, json={**body, "action": action})
+            )
             seconds = time.perf_counter() - started
         assert response.status_code == 200, (name, response.text)
         attempts[placement] = response.json().get("resumed_at", attempts.get(placement))
