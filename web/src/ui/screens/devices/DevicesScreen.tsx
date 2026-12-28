@@ -58,8 +58,9 @@ export { POLL_MS } from './device-org';
 
 const NEWEST: DeviceQuery = { retired: 'none', limit: PREVIEW };
 const RETIRED: DeviceQuery = { retired: 'only', kind: 'org', limit: PREVIEW };
-/** The retired platform devices still in the log: no removal is owed for them, they are only left out of the list. */
-const LEAVING: DeviceQuery = { retired: 'only', kind: 'platform' };
+/** The retired platform devices still in the log: no removal is owed for them, they are only left out of the list. Ten
+ *  are enough: while the hub has more, the list shows only the devices the hub names (`partial`). */
+const LEAVING: DeviceQuery = { retired: 'only', kind: 'platform', limit: PREVIEW };
 
 const NO_HUB: readonly HubDevice[] = [];
 const NO_RETIRED: readonly RetiredDevice[] = [];
