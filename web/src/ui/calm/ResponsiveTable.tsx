@@ -25,8 +25,11 @@
 // (`capped`, the design's `scroll` table) keeps its rows in a frame of at most 480 px from `md`, scrollable by mouse and
 // keyboard, with the head sticky at its top; that frame clips its own content, so a row menu at its end opens into the
 // frame's scrollable area there.
+//
+// What opens from a row and holds a chart (`below`) stands in a row of its own below it, one cell over every column, at
+// every width (ADR-3757): a chart never stands in a cell beside other cells.
 import '../../core/i18n/lazy/calm';
-import { memo, type ReactElement, type ReactNode, useId } from 'react';
+import { Fragment, memo, type ReactElement, type ReactNode, useId } from 'react';
 import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
 import { Card } from './Card';
@@ -102,6 +105,10 @@ export interface ResponsiveTableProps<T> {
   /** From `md` the rows scroll inside the frame `<testId>.frame` once they are taller than 480 px, under a head that
    *  stays in view (the design's capped table); below `md` the page scrolls as a whole and the rows are not capped. */
   readonly capped?: boolean;
+  /** What opens below a row across the whole table at every width (a chart, ADR-3757: a chart never stands in a cell
+   *  beside other cells): a line of its own after the row, one cell over every column; nothing while it gives
+   *  `null`, `undefined` or `false` (`<testId>.below`, `data-key` of its row). */
+  readonly below?: (row: T) => ReactNode;
   /** The last row, after every row whatever their order (`TableFooter`). */
   readonly footer?: TableFooter;
   /** The card's frame around the table (`<testId>.card`): radius 12, a 1 px line, the surface. */
@@ -350,6 +357,39 @@ const BodyRow = memo(function BodyRow<T>(props: BodyRowProps<T>) {
   );
 }, sameRowProps) as <T>(props: BodyRowProps<T>) => ReactElement;
 
+/** What opens below a row (`ResponsiveTableProps.below`): a row of one cell over every column, across the whole table
+ *  at every width, so a chart in it fills the table's width and never shares its line with a cell (ADR-3757). Below
+ *  `md` it is a line of the card table with the row's inset; from `md` a row of the table with the cells' inset. It is
+ *  no item of the list (`data-calm-item`): it belongs to the row above it. */
+function BelowRow({
+  id,
+  columns,
+  testId,
+  children,
+}: {
+  readonly id: string;
+  readonly columns: number;
+  readonly testId: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <tr
+      role="row"
+      className="flex w-full min-w-0 border-b border-gray-200 px-4 py-2 last:border-b-0 md:table-row md:border-0 md:p-0"
+      data-key={id}
+      data-testid={`${testId}.below`}
+    >
+      <td
+        role="cell"
+        colSpan={columns}
+        className="w-full min-w-0 md:border-b md:border-gray-200 md:px-4 md:py-2"
+      >
+        {children}
+      </td>
+    </tr>
+  );
+}
+
 export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
   const { label, columns, rows, getKey, limit = OVERVIEW_LIMIT, sort, onSort, scroll = false } = props;
   const { testId = 'calm.table', footer, card = false, capped = false } = props;
@@ -430,20 +470,32 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
             </td>
           </tr>
         )}
-        {shown.map((row) => (
-          <BodyRow
-            key={getKey(row)}
-            id={getKey(row)}
-            row={row}
-            columns={columns}
-            rowAttributes={props.rowAttributes}
-            kit={kit}
-            menu={menu}
-            rounded={rounded}
-            testId={testId}
-            same={props.same}
-          />
-        ))}
+        {shown.map((row) => {
+          const key = getKey(row);
+          const opened = props.below?.(row);
+          // always the same fragment around the row, so opening what stands below it never mounts the row anew (the
+          // control that opened it keeps the focus)
+          return (
+            <Fragment key={key}>
+              <BodyRow
+                id={key}
+                row={row}
+                columns={columns}
+                rowAttributes={props.rowAttributes}
+                kit={kit}
+                menu={menu}
+                rounded={rounded}
+                testId={testId}
+                same={props.same}
+              />
+              {opened !== undefined && opened !== null && opened !== false && (
+                <BelowRow id={key} columns={columns.length} testId={testId}>
+                  {opened}
+                </BelowRow>
+              )}
+            </Fragment>
+          );
+        })}
       </tbody>
       {footer !== undefined && <Footer footer={footer} columns={columns} testId={testId} />}
     </table>

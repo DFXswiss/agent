@@ -6,8 +6,9 @@
 // sortable heads, the first `OVERVIEW_ROWS` of the hub's lists each, with "Show all {n}" to their full lists; then,
 // closed until asked for (C6), "By cost type" with the hub's shares as meters and the quantities; by model (the first
 // `OVERVIEW_ROWS`, the rest on `/o/:org/costs/models`) is a card of its own; the course per bucket is one line chart per
-// type (`CourseCard`, Hour or Day in its tools, the period's "Custom" the last option of the bar). From `lg` the course
-// and the models, and the people and the tasks, stand side by side (`PAIR`), so the page keeps its height (C2). Every
+// type (`CourseCard`, Hour or Day in its tools, the period's "Custom" the last option of the bar). The course stands
+// alone in the full width at every width, the models below it (ADR-3757: a chart never shares its line); from `lg` the
+// people and the tasks stand side by side (`PAIR`), so the page keeps its height (C2). Every
 // figure is the hub's answer for the period of the address (`useCosts.ts`); a head orders only the rows the page holds.
 import '../../../core/i18n/lazy/costs';
 import '../../../core/i18n/lazy/calm';
@@ -40,8 +41,9 @@ import { useCostOverview, useCostPeriod } from './useCosts';
  *  height (C2) - with five the volume gate measured 2 882 px on the phone, over its 2 532; every row is on the full
  *  list one link away ("Show all {n}"). */
 export const OVERVIEW_ROWS = 3;
-/** From `lg` two cards side by side: the course beside the models, the people beside the tasks (ADR-796 C2: stacked one
- *  below the other in the full width the volume gate measured 2 160 px on the desktop, over its 1 385). */
+/** From `lg` two cards side by side: the people beside the tasks (ADR-796 C2: with every card stacked one below the
+ *  other in the full width the volume gate measured 2 160 px on the desktop, over its 1 385). Never a card with a chart:
+ *  the course stands alone in the full width (ADR-3757). */
 const PAIR = 'grid min-w-0 gap-4 md:gap-6 lg:grid-cols-2 lg:items-start';
 
 /** One list of the overview as a card: its title and the hub's count, the card table of its first rows with sortable
@@ -158,11 +160,10 @@ export function CostsScreen() {
             </p>
           )}
           <Headline view={answer} />
-          {/* the course per bucket in a card of its own, open as the prototype's chart, Hour or Day in its tools */}
-          <div className={PAIR}>
-            <CourseCard view={answer} state={state} />
-            <ModelsCard view={answer} allTo={`${base}/models${state.search}`} shown={OVERVIEW_ROWS} />
-          </div>
+          {/* the course per bucket in a card of its own across the full width, open as the prototype's chart, Hour or
+              Day in its tools; the models in the full width below it (ADR-3757) */}
+          <CourseCard view={answer} state={state} />
+          <ModelsCard view={answer} allTo={`${base}/models${state.search}`} shown={OVERVIEW_ROWS} />
           <div className={PAIR}>
             <CostList
               title={t('costs.people.title')}

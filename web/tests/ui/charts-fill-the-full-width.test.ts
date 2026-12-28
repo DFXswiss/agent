@@ -1,0 +1,567 @@
+// U-WEB-chart-full-width (CONTRIBUTING.md "Every chart fills the full width", ADR-3757): at every viewport width every
+// chart of the web client fills the full width of the content area it stands in - the page's content column, or the
+// content width of a card or section that spans it -; two charts never stand side by side, several stand one below the
+// other, each in the full width. No exception by page, breakpoint or feature.
+//
+// The guard reads the parsed tree of every file of `web/src` (the TypeScript parser) and names, with its file and line,
+// every use of `<Chart>` or `<LineChart>` - or of a component of the same file that renders one, also through further
+// components of that file (`chartTags`) - that stands, up the tree of its JSX (also through a callback such as `map` or
+// a prop that takes it), in an element of the same file that puts it beside other content:
+//
+// - a grid of more than one column: `grid-cols-<n>` with n > 1, `grid-cols-[…]` with more than one track (also
+//   `repeat(auto-fit, …)`), `grid-flow-col`;
+// - columns: `columns-<n>` with n > 1, `columns-<size>`, `columns-[…]`;
+// - a row: `flex-row` or `flex-row-reverse`, `inline-flex`, or `flex` without a `flex-col` of no variant or of the same
+//   variant, once the row holds the chart beside a sibling (an element, text or an expression that renders JSX) or
+//   holds it repeated by a callback (`map`); a child of a wrapping row (`flex-wrap`) that takes the whole line
+//   (`basis-full`, `w-full`) is no part of the row;
+// - a cell of a table: `<td>`, `<th>`, `role="cell"`, `role="gridcell"`;
+// - a fractional width: `w-<a>/<b>` or `basis-<a>/<b>` below one, `w-[<n>%]`, `basis-[<n>%]` or `max-w-[<n>%]` below
+//   100 %, and the style `width`, `flexBasis` or `maxWidth` in percent below 100.
+//
+// Every class is read with or without a variant (`lg:grid-cols-2` fails as `grid-cols-2` does), from the strings of
+// `className` or `class`, also in a template, a condition or a constant string of the same file. Each offending
+// element is named once per kind, however many charts it holds.
+//
+// It leaves to the review (REVIEW.md "Every chart fills the full width"): a wrapper in another file (a page that puts a
+// chart component of another file into a grid, as the costs overview did), a class that comes from a prop, a function
+// or another file, a width computed in `calc(…)` or a style from a variable, a column that comes from CSS outside the
+// classes, and a dialog or sheet narrower than the page (its content area is the dialog). The shared charts
+// themselves (`ui/charts`, `ui/calm/LineChart.tsx`) lay out their own parts and are not read.
+//
+// The fixtures at the end prove that each form yields exactly one finding and that what only looks alike passes.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import ts from 'typescript';
+import { describe, expect, it } from 'vitest';
+
+const ROOT = join(import.meta.dirname, '../../src');
+
+/** Every TypeScript file below `dir`. */
+function files(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return files(path);
+    return /\.tsx?$/.test(name) ? [path] : [];
+  });
+}
+
+/** The shared components that draw charts: they lay out their own parts (a gutter beside the plot is no second chart). */
+const SHARED = (path: string) => path.startsWith('ui/charts/') || path === 'ui/calm/LineChart.tsx';
+
+/** The charts of the rule. */
+const CHARTS: readonly string[] = ['Chart', 'LineChart'];
+
+/** How deep a constant may lead to another, and how many levels of components are followed, before the scan gives up. */
+const DEPTH = 8;
+
+const parse = (path: string, text: string): ts.SourceFile =>
+  ts.createSourceFile(
+    path,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+
+/** The initializers of the constants of a file by their name (`const X = …`, at any depth; the last of a name wins). */
+function constants(file: ts.SourceFile): ReadonlyMap<string, ts.Expression> {
+  const found = new Map<string, ts.Expression>();
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined &&
+      ts.isVariableDeclarationList(node.parent) &&
+      (node.parent.flags & ts.NodeFlags.Const) !== 0
+    )
+      found.set(node.name.text, node.initializer);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+/** An expression without what does not change its value (`as const`, parentheses, `satisfies`, `!`). */
+const unwrap = (node: ts.Expression): ts.Expression =>
+  ts.isAsExpression(node) ||
+  ts.isParenthesizedExpression(node) ||
+  ts.isSatisfiesExpression(node) ||
+  ts.isNonNullExpression(node)
+    ? unwrap(node.expression)
+    : node;
+
+/** The plain values an expression may have in its file: a number or a string, also through a constant and on both sides
+ *  of a condition; none for anything else (arithmetic, a call, a prop). */
+function plainValues(node: ts.Expression, consts: ReadonlyMap<string, ts.Expression>, depth = 0): (number | string)[] {
+  const plain = unwrap(node);
+  if (ts.isNumericLiteral(plain)) return [Number(plain.text)];
+  if (ts.isStringLiteral(plain) || ts.isNoSubstitutionTemplateLiteral(plain)) return [plain.text];
+  if (depth >= DEPTH) return [];
+  if (ts.isConditionalExpression(plain))
+    return [...plainValues(plain.whenTrue, consts, depth + 1), ...plainValues(plain.whenFalse, consts, depth + 1)];
+  if (ts.isIdentifier(plain)) {
+    const init = consts.get(plain.text);
+    return init === undefined ? [] : plainValues(init, consts, depth + 1);
+  }
+  return [];
+}
+
+/** The object literal an expression stands for in its file, also through a constant; null for anything else. */
+function objectOf(
+  node: ts.Expression,
+  consts: ReadonlyMap<string, ts.Expression>,
+  depth = 0,
+): ts.ObjectLiteralExpression | null {
+  const plain = unwrap(node);
+  if (ts.isObjectLiteralExpression(plain)) return plain;
+  if (ts.isIdentifier(plain) && depth < DEPTH) {
+    const init = consts.get(plain.text);
+    return init === undefined ? null : objectOf(init, consts, depth + 1);
+  }
+  return null;
+}
+
+/** The values of the property `name` of an object literal, also of the objects spread into it. */
+function properties(
+  object: ts.ObjectLiteralExpression,
+  name: string,
+  consts: ReadonlyMap<string, ts.Expression>,
+  depth = 0,
+): ts.Expression[] {
+  return object.properties.flatMap((property) => {
+    if (ts.isPropertyAssignment(property) && property.name.getText() === name) return [property.initializer];
+    if (ts.isShorthandPropertyAssignment(property) && property.name.text === name) return [property.name];
+    if (ts.isSpreadAssignment(property) && depth < DEPTH) {
+      const inner = objectOf(property.expression, consts);
+      return inner === null ? [] : properties(inner, name, consts, depth + 1);
+    }
+    return [];
+  });
+}
+
+/** The expressions an element gives its attribute `name`: the attribute itself and the property of an object spread. */
+function attribute(
+  element: ts.JsxOpeningLikeElement,
+  name: string,
+  consts: ReadonlyMap<string, ts.Expression>,
+): ts.Expression[] {
+  return element.attributes.properties.flatMap((item) => {
+    if (ts.isJsxAttribute(item) && item.name.getText() === name && item.initializer !== undefined) {
+      const init = item.initializer;
+      if (ts.isStringLiteral(init)) return [init];
+      return ts.isJsxExpression(init) && init.expression !== undefined ? [init.expression] : [];
+    }
+    if (ts.isJsxSpreadAttribute(item)) {
+      const object = objectOf(item.expression, consts);
+      return object === null ? [] : properties(object, name, consts);
+    }
+    return [];
+  });
+}
+
+/** The strings an expression may give a `className`: its literals, the text of a template, both sides of a condition and
+ *  a constant string of the file; a property of another object is not followed (`styles.wide`). */
+function strings(node: ts.Node, consts: ReadonlyMap<string, ts.Expression>, depth = 0): string[] {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
+  if (ts.isTemplateExpression(node))
+    return [
+      node.head.text,
+      ...node.templateSpans.flatMap((span) => [span.literal.text, ...strings(span.expression, consts, depth)]),
+    ];
+  if (ts.isIdentifier(node)) {
+    const init = consts.get(node.text);
+    return init === undefined || depth >= DEPTH ? [] : strings(init, consts, depth + 1);
+  }
+  if (ts.isPropertyAccessExpression(node)) return [];
+  const found: string[] = [];
+  ts.forEachChild(node, (child) => {
+    found.push(...strings(child, consts, depth));
+  });
+  return found;
+}
+
+/** One class of an element: its variant (`lg:`, `md:hover:`, empty without one) and its utility without `!`. */
+interface Token {
+  readonly name: string;
+  readonly variant: string;
+  readonly base: string;
+}
+
+/** The classes of an element, from its `className` and `class`. */
+function tokens(element: ts.JsxOpeningLikeElement, consts: ReadonlyMap<string, ts.Expression>): Token[] {
+  return [...attribute(element, 'className', consts), ...attribute(element, 'class', consts)]
+    .flatMap((value) => strings(value, consts))
+    .flatMap((text) => text.split(/\s+/))
+    .filter((name) => name !== '')
+    .map((name) => {
+      // the variant ends at the last colon outside brackets (`lg:grid-cols-[repeat(2,minmax(0,1fr))]`)
+      let depth = 0;
+      let end = 0;
+      for (let at = 0; at < name.length; at += 1) {
+        const char = name[at];
+        if (char === '[' || char === '(') depth += 1;
+        else if (char === ']' || char === ')') depth -= 1;
+        else if (char === ':' && depth === 0) end = at + 1;
+      }
+      return { name, variant: name.slice(0, end), base: name.slice(end).replace(/^!/, '') };
+    });
+}
+
+/** The number of tracks of an arbitrary grid template (`minmax(0,1fr)_20rem`): the parts at the top level, a
+ *  `repeat(<n>, …)` counting n and a `repeat(auto-fit|auto-fill, …)` counting as several. */
+function tracks(template: string): number {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const char of template) {
+    if (char === '(') depth += 1;
+    if (char === ')') depth -= 1;
+    if ((char === '_' || char === ' ') && depth === 0) {
+      if (current !== '') parts.push(current);
+      current = '';
+    } else current += char;
+  }
+  if (current !== '') parts.push(current);
+  return parts.reduce((sum, part) => {
+    const repeat = /^repeat\(([^,]+),/.exec(part);
+    if (repeat === null) return sum + 1;
+    const count = Number(repeat[1]);
+    return sum + (Number.isInteger(count) ? count : 2);
+  }, 0);
+}
+
+/** Why a class makes its element hold several columns, or null. */
+function columnsOf(base: string): string | null {
+  const counted = /^grid-cols-(\d+)$/.exec(base);
+  if (counted !== null) return Number(counted[1]) > 1 ? 'a grid of several columns' : null;
+  const template = /^grid-cols-\[(.+)\]$/.exec(base);
+  if (template !== null) return tracks(template[1]!) > 1 ? 'a grid of several columns' : null;
+  if (/^grid-flow-col(?:-dense)?$/.test(base)) return 'a grid that adds columns';
+  const columns = /^columns-(.+)$/.exec(base);
+  if (columns !== null) return columns[1] === '1' ? null : 'columns';
+  return null;
+}
+
+/** A share in percent below 100 (`50%`), or null. */
+function share(value: string): number | null {
+  const found = /^(\d+(?:\.\d+)?)%$/.exec(value.trim());
+  if (found === null) return null;
+  const percent = Number(found[1]);
+  return percent < 100 ? percent : null;
+}
+
+/** Whether a class gives its element a fractional width. */
+function fractional(base: string): boolean {
+  const fraction = /^(?:w|basis)-(\d+)\/(\d+)$/.exec(base);
+  if (fraction !== null) return Number(fraction[1]) < Number(fraction[2]);
+  const percent = /^(?:w|basis|max-w)-\[([^\]]+)\]$/.exec(base);
+  return percent !== null && share(percent[1]!) !== null;
+}
+
+/** The class that makes an element a row (the chart would stand beside its siblings), or null. */
+function rowOf(classes: readonly Token[]): string | null {
+  const reversed = classes.find((token) => /^flex-row(?:-reverse)?$/.test(token.base));
+  if (reversed !== undefined) return reversed.name;
+  const inline = classes.find((token) => token.base === 'inline-flex');
+  if (inline !== undefined) return inline.name;
+  const column = new Set(
+    classes.filter((token) => /^flex-col(?:-reverse)?$/.test(token.base)).map((token) => token.variant),
+  );
+  const flex = classes.find((token) => token.base === 'flex' && !column.has('') && !column.has(token.variant));
+  return flex === undefined ? null : flex.name;
+}
+
+/** The children of a JSX element with its fragments opened (`<>…</>` adds no box). */
+function flatChildren(children: ts.NodeArray<ts.JsxChild>): ts.JsxChild[] {
+  return children.flatMap((child) => (ts.isJsxFragment(child) ? flatChildren(child.children) : [child]));
+}
+
+/** Whether a node holds JSX (an element or a fragment) anywhere inside. */
+function holdsJsx(node: ts.Node): boolean {
+  if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) return true;
+  return ts.forEachChild(node, (child) => (holdsJsx(child) ? true : undefined)) === true;
+}
+
+/** Whether a child of an element is content beside a chart: an element, text that is no white space, or an expression
+ *  that renders JSX. */
+function content(child: ts.JsxChild): boolean {
+  if (ts.isJsxText(child)) return child.text.trim() !== '';
+  if (ts.isJsxExpression(child)) return child.expression !== undefined && holdsJsx(child.expression);
+  return true;
+}
+
+/** Whether `inner` lies inside `outer`. */
+const within = (inner: ts.Node, outer: ts.Node) => inner.getStart() >= outer.getStart() && inner.getEnd() <= outer.getEnd();
+
+/** The tags of a file that render a chart: `Chart`, `LineChart` and every component of the file whose body renders one
+ *  of them, level by level (a component that renders a component that renders a chart, up to `DEPTH`). */
+function chartTags(file: ts.SourceFile): ReadonlySet<string> {
+  const components: { readonly name: string; readonly body: ts.Node }[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isFunctionDeclaration(node) && node.name !== undefined && node.body !== undefined)
+      components.push({ name: node.name.text, body: node.body });
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
+      let init = unwrap(node.initializer);
+      // `memo(function Row() {…})`, `forwardRef((props, ref) => …)`
+      if (ts.isCallExpression(init) && init.arguments.length > 0) init = unwrap(init.arguments[0]!);
+      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
+        components.push({ name: node.name.text, body: init.body });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  const tags = new Set(CHARTS);
+  const renders = (node: ts.Node): boolean => {
+    if (
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      ts.isIdentifier(node.tagName) &&
+      tags.has(node.tagName.text)
+    )
+      return true;
+    return ts.forEachChild(node, (child) => (renders(child) ? true : undefined)) === true;
+  };
+  for (let level = 0; level < DEPTH; level += 1) {
+    const added = components.filter(
+      (component) => /^[A-Z]/.test(component.name) && !tags.has(component.name) && renders(component.body),
+    );
+    if (added.length === 0) break;
+    for (const component of added) tags.add(component.name);
+  }
+  return tags;
+}
+
+/** The kinds of place that put a chart beside other content (module comment). */
+type Kind = 'columns' | 'row' | 'cell' | 'fraction';
+
+/** Why the element `outer` puts the chart `chart` beside other content, per kind; `child` is the child of `outer` the
+ *  chart stands in (null when the chart is given to `outer` as a prop), `repeated` whether a callback between them
+ *  repeats it (`map`). */
+function placeOffences(
+  outer: ts.JsxOpeningLikeElement,
+  child: ts.JsxChild | null,
+  repeated: boolean,
+  consts: ReadonlyMap<string, ts.Expression>,
+): { readonly kind: Kind; readonly what: string }[] {
+  const found: { kind: Kind; what: string }[] = [];
+  const classes = tokens(outer, consts);
+  const columns = classes.find((token) => columnsOf(token.base) !== null);
+  if (columns !== undefined) found.push({ kind: 'columns', what: `${columnsOf(columns.base)!} (${columns.name})` });
+  const row = rowOf(classes);
+  if (row !== null) {
+    const element = ts.isJsxElement(outer.parent) ? outer.parent : null;
+    const siblings =
+      element === null || child === null
+        ? []
+        : flatChildren(element.children).filter((other) => other !== child && content(other));
+    // a child that takes the whole line of a wrapping row is no part of the row
+    const ownLine =
+      child !== null &&
+      (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child)) &&
+      classes.some((token) => token.variant === '' && token.base === 'flex-wrap') &&
+      tokens(ts.isJsxElement(child) ? child.openingElement : child, consts).some(
+        (token) => token.variant === '' && (token.base === 'basis-full' || token.base === 'w-full'),
+      );
+    if (!ownLine && (siblings.length > 0 || repeated))
+      found.push({ kind: 'row', what: `a row beside other content (${row})` });
+  }
+  const tag = ts.isIdentifier(outer.tagName) ? outer.tagName.text : '';
+  const role = attribute(outer, 'role', consts).flatMap((value) => plainValues(value, consts));
+  if (tag === 'td' || tag === 'th') found.push({ kind: 'cell', what: `a cell of a table (<${tag}>)` });
+  else if (role.includes('cell') || role.includes('gridcell'))
+    found.push({ kind: 'cell', what: `a cell of a table (role="${String(role[0])}")` });
+  const fraction = classes.find((token) => fractional(token.base));
+  if (fraction !== undefined) found.push({ kind: 'fraction', what: `a fractional width (${fraction.name})` });
+  else {
+    const styled = attribute(outer, 'style', consts).flatMap((value) => {
+      const object = objectOf(value, consts);
+      if (object === null) return [];
+      return (['width', 'flexBasis', 'maxWidth'] as const).flatMap((name) =>
+        properties(object, name, consts).flatMap((expression) =>
+          plainValues(expression, consts).flatMap((plain) =>
+            typeof plain === 'string' && share(plain) !== null ? [`${name}: ${plain}`] : [],
+          ),
+        ),
+      );
+    });
+    if (styled.length > 0) found.push({ kind: 'fraction', what: `a fractional width (${styled[0]!})` });
+  }
+  return found;
+}
+
+/** Every place of the file at `path` (relative to `web/src`) of content `text` that puts a chart beside other content
+ *  (module comment): one finding per offending element and kind. */
+function placeFindings(path: string, text: string): string[] {
+  if (SHARED(path) || !/<(?:Line)?Chart\b/.test(text)) return [];
+  const file = parse(path, text);
+  const consts = constants(file);
+  const tags = chartTags(file);
+  const found = new Map<string, string>();
+  const visit = (node: ts.Node) => {
+    if (
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      ts.isIdentifier(node.tagName) &&
+      tags.has(node.tagName.text)
+    ) {
+      const name = node.tagName.text;
+      const line = file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
+      // the chart as a node among JSX children: `<Chart>…</Chart>` is a JsxElement around its opening element
+      const self: ts.Node = ts.isJsxOpeningElement(node) ? node.parent : node;
+      let repeated = false;
+      for (let at: ts.Node | undefined = self.parent; at !== undefined; at = at.parent) {
+        if (ts.isArrowFunction(at) || ts.isFunctionExpression(at)) {
+          // a callback given to a call inside JSX (`rows.map(…)`) repeats the chart; a component's own function ends
+          // the walk at its declaration, where no JSX encloses it any more
+          if (ts.isCallExpression(at.parent)) repeated = true;
+        }
+        const outer = ts.isJsxElement(at) ? at.openingElement : ts.isJsxSelfClosingElement(at) ? at : null;
+        if (outer === null) continue;
+        const child = ts.isJsxElement(at)
+          ? (flatChildren(at.children).find((candidate) => within(self, candidate)) ?? null)
+          : null;
+        for (const offence of placeOffences(outer, child, repeated, consts)) {
+          const key = `${outer.getStart(file)}:${offence.kind}`;
+          if (!found.has(key)) found.set(key, `${path}:${line}: <${name}> stands in ${offence.what}`);
+        }
+        // above this element the chart is one child among its siblings; a callback further up repeats it again
+        repeated = false;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return [...found.values()];
+}
+
+/** The files of `web/src` with their path relative to it. */
+const sources = () =>
+  files(ROOT).map((path) => ({ path: relative(ROOT, path).split(sep).join('/'), text: readFileSync(path, 'utf8') }));
+
+describe('every chart fills the full width (ADR-3757)', () => {
+  it('puts no chart of web/src beside other content, at any width', () => {
+    const found = sources().flatMap(({ path, text }) => placeFindings(path, text));
+    expect(
+      found,
+      'a chart beside other content: see CONTRIBUTING.md "Every chart fills the full width" (ADR-3757)',
+    ).toEqual([]);
+  });
+
+  it('reads the charts it guards: every file that renders one is read', () => {
+    // the guard reads what holds `<Chart` or `<LineChart`; a chart renamed on import would pass unread
+    const renamed = sources().filter(({ path, text }) =>
+      /import\s*\{[^}]*\b(?:Chart|LineChart)\s+as\s+\w+/.test(text) && !SHARED(path),
+    );
+    expect(renamed.map(({ path }) => path)).toEqual([]);
+  });
+
+  it('fails on each place that puts a chart beside other content, once', () => {
+    const path = 'ui/screens/x/Trend.tsx';
+    const offenders: readonly (readonly [string, string])[] = [
+      // a grid of several columns: from a breakpoint, by number, by template and repeated
+      [
+        '<div className="grid gap-2 lg:grid-cols-2"><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
+        'a grid of several columns (lg:grid-cols-2)',
+      ],
+      ['<div className="grid grid-cols-3"><Chart id="a" {...props} /></div>', 'a grid of several columns (grid-cols-3)'],
+      [
+        '<div className="grid md:grid-cols-[minmax(0,1fr)_20rem]"><Chart id="a" {...props} /><aside /></div>',
+        'a grid of several columns (md:grid-cols-[minmax(0,1fr)_20rem])',
+      ],
+      [
+        '<ul className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">{ids.map((id) => <li key={id}><Chart id={id} /></li>)}</ul>',
+        'a grid of several columns',
+      ],
+      ['<div className="grid lg:grid-flow-col"><Chart id="a" {...props} /></div>', 'a grid that adds columns'],
+      // columns
+      ['<div className="md:columns-2"><Chart id="a" {...props} /></div>', 'columns (md:columns-2)'],
+      // a row: from a breakpoint, plain `flex`, `inline-flex`, a class of a constant in a template
+      [
+        '<div className="flex flex-col md:flex-row"><Chart id="a" {...props} /><p>text</p></div>',
+        'a row beside other content (md:flex-row)',
+      ],
+      [
+        '<div className="flex gap-2"><Chart id="a" {...props} /><p>text</p></div>',
+        'a row beside other content (flex)',
+      ],
+      [
+        '<span className="inline-flex"><LineChart title="t" series={[]} xLabels={[]} /><span>note</span></span>',
+        'a row beside other content (inline-flex)',
+      ],
+      [
+        "const ROW = 'flex items-start';\n<div className={`${ROW} gap-4`}><Chart id=\"a\" {...props} />{note && <p>{note}</p>}</div>",
+        'a row beside other content (flex)',
+      ],
+      // `flex` with `flex-col` only from a breakpoint: a row below it
+      [
+        '<div className="flex lg:flex-col"><Chart id="a" {...props} /><p>text</p></div>',
+        'a row beside other content (flex)',
+      ],
+      // two charts side by side in a row: one finding for the row
+      [
+        '<div className="flex gap-4"><Chart id="a" {...props} /><LineChart title="t" series={[]} xLabels={[]} /></div>',
+        'a row beside other content (flex)',
+      ],
+      // charts repeated side by side by a callback, with no other sibling
+      ['<div className="flex">{ids.map((id) => <Chart key={id} id={id} />)}</div>', 'a row beside other content'],
+      // a cell of a table
+      [
+        '<table><tbody><tr><td><Chart id="a" {...props} /></td><td>text</td></tr></tbody></table>',
+        'a cell of a table (<td>)',
+      ],
+      ['<div role="cell"><Chart id="a" {...props} /></div>', 'a cell of a table (role="cell")'],
+      // a fractional width: a fraction, a percent class, a percent style
+      ['<div className="w-full lg:w-1/2"><Chart id="a" {...props} /></div>', 'a fractional width (lg:w-1/2)'],
+      ['<div className="basis-1/3"><Chart id="a" {...props} /></div>', 'a fractional width (basis-1/3)'],
+      ['<div className="w-[50%]"><Chart id="a" {...props} /></div>', 'a fractional width (w-[50%])'],
+      ["<div style={{ width: '40%' }}><Chart id=\"a\" {...props} /></div>", 'a fractional width (width: 40%)'],
+      // a component of the same file that renders a chart, and one that renders that one
+      [
+        'function Trend() { return <Chart id="t" {...props} />; }\n<div className="grid lg:grid-cols-2"><Trend /><Trend /></div>',
+        '<Trend> stands in a grid of several columns (lg:grid-cols-2)',
+      ],
+      [
+        'const Inner = () => <LineChart title="t" series={[]} xLabels={[]} />;\nfunction Outer() { return <section><Inner /></section>; }\n<div className="flex"><Outer /><p>text</p></div>',
+        '<Outer> stands in a row beside other content (flex)',
+      ],
+      // a prop that takes the chart: the element that gets it encloses it
+      ['<Card className="grid-cols-2" body={<Chart id="a" {...props} />} />', 'a grid of several columns'],
+    ];
+    for (const [text, what] of offenders) {
+      const found = placeFindings(path, text);
+      expect(found, text).toHaveLength(1);
+      expect(found[0], text).toContain(what);
+    }
+    // what looks alike and is allowed: one column (also by template), a column of flex, `lg:flex-col` without `flex`,
+    // `flex` that is a column at its own breakpoint, the chart's own header row of text and controls beside it, a
+    // wrapping row whose chart takes the whole line, a chart alone in a row, a full width, a table, a grid or a fraction
+    // beside the chart, and the shared charts' own layout
+    const alike = [
+      '<div className="grid grid-cols-1 gap-4"><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
+      '<div className="grid grid-cols-[minmax(0,1fr)]"><Chart id="a" {...props} /><p>text</p></div>',
+      '<div className="grid grid-cols-[repeat(1,minmax(0,1fr))]"><Chart id="a" {...props} /></div>',
+      '<div className="flex flex-col gap-4"><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
+      '<section className="flex min-w-0 flex-col">{ids.map((id) => <Chart key={id} id={id} />)}</section>',
+      '<div className="lg:flex-col"><Chart id="a" {...props} /><p>text</p></div>',
+      '<div className="hidden lg:flex lg:flex-col"><Chart id="a" {...props} /><p>text</p></div>',
+      '<div className="flex flex-col"><div className="flex flex-wrap items-center gap-2"><span>Title</span><button type="button">24 h</button></div><Chart id="a" {...props} /></div>',
+      '<div className="flex flex-wrap gap-2"><button type="button">Charts</button><div className="basis-full"><Chart id="a" {...props} /></div></div>',
+      '<div className="flex"><Chart id="a" {...props} /></div>',
+      '<div className="flex">{open && <Chart id="a" {...props} />}</div>',
+      '<div className="w-full min-w-0"><LineChart title="t" series={[]} xLabels={[]} /></div>',
+      '<div className="flex flex-col"><table><tbody><tr><td>1</td></tr></tbody></table><Chart id="a" {...props} /></div>',
+      '<div className="flex flex-col"><div className="grid grid-cols-2"><span /><span /></div><div className="w-1/2" /><Chart id="a" {...props} /></div>',
+      "<div style={{ width: '100%' }}><Chart id=\"a\" {...props} /></div>",
+      '<div className="w-[100%]"><Chart id="a" {...props} /></div>',
+      'function Row() { return <div className="grid grid-cols-2"><span /><span /></div>; }\n<div className="grid lg:grid-cols-2"><Row /><Row /></div>\n<Chart id="a" {...props} />',
+      '<div className="grid grid-cols-2"><Chartist /><ChartOf /></div>',
+    ];
+    for (const text of alike) expect(placeFindings(path, text), text).toEqual([]);
+    // the shared charts lay out their own parts: the gutter of the line chart is no second column
+    expect(
+      placeFindings(
+        'ui/calm/LineChart.tsx',
+        '<div className="grid grid-cols-[auto_minmax(0,1fr)]"><LineChart title="t" series={[]} xLabels={[]} /></div>',
+      ),
+    ).toEqual([]);
+  });
+});
