@@ -77,8 +77,9 @@ measure only). The token is created on the device and never printed here.
   the user's or an organization's, the primary one included; `logout` keeps its name, note and address and says
   why there is no login (`relogin` `logged_out`). `mailbox` is the first provider's (`first_program_only`).
 - `use` takes a further subscription of either provider, a person's and an organization's alike (ADR-1882, amendment of
-  2026-12-27); a person's primary one is never released (`primary`). An organization's subscription without a use serves
-  its organization; `use --measure` seals the empty use, which serves nobody.
+  2026-12-27); a person's primary one is never released (`primary`). An organization's subscription serves its
+  organization once its use names it. The hub names it for one of the second provider that comes without a use; one of
+  the first provider without a use is measured only. `use --measure` seals the empty use, which serves nobody.
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay).
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
