@@ -146,8 +146,9 @@ def test_a_subscription_that_is_not_usable_is_judged_alike_for_both_programs(  #
 def test_a_running_session_leaves_a_blocked_subscription_its_runner_refused(
     keys: Keys, program: str, count: int
 ) -> None:
-    """The hold of a session on a subscription its provider refuses (`access._holds`) ends once the runner
-    of its device refused that subscription as well: it could not go on there."""
+    """A running session leaves a subscription of the organization that its provider refuses and that the runner of its
+    device refused as well: only the owner's own record holds a session (`access._holds`). With nothing else free it
+    gets no access and looks again after `limits.PROBE`."""
     _settings(keys, "subscription")
     records = [_held(keys, program, 5) for _ in range(count)]
     session = _session(keys)
