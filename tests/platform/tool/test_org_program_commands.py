@@ -584,18 +584,18 @@ def test_a_login_by_hand_knows_whether_the_primary_record_holds_a_mailbox(routes
     elif body is not None:
         routes.hold(body, primary=True)
         routes.hold({**_body("other@example.com"), "mailbox": BOX})  # a further one, which this login leaves alone
-    assert creds.loses_mailbox(found, None if own else found.org) is lost
+    assert creds.loses_mailbox(found, None if own else found.org, creds.PROGRAM_KIND) is lost
 
 
 def test_a_primary_record_that_does_not_open_or_is_not_listed_may_hold_a_mailbox(routes: Routes) -> None:
     found: Any = routes.account
     routes.hub.own_program = _program(found, author="bob")  # sealed under another key and author
-    assert creds.loses_mailbox(found, None)
+    assert creds.loses_mailbox(found, None, creds.PROGRAM_KIND)
     routes.keep(_program(found, author="bob"), primary=True)
-    assert creds.loses_mailbox(found, found.org)
+    assert creds.loses_mailbox(found, found.org, creds.PROGRAM_KIND)
     routes.hub.program.clear()
     routes.unlisted = {routes.hold({**_body("seat@example.com"), "mailbox": BOX}, primary=True)}
-    assert creds.loses_mailbox(found, found.org)
+    assert creds.loses_mailbox(found, found.org, creds.PROGRAM_KIND)
 
 
 def test_a_record_is_logged_in_again_by_its_id(routes: Routes, sent: list[tuple[Json, str | None, str | None]]) -> None:

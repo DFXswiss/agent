@@ -110,7 +110,7 @@ from agent_hub.subscriptions.reported import kind_of
 from agent_hub.subscriptions.store import store_family_reading, store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
-from agent_hub.usage.polling import polls_for, subscription_kinds
+from agent_hub.usage.polling import opened_failed, polls_for, subscription_kinds
 
 COUNTERS = (
     "requests",
@@ -368,6 +368,16 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         item.connection, item.device, body.owner_id, item.now, binding.online_window(), central=central, kinds=kinds
     ):
         raise HubError("forbidden")
+    if body.unopened is not None:  # no reading: the election prefers a device that opens the record (`usage.polling`)
+        opened_failed(
+            item.connection,
+            record=UUID(body.subscription_id or ""),
+            owner=UUID(body.owner_id),
+            device=item.device,
+            version=body.unopened,
+            now=item.now,
+        )
+        return
     fetched = moment(body.fetched_at)
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
     if _gave_none(item, body, subscription, fetched):

@@ -258,6 +258,7 @@ async def fetch(context: Any, record_id: str, kind: str = KIND) -> Subscription 
             if refusal.status != 404:
                 raise
             owner = await _delete(context, record_id, kind)
+            cache.refused(context).pop((record_id, kind), None)
         else:
             return await _fetched(context, record_id, kind, answer)
     if owner is not None:
@@ -290,6 +291,7 @@ async def _fetched(context: Any, record_id: str, kind: str, answer: Mapping[str,
     try:
         owner, primary, record = _answer(answer)
         header, _key = await verify(context, record_id, owner, record, kind)
+        cache.refused(context).pop((record_id, kind), None)
         found = Subscription(record_id, owner, primary, cast(int, header["version"]), cast(dict[str, Any], record))
         if primary and kind != KIND:
             await _delete(context, record_id, kind)  # no purge: the record exists, as the primary one
@@ -301,6 +303,7 @@ async def _fetched(context: Any, record_id: str, kind: str, answer: Mapping[str,
             await _store(conn, found)
     except RecordRefused as refused:
         _line(context, f"record_refused id={record_id} code={refused.code}")
+        cache.note_refused(context, record_id, answer.get("owner_id"), kind, answer.get("record"), code=refused.code)
         async with session(context.pool) as conn, conn.transaction():
             await audit.reject(
                 context,

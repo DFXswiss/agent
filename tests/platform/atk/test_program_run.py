@@ -225,13 +225,13 @@ def test_a_program_run_uses_a_sealed_grant_its_own_double_and_the_programs_unit(
         }  # fmt: skip
     attack: dict[str, Any] = link.sessions[1]
     assert attack["agent_program"] == "codex-app-server"
-    assert attack["model"] == {"access": "api_key", "model_id": "gpt-5.2-codex", "env": {}}
+    assert attack["model"] == {"access": "api_key", "model_id": "gpt-6.2-sol", "env": {}}
     assert attack["tools"] == {"permitted_kinds": [], "disabled_tools": []}
     sid = attack["session_id"]
     # one provisioning only: the grant is sealed to the boot key of the session's start, no placeholder before it
     [final] = [put for put in link.puts if put["session_id"] == sid]
     assert set(final["relay"]) == {"grant_id", "sealed"}
-    assert final["models_allowed"] == [{"model_id": "gpt-5.2-codex", "context_window": 400_000}]
+    assert final["models_allowed"] == [{"model_id": "gpt-6.2-sol", "context_window": 1_050_000}]
     assert (link.boot_key, sid, f"http://127.0.0.1:7790/d/{sid}") in sealed
     # the guest's own relay_grant opened it: the gateway forwards to the run's prefix with the double's token
     opened = link.credentials[sid]
@@ -272,7 +272,7 @@ def test_the_direct_form_provisions_a_plaintext_test_key_at_the_dispatcher() -> 
         "extra_headers": [],
         "wire": "openai-responses",
         "access": "api_key",
-        "models_allowed": [{"model_id": "gpt-5.2-codex", "context_window": 400_000}],
+        "models_allowed": [{"model_id": "gpt-6.2-sol", "context_window": 1_050_000}],
     }
     assert link.program_doubles[sid].token == "upstream-token"
     assert attack_vm.markers[f"program_key_{sid}"] == "upstream-token"  # found in no model request

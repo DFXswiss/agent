@@ -68,6 +68,7 @@ import { CiStartSection } from '../../cistart/CiStartSection';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { MergeRequestSection } from '../../merges/MergeRequestSection';
+import { PersonActs } from '../../personacts/PersonActs';
 import { type GrantPlace, ReleaseReviews, useGrantPlaces } from '../../release/ReleaseReviews';
 import { ReleaseReviewsAll } from '../../release/ReleaseReviewsAll';
 import {
@@ -337,6 +338,7 @@ function Found({
   const { hits, tasks } = found;
   const [branches, setBranches] = useState<PullBranches | null>(null);
   const [granted, setGranted] = useState<readonly GrantPlace[] | null>(null);
+  const [own, setOwn] = useState<readonly GrantPlace[]>([]);
   return (
     <>
       {hits.length === 0 && tasks.length === 0 && (
@@ -373,7 +375,9 @@ function Found({
         {/* what tasks noted about the pull request (ADR-2925); no card without a note */}
         <PullNotes pull={pull} found={found} />
         <CiStartSections pull={pull} hits={hits} />
-        <ReleaseSections pull={pull} hits={hits} granted={granted} />
+        <ReleaseSections pull={pull} hits={hits} granted={granted} own={own} />
+        {/* what the person does with their own GitHub account, also past what the platform still misses */}
+        <PersonActs pull={pull} onPlaces={setOwn} />
         <ReleaseReviews
           pull={pull}
           release={branches?.base === 'main' && branches.head === 'staging'}

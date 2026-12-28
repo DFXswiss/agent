@@ -5,6 +5,7 @@ Amended on 2026-12-24: one approval orders the release instead of two, as the co
 Amended on 2026-12-25 by two decisions of the owner: the platform's runner devices install the approved release by themselves (section 14), and the canary task stays on its device (section 13).
 Amended on 2026-12-26: a person approves with a passkey they already sign in with; creating an approval key is possible and never needed (sections 2, 4 and D-3).
 Amended on 2026-12-28: a release pull request no task touched is released the same way (section 15).
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person gives a release as GitHub lets them, also with open conditions, without a release grant or after a merge on GitHub (section 16, which amends sections 1, 4, 5, 7, 8 and 12).
 Amends, for exactly the release pull request `staging` -> `main` of DFXswiss/agent, three rules.
 The rule of `CONTRIBUTING.md` that only a person merges into `main` ("Three environments" and "Release flow").
 [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md): "a release only a person merges".
@@ -129,6 +130,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 - The writer merges with a merge commit and the request's head as GitHub's expected head, as ADR-1660 section 4 does.
 - The merge request keeps the merge commit `M` the writer reports; whether `M` deploys is the target's decision alone (section 8).
 - An idempotent retry never writes twice: an unclear write is read back as ADR-1660 section 4 says.
+- Amendment of 2026-12-28 (ADR-3726): with the person's own act (section 16) the approval needs no release grant, and the central executor writes the merge with the person's account in place of this executor.
 
 ### 6. Changes void the request
 
@@ -199,6 +201,9 @@ Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits
 - While no central executor is online, or the page cannot read whether one is, the approval orders the merge without the request, and the page asks the person in one sentence to approve at GitHub; the merge waits for that approval as above.
 - A required status check that only the App of DFX Agent may set could be added later; it may only be added beside the existing protections, never replace one, and is no part of this decision.
 
+**Amendment of 2026-12-28 (ADR-3726):** the platform still bypasses no ruleset with its App and changes no live rule.
+A person whose own account GitHub lets pass a rule may merge the release past it with that account (section 16); GitHub decides it at the write.
+
 ### 8. The authorization for the target
 
 - The target reads the sealed signature entry through ADR-849's device API, as for every proposal; there is no signature after the merge and no other message of the hub.
@@ -208,6 +213,7 @@ Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits
   - `M` is fetched from `main` itself, its parents are exactly `[base, head]` in this order and its tree is exactly `tree`; never the branch tip, never the staging commit;
   - the nonce was never seen before.
 - Only `M` goes to the gated hook `DFX_GATE_COMMIT` of the target's gate (the gate's release-merge hook, `DFX_GATE_KIND=release-merge`); a later head of `main` or a merge commit that does not match never deploys.
+- Amendment of 2026-12-28 (ADR-3726): the approval may also come after a merge made on GitHub (section 16); the target's own checks stay the same.
 
 ### 9. Facts in the background
 
@@ -399,6 +405,9 @@ A person may release with checks that did not pass where a GitHub admin could me
 - No other rule is ever excepted and no rule of GitHub is bypassed: section 7 holds.
 - The passkey signs the release text alone, not the list: the list is bound to the approval by the hub's transaction and its audit row, and the receiving device does not see it.
 - The merge policy accepts an ordered release as the person's act its approval is: a request of origin `release` passes the rule that only a person merges into `main`, in the stage of releases and nowhere else.
+
+**Amendment of 2026-12-28 (ADR-3726):** the lock and the exception above hold the approval that orders the hub's own merge.
+Beside a lock the page offers the person's own act (section 16), so "such a merge stays a person's act on GitHub's page", the limit of 50 checks and the need of the platform's role `admin` bind only the exception.
 
 ### 13. The canary task of a rollout
 
@@ -614,6 +623,53 @@ What a person still does before the approval stands in [one-step-release.md](../
 Rejected: a pull request opened with another token, whose runs GitHub does not hold, because `release source branch` accepts only the workflow's own and a new secret would open releases;
 an approval of the held run by the platform, because it would approve a run in a person's place; and a link of the release to a task made by the hub, because the approval belongs to a grant and not to a task.
 
+### 16. A release as the person may give it on GitHub
+
+Amendment of 2026-12-28 with [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) (rule [E-102](../KONZEPT.md#e-102)).
+It amends section 1 (which merge is ordered), section 4 (who approves), section 5 (who writes the merge), section 7 (GitHub's rules), section 8 (when the approval comes) and section 12 (what locks the approval).
+There is no feature switch.
+
+**What stays.**
+The approval is the device's release text, signed with an allowlisted passkey, as sections 3, 4 and 10 say.
+Nothing replaces it, because it decides what production runs, and GitHub has no such step.
+The person needs the right to write in the workgroup that releases, as for every approval.
+
+**The open release** (act `merge`).
+
+- The page keeps its one button.
+  The approval carries the person's act beside it: the conditions the person passes over and a sealed device request `github.person_act` to the central executor.
+- A person whose GitHub account may merge into `main` needs no release grant.
+- Only what makes the text wrong refuses: the pull request is not open, its facts are missing or older than 180 seconds, or GitHub computed no merge or a conflict.
+- Everything else of section 12 is a condition the person names: the freeze, an overview not read yet, checks that failed, are missing, run, are unclear or unread, a missing review, the criteria of the workgroup and GitHub's own word on the merge.
+- A check or a review GitHub requires, another rule that blocks and a head behind `main` need the role `admin` of the account in the repository.
+- The hub judges the conditions again when it takes the approval and refuses a list that leaves a present one out (`conditions_changed`).
+  An open check in the list covers every check in every state, and a check that moves after the approval no longer holds the merge.
+- The central executor verifies the approval over the text itself, asks the hub once whether it may write, and merges with a merge commit and the text's head pinned.
+  Before it lets the write happen, the hub judges the release once more: the text has not expired, the facts name the text's head, base and tree, and no new condition came up.
+- Whether GitHub merged, only the hub's own facts say (rule [E-93](../KONZEPT.md#e-93)): the job `personacts.settle` ends the merge request `merged` once they show the merge at exactly the head.
+  It ends the request `refused` with the reason of the central executor, or when no outcome came (`act_unanswered`) or the facts never showed the reported merge (`act_unconfirmed`).
+  After such a refusal the same text may be approved again while it is valid.
+
+**The release that was merged on GitHub** (act `rollout`).
+
+- The approval of the release text also counts after the merge, and orders the rollout of exactly that merge; nothing is written on GitHub.
+- The hub takes it when its own facts show the pull request merged at the text's head.
+  Where it keeps the last facts of that head, they must name the text's base and tree as well.
+- The one condition the person names is `merged_on_github`.
+- A person with a merge grant of `main` needs nothing more.
+  Without one, the person's GitHub account must have the right to write there and must be confirmed: the central executor has opened it for an earlier act, because GitHub judges nothing here at a write.
+- The merge request is `merged` from the start, so the rollout follows as after every other release, and the target checks the merge commit, its parents and its tree itself (section 8).
+
+**Limits.**
+
+- A release text is valid for at most 24 hours (section 3).
+  After that the target has to propose the merged release again, which is a change of its gate outside this repository.
+- An account on a ruleset's bypass list that is no administrator is not visible to the hub.
+  The page does not offer it the merge while a rule of GitHub holds the release.
+- Only the person in the browser gives such an approval; no session, no agent and no command line does.
+
+Every act is audited as `pr.person_act`, beside the row `pr.release_approval` of the approval.
+
 ## Settled points
 
 - **D-1 (implementation choice):** every existing GitHub approval and ruleset stays in live operation (section 7).
@@ -627,6 +683,7 @@ an approval of the held run by the platform, because it would approve a run in a
 
 - A person who holds a release grant releases production of DFXswiss/agent with one confirmation on the release pull request; that approval also gives the person's GitHub review.
 - A release grant alone, an expired, stale or replayed approval, and any automatic path never merge `main`.
+- Since 2026-12-28 a person whom GitHub lets merge into `main` releases with any open condition they name, and rolls out a release that was merged on GitHub (section 16).
 - A merge that does not produce exactly the approved parents and tree never deploys.
 - An admin of the organization can release with checks that did not pass, but only with named ones GitHub does not require and never unnoticed: the names stay in the audit log.
 - A rollout reaches every device without a person's command on it; the device's own service decides whether a release is the approved one.
@@ -642,6 +699,7 @@ an approval of the held run by the platform, because it would approve a run in a
 - **The central executor reads the pull request, `main` and the reviews at GitHub right before the write:** rule E-93 allows no such read, and the review pins its commit; the hub judges from its synchronized facts instead.
 - **A runner device writes the review while no central executor is online:** it would open the person's credential on a device that is only hardware (E-62); the person approves at GitHub instead.
 - **A ruleset bypass for the App:** excluded by the owner.
+  A person's own bypass is no bypass for the App: since 2026-12-28 the person's own account writes such a merge (section 16).
 - **Counting the signatures at the hub only:** the target would trust the hub; it verifies the original signatures itself.
 
 ## Deviation from DESIGN.md

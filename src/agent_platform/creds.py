@@ -726,16 +726,15 @@ def confirm_text(found: dict[str, Any]) -> str:
     return "sign in" if code is None else f"enter the code {code} at"
 
 
-def loses_mailbox(account: Account, org: str | None) -> bool:
+def loses_mailbox(account: Account, org: str | None, kind: str) -> bool:
     """Whether a login on a device without the options (`PROGRAM_PARALLEL`) would lose a mailbox: its runner stores the
-    login of the owner's primary record of the second program without the one the record holds. The record holds one,
-    or whether it does is not known, because it does not open here; an organization's record the list does not name yet
+    login of the owner's primary record of this `kind` without the one the record holds. The record holds one, or
+    whether it does is not known, because it does not open here; an organization's record the list does not name yet
     may be its primary one."""
     from agent_platform import orgsubs  # noqa: PLC0415 - it builds on modules that import this one
 
     if org is not None:
         return orgsubs.primary_holds_mailbox(account, org)
-    kind = PROGRAM_KIND
     record = fetch_record(account, kind)
     if record is None:
         return False
@@ -778,7 +777,7 @@ def run_program_login(
         body.update(mode=mode, extended=True)
         if email is not None:
             body["email"] = email
-    elif loses_mailbox(account, org):
+    elif loses_mailbox(account, org, body["kind"]):
         purpose = PROGRAM_PARALLEL
     if org is None:
         # only a device that runs this login (`program_login`: its runner announced `login.program`), as the web
@@ -1116,12 +1115,13 @@ def _register_kas(tree: Tree, group: Any) -> None:
 
 def _register_program(tree: Tree) -> None:
     """The command of the second agent program's subscription login (`program login`)."""
-    group = tree.group("program", "the second agent program's subscription")
+    group = tree.group("program", "the login of a ChatGPT subscription")
     sub = tree.command(
         group,
         "login",
         _program_login,
-        "log a device in to the second agent program's subscription (the device stores it; needs multi_agent)",
+        "log a device in to your ChatGPT subscription, or with --org to the organization's (the device stores it; needs"
+        " multi_agent)",
         writes=True,
         example="agent-platform program login",
         words="codex chatgpt plan openai einloggen anmelden gerät abo zweites programm device subscription sign in"

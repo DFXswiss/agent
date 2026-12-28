@@ -39,7 +39,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any, Any]]:
 
     monkeypatch.setattr(creds, "multi_agent_on", lambda _account: True)
     # what the primary record holds is `test_org_program_commands`'s
-    monkeypatch.setattr(creds, "loses_mailbox", lambda _account, _org: False)
+    monkeypatch.setattr(creds, "loses_mailbox", lambda _account, _org, _kind: False)
     monkeypatch.setattr(creds, "org_serving_device", org_device)
     monkeypatch.setattr(creds, "serving_device", own_device)
     monkeypatch.setattr(creds, "submit", submit)
@@ -169,7 +169,7 @@ def test_a_login_by_hand_that_would_lose_the_mailbox_goes_to_a_device_that_keeps
         asked.append(args[-1])
         return DEVICE, ("kem", "sig"), [args[-1]]
 
-    monkeypatch.setattr(creds, "loses_mailbox", lambda _account, _org: True)
+    monkeypatch.setattr(creds, "loses_mailbox", lambda _account, _org, _kind: True)
     monkeypatch.setattr(creds, "org_serving_device", chosen)
     monkeypatch.setattr(creds, "serving_device", chosen)
     older = SimpleNamespace(call=lambda _method, _path: {})

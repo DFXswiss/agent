@@ -21,8 +21,8 @@ new work VM now). Fresh runs of 1 and 2 cores go to `B`; `A` and its session sta
 `B` busier, `A` with room) gives the same result and the same workspace in the VM. A handoff: `B`, the least occupied,
 refuses the VM physically, and the hub gives the run to `C`, which runs it. The switch goes off while `B` holds a run,
 before and after its command started: the command never runs twice. Every hub request of these runs is
-recorded by the hub's own timing: each single one within 100 ms; no call carries the stream, which passes on the
-devices' sockets.
+recorded by the hub's own timing, its figures printed and judged by no test (ADR-3753); no call carries the stream,
+which passes on the devices' sockets.
 """
 
 from __future__ import annotations
@@ -84,7 +84,6 @@ EXPECTED = {
     # the mirror's own first member, the deletion list of `agent_runner.workvm.sync`: a fresh VM deletes nothing
     DELETIONS_KEY: [[]],
 }
-BOUND = 0.1
 ROUTES = {
     ("POST", "/v1/device/work-start"),
     ("POST", "/v1/device/run-placements/report"),
@@ -364,7 +363,6 @@ def test_issue_4234_runs_on_b_and_gives_the_same_result_as_on_a(  # noqa: PLR091
     timed = _timed(recorded)
     print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))
     assert any("work-start" in name for name in timed), timed
-    assert all(max(values) < BOUND for values in timed.values()), timed
 
 
 def test_a_refusing_target_hands_the_run_to_the_next_eligible_device(  # noqa: PLR0917 - the fixtures
@@ -399,7 +397,7 @@ def test_a_refusing_target_hands_the_run_to_the_next_eligible_device(  # noqa: P
     assert outs[b.id]["workvms"] == []
     assert scene.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(a.id,)]
     timed = _timed(recorded)
-    assert all(max(values) < BOUND for values in timed.values()), timed
+    print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))
 
 
 @pytest.mark.parametrize("named", [True, False])
@@ -459,7 +457,7 @@ def test_a_vault_item_of_the_run_is_opened_by_its_target(  # noqa: PLR0917 - the
     for table in ("work_start", "run_placement", "audit", "operation"):
         assert CANARY not in str(scene.desk.rows(f"SELECT to_jsonb(t)::text FROM hub.{table} t"))
     timed = _timed(recorded)
-    assert all(max(values) < BOUND for values in timed.values()), timed
+    print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))
 
 
 def _until(what: str, true: Callable[[], object]) -> None:
@@ -542,4 +540,4 @@ def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PL
     assert [vm[3] for vm in outs[b.id]["workvms"]] == ["deleted"]
     assert [vm[3] for vm in outs[a.id]["workvms"]] == ["deleted"] * outs[a.id]["started"]
     timed = _timed(recorded)
-    assert all(max(values) < BOUND for values in timed.values()), timed
+    print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))

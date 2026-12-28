@@ -1,0 +1,396 @@
+"""U-RUN-github: `github.person_act` (ADR-3726) through the real request frame: the central executor writes exactly the
+act the person signed, once, through that person's own account, and nothing at all unless every check holds and the hub
+names the same act. GitHub's refusal, also of a right the account does not have, is the outcome.
+
+Red on the old state: the platform had no such request; what it refused, a person could do only on github.com."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+
+import agent_runner
+from agent_hub.personacts import outcomes
+from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.github import person_act, ready_shapes
+from agent_runner.github.client import GitHubClient, GitHubOptions, RateGate, ReadyRefused
+from agent_runner.model import gateways
+from agent_runner.requests.service import service_for
+from agent_runner.sync.http import HubTransportError
+
+from ..central.kit import DEVICE, central
+from ..credentials.kit import ALICE, WALL, Env, github_body, kit_env, make_record, seal_request
+from ..reconcile.rig import HUB_URL
+from ..requests.test_agents import agent_world
+from ..settle import settle
+from .test_release_review import HEAD, PULL, Passkey, release
+
+Json = dict[str, Any]
+REPO, NODE = "dfxswiss/services", "PR_node1"
+EMPTY: Json = dict.fromkeys(person_act.FIELDS)
+OF_PULL: Json = {"number": 7, "base": "develop", "head_sha": HEAD}
+ACTS: dict[str, Json] = {
+    "merge": {**OF_PULL, "method": "squash"},
+    "ready": OF_PULL,
+    "approve": OF_PULL,
+    "close": OF_PULL,
+    "reopen": OF_PULL,
+    "rerun": {"run_id": 99},
+    "dispatch": {"workflow": "ci.yaml", "branch": "develop"},
+}
+PATH = f"/repos/{REPO}/pulls/7"
+
+
+def act_of(name: str, **changes: Any) -> Json:
+    return {**EMPTY, "act": name, "repo": REPO, **ACTS[name], **changes}
+
+
+def sealed(act: Json, approval: Any = None) -> Json:
+    return {**act, "approval": approval}
+
+
+def released(**changes: Any) -> Json:
+    """The merge of the release of `release()`."""
+    named = {"repo": "dfxswiss/agent", "number": PULL, "base": "main", "head_sha": HEAD, "method": "merge"}
+    return act_of("merge", **{**named, **changes})
+
+
+def approval_of(text: str) -> Json:
+    passkey = Passkey()
+    return {"text": text, "signature": passkey.sign(text), "key": b64u_encode(passkey.point)}
+
+
+def write(act: Json, node: str | None = None) -> Json:
+    return {"state": "write", "reason": None, "act": act, "node_id": node}
+
+
+def ended(reason: str) -> Json:
+    return {"state": "ended", "reason": reason, "act": None, "node_id": None}
+
+
+class GitHub:
+    """api.github.com for one request: every call in order, answered as GitHub does or by `answers`."""
+
+    def __init__(self, *answers: httpx.Response | Exception) -> None:
+        self.calls: list[tuple[str, str, Any]] = []
+        self.answers = list(answers)
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else None
+        self.calls.append((request.method, request.url.path, body))
+        if self.answers:
+            answer = self.answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        if request.url.path == "/graphql":
+            return httpx.Response(200, json={"data": {"markPullRequestReadyForReview": {}}})
+        if request.url.path.endswith("/merge"):
+            return httpx.Response(200, json={"merged": True, "sha": "c" * 40})
+        return httpx.Response(204 if request.url.path.endswith("/dispatches") else 201, json={})
+
+
+@pytest.fixture
+def patched() -> Iterator[pytest.MonkeyPatch]:
+    with pytest.MonkeyPatch.context() as found:
+        yield found
+
+
+def run(
+    dsn: str,
+    github: GitHub,
+    body: Json,
+    answer: Json | Callable[[], tuple[int, Json]],
+    *,
+    record: Json | None = None,
+    desired: Callable[[Env], Json | None] = lambda env: central(env, DEVICE),
+    asked: list[Any] | None = None,
+    **request: Any,
+) -> tuple[Json, str | None]:
+    """Process one request on a central executor; its answer and the plain outcome it posted beside it."""
+    found: list[tuple[Json, str | None]] = []
+
+    async def main() -> None:
+        async with kit_env(dsn, agent_world(), github_url="https://github.mock") as env:
+            sessions = SimpleNamespace(env=SimpleNamespace(desired=desired(env)))
+            patch.setattr(gateways, "running_service", lambda _context: sessions)
+            env.context.config.hub_url = HUB_URL
+            env.context.github_options = GitHubOptions(wall=lambda: WALL, transport=httpx.MockTransport(github))
+            await env.add_ck()
+            if record != {}:
+                env.hub.records[(ALICE, "github")] = make_record(record or github_body())
+            env.hub.judge = answer if callable(answer) else lambda: (200, answer)
+            service = service_for(env.context)
+            assert service is not None
+            service.sync.wall = lambda: WALL
+            posted: list[str | None] = []
+            response, ask = env.hub.response, env.hub.asked
+
+            def responds(request_id: str, sent: Any) -> Any:
+                posted.append(sent.get("outcome"))
+                return response(request_id, sent)
+
+            def asks(kind: str, request_id: str, sent: Any) -> Any:
+                if asked is not None:
+                    asked.append(sent)
+                return ask(kind, request_id, sent)
+
+            env.hub.response = responds  # type: ignore[method-assign, assignment]
+            env.hub.asked = asks  # type: ignore[method-assign, assignment]
+            request_id = env.hub.add_request(seal_request(person_act.KIND, body, **request))
+            await service.process(request_id)
+            await settle(lambda: [flow.task for flow in service.flows.values()], "the request flows")
+            [sent] = env.hub.bodies(request_id, user=request.get("signer") or "alice")
+            [outcome] = posted
+            found.append((sent, outcome))
+
+    with pytest.MonkeyPatch.context() as patch:
+        asyncio.run(main())
+    return found[0]
+
+
+def ends(answer: tuple[Json, str | None], outcome: str) -> None:
+    assert answer == ({"step": "done", "outcome": outcome}, outcome)
+
+
+def test_the_outcomes_are_the_hubs() -> None:
+    assert set(outcomes.OUTCOMES) == person_act.OUTCOMES
+
+
+@pytest.mark.parametrize(
+    ("name", "method", "path", "sent"),
+    [
+        ("merge", "PUT", f"{PATH}/merge", {"sha": HEAD, "merge_method": "squash"}),
+        ("approve", "POST", f"{PATH}/reviews", {"event": "APPROVE", "commit_id": HEAD}),
+        ("close", "PATCH", PATH, {"state": "closed"}),
+        ("reopen", "PATCH", PATH, {"state": "open"}),
+        ("rerun", "POST", f"/repos/{REPO}/actions/runs/99/rerun", None),
+        ("dispatch", "POST", f"/repos/{REPO}/actions/workflows/ci.yaml/dispatches", {"ref": "develop"}),
+    ],
+)
+def test_the_act_is_the_only_request(store_dsn: str, name: str, method: str, path: str, sent: Any) -> None:
+    github, act, asked = GitHub(), act_of(name), list[Any]()
+    answer = run(store_dsn, github, sealed(act), write(act), asked=asked)
+    assert answer == ({"step": "done", "outcome": "done", "login": "octo-user"}, "done")
+    assert github.calls == [(method, path, sent)]
+    assert asked == [{"account_id": 101}]
+
+
+READY_CALL = ("POST", "/graphql", {"query": ready_shapes.TO_READY, "variables": {"id": NODE}})
+
+
+def test_ready_names_exactly_the_pull_request(store_dsn: str) -> None:
+    github, act = GitHub(), act_of("ready")
+    assert run(store_dsn, github, sealed(act), write(act, NODE))[1] == "done"
+    assert github.calls == [READY_CALL]
+
+
+def test_a_draft_is_marked_ready_before_its_merge(store_dsn: str) -> None:
+    github, act = GitHub(), act_of("merge")
+    assert run(store_dsn, github, sealed(act), write(act, NODE))[1] == "done"
+    assert github.calls == [READY_CALL, ("PUT", f"{PATH}/merge", {"sha": HEAD, "merge_method": "squash"})]
+
+
+def test_a_draft_github_keeps_is_not_merged(store_dsn: str) -> None:
+    refused = httpx.Response(200, json={"data": None, "errors": [{"type": "FORBIDDEN", "message": "no"}]})
+    github, act = GitHub(refused), act_of("merge")
+    ends(run(store_dsn, github, sealed(act), write(act, NODE)), "act_no_access")
+    assert github.calls == [READY_CALL]
+
+
+def test_ready_without_the_pull_requests_node_writes_nothing(store_dsn: str) -> None:
+    github, act = GitHub(), act_of("ready")
+    ends(run(store_dsn, github, sealed(act), write(act)), "act_invalid")
+    assert github.calls == []
+
+
+def test_a_device_that_is_no_central_executor_refuses(store_dsn: str) -> None:
+    github, act = GitHub(), act_of("merge")
+    answer = run(store_dsn, github, sealed(act), write(act), desired=central)
+    assert answer == ({"step": "failed", "code": "forbidden"}, None)
+    assert github.calls == []
+
+
+def test_an_agent_of_the_person_is_refused(store_dsn: str) -> None:
+    github, act, asked = GitHub(), act_of("merge"), list[Any]()
+    ends(run(store_dsn, github, sealed(act), write(act), asked=asked, user="bot", signer="bot"), "act_invalid")
+    assert (github.calls, asked) == ([], [])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({**sealed(act_of("merge")), "act": "delete"}, id="another act"),
+        pytest.param(act_of("merge"), id="no approval field"),
+        pytest.param({**sealed(act_of("merge")), "force": True}, id="a further field"),
+        pytest.param(sealed(act_of("merge", method=None)), id="a field missing"),
+        pytest.param(sealed(act_of("merge", run_id=1)), id="a field of another act"),
+        pytest.param(sealed(act_of("merge", number=0)), id="no number"),
+        pytest.param(sealed(act_of("merge", number=True)), id="a truth value"),
+        pytest.param(sealed(act_of("merge", head_sha="HEAD")), id="no commit"),
+        pytest.param(sealed(act_of("merge", repo="dfxswiss/services/../agent")), id="another path"),
+        pytest.param(sealed(act_of("dispatch", workflow="../ci.yaml")), id="another workflow path"),
+        pytest.param(sealed(act_of("close"), approval_of(release())), id="an approval beside another act"),
+        pytest.param(sealed(act_of("merge"), approval_of(release())), id="an approval beside an ordinary merge"),
+        pytest.param(sealed(released()), id="a release without its approval"),
+        pytest.param(sealed(released(), "text"), id="an approval of no form"),
+        pytest.param(sealed(released(), {**approval_of(release()), "key": "AAAA"}), id="an approval by no key"),
+        pytest.param(sealed(released(number=PULL + 1), approval_of(release())), id="a release of another number"),
+        pytest.param(sealed(released(head_sha="4" * 40), approval_of(release())), id="a release of another head"),
+        pytest.param(sealed(released(method="squash"), approval_of(release())), id="a release with another method"),
+    ],
+)
+def test_what_is_not_in_form_never_reaches_the_hub(store_dsn: str, body: Json) -> None:
+    github, asked = GitHub(), list[Any]()
+    ends(run(store_dsn, github, body, write(act_of("merge")), asked=asked), "act_invalid")
+    assert (github.calls, asked) == ([], [])
+
+
+def test_a_release_merges_exactly_the_approved_head(store_dsn: str) -> None:
+    github, act = GitHub(), released()
+    assert run(store_dsn, github, sealed(act, approval_of(release())), write(act))[1] == "done"
+    assert github.calls == [
+        ("PUT", f"/repos/dfxswiss/agent/pulls/{PULL}/merge", {"sha": HEAD, "merge_method": "merge"})
+    ]
+
+
+@pytest.mark.parametrize("other", [act_of("merge", number=8), act_of("merge", head_sha="4" * 40), act_of("close")])
+def test_another_act_than_the_hub_judged_writes_nothing(store_dsn: str, other: Json) -> None:
+    github = GitHub()
+    ends(run(store_dsn, github, sealed(act_of("merge")), write(other)), "act_invalid")
+    assert github.calls == []
+
+
+@pytest.mark.parametrize(
+    ("reason", "outcome"),
+    [
+        ("conditions_changed", "act_stale"),
+        ("stale_head", "act_stale"),
+        ("replaced", "act_stale"),
+        ("right_missing", "act_no_access"),
+        ("right_unread", "act_no_access"),
+        ("account_unknown", "act_no_access"),
+        ("written", "act_unclear"),
+    ],
+)
+def test_an_act_the_hub_ended_writes_nothing(store_dsn: str, reason: str, outcome: str) -> None:
+    github = GitHub()
+    ends(run(store_dsn, github, sealed(act_of("merge")), ended(reason)), outcome)
+    assert github.calls == []
+
+
+def _unreachable() -> tuple[int, Json]:
+    raise HubTransportError("connection")
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome"),
+    [(lambda: (403, {"error": "forbidden"}), "act_invalid"), (_unreachable, "act_unclear")],
+)
+def test_without_the_hubs_word_nothing_is_written(
+    store_dsn: str, answer: Callable[[], tuple[int, Json]], outcome: str
+) -> None:
+    github = GitHub()
+    ends(run(store_dsn, github, sealed(act_of("merge")), answer), outcome)
+    assert github.calls == []
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param({}, id="no record"),
+        pytest.param({**github_body(), "user_id": None}, id="a record without its account"),
+        pytest.param({**github_body(), "source": "operator"}, id="the operator's account"),
+    ],
+)
+def test_without_the_persons_own_account_nothing_is_written(store_dsn: str, record: Json) -> None:
+    github, act = GitHub(), act_of("merge")
+    ends(run(store_dsn, github, sealed(act), write(act), record=record), "act_not_connected")
+    assert github.calls == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome"),
+    [
+        pytest.param(httpx.Response(401, json={}), "act_not_connected", id="the sign-in ended"),
+        pytest.param(httpx.Response(403, json={"message": "Must have admin rights"}), "act_no_access", id="no right"),
+        pytest.param(httpx.Response(404, json={}), "act_no_access", id="not visible"),
+        pytest.param(httpx.Response(409, json={"message": "Head branch was modified"}), "act_stale", id="moved"),
+        pytest.param(httpx.Response(405, json={"message": "1 review required"}), "act_refused", id="a rule holds it"),
+        pytest.param(httpx.Response(422, json={}), "act_refused", id="refused"),
+        pytest.param(httpx.Response(502), "act_unclear", id="a server error"),
+        pytest.param(httpx.ConnectError("lost"), "act_unclear", id="a lost connection"),
+        pytest.param(httpx.Response(200, json={"merged": False}), "act_unclear", id="an answer without a merge"),
+        pytest.param(httpx.Response(200, json=[]), "act_unclear", id="an answer of no form"),
+    ],
+)
+def test_githubs_word_is_the_outcome_and_nothing_is_repeated(
+    store_dsn: str, answer: httpx.Response | Exception, outcome: str
+) -> None:
+    github, act = GitHub(answer), act_of("merge")
+    ends(run(store_dsn, github, sealed(act), write(act)), outcome)
+    assert len(github.calls) == 1
+
+
+def test_a_write_that_takes_too_long_is_unclear(store_dsn: str, patched: pytest.MonkeyPatch) -> None:
+    async def never(*_args: Any) -> None:
+        await asyncio.sleep(60)
+
+    patched.setattr(person_act, "WRITE_S", 0.5)
+    patched.setattr(person_act, "_write", never)
+    act = act_of("merge")
+    ends(run(store_dsn, GitHub(), sealed(act), write(act)), "act_unclear")
+
+
+def test_the_ready_permit_covers_one_request_of_one_pull_request() -> None:
+    body = {"query": ready_shapes.TO_READY, "variables": {"id": NODE}}
+    others = [
+        ("POST", "/graphql", {**body, "variables": {"id": "PR_other"}}),
+        ("POST", "/graphql", {**body, "query": ready_shapes.TO_READY + " "}),
+        ("POST", "/graphql", [body]),
+        ("POST", "/graphql", {**body, "operationName": "x"}),
+        ("POST", "/repos/o/r/issues", body),
+        ("PATCH", "/repos/o/r/pulls/7", {"draft": False}),
+    ]
+    assert ready_shapes.refusal("POST", "/graphql", body) == ready_shapes.MESSAGE
+    with ready_shapes.person_ready(NODE):
+        assert ready_shapes.refusal("POST", "/graphql", body) is None
+        assert ready_shapes.mutation_refusal("POST", "/graphql", body) is None
+        assert all(ready_shapes.refusal(*other) == ready_shapes.MESSAGE for other in others)
+    assert ready_shapes.mutation_refusal("POST", "/graphql", body) == ready_shapes.MESSAGE
+
+
+def test_only_the_act_of_a_person_marks_ready() -> None:
+    """`person_ready` is taken in one place of the runner, inside the handler only the central executor carries out."""
+    root = Path(inspect.getfile(agent_runner)).parent
+    callers = [
+        str(path.relative_to(root)) for path in root.rglob("*.py") if ".person_ready(" in path.read_text("utf-8")
+    ]
+    assert callers == ["github/person_act.py"]
+
+
+def test_the_client_refuses_ready_outside_the_act() -> None:
+    async def main() -> None:
+        github = GitHub()
+        async with GitHubClient(
+            api_url="https://api.github.mock",
+            web_url="https://github.mock",
+            token="t" * 20,
+            wall=lambda: WALL,
+            sleep=asyncio.sleep,
+            gate=RateGate(),
+            transport=httpx.MockTransport(github),
+        ) as client:
+            with pytest.raises(ReadyRefused):
+                await client.graphql(ready_shapes.TO_READY, {"id": NODE})
+        assert github.calls == []
+
+    asyncio.run(main())

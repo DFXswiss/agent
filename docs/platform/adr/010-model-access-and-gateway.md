@@ -20,6 +20,7 @@ the provider family of its first access and to its model for its lifetime; later
 ## Decision
 - Access kinds per session: `subscription`, `api_key`, `platform` (DFX OpenRouter key, only on platform devices).
   Selection: user preference (`auto` = subscription → API key → platform), credential availability on the device.
+  (Amended 2026-12-28, owner order of 2026-12-27, pull request #3721: the kinds of the preference mean the subscriptions and the API keys of every provider, and the settings name them so.)
 - Default platform model: `deepseek/deepseek-v4.1-flash-1017` (fixed snapshot, not a `~latest` alias); all Claude Code model slots set to it.
 - The guest **model gateway** (`/model/…` on 127.0.0.1:7700) authenticates the session token, injects the provider credential (API key → `x-api-key`; OpenRouter → Bearer;
   subscription → Bearer + `anthropic-beta: oauth-2025-04-20`), enforces the model allow-list (refused otherwise), checks the provider allow-list for OpenRouter by audit only (`model.provider_outside_allowlist`, never blocked), and records usage per request.
