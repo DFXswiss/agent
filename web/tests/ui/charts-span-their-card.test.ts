@@ -226,9 +226,9 @@ const unwrap = (node: ts.Expression): ts.Expression =>
     : node;
 
 /** The bounds of the reading, each reported where it cuts (`Unjudged`), never passed: how many reads deep a value is
- *  followed (through a constant, a condition, a part, a property …; also a constant behind a spread or `.join`), how
- *  many values one expression may have, and how many steps the reading around one chart may take (`spend`). Object and
- *  array literals spread into each other are bounded by the steps alone. */
+ *  followed (through a constant, a condition, a part, a property, an array made a text …; also a constant behind a
+ *  spread or `.join`), how many values one expression may have, and how many steps the reading around one chart may
+ *  take (`spend`). Object and array literals spread into each other are bounded by the steps alone. */
 const DEPTH = 8;
 const ALTERNATIVES = 64;
 const STEPS = 10_000;
@@ -272,12 +272,13 @@ function joined(parts: readonly (readonly string[])[], separator: string, budget
 
 /** Every value an expression may have in its file: a literal, an object or array literal, a constant of its scope
  *  (`constantOf`), both sides of a condition, the property of an object literal or the element of an array literal it
- *  reads (`W.sm`, `W['sm']`, `W[1]`; each for another key such as `W[size]`), every text a template or a `+` may give,
- *  and of any other form (a call, a method, `&&`, `||`, `??`) each part on its own, all parts joined by a space (the
- *  elements of `.join` of an array literal also by its separator, a comma without one) and the empty text; none for a
- *  name it cannot read (a prop, a `let`). With `classes` (a `className`) that name is a mark, and so are any property
- *  or element read and the empty result of any other form, whose parts each carry a mark at their end. Past
- *  `ALTERNATIVES` values it is reported. */
+ *  reads (`W.sm`, `W['sm']`, `W[1]`; each for another key such as `W[size]`), every text a template or a `+` may give
+ *  (`texts`), and of any other form (a call, a method, `&&`, `||`, `??`) each part on its own, all parts joined by a
+ *  space (the elements of `.join` of an array literal also by its separator, a comma without one) and the empty text;
+ *  none for a name it cannot read (a prop, a `let`). With `classes` (a `className`) that name is a mark, and so are any
+ *  property or element read and the empty result of any other form, every class of whose parts touches a mark (so an
+ *  array literal glued into a class text gives its elements, and nothing where it is empty). Past `ALTERNATIVES` values
+ *  it is reported. */
 function values(node: ts.Expression, budget: Budget, classes = false, depth = 0): Value[] {
   const found = valuesOf(node, budget, classes, depth);
   if (found.length > ALTERNATIVES) throw new Unjudged();
@@ -293,7 +294,7 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
   if (!classes && (ts.isObjectLiteralExpression(plain) || ts.isArrayLiteralExpression(plain))) return [plain];
   if (depth >= DEPTH) throw new Unjudged();
   const next = (child: ts.Expression) => values(child, budget, classes, depth + 1);
-  const read = (part: ts.Node) => next(part as ts.Expression).map(String);
+  const read = (part: ts.Node) => next(part as ts.Expression).flatMap((value) => texts(value, budget, depth + 1));
   // the values of all lists, each once
   const either = (...lists: Value[][]): Value[] => [...new Set(lists.flat())];
   if (ts.isConditionalExpression(plain)) return either(next(plain.whenTrue), next(plain.whenFalse));
@@ -301,10 +302,10 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
   // key or index, else each; any other one is read like every other form below
   if (ts.isPropertyAccessExpression(plain) || ts.isElementAccessExpression(plain)) {
     const index = ts.isElementAccessExpression(plain);
-    const key = index ? literalText(unwrap(plain.argumentExpression)) : plain.name.text;
+    const key = index ? literalText(plain.argumentExpression) : plain.name.text;
     // an array is indexed only by a number or what the guard cannot read (`W.length`, `W['join']` name no element)
     const held = literals(plain.expression, budget, depth + 1).filter(
-      (one) => ts.isObjectLiteralExpression(one) || (index && (key === null || /^\d+$/.test(key))),
+      (one) => ts.isObjectLiteralExpression(one) || key === null || /^\d+$/.test(key),
     );
     const found = held.flatMap((one) =>
       ts.isObjectLiteralExpression(one) ? properties(one, key, budget, depth + 1) : items(one, key, budget, depth + 1),
@@ -327,20 +328,21 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
   const parts: ts.Node[] = [];
   if (ts.isPropertyAccessExpression(plain) || ts.isElementAccessExpression(plain)) parts.push(plain.expression);
   else ts.forEachChild(plain, (part) => void parts.push(part));
-  // in a class each part as if a mark followed it: the form may glue to it or change it, so its growth excuses nothing
-  const marked = (value: Value) => (classes && typeof value === 'string' ? value + MARK : value);
+  // in a class every class of a part as if a mark touched it: the form may glue to it or change it, so no growth in it
+  // excuses anything
+  const marked = (value: Value) => (classes ? String(value).replace(/\S+/g, `$&${MARK}`) : value);
   const found = parts.map((part) => next(part as ts.Expression).map(marked));
-  const each = found.map((list) => list.map(String));
+  const each = found.map((list) => list.flatMap((value) => texts(value, budget, depth + 1)));
   // `….join(separator)`, also `['join']` and through `!` or parentheses, of an array that is for certain one: also its
   // elements joined by the separator, a comma without one, a mark where it is no literal
   const callee = ts.isCallExpression(plain) ? unwrap(plain.expression) : undefined;
   const join =
     callee !== undefined &&
     ((ts.isPropertyAccessExpression(callee) && callee.name.text === 'join') ||
-      (ts.isElementAccessExpression(callee) && literalText(unwrap(callee.argumentExpression)) === 'join'));
+      (ts.isElementAccessExpression(callee) && literalText(callee.argumentExpression) === 'join'));
   const array = join ? certainly((callee as ts.AccessExpression).expression) : null;
   const [first] = ts.isCallExpression(plain) ? plain.arguments : [];
-  const separator = first === undefined ? ',' : (literalText(unwrap(first)) ?? MARK);
+  const separator = first === undefined ? ',' : (literalText(first) ?? MARK);
   const glued =
     array !== null && ts.isArrayLiteralExpression(array)
       ? joined(items(array, null, budget, depth + 1).map(read), separator, budget)
@@ -350,14 +352,25 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
 
 /** The object or array literal an expression is for certain, decided by its syntax alone: a literal, or a constant of
  *  its scope whose initializer is one, through any `as T` (also `as const`), `satisfies`, `!` and parentheses; null for
- *  anything else (a condition, `??`, `||`, `&&`, a call, a prop, a `let`, `null`); past `DEPTH` constants it reports. */
-function certainly(node: ts.Expression, depth = 0): ts.ObjectLiteralExpression | ts.ArrayLiteralExpression | null {
+ *  anything else (a condition, `??`, `||`, `&&`, a call, a prop, a `let`, `null`). It is asked only after `values` has
+ *  read the same expression within its depth, so constants that name each other are reported there first. */
+function certainly(node: ts.Expression): ts.ObjectLiteralExpression | ts.ArrayLiteralExpression | null {
   const plain = unwrap(node);
   if (ts.isObjectLiteralExpression(plain) || ts.isArrayLiteralExpression(plain)) return plain;
-  if (!ts.isIdentifier(plain)) return null;
+  const init = ts.isIdentifier(plain) ? constantOf(plain) : undefined;
+  return init === undefined ? null : certainly(init);
+}
+
+/** What a value gives where JavaScript makes a text of it: a number or a text itself, an array literal its elements
+ *  joined by commas (each read like a value), and an array or object literal also the empty text. */
+function texts(value: Value, budget: Budget, depth: number): string[] {
+  if (typeof value !== 'object') return [String(value)];
   if (depth >= DEPTH) throw new Unjudged();
-  const init = constantOf(plain);
-  return init === undefined ? null : certainly(init, depth + 1);
+  if (ts.isObjectLiteralExpression(value)) return [''];
+  const elements = items(value, null, budget, depth + 1).map((item) =>
+    values(item, budget, false, depth + 1).flatMap((one) => texts(one, budget, depth + 1)),
+  );
+  return [...joined(elements, ',', budget), ''];
 }
 
 /** The object and array literals an expression may stand for (`values`), and the object literals alone. */
@@ -380,17 +393,19 @@ function items(array: ts.ArrayLiteralExpression, index: string | null, budget: B
   });
 }
 
-/** The text of a literal key or index (`'sm'`, `0`); null for anything else. */
-const literalText = (node: ts.Node): string | null =>
-  ts.isStringLiteral(node) || ts.isNumericLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : null;
-
-/** The name a property is written with: a plain, quoted or numeric key, or a computed key that is a literal. */
-function keyOf(name: ts.PropertyName): string | null {
-  const key = ts.isComputedPropertyName(name) ? unwrap(name.expression) : name;
-  if (ts.isStringLiteral(key) || ts.isNumericLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key)) return key.text;
-  // a computed key that is no literal (`[key]`) names no property the guard knows
-  return ts.isIdentifier(key) && !ts.isComputedPropertyName(name) ? key.text : null;
+/** The text of a literal key, index or separator (`'sm'`, `0`, `('-')`), through what does not change its value; null
+ *  for anything else. */
+function literalText(node: ts.Node): string | null {
+  const plain = unwrap(node as ts.Expression);
+  return ts.isStringLiteral(plain) || ts.isNumericLiteral(plain) || ts.isNoSubstitutionTemplateLiteral(plain)
+    ? plain.text
+    : null;
 }
+
+/** The name a property is written with: a plain, quoted or numeric key, or a computed key that is a literal (a
+ *  computed key that is no literal, `[key]`, names no property the guard knows). */
+const keyOf = (name: ts.PropertyName): string | null =>
+  ts.isIdentifier(name) ? name.text : literalText(ts.isComputedPropertyName(name) ? name.expression : name);
 
 /** A property of an object literal: the expressions it may have, and whether it is there for certain. */
 interface Field {
@@ -419,8 +434,9 @@ function fields(object: ts.ObjectLiteralExpression, budget: Budget, depth = 0): 
       return;
     }
     if (!ts.isSpreadAssignment(property)) return;
+    const spread = objects(property.expression, budget, depth + 1);
     const sole = certainly(property.expression) !== null;
-    for (const inner of objects(property.expression, budget, depth + 1))
+    for (const inner of spread)
       for (const [name, field] of fields(inner, budget, depth + 1))
         put(name, { found: field.found, certain: sole && field.certain });
   });
@@ -449,7 +465,8 @@ function attribute(element: ts.JsxOpeningLikeElement, name: string, budget: Budg
 /** The lengths in pixels the values of an expression may give (`values`, `pixels`), each with its text. */
 const lengths = (node: ts.Expression, budget: Budget): { readonly text: string; readonly px: number }[] =>
   values(node, budget).flatMap((value) => {
-    const px = typeof value === 'object' ? null : pixels(value);
+    // an object or array literal is no length: `pixels` reads its text, `[object Object]` or its elements, as none
+    const px = pixels(value as number | string);
     return px === null ? [] : [{ text: String(value), px }];
   });
 
@@ -468,7 +485,7 @@ interface Width {
  *  never a growth, and sets the width of every class it may be: each mark in it either nothing or a space (each such
  *  class a step of the budget). */
 function classWidths(text: string, budget: Budget): Width[] {
-  const names = text.split(/\s+/).filter((name) => name !== '');
+  const names = text.split(/\s+/);
   const plain = (name: string) => name.slice(name.lastIndexOf(':') + 1).replace(/^!/, '');
   const variant = (name: string) => name.slice(0, name.lastIndexOf(':') + 1);
   const growing = new Set(names.filter((name) => GROW.test(plain(name))).map(variant));
@@ -619,6 +636,23 @@ describe('every chart spans its card (ADR-3670)', () => {
         .map((at) => `const S${at + 1} = { ${Array<string>(times).fill(`...S${at}`).join(', ')} };`)
         .concat('const S0 = { height: 200 };', `<Chart id="t" ${`{...S${count}} `.repeat(times)}/>`)
         .join('\n');
+    // `count` constants, each naming the one before, the first 40 px
+    const constants = (count: number) =>
+      [...Array(count).keys()]
+        .map((at) => (at === 0 ? 'const A1 = 40;' : `const A${at + 1} = A${at};`))
+        .concat(`<Chart id="t" height={A${count}} />`)
+        .join('\n');
+    // `count` heights read at any index, 40 px and then each another above 80 px; `count` elements of 40 px read through
+    // a constant at any index (each element and each value read a step)
+    const heights = (count: number) =>
+      `const W = [${[...Array(count).keys()].map((at) => (at === 0 ? 40 : 80 + at)).join(', ')}];\n<Chart id="t" height={W[i]} />`;
+    const elements = (count: number) =>
+      `const W = [${'40, '.repeat(count)}];\nconst H = W[i];\n<Chart id="t" height={H} />`;
+    // arrays nested `depth` deep in a template, and `count` choices of two in one template
+    const nestedArrays = (depth: number) =>
+      `<div style={{ width: \`\${${'['.repeat(depth)}120${']'.repeat(depth)}}px\` }}><Chart id="t" /></div>`;
+    const choices = (count: number) =>
+      `<div className={\`w-32 ${[...Array(count).keys()].map((at) => `\${c${at} ? 'p-1' : 'p-2'}`).join(' ')}\`}><Chart id="t" /></div>`;
     const offenders: readonly (readonly [string, string])[] = [
       // a fixed wrapper, in a class (also with a variant, in a template, a condition or a constant) and in a style
       ['<div className="w-[120px]"><Chart id="t" {...props} /></div>', 'a fixed width (w-[120px])'],
@@ -668,9 +702,11 @@ describe('every chart spans its card (ADR-3670)', () => {
       // shares the name of `cn`, and a growth in another part (a false alarm: write such classes as one text, outside)
       ["<div className={cn(open && 'w-0', grow && 'flex-1')}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
       ["<div className={cn('w-0', 'flex-1')}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
-      // a part of a call is judged as if a mark followed it: its own growth excuses nothing, as the call may glue to it
-      // or change it
+      // every class of a part of a call is judged as if a mark touched it: no growth in it, before or after `w-0`,
+      // excuses anything, as the call may glue to it or change it
       ["<div className={cn('w-0 flex-1', open && 'p-2')}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      ["<div className={cn('flex-1 w-0', open && 'p-2')}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      ["<div className={'flex-1 w-0'.replace('flex-1', 'p-2')}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
       ["<div className={'w-0 flex-1'.concat('0')}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
       ["<div className={'w-0 flex-1'.replace('flex-1', 'p-2')}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
       [
@@ -767,10 +803,23 @@ describe('every chart spans its card (ADR-3670)', () => {
       ['<div style={{ width: pick(\'120px\') }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
       ['<div style={{ width: (() => 120)() }}><Chart id="t" /></div>', 'a fixed width (width: 120)'],
       ['<div style={{ width: (120).toFixed() }}><Chart id="t" /></div>', 'a fixed width (width: 120)'],
+      // an array made a text gives its elements joined by commas and also nothing, an object also nothing (where
+      // JavaScript writes `[object Object]`, a false alarm)
+      ['<div style={{ width: \'120px\' + [[]] }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      ['<div style={{ width: `${[]}120px` }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      ["<div style={{ width: '120' + [] + 'px' }}><Chart id=\"t\" /></div>", 'a fixed width (width: 120px)'],
+      ['<div style={{ width: `${[120]}px` }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      ['<div style={{ width: `${{}}120px` }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      ['<div className={\'w-\' + [32]}><Chart id="t" /></div>', 'a fixed width (w-32)'],
       ["const A = ['w', 32];\n<div className={A.join('-')}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
       ["<div className={(['w', 32].join)('-')}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
       ["<div className={['w', 32].join!('-')}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
       ["<div className={['w', 32]['join']('-')}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      // a key, an index, a separator and the receiver of `.join` through parentheses or `as`
+      ["<div className={['w', 32][('join')]('-')}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      ["<div className={['w', 32].join(('-'))}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      ["<div className={(['w', 32] as any).join('-')}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      ['<Chart id="t" {...{ [(\'height\')]: 40 }} />', 'height of 40 px'],
       ["<div className={cn('w-', open && 'p-2') + '32'}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
       ["<div className={cn({ 'w-': grow, p: open }) + '32'}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
       ["<div className={`pre-${ext('p-2', 'w-32')}`}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
@@ -794,6 +843,8 @@ describe('every chart spans its card (ADR-3670)', () => {
         `<div className={[${'0, '.repeat(1000)}].join('${'x'.repeat(600_000)}')}><Chart id="t" /></div>`,
         'stands in an element with a width the guard cannot judge',
       ],
+      // one class of 600,000 characters in a call: each class a class with marks may be is charged by its length
+      [`<div className={cn('${'x'.repeat(600_000)}')}><Chart id="t" /></div>`, 'with a width the guard cannot judge'],
       // a class of three hundred marks may be 45,000 classes: each is a step of the budget
       [`<div className={\`${'${x}'.repeat(300)}\`}><Chart id="t" /></div>`, 'with a width the guard cannot judge'],
       // an array of a thousand spreads of a thousand elements: each element is a step of the budget
@@ -827,12 +878,21 @@ describe('every chart spans its card (ADR-3670)', () => {
       [`<Chart id="t" height={${choice(7)}} />`, 'is given a height the guard cannot judge'],
       [spreads(9, 1), 'is given a height the guard cannot judge'],
       [spreads(3, 8), 'is given a height the guard cannot judge'],
-      // seven choices of two in one template (128 texts), and constants that name each other behind a spread
-      [
-        `<div className={\`${[...'abcdefg'].map((c) => `\${${c} ? 'p-1' : 'p-2'}`).join(' ')}\`}><Chart id="t" /></div>`,
-        'stands in an element with a width the guard cannot judge',
-      ],
+      // constants that name each other behind a spread
       ['const S = T;\nconst T = S;\n<Chart id="t" {...{ ...S }} />', 'is given a height the guard cannot judge'],
+      // each bound just inside, judged, and just past, reported: eight constants deep and nine, 64 values and 65 (six
+      // choices of two in one template and seven), 4,998 elements read and 4,999, an array nested seven deep made a text
+      // and eight
+      [constants(8), 'height of 40 px'],
+      [constants(9), 'is given a height the guard cannot judge'],
+      [heights(64), 'height of 40 px'],
+      [heights(65), 'is given a height the guard cannot judge'],
+      [choices(6), 'a fixed width (w-32)'],
+      [choices(7), 'stands in an element with a width the guard cannot judge'],
+      [elements(4998), 'height of 40 px'],
+      [elements(4999), 'is given a height the guard cannot judge'],
+      [nestedArrays(7), 'a fixed width (width: 120px)'],
+      [nestedArrays(8), 'stands in an element with a width the guard cannot judge'],
       // object literals spread ten deep into each other are bounded by the steps alone, and read
       [`<Chart id="t" {...${'{ ...'.repeat(10)}{ height: 40 }${' }'.repeat(10)}} />`, 'height of 40 px'],
       // a condition between two objects spread into the chart or given as its style, and quoted keys
@@ -846,6 +906,24 @@ describe('every chart spans its card (ADR-3670)', () => {
         'a fixed width (width: 120px)',
       ],
       ['<Chart id="t" {...{ \'height\': 40 }} />', 'height of 40 px'],
+      ['const height = 40;\n<Chart id="t" {...{ height }} />', 'height of 40 px'],
+      ['<Chart id="t" height={`40px`} />', 'height of 40 px'],
+      ['<div className="w-32 flex-1"><Chart id="t" /></div>', 'a fixed width (w-32)'],
+      ['<div style={{ width: `120${f()}px` }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      // a computed key keeps its value beside an empty key and beside a computed key of an object spread in, and a
+      // property of a spread replaces only where it is there for certain in the object spread
+      [
+        "const W = { [k]: 'w-32', '': 'w-full' };\n<div className={W[size]}><Chart id=\"t\" /></div>",
+        'a fixed width (w-32)',
+      ],
+      [
+        "const W = { [k]: 'w-32', ...{ [j]: 'w-full' } };\n<div className={W[size]}><Chart id=\"t\" /></div>",
+        'a fixed width (w-32)',
+      ],
+      [
+        "const I = { ...(wide ? { lg: 'w-full' } : {}) };\nconst W = { lg: 'w-32', ...I };\n<div className={W.lg}><Chart id=\"t\" /></div>",
+        'a fixed width (w-32)',
+      ],
       [
         "<div style={{ 'maxWidth': '200px' }}><LineChart title=\"t\" series={[]} xLabels={[]} /></div>",
         'maxWidth: 200px',
@@ -881,6 +959,26 @@ describe('every chart spans its card (ADR-3670)', () => {
       "<div className={cn({ 'h-32': tall, 'max-w-3xl': wide })}><Chart id=\"t\" {...props} /></div>",
       "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W.lg}><Chart id=\"t\" /></div>",
       "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W['lg']}><Chart id=\"t\" /></div>",
+      "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W[('lg')]}><Chart id=\"t\" /></div>",
+      "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W[`lg`]}><Chart id=\"t\" /></div>",
+      "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W['lg' satisfies string]}><Chart id=\"t\" /></div>",
+      // a literal spread in for certain replaces, also where its own property was only added to a certain one
+      "const W = { lg: 'w-32', ...{ lg: 'w-full' } };\n<div className={W.lg}><Chart id=\"t\" /></div>",
+      "const I = { lg: 'w-full', ...(wide ? { lg: 'max-w-full' } : {}) };\nconst W = { lg: 'w-32', ...I };\n<div className={W.lg}><Chart id=\"t\" /></div>",
+      // parentheses make no call; `concat` is no `.join`; an array made a text keeps its commas
+      "<div className={('w-0 flex-1')}><Chart id=\"t\" /></div>",
+      "<div className={['w', 32].concat('-')}><Chart id=\"t\" /></div>",
+      "<div className={['w', 32]['concat']('-')}><Chart id=\"t\" /></div>",
+      '<div style={{ width: `${[1, 20]}px` }}><Chart id="t" /></div>',
+      // a name declared by a parameter, a catch, a loop or a pattern (also with a hole) is no constant: left to the review
+      'try {\n  f();\n} catch (H) {\n  g(<Chart id="t" height={H} />);\n}\nconst H = 40;',
+      'for (const H of [1]) g(<Chart id="t" height={H} />);\nconst H = 40;',
+      'function A() {\n  const [, H] = [1, 2];\n  return <Chart id="t" height={H} />;\n}\nconst H = 40;',
+      "const [W] = ['w-32'];\n<div className={W}><Chart id=\"t\" /></div>",
+      // a method of an object is no height, an object spread into an array gives no element, an object no `.join`
+      '<Chart id="t" {...{ height() { return 40; } }} />',
+      'const S = { height: 40 };\n<Chart id="t" height={[...S][0]} />',
+      "const O = { w: 'w-32' };\n<div className={O.join(' ')}><Chart id=\"t\" /></div>",
       "const W = ['w-32', 'w-full'];\n<div className={W[1]}><Chart id=\"t\" /></div>",
       // an element before the first spread keeps its place
       "const W = ['w-full', ...['w-32']];\n<div className={W[0]}><Chart id=\"t\" /></div>",
