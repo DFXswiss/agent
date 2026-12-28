@@ -36,8 +36,8 @@ COMMIT = "c" * 40
 JOBS = {
     "platform-pr-check.yml": ["platform", "web", "check"],
     "platform-static.yml": ["static"],
-    "test.yml": ["shard", "timing", "pytest", "cancelled"],
-    "platform-runner.yml": ["plan", "runner", "realhub", "timing", "guest-linux", "combine", "cancelled"],
+    "test.yml": ["shard", "pytest", "cancelled"],
+    "platform-runner.yml": ["plan", "runner", "realhub", "guest-linux", "combine", "cancelled"],
     "platform-guest-linux.yml": ["guest-linux", "linux-root"],
     "platform-web.yml": ["web", "vitest", "e2e-static"],
     "platform-web-e2e.yml": ["vitest", "shard", "merge", "cancelled"],

@@ -1459,8 +1459,8 @@ def test_the_workflows_of_the_definition(committed: Any) -> None:
 
 
 JOBS: dict[str, dict[str, tuple[str, ...]]] = {
-    "test.yml": {"shard": ("legacy",), "timing": ("legacy",)},
-    "platform-runner.yml": {"runner": ("platform",), "realhub": ("platform",), "timing": ("platform",)},
+    "test.yml": {"shard": ("legacy",)},
+    "platform-runner.yml": {"runner": ("platform",), "realhub": ("platform",)},
     "platform-guest-linux.yml": {"guest-linux": ("linux as root",), "linux-root": ("linux as root",)},
     "platform-hub-volume.yml": {"volume": ("volume",)},
     "platform-web.yml": {
@@ -1474,6 +1474,10 @@ JOBS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 """The jobs of the heavy suites that test, each with the kinds of the runs that hold what it tests (ADR-2663, "What each
 job of a suite is now")."""
+
+SKIPPED_SELECTIONS = {"legacy": {"timing"}, "platform": {"timing and not linux and not live"}}
+"""What the runs of a kind start besides the tests of the jobs: the tests marked `timing`, which every run skips because
+only a measuring run of the response times judges a time (ADR-3753). No job of the suites starts them."""
 
 WITHOUT_A_ROW = {
     "test.yml": {"pytest", "cancelled"},
@@ -1536,7 +1540,8 @@ def selections(text: str) -> set[str]:
 
 def test_the_runs_select_the_tests_the_jobs_select(committed: Any) -> None:
     """A job and the runs that hold its tests leave out the same markers, start the same checks and open the same
-    projects of the browser suite, so no test of a job is lost between two rows."""
+    projects of the browser suite, so no test of a job is lost between two rows; the runs alone start the tests of
+    `SKIPPED_SELECTIONS`."""
     for file, jobs in JOBS.items():
         found: dict[str, set[str]] = {}
         for key, names in jobs.items():
@@ -1548,7 +1553,9 @@ def test_the_runs_select_the_tests_the_jobs_select(committed: Any) -> None:
                     assert kind.job == workflow(file)["jobs"][key].get("name", key)
                     assert single(kind.commands) == single(checks_of_job(file, key)), name
         for name, chosen in found.items():
-            assert chosen == selections(" ".join(committed.kinds[name].commands)), name
+            started = selections(" ".join(committed.kinds[name].commands))
+            assert started == chosen | SKIPPED_SELECTIONS.get(name, set()), name
+            assert not chosen & SKIPPED_SELECTIONS.get(name, set()), name
     for name in ("legacy", "platform", "linux as root", "volume"):
         assert selections(" ".join(committed.kinds[name].commands)), name
     plan = (ROOT / "web" / "e2e" / "shards" / "plan.ts").read_text(encoding="utf-8")
