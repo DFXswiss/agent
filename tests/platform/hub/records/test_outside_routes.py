@@ -217,8 +217,9 @@ HOLD_SHOWN = (
         ("held:not_admin", ("not_admin", "person")),
         ("held:asked", ("asked", "person")),
         ("held:release_base", ("release_base", "person")),
-        ("held:pr_text", ("pr_text", "hub")),
-        ("held:no_checks", ("no_checks", "hub")),
+        # no task of an admin created it, so a person merges it in the end, whatever is open first
+        ("held:pr_text", ("pr_text", "person")),
+        ("held:no_checks", ("no_checks", "person")),
         ("moved", None),  # a build that failed is no hold
         (None, None),
     ],
@@ -252,8 +253,8 @@ def test_the_hold_is_shown_only_while_the_hub_merges_outside_the_core_repositori
         row = store.outside_of(connection, UUID(str(desk.scene.org)), REPO.lower(), 3)
         connection.rollback()
     assert row is not None
-    assert row.api(acting=False)["hold"] is None
-    assert row.api(acting=True)["hold"]["reason"] == "not_admin"
+    assert row.api(None)["hold"] is None
+    assert row.api("person")["hold"]["reason"] == "not_admin"
 
 
 def test_the_head_records_come_from_the_head_beyond_the_first_page(
