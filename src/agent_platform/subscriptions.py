@@ -89,7 +89,8 @@ measure only). The token is created on the device and never printed here.
   2026-12-27), a person's primary one too: with its first use it is no primary one any more, and it serves the user's
   own sessions only where its use names their organization (amendment of 2026-12-28). An organization's subscription
   serves its organization once its use names it. The hub names it for one of the second provider that comes without a
-  use; one of the first provider without a use is measured only. `use --measure` seals the empty use, which serves nobody.
+  use; one of the first provider without a use is measured only. `use --measure` seals the empty use, which serves
+  nobody.
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note, mailbox and use stay);
   `subscriptions login --request <id> [--code]` follows the login of either provider an earlier call started.
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,

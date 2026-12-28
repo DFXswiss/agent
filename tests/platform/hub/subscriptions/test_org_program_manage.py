@@ -328,6 +328,7 @@ def test_the_store_creates_no_record_with_create_off(desk: Any) -> None:
                 root_key=studio.hub.config.platform_root_key,
                 kind=KIND,
                 org_subscriptions=True,
+                given=Given(address=(1, SEALED)),
                 **options,
             )
 

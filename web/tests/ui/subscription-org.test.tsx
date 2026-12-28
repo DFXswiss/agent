@@ -155,6 +155,7 @@ describe('the list of the organization', () => {
     expect(await entries(MINE)).toEqual([
       'Log in again',
       'Name and note',
+      'Use',
       'Mailbox',
       'Move to an organization',
       'Log out',
@@ -1569,7 +1570,7 @@ describe("the actions of the organization's subscriptions", () => {
       w.t.client.on(SUMMARY, (sent, target) => answer() ?? figures(sent, target.replace(/\?order=.*/, '')));
       setPhase(w.t.store, 'unlocked');
     });
-  const MANAGE = ['Log in again', 'Name and note', 'Mailbox', 'Move to an organization', 'Log out', 'Remove'];
+  const MANAGE = ['Log in again', 'Name and note', 'Use', 'Mailbox', 'Move to an organization', 'Log out', 'Remove'];
 
   it('shows the list of an older hub before its slow figures, and the need when they arrive', async () => {
     let ready = false;

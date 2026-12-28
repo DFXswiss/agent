@@ -390,7 +390,8 @@ describe('SubscriptionCard', () => {
     expect(within(primary).queryByTestId('subcard.login')).toBeNull();
     // its use is the one change here, everything else is changed on "Model access", where the card leads
     fireEvent.click(within(primary).getByTestId('subcard.actions.more'));
-    expect(within(primary).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Use']);
+    const offered = within(primary).getAllByRole('menuitem');
+    expect(offered.map((item) => item.textContent)).toEqual(['Use']);
     expect(within(primary).getByTestId('subcard.access')).toHaveAttribute(
       'href',
       '/subscriptions/access#settings-credentials',
