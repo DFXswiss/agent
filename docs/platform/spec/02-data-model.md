@@ -3661,10 +3661,22 @@ wipe never changes the identity (legacy rule).
   - Columns: `id` uuid PK (the record), `owner_id`, `base_version`, `base_record` jsonb, `record` jsonb, `created_at`
   - Notes: the same for an organization's further logins of the second program, one row per record, so two renewals of one organization never overwrite each other (ciphertext only).
     The pending renewal of a primary record, of either program, stays in `credential_renewal` (runner migration `20261214101500_credential_renewal`, one row per owner and kind), so a rollback of the runner finds it.
-- Table: `login_refusal` (ADR-1882, section "Built: the need of every login", runner migration `20261227214605_login_refusal`)
-  - Columns: `id` uuid PK (the record), `renewed_version` NULL, `refused_version` NULL, `refused_at` NULL (set exactly with `refused_version`)
+- Table: `login_refusal` (ADR-1882, section "Built: the need of every login", runner migrations `20261227214605_login_refusal`, `20261228005000_login_refusal_times`)
+  - Columns: `id` uuid PK (the record), `renewed_version` NULL, `renewed_at` NULL, `refused_version` NULL, `refused_at` NULL (set exactly with `refused_version`), `failed_version`, `failed_blocker` and `retry_at` (all three NULL or none)
   - Notes: what a `401` of the usage endpoint already led to, for one version of a login of either program: the version the renewal after it writes, and the version whose `401` settled (`agent_runner.quota.refusals`).
-    A reading with windows ends the marks up to the version it read and deletes a row without any; the mark of a renewal that still waits for its write stays.
+    Both marks hold for 24 h; a `renewed_version` without `renewed_at` was noted by a release that does not know the time, and holds until a reading settles.
+    After a rollback such a release changes `renewed_version` alone, so a `renewed_at` noted before stays beside the new version: its mark then ends earlier, at worst with one renewal more.
+    These readings end marks, always only up to the version that was read:
+    - windows end `renewed_version` and `refused_version`;
+    - a `403` of a version that no `401` refused ends both as well;
+    - a record of the second program that opens but holds no token or no account is not read, and ends both as well;
+    - a `401` that settled, and a `403` of the refused version, end `renewed_version` and set `refused_version` to the version that was read.
+    A document without windows, a `429` and a failed reading end nothing.
+    The mark of a renewal that still waits for its write names a later version, so it stays; it goes when that renewal is given up.
+    `failed_version`, `failed_blocker` and `retry_at` keep the platform's last failed own login (`human_check`, `login_failed`, `mailbox_missing`) and its next try through a restart (§11.7 of [05-runner.md](05-runner.md)).
+    They end with an own login that worked, and with windows or such a `403` of a newer version, not with those of the same version.
+    The row goes once it holds none of the three.
+    So the comment in `20261227214605_login_refusal` that a row goes with the next reading with windows is too short; an applied migration file is never edited.
     The row of a deleted record stays, it holds only an ID, versions and a time.
 - Table: `github_identity_cache`, `github_selection`, `github_default` (KOR-47)
   - Columns: identity records by ID (encrypted as at the hub, with owner and version); the GitHub identity of each session and its task; the defaults of the organizations and workgroups the device is assigned to
