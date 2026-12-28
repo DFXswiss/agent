@@ -808,7 +808,7 @@ def test_a_refused_login_of_either_provider_asks_for_a_login(
         found.summary = _figures(rid, need)
         found.summary_orders = [{"id": "o1"}]
     reader = Account.open(Home.from_env(tool.env))
-    [entry] = subscriptions.overview(reader)["subscriptions"]
+    [entry] = subscriptions.overview(reader, needs=True)["subscriptions"]
     assert (entry["status"], entry["since"]) == ("login_needed", need["since"])
     assert entry["need"] == {"cause": "provider_refused", "blocker": "manual"}
     assert entry["next"] == f"agent-platform subscriptions login --id {rid}"
@@ -822,12 +822,36 @@ def test_a_need_that_cannot_be_read_is_no_verdict(tool: Tool, hub: HubFake, acco
     rid = second(hub, account, GPT)
     state_of(hub).summary = {"general": None, "fable": None}
     reader = Account.open(Home.from_env(tool.env))
-    [entry] = subscriptions.overview(reader)["subscriptions"]
+    [entry] = subscriptions.overview(reader, needs=True)["subscriptions"]
     assert (entry["status"], entry["code"], entry["email"]) == ("unchecked", "response_invalid", "gpt@example.com")
     assert "next" not in entry
     second(hub, account, {"relogin": "logged_out", "email": "gpt@example.com"}, record_id=rid)
-    [entry] = subscriptions.overview(reader)["subscriptions"]
+    [entry] = subscriptions.overview(reader, needs=True)["subscriptions"]
     assert (entry["status"], "code" in entry) == ("not_logged_in", False)
+
+
+def test_only_a_command_that_shows_the_need_waits_for_the_figures(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older hub makes its figures slowly: `list` waits for them, whoever takes only names, addresses or mailboxes
+    from the list does not ask for them."""
+    pauses: list[float] = []
+    monkeypatch.setattr(subsummary, "SLEEP", pauses.append)
+    found = state_of(hub)
+    found.older = True
+    rid = second(hub, account, GPT)
+    found.summary = _figures(rid, None)
+    found.summary_orders = [{"id": "o1"}, {"id": "o1"}]
+    reader = Account.open(Home.from_env(tool.env))
+    versions: dict[str, tuple[int, str]] = {}
+    [entry] = subscriptions.overview(reader, named=False, versions=versions)["subscriptions"]
+    assert (entry["email"], set(versions)) == ("gpt@example.com", {rid})
+    assert subscriptions.OwnNames(reader).get(rid)["email"] == "gpt@example.com"
+    assert (found.summary_queries, pauses) == ([], [])
+    [entry] = subscriptions.overview(reader, needs=True)["subscriptions"]
+    assert entry["status"] == "logged_in"
+    assert found.summary_queries == [{}, {"order": "o1"}, {"order": "o1"}]
+    assert len(pauses) == 2
 
 
 @pytest.mark.parametrize("form", onelist.FORMS)

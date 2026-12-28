@@ -8,8 +8,9 @@
 // others, the user's own login of the second provider comes from `GET /v1/me/credentials/openai_subscription`, and the
 // source `program` of the figures is `record`. What such a hub does not say of a row is null.
 // The rows of both providers stand in the one order, the newest change first (`newestFirst`). What the own login of the
-// second provider needs such a hub names in its figures alone, so it is read there (`needIn`); its limits have no route
-// by its ID, which the row says (`by_kind`).
+// second provider needs such a hub names in its figures alone, which it may first have to make: the list does not wait
+// for them, says so in the row (`need_code` `NEED_LOADING`), and its reader asks for the need beside it (`needIn`). The
+// limits of that login have no route by its ID, which the row says (`by_kind`).
 //
 // A subscription is read and removed by its ID (`readById`, `removeById`). A hub before this form serves the user's own
 // login of the second provider by its kind alone, so with `second` its `not_found` is followed by that read. Its removal
@@ -83,12 +84,20 @@ function newestFirst(rows: readonly unknown[]): unknown[] {
   return keyed.sort((a, b) => Number(a.at < b.at) - Number(a.at > b.at)).map(({ row }) => row);
 }
 
+/** The `need_code` of a row whose need is still to be read (`needIn`): no verdict yet, never "nothing needed". */
+export const NEED_LOADING = 'loading';
+
+/** What an older hub's figures say of the own login of the second provider: its `need` as the hub sent it, or why they
+ *  could not be read. */
+export type NeedFound = { readonly need: unknown } | { readonly need_code: string };
+
 /** What the own login `id` of the second provider needs, as an older hub's figures name it: `need`, or `need_code` when
- *  they cannot be read, so a refused login never passes for one that needs nothing. */
-async function needIn(context: RequestsContext, id: unknown): Promise<Record<string, unknown>> {
+ *  they cannot be read, so a refused login never passes for one that needs nothing. The hub is asked for the figures
+ *  again only while `live` (`ordered`). */
+export async function needIn(context: RequestsContext, id: string, live: () => boolean): Promise<NeedFound> {
   let body: unknown;
   try {
-    body = await ordered(context, FIGURES, () => true);
+    body = await ordered(context, FIGURES, live);
   } catch (error) {
     return { need_code: requestErrorCode(error) };
   }
@@ -104,7 +113,7 @@ export async function ownList(context: RequestsContext): Promise<unknown> {
   if (one || !isRecord(body) || !Array.isArray(body.subscriptions)) return body;
   const record = await fetchRecord(context, PROGRAM_KIND);
   if (record === null) return body;
-  const second = { ...secondRow({ record }), ...(await needIn(context, headerOf(record).id)), by_kind: true };
+  const second = { ...secondRow({ record }), need_code: NEED_LOADING, by_kind: true };
   return { ...body, subscriptions: newestFirst([...body.subscriptions, second]) };
 }
 

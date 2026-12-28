@@ -801,14 +801,19 @@ def overview(
     named: bool = True,
     addresses: dict[str, object] | None = None,
     versions: dict[str, tuple[int, str]] | None = None,
+    *,
+    needs: bool = False,
 ) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
     Without `named` the organizations and owners of `shared` are not read (the callers that need the own entries only:
     `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
     each shared row (`_shared_groups`); `versions` the version of the verified header and the signature of every
-    own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write)."""
-    found, shared = listing(account, needs=True)
+    own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write).
+    `needs`: the caller shows the status of the own entries, for which an older hub may first have to make its figures
+    (`listing`); without it such a hub's login of the second provider has a status that says nothing of its need, so
+    the caller must not show it."""
+    found, shared = listing(account, needs=needs)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, versions)) is not None]
@@ -1678,7 +1683,7 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
-    found = overview(account)
+    found = overview(account, needs=True)
     # the line of every category of the page and the line "Action needed", from the hub (`subscriptions summary` has
     # every figure), every subscription named as the list names it
     titles = {

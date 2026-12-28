@@ -16,6 +16,7 @@ import { OrgChecks } from '../../src/ui/subscriptions/OrgChecks';
 import { OrgPicker } from '../../src/ui/subscriptions/OrgPicker';
 import { SubscriptionCard } from '../../src/ui/subscriptions/SubscriptionCard';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
+import { useSubscriptions } from '../../src/ui/subscriptions/useSubscriptions';
 import {
   fill,
   manageDevices,
@@ -29,7 +30,9 @@ import {
   SEAT,
 } from '../core/credentials/manage-hub';
 import { A, B, body } from '../core/credentials/sub-hub';
+import { TS } from '../core/log/world';
 import { putVerified } from '../core/records/fixtures';
+import { SUMMARY } from '../core/subscriptions/answer';
 import { mount } from './chat-world';
 import { device } from './device-requests';
 
@@ -641,6 +644,85 @@ describe("the actions of the organization's subscriptions", () => {
     expect(failed).toHaveAttribute('data-code', 'removal_hub_outdated');
     expect(failed).toHaveTextContent(words);
     expect(w.hub.rows.has(MINE)).toBe(true);
+  });
+
+  /** An older hub whose figures answer as `answer` says. */
+  const older = (answer: () => unknown, path?: string) =>
+    page({ older: true }, path, async (w) => {
+      await fill(w);
+      w.needs.set(MINE, { cause: 'token_refused', blocker: 'manual', since: TS });
+      const figures = w.t.client.routes.get(SUMMARY)!;
+      w.t.client.on(SUMMARY, (sent, target) => answer() ?? figures(sent, target.replace(/\?order=.*/, '')));
+      setPhase(w.t.store, 'unlocked');
+    });
+  const MANAGE = ['Log in again', 'Name and note', 'Move to an organization', 'Log out', 'Remove'];
+
+  it('shows the list of an older hub before its slow figures, and the need when they arrive', async () => {
+    let ready = false;
+    await older(() => (ready ? undefined : { order: { id: 'o1' } }));
+    const own = within(await card(MINE));
+    expect(own.getByTestId('subcard.title')).toHaveTextContent('mine@example.com');
+    expect(own.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
+    await waitFor(() => expect(rows('submanage.list')).toHaveLength(2));
+    expect(screen.queryByTestId('submanage.loading')).toBeNull();
+    ready = true;
+    await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Login needed'));
+  });
+
+  it('asks an older hub for its figures no more once the page is left', async () => {
+    const { t } = await older(() => ({ order: { id: 'o1' } }));
+    await card(MINE);
+    cleanup();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const asks = t.client.of(SUMMARY).length;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(t.client.of(SUMMARY)).toHaveLength(asks);
+  });
+
+  it('manages the login of an older hub whose figures fail, without its verdict alone', async () => {
+    const w = await older(() => {
+      throw new HubError('unavailable', 503);
+    });
+    const own = within(await card(MINE));
+    expect(own.getByTestId('subcard.title')).toHaveTextContent('mine@example.com');
+    expect(own.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
+    expect(await entries(MINE)).toEqual(MANAGE);
+    expect(screen.queryByTestId('submanage.failed')).toBeNull();
+    await act(MINE, 'logout');
+    await waitFor(async () => expect(await w.opened(MINE)).not.toHaveProperty('token'));
+    await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Not logged in'));
+  });
+
+  it('adds the need to the rows a page reads for itself, and names them before', async () => {
+    let ready = false;
+    const w = await manageWorld({ older: true });
+    await fill(w);
+    w.needs.set(MINE, { cause: 'token_refused', blocker: 'manual', since: TS });
+    const figures = w.t.client.routes.get(SUMMARY)!;
+    w.t.client.on(SUMMARY, (sent, target) =>
+      ready ? figures(sent, target.replace(/\?order=.*/, '')) : { order: { id: 'o1' } },
+    );
+    function Rows() {
+      const found = useSubscriptions();
+      const mine = found.rows?.find((row) => row.key === MINE);
+      return (
+        <button type="button" onClick={found.reload} data-testid="rows">
+          {`${String(mine?.email)} ${String(mine?.status)}`}
+        </button>
+      );
+    }
+    mount(w.t, [{ path: '/', element: <Rows /> }], '/');
+    const shown = await screen.findByTestId('rows');
+    await waitFor(() => expect(shown).toHaveTextContent('mine@example.com measured'));
+    ready = true;
+    await waitFor(() => expect(shown).toHaveTextContent('mine@example.com login_needed'));
+    // read again while the figures are slow: the same version keeps its verdict
+    ready = false;
+    const reads = () => w.t.client.of('GET /v1/me/credentials/openai_subscription').length;
+    const before = reads();
+    fireEvent.click(shown);
+    await waitFor(() => expect(reads()).toBeGreaterThan(before + 1));
+    expect(shown).toHaveTextContent('mine@example.com login_needed');
   });
 
   it('links the limits of an own subscription only where the hub serves them by its ID', async () => {
