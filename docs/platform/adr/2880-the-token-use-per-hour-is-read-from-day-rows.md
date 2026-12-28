@@ -112,7 +112,7 @@ Amended by PR-3672 (2026-12-28): a page from before point 9 gets its figures wit
      The fetch reads the position of the log on the disk with one short statement (`orders.durable`) and never waits for it; until the log is there, it answers that the order is `working`.
      A thread of the orders writes the log to the disk right after such a row is recorded (`orders._flush_off`), outside every request; without it the database's own writer of the log took a few hundred ms, and the timing tests that time a read with its fetches together went over 100 ms.
      That repairs what the seventh measurement names as not repaired: the one commit of the first request that waited for the disk.
-     With every flush of the log 200 ms late, the first request of the summary took up to 845.7 ms before and no request of the three routes over 31.1 ms after, at 1,270,080 rows per source over every range of the page ([V-PR2880-b.PR3672](../hub-call-inventory/V-PR2880-b.PR3672.md)).
+     With every flush of the log 200 ms late, the first request of the summary took up to 845.7 ms before and no request of the three routes over 62.8 ms after, at 1,270,080 rows per source over every range of the page ([V-PR2880-b.PR3672](../hub-call-inventory/V-PR2880-b.PR3672.md)).
 
 ## Rejected
 
