@@ -704,15 +704,21 @@ def test_an_own_subscription_that_serves_no_session_bars_nothing(two: Desk, walk
 
 
 @WALKS
-def test_a_hosted_orchestrator_is_not_barred_by_its_owners_own_subscription(two: Desk, walk: reach.Walk) -> None:
-    """It runs on an organization's subscriptions alone (`access.pool_org`), whatever its owner holds."""
-    record, _found = of_organization(two, walk)
+def test_a_task_of_the_orchestrator_profile_outside_a_private_organization_is_judged_like_every_other(
+    two: Desk, walk: reach.Walk
+) -> None:
+    """The organizations of its owner serve a hosted orchestrator only in its owner's private organization
+    (`access.orchestrator_orgs`): in any other one the profile lets no session cross, as in the decision. The private
+    one is tested beside the decision (`tests/platform/hub/models/test_session_types.py`)."""
+    of_organization(two, walk)
     own_record(two, two.scene.writer.id, walk.own_kind)
     task, _session = two.started()
     assert offered_to(two, walk, task).released == ()
     profile = json.dumps({"name": "orchestrator"})
     two.execute("UPDATE hub.task SET agent_profile = %s::jsonb WHERE id = %s", profile, task)
-    assert [item for item, _owner in offered_to(two, walk, task).released] == [record]
+    with two.hub.pool.connection() as connection:
+        assert reach.walked(connection, task, two.scene.writer.id).hosted
+    assert offered_to(two, replace(walk, hosted=True), task) == own_of(walk, two.scene.writer.id)
 
 
 @pytest.mark.parametrize("beside", [False, True], ids=["alone", "beside-a-refused-subscription"])

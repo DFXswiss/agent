@@ -160,6 +160,7 @@ It supersedes every sentence above, and every sentence of another ADR, that give
 - Every record is served only while the hub's verdict verifies it (`agent_hub.subscriptions.verdict`), for both programs; for the organization's records of the second program the decision asks for it itself ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) section 1b).
 - A pinned session walks only the steps of its pinned kind, for both programs.
 - The hosted orchestrator runs on either program ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 13), on that program's subscriptions of an organization its owner is an active member of (`access.pool_org`, `access.pooled`).
+  The placement judges each candidate device by the same rule (`access.orchestrator_orgs`, `agent_hub.scheduler.reach`): the first organization by ID that serves it there counts alone, and the owner's own accesses count only on a device where none serves.
   The rule asks neither the program nor the pinned kind (`access._served`): while such an organization serves it, it takes neither its owner's own access nor DFX access.
   An organization serves it only with a record the hub's verdict verifies and the session's device opens, for both programs; of several such organizations the first by ID does, and one without such a record is passed over.
   The session's device opens the record for exactly these organizations (`agent_runner.model.ordered._served_opened`).
@@ -170,8 +171,8 @@ It supersedes every sentence above, and every sentence of another ADR, that give
   The migration `20261228100237_session_access_crossed_held` marks the ones the hold by urgency paused at that moment as well: not an order that waits for a used-up quota, and none decided later.
   A hold by urgency ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md)) pauses such a session on its record and never takes the record from it (`access._waiting`).
 - A limit of a refused model counts for the model the hub sends to the session's device (`access.Facts.model`): for the second program the model of the session's own combination or of its task, else the family's default - never the owner's default model, which such a session does not run.
-- What still differs follows from data the hub does not have for the second program.
-  It knows no account of such a record, so the duplicate rule has nothing to compare; it has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
+- What still differs for the second program is this.
+  The rule of a duplicate account is not asked for it yet, although the hub keeps the accounts of both programs since #3378; the hub has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
 
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.
@@ -465,6 +466,8 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   So the own subscription is no access for every session - a new start, a child session, a session on another access and every decision made again - while its provider's refusal of its current version holds or while that version needs a login (`agent_hub.models.access.own_step`, `own_refusal`).
   A login is needed while the measuring device reported the token of the primary record expired or refused, or its renewal refused, since its newest version was stored (`hub.subscription_need`, the rule a further subscription already had as the reason `token`; the same causes for both agent programs).
   The walk skips such a record as a missing one for the free subscriptions: it puts the owner into no cost class `own`, so it never bars the organization's further subscriptions (the owner's order of 2026-12-16 about this incident: "wie kann es sein dass es an einem abo login hängt? nimm die abos die frei sind").
+  This is asked before the device is, for either agent program: a refused or login-required record that the session's device cannot open, or whose order the device's runner refused, is no access there either and bars nothing.
+  With nothing else free the session waits on such a device for the next try, as for every own record its device cannot use, and does not keep an order the device cannot carry out (`Step.shut`).
   It opens no paid access: the DFX access (`platform`) stays barred for such an owner without the setting `fallback_own_to_dfx` or the task's consent, which the session is offered as the choice (`dfx_choice`), as for an owner of the class `own` (`access.barred` with `refused`).
   The pinned combination, the bound family, the catalog of a required model, the rule of production logs and the rule `fallback_operator_to_platform` stay as they are.
   A session that already runs on the record moves to the next allowed free access at its next decision - the observation of its `401`, or the periodic review - and keeps its order only while no allowed access is free (`_holds`); a start with nothing allowed and free gets no access (`model_access_unavailable`) instead of a start that fails with `401`.

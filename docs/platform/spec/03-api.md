@@ -1854,6 +1854,8 @@ candidate, with the volume bound over that union: when each device's set is unde
 union is over it, the placement falls back to the private organization's own releases (fail closed, the former
 placement).
 When the rule serves no organization on any candidate, the session is judged as one of any organization.
+The main session of a hosted orchestrator (ADR-320) is judged on each candidate by the organization whose subscriptions serve it there, for either program and as its access decision takes them (`access.orchestrator_orgs`, `access.pool_org`): the first by ID, of those its owner is a user of and the device acts in, that has a subscription the hub verifies and the device may open.
+The owner's own accesses count only on a device where no such organization serves; there the session is judged as every other one.
 Only while the switch is off is the organization read alone (`load.ORG_OF`); while it is on, a session with an
 owner and two or more candidates whose walk reaches a subscription reads its workgroup's organization with whether it
 is private (`load.PRIVATE_ORG_OF`) instead - for a new task's and a follow-up's main session in the scheduler's worker

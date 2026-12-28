@@ -817,7 +817,7 @@ def test_the_second_programs_record_of_the_other_kind_never_counts(keys: Keys) -
 
 def test_the_second_programs_record_the_device_cannot_open_waits_like_the_first(keys: Keys) -> None:
     """An own record the session's device cannot open (it holds no `CK` of the owner): not usable now, tried again
-    after `RECHECK` - exactly the first program's rule (`_own_record`)."""
+    after `RECHECK` - exactly the first program's rule (`_shut_until`)."""
     desk = _desk(keys)
     _obeying(keys, "agent.codex-app-server")
     assert _put(keys, CODEX_KEY).status_code == 200

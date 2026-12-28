@@ -138,6 +138,46 @@ def test_an_own_subscription_that_needs_a_login_leaves_the_session_to_the_organi
     assert _decide(keys, session, now) == own
 
 
+@programs.both
+@pytest.mark.parametrize("device", ["cannot-open", "runner-refused"])
+@pytest.mark.parametrize("dead", ["blocked", "login"])
+def test_a_dead_own_subscription_bars_nothing_where_the_device_cannot_use_it_either(
+    keys: Keys, bound: None, program: programs.Program, dead: str, device: str
+) -> None:
+    """An own subscription its provider refused, or that needs a login, is no access on whatever device: on one that
+    cannot open the record, or whose runner refused it, it leaves the session to the organization's as well, without a
+    consent. With nothing else free the session waits there for the next try, also one that runs on the record: it
+    keeps no order its device cannot carry out."""
+    writer = keys.bill.scene.writer.id
+    program.own(keys)
+    _settings(keys, "subscription")
+    session, now = program.session(keys), keys.hub.clock()
+    running = Order("subscription", "own")
+    assert _decide(keys, session, now, applied=True) == running
+    retry = now + access.RECHECK
+    if device == "cannot-open":
+        keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", writer)
+    else:
+        retry = now + limits.RUNNER_REFUSED_TIME
+        _limit(keys, program.key(writer), limits.RUNNER_REFUSED, session, at=now, until=retry)
+    if dead == "blocked":
+        _limit(keys, program.key(writer), limits.BLOCKED, session, at=now)
+    else:
+        keys.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, since, fetched_at, device_id)"
+            " SELECT id, owner_id, 'token_refused', updated_at, updated_at, %s FROM hub.credential"
+            " WHERE owner_id = %s AND kind = %s",
+            keys.device.id,
+            writer,
+            program.kind,
+        )
+    waits = Order(wait_until=retry, reason=access.UNAVAILABLE)
+    assert _decide(keys, session, now, applied=True, again=True) == waits
+    shared = program.shared(keys)
+    assert _decide(keys, session, now, applied=True, again=True) == Order("subscription", SHARED, shared)
+    assert _decide(keys, program.session(keys), now) == Order("subscription", SHARED, shared)
+
+
 def test_two_passes_inside_a_deferral_record_nothing(keys: Keys) -> None:
     """The only candidate of a session is a deferred subscription of the organization: the session waits on it until
     the deferral ends, and a look inside that time keeps that end."""
