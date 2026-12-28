@@ -198,8 +198,8 @@ Install only after one of these holds on the device itself:
 - or the signing key itself, its public key compared with its holder outside the platform, verifies the feed's
   signature, and the package's digest is the feed's `package_sha256`.
 
-Each block below runs `installer` only when its checks pass, so it may be pasted whole; a failed check stops it before
-the install and prints why.
+Each block below runs `installer` only when its checks pass, so it may be pasted whole; a failed download, check or
+install stops it with the line `not installed: ...`.
 
 With Apple's check:
 
@@ -209,22 +209,30 @@ curl -fsSLO "https://agent.dfx.swiss/downloads/runner/$P" \
   && pkgutil --check-signature "$P" | grep -qF 'Developer ID Installer: DFX AG (Y4QBY6387T)' \
   && A=$(spctl --assess --type install -vv "$P" 2>&1) && printf '%s\n' "$A" | grep -qx 'source=Notarized Developer ID' \
   && sudo installer -pkg "$P" -target / \
-  || echo "not installed: a download or a check failed"
+  || echo "not installed: a download, a check or the install failed"
 ```
 
-With the signing key instead, in a checkout of the repository with its `.venv` on the device (`python3 -m venv .venv &&
-.venv/bin/pip install -e .` in the checkout makes it): `KEY` is the public key its holder read out to the owner outside
-the platform (by phone or in person), never one taken from the hub, a task or a pull request.
+With the signing key instead, in a checkout of the repository with its `.venv` on the device, made with Python 3.12
+(the repository needs 3.11 or newer; the `python3` that macOS ships is older): `python3.12 -m venv .venv &&
+.venv/bin/pip install -e .` in the checkout, with Homebrew's `python3.12` or one uv keeps, as for a runner
+([runner-installation.md §1](runner-installation.md#1-prerequisites)).
+`KEY` is the public key its holder read out to the owner outside the platform (by phone or in person), never one taken
+from the hub, a task or a pull request.
 The check prints `ok` and lets the install run only when that key signed the feed and the package's digest is the
-feed's; otherwise it prints `mismatch`, `release_signature_invalid` (another key signed the feed) or
-`release_keys_invalid` (the key was mistyped) and stops:
+feed's; otherwise it prints one of these and stops:
+
+- `mismatch`: the key signed the feed, but the package is not the one the feed names;
+- `release_signature_invalid`: that key did not sign the feed, because another key signed it or because `KEY` was
+  mistyped (a typo that keeps the length and the alphabet of a key, the usual case, ends here), so compare `KEY` with
+  its holder once more before you take the feed for changed;
+- `release_keys_invalid`: `KEY` is no public key at all (not 43 characters, or a character outside `A-Z a-z 0-9 - _`).
 
 ```sh
 V=<version>; KEY=<public key confirmed with its holder>; B=https://agent.dfx.swiss/downloads/runner; P="DFX-Agent-Runner-$V.pkg"
 curl -fsSLO "$B/$P" && curl -fsSLO "$B/latest.json" && curl -fsSLO "$B/latest.json.sig" \
   && .venv/bin/python -c 'import sys; from agent_runner.install import release; f=release.verify(open("latest.json","rb").read(), open("latest.json.sig").read(), [sys.argv[1]]); ok=f["package"]==sys.argv[2] and f["package_sha256"]==release.sha256_file(__import__("pathlib").Path(sys.argv[2])); print("ok" if ok else "mismatch"); sys.exit(0 if ok else 1)' "$KEY" "$P" \
   && sudo installer -pkg "$P" -target / \
-  || echo "not installed: a download or a check failed"
+  || echo "not installed: a download, a check or the install failed"
 ```
 
 Then `agent-platform device list` shows the new version for the device within minutes.
@@ -235,6 +243,6 @@ Then `agent-platform device list` shows the new version for the device within mi
 |---|---|---|
 | `release_unavailable` `release_key_missing` | no public release key in the tool's installation | §1 |
 | `release_unavailable` `release_signature_invalid` | feed signed with an unknown key or changed | re-sign with a listed key; check the hub's download directory; a device on a release without the signing key: §5.1 |
-| `feed_expired` in `state.json` | the feed was not re-signed in time | §4 |
+| `feed_expired` in `state.json` | no release of a newer commit was published before the feed's `expires` | publish a release of a newer commit (§4) |
 | a version in `update.bad` | it failed twice on that device | fix and release a newer version |
 | `install_failed` `owner_unknown` | the installer found no regular account to run as | open the package while logged in as the Mac's owner |
