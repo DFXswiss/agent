@@ -128,6 +128,8 @@ With write rights such a text could do harm, so the bound does not rest on the m
 
 - **Give it every right of a task session**: it would write code itself, and every bound of section 4 would be gone.
 - **Let a task do each comment and label**: a whole session for one sentence, and two sessions on one pull request.
-- **Allow `github.rerun` and `github.workflow_dispatch`**: both refuse a run that belongs to no pull request of the own task, and widening them would widen every session.
+- **Allow `github.rerun` and `github.workflow_dispatch`**: `github.workflow_dispatch` refuses a run that belongs to no pull request of the own task, and widening it would widen every session.
+  For `github.rerun` the hub decides since [ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md): in a repository it coordinates it still refuses such a run, elsewhere a session may re-run a run of a branch.
+  The orchestrator needs neither: the hub starts and re-runs workflows for it as an action of its own.
 - **Allow `dfx.debug` and `loki.query`**: it would bring text from customers into the session that writes on GitHub.
 - **A rule number of its own in the concept**: the order completes [E-91](../KONZEPT.md#e-91), so it stands there.

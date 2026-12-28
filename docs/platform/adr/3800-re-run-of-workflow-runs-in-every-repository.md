@@ -85,11 +85,28 @@ The hub tells them by what it keeps of GitHub's deliveries, as rule E-93 wants i
 - A run of an event that always runs on the default branch, such as `schedule`, `workflow_run`, `repository_dispatch` or `issue_comment`, is a branch's when the mirror keeps the named branch as the repository's default one.
 - A run of `push` is a branch's when a push delivery stored around the time GitHub made the run names `refs/heads/<branch>` at the run's commit, and none in that time names `refs/tags/<branch>`.
   The time is from 10 minutes before to 5 minutes after.
+  GitHub's own list of the webhook's deliveries must also show that the hub missed no push in that time, since the one it missed may be the push of a tag of that name at that commit (below).
 - A run of every other event, `workflow_dispatch` among them, is never proven to be a branch's: no delivery the App's webhook sends names its ref.
 
 So a push run on `develop` of any repository whose deliveries the hub has passes, also after its branch was deleted.
 A run is `unknown` when it is older than the stored deliveries, when its push reached the hub only later, or when somebody started it by hand.
 Subscribing the App to `workflow_dispatch` would close the last gap; that is a change of the App's settings, not of this decision.
+
+What the hub missed it knows from the ledger of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md), which compares GitHub's list with the stored deliveries and keeps each one the hub did not hold as a gap, for good (`hub.gh_delivery_gap`).
+A push run is `unknown` when such a gap lies in the time above and names a push or no event, of this repository or of none, whether it is open or closed:
+
+- a push refused for its size, its signature or its owner has a gap;
+- a push that came only with a redelivery, however late, keeps its gap, closed `stored`;
+- a push the ledger could not see yet has none, so the list must have been compared once more 65 seconds after GitHub made the run, and from before the pushes on without a pause longer than GitHub keeps its list.
+  A session therefore re-runs a push run at the earliest one to two minutes after it was made.
+
+What remains is a push that no gap names although the list was compared:
+
+- GitHub never listed it, listed it more than 10 minutes after it was sent, or listed it in a form the hub does not read;
+- it went to a webhook whose list the hub never compared, or stopped comparing a day before the others;
+- it was sent after the start of a comparison that took longer than 65 seconds, until the next one, which follows within about 30 seconds.
+
+A tag's run then counts as the branch's only if that push was the tag's and a branch of the same name was pushed at the same commit in the same minutes.
 
 The hub checks only the list of the task's own organization.
 A repository another organization has listed is therefore judged as outside the list for a task whose GitHub account may write to it: `coordinated` does not refuse its run, while every other row of the table holds.
@@ -98,7 +115,8 @@ A repository another organization has listed is therefore judged as outside the 
 
 - `limits.api` 20 says that the hub takes `rerun_target`; towards an older hub the runner re-runs only the task's own runs, as before.
 - A runner before this change names no facts and refuses every other run itself; the hub lets its registration pass.
-- The previous hub code runs on the migration, which changes no existing table.
+- The previous hub code runs on the two migrations: one creates the table, the other adds an index to `hub.gh_delivery_gap`, built concurrently so that it blocks no writer.
+  Neither changes a column or a row of an existing table.
   It shows every row of `hub.workflow_run_request` to every member and sends every queued one, but it never names `hub.workflow_run_outside`: when it serves again after a rollback, a request outside the list stays hidden and unsent.
   The newer code ends what waited longer than an hour `expired`.
 

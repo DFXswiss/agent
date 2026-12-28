@@ -10,13 +10,27 @@ GitHub names a tag as the `head_branch` of a tag's run too, and no field of a ru
 - `push`: the push that started the run. The mirror keeps when GitHub made the run and of which commit (`PUSH_RUN`); the
   stored pushes of the repository around that time (`PUSHES`, `BEFORE` and `AFTER`) name their ref in full. A push of
   `refs/tags/<name>` is `TAG`, whatever else was pushed; without one a push of `refs/heads/<name>` that left the
-  branch at the run's commit is `BRANCH`;
+  branch at the run's commit is `BRANCH`, but only while GitHub's own list of deliveries shows that the hub missed no
+  push then (`COMPLETE`): the push of a tag of that name at that commit may be the one that was missed;
 - every other event (`workflow_dispatch`, `create`, `registry_package`, `merge_group`, ...): None. Such a run may be a
   tag's, and no delivery the App's webhook sends names its ref in full.
 
 None as well while the hub does not keep the run or the push - older than the stored deliveries, never delivered, or
 delivered again only later - and when more deliveries lie around that time than are looked through (`LOOK`, `MOST`) or
 one of the pushes cannot be read. The rows are those of the GitHub owner the repository's name names.
+
+**What the hub missed.** The ledger (`agent_hub.deliveryledger`) compares GitHub's list of the webhook's deliveries with
+the stored ones and keeps each one the hub did not hold as a gap (`hub.gh_delivery_gap`), for good. So a push takes the
+proof away when the hub refused it (for its size, its signature, its owner), never got it, or got it only by a
+redelivery, whose gap stays, closed `stored`. A gap without an event or a repository counts as a push of this one. The
+ledger must have looked: every webhook's list compared from before the pushes on, without a pause longer than GitHub
+keeps its list, and once more `LISTED` after the run was made; before that the answer is None.
+
+What stays unseen is a push that no gap names although the list was compared: GitHub never listed it, listed it more
+than `ledger.LATE_SECONDS` after it was sent or in a form the hub does not read, or sent it to a webhook whose list the
+hub never compared or stopped comparing a day before the others; and, until the next walk of the list, one sent after
+the start of a walk that took longer than `LISTED`. A tag's run counts as the branch's only when such a push was the
+tag's and a branch of the same name was pushed at the same commit in the same minutes.
 """
 
 from __future__ import annotations
@@ -91,6 +105,29 @@ PUSHES = (
 )
 """The pushes of the repository around a time, as stored, each with the head of its body; and whether more deliveries
 arrived then than are looked through. By the index of the arrival and the primary key."""
+LISTED = timedelta(seconds=65)
+"""How long after GitHub made the run its list must have been compared: the ledger takes an answer `2XX` for lost only
+`ledger.SETTLE_SECONDS` after the delivery was sent, and the push and the run differ by seconds
+(`agent_hub.automerge.mirrored.PROVEN_S`)."""
+_GAP = (
+    "(SELECT 1 FROM hub.gh_delivery_gap g WHERE g.repository_id {repository} AND g.event {event}"
+    " AND g.delivered_at >= %(since)s AND g.delivered_at <= %(until)s"
+    " ORDER BY g.repository_id, g.event, g.delivered_at LIMIT 1)"
+)
+COMPLETE = (
+    "SELECT COALESCE((SELECT bool_and(COALESCE(h.compared_at >= %(listed)s AND h.first_floor <= %(since)s"
+    " AND COALESCE(h.unlisted_until < %(since)s, true), false)) FROM hub.gh_hook_health h WHERE h.compared_at >"
+    " (SELECT max(m.compared_at) - interval '1 day' FROM hub.gh_hook_health m)), false) AND NOT EXISTS ("
+    + " UNION ALL ".join(
+        _GAP.format(repository=repository, event=event)
+        for repository in ("= %(github)s", "IS NULL")
+        for event in ("= 'push'", "IS NULL")
+    )
+    + ")"
+)
+"""Whether GitHub's list shows that the hub missed no push of the repository around a time (module docstring). A former
+webhook, a day behind the others, does not count (`ghmirror.losses.COMPARED`). The gaps are four entries of the index
+`gh_delivery_gap_push`, by its whole order and a limit; the webhooks are at most `ledger.store.MAX_HOOKS` rows."""
 REF_RE = re.compile(rb'\s*\{\s*"ref"\s*:\s*("(?:[^"\\]|\\.)*")\s*,')
 AT_RE = re.compile(rb'(?:\s*"before"\s*:\s*"[0-9a-f]*"\s*,)?\s*"after"\s*:\s*"([0-9a-f]{40}|[0-9a-f]{64})"')
 
@@ -117,7 +154,10 @@ def _pushed(connection: Connection, values: dict[str, Any], branch: str, commit:
     refs = [ref_of(bytes(row[2])) for row in rows if row[1] is not None]
     if any(found is not None and found[0] == f"refs/tags/{branch}" for found in refs):
         return TAG
-    return BRANCH if None not in refs and (f"refs/heads/{branch}", commit) in refs else None
+    if None in refs or (f"refs/heads/{branch}", commit) not in refs:
+        return None
+    [(complete,)] = connection.execute(COMPLETE, values).fetchall()
+    return BRANCH if complete else None
 
 
 def kind(connection: Connection, *, repo: str, run_id: int, event: str, branch: str) -> str | None:
@@ -134,7 +174,10 @@ def kind(connection: Connection, *, repo: str, run_id: int, event: str, branch: 
         return None
     if event != PUSH:
         return BRANCH if found[1] == branch else None
-    run = connection.execute(PUSH_RUN, {**values, "github": found[0], "run": run_id, "branch": branch}).fetchone()
+    values["github"] = found[0]
+    run = connection.execute(PUSH_RUN, {**values, "run": run_id, "branch": branch}).fetchone()
     if run is None:
         return None
-    return _pushed(connection, {**values, "since": run[1] - BEFORE, "until": run[1] + AFTER}, branch, run[0])
+    commit, made = run
+    values |= {"since": made - BEFORE, "until": made + AFTER, "listed": made + LISTED}
+    return _pushed(connection, values, branch, commit)

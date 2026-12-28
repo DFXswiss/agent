@@ -8015,6 +8015,7 @@ Another one is `rejected` with `rights_denied` and its reason (`rerun_target:{re
 `release_branch` (`main`, `master`, `staging`, or a name that holds a word of the hard deny); `release_workflow` (a run of any event but `push` whose workflow file the hard deny holds, whichever branch GitHub names); `coordinated` (a listed, coordinated repository of the task's organization);
 `tag` (the run is a tag's) or `unknown` (nothing proves that it is a branch's) by the deliveries the hub keeps; every other run passes.
 A run is a branch's when a pull request made it; when an event that always runs on the default branch made it and the mirror keeps the named branch as the default one; and when a stored `push` delivery around the run's creation names `refs/heads/<branch>` at the run's commit and none names `refs/tags/<branch>` (`agent_hub.workflowruns.origin`).
+A push run is `unknown` while GitHub's list of the webhook's deliveries, as the ledger compares it, shows a push the hub missed around then, or was not compared up to 65 seconds after the run was made.
 A run of any other event, `workflow_dispatch` among them, is `unknown`: no delivery tells its ref.
 The hub reads nothing at GitHub for it (KONZEPT E-93).
 A repetition decides again and names no reason once the run would pass; no `rerun_target` ⇒ passes (an older runner refused every other run itself).

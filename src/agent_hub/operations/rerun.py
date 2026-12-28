@@ -30,8 +30,8 @@ head branch and the workflow's file. The device refuses nothing by them. `decide
 A refusal is `rejected` with `CODE` before anything is forwarded, and answers its reason (`rerun_target: {refused}`,
 `answered`), whose sentence the session reads (`agent_runner.github.rerun_facts`). A repetition decides again; when the
 run would pass now (the repository left the hub's list, or a delivery arrived in between) it names no reason, and the
-stored refusal stands. At most four statements, each by an index (ADR-1191): the probe of `hub.core_repo`
-(`pullpage.coordinated`) and the three of `origin`, only for a run every rule on the facts lets pass.
+stored refusal stands. At most five statements, each by an index (ADR-1191): the probe of `hub.core_repo`
+(`pullpage.coordinated`) and the four of `origin`, only for a run every rule on the facts lets pass.
 """
 
 from __future__ import annotations

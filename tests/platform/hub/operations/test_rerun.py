@@ -2,7 +2,7 @@
 the run the device names (`rerun_target`) and the deliveries it keeps which run beside those of the task's own pull
 requests a session re-runs: any branch of the repository itself, no fork, no tag, no release to production, and nothing
 in a repository the hub coordinates. Every refusal answers its reason, also on a repetition. The decision is at most
-four statements, each by an index (ADR-1191); what proves a branch is `agent_hub.workflowruns.origin`
+five statements, each by an index (ADR-1191); what proves a branch is `agent_hub.workflowruns.origin`
 (`tests/platform/hub/workflowruns/test_origin.py`)."""
 
 from __future__ import annotations
@@ -50,9 +50,17 @@ def facts(**changes: Any) -> dict[str, Any]:
 
 def delivered(ops: Ops) -> None:
     """What the hub keeps of GitHub's deliveries of `OUTSIDE`, whose default branch is `develop`: the runs above and the
-    push that started each."""
+    push that started each; and that GitHub's list of the deliveries was compared after them, without a gap."""
     now, name = ops.hub.clock(), OUTSIDE.lower()
     owner = name.partition("/")[0]
+    ops.desk.execute(
+        "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_at, first_floor)"
+        " VALUES ('app:1', 'app', %s, %s, %s, %s)",
+        now,
+        now,
+        now + origin.LISTED,
+        now - timedelta(days=1),
+    )
     ops.desk.execute(
         "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
         " fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, 70, %s, %s, false, false, false, 'develop',"
@@ -236,17 +244,19 @@ def test_a_refusal_the_device_decided_names_no_facts(ops: Ops) -> None:
     assert response.json()["detail"] == {"pointers": ["/rerun_target"]}
 
 
-DELIVERIES, RUNS, REPOSITORIES = 60_000, 100_000, 2_000
+DELIVERIES, RUNS, REPOSITORIES, GAPS = 60_000, 100_000, 2_000, 100_000
 NEAR = 2_400
 """The deliveries around the run: half more than arrive in 15 minutes at the measured peak."""
 
 
 def volume(ops: Ops, database: HubDatabase) -> None:
     """The deliveries, runs and repositories of a served hub: `NEAR` deliveries in the ten minutes before the run, every
-    20th a push of the run's repository with a body of 20 kB."""
+    20th a push of the run's repository with a body of 20 kB. And `GAPS` deliveries the hub once missed, at other times,
+    each kind a quarter: of the repository or of none, a push or of no named event."""
     name = OUTSIDE.lower()
     values = {"now": ops.hub.clock(), "org": ops.desk.org, "name": name, "owner": name.partition("/")[0]}
     values |= {"near": NEAR, "deliveries": DELIVERIES, "runs": RUNS, "repositories": REPOSITORIES, "github": GITHUB}
+    values |= {"gaps": GAPS}
     with database.connect(database.owner_role, autocommit=True) as connection:
         connection.execute(
             "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private,"
@@ -282,13 +292,23 @@ def volume(ops: Ops, database: HubDatabase) -> None:
             " || '\"}' ELSE '{}' END, 'UTF8')) AS b (body)",
             values,
         )
-    quiet(database, "hub.core_repo", "hub.gh_repo", "hub.gh_workflow_run", "hub.github_delivery_raw")
+        connection.execute(
+            "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+            " closed_at, closed_by, repository_id) SELECT 'app:1', 'gap-' || n, CASE WHEN n %% 2 = 0 THEN 'push' END,"
+            " 500, 'failed', t.at, t.at, t.at, 'stored', CASE WHEN n %% 4 < 2 THEN %(github)s END"
+            " FROM generate_series(1, %(gaps)s) AS n,"
+            " LATERAL (SELECT %(now)s - interval '1 hour' - n * interval '1 second' AS at) AS t",
+            values,
+        )
+    mirror = ("hub.gh_repo", "hub.gh_workflow_run", "hub.github_delivery_raw")
+    quiet(database, "hub.core_repo", *mirror, "hub.gh_delivery_gap", "hub.gh_hook_health")
 
 
 @pytest.mark.timing
 def test_every_statement_stays_below_100_ms_in_every_run(ops: Ops, migrated_db: HubDatabase) -> None:
     """ADR-1191: the whole decision at the volume of a served hub, 100 times for a coordinated repository, a branch's
-    run, a tag's and an unknown one, every single one below 100 ms; each statement of the proof goes by an index."""
+    run, a tag's and an unknown one, every single one below 100 ms; each statement of the proof goes by an index, but
+    for the few rows of the webhooks."""
     seed(ops)
     delivered(ops)
     volume(ops, migrated_db)
@@ -301,13 +321,15 @@ def test_every_statement_stays_below_100_ms_in_every_run(ops: Ops, migrated_db: 
     since = ops.hub.clock()
     values = {"repo": OUTSIDE.lower(), "owner": OUTSIDE.lower().partition("/")[0], "github": GITHUB, "run": RUN}
     values |= {"branch": "develop", "since": since - origin.BEFORE, "until": since + origin.AFTER}
-    values |= {"look": origin.LOOK, "most": origin.MOST + 1, "head": origin.HEAD}
-    statements = {"REPOSITORY": origin.REPOSITORY, "PUSH_RUN": origin.PUSH_RUN, "PUSHES": origin.PUSHES}
+    values |= {"look": origin.LOOK, "most": origin.MOST + 1, "head": origin.HEAD, "listed": since + origin.LISTED}
+    names = ("REPOSITORY", "PUSH_RUN", "PUSHES", "COMPLETE")
+    statements = {name: getattr(origin, name) for name in names}
     over: dict[str, float] = {}
     with ops.hub.pool.connection() as connection:
         for name, sql in statements.items():
             plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + sql, values).fetchall())
-            assert "Seq Scan" not in plan, (name, plan)
+            assert "Seq Scan" not in plan.replace("Seq Scan on gh_hook_health", ""), (name, plan)
+            assert plan.count("gh_delivery_gap_push") == (4 if name == "COMPLETE" else 0), (name, plan)
             over[name] = _longest(lambda sql=sql: connection.execute(sql, values).fetchall())
         for reason, named in cases.items():
             found = RerunFacts.model_validate(named)
