@@ -6,6 +6,7 @@ are in docs/platform/measurements/vm-disk-stalls.md."""
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import itertools
 import json
@@ -427,6 +428,56 @@ def test_a_signal_while_a_process_starts_leaves_none_behind(
     assert [tracer.returncode for tracer in tracers] in ([0], [-signal.SIGINT])
     assert vm.multiprocessing.active_children() == []
     assert list((tmp_path / "files").iterdir()) == []
+
+
+@pytest.mark.usefixtures("stoppable")
+def test_a_signal_while_the_end_of_a_worker_is_collected_ends_the_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script, collect = os.getpid(), os.waitpid
+    calls: list[int] = []
+
+    def told(pid: int, options: int) -> tuple[int, int]:
+        ended = collect(pid, options)
+        if os.getpid() == script and ended[0]:
+            calls.append(pid)
+            os.kill(script, signal.SIGTERM)
+        return ended
+
+    monkeypatch.setattr(vm.shutil, "which", lambda _: None)
+    monkeypatch.setattr(vm.os, "waitpid", told)
+    small(monkeypatch, tmp_path)
+    with pytest.raises(SystemExit) as raised:
+        vm.main()
+    assert raised.value.code == 2
+    assert len(calls) == 4  # three probes and the one that sleeps, each collected once
+
+
+def test_a_worker_that_misses_the_first_signal_is_told_again(tmp_path: Path) -> None:
+    def deaf() -> None:
+        told: list[int] = []
+
+        def listen(number: int, _: object) -> None:
+            told.append(number)
+            if len(told) > 1:
+                sys.exit(1)
+
+        signal.signal(signal.SIGTERM, listen)
+        (tmp_path / "ready").touch()
+        while True:
+            time.sleep(0.01)
+
+    def measured() -> None:
+        with vm.working({"deaf": worker}, contextlib.nullcontext):
+            until = time.monotonic() + 20
+            while not (tmp_path / "ready").exists() and time.monotonic() < until:
+                time.sleep(0.01)
+            raise vm.Failed("the database")
+
+    worker = vm.multiprocessing.Process(target=deaf)
+    with pytest.raises(vm.Failed, match="the database"):
+        measured()
+    assert worker.exitcode == 1
 
 
 @pytest.mark.usefixtures("stoppable")

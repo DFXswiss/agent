@@ -49,6 +49,7 @@ import datetime
 import json
 import math
 import multiprocessing
+import multiprocessing.connection
 import os
 import re
 import shutil
@@ -464,7 +465,10 @@ def working(workers: dict[str, multiprocessing.Process], released: Released) -> 
         with released():
             yield
             for worker in started:
-                worker.join()
+                multiprocessing.connection.wait([worker.sentinel])
+        # a signal while the end of a worker is collected would leave it as running for good
+        for worker in started:
+            worker.join()
     except BaseException:
         for worker in started:
             worker.terminate()
