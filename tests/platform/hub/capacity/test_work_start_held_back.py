@@ -193,12 +193,16 @@ PLACED_WHY = {
         " without a fresh load score, failing its starts or held back by its open grants, its CPU or its memory"
     ),
     "disk": "no device of the workgroup that may take it has reported room for its disk now",
-    "refused": "only a device that refused it or lost its VM a short while ago could take it",
+    "refused": (
+        "only a device that a short while ago refused its placement or let its placement lease expire before the VM"
+        " started could take it"
+    ),
     "ineligible": "no device of the workgroup takes part in placed work VMs of this size, or this device takes no part",
 }
 """Every reason a placed start waits with (`agent_hub.workplace.store.admit` ends `closed` and `impossible` instead)
 and its sentence, as Review 2 of #3573 asked it true: `busy` names the order of a decision beside the grants, CPU and
-memory, `disk` the reported room, `refused` a loss beside a refusal, `ineligible` a caller that takes no part."""
+memory, `disk` the reported room, `refused` a placement lease that expired before the start beside a refusal (Review 2
+of #3602: a lost running VM closes its ticket), `ineligible` a caller that takes no part."""
 
 
 @pytest.mark.parametrize("reason", sorted(PLACED_WHY))
