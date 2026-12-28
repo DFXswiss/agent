@@ -29,6 +29,7 @@ from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.ciplace.test_routes_timing import FIGURES
 from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.images.occupancy_switch import counts_the_occupancy
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
@@ -114,7 +115,8 @@ def test_a_check_without_room_on_its_controller_runs_on_a_device_with_room(scene
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
     client = scene.fleet.client(scene.short)
-    assert client.post(BASE + "/room", json={"session_id": session, "cpus": 2}).json() == {"room": True}
+    with counts_the_occupancy():
+        assert client.post(BASE + "/room", json={"session_id": session, "cpus": 2}).json() == {"room": True}
     answer = placed(scene, session)
     assert (answer["state"], answer["target_id"], answer["result_sealed"]) == ("placed", scene.room.id, None)
     [order] = orders(scene, scene.room)

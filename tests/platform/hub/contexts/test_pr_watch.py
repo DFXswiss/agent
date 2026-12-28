@@ -32,6 +32,7 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, e
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
+from tests.platform.hub.images.occupancy_switch import counts_the_occupancy
 from tests.platform.hub.kept import history
 from tests.platform.hub.scheduler import access_cases
 from tests.platform.hub.scheduler.test_after_answer import MODEL_KIND, model_record
@@ -532,7 +533,7 @@ def test_a_started_session_is_placed_right_after_the_answer(checkpoints: Checkpo
     desk = checkpoints.outbox.desk
     task, session = scene(checkpoints)
     state(checkpoints, session, "stopped")
-    with held():
+    with counts_the_occupancy(), held():
         checkpoints.outbox.hub.clock.advance(1)
         found = error(checkpoints.client().post(TARGET, json={"items": [item(notice=NOTICE)]}))
         assert found == (200, {"items": [answer("started")]})
