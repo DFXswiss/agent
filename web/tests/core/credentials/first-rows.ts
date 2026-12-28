@@ -13,11 +13,12 @@ const rank = (row: Listed): number => {
 };
 
 /** The answer to `target`: `body` as it is for a request of the whole list, else its first rows with the numbers under
- *  the names of the route (`total` or `subscriptions_total`). */
+ *  the names of the route (`total` or `subscriptions_total`) and the IDs of those no list names yet (`unlisted`). */
 export function firstOf<T extends Listed>(
   body: { readonly subscriptions: readonly T[] } & Readonly<Record<string, unknown>>,
   target: string,
   total: 'total' | 'subscriptions_total',
+  unlisted: readonly string[] = [],
 ): Record<string, unknown> {
   const query = new URLSearchParams(target.split('?')[1]);
   const limit = query.get('limit');
@@ -31,6 +32,7 @@ export function firstOf<T extends Listed>(
     subscriptions: rows,
     [total]: all.length,
     waiting_total: all.filter((row) => rank(row) === 0).length,
+    unlisted,
     ...(Array.isArray(records) && { records: (records as Listed[]).filter((item) => ids.has(item.id)) }),
   };
 }

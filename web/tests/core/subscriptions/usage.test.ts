@@ -93,9 +93,9 @@ describe('parseUsage: the people across subscriptions', () => {
       [ADA, 20, 0.2, 0.7, 1150],
     ]);
     expect(found.people[0]!.subscriptions).toEqual([
-      { subscriptionId: SUB, provider: 'openai', tokens: 1000, tokenShare: 0.75, estimatedPercent: 30 },
+      { subscriptionId: SUB, provider: 'openai', address: null, tokens: 1000, tokenShare: 0.75, estimatedPercent: 30 },
       // an older hub names no provider: none, never guessed
-      { subscriptionId: OTHER, provider: null, tokens: 150, tokenShare: 0.5, estimatedPercent: null },
+      { subscriptionId: OTHER, provider: null, address: null, tokens: 150, tokenShare: 0.5, estimatedPercent: null },
     ]);
     expect(found.people[0]!.subscriptionsTotal).toBe(2);
     expect(found.peopleTotal).toMatchObject({ people: 2, tokens: 2300, sessions: 2, quotaPercent: 80 });
@@ -112,6 +112,30 @@ describe('parseUsage: the people across subscriptions', () => {
     expect(cut.people[0]!.subscriptionsTotal).toBe(12);
     const whole = parseUsage(body('week', [entry(), entry({ subscription_id: OTHER, people: [] })]));
     expect([whole.subscriptionsTotal, whole.subscriptionsUnused]).toEqual([2, 1]);
+  });
+
+  it("reads the sealed address a person's subscription of another owner carries, a malformed one as none", () => {
+    const use = { subscription_id: OTHER, tokens: 1, token_share: 1, estimated_percent: null };
+    const sealed = { org_id: ADA, epoch: 3, sealed: 'c2VhbGVk' };
+    const found = parseUsage({
+      ...body(
+        'week',
+        [],
+        [
+          overall(ME, {
+            subscriptions: [
+              { ...use, address: { sealed } },
+              { ...use, address: 'a@example.com' },
+            ],
+          }),
+        ],
+      ),
+      subscriptions_total: 1,
+    });
+    expect(found.people[0]!.subscriptions.map((item) => item.address)).toEqual([
+      { orgId: ADA, epoch: 3, sealed: 'c2VhbGVk' },
+      null,
+    ]);
   });
 
   it('reads a person without a measured window, above one full subscription and a total without consumption', () => {

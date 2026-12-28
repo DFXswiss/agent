@@ -261,6 +261,15 @@
       "minimum": 0,
       "description": "LISTS-SUBSCRIPTIONS: only with `list=one`, `sort` and `limit` or `part`, without `need` and `state`: how many rows of `subscriptions` have a need with a blocker, so wait for a person; exact, whichever rows the page holds"
     },
+    "unlisted": {
+      "type": "array",
+      "description": "LISTS-SUBSCRIPTIONS: beside `waiting_total`: the organization's stored subscriptions no list shows yet - the first measurement has no outcome, or its login is unfinished (ADR-1892 sections 6d and 6e) -, by ID; a new login that is not named here is listed, whether the page holds its row or not; absent from an older hub",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 0,
+      "maxItems": 401
+    },
     "primary_held": {
       "type": "boolean",
       "description": "LISTS-SUBSCRIPTIONS: only with `list=one` and `limit`: the organization holds its primary subscription of the second agent program, whether the page lists it or not"
@@ -284,6 +293,7 @@
         "unchecked": {},
         "subscriptions_total": {},
         "waiting_total": {},
+        "unlisted": {},
         "primary_held": {}
       },
       "required": [
@@ -388,7 +398,8 @@
         "total": {},
         "records": {},
         "addresses": {},
-        "waiting_total": {}
+        "waiting_total": {},
+        "unlisted": {}
       },
       "required": [
         "part",

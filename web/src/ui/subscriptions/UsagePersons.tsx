@@ -46,7 +46,8 @@ export interface PersonOverallItem {
   readonly allTo: string;
 }
 
-/** The items of the list from the hub's people, in the hub's order; each subscription named as the pages name it. */
+/** The items of the list from the hub's people, in the hub's order; each subscription named as the pages name it, one
+ *  they do not name (`UsageNames.known`) left out. */
 export function personItems(
   people: readonly PersonOverall[],
   names: UsageNames,
@@ -58,14 +59,17 @@ export function personItems(
     order,
     name: names.person(person.userId),
     range,
-    subscriptions: person.subscriptions.slice(0, PREVIEW).map((use) => ({
-      id: use.subscriptionId,
-      name: names.title(use),
-      provider: use.provider,
-      to: `/subscriptions/usage/${encodeURIComponent(use.subscriptionId)}${query}`,
-      tokenShare: use.tokenShare,
-      estimatedPercent: use.estimatedPercent,
-    })),
+    subscriptions: person.subscriptions
+      .filter(names.known)
+      .slice(0, PREVIEW)
+      .map((use) => ({
+        id: use.subscriptionId,
+        name: names.title(use),
+        provider: use.provider,
+        to: `/subscriptions/usage/${encodeURIComponent(use.subscriptionId)}${query}`,
+        tokenShare: use.tokenShare,
+        estimatedPercent: use.estimatedPercent,
+      })),
     allTo: `/subscriptions/usage/all${query}`,
   }));
 }

@@ -88,7 +88,9 @@ export function SubscriptionManager() {
   const parallel = useParallel();
   const own = state.found;
   const items = own?.items;
-  const { waiting, expect } = useAdded(state, items ?? null, reload);
+  // a read that failed keeps what the hub said before it, which knows nothing of a login since
+  const unlisted = own?.whole === true ? (own.numbers?.unlisted ?? null) : null;
+  const { waiting, expect } = useAdded(state, items ?? null, unlisted, reload);
   const added = useCallback(
     (ids: readonly string[]) => {
       setAdding('none');

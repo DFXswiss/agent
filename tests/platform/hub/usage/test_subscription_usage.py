@@ -898,6 +898,24 @@ def test_the_first_people_come_without_the_entries(meter: Meter, monkeypatch: py
     assert (other["user_id"], other["subscriptions_total"]) == (agent, 1)
 
 
+def test_the_first_people_name_the_address_of_another_owners_subscription(meter: Meter) -> None:
+    """No entry is there to name it, so a person's subscription of another owner carries the sealed address of its
+    entry (ADR-1892 section 6e); an own one carries none, and the whole answer names it with the entry alone."""
+    writer, reader, session = meter.scene.writer, meter.scene.reader, new_id()
+    own, shared = _record(meter, writer, primary=True), _record(meter, reader, primary=False)
+    _use(meter, shared, reader, orgs=[meter.desk.org])
+    _row(meter, own, writer, user=writer.id, session=session, tokens=300)
+    _row(meter, shared, reader, user=writer.id, session=session, tokens=100)
+    whole = _usage(writer, "period=week")
+    [address] = [entry["address"] for entry in whole["subscriptions"] if entry["subscription_id"] == shared]
+    assert address["sealed"]["org_id"] == meter.desk.org
+    assert not any("address" in use for use in whole["people"][0]["subscriptions"])
+    [person] = _usage(writer, "period=week&people=1")["people"]
+    uses = {use["subscription_id"]: use for use in person["subscriptions"]}
+    assert uses[shared]["address"] == address
+    assert "address" not in uses[own]
+
+
 @pytest.mark.parametrize("people", ["0", "101", "01", "x", "", "\u0661"])
 def test_a_number_of_people_that_does_not_fit_is_refused(people: str) -> None:
     with pytest.raises(HubError) as refused:

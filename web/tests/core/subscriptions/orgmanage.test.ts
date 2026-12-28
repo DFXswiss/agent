@@ -95,13 +95,13 @@ describe("the organization's subscriptions of both providers", () => {
     const path = `/v1/orgs/${now.t.org}/subscriptions?records=sealed&list=one`;
     const found = await loadOrgManaged(now.t.context, now.t.org, true);
     expect(found.items.map((item) => item.id)).toEqual([2, 10, 9, 8, 7, 6, 5, 4, 3, 1].map(seat));
-    expect(found).toMatchObject({ numbers: { total: 12, waiting: 1 } });
+    expect(found).toMatchObject({ numbers: { total: 12, waiting: 1, unlisted: [] } });
     expect(now.t.client.of(list(now.t.org)).map((call) => call.target)).toEqual([`${path}&sort=attention&limit=10`]);
     // a hub without the pages names every one, and the first ones of its list are shown
     const before = await loadOrgManaged(older.t.context, older.t.org, true);
     expect(before.items).toHaveLength(10);
     expect(before.items[0]!.id).toBe(seat(2));
-    expect(before.numbers).toEqual({ total: 12, waiting: null });
+    expect(before.numbers).toEqual({ total: 12, waiting: null, unlisted: null });
   });
 
   it('holds one with an open form that the first ones no longer name, read again by its ID', async () => {

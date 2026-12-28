@@ -115,6 +115,9 @@ export interface PersonSubscription {
   readonly subscriptionId: string;
   /** The provider family as in `SubscriptionUsage.provider`; null when the hub names none (an older one). */
   readonly provider: string | null;
+  /** The sealed address of one of another owner in an answer to `people`, which holds no entry (ADR-1892 section 6e);
+   *  null for an own one, in a whole answer and from an older hub. */
+  readonly address: SealedAddress | null;
   readonly tokens: number;
   /** 0..1: the person's share of the tokens on that subscription. */
   readonly tokenShare: number;
@@ -276,6 +279,7 @@ function personSubscription(value: unknown): PersonSubscription | null {
   return {
     subscriptionId: value.subscription_id,
     provider: typeof value.provider === 'string' ? value.provider : null,
+    address: hubAddress(value.address),
     tokens,
     tokenShare,
     estimatedPercent: estimated,

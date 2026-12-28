@@ -73,6 +73,8 @@ With the parameter `people` (1 to `PEOPLE_MAX`, never with `subscription`, `sess
 is what a page of the first people shows: `people` only that many, each with at most `PERSON_SUBSCRIPTIONS` of its
 `subscriptions` and `subscriptions_total`, the number of all; `subscriptions` empty, with `subscriptions_total`, the
 entries the whole answer has, and `subscriptions_unused`, those nobody used. Every figure stays the one of the whole.
+As no entry is there, a person's subscription of another owner carries the sealed `address` of its entry itself, so
+the page titles it by its address and never by its ID (ADR-1892 section 6e).
 
 `shared_rows(connection, caller, now, platform)` (ADR-703): `shared` of `GET /v1/me/subscriptions` - per subscription
 of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`) its ID, `provider` (the
@@ -723,6 +725,7 @@ def people_of(
 
 def first_people(entries: list[dict[str, Any]], people: list[dict[str, Any]], first: int) -> dict[str, Any]:
     """The lists of an answer to `people` (module docstring) from the entries and the people of the whole one."""
+    carried = {entry["subscription_id"]: {"address": entry["address"]} for entry in entries if "address" in entry}
     return {
         "subscriptions": [],
         "subscriptions_total": len(entries),
@@ -730,7 +733,10 @@ def first_people(entries: list[dict[str, Any]], people: list[dict[str, Any]], fi
         "people": [
             {
                 **person,
-                "subscriptions": person["subscriptions"][:PERSON_SUBSCRIPTIONS],
+                "subscriptions": [
+                    {**use, **carried.get(use["subscription_id"], {})}
+                    for use in person["subscriptions"][:PERSON_SUBSCRIPTIONS]
+                ],
                 "subscriptions_total": len(person["subscriptions"]),
             }
             for person in people[:first]

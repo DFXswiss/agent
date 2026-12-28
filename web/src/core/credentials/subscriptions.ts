@@ -512,8 +512,8 @@ export async function loadSubscriptions(
   return openListed(context, readList(await ownList(context)), onPart, shown, byRoom, live);
 }
 
-/** The numbers the hub names of the whole list beside its first rows. */
-export type FirstNumbers = Pick<FirstRows, 'total' | 'waiting'>;
+/** What the hub says of the whole list beside its first rows. */
+export type FirstNumbers = Pick<FirstRows, 'total' | 'waiting' | 'unlisted'>;
 
 /** The IDs of the subscriptions whose card has an open form now, asked for whenever a read needs them. */
 export type OpenForms = () => ReadonlySet<string>;
@@ -560,9 +560,9 @@ export async function loadFirstSubscriptions(
   live: () => boolean,
   open: OpenForms = NO_FORMS,
 ): Promise<Subscription[]> {
-  const { body, total, waiting } = await ownFirst(context);
+  const { body, total, waiting, unlisted } = await ownFirst(context);
   const listed = readList(body);
-  onNumbers({ total, waiting });
+  onNumbers({ total, waiting, unlisted });
   return openListed(context, listed, onPart, shown, () => 0, live, open, holdsWaiting(waiting, listed.metas.length));
 }
 

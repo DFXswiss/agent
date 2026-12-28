@@ -86,6 +86,10 @@
           "$ref": "objects.json#/$defs/provider_family",
           "description": "ADR-1882 (amendment of 2026-12-27): the provider family of the record, as in its entry of `subscriptions`; absent from an older hub"
         },
+        "address": {
+          "$ref": "objects.json#/$defs/subscription_address",
+          "description": "ADR-1892 section 6e: only in an answer to `people`, which holds no entry, and there always for a subscription of another owner - the `address` of its entry; absent from an older hub"
+        },
         "tokens": { "$ref": "#/$defs/count" },
         "token_share": { "type": "number", "minimum": 0, "maximum": 1 },
         "estimated_percent": {

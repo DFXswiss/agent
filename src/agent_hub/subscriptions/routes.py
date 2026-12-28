@@ -354,7 +354,7 @@ async def get_subscriptions(
     `subscriptions_total` and `shared_total`; with `part` one page of that list with `next_before` and `total`. A page
     reads only its own rows. `own_addresses` stays whole beside `limit` - it is the work the caller's client has to
     do, no list - and names the rows of the page with `part=subscriptions`. With `list=one` the same holds for the
-    one list of both providers (`onelist.paged`), and `sort` also names `waiting_total`.
+    one list of both providers (`onelist.paged`), and `sort` also names `waiting_total` and `unlisted`.
 
     With `limit` or `part`: `need=1`, `state` and `sort` (`attention`, `created`; `choice`) choose and order the rows of
     `subscriptions`, `via` (an organization's ID or `pool`) those of `shared`, `provider` both; `groups` counts the
@@ -375,7 +375,7 @@ async def get_subscriptions(
             every = onelist.records_of(connection, user, programs=programs)
             mine = [item for item in every if which.provider in (None, store.provider_of(item.kind))]
             shown_records = store.listed(connection, mine)
-            answer = onelist.paged(shown_records, onelist.reader(connection, user, now), page_of, asked)
+            answer = onelist.paged(mine, shown_records, onelist.reader(connection, user, now), page_of, asked)
             if page_of.part is None:
                 return answer
             shown = [str(row["id"]) for row in answer["subscriptions"]]
@@ -1192,7 +1192,7 @@ async def get_org_subscriptions(
 
     With `list=one` they all hold for the one list (`onelist.paged`), which has the one part `subscriptions`: `limit`
     also names `primary_held` (whether the organization holds its primary subscription of the second program, listed or
-    not) and with `sort` `waiting_total`, and `records` and `addresses` are those of the listed rows."""
+    not) and with `sort` `waiting_total` and `unlisted`, and `records` and `addresses` are those of the listed rows."""
     user, found, now = user_id(principal), path_id(org), context.clock()
     root, session = context.config.platform_root_key, session_paired(principal)
     if records not in (None, "sealed"):
@@ -1219,7 +1219,7 @@ async def get_org_subscriptions(
         if wanted is not None:
             shown_records = store.listed(connection, held)
             if one:
-                lists = onelist.paged(shown_records, onelist.reader(connection, found, now), wanted, asked)
+                lists = onelist.paged(held, shown_records, onelist.reader(connection, found, now), wanted, asked)
                 if wanted.part is None:
                     second = any(item.primary and item.kind != KIND for item in held)
                     lists |= {"kas": kas[0] if kas else None, "primary_held": second}

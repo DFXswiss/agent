@@ -149,16 +149,18 @@ def rows(connection: Connection, owner: UUID, found: Read) -> list[dict[str, Any
 
 
 def reader(connection: Connection, owner: UUID, now: datetime) -> Callable[[list[Identity]], list[dict[str, Any]]]:
-    """The rows of some records of `owner` in the one shape, one per record and in their order."""
+    """The rows of some records of `owner` in the one shape, in their order; none for a record that stopped being listed
+    since the caller chose the records (a new login between two reads without a common snapshot)."""
 
     def rows_of(records: list[Identity]) -> list[dict[str, Any]]:
         found = {row["id"]: row for row in rows(connection, owner, read(connection, owner, now, records))}
-        return [found[str(record.id)] for record in records]
+        return [found[str(record.id)] for record in records if str(record.id) in found]
 
     return rows_of
 
 
 def paged(
+    stored: Sequence[Identity],
     held: Sequence[Identity],
     rows_of: Callable[[list[Identity]], list[dict[str, Any]]],
     wanted: ordered.Wanted,
@@ -167,9 +169,11 @@ def paged(
     """One page of the one list of `held`, newest change first or as `asked` orders it: with `limit` alone
     `subscriptions_total`, with `part` `next_before` and `total`. Only the rows of the page are read, unless the request
     filters or orders by what the hub judges, which needs every row once; in an order over all of them the answer also
-    says how many wait for a person (`waiting_total`: a need with a blocker, the first ones of `sort=attention`).
-    `held` are listed records (`store.listed`): a page is cut from them and counts them alone."""
-    waiting: dict[str, int] = {}
+    says how many wait for a person (`waiting_total`: a need with a blocker, the first ones of `sort=attention`) and
+    names the records of `stored` no list shows yet (`unlisted`, by ID): a page that waits for a new login cannot tell
+    from its first rows whether the list holds it.
+    `held` are the listed records among `stored` (`store.listed`): a page is cut from them and counts them alone."""
+    waiting: dict[str, Any] = {}
     if asked.judges:
         judged = asked.chosen(held, rows_of)
         found = ordered.page(
@@ -183,6 +187,8 @@ def paged(
         if not asked.filters:
             needs = [row["need"] for _record, row in judged]
             waiting["waiting_total"] = sum(need is not None and need["blocker"] is not None for need in needs)
+            shown_ids = {record.id for record, _row in judged}
+            waiting["unlisted"] = sorted(str(record.id) for record in stored if record.id not in shown_ids)
     else:
         plain = ordered.page(held, placed, choice.PLACE, before=wanted.before, limit=wanted.limit)
         shown, total, extra = rows_of(plain.rows), plain.total, plain.extra()

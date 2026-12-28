@@ -5089,6 +5089,7 @@ It has a search (name, address, note, mailbox), the orders "needs attention firs
 From a hub that has no pages of the one list the page takes the first ten of the whole list, and the number of the waiting ones reads "–".
 The list and every count cover the own subscriptions of both providers (owner order of 2026-12-27): one list of the hub (`GET /v1/me/subscriptions?list=one`), which holds the ChatGPT login of the person while the hub has `multi_agent` on (`core/subscriptions/ownmanage.ts`).
 Whether a login has to be renewed is the hub's answer (`need` of the row in that list), and a login has a row once its first measurement has an outcome (ADR-1892 section 6d).
+Until then the page says that the platform reads it now; the note ends once the hub lists the login, also when it is not among the rows shown (`unlisted` of the page's answer).
 The check of the record comes before that need, for either provider: one that does not verify is "Not verifiable" and is not named by what it claims.
 The records are read side by side and each row appears as soon as it is read, so none waits for another; a record that cannot be read is a row "Not checked yet", never "Logged in", beside the others, with "Try again" above the list as soon as that failure is known, also while another read still runs.
 When the list itself cannot be read again, the rows shown before stay below "Not all subscriptions could be loaded" with "Try again".
@@ -5364,6 +5365,7 @@ No subscription of either agent program is stored without the e-mail address of 
   What a new key epoch or a new membership leaves due is stored by the device that measures the subscription.
 - The title of a subscription is its address on every page (`subscriptionNames` of `ui/subscriptions/texts.ts`): an own record by the address its body names, else by the one stored for its owner, opened with the credential key (`own_addresses`, `addresses`, `storedAddress`); one of another owner by the address its row carries, opened with the member key (`openAddressOf`).
   An entry of "Who used how much" for a subscription of another owner carries it as well (`address` of `GET /v1/me/subscriptions/usage`), so it is titled also when the reader's list no longer holds the subscription.
+  The landing page, whose answer (`people`) holds no entry, finds it with the subscriptions of the people; one the hub names no address for and the reader's list does not hold is left out, never shown by its ID.
   The hub names no row of another owner without a stored address.
 - No row is shown without its address, of an own, an organization's or a shared subscription of either program, on no page that lists subscriptions ("My subscriptions", "Manage subscriptions", "Credentials", the organization's section, usage, sessions, consumption and AI value), and no count of the client holds one.
   The hub leaves them out of its lists; the client checks it as well (`holdsNone`): a record that names no address and for which the hub's list holds none, and a row of another owner without `address`.

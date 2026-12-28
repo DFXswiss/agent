@@ -171,7 +171,7 @@ export async function loadOrgManaged(
   return {
     org,
     items,
-    ...(page !== null && { numbers: { total: page.total, waiting: page.waiting } }),
+    ...(page !== null && { numbers: { total: page.total, waiting: page.waiting, unlisted: page.unlisted } }),
     rotationDue: body.rotation_due,
   };
 }

@@ -29,6 +29,7 @@ A request without the new parameters gets the answer of before; only the monitor
   `sort` also takes `status` and `load`, and every device names its `name_number`.
 - `api/workgroup-get.request.json`: optional `outdated` (1 to 50); the response: `outdated_total`, only the devices of the first outdated VMs with these VMs alone, no `members`, and of each VM's `upgrade` at most as many `holds`, `sessions` and `without_state` with `holds_total`, `sessions_total` and `without_state_total`.
 - `api/subscriptions-usage.request.json`: optional `people` (1 to 100), without `subscription`, `session` or `task`; the response: only the first people, each with at most ten `subscriptions` and `subscriptions_total`, no entry in `subscriptions`, and `subscriptions_total` and `subscriptions_unused` of the whole answer.
+  A person's subscription of another owner then carries the sealed `address` its entry has (ADR-1892 section 6e), as no entry is there to name it; one without an address and outside the reader's own list is not shown.
 - `api/monitoring-overview.response.json`: `vms_total` and `sessions_total` of a device, `sessions_total` of a VM and `workvms_total` of a session.
 - `api/monitoring-overview.request.json`: `part=device` with `device` and `part=vm` with `vm`: one page of the VMs on a device or of the sessions on a VM with their work VMs, as `part=unassigned`.
   `part=device` also names the device itself in `devices`, without its `sessions_total`; `part=vm` gives at most `limit` work VMs of each session, and `workvms_total` counts all of them.

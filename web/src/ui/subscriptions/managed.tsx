@@ -76,10 +76,13 @@ export function useLoaded<T>(load: (reading: Reading<T>) => Promise<T>): {
 const ADDED_MS = 180_000;
 
 /** The subscriptions just logged in (`expect` with their IDs) that the list does not name yet: a record is listed once
- *  its first measurement ended, seconds after its login, so the list is read again until it is there. */
+ *  its first measurement ended, seconds after its login, so the list is read again until it is there. `items` may be
+ *  the first rows alone, which never name one behind them: it is listed as well once the hub's `unlisted` of a read that
+ *  began after `expect` (then `state` is `ready` again) does not name it; null from a hub that sends none. */
 export function useAdded(
   state: Loaded<unknown>,
   items: readonly Subscription[] | null,
+  unlisted: readonly string[] | null,
   reload: () => void,
 ): { readonly waiting: readonly string[]; readonly expect: (ids: readonly string[]) => void } {
   const [added, setAdded] = useState<{ readonly ids: readonly string[]; readonly since: number }>({
@@ -87,7 +90,8 @@ export function useAdded(
     since: 0,
   });
   // one that was listed is not waited for again, also when it is removed later (state derived during render)
-  const waiting = added.ids.filter((id) => !(items ?? []).some((item) => item.id === id));
+  const behind = (id: string): boolean => state.kind === 'ready' && unlisted !== null && !unlisted.includes(id);
+  const waiting = added.ids.filter((id) => !(items ?? []).some((item) => item.id === id) && !behind(id));
   if (waiting.length < added.ids.length) setAdded({ ...added, ids: waiting });
   const expect = useCallback(
     (ids: readonly string[]) => {

@@ -169,8 +169,17 @@ type Handler = Parameters<CredWorld['client']['on']>[1];
 /** What the hub answers to `people`: the first people of the whole answer `value` without the entries (LISTS-ADMIN). */
 function firstPeople(value: unknown, target: string): unknown {
   const first = new URL(target, 'https://hub.example').searchParams.get('people');
-  const whole = value as { subscriptions?: readonly { people: readonly unknown[] }[]; people?: readonly Overall[] };
+  const whole = value as {
+    subscriptions?: readonly { subscription_id: string; people: readonly unknown[]; address?: unknown }[];
+    people?: readonly Overall[];
+  };
   if (first === null || whole.subscriptions === undefined || whole.people === undefined) return value;
+  // the entries are not there, so a person's subscription carries the address of its entry
+  const carried = new Map(whole.subscriptions.map((item) => [item.subscription_id, item.address]));
+  const addressed = (use: Overall['subscriptions'][number]) => {
+    const address = carried.get(use.subscription_id) ?? null;
+    return address === null ? use : { ...use, address };
+  };
   return {
     ...whole,
     subscriptions: [],
@@ -178,7 +187,7 @@ function firstPeople(value: unknown, target: string): unknown {
     subscriptions_unused: whole.subscriptions.filter((item) => item.people.length === 0).length,
     people: whole.people.slice(0, Number(first)).map((item) => ({
       ...item,
-      subscriptions: item.subscriptions.slice(0, 10),
+      subscriptions: item.subscriptions.slice(0, 10).map(addressed),
       subscriptions_total: item.subscriptions.length,
     })),
   };
@@ -932,11 +941,11 @@ describe('who used how much: the rest of the people and the subscriptions', () =
     expect(within(shared).getByRole('button', { name: 'Copy the ID of pool-team@example.com' })).toBeInTheDocument();
   });
 
-  it('counts several unused subscriptions and says which one of a person the list no longer holds', async () => {
+  it('counts several unused subscriptions and leaves out one of a person without an address', async () => {
     const t = await world();
     const unused = (index: number) =>
       entry(t, { subscription_id: sub(index), people: [], total: null, measured: null });
-    // a subscription the user's list does not hold
+    // a subscription the user's list does not hold and the hub names no address for (ADR-1892 section 6e)
     const me = overall(t.me.id, 30, 1, 12_000, [
       [SUB, 12_000, 0.75, 30],
       [sub(9), 5, 1, null],
@@ -947,10 +956,31 @@ describe('who used how much: the rest of the people and the subscriptions', () =
     expect(screen.getByTestId('subusage.overview.remainder')).toHaveTextContent('Show 2 unused subscriptions');
     fireEvent.click(screen.getByTestId('subusage.people.detail.toggle'));
     const links = screen.getAllByTestId('subusage.people.sub.link');
-    expect(links).toHaveLength(2);
-    expect(links[1]).toHaveTextContent(sub(9));
+    expect(links).toHaveLength(1);
     // the address follows once the record is opened (owner rule 2026-12-12)
     await waitFor(() => expect(links[0]).toHaveTextContent(/^claude@example\.com$/));
+    expect(screen.getByRole('main')).not.toHaveTextContent(sub(9));
+  });
+
+  it("titles another person's subscription the list does not hold by the address the hub sends with it", async () => {
+    const t = await world();
+    const sealed = await addresses(t.store, t.org, { [sub(9)]: 'colleague@example.com' });
+    const theirs = entry(t, {
+      subscription_id: sub(9),
+      owner_id: OWNER,
+      own: false,
+      workspace: true,
+      address: sealed[sub(9)],
+      people: [person(ADA, 950, 1, 20)],
+    });
+    onUsage(t, () => answer('five_hour', [theirs], [overall(ADA, 20, 1, 950, [[sub(9), 950, 1, 20]])]));
+    open(t);
+    await waitFor(() => expect(persons()).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('subusage.people.detail.toggle'));
+    const link = () => screen.getByTestId('subusage.people.sub.link');
+    await waitFor(() => expect(link()).toHaveTextContent(/^colleague@example\.com$/));
+    expect(link()).toHaveAttribute('href', `/subscriptions/usage/${sub(9)}`);
+    expect(screen.getByRole('main').textContent).not.toMatch(UUID);
   });
 
   it('orders people of equal tokens on the full list by the hub, refuses an invalid span and waits for the subscriptions', async () => {

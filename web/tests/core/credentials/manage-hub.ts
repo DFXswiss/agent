@@ -164,6 +164,8 @@ export async function manageWorld(options: ManageOptions = {}) {
     [...hub.rows.entries()].filter(([, row]) => ownerOf(row) === owner).sort(([a], [b]) => (a < b ? 1 : -1));
   const of = (owner: string, program: boolean) =>
     [...hub.rows.entries()].filter(([, row]) => ownerOf(row) === owner && isProgram(row) === program);
+  /** The records of `owner` no list names yet. */
+  const hidden = (owner: string) => all(owner).flatMap(([id]) => (unlisted.has(id) ? [id] : []));
   const listed = (rows: [string, Row][]) => rows.filter(([id]) => !unlisted.has(id));
   const entries = (owner: string, known: unknown[]) => [
     ...known,
@@ -199,6 +201,7 @@ export async function manageWorld(options: ManageOptions = {}) {
         },
         target,
         'subscriptions_total',
+        hidden(t.org),
       );
     refuseOneList(target);
     return {
@@ -217,6 +220,7 @@ export async function manageWorld(options: ManageOptions = {}) {
         { subscriptions: listed(all(me)).map(([id, row]) => oneRow(id, row)), own_addresses },
         target,
         'total',
+        hidden(me),
       );
     refuseOneList(target);
     return { subscriptions: listed(of(me, false)).map(([id, row]) => meta(id, row)), own_addresses };

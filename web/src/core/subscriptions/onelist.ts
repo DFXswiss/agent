@@ -160,6 +160,9 @@ export interface FirstRows {
   readonly total: number | null;
   /** How many of all wait for a login or a check of a person, null from a hub that names no such number. */
   readonly waiting: number | null;
+  /** The IDs of the stored subscriptions no list shows yet (ADR-1892 section 6d), null from a hub that names none: only
+   *  so does a page know that a new login is listed behind its first rows. */
+  readonly unlisted: readonly string[] | null;
 }
 
 /** The order of the first rows: what waits for a person, then what the platform settles by itself, then the rest, each
@@ -191,13 +194,17 @@ async function firstRows(
     if (!(error instanceof HubError && error.code === 'request_invalid')) throw error;
     body = await whole();
   }
-  if (!isRecord(body) || !Array.isArray(body.subscriptions)) return { body, total: null, waiting: null };
+  if (!isRecord(body) || !Array.isArray(body.subscriptions))
+    return { body, total: null, waiting: null, unlisted: null };
   const named = pageTotal({ total: body[total] }).total;
   const waiting = Number.isInteger(body.waiting_total) ? (body.waiting_total as number) : null;
-  if (named !== undefined) return { body, total: named, waiting };
+  const unlisted = Array.isArray(body.unlisted)
+    ? body.unlisted.filter((id): id is string => typeof id === 'string')
+    : null;
+  if (named !== undefined) return { body, total: named, waiting, unlisted };
   const rows: readonly unknown[] = body.subscriptions;
   const first = [...rows].sort((a, b) => placeOf(a) - placeOf(b)).slice(0, PREVIEW);
-  return { body: { ...body, subscriptions: first }, total: rows.length, waiting: null };
+  return { body: { ...body, subscriptions: first }, total: rows.length, waiting: null, unlisted: null };
 }
 
 /** The first own subscriptions of both providers. */

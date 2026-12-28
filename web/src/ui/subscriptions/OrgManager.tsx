@@ -98,7 +98,7 @@ function OrgList({
   const { state, reload } = useOrgManaged(org, true, round, forms.now);
   const [adding, setAdding] = useState(false);
   const { found } = state;
-  const { waiting, expect } = useAdded(state, found?.items ?? null, reload);
+  const { waiting, expect } = useAdded(state, found?.items ?? null, found?.numbers?.unlisted ?? null, reload);
   const { count, shown, limit } = useShortList(found?.items, forms, room, reload, onMoved);
   // the hub's numbers of all; none of a list that is being read or could not be read, as for the own one
   const whole = state.kind === 'ready';

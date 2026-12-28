@@ -436,7 +436,7 @@ describe('the first own subscriptions of the landing page', () => {
     w.needs.set(seat(4), { cause: 'token_refused', blocker: 'manual', since: TS });
     const found = await loadOwnManaged(w.t.context, ONCE, true);
     expect(found.items.map((item) => item.id)).toEqual([4, 0, 1, 2, 3, 5, 6, 7, 8, 9].map(seat));
-    expect(found.numbers).toEqual({ total: 11, waiting: null });
+    expect(found.numbers).toEqual({ total: 11, waiting: null, unlisted: null });
     expect(w.t.client.of(LIST)[0]!.target).toBe(FIRST);
   });
 
@@ -448,7 +448,7 @@ describe('the first own subscriptions of the landing page', () => {
     const found = await loadOwnManaged(w.t.context, ONCE, true);
     expect(found.items).toHaveLength(10);
     expect(states(found)[0]).toEqual([MINE, 'login_needed']);
-    expect(found.numbers).toEqual({ total: 12, waiting: null });
+    expect(found.numbers).toEqual({ total: 12, waiting: null, unlisted: null });
   });
 
   it('hold one with an open form that they no longer name, read again by its ID', async () => {
@@ -494,7 +494,7 @@ describe('the first own subscriptions of the landing page', () => {
     const shown = await loadOwnManaged(t.context, ONCE, true);
     for (let index = 2; index <= 12; index += 1) await hub.add(seat(index), body(), { reading: reading(50, true) });
     const found = await loadOwnManaged(t.context, parts(shown).reading, true, () => new Set([seat(1)]));
-    expect(found.numbers).toEqual({ total: 12, waiting: 11 });
+    expect(found.numbers).toEqual({ total: 12, waiting: 11, unlisted: [] });
     expect(found.items.at(-1)).toMatchObject({ id: seat(1), status: 'unchecked', code: null, name: 'Seat 1' });
     expect(unreadCode(found)).toBeNull();
   });
