@@ -289,7 +289,9 @@ def test_an_organization_reads_the_subscriptions_of_both_providers_in_one_shape(
         (primary, KIND, "openai", True),
     ]
     assert [row["owner_id"] for row in rows] == [studio.org] * 3
-    assert [row["use"] for row in rows] == [NOBODY] * 3
+    # a record of the second provider without a named use serves its organization; the first one's is measured only
+    own = {"pool": False, "orgs": [studio.org]}
+    assert [row["use"] for row in rows] == [own, NOBODY, own]
     assert [row["fable_state"] for row in rows if row["kind"] == KIND] == [None, None]
     assert [row["duplicate"] for row in rows] == [False, False, False]
     assert [[item["kind"] for item in row["limits"]] for row in rows] == [[limits.EXHAUSTED], [], [limits.BLOCKED]]
