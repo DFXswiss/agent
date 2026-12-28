@@ -1917,9 +1917,6 @@
    "MAX_PERCENT": "integer",
    "MAX_WINDOWS": "page"
   },
-  "src/agent_runner/quota/program_account.py": {
-   "TOKEN_PART_MAX": "size"
-  },
   "src/agent_runner/quota/reader.py": {
    "MAX_RETRY_AFTER_S": "time",
    "RATE_LIMIT_MIN_S": "time"
