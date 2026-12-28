@@ -28,6 +28,7 @@ from .test_placed_stopped_target import (
     FIRST,
     SECOND,
     at_the_hub,
+    counted,
     kept,
     next_daemon,
     restarted,
@@ -95,6 +96,14 @@ def test_what_the_hub_says_of_a_disk_is_kept_with_its_attempt(world: World) -> N
         for state, attempt in (("placed", FIRST), ("accepted", FIRST), ("stopped", ""), ("running", "")):
             assert await says(state, attempt, later) is None
         assert await says("stopped", FIRST, first) == first
+        # only a `stopped` that counts and names its time says that the time in the row is the hub's
+        for heard, state, attempt, time in (
+            (True, "stopped", FIRST, first),
+            (False, "stopped", "", first),
+            (False, "stopped", FIRST, None),
+            (False, "accepted", FIRST, first),
+        ):
+            assert await records.named(db, PLACEMENT, state, attempt, time) is heard
         assert await says("accepted", FIRST, later) == later  # a time that holds only moves on
         assert await says("stopped", FIRST, first) == later
         assert await says("running", FIRST, None) is None
@@ -270,6 +279,49 @@ def test_a_late_list_brings_no_time_back_after_a_start_without_an_answer(world: 
         settled = (await row(vms, vm)).kept_until
         assert settled is not None
         assert settled == reports.kept_until
+        assert await target.workvms.idle_pass() == []
+        world.now = settled
+        assert await target.workvms.idle_pass() == [vm.id]
+        assert world.instances == {}
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("state", ["running", "stopped"])
+def test_an_old_time_counts_only_once_the_word_of_the_hub_is_stored(
+    world: World, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """A runner of before the column ran between two of this one and left the time of an earlier stop, which is over.
+    The first list says `running` or names the later time, and it cannot be stored: neither the idle pass nor a lack of
+    room goes by the old time. The next list is stored, and its time counts."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        former, vm = await stopped(vms, reports)
+        stale = (await row(vms, vm)).kept_until
+        assert stale is not None
+        former.report_seconds = 60.0  # no renewal clears the time again: that runner knows no such column
+        await runs_again(former, reports)
+        await counted(vms, vm)
+        world.now = stale + timedelta(minutes=1)
+        assert await vms.idle_pass() == [vm.id]
+        await records.update(vms.deps.db, vm.id, kept_until=stale)
+
+        target = await restarted(world, former, at_the_hub())
+        listed = {**order("running"), "resumed_at": FIRST}
+        if state == "stopped":
+            listed = {**kept(attempt=FIRST), "kept_until": until_then(vms, world.now)}
+        breaks_once(monkeypatch, "named")
+        await told(target, listed)
+        assert f"runner.workvm placed_failed placement_id={PLACEMENT} error=RuntimeError" in world.logs
+        assert (await row(vms, vm)).kept_until == stale
+        assert await target.workvms.idle_pass() == []
+        assert not await target.workvms._drop_one_stopped()
+        assert list(world.instances.values()) == ["Stopped"]
+
+        await told(target, listed)
+        settled = (await row(vms, vm)).kept_until
+        assert settled == parse_time(until_then(vms, world.now))
         assert await target.workvms.idle_pass() == []
         world.now = settled
         assert await target.workvms.idle_pass() == [vm.id]

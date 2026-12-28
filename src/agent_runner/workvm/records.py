@@ -351,8 +351,10 @@ async def ended(db: Any, placement: str) -> None:
     )
 
 
-async def named(db: Any, placement: str, state: str, attempt: str, until: datetime | None) -> None:
-    """What the hub said of a living placement at `attempt`, in an order or an answer, for its disk.
+async def named(db: Any, placement: str, state: str, attempt: str, until: datetime | None) -> bool:
+    """What the hub said of a living placement at `attempt`, in an order or an answer, for its disk. True only for a
+    `stopped` that counts and whose time the row holds now: from then on that time may end the disk
+    (`WorkVms.placed_heard`).
 
     - A word on an attempt before `started_attempt` is from before that start and says nothing.
     - `running`: no time and no proof counts.
@@ -371,18 +373,18 @@ async def named(db: Any, placement: str, state: str, attempt: str, until: dateti
         rule = "(kept_until IS NOT NULL OR disk_proof IS NOT NULL OR started_attempt IS DISTINCT FROM %(attempt)s)"
     else:
         if state != "stopped" and until is None:
-            return
+            return False
         time = "greatest(kept_until, %(until)s::timestamptz)"
         if state != "stopped":
             time = f"CASE WHEN kept_until IS NOT NULL THEN {time} END"
         change = f"kept_until = {time}, disk_proof = NULL"
         rule = f"(kept_until IS DISTINCT FROM {time} OR disk_proof IS NOT NULL)"
-    await _rows(
-        db,
-        f"UPDATE runner.workvm SET {change}"
-        f" WHERE placement = %(placement)s AND state <> 'deleted' AND {living} AND {rule} RETURNING id",
-        values,
-    )
+    of = f"WHERE placement = %(placement)s AND state <> 'deleted' AND {living}"
+    changed = await _rows(db, f"UPDATE runner.workvm SET {change} {of} AND {rule} RETURNING id", values)
+    if state != "stopped" or until is None:
+        return False
+    held = changed or await _rows(db, f"SELECT id FROM runner.workvm {of} AND kept_until >= %(until)s", values)
+    return bool(held)
 
 
 async def used_slots(db: Any) -> set[int]:

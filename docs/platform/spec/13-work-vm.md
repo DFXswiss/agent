@@ -1913,8 +1913,8 @@ Example, two parts and their combination:
   - While the hub may count the VM as running no time holds: the row has none from before `started` is sent until the hub names the next one, so no failed resume renews or shortens a time.
     An order `placed` or `accepted` may be older than a `started` whose answer was lost, so it brings no time back: only the hub's `stopped` does, for that attempt (`runner.workvm.started_attempt`) or a later one.
   - Without the hub's word the disk stays: a device that never reaches the hub again keeps a disk for which it heard no time.
-  - After a restart no stored time counts before the new runner followed its first list, because a runner of before the column may have run meanwhile, resumed the disk and left the old time in the row.
-    A restart that finds a VM that ran, and a list that says `running`, clear the time.
+  - After a restart no stored time counts before the new runner stored the hub's `stopped` of that placement with its time, because a runner of before the column may have run meanwhile, resumed the disk and left the old time in the row.
+    A restart that finds a VM that ran, and a list that says `running`, clear the time; when that write fails, the old time stays in the row and still does not count.
     While the hub stays unreachable after a restart, every kept disk stays, also one whose time is over.
   - A VM in a slot the device lost without retiring it (§6.1) is out of reach, not gone: the restart and the guard of the boundary leave its row and its disk, the hub is asked as for every other one, and a resume is `refused`.
     The hub's word ends it, and `kept_until` as well while its row is `stopped`: its row is `deleting` then, and the disk goes with the next runner that has the slot, or with the slot once `workvm install` retires it.

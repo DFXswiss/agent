@@ -36,9 +36,10 @@ state - for sessions of other devices and of this one, by the same path -, and t
 **One rule for every disk**: once the hub may have counted the VM of a placement as running, its disk is deleted only
 after the hub confirmed the end of the placement, or once the last time the hub named for it (`kept_until`) is over.
 
-- One guard holds the rule for every deletion, whoever asks for it (`WorkVms._disk_goes`). It goes by the row alone and
-  is closed unless the row holds the proof, so this module only writes down what the hub said and never decides that a
-  disk goes. What failed to be read or written leaves no proof: the disk stays, and the next list asks again.
+- One guard holds the rule for every deletion, whoever asks for it (`WorkVms._disk_goes`). It is closed unless the row
+  holds the proof; the one proof outside the row is that the slot of the VM was retired. So this module only writes down
+  what the hub said and never decides that a disk goes. What failed to be read or written leaves no proof: the disk
+  stays, and the next list asks again.
 - The proofs besides the time (`WorkVm.disk_proof`): the hub ended the placement (`ended`), no `started` was sent for
   the VM (`unstarted`, from its first row on until `started` is about to be sent or this daemon ends), or Lima has the
   instance no more (`gone`).
@@ -56,10 +57,11 @@ after the hub confirmed the end of the placement, or once the last time the hub 
 - No age and no lack of room takes a disk before that time, without one, or while a placement is worked on here
   (`WorkVms.placed_deciding`). A device that never reaches the hub again keeps a disk the hub
   named no time for.
-- After a restart no time counts before this daemon followed its first list (`WorkVms.placed_judged`): a runner of
-  before `kept_until` may have run meanwhile, resumed the disk and left the old time in the row. A restart that finds a
-  VM that ran, and a list that says `running`, clear it. While the hub stays unreachable after a restart, every such
-  disk stays.
+- After a restart no time counts before this daemon stored the hub's `stopped` of the placement with its time
+  (`WorkVms.placed_heard`): a runner of before `kept_until` may have run meanwhile, resumed the disk and left the old
+  time in the row. A restart that finds a VM that ran, and a list that says `running`, clear it; when that write fails
+  the old time stays and counts no more than before. While the hub stays unreachable after a restart, every such disk
+  stays.
 - A VM in a slot the device lost without retiring it is only out of reach (`WorkVms._left_to_the_hub`): it stays as it
   is, is asked about like every other one, and a resume of it is refused. With the hub's word, or for a `stopped` row
   once the time passed, its row is `deleting`, and the disk goes with the next daemon that has the slot, or with the
@@ -241,7 +243,7 @@ class PlacedTarget:
                     self._begin(placement, self._close(placement, *left))
             else:
                 self._take_up(placement, order)
-        self.workvms.placed_judged = True  # after every listed one is worked on, so none is without protection
+        self.workvms.placed_heard &= listed.keys()  # the end of one no longer listed needs no time
 
     def _take_up(self, placement: str, order: Mapping[str, Any]) -> None:
         """What the order asks of a placement this daemon carries not now. An order of an attempt before the one this
@@ -419,12 +421,14 @@ class PlacedTarget:
 
     async def _named(self, placement: str, state: str, until: Any) -> None:
         """Store what the hub said of the placement at the attempt its reports name, before anybody acts on it: its end
-        (`records.ended`), or what holds for the time of its disk (`records.named`)."""
+        (`records.ended`), or what holds for the time of its disk (`records.named`). The time in the row counts only
+        once a `stopped` that names it was stored by this daemon (`WorkVms.placed_heard`): a write that fails raises
+        here and opens nothing."""
         db, attempt = self.workvms.deps.db, self.attempts.get(placement) or ""
         if state in OVER:
             await records.ended(db, placement)
-        else:
-            await records.named(db, placement, state, attempt, None if until is None else parse_time(until))
+        elif await records.named(db, placement, state, attempt, None if until is None else parse_time(until)):
+            self.workvms.placed_heard.add(placement)
 
     async def _close(self, placement: str, event: str, reason: str, alive: asyncio.Task[None] | None = None) -> None:
         """The placement's last report, after what it left is deleted (`_clear`; `alive` keeps its lease until then);

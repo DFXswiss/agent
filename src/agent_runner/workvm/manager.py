@@ -1612,9 +1612,10 @@ class WorkVms:
         self.placed_deciding: set[str] = set()
         """The placements on this device `placed_target` works on now (`PlacedTarget._begin`): the hub may decide about
         their disks at any moment, so none goes by its age or for its room (`_kept_for_hub`)."""
-        self.placed_judged = False
-        """This daemon followed a list of the hub's placements (`PlacedTarget.follow`). Until then no time in a row
-        counts (`_disk_goes`): a runner of before the column `kept_until` may have run since and left an old one."""
+        self.placed_heard: set[str] = set()
+        """The placements of which this daemon stored the hub's `stopped` with its time (`PlacedTarget._named`). Until
+        then no time in the row counts (`_disk_goes`): a runner of before the column `kept_until` may have run since
+        and left an old one, also when the first word of the hub could not be stored."""
         self.closing: set[asyncio.Task[None]] = set()
         """The closes of hub tickets their start did not wait for to the end (`_end_ticket`), kept until they end."""
         self.placed_browsers: set[str] = set()
@@ -4158,15 +4159,15 @@ class WorkVms:
           `started` was sent or its instance is gone.
         - `kept_until`: the last time the hub named is over. It is empty from before `started` is sent until the hub
           names the time of a stop after it (`records.named`), so no start without an answer goes by an older one. It
-          counts neither before this daemon followed a list (`placed_judged`) nor while the target works on the
-          placement (`placed_deciding`).
+          counts neither before this daemon stored the hub's `stopped` of the placement (`placed_heard`) nor while the
+          target works on the placement (`placed_deciding`).
         - The row is `deleting` already: the guard let it go before, and the sweep only repeats the deletion.
         - The slot was retired (`_retired`): the disk is no longer this device's."""
         if vm.placement is None or vm.state in ("deleting", "deleted") or vm.disk_proof is not None:
             return True
         if self._retired(vm):
             return True
-        if not self.placed_judged or vm.placement in self.placed_deciding:
+        if vm.placement not in self.placed_heard or vm.placement in self.placed_deciding:
             return False
         return vm.kept_until is not None and self.deps.now() >= vm.kept_until
 
