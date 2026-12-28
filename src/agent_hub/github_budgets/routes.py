@@ -445,12 +445,13 @@ def line_shown(found: quota.Line) -> dict[str, Any]:
 
 
 def kept_shown(found: quota.Kept, now: datetime) -> dict[str, Any]:
-    """Whether the kept figures are the current ones, when they were kept and until when that holds, beside the hub's
-    clock `now`: a reader whose clock differs knows how long from the two."""
+    """Whether the kept figures are the current ones, when they were kept, until when that holds and what follows,
+    beside the hub's clock `now`: a reader whose clock differs knows how long from the two."""
     return {
         "state": found.state,
         "as_of": None if found.as_of is None else format_time(found.as_of),
         "valid_until": None if found.until is None else format_time(found.until),
+        "then": found.then,
         "read_at": format_time(now),
     }
 
@@ -474,8 +475,9 @@ QuotaAfter = Annotated[str | None, Query(pattern=quota.CURSOR_PATTERN)]
 
 
 async def _quota_read(context: HubContext, user: UUID, work: Callable[[Any], dict[str, Any]]) -> dict[str, Any]:
-    """The answer of `work` for a platform admin, all of it from one snapshot, so of one pass of the job; a page of an
-    order that is no longer kept is `conflict`, and the client reads from the first page again."""
+    """The answer of `work` for a platform admin, all of it from one snapshot; a page of an order that is no longer kept
+    is `conflict`, and the client reads from the first page again, and a window that is none of its order's is
+    `request_invalid`."""
 
     def checked(connection: Any) -> dict[str, Any]:
         require_admin(connection, user)
@@ -485,6 +487,8 @@ async def _quota_read(context: HubContext, user: UUID, work: Callable[[Any], dic
         return await asyncio.to_thread(snapshot.read, context.pool, checked)
     except quota.Gone:
         raise HubError("conflict") from None
+    except quota.NoWindow:
+        raise HubError("request_invalid", detail={"pointers": ["/to"]}) from None
 
 
 @router.get("/v1/platform/github-quota", auth="browser", right="platform:admin", read_resource="platform.github_quota")
@@ -499,14 +503,12 @@ async def get_quota(
     on in the window that ends at `to` (`quota` module docstring)."""
     user, now = cast(UUID, principal.principal_id), context.clock()
     try:
-        window = quota.window(range_id, now, None if to is None else parse_time(to))
+        end = None if to is None else parse_time(to)
     except CryptoError:
-        window = None
-    if window is None:
-        raise HubError("request_invalid", detail={"pointers": ["/to"]})
+        raise HubError("request_invalid", detail={"pointers": ["/to"]}) from None
 
     def work(connection: Any) -> dict[str, Any]:
-        found = quota.read(connection, range_id, window, now, None if after is None else quota.Cursor.of(after))
+        found = quota.read(connection, range_id, now, None if after is None else quota.Cursor.of(after), end)
         return {
             "range": range_id,
             "from": format_time(found.start),

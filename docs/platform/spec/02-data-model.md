@@ -2185,8 +2185,9 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: each identity's current figure and name, computed from the kept words by the job `github_budgets.quota` every ten seconds and written where it changed (`quota.keep_scarcest`; class `3c`; ADR-1914, hub migration `20261228173500_github_quota_rows`); the four figures are NULL without a live window; not exported.
     A request reads the rows of its page by the key and computes neither a figure nor an order
 - Table: `github_quota_order`
-  - Columns: (`resource`, `generation` bigint) PK, `digest` bytea (32 bytes), `kept_at`, `replaced_at` NULL
+  - Columns: (`resource`, `generation` bigint) PK, `digest` bytea (32 bytes), `kept_at`, `confirmed_at`, `replaced_at` NULL
   - Notes: the generations of the order of the identities, one written by the same job only when an identity joined, left or moved in one of its lists (`digest` is the SHA-256 of all of them; `quota._keep_order`; class `3c`, same migration); `replaced_at` is NULL for the newest; not exported.
+    `kept_at` is the first and `confirmed_at` the last pass that found the generation, so a request serves a window its identities were found for (`quota.window`).
     A replaced generation stays for five minutes (`quota.GENERATION_KEPT`) for the reads that began with it, then the job deletes it and its pages, those in statements of at most 500 rows
 - Table: `github_quota_page`
   - Columns: (`resource`, `generation`, `range_id`, `sort` CHECK in (`scarcest`, `name`), `page`) PK, `identities` text[]
@@ -2196,7 +2197,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `github_quota_phase`
   - Columns: (`resource`, `state` CHECK in (`current`, `none`, `renewing`, `behind`)) PK, `ends_at` (NULL exactly for `behind`)
   - Notes: what the figures of `github_quota_scarcest` are from the pass on, each state until its end, replaced by every pass (class `3c`, same migration): `current` until the first window they count ends, `renewing` until a pass is overdue (60 seconds), then `behind`; `none` in place of the first two while no identity has a live window; not exported.
-    A request selects the state that ends first after its moment and works none out
+    A request selects the state that ends first after its moment and the one after it, and works none out
 - Table: `github_quota_scarcest`
   - Columns: `resource` PK, `identity` NULL, `reset_at` NULL, `written_at`, `rate_limit`, `remaining` bigint NULL, `free_percent` double precision NULL, `usable`, `live` integer NULL
   - Notes: the identity with the smallest current share of the quota left and the reset of its window, computed from the kept words by the job `github_budgets.quota` every ten seconds (`quota.keep_scarcest`; class `3c`, same migration); both NULL while no identity has a live word; not exported.

@@ -19,6 +19,7 @@ import { formatNumber, localTimeZone } from '../../core/i18n';
 import {
   type GitHubQuota,
   type Kept,
+  type KeptState,
   loadGitHubQuota,
   loadQuotaIdentities,
   quotaChart,
@@ -64,8 +65,10 @@ export const AHEAD_MS = 5_000;
 
 /** What `load` reads, at once and every `REFRESH_MS` while `on` (the reader is a platform admin), sooner while the hub
  *  works its figures out anew. At the moment the hub names as their end (`kept.until`) they are no longer the current
- *  ones: the figure goes at once and is read again. `load` is a stable function; its answer stands under `range`, so the
- *  list stays while only its order changes and another period never shows the figures of this one. */
+ *  ones: the figure goes at once, the state the hub names for it stands there (`kept.then`), and it is read again. These
+ *  reads may overlap, and no one waits for another, so none delays the end: what a read brings that began before the
+ *  newest one answered is left out. `load` is a stable function; its answer stands under `range`, so the list stays
+ *  while only its order changes and another period never shows the figures of this one. */
 function useQuotaRead<T extends { readonly kept: Kept }>(on: boolean, range: string, load: () => Promise<T>) {
   const [found, setFound] = useState<{ readonly range: string; readonly answer: T } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -82,39 +85,47 @@ function useQuotaRead<T extends { readonly kept: Kept }>(on: boolean, range: str
     const readIn = (delay: number) => {
       soon = setTimeout(() => void read(), delay);
     };
-    /** The answer without its word that the figures are the current ones: their end has come. */
-    const outdate = (answer: T) =>
-      setFound({ range, answer: { ...answer, kept: { ...answer.kept, state: 'renewing' } } });
-    const read = () =>
-      load().then(
+    /** The answer from the end of its state on: in the one the hub names as the next. */
+    const outdate = (answer: T, then: KeptState) =>
+      setFound({ range, answer: { ...answer, kept: { ...answer.kept, state: then } } });
+    let begun = 0;
+    let answered = 0;
+    /** Whether the read `number` is the newest one that came back; from then on none before it counts. */
+    const newest = (number: number) => {
+      if (!live || number < answered) return false;
+      answered = number;
+      settle();
+      return true;
+    };
+    const read = () => {
+      begun += 1;
+      const number = begun;
+      return load().then(
         (answer) => {
-          if (!live) return;
-          settle();
+          if (!newest(number)) return;
           setFound({ range, answer });
           setError(null);
-          const { state, until } = answer.kept;
-          const left = until === null ? null : until - Date.now();
-          if (state === 'renewing') readIn(RENEW_MS);
-          else if (left !== null && left <= 0) {
-            // it ended while its pages were read
-            outdate(answer);
-            readIn(RENEW_MS);
-          } else if (left !== null) {
+          const { state, until, then } = answer.kept;
+          if (until === null || then === null) return;
+          const left = until - Date.now();
+          if (left <= 0) outdate(answer, then); // it ended while its pages were read
+          if (state === 'renewing' || left <= 0) readIn(RENEW_MS);
+          else {
             if (left > AHEAD_MS) readIn(left - AHEAD_MS);
             end = setTimeout(() => {
-              outdate(answer);
+              outdate(answer, then);
               void read();
             }, left);
           }
         },
         (failure: unknown) => {
-          if (!live) return;
-          settle();
+          if (!newest(number)) return;
           // figures of an earlier read never stand as the current ones, above all not after the right is gone
           setFound(null);
           setError(requestErrorCode(failure));
         },
       );
+    };
     void read();
     const timer = setInterval(() => void read(), REFRESH_MS);
     return () => {

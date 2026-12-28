@@ -58,6 +58,8 @@ export interface Kept {
   readonly asOf: number | null;
   /** When `state` stops being the one that applies, on this browser's clock (Unix ms); null exactly for `behind`. */
   readonly until: number | null;
+  /** The state that applies from `until` on, as the hub names it; null exactly for `behind`. */
+  readonly then: KeptState | null;
 }
 
 export interface GitHubQuota {
@@ -95,6 +97,8 @@ const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const isPercent = (value: unknown): value is number => typeof value === 'number' && value >= 0 && value <= 100;
 const isName = (value: unknown): value is string | null => value === null || typeof value === 'string';
+const stateOf = (value: unknown): KeptState =>
+  (KEPT_STATES as readonly unknown[]).includes(value) ? (value as KeptState) : malformed();
 
 function timeOf(value: unknown): number {
   const at = typeof value === 'string' ? Date.parse(value) : NaN;
@@ -118,14 +122,15 @@ function freeOf(value: unknown): FreeQuota | null {
 /** The hub's word on its kept figures. How long it holds is the hub's `valid_until` seen from its own clock at the answer,
  *  counted here from `askedAt`, before the request went out: so it never holds too long, whatever this clock says. */
 function keptOf(value: unknown, askedAt: number): Kept {
-  if (!isRecord(value) || !(KEPT_STATES as readonly unknown[]).includes(value.state)) return malformed();
-  const state = value.state as KeptState;
+  if (!isRecord(value)) return malformed();
+  const state = stateOf(value.state);
   const readAt = timeOf(value.read_at);
   // only a pass of the job ends "behind", and only a job that never ran has no time
-  if (state === 'behind' && value.valid_until === null)
-    return { state, asOf: value.as_of === null ? null : timeOf(value.as_of), until: null };
+  if (state === 'behind' && value.valid_until === null && value.then === null)
+    return { state, asOf: value.as_of === null ? null : timeOf(value.as_of), until: null, then: null };
   if (state === 'behind') return malformed();
-  return { state, asOf: timeOf(value.as_of), until: askedAt + timeOf(value.valid_until) - readAt };
+  const until = askedAt + timeOf(value.valid_until) - readAt;
+  return { state, asOf: timeOf(value.as_of), until, then: stateOf(value.then) };
 }
 
 function identityOf(value: unknown): QuotaIdentity {

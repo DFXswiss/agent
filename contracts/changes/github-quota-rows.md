@@ -6,7 +6,8 @@ Follow-up of the free share of the GitHub quota (`github-quota-free.md`): the hu
 ## API
 
 - Endpoint: `GET /v1/platform/github-quota` (`platform-github-quota`)
-  - New field: `kept`, `{state, as_of, valid_until, read_at}`: `current`, `none` (no identity has a live window), `renewing` (a window the figures count has ended) or `behind` (the hub has not worked them out for a minute); `valid_until` is the kept end of that state, null for `behind`, `read_at` the hub's clock
+  - New field: `kept`, `{state, as_of, valid_until, then, read_at}`: `current`, `none` (no identity has a live window), `renewing` (a window the figures count has ended) or `behind` (the hub has not worked them out for a minute); `valid_until` is the kept end of that state and `then` the state that follows it, both null for `behind`, `read_at` the hub's clock
+  - Changed: the window ends with the step holding the last pass of the job that finds its identities, no longer with the one holding the hub's clock; `to` is one of the windows the order of `after` was found for, otherwise `400 request_invalid`
   - New field: `overview`, `{identities, more}`: the first ten identities, the scarcest first
   - Changed: `free` and `scarcest` are null unless `kept.state` is `current`
   - Changed: the pages follow each other by name (installations, Apps, accounts, tokens), so the lines of all pages are in one order

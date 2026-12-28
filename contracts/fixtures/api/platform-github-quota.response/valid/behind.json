@@ -11,6 +11,7 @@
     "state": "behind",
     "as_of": null,
     "valid_until": null,
+    "then": null,
     "read_at": "2026-12-27T10:00:03.000Z"
   },
   "overview": {

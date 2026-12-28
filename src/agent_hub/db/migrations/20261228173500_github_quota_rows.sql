@@ -11,6 +11,7 @@
 --   NULL while it has none.
 -- - `hub.github_quota_order` is one row per generation of the order: which identities each period of the chart shows and
 --   in what order. `digest` is the SHA-256 of all of it, so a pass writes a new generation only when it changed;
+--   `kept_at` is the first and `confirmed_at` the last pass that found it, so an answer has a window it is the order of;
 --   `replaced_at` is when the next one took its place, and NULL for the newest. The pages of one read all name one
 --   generation, so none is lost or doubled between them; a replaced one is kept for `quota.GENERATION_KEPT`.
 -- - `hub.github_quota_page` is that order in slices of `quota.SLICE` identities, per period (`range_id`) and order
@@ -43,6 +44,7 @@ CREATE TABLE hub.github_quota_order (
   generation   bigint      NOT NULL CHECK (generation > 0),
   digest       bytea       NOT NULL CHECK (octet_length(digest) = 32),
   kept_at      timestamptz NOT NULL,
+  confirmed_at timestamptz NOT NULL,
   replaced_at  timestamptz NULL,
   PRIMARY KEY (resource, generation)
 );

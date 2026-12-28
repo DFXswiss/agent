@@ -320,6 +320,21 @@
             }
           ]
         },
+        "then": {
+          "description": "The state that follows at `valid_until` while no pass comes before it, as the hub keeps it; null exactly for `behind`.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "renewing",
+                "behind"
+              ]
+            }
+          ]
+        },
         "read_at": {
           "description": "The hub's clock at this answer, so a client knows how long `valid_until` is away whatever its own clock says.",
           "$ref": "../common.json#/$defs/time"
@@ -329,6 +344,7 @@
         "state",
         "as_of",
         "valid_until",
+        "then",
         "read_at"
       ],
       "additionalProperties": false

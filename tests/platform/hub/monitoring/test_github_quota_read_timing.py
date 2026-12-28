@@ -17,8 +17,9 @@ A request reads the rows of its page by an index, so `FRESH` further identities 
 will ever use, and `STALE` ones whose only hour is `STALE_DAYS` old, which the periods up to 30 days do not show, stand
 beside them while the requests are measured: the chart, the overview and the pages of the full list in both orders, from
 the start and from their middle. The job itself keeps them, in `PASSES` passes that each find another order while the
-first of them go out of `quota.GENERATION_KEPT`. With so many a pass takes as many statements more as there are chunks,
-so not the pass but each statement of it holds the bound; every statement is timed by its name (`Timed`).
+first of them go out of `quota.GENERATION_KEPT`, and in one that finds the last order again. With so many a pass takes
+as many statements more as there are chunks, so not the pass but each statement of it holds the bound; every statement
+is timed by its name (`Timed`).
 """
 
 from __future__ import annotations
@@ -180,9 +181,10 @@ def _many(watch: Watch, database: HubDatabase) -> None:
     quiet(database, volume.HOUR_TABLE, "hub.github_quota_identity", "hub.github_hub_word")
     passes: list[float] = []
     seconds: dict[str, list[float]] = defaultdict(list)
-    for number in range(PASSES):
-        with database.admin() as connection:
-            connection.execute(TURNED, {"number": number})
+    for number in range(PASSES + 1):
+        if number < PASSES:  # the one after them finds the last order again
+            with database.admin() as connection:
+                connection.execute(TURNED, {"number": number})
         with watch.hub.pool.connection() as connection, connection.transaction():
             begun = time.perf_counter()
             quota.keep_scarcest(Timed(connection, seconds), watch.now())
@@ -191,7 +193,8 @@ def _many(watch: Watch, database: HubDatabase) -> None:
             watch.hub.clock.advance(60)
     volume.figures(f"job github_budgets.quota, {volume.BUDGETS + FRESH + STALE} identities", passes)
     _statements("job", seconds)
-    assert {"ORDERS_REMOVED", "PAGES_REMOVED", "PAGES_INSERT", "ROWS_UPSERT", "SEEN"} <= seconds.keys()
+    named = {"ORDERS_REMOVED", "PAGES_REMOVED", "PAGES_INSERT", "ROWS_UPSERT", "SEEN", "CONFIRMED"}
+    assert named <= seconds.keys()
     with database.admin() as connection:
         kept = connection.execute("SELECT count(*) FROM hub.github_quota_order").fetchone()
     assert kept is not None
@@ -200,19 +203,28 @@ def _many(watch: Watch, database: HubDatabase) -> None:
 
 
 def _reads(watch: Watch, now: datetime) -> None:
-    """Every statement of both reads by its name, in every period."""
-    seconds: dict[str, list[float]] = defaultdict(list)
+    """Every statement of both reads by its name, in every period: the first page, and the next one, which names the
+    order and the window of the first."""
     sorts: Sequence[quota.Sort] = ("scarcest", "name")
+    firsts: dict[str, list[float]] = defaultdict(list)
+    nexts: dict[str, list[float]] = defaultdict(list)
     with watch.hub.pool.connection() as connection:
-        timed = Timed(connection, seconds)
+        first, following = Timed(connection, firsts), Timed(connection, nexts)
         for _run in range(RUNS):
             for range_id in quota.RANGES:
-                window = quota.window(range_id, now)
-                assert window is not None
-                quota.read(timed, range_id, window, now)
+                found = quota.read(first, range_id, now)
+                assert found.following is not None
+                after = quota.read(following, range_id, now, found.following, found.end)
+                assert (after.start, after.end, len(after.lines)) == (found.start, found.end, quota.PAGE)
                 for sort in sorts:
-                    quota.identities(timed, range_id, now, sort)
-    _statements("read", seconds)
+                    page = quota.identities(first, range_id, now, sort)
+                    assert page.following is not None
+                    assert len(quota.identities(following, range_id, now, sort, page.following).rows) == quota.ROWS
+    _statements("first page", firsts)
+    _statements("next page", nexts)
+    # a page after the first reads the order it names, never the newest one
+    assert ("NEWEST" in firsts, "PINNED" in firsts) == (True, False)
+    assert ("NEWEST" in nexts, len(nexts["PINNED"])) == (False, 3 * RUNS * len(quota.RANGES))
 
 
 def _passes(watch: Watch, name: str) -> None:

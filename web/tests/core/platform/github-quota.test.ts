@@ -29,6 +29,7 @@ const KEPT = {
   state: 'current',
   as_of: '2026-12-27T10:59:50.000Z',
   valid_until: '2026-12-27T11:00:20.000Z',
+  then: 'behind',
   read_at: '2026-12-27T10:59:55.000Z',
 };
 /** The browser's clock when it asks: two hours behind the hub's. */
@@ -56,7 +57,7 @@ const ANSWER = {
   next_after: null,
 };
 const NOT_CURRENT = { ...ANSWER, free: null, scarcest: null };
-const BEHIND = { ...KEPT, state: 'behind', valid_until: null };
+const BEHIND = { ...KEPT, state: 'behind', valid_until: null, then: null };
 
 beforeEach(() => vi.useFakeTimers({ now: ASKED, toFake: ['Date'] }));
 afterEach(() => vi.useRealTimers());
@@ -94,9 +95,12 @@ describe('the GitHub quota over time', () => {
         state,
         asOf,
         until: UNTIL,
+        then: 'behind',
       });
+    // what follows is the hub's word as well
+    expect(parseGitHubQuota({ ...ANSWER, kept: { ...KEPT, then: 'renewing' } }).kept.then).toBe('renewing');
     // only a pass of the hub's job ends this one
-    const behind = { state: 'behind', asOf, until: null };
+    const behind = { state: 'behind', asOf, until: null, then: null };
     expect(parseGitHubQuota({ ...NOT_CURRENT, kept: BEHIND }).kept).toEqual(behind);
     // a job that never ran has no time
     const never = parseGitHubQuota({ ...NOT_CURRENT, kept: { ...BEHIND, as_of: null } });
@@ -209,6 +213,9 @@ describe('the GitHub quota over time', () => {
     ['current figures without their time', { ...ANSWER, kept: { ...KEPT, as_of: null } }],
     ['a time that is none', { ...ANSWER, kept: { ...KEPT, as_of: 'x' } }],
     ['current figures without their end', { ...ANSWER, kept: { ...KEPT, valid_until: null } }],
+    ['no word on what follows that end', { ...ANSWER, kept: { ...KEPT, then: null } }],
+    ['an unknown word on what follows', { ...ANSWER, kept: { ...KEPT, then: 'stale' } }],
+    ['what follows a state without an end', { ...NOT_CURRENT, kept: { ...BEHIND, then: 'renewing' } }],
     ["no clock of the hub's", { ...ANSWER, kept: { ...KEPT, read_at: undefined } }],
     ['an end of what only a pass ends', { ...NOT_CURRENT, kept: { ...BEHIND, valid_until: TO } }],
     ['no free share beside "current"', { ...ANSWER, free: null }],
@@ -264,7 +271,7 @@ describe('every GitHub identity of a period', () => {
     );
     const found = await load('name');
     expect(found.identities.map((item) => item.identity)).toEqual(['key:0', 'account:7', 'app:3', 'account:2']);
-    expect(found.kept).toEqual({ state: 'current', asOf: Date.parse(KEPT.as_of), until: UNTIL });
+    expect(found.kept).toEqual({ state: 'current', asOf: Date.parse(KEPT.as_of), until: UNTIL, then: 'behind' });
     expect(asked).toEqual([`${TARGET}&sort=name`, `${TARGET}&sort=name&after=account%3A7`]);
   });
 

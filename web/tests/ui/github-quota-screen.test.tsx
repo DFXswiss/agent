@@ -30,6 +30,7 @@ const CURRENT = {
   state: 'current',
   as_of: '2026-12-28T09:59:55.000Z',
   valid_until: '2026-12-28T10:00:55.000Z',
+  then: 'behind',
   read_at: '2026-12-28T10:00:00.000Z',
 };
 const answer = (identities: readonly unknown[], kept: unknown = CURRENT) => ({ kept, identities, next_after: null });
@@ -106,7 +107,7 @@ describe('the sub-page of every GitHub identity', () => {
 
   it("says above the list that the hub's order is not the current one, in German", async () => {
     const t = await world();
-    const kept = { ...CURRENT, state: 'behind', as_of: '2026-12-28T09:55:00.000Z', valid_until: null };
+    const kept = { ...CURRENT, state: 'behind', as_of: '2026-12-28T09:55:00.000Z', valid_until: null, then: null };
     t.client.on(GET, () => answer(SCARCEST, kept));
     open(t, '', 'de');
     expect(await screen.findByTestId('subscriptions.github.outdated')).toHaveTextContent(

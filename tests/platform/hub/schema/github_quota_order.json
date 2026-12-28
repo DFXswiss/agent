@@ -4,6 +4,7 @@
     ["generation", "bigint"],
     ["digest", "bytea"],
     ["kept_at", "timestamp with time zone"],
+    ["confirmed_at", "timestamp with time zone"],
     ["replaced_at", "timestamp with time zone"]
   ],
   "primary_key": ["resource", "generation"],

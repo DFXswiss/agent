@@ -1346,6 +1346,7 @@ const quotaOf = (
     state = scarcest === null ? 'none' : 'current',
     asOf = iso(NOW - 5000) as string | null,
     until = iso(NOW + 55_000),
+    then = 'behind',
   } = {},
 ) => ({
   to: new Date(NOW + 300_000).toISOString(),
@@ -1354,7 +1355,13 @@ const quotaOf = (
   scarcest,
   free: state === 'current' ? FREE_QUOTA : null,
   // the hub's clock runs with the browser's here
-  kept: { state, as_of: asOf, valid_until: state === 'behind' ? null : until, read_at: iso(Date.now()) },
+  kept: {
+    state,
+    as_of: asOf,
+    valid_until: state === 'behind' ? null : until,
+    then: state === 'behind' ? null : then,
+    read_at: iso(Date.now()),
+  },
   overview: {
     identities: rows
       .slice(0, 10)
@@ -1530,7 +1537,7 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
     let release: () => void = () => undefined;
     t.client.on(QUOTA, async () => {
       await held;
-      return quotaOf([EMPTY_INSTALLATION], 'installation:31', 0, { until: iso(until) });
+      return quotaOf([EMPTY_INSTALLATION], 'installation:31', 0, { until: iso(until), then: 'renewing' });
     });
     start(t);
     await screen.findByTestId('subscriptions.github.free');
@@ -1563,11 +1570,65 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
       return answer;
     });
     start(t);
-    expect(await screen.findByTestId('subscriptions.github.outdated')).toHaveAttribute('data-state', 'renewing');
+    // what follows is the state the hub names, here that its job is overdue
+    expect(await screen.findByTestId('subscriptions.github.outdated')).toHaveAttribute('data-state', 'behind');
     expect(screen.queryByTestId('subscriptions.github.free')).toBeNull();
     expect(timeouts.mock.calls.filter(([, delay]) => delay === RENEW_MS)).toHaveLength(1);
     timeouts.mockRestore();
   });
+
+  it.each(['answer', 'failure'])(
+    'leaves out an older %s that comes after a newer answer, whose end still takes the figure away',
+    async (older) => {
+      const t = await world();
+      asPlatformAdmin(t);
+      const timeouts = vi.spyOn(globalThis, 'setTimeout');
+      const cleared = vi.spyOn(globalThis, 'clearTimeout');
+      const waiting: (() => void)[] = [];
+      let hold = false;
+      let until = NOW + 30_007;
+      let held = 1;
+      t.client.on(QUOTA, async () => {
+        const answer = quotaOf([EMPTY_INSTALLATION], 'installation:31', held, { until: iso(until), then: 'renewing' });
+        const [first, waits] = [waiting.length === 0, hold];
+        if (waits) await new Promise<void>((done) => waiting.push(done));
+        if (waits && first && older === 'failure') throw new HubError('unavailable', 503);
+        return answer;
+      });
+      /** Runs the one timer the page set for `delay`. */
+      const elapse = async (delay: number, at: number) => {
+        const due = timeouts.mock.calls.filter(([, wait]) => wait === delay);
+        expect(due).toHaveLength(1);
+        vi.setSystemTime(at);
+        await act(async () => (due[0]![0] as () => void)());
+      };
+      start(t);
+      await screen.findByTestId('subscriptions.github.free');
+      hold = true;
+      // the read ahead of the end is still out when the end comes, which it does not delay
+      await elapse(25_007, NOW + 25_007);
+      expect(waiting).toHaveLength(1);
+      until = NOW + 90_011;
+      held = 2;
+      await elapse(30_007, NOW + 30_007);
+      expect(screen.queryByTestId('subscriptions.github.free')).toBeNull();
+      expect(waiting).toHaveLength(2);
+      await act(async () => waiting[1]!());
+      expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^34.9% free$/);
+      expect(screen.getByTestId('subscriptions.github.held')).toHaveTextContent(/: 2$/);
+      const timer = timeouts.mock.results[timeouts.mock.calls.findIndex(([, wait]) => wait === 60_004)]!.value;
+      await act(async () => waiting[0]!());
+      // neither its figures nor its failure, and the end of the newer answer stands
+      expect(screen.getByTestId('subscriptions.github.free')).toBeInTheDocument();
+      expect(screen.getByTestId('subscriptions.github.held')).toHaveTextContent(/: 2$/);
+      expect(screen.queryByTestId('subscriptions.github.failed')).toBeNull();
+      expect(cleared.mock.calls.some(([found]) => found === timer)).toBe(false);
+      await elapse(60_004, until);
+      expect(screen.getByTestId('subscriptions.github.outdated')).toHaveAttribute('data-state', 'renewing');
+      cleared.mockRestore();
+      timeouts.mockRestore();
+    },
+  );
 
   it('shows ten rows and leads to all of them with the chosen period', async () => {
     const t = await world();

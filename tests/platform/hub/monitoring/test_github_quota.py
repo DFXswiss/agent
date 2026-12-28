@@ -71,9 +71,13 @@ def _quota(watch: Watch, **params: str) -> dict[str, Any]:
     return dict(answer.json())
 
 
-def _kept(state: str, as_of: datetime | None, until: datetime | None, read_at: datetime) -> dict[str, Any]:
+def _kept(
+    state: str, as_of: datetime | None, until: datetime | None, read_at: datetime, then: str = "behind"
+) -> dict[str, Any]:
+    """`kept` of an answer; `then` follows at `until`, and nothing follows a state without an end."""
     times = {"as_of": as_of, "valid_until": until, "read_at": read_at}
-    return {"state": state, **{name: None if at is None else format_time(at) for name, at in times.items()}}
+    shown = {name: None if at is None else format_time(at) for name, at in times.items()}
+    return {"state": state, "then": None if until is None else then, **shown}
 
 
 def _order(rows: list[dict[str, Any]]) -> list[str]:
@@ -272,8 +276,85 @@ def test_a_step_that_begins_between_two_pages_moves_no_page(watch: Watch) -> Non
     assert (second["times"], second["held"]) == (first["times"], 5)
     line = _line(second, "account:7")
     assert (line["values"][0], line["values"][-1], line["held"]) == (0, None, 5)
-    moved = _read(watch, "1h", after=first["next_after"])  # a window of its own has moved
-    assert _line(moved, "account:7")["values"][0] is None
+    # without `to` a page has the last window its order was found for: the pass before the second page found it again
+    assert _read(watch, "1h", after=first["next_after"])["times"][0] == first["times"][0] + 60
+
+
+@pytest.mark.parametrize("later", [3, 7200])
+def test_an_answer_has_the_window_its_identities_were_found_for(watch: Watch, later: int) -> None:
+    """Sixteen accounts whose sole minute is the first one of the window, and the next window begins before the next
+    pass or the job stands still (finding 1 of Review 2 of c1d19304): each still has its value in the window of the
+    answer, so no line and no row is one the period does not show. The next pass takes them away."""
+    key = "key:" + "a" * 32
+    _at(watch, 0)
+    accounts = [f"account:{number}" for number in range(10, 10 + quota.PAGE)]
+    report(watch, watch.shared, *(item(watch, 0, identity=identity, reset_in=600) for identity in accounts))
+    _at(watch, 59)
+    watch.hub.clock.advance(53)  # two seconds before the hour ends
+    report(watch, watch.shared, item(watch, 675, identity=key))
+    jobs.keep_quota(watch.hub)
+    before = _quota(watch, range="1h")
+    end = before["times"][-1] + 60
+    watch.hub.clock.advance(later)
+    assert watch.now().timestamp() >= end  # the step of the hub's clock is no longer the last one of the window
+    found = _quota(watch, range="1h")
+    following = _quota(watch, range="1h", after=found["next_after"], to=found["to"])
+    for page in (found, following):
+        assert [page[name] for name in ("from", "to", "times", "held")] == [
+            before[name] for name in ("from", "to", "times", "held")
+        ]
+        assert all(set(line["values"]) != {None} or line["held"] for line in page["lines"])
+        assert _order(page["overview"]["identities"]) == [key, *accounts][: quota.OVERVIEW]
+    assert (_order(found["lines"]), _order(following["lines"])) == (accounts, [key])
+    assert [line["values"][0] for line in found["lines"]] == [0] * quota.PAGE
+    for sort, listed in (("scarcest", [key, *accounts]), ("name", [*accounts, key])):
+        assert _order(_identities(watch, range="1h", sort=sort)["identities"]) == listed
+    jobs.keep_quota(watch.hub)
+    left = [key] if later < 60 else []
+    found = _quota(watch, range="1h")
+    assert (_order(found["lines"]), _order(found["overview"]["identities"])) == (left, left)
+    assert _order(_identities(watch, range="1h")["identities"]) == left
+    assert found["times"][-1] <= watch.now().timestamp() < found["times"][-1] + 60
+
+
+def test_a_word_after_the_pass_takes_no_line_its_value(watch: Watch) -> None:
+    """The hour is told by the hub's own word until a live minute of an executor tells it; one after the window of the
+    answer does not."""
+    _at(watch, 20)
+    watch.hub.clock.advance(53)
+    _hub(watch, 3375)
+    jobs.keep_quota(watch.hub)
+    before = _line(_quota(watch, range="1h"))["values"]
+    assert before[-21:] == [50] * 21
+    watch.hub.clock.advance(4)
+    report(watch, watch.shared, item(watch, 675))
+    assert _line(_quota(watch, range="1h"))["values"] == before
+    assert [value for value in _line(_read(watch, "1h"))["values"] if value is not None] == [10]
+
+
+def test_a_page_follows_in_each_window_its_order_was_found_for_and_in_no_other(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(quota, "PAGE", 1)
+    now = _at(watch, 20)
+    for number in (7, 8):
+        _hour(watch, f"account:{number}", now, 2500)
+    first = _read(watch, "1h")
+    watch.hub.clock.advance(120)
+    newest = _read(watch, "1h")
+    assert newest["next_after"] == first["next_after"]  # a pass that found the same order wrote none
+    assert newest["times"][0] == first["times"][0] + 120
+    watch.hub.clock.advance(120)  # and no pass since
+    for page in (first, newest):
+        found = _quota(watch, range="1h", after=first["next_after"], to=page["to"])
+        assert (found["times"], _order(found["lines"])) == (page["times"], ["account:8"])
+    assert _quota(watch, range="1h", after=first["next_after"])["times"] == newest["times"]
+    ends = {"before the first pass": (first, -60), "after the last one": (newest, 60)}
+    for name, (page, seconds) in ends.items():
+        query = {"range": "1h", "after": first["next_after"]}
+        query["to"] = format_time(parse_time(page["to"]) + timedelta(seconds=seconds))
+        refused = admin(watch).browser.get(QUOTA, params=query)
+        assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/to"]}), name
 
 
 def test_a_page_that_follows_none_is_refused(watch: Watch) -> None:
@@ -348,9 +429,7 @@ def test_the_rows_are_the_lines_of_the_chart_in_every_period(watch: Watch, range
         assert all(set(line["values"]) != {None} or line["held"] for line in found["lines"]), (minute, shown)
         assert _order(_identities(watch, range=range_id, sort="name")["identities"]) == shown
         # and none is left out: what every hour and minute kept would show, read for all identities at once
-        window = quota.window(range_id, watch.now())
-        assert window is not None
-        start, end, step = window
+        start, end, step = quota.window(range_id, watch.now())
         names = [str(row[0]) for row in watch.desk.rows("SELECT DISTINCT identity FROM hub.github_budget_hour")]
         with watch.hub.pool.connection() as connection:
             if step < quota.HOUR_S:
@@ -813,7 +892,8 @@ def test_a_kept_figure_whose_window_ended_is_not_the_current_one(watch: Watch) -
     report(watch, watch.shared, item(watch, 0, reset_in=30), item(watch, 6750, identity="account:7"))
     before = _read(watch, "1h")
     assert before["free"]["percent"] == 50
-    assert before["kept"] == _kept("current", now, now + timedelta(seconds=30), now)  # the first window that ends
+    # the first window that ends, and what the figures are from then on
+    assert before["kept"] == _kept("current", now, now + timedelta(seconds=30), now, "renewing")
     watch.hub.clock.advance(29)
     assert admin(watch).browser.get(QUOTA).json()["kept"]["state"] == "current"
     watch.hub.clock.advance(1)  # the reset itself, half a minute after the pass
@@ -866,6 +946,18 @@ def test_a_row_of_the_hub_before_this_one_names_no_current_figure(watch: Watch) 
     found = _quota(watch)
     assert (found["scarcest"], found["free"], found["kept"]) == (None, None, _kept("behind", now, None, now))
     assert _read(watch)["kept"]["state"] == "none"
+
+
+def test_a_row_the_hub_before_this_one_emptied_names_no_current_figure(watch: Watch) -> None:
+    """While both run, the one before writes its row without the states: the answer has no figure and is none that
+    fails."""
+    now = _at(watch, 20)
+    report(watch, watch.shared, item(watch, 6750))
+    assert _read(watch)["kept"]["state"] == "current"
+    watch.desk.execute("UPDATE hub.github_quota_scarcest SET identity = NULL, reset_at = NULL")
+    found = _quota(watch)
+    assert (found["scarcest"], found["free"], found["kept"]) == (None, None, _kept("behind", now, None, now))
+    assert _identities(watch)["kept"] == found["kept"]
 
 
 STEM = "20261227150750_github_quota_shares"
