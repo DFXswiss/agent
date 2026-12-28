@@ -16,15 +16,16 @@ Status: Accepted (2026-11-22)
   all (the hub's own migration bookkeeping).
 
 ## Decision
-- `e2e/platform/checks/hub_columns.py` maps every column onto one row of section 7 (`ids`, `logs`, `auth`, `events`,
-  `tasks`, `operations`, `metrics`, `notifications`, `audit`, `credentials`, `settings`), onto `ciphertext` (sealed
-  under keys the hub never holds) or onto `internal`.
+- `e2e/platform/checks/hub_columns.py` maps every column onto one category (`CATEGORIES`): a row of section 7, such as `ids`,
+  `logs` or `tasks`; one that section 7 has no row for yet, such as `outsidepulls` (below); `ciphertext` (sealed under
+  keys the hub never holds); or `internal`.
   E2E-09 compares the live schema with the map in both directions,
   the SQL type with the content type, and every value of a checked content type (strings and JSON object keys) with
   the pattern of that type: tokens without white space or non-ASCII letters, and wider ones for `word` and `detail`
   (below); a unit test keeps the map equal to the migrations, so a new column
   needs a classification before it can merge.
-- Columns whose row does not follow from the text of section 7, with their row; the map is the complete list, this one gives reasons:
+- The reasons for the category of columns that section 7 does not name literally.
+  This list is not exhaustive: the map alone holds every column.
   - `device.os`, `device.arch`, `device.agent_version`, `device.capacity`, `vm.cpus`, `vm.memory_mib`, `vm.disk_gib`
     → **metrics**: capacity and platform facts of an execution device, the scheduler's input (`03-api.md`
     section 4.6.2) and shown on the device page; no user content.
@@ -84,9 +85,9 @@ Status: Accepted (2026-11-22)
 
 ## Consequences
 - Section 7 stays the binding list; this ADR records how its rows cover the concrete schema.
-  A later edit of section 7
-  may name these columns literally; until then a column that fits no row (or only `internal`) is a deviation that
-  E2E-09 and the unit test report.
+  A later edit of section 7 may name these columns literally.
+- E2E-09 and the tests report a column without an entry, an entry without a column and a type or value that does not
+  fit; whether the category of an entry is right is for the review of the pull request that adds it.
 - The check excludes free text with spaces or non-ASCII letters from the columns of a checked content type, except that
   `detail` allows spaces; a single ASCII word would pass, so the canary scan of E2E-09 remains the check for content.
 
