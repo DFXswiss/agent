@@ -269,7 +269,7 @@ def test_a_request_taken_back_while_the_turn_runs_is_forgotten() -> None:
 
 
 @pytest.mark.parametrize("unread", [{"hold_read": False, "requests": None}, {"requests": None}])
-def test_a_job_that_lost_its_request_during_the_turn_ends_without_another_read(unread: dict[str, object]) -> None:
+def test_a_job_that_lost_its_request_during_the_turn_ends_without_another_read(unread: dict[str, Any]) -> None:
     """Review 2 of #3677. Red before: the job was empty by then, but it stayed until the reviews could be read again."""
     given = delivered(step(ended(machine.CHANGES_REQUESTED), DONE))
     gone = State.of(step(ended(turn_ended=False), given, MINUTE).json(NOW))
