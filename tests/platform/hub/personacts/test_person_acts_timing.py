@@ -146,14 +146,16 @@ def test_every_request_of_an_act_stays_below_100_ms(
         assert acts.page()[0] == 200
 
     def one() -> None:
-        assert acts.writer.browser.get(f"{acts.path}/{act}").status_code == 200
+        assert acts.writer.browser.get(f"/v1/orgs/{acts.org}/person-acts/{act}").status_code == 200
 
     def check() -> None:
         current["check"] = acts.check()
 
     def prove() -> None:
         current["account"] = ACCOUNT + 1 if current["account"] == ACCOUNT else ACCOUNT
-        assert acts.prove(current["check"], current["account"]) == (200, {})
+        path = f"/v1/device/requests/{current['check']}/github-account"
+        sent = checkpoints.client(acts.device).post(path, json={"account_id": current["account"]})
+        assert (sent.status_code, sent.json()) == (200, {})
 
     def seal() -> None:
         current["sealed"] = acts.sealed()
