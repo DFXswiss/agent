@@ -771,6 +771,7 @@ APPROVAL_STATES = frozenset({"open", "ordered", "void"})
 FINGERPRINT_RE = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
 MS_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 REQUEST_KEYS = frozenset({"request_id", "pull", "approvals", "count", "state", "merge_request"})
+OPTIONAL_KEYS = frozenset({"reason", "github_approval", "own_act"})
 
 
 def _is_count(value: object, minimum: int) -> bool:
@@ -780,7 +781,9 @@ def _is_count(value: object, minimum: int) -> bool:
 def _approval(value: object) -> dict[str, Any]:
     """One release approval request of the hub, checked as the web client's `approvalOf` checks it; the hub's state,
     count and reason as answered (a void request counts 0, the hub's rule)."""
-    if not isinstance(value, dict) or not REQUEST_KEYS <= set(value) <= REQUEST_KEYS | {"reason", "github_approval"}:
+    if not isinstance(value, dict) or not REQUEST_KEYS <= set(value) <= REQUEST_KEYS | OPTIONAL_KEYS:
+        raise unverified("response_invalid")
+    if not isinstance(value.get("own_act", False), bool):  # the person's own act on GitHub (ADR-3726)
         raise unverified("response_invalid")
     approvals, count, state = value["approvals"], value["count"], value["state"]
     if not isinstance(value["request_id"], str) or REQUEST_ID_RE.fullmatch(value["request_id"]) is None:

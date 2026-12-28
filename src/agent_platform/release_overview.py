@@ -5,7 +5,9 @@ it takes no approval now (ADR-1821 section 12) - the agent tool's twin of the we
 It reads `GET /v1/workgroups/{wg}/release-overview` and answers the hub's own words: the head and the head of `main`,
 the pull requests, migrations and feature switches the hub read of exactly this pair (null while it read none), the
 checks of the head by name, the open ones an exception must name (`open`), whether the asking person
-may give one (`exception`), and `lock`. Approving, with an exception or without, is the person's gesture with
+may give one (`exception`), `lock`, and what that person may do through their own GitHub account whatever `lock` says
+(`own`, ADR-3726; null from an older hub, which answers none).
+Approving, with an exception or without, is the person's gesture with
 their passkey in the web client and is not offered here (ADR-1528 section 3).
 """
 
@@ -36,7 +38,7 @@ FIELDS = (
     "exception",
     "lock",
 )
-"""The fields of the hub's answer, all of them and no other."""
+"""The fields of the hub's answer, all of them and no other but `own`."""
 BROUGHT = ("read_at", "pulls", "pulls_total", "migrations", "switches")
 """What the hub read of exactly this pair of head and base: all of it or none."""
 
@@ -45,10 +47,10 @@ def release_overview(account: Account, wg: str, pull: int) -> dict[str, Any]:
     """The hub's overview of the release pull request `pull` in `wg` (module docstring)."""
     query = urlencode({"repo": RELEASE_REPOSITORY, "number": str(pull)}, quote_via=quote)
     answer = account.call("GET", f"/v1/workgroups/{segment(wg)}/release-overview?{query}")
-    whole = set(answer) == set(FIELDS) and answer["pull"] == pull
+    whole = set(answer) - {"own"} == set(FIELDS) and answer["pull"] == pull
     if not whole or len({answer[name] is None for name in BROUGHT}) != 1:
         raise unverified("response_invalid")
-    return {name: answer[name] for name in FIELDS}
+    return {**{name: answer[name] for name in FIELDS}, "own": answer.get("own")}
 
 
 def _release_overview(account: Account, args: Any, context: Context) -> dict[str, Any]:

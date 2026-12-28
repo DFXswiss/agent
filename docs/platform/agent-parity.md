@@ -533,7 +533,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: release-overview-show
   - Screen: screens/github-pull (what the release brings, its checks and the one reason that locks the approval in the card "Production release", ADR-1821 section 12)
-  - Command: `release overview --wg --pull` (the pull requests, commit, checks, migrations and feature switches as the hub answers them, the one reason that locks the click, the open checks and whether your user may except them; giving the exception is part of the person's own gesture)
+  - Command: `release overview --wg --pull` (the pull requests, commit, checks, migrations and feature switches as the hub answers them, the one reason that locks the click, the open checks and whether your user may except them, and what your user may do through their own GitHub account; giving the exception is part of the person's own gesture)
   - State: done
 - Action: release-rollout-show
   - Screen: screens/github-pull (the rollout steps in the card "Production release" once a request is ordered: the records in the newest signed status of the bound target's device, ADR-1821 section 11)

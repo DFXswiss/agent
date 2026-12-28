@@ -36,6 +36,17 @@ def test_the_overview_is_the_hubs_answer(tool: Tool, hub: HubFake, account: User
     assert state_of(hub).queries[-1] == ("overview", {"repo": "DFXswiss/agent", "number": str(PULL)})
 
 
+def test_the_persons_own_act_is_shown_and_null_from_an_older_hub(tool: Tool, hub: HubFake, account: User) -> None:
+    """Red without the change: `response_invalid` for every overview of a hub that answers `own` (ADR-3726)."""
+    wg = default_wg(hub, account)
+    right = {"account_id": 101, "role": "admin", "read_at": "2026-12-28T12:30:00.000Z", "reason": None}
+    own: Json = {"act": "merge", "refusal": None, "conditions": ["checks_red"], "right": right}
+    for answered, shown in (({**OVERVIEW, "own": own}, own), (OVERVIEW, None)):
+        state_of(hub).overviews[(wg, PULL)] = answered
+        code, answer = tool.run("release", "overview", f"--wg={wg}", f"--pull={PULL}")
+        assert (code, answer["own"]) == (0, shown)
+
+
 def test_an_unknown_pull_request_and_a_wrong_number(tool: Tool, hub: HubFake, account: User) -> None:
     wg = default_wg(hub, account)
     code, refused = tool.run("release", "overview", f"--wg={wg}", f"--pull={PULL}")

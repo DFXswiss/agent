@@ -286,6 +286,8 @@ def test_refuses_malformed_entries(tool: Tool, hub: HubFake, account: User, answ
         {"approvals": [{"fingerprint": "SHA256:" + "A" * 43, "person_id": uuid7(), "at": now_ms_text()}] * 2},
         {"reason": "Not Valid"},
         {"merge_request": "yes"},
+        {"own_act": "merge"},
+        {"own_act": None},
     ],
 )
 def test_refuses_a_malformed_approval_request(tool: Tool, hub: HubFake, account: User, change: Json) -> None:

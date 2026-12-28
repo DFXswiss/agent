@@ -292,9 +292,9 @@ def test_a_report_older_than_the_last_approval_says_so(tool: Tool, hub: HubFake,
 
 
 def test_every_key_of_the_hubs_answer_is_read(tool: Tool, hub: HubFake, account: User) -> None:
-    """Red without the change: `response_invalid` for `canary` and for the `github_approval` of a request."""
+    """Red without the change: `response_invalid` for `canary` and for `github_approval` and `own_act` of a request."""
     gate = Gate(tool, hub, account)
-    listed = [approval(TEXT, state="ordered", github_approval=None)]
+    listed = [approval(TEXT, state="ordered", github_approval=None, own_act=True)]
     answer = {"requests": listed, "target": gate.id, "canary": {"model_access": True}}
     state_of(hub).answers["approvals"] = (200, answer)
     assert rollout(tool, gate)["flow"] == "unreported"
