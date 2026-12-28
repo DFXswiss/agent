@@ -6,7 +6,7 @@ It also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
-- Summary: The start page `/o/:org` shows counts, tiles and charts and no single task, step or deploy request; every count is the link to the page that lists what it counts.
+- Summary: The start page `/o/:org` shows counts, tiles and charts and no single task, step or deploy request; every count is the link to the page that lists exactly what it counts, for a count of one organization narrowed to it (`?org=`).
   One period filter directly under the head sets every chart of the page, and the first tile counts the production deploys that wait for the reader's approval.
   There is no feature switch.
 
@@ -25,16 +25,18 @@ It also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md
 1. **An overview, no entries.**
    Both forms of the start page (`HomeScreen.tsx`, and `NetFreeScreen.tsx` while `start_net_free` is on) show no row of a single task, step, deploy request or pull request.
    A count is a tile (`SummaryTile.tsx`): a word, the hub's number (rule E-58) and as a whole the link to the page that lists what it counts.
-   A number that is not known is a dash, never 0, and a failed read says so beside the tiles.
+   The list and its counters cover the same tasks as the tile: where the tile counts one organization, its link names that organization.
+   A number that is not known is a dash, never 0, and a failed read says so below its tiles: of the deploy requests, of the organization card, of the open steps and of the reader's own tasks.
 2. **The order of the page.**
    Head, filter line, the tile of the deploy requests, the composer (with `start_net_free` off, while it is open), the organization card with the five task states, the reader's own numbers, "Model availability", the quiet links, and last the devices' part of ADR-1291.
    The first tile and the five states are the page's summary, six figures (C14).
 3. **Where each tile leads.**
    - Deploy requests: `/o/:org/deploys`.
-   - A task state: `/o/:org/tasks/all?work_state=<state>`, "Finished today" `?done_today=1`; the list page applies the filter the hub counts with.
-   - "Tasks assigned to you": `/o/:org/situation?show=steps`.
-   - "Waiting for you": `/o/:org/tasks?mine=1&overview=waiting`.
-   - "My open tasks": `/o/:org/tasks?mine=1&open=1`; while work management is off the hub cannot filter the open ones, and the tile is "My tasks" with `?mine=1`.
+   - A task state: `/o/:org/tasks/all?org=<org>&work_state=<state>`, "Finished today" `/o/:org/tasks/all?org=<org>&done_today=1`; the list page applies the filter the hub counts with.
+   - "Tasks assigned to you": `/o/:org/situation?show=steps`; the tile and the list both cover every organization of the reader.
+   - "Waiting for you": `/o/:org/tasks?org=<org>&mine=1&overview=waiting`.
+   - "My open tasks": `/o/:org/tasks?org=<org>&mine=1&open=1`; while work management is off the hub cannot filter the open ones, and the tile is "My tasks" with `/o/:org/tasks?org=<org>&mine=1`.
+   The Tasks page lists and counts every organization of the user unless its address names one, so these seven links name it.
    The list pages stay as they are.
 4. **One period for the whole page.**
    The filter line stands directly under the head and always in sight, with the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d.

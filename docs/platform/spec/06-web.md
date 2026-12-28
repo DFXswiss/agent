@@ -979,11 +979,14 @@ That page has a search over the titles of the loaded steps and the orders "Most 
 The number and the list are read again on a new `task.attention` notification, when the hub's number of tasks that wait for a person changes and after a reconnect.
 A failed read, also the first one, says so at both places with "Reload" (`home.steps.failed`) and keeps what the last good one said, so a failure never looks like "nothing waits".
 
-"Waiting for you" leads to `/o/:org/tasks?mine=1&overview=waiting`, "My open tasks" to `/o/:org/tasks?mine=1&open=1`.
-While work management is off the hub cannot filter the open tasks: the tile is then "My tasks", every own task, and leads to `/o/:org/tasks?mine=1`.
+"Waiting for you" leads to `/o/:org/tasks?org=<org>&mine=1&overview=waiting`, "My open tasks" to `/o/:org/tasks?org=<org>&mine=1&open=1`.
+While work management is off the hub cannot filter the open tasks: the tile is then "My tasks", every own task, and leads to `/o/:org/tasks?org=<org>&mine=1`.
+Both count this organization alone; without `org` the Tasks page lists and counts every organization of the user, so the links name it.
+A failed read of their counters says so once below the tiles (`home.work.failed`).
 
 The page's opening summary is the first tile and the five tiles of the organization card, six figures (C14).
-A tile of the card leads to `/o/:org/tasks/all` with the hub's filter of its state: `?work_state=<state>`, for "Finished today" `?done_today=1`.
+A tile of the card leads to the tasks of this organization with the hub's filter of its state: `/o/:org/tasks/all?org=<org>&work_state=<state>`, for "Finished today" `/o/:org/tasks/all?org=<org>&done_today=1`.
+A failed read of the card's counters says so below its tiles (`home.org-card.failed`), which then show a dash.
 "Model availability" is a card of its own, not part of the summary.
 The situations of the open tasks (below) are not shown on Home: their one place is the sub-page `/o/:org/situation?show=<tile>`, which Home links once ("Situations"; rule E-61, §12.3b).
 An address of the situation view of before leads there: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people` (§4.0a), and `?by=person` wins where an address holds both.

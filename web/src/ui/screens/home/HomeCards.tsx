@@ -11,6 +11,9 @@
 // - "My open tasks" (the prototype's `myOpen`): the hub's filter "My tasks", only the open ones while the hub can filter
 //   them (work management on); without it "My tasks", every own task, to the Tasks page filtered the same way.
 //
+// The last two count this organization alone, so their links narrow the Tasks page to it as well (`org`; without it that
+// page lists every organization of the user).
+//
 // The tiles always stand, also with 0, so the page does not move when a number comes. A number that is not known is a
 // dash: while the hub counts the tasks again (KEPT-COUNTS) one note says so for both (`CountingNote`), and a failed read
 // says that the numbers could not be read (`CountsFailed`).
@@ -58,7 +61,7 @@ export function HomeCards({ org, state, userId }: HomeCardsProps) {
   const { t } = useI18n();
   const { app } = useAppEnv();
   const wgs = useMemo(() => readableWorkgroups(state, userId), [state, userId]);
-  const tasks = `/o/${encodeURIComponent(org)}/tasks`;
+  const tasks = `/o/${encodeURIComponent(org)}/tasks?org=${encodeURIComponent(org)}&mine=1`;
   // only the open ones while the hub can filter them (work management on); without it every own task, as before
   const openOnly = useStore(workManagementOn, app.store);
   const waiting = useTaskCounts([org], WAITING_KEY, [], wgs);
@@ -75,18 +78,18 @@ export function HomeCards({ org, state, userId }: HomeCardsProps) {
         <SummaryTile
           label={t('home.card.waiting')}
           count={waiting.counts?.total ?? null}
-          to={`${tasks}?mine=1&overview=waiting`}
+          to={`${tasks}&overview=waiting`}
           testId="home.card.waiting"
         />
         <SummaryTile
           label={t(openOnly ? 'home.card.mine.open' : 'home.card.mine')}
           count={mine.counts?.total ?? null}
-          to={openOnly ? `${tasks}?mine=1&open=1` : `${tasks}?mine=1`}
+          to={openOnly ? `${tasks}&open=1` : tasks}
           testId="home.card.mine"
         />
       </div>
       <CountingNote loaded={waiting.counting === undefined ? mine : waiting} testId="home.work.counting" />
-      <CountsFailed loaded={waiting.failed ? waiting : mine} />
+      <CountsFailed loaded={waiting.failed ? waiting : mine} testId="home.work.failed" />
     </div>
   );
 }

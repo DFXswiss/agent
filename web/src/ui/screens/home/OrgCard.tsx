@@ -5,10 +5,11 @@
 // number (`counts.workStates` of `GET /v1/orgs/{org}/tasks/counts`: `by_work_state`, and `done_today` for the last
 // tile; rule E-58 - the client adds nothing up). A hub of before DFX-WORK-STATES names none: every tile then shows "–".
 // While the hub counts the tasks again (KEPT-COUNTS, `counting`) every tile shows "–" too, and the card says that the
-// tasks are being counted (`CountingNote`), never an earlier figure.
-// A tile is the link to the tasks it counts (ADR-3861: the start page lists no task): the list page of the whole
-// organization with the hub's filter `work_state`, and for "Finished today" its filter `done_today`, so the rows there
-// are the tasks the hub counts for it.
+// tasks are being counted (`CountingNote`), never an earlier figure; after a failed read it says that they could not be
+// read (`CountsFailed`).
+// A tile is the link to the tasks it counts (ADR-3861: the start page lists no task): the list page narrowed to this
+// organization (`org`; without it that page lists every organization of the user) with the hub's filter `work_state`,
+// and for "Finished today" its filter `done_today`, so the rows there are the tasks the hub counts for it.
 import '../../../core/i18n/lazy/home';
 import { useId, useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -19,7 +20,7 @@ import { readableWorkgroups } from '../../../core/tasks/overview';
 import { WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
 import { RingMark } from '../../calm/ring';
 import { useI18n } from '../../i18n';
-import { CountingNote, useTaskCounts } from '../tasks/TaskCounters';
+import { CountingNote, CountsFailed, useTaskCounts } from '../tasks/TaskCounters';
 import { WORK_RING } from '../tasks/WorkStateLabel';
 import { CARD_BUTTON } from './HomeCards';
 import { useAcross } from './Overview';
@@ -30,9 +31,11 @@ import '../../../core/i18n/lazy/tasks';
 const tileLabel = (t: (key: string) => string, state: WorkState): string =>
   state === 'done' ? t('attention.overview.done') : t(`task.work-state.${state}`);
 
-/** The list page of the tasks with the filter of a tile (`OverviewScreen`). */
-const tileList = (org: string, state: WorkState): string =>
-  `/o/${encodeURIComponent(org)}/tasks/all?${state === 'done' ? 'done_today=1' : `work_state=${state}`}`;
+/** The list page of the tasks of this organization with the filter of a tile (`OverviewScreen`). */
+const tileList = (org: string, state: WorkState): string => {
+  const id = encodeURIComponent(org);
+  return `/o/${id}/tasks/all?org=${id}&${state === 'done' ? 'done_today=1' : `work_state=${state}`}`;
+};
 
 export interface OrgCardProps {
   readonly org: string;
@@ -100,8 +103,10 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
           />
         ))}
       </div>
-      {/* while the hub counts the tasks again (KEPT-COUNTS) every tile shows a dash: the card says why */}
+      {/* every tile shows a dash while the hub counts the tasks again (KEPT-COUNTS) and after a failed read: the card
+          says why */}
       <CountingNote loaded={loaded} testId="home.org-card.counting" className="-mt-2 px-4 pb-4" />
+      <CountsFailed loaded={loaded} testId="home.org-card.failed" className="-mt-2 px-4 pb-4" />
     </section>
   );
 }
