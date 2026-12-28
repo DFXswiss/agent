@@ -1456,8 +1456,8 @@ describe('monitoring tree volume', () => {
     ]);
   });
 
-  it('says on the page of a device when the hub cut the sessions', async () => {
-    const t = await setup({ path: (w) => `${devicesPath(w)}/${w.others.dev1.id}` });
+  it('says on the list page of the VMs of a device when the hub cut the sessions', async () => {
+    const t = await setup({ path: (w) => `${devicesPath(w)}/${w.others.dev1.id}/vms` });
     await screen.findAllByTestId('monitoring.vm');
     expect(screen.queryByTestId('monitoring.truncated')).toBeNull();
     const cut = (extra: object) =>
