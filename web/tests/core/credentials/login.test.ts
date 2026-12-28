@@ -166,6 +166,16 @@ describe('the second agent program’s login', () => {
     ]);
   });
 
+  it("names the user's own further record without an owner", async () => {
+    const t = await credWorld();
+    accept(t);
+    const id = '0190f000-0000-7000-8000-0000000000e1';
+    await startProgramLogin(t.context, t.device.id, { subscriptionId: id });
+    expect((await opened(t, 0)).body).toEqual({ kind: 'openai_subscription', subscription_id: id });
+    const [sent] = t.client.of('POST /v1/device-requests').map((call) => call.body as Record<string, unknown>);
+    expect([sent!.slot, 'org_id' in sent!]).toEqual([id, false]);
+  });
+
   it('reads waiting, the address with or without a code, done, failures and hub ends', () => {
     const url = 'https://auth.example.com/codex/device';
     expect(programLoginProgress(view('pending', []))).toEqual({ step: 'waiting' });

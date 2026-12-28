@@ -146,7 +146,7 @@ class Scene:
     def primary(self) -> bool:
         return is_primary(self.kind, self.owner)
 
-    def store_login(self, body: dict[str, object], version: int, epoch: int = 1) -> None:
+    def store_login(self, body: dict[str, object], version: int, *, epoch: int = 1) -> None:
         """The hub stores another login under the ID of the record."""
         self.hub.add(
             body,
@@ -209,7 +209,7 @@ PASSING = pytest.mark.parametrize(
 
 
 def is_primary(kind: str, owner: str) -> bool:
-    """A person holds one record of the second program, the primary one."""
+    """Of the second program these tests give a person the primary record alone."""
     return kind == PRIMARY or (kind == PROGRAM_KIND and owner == ALICE)
 
 
@@ -380,12 +380,14 @@ def test_a_new_login_that_does_not_open_is_not_judged_by_the_one_before(store_ds
         ends = {**login_of(kind, "0"), "expires_at": time_text(NOW + 3600)}
         del ends["refresh_token"]
         scene.store_login(ends, 2)
-        await scene.notice()
+        if kind == PRIMARY:
+            await scene.notice()
         await scene.tick(NOW)
         assert await scene.causes() == ["token_expiring"]
         before = await scene.items()
         scene.store_login(login_of(kind, "new"), 3, epoch=2)
-        await scene.notice()
+        if kind == PRIMARY:
+            await scene.notice()
         for at in range(int(NOW + POLL_S), int(NOW + 7200), 300):
             await scene.tick(float(at))
         assert await scene.items() == before

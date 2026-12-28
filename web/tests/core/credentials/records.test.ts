@@ -135,6 +135,9 @@ describe('bodies', () => {
     expect(valid({ relogin: 'logged_out', name: 'Second', note: 'for reviews', email: 'two@example.com' })).toBe(true);
     // the contract counts code points, not UTF-16 units
     expect(valid({ relogin: 'renewal_refused', name: '😀'.repeat(64), note: 'x'.repeat(500) })).toBe(true);
+    // whom it also serves, in the form of the first program's body (ADR-1882 as amended on 2026-12-27)
+    const org = '0190f000-0000-7000-8000-0000000000d1';
+    expect(valid({ relogin: 'logged_out', use: { pool: true, orgs: [org] } })).toBe(true);
     for (const wrong of [
       { relogin: 'other' },
       { name: '' },
@@ -144,6 +147,8 @@ describe('bodies', () => {
       { note: 'x'.repeat(501) },
       { email: 'no address' },
       { label: 'x' },
+      { use: { pool: true } },
+      { use: { pool: false, orgs: [org, org] } },
     ])
       expect(valid({ relogin: 'logged_out', ...wrong })).toBe(false);
   });

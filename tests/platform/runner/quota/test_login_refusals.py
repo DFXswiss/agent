@@ -1022,8 +1022,8 @@ def test_a_401_without_a_renewal_says_nothing_about_the_login_that_took_its_plac
 
 def test_a_login_is_never_renewable_with_the_record_that_took_its_place_between_the_two_reads(store_dsn: str) -> None:
     """The first program's primary login: its facts and its record are read from the cache one after the other, the
-    second program's come with one read. Another record at the same version is cached between the two reads: the facts of
-    the old login are not handed out with the new one's record."""
+    second program's come with one read. Another record at the same version is cached between the two reads: the facts
+    of the old login are not handed out with the new one's record."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         provider.refused = set()
