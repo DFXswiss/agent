@@ -24,7 +24,8 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
 4. **Write** (`flush`, also on every tick while a row exists - the token endpoint is not called again for the record
    meanwhile): the opened row is sealed anew under the newest epoch and written with `PUT
    /v1/device/subscriptions/{id}` without a request (`subscriptions._put`). Written → the row goes. `version_conflict`
-   → the current record decides: does it still hold the refresh token the renewal replaced (an owner changed its
+   → the current record decides: does it hold the new access and the new refresh token, an earlier write arrived and
+   the row goes; does it still hold the refresh token the renewal replaced (an owner changed its
    name, note or use), or was it refused meanwhile (`relogin`, a renewal of another device that lost the race), the
    new tokens are merged into it (its other fields win) and the row is kept for the next try; otherwise a newer login
    won and the row goes. A gone record drops the row, but only on proof (`_failed`): the row is the only copy of the
@@ -116,7 +117,9 @@ DEFAULT_EXPIRES_IN = 3600
 """The lifetime assumed for an answer whose `expires_in` is out of form (renewed again after half of it)."""
 SCOPE_RE = re.compile(r"^[a-z_:]{1,64}$")
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
-TOKEN_FIELDS = ("token", "refresh_token", "expires_at", "scopes")
+LOGIN_FIELDS = ("token", "refresh_token")
+"""What a record must hold to be the renewed login (`_rebase`)."""
+TOKEN_FIELDS = (*LOGIN_FIELDS, "expires_at", "scopes")
 RELOGIN = "renewal_refused"
 REPLACED = "request_invalid"
 """The hub's refusal of a primary record's write whose ID is not the stored one (`agent_hub.credentials.records`)."""
@@ -344,7 +347,8 @@ async def _replaced(context: Any, item: Pending) -> bool:
 
 async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pending | None:
     """After a `version_conflict`: the row merged into the current record (kept), or None (dropped): a newer login won,
-    or the record already holds the renewed login - an earlier write arrived, only its answer was lost."""
+    or the record already holds the renewed login - an earlier write arrived, only its answer was lost. Only both tokens
+    prove that: a provider may rotate the refresh token alone, and the row is the only copy of the new one."""
     current = await _current(context, item.id, item.owner, primary=item.primary)
     if current is None:
         raise CredentialUnavailable("refused", "not_found")  # no proof yet: `_failed` decides
@@ -355,7 +359,7 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
         return None
     base, now = await _body(context, _record(item, base=True)), await _body(context, current)
     try:
-        if now.get("token") == body.get("token"):
+        if all(now.get(name) == body.get(name) for name in LOGIN_FIELDS):
             await _end(context, item, WRITTEN, stands=current.version)
             return None
         replaced = base.get("refresh_token")

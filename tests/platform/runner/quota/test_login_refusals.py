@@ -57,6 +57,33 @@ def lose_one_answer(scene: Scene) -> None:
     scene.hub.put = put  # type: ignore[method-assign]
 
 
+async def all_waiting_rows(scene: Scene) -> int:
+    """The renewals that wait for their write, of every table."""
+    tables = ("subscription_renewal", "credential_renewal", "program_renewal")
+    return sum([len(await scene.env.rows(f"SELECT 1 FROM runner.{table}")) for table in tables])
+
+
+@EVERY_LOGIN
+def test_a_refresh_token_rotated_alone_reaches_a_record_edited_meanwhile(store_dsn: str, kind: str, owner: str) -> None:
+    """The provider keeps the access token, and the owner edits the record while the renewal is under way: the equal
+    access token proves no write, and the row is the only copy of the new refresh token."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        tokens = {"access_token": "access-0", "refresh_token": "refresh-1", "token_type": "Bearer", "expires_in": 3600}
+        provider.renewals.append(httpx.Response(200, json=tokens))
+        provider.during = lambda: scene.store_login({**login_of(kind, "0"), "note": "edited"}, 2)
+        await scene.tick(NOW)
+        stored = scene.hub.opened(scene.id)
+        assert (stored["token"], stored["refresh_token"], stored["note"]) == ("access-0", "refresh-1", "edited")
+        assert (scene.hub.served[scene.id].record["header"]["version"], provider.asked) == (3, 1)
+        assert await all_waiting_rows(scene) == 0
+        await scene.tick(NOW + 1)
+        assert provider.asked == 1  # the renewal moved with its row: a `401` for the merged version settles
+        assert await scene.causes() == ["renewal_failed"]
+
+    run(store_dsn, kind, owner, body)
+
+
 @EVERY_LOGIN
 def test_a_login_that_replaces_a_renewed_one_gets_its_own_renewal(store_dsn: str, kind: str, owner: str) -> None:
     """The owner logs in again between the renewal and its first reading; the endpoint refuses that login as well."""

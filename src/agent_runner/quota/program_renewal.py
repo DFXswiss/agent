@@ -704,7 +704,8 @@ class ProgramRenewer:
     async def _rebase(self, item: Pending) -> Pending | None:
         """After a `version_conflict`: the row merged into the current record (kept), or None (dropped) when the
         current record no longer holds the refresh token the renewal replaced: a newer login won, or it holds the
-        renewed login already (an earlier write arrived, only its answer was lost). A record another device marked
+        renewed login already (an earlier write arrived, only its answer was lost), which only both tokens prove, as in
+        `quota.renewal._rebase`. A record another device marked
         `renewal_refused` meanwhile holds none: that device lost the race, the renewal wins. A record the hub does not
         answer is no proof that it is gone: `_kept` decides."""
         slot = item.slot
@@ -716,7 +717,8 @@ class ProgramRenewer:
         new = await cache.open_record(self.context, slot.owner, KIND, item.record)
         try:
             version = int(current["header"]["version"])
-            if now_body.get("token") == new.get("token") and _record_id(current) == item.id:
+            written = all(now_body.get(name) == new.get(name) for name in renewal.LOGIN_FIELDS)
+            if written and _record_id(current) == item.id:
                 await _drop(self.context, item, renewal.WRITTEN, stands=version)
                 return None
             refused = now_body.get("relogin") == renewal.RELOGIN and "refresh_token" not in now_body
