@@ -5984,7 +5984,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device eligible for owner's CK
   - Request → Response: → record
 - Endpoint: `PUT /v1/device/credentials/{owner}/{kind}`
-  - Right: same, only while answering a device request of `owner` (`request_id`), or for the renewal of a primary subscription login of either program (`renewal: true`) by the rule of the further subscriptions (`agent_hub.credentials.renewal.may_renew`, `PUT /v1/device/subscriptions/{id}` below): the device the hub elects to measure the owner (`quota_poll_owners`), or the device that wrote the stored version and finishes its renewal after the election moved
+  - Right: same, only while answering a device request of `owner` (`request_id`), or for the renewal of a primary subscription login of either program (`renewal: true`) by the rule of the further subscriptions (`agent_hub.credentials.renewal.may_renew`, `PUT /v1/device/subscriptions/{id}` below):
+    the device the hub elects to measure the owner (`quota_poll_owners`), or the device that wrote the stored version and finishes its renewal after the election moved
   - Request → Response: `{record,expected_version,request_id,bot_id?}` or `{record,expected_version,renewal:true}` → `{version}`; `bot_id` (ADR-706) required for `telegram_bot` (a `telegram.link`: the stored `bot_id` of `hub.telegram_bot_use`, unchanged), refused for every other kind (`400 request_invalid`, `/bot_id`)
   - A write answering a `program.login` binds the request to its record (`requests.store.bind_record`, `hub.request_binding`) without a lock on the request's row: a repeat that names another record is `400 request_invalid` with the pointer `/record/header/id`, and nothing is stored.
     The same answer has a write whose request names another subscription in its `slot`.

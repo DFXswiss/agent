@@ -4,7 +4,8 @@
 - `GET /v1/device/credentials/{owner}/{kind}` only for devices eligible for the owner's CK; the read clears the
   device's change notice of the owner (also on `404` after a deletion);
 - `PUT` only while answering an active device request of the owner whose kind produces the credential, or as the
-  renewal (`renewal: true`) of a primary subscription login by the elected measuring device only;
+  renewal (`renewal: true`) of a primary subscription login by the rule `renewal.may_renew`: the elected measuring
+  device, or the device that wrote the stored version;
 - the notices are listed while the device is eligible and pruned by the job when it is not.
 """
 

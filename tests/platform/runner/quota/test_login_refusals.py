@@ -403,16 +403,21 @@ def test_a_renewal_that_waits_is_written_after_the_hub_named_another_device(
     run(store_dsn, kind, ALICE, body)
 
 
-def test_a_waiting_renewal_that_breaks_does_not_stop_the_poller(store_dsn: str) -> None:
+def test_a_waiting_renewal_that_breaks_waits_and_does_not_stop_the_poller(store_dsn: str) -> None:
+    tried: list[float] = []
+
     async def broken(item: Any, now: float) -> bool:
+        tried.append(now)
         raise RuntimeError("broken row")
 
     async def body(scene: Scene, provider: Provider) -> None:
         refuse_one_write(scene)
         await scene.tick(NOW)
         scene.named = False
-        scene.first.renewals().write = broken  # type: ignore[method-assign]
-        await scene.tick(NOW + RETRY_S)
+        scene.first.renewals()._flush = broken  # type: ignore[method-assign]
+        for after in (RETRY_S, RETRY_S + 1, 2 * RETRY_S - 1, 2 * RETRY_S):
+            await scene.tick(NOW + after)
+        assert tried == [NOW + RETRY_S, NOW + 2 * RETRY_S]
         assert (await waiting_rows(scene), provider.asked) == (1, 1)
         assert f"renewal_write_failed owner={ALICE} error=RuntimeError" in scene.env.log()
 

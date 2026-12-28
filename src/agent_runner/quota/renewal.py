@@ -457,10 +457,14 @@ class Renewer:
             body.clear()
 
     async def write(self, item: Pending, now: float) -> bool:
-        """Write a pending renewal unless a failed try is too recent; True when no row remains."""
+        """Write a pending renewal unless a failed try is too recent, also one that broke; True when no row remains."""
         if now < self.retry_at.get(item.id, float("-inf")):
             return False
-        return await self._flush(item, now)
+        try:
+            return await self._flush(item, now)
+        except Exception:
+            self._hold(item.id, now)
+            raise
 
     async def _flush(self, item: Pending, now: float) -> bool:
         if await flush(self.context, item):

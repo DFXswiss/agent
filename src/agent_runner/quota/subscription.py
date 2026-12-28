@@ -231,7 +231,8 @@ class SubscriptionPoller:
 
     async def write_moved(self, polled: set[str], now: float) -> None:
         """Write the stored renewals of the owners this device does not poll (any more), without asking the provider
-        (module docstring); one that fails never stops the others or the readings."""
+        (module docstring); one that breaks waits like a failed one (`Renewer.write`) and never stops the others or the
+        readings."""
         if not accepts_renewal(self.desired):
             return
         for waiting in await renewal.pending_primaries(self.context):
