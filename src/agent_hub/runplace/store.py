@@ -186,6 +186,7 @@ def eligible_targets(
     *,
     org: UUID,
     platform_only: bool = False,
+    org_only: bool = False,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """`device -> vm_class` of the devices of `devices` and the source a run of the ticket `work_start` may be placed
     on - the source among them, judged like every other (rule E-92: the same path on one device or two): devices that
@@ -196,15 +197,16 @@ def eligible_targets(
     ticket then waits `ineligible` and confers no local permission. With it, `device -> vm_class` of the devices left
     out only by that hold: while there are any the ticket waits `refused`, which the backstop does not bound, until the
     hold is over, and they still count for whether the run can ever fit (`starts._admit_run`, `impossible`).
-    `platform_only`: a run with model access goes to platform devices only (`agent_hub.runplace.relay`). One
-    statement."""
+    `platform_only`: a run with model access goes to platform devices only (`agent_hub.runplace.relay`). `org_only`: a
+    run with vault items goes to own devices of the organization only, since a platform device never opens a credential
+    (rule E-62, `opens_item`). One statement."""
     wanted = sorted({str(item) for item in devices} | {source})
     rows = connection.execute(
         "SELECT d.id::text, d.vm_class, EXISTS (SELECT 1 FROM hub.run_placement p WHERE p.work_start = %s"
         " AND p.target = d.id AND p.state IN ('refused', 'lost') AND p.ended_at > %s) FROM hub.device d"
         f" WHERE d.id = ANY(%s::uuid[]) AND {PARTICIPANT_SQL} AND %s = ANY(d.features)"
-        " AND (d.kind = 'platform' OR NOT %s)",
-        (work_start, now - REFUSAL_HOLD, wanted, org, RUN_PLACED, platform_only),
+        " AND (d.kind = 'platform' OR NOT %s) AND (d.kind = 'org' OR NOT %s)",
+        (work_start, now - REFUSAL_HOLD, wanted, org, RUN_PLACED, platform_only, org_only),
     ).fetchall()
     if source not in {str(row[0]) for row in rows}:
         return {}, {}
@@ -229,6 +231,25 @@ def ask_of(found: dict[str, Any] | None) -> Ask | None:
     return None if found is None else (tuple(found["models"]), int(found["max_tokens"]))
 
 
+def opens_item(
+    connection: Connection, item_id: UUID, *, device: UUID, session_id: UUID, org: UUID, now: datetime
+) -> bool:
+    """Whether `device` runs a placed `test.run` of the session right now that names the vault item (ADR-1776 section
+    5, `agent_hub.vault.store.session`): its attempt there got the hub's one `go` and has not ended, its lease holds,
+    its operation is still open, the item is one of those its ticket named (`hub.work_start.vault_items`), and the
+    device is an active own device of the session's organization `org` (rule E-62: a platform device opens none). One
+    statement over the partial index of a target's live attempts."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.run_placement p JOIN hub.work_start w ON w.seq = p.work_start"
+        " JOIN hub.operation o ON o.id = p.operation_id JOIN hub.device d ON d.id = p.target"
+        " WHERE p.target = %s AND p.session_id = %s AND p.state = 'running' AND p.expires_at > %s"
+        " AND o.state = ANY(%s) AND %s = ANY(w.vault_items)"
+        " AND d.state = 'active' AND d.kind = 'org' AND d.owner_org = %s LIMIT 1",
+        (device, session_id, lease_floor(now), list(LIVE_OPERATION), item_id, org),
+    ).fetchone()
+    return row is not None
+
+
 def check_operation(
     connection: Connection,
     operation_id: UUID,
@@ -239,6 +260,7 @@ def check_operation(
     cpus: int,
     key: tuple[Any, ...],
     ask: Ask | None,
+    items: list[UUID] | None,
 ) -> None:
     """The operation a run ticket names, before anything is placed or a duplicate is answered: a `test.run` of the
     authenticated session and its task, registered by the asking device, accepted or executing; else `404 not_found`
@@ -248,7 +270,8 @@ def check_operation(
     the size every later ticket must repeat. The model access is bound the same way (ADR-2970,
     `agent_hub.runplace.relay.bind`): `ask` is what the request names, and it must be the bound one; once another ticket
     named the operation, that also holds for none, so no later ticket brings model access to a run that asked for none
-    (`check_bound`). Two statements over primary and partial indexes."""
+    (`check_bound`). So are the vault items the run names (`items`, sorted; None: none). Two statements over primary
+    and partial indexes."""
     row = connection.execute(
         "SELECT o.session_id, o.task_id, o.device_id, o.type, o.state, a.models, a.max_tokens FROM hub.operation o"
         " LEFT JOIN hub.run_relay_ask a ON a.operation_id = o.id WHERE o.id = %s",
@@ -265,7 +288,7 @@ def check_operation(
         raise HubError("not_found")
     if row[5] is not None and (tuple(row[5]), int(row[6])) != ask:
         raise HubError("id_conflict")
-    check_bound(connection, operation_id, session_id=session_id, cpus=cpus, key=key, ask=ask)
+    check_bound(connection, operation_id, session_id=session_id, cpus=cpus, key=key, ask=ask, items=items)
 
 
 def check_bound(
@@ -276,17 +299,18 @@ def check_bound(
     cpus: int,
     key: tuple[Any, ...],
     ask: Ask | None,
+    items: list[UUID] | None,
 ) -> None:
-    """`409 id_conflict` when another ticket than `key` bound the operation to other cores, another session or another
-    model access than `ask`, none included (`check_operation`). A new ticket is checked again right before its row is
-    written, once no other request can write the operation's first ticket (`agent_hub.capacity.starts.opened`). One
-    statement over the index of the tickets' operations."""
+    """`409 id_conflict` when another ticket than `key` bound the operation to other cores, another session, another
+    model access than `ask` or other vault items than `items`, none included (`check_operation`). A new ticket is
+    checked again right before its row is written, once no other request can write the operation's first ticket
+    (`agent_hub.capacity.starts.opened`). One statement over the index of the tickets' operations."""
     other = connection.execute(
-        f"SELECT w.cpus, w.session_id, {ASK_SQL} FROM hub.work_start w WHERE w.operation_id = %s"
+        f"SELECT w.cpus, w.session_id, w.vault_items, {ASK_SQL} FROM hub.work_start w WHERE w.operation_id = %s"
         " AND NOT (w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s) ORDER BY w.seq LIMIT 1",
         (operation_id, *key),
     ).fetchone()
-    if other is not None and (other[0] != cpus or other[1] != session_id or ask_of(other[2]) != ask):
+    if other is not None and (tuple(other[:3]) != (cpus, session_id, items) or ask_of(other[3]) != ask):
         raise HubError("id_conflict")
 
 

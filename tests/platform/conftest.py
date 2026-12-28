@@ -74,8 +74,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     run in the job `timing` of `test.yml`, never in a part of the plan of `platform-runner.yml`. The tests marked
     `volume` leave every run, the legacy one too.
 
-    Every test marked `timing` is skipped outside a measuring run of the response times (`timing_guard.skip_time_bounds`,
-    docs/a38.md, ADR-3753): a test of the software never fails for a time over a bound."""
+    Every test marked `timing` is skipped outside a measuring run of the response times
+    (`timing_guard.skip_time_bounds`, docs/a38.md, ADR-3753): a test of the software never fails for a time over a
+    bound."""
     if config.inipath == PLATFORM_INI:
         timing_guard.check(config, items)
     timing_guard.skip_time_bounds(config, items)

@@ -32,5 +32,6 @@
       "relayed": true,
       "held": "owner_decision_open"
     }
-  ]
+  ],
+  "agent_program_choice": true
 }

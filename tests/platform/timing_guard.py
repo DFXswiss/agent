@@ -63,9 +63,7 @@ def lost_timing_tests(items: Sequence[pytest.Item], root: Path) -> list[str]:
 MEASURING_PLUGIN = "response_times_recorder"
 """The plugin of a measuring run of the response times: `scripts/measure_response_time.py` runs one test with
 `-p response_times_recorder` (`scripts/response_times_recorder.py`) to record the hub's own request lines."""
-SKIPPED = (
-    "a time bound is judged by the measurement of the response times, never by a test run (docs/a38.md, ADR-3753)"
-)
+SKIPPED = "a time bound is judged by the measurement of the response times, never by a test run (docs/a38.md, ADR-3753)"
 """The reason a test marked `timing` is skipped outside a measuring run (`skip_time_bounds`)."""
 
 
