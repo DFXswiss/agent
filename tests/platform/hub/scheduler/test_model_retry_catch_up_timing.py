@@ -1,7 +1,7 @@
 """U-HUB-scheduler (timing, ADR-1191, ADR-2431): the reads of the attempts after a model credential stay within 100 ms
 per statement whatever the history: the credential write's read of the owner's failed tasks (`model_retry.FAILED_SQL`,
-at most `IN_REQUEST + 1` rows), and the job `scheduler.reschedule` (`model_retry.catch_up`) when nothing is due and when
-a write's mark is due.
+at most `RETRY_BATCH + 1` rows), and the job `scheduler.reschedule` (`model_retry.catch_up`) when nothing is due and
+when a write's mark is due.
 
 The test runs once per agent program: the tasks that are not pinned and fail `model_access_unavailable`, and tasks
 pinned to the second program that fail `combination_unavailable`, each with the credential that serves them.
@@ -320,11 +320,11 @@ def test_the_reads_after_a_credential_stay_within_100_ms(
     owner = desk.scene.writer.id
     owned, entries, failed_sessions, done = _volume(desk, owner, case)
 
-    # 1. the credential write's read of the owner's failed tasks: at most `IN_REQUEST + 1` rows, from the index
-    write_reads, found = _timed(desk, model_retry.FAILED_SQL, (owner, model_retry.IN_REQUEST + 1))
-    assert len(found) == model_retry.IN_REQUEST + 1
+    # 1. the credential write's read of the owner's failed tasks: at most `RETRY_BATCH + 1` rows, from the index
+    write_reads, found = _timed(desk, model_retry.FAILED_SQL, (owner, model_retry.RETRY_BATCH + 1))
+    assert len(found) == model_retry.RETRY_BATCH + 1
     # the oldest failures first: tasks of the `REFUSED`
-    assert {str(task) for task, *_rest in found} <= _refused(desk, model_retry.IN_REQUEST + 1)
+    assert {str(task) for task, *_rest in found} <= _refused(desk, model_retry.RETRY_BATCH + 1)
 
     # 2. the job with nothing due: no open mark
     context: Any = desk.hub.app.state.hub
@@ -365,7 +365,7 @@ def test_the_reads_after_a_credential_stay_within_100_ms(
     print(
         f"ADR-2431 model_retry of {case.kind}: owner {owned} tasks, {entries} tasks failed for want of model access"
         f" ({failed_sessions} such main sessions), {done} done marks;"
-        f" the write's read (FAILED_SQL, limit {model_retry.IN_REQUEST + 1}) slowest {max(write_reads) * 1000:.1f} ms"
+        f" the write's read (FAILED_SQL, limit {model_retry.RETRY_BATCH + 1}) slowest {max(write_reads) * 1000:.1f} ms"
         f" of {READS} ({_ms(write_reads)});"
         f" nothing due: the job's read of the marks alone slowest {max(mark_reads) * 1000:.1f} ms ({_ms(mark_reads)}),"
         f" {READS} runs of the job, {sum(i.count for i in idle)} statements, largest {largest_idle * 1000:.1f} ms;"
@@ -501,9 +501,9 @@ def _fail_again(
             raise RuntimeError("deadlock detected")
         return real_lock(connection, task_id)
 
-    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
         attempted.append(str(task_id))
-        return real_attempt(context, owner, task_id, session_id)
+        return real_attempt(context, owner, task_id, session_id, serves)
 
     monkeypatch.setattr(model_retry, "lock_task", lock)
     monkeypatch.setattr(model_retry, "_attempt", attempt)
