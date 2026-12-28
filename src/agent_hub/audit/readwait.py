@@ -45,8 +45,8 @@ V51, `20261221113000_audit_wait_head_read`, ADR-1778 section 9, `20261226234000_
 `PUT /v1/github-identities/{id}/installation`, `org.unique_name` of `PUT /v1/orgs/{org}/unique-name`,
 `org.merge_rule` of `PUT /v1/orgs/{org}/merge-rules` and `org.merge_owner` of `PUT /v1/orgs/{org}/merge-owners`
 (locked by the row of one person, or by the organization's lock of a first save): the actions of `ORDERED`, each
-written with `record` in the route's own transaction - appended at once while the lock is free, else stored here, committed with the change it
-records. Such a row is stored, never appended at once, while a row of the same action and organization still waits
+written with `record` in the route's own transaction - appended at once while the lock is free, else stored here,
+committed with the change it records. Such a row is stored, never appended at once, while a row of the same action and organization still waits
 here, so rows the route's own row lock orders reach the chain in that order (the passes append in `id` order). That
 lock decides what is ordered: the overview's lock is the organization's setting row and the unique name's the row of
 the organization's current name, so the saves of one organization are in the order of their commits; the merge rules'

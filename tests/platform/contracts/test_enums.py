@@ -769,6 +769,9 @@ contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
 HUB_LEADS_AUDIT = "workgroup.hub_leads"
 """An admin of the organization set whether the hub leads the pull requests of a workgroup
 (contracts/changes/HUB-LEADS.md); the read comes from INDEX.json."""
+MERGE_OWNERS_AUDIT = "org.merge_owner"
+"""ADR-695, addendum of 2026-12-28 (contracts/changes/ORG-MERGE-OWNERS.md): an admin changed whether the hub merges the
+finished pull requests of a person at once; the read comes from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

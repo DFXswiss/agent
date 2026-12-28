@@ -6471,6 +6471,12 @@
    "/properties/repos/maxItems": "answer",
    "/properties/rules/maxItems": "setting"
   },
+  "contracts/api/org-merge-owners-put.response.json": {
+   "/properties/owners/maxItems": "setting"
+  },
+  "contracts/api/org-merge-owners.response.json": {
+   "/properties/owners/maxItems": "setting"
+  },
   "contracts/api/org-pull-overview-put.request.json": {
    "/properties/repos/maxItems": "setting"
   },
