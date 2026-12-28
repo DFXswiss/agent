@@ -245,18 +245,28 @@ def _person(migrated_db: HubDatabase, count: int, others: int) -> UUID:
         )
         admin.execute(_TASKS, values)
         admin.execute(_RECORDS, values)
-    quiet(migrated_db, "hub.task", "hub.task_attention", "hub.org_member", "hub.wg_access")
     return owner
+
+
+SEEDED = ("hub.task", "hub.task_attention", "hub.org_member", "hub.wg_access")
+"""The tables `_person` fills whose statistics the plan of a page rests on."""
 
 
 @pytest.fixture
 def person(migrated_db: HubDatabase) -> UUID:
-    return _person(migrated_db, STEPS, OTHERS)
+    """The person of the test of every run: fresh statistics for the plan, and no wait for autovacuum, whose deadline
+    (`tests/platform/hub/quiet.py`) serves a measurement alone."""
+    owner = _person(migrated_db, STEPS, OTHERS)
+    with migrated_db.admin() as admin:
+        admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {', '.join(SEEDED)}")
+    return owner
 
 
 @pytest.fixture
 def busy_person(migrated_db: HubDatabase) -> UUID:
-    return _person(migrated_db, MANY_STEPS, MANY_OTHERS)
+    owner = _person(migrated_db, MANY_STEPS, MANY_OTHERS)
+    quiet(migrated_db, *SEEDED)
+    return owner
 
 
 def _found_by_the_index(connection: psycopg.Connection[Any], person: UUID) -> None:
