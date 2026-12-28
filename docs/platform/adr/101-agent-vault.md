@@ -303,6 +303,8 @@ rejected for every other item.
   Two places enforce that, each without relying on the other.
   The device that opens the item refuses it before the hub is asked, unless its own verified membership log proves that the VM's target is an own device of that organization (`WorkVms.credentials_allowed`); every target it cannot prove counts as a platform device.
   The refusal is `forbidden` for `workvm_exec`; a test run ends `error`, `vault_refused`, unstarted.
+  It comes before the VM's task volume is opened and the workspace is sent, and is asked again right before the use.
+  Reason: a VM of a device without verified keys answers no call, so a later refusal would read as a volume that did not open.
   The hub places a work VM of a session on an own device only on own devices of that organization (`agent_hub.workplace.store.eligible`), which are the boundaries of the organization [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) section 1 names; each of them is judged alike.
   Reason for both: a work VM is placed before it is known whether a later command names an item, so without the hub's rule the same command would work or fail by the place of its VM, and without the device's check a wrong placement would hand the value over.
   Text typed into a browser VM is protected by the hub's choice of the target alone, not by the runner's check, which judges only vault items and SSH keys.
@@ -382,6 +384,7 @@ on, no host key or alias names in public repositories.
   never read the key.
   With a work VM the hub placed on another device (ML-18 of [runner-host-inventory.md](../runner-host-inventory.md), behind the switch `work_vm_anywhere`), a key is forwarded only when that device is an own device of the session's organization.
   For a platform device, or one that is not proven an own one, the call is refused `forbidden` before a key is opened (`WorkVms.credentials_allowed`, section S1c).
+  An open connection asks the same before each new decision of the hub and ends `refused` once the device is no proven own one (`sshagent.Link.may_use`).
   The reason is that rule E-62 lets a platform device neither read nor use a credential, and a signature on request is a use.
   An own device that holds the VM can do the same while the relay of the job is open: it can ask for signatures, and it reads the messages of the agent and the browser's screencast in the clear.
   It never gets the key, which stays on the session's device; the hub's decision on each use, the hosts of a key and the end of the relay bound that device as they bound the VM's root, and it can open no relay the session's device did not open for the job.

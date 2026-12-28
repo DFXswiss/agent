@@ -567,6 +567,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by, vault items and SSH keys stay with the organization's own devices: pull request #3778 (rule E-62, ADR-101 section S1c)
     - the hub places a work VM of a session on an own device only on own devices of that organization (`agent_hub/workplace/store.py` `eligible`)
     - the runner opens no item and forwards no key for a VM on a device its verified membership log does not prove an own one (`WorkVms.credentials_allowed`), with the raise files `runner_raises/PR-3778.json` of the kind `rule` (E-89)
+    - the runner asks that before it opens the VM's volume and sends the workspace, right before the use, and while an SSH agent connection is open (`sshagent.Link.may_use`), with the raise files `runner_raises/PR-3828.json` of the kind `rule` (pull request #3828)
   - Left (each read again with #3488):
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))
       - both ends are wired with #3456 (`PlacedShell.spawn`, and `placed_target` gives `Calls.add` its `spawn`), which also adds the browser's screen and the files of `browser_upload` ([contracts/changes/ML-18-CONNECTED-PROCESSES.md](../../contracts/changes/ML-18-CONNECTED-PROCESSES.md))

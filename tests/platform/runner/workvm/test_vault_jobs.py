@@ -14,24 +14,27 @@ migrated store, a fake Lima, a fake job helper and a fake guest.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agent_runner.github import snapshot
 from agent_runner.mac import manager as mac_manager
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
+from agent_runner.runplace.source import Keys
 from agent_runner.store.migrate import migrate
 from agent_runner.vaultuse import ssh
 from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.workvm import jobs, journal, testrun
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import OLD_HELPER, PLATFORM_DEVICE, RELEASE_IT, CallFailed, WorkVms
+from agent_runner.workvm.placed_source import Party
 
 from .kit import World, session
-from .test_placed_source import ID, HubSide, party_knowing, recorded, wire
+from .test_placed_source import ID, HubSide, party_knowing, recorded, rows, wire
 from .test_ssh_jobs import Relays
 
 ITEM = "0193000c-0000-7000-8000-0000000000a1"
@@ -347,44 +350,101 @@ async def refused(vms: WorkVms, **arguments: Any) -> tuple[str, str]:
     return failed.value.error, failed.value.message
 
 
-@NOT_OWN
-def test_no_item_is_opened_for_a_vm_on_a_device_that_is_not_proven_an_own_one(
-    world: World, placed: list[Any], own: bool | None
-) -> None:
-    async def body(vms: WorkVms) -> tuple[str, str]:
-        wire(world, vms, HubSide(), party_knowing(own))
-        await recorded(vms)
-        return await refused(vms, vault=VAULT)
+def party_answering(*own: bool | None) -> Party:
+    """This device whose verified logs answer for the target as `party_knowing`, one look after the other; the last
+    answer stays."""
+    left = list(own)
 
-    assert world.run(body) == ("forbidden", PLATFORM_DEVICE + RELEASE_IT)
-    assert (placed, world.started, world.shell_calls) == ([], [], [(ID, "crypt")])  # only the task volume was opened
-    assert f"vault_refused session_id={session().id} error=rights_denied" in "\n".join(world.logs)
+    def peer_keys(device: str, org: str) -> Keys | None:
+        return party_knowing(left.pop(0) if len(left) > 1 else left[0]).peer_keys(device, org)
+
+    return dataclasses.replace(party_knowing(None), peer_keys=peer_keys)
 
 
-@NOT_OWN
-def test_no_ssh_key_is_opened_for_a_vm_on_a_device_that_is_not_proven_an_own_one(
-    world: World, monkeypatch: pytest.MonkeyPatch, own: bool | None
-) -> None:
-    """The device that runs the VM could ask for signatures while the relay is open."""
-    opened: list[Any] = []
+@pytest.fixture
+def opened_keys(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """What `ssh.open_keys` was asked for."""
+    asked: list[Any] = []
 
-    async def open_keys(*asked: Any) -> list[ssh.Key]:
-        opened.append(asked)
+    async def open_keys(*arguments: Any) -> list[ssh.Key]:
+        asked.append(arguments)
         return []
 
     monkeypatch.setattr(ssh, "open_keys", open_keys)
+    return asked
+
+
+@NOT_OWN
+@pytest.mark.parametrize("found", [True, False], ids=["running-vm", "new-vm"])
+@pytest.mark.parametrize("named", [{"vault": VAULT}, {"ssh_keys": [ITEM]}], ids=["item", "ssh-key"])
+def test_a_credential_for_a_device_not_proven_an_own_one_is_refused_before_the_vm_is_asked_anything(
+    world: World, placed: list[Any], opened_keys: list[Any], named: dict[str, Any], found: bool, own: bool | None
+) -> None:
+    """Through the real shell of a placed VM, which has no answer for a device without verified keys: neither the task
+    volume nor the workspace is tried, for the session's VM as for one the call starts, so the refusal names the
+    device and not a volume that did not open."""
     relays = Relays()
 
     async def body(vms: WorkVms) -> tuple[str, str]:
-        wire(world, vms, HubSide(), party_knowing(own))
+        source = wire(world, vms, HubSide(), party_knowing(own))
         relays.wire(vms)
-        await recorded(vms)
-        return await refused(vms, ssh_keys=[ITEM])
+        vms.deps.shell_for = cast(Any, source.shell)
+        if found:
+            await recorded(vms)
+        return await refused(vms, sync="to_vm", **named)
 
     assert world.run(body) == ("forbidden", PLATFORM_DEVICE + RELEASE_IT)
-    assert (opened, relays.started, world.started) == ([], [], [])
-    assert world.shell_calls == [(ID, "crypt")]  # only the task volume was opened
-    assert f"ssh_refused session_id={session().id} error=platform_device" in "\n".join(world.logs)
+    assert (placed, opened_keys, relays.started) == ([], [], [])
+    log = "\n".join(world.logs)
+    assert f"runner.workvm credentials_refused session_id={session().id} workvm_id=" in log
+    assert "placed_call_failed" not in log
+    assert [state for state, *_ in rows(world)] == ["running"]  # the refusal says how to release it
+
+
+@pytest.mark.parametrize("named", [{"vault": VAULT}, {"ssh_keys": [ITEM]}], ids=["item", "ssh-key"])
+def test_a_device_that_stops_being_an_own_one_during_the_call_gets_no_credential(
+    world: World, placed: list[Any], opened_keys: list[Any], named: dict[str, Any]
+) -> None:
+    """The check right before the use: proven when the call began, no more once the volume was open."""
+    relays = Relays()
+
+    async def body(vms: WorkVms) -> tuple[str, str]:
+        wire(world, vms, HubSide(), party_answering(True, False))
+        relays.wire(vms)
+        await recorded(vms)
+        return await refused(vms, **named)
+
+    assert world.run(body) == ("forbidden", PLATFORM_DEVICE + RELEASE_IT)
+    assert (placed, opened_keys, relays.started, world.started) == ([], [], [], [])
+    assert world.shell_calls == [(ID, "crypt")]
+    refusal = "vault_refused" if "vault" in named else "ssh_refused"
+    assert f"runner.workvm {refusal} session_id={session().id}" in "\n".join(world.logs)
+
+
+def test_a_call_without_a_credential_opens_the_volume_a_refused_one_left_closed(world: World) -> None:
+    """The VM a refused call started stays, with its task volume closed: the next command opens it before it runs."""
+    world.scripts["./deploy.sh"] = (b"deployed\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        wire(world, vms, HubSide(), party_knowing(own=False))
+        await refused(vms, vault=VAULT)
+        assert world.shell_calls == []
+        return await vms.call(ENV, session(), "workvm_exec", dict(EXEC))
+
+    assert world.run(body)["output"] == "deployed\n"
+    assert world.shell_calls[0][1] == "crypt"
+    assert len(world.volumes) == 1
+
+
+def test_the_open_relays_ask_the_same_check(world: World) -> None:
+    """A device that is no proven own one any more ends its open SSH agent connections (`sshagent.Link.may_use`)."""
+
+    async def body(vms: WorkVms) -> list[bool]:
+        wire(world, vms, HubSide(), party_answering(True, False))
+        vm = await recorded(vms)
+        return [vms.ssh_agents.link.may_use(vm), vms.ssh_agents.link.may_use(vm)]
+
+    assert world.run(body) == [True, False]
 
 
 def test_a_runner_that_cannot_take_part_opens_no_item_for_a_placed_vm(world: World) -> None:
@@ -443,6 +503,53 @@ def test_a_test_run_opens_its_items_only_for_a_vm_on_an_own_device(
         return
     assert (result["state"], result["reason"], result["tail"]) == ("error", "vault_refused", PLATFORM_DEVICE)
     assert (steps, placed, world.started) == (["precheck", "obtain"], [], [])
+    assert world.volumes == []  # refused before the task volume was opened and the workspace was sent
+
+
+def test_a_test_run_on_a_device_without_verified_keys_ends_with_the_reason_of_its_items(
+    world: World, placed: list[Any], steps: list[str]
+) -> None:
+    """Through the real shell of a placed VM, which has no answer for such a device: not `volume_failed`."""
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        vms.deps.shell_for = cast(Any, wire(world, vms, HubSide(), party_knowing(None)).shell)
+        return await runs(vms).execute(run_ctx(dict(RUN)))
+
+    result = world.run(body)
+    assert (result["state"], result["reason"], result["tail"]) == ("error", "vault_refused", PLATFORM_DEVICE)
+    assert (steps, placed) == (["precheck", "obtain"], [])
+
+
+def test_a_test_run_asks_for_its_device_again_right_before_its_items_are_opened(
+    world: World, placed: list[Any], steps: list[str]
+) -> None:
+    """Proven when the VM was obtained and when the workspace was sent, no more in the turn of the items."""
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        wire(world, vms, HubSide(), party_answering(True, True, False))
+        return await runs(vms).execute(run_ctx(dict(RUN)))
+
+    result = world.run(body)
+    assert (result["state"], result["reason"], result["tail"]) == ("error", "vault_refused", PLATFORM_DEVICE)
+    assert (steps, placed, world.started) == (["precheck", "obtain"], [], [])
+    assert len(world.volumes) == 1
+
+
+def test_a_test_run_opens_the_volume_before_the_workspace_when_its_device_is_proven_late(
+    world: World, placed: list[Any], steps: list[str]
+) -> None:
+    """Not proven when the VM was obtained, whose volume stayed closed; proven a moment later: nothing of the task is
+    written before the volume is open."""
+    world.scripts["npm test"] = (b"1 passed\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        wire(world, vms, HubSide(), party_answering(False, True))
+        return await runs(vms).execute(run_ctx(dict(RUN)))
+
+    assert world.run(body)["state"] == "passed"
+    assert steps == ["precheck", "obtain", "place"]
+    assert world.shell_calls[0][1] == "crypt"
+    assert len(world.volumes) == 1
 
 
 # -- the dedicated Mac -----------------------------------------------------------------------------------------------

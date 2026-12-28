@@ -385,6 +385,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   (rule E-62) until the central executor seals items to the VM's boot key (ADR-538 P7); on a device of an organization
   that device places it (ADR-538 section 6).
   In a VM on another device (§8) it places the item only when its own verified logs prove that device an own device of the same organization; else the call is `forbidden` before the hub is asked and nothing is opened (`WorkVms.credentials_allowed`, [ADR-101](../adr/101-agent-vault.md) section S1c).
+  That is asked before the task volume of the VM is opened and the workspace is sent, and again right before the use.
 - `ssh_keys` (ADR-904 decision 9, stage S1d, [ADR-101](../adr/101-agent-vault.md) section S1d): 1–4 distinct items of
   kind `ssh_key` under the same release (`agent-platform vault vm`).
   The command gets `SSH_AUTH_SOCK`, an agent socket
@@ -415,6 +416,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   The socket ends with the job on every path; its audit says `ended` when
   the job ended and `stopped` when the VM or the device went.
   As for `vault`, on a platform device the hub refuses the runner the item (rule E-62), and a VM on another device gets a key only when that device is a proven own device of the same organization.
+  While the agent connection is open, that is asked again each time before the hub is; it ends `refused` once it no longer holds.
 - Job object: `{job_id, command (first 256 characters), state: "running"|"exited"|"killed"|"timed_out", exit_code
   (integer or null), output, output_start, output_bytes, duration_ms, synced?}`.
   `output` is UTF-8 (invalid bytes and

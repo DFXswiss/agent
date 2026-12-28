@@ -50,7 +50,7 @@ from tests.platform.hub.capacity.test_work_start_disk import (
 from tests.platform.hub.capacity.test_work_start_disk import ROOMY as DISK_ROOMY
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL, started_run
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.tasks.support import Desk
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -857,11 +857,50 @@ def test_a_session_on_a_platform_device_may_get_its_work_vm_on_an_own_device(sce
 
 
 def test_a_platform_device_that_refused_is_not_what_an_own_device_waits_for(scene: Moves) -> None:
-    """`B` refused the start as a platform device; the wait of an own device names its own disk, never `refused`."""
+    """`B` refused the start as a platform device, and `A` can never hold its disk: an own device ends the start at once
+    instead of waiting (`refused`) for a device that may not take it."""
     task, session, placement = placed_on_room(scene)
     assert store_report(scene, placement, "refused", "no_room") == {"state": "refused"}
     owned(scene, task, scene.short)
-    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
+    scene.desk.online(scene.short, {**FULL, disk.MAX: 10 * GIB})  # below the clone of one core
+    assert poll(scene, session)["state"] == starts.IMPOSSIBLE
+
+
+@pytest.mark.parametrize("caller", ["org", "platform"])
+def test_an_own_device_of_another_organization_is_no_target_and_no_device_to_wait_for(
+    scene: Moves, caller: str
+) -> None:
+    """`eligible` beside an own device of the same organization, `B`: `C`, an own device of another organization, is
+    in neither result, before and after both refused the ticket, whatever the kind of the caller."""
+    foreign = scene.device(ROOMY)
+    task, session = scene.task(state="working", away=(foreign,))
+    announced(scene, foreign)
+    owned(scene, task, *([scene.short] if caller == "org" else []), scene.room)
+    scene.desk.execute("UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = %s", new_id(), foreign.id)
+    scene.desk.online(scene.short, FULL)
+    assert poll(scene, session)["device_id"] == scene.room.id
+    [(seq, org)] = scene.desk.rows(
+        "SELECT w.seq, t.org_id FROM hub.work_start w, hub.task t WHERE w.session_id = %s AND t.id = %s", session, task
+    )
+
+    def found() -> tuple[set[str], set[str]]:
+        devices = [scene.short.id, scene.room.id, foreign.id]
+        with scene.desk.hub.pool.connection() as connection:
+            free, held_back = work.eligible(connection, scene.short.id, devices, seq, scene.now(), org=org)
+        return set(free), set(held_back)
+
+    assert found() == ({scene.short.id, scene.room.id}, set())
+    scene.desk.execute(
+        "UPDATE hub.work_placement SET state = 'refused', ended_at = %s WHERE work_start = %s", scene.now(), seq
+    )
+    scene.desk.execute(
+        "INSERT INTO hub.work_placement SELECT (jsonb_populate_record(p, jsonb_build_object('id', %s::text, 'target',"
+        " %s::text))).* FROM hub.work_placement p WHERE p.work_start = %s",
+        new_id(),
+        foreign.id,
+        seq,
+    )
+    assert found() == ({scene.short.id}, {scene.room.id})
 
 
 def test_admit_with_the_only_target_holding_a_grant_waits_busy(scene: Moves) -> None:
