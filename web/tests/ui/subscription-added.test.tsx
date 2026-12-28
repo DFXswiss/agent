@@ -1,8 +1,8 @@
 // U-WEB-ui-subscriptions (ADR-1892 section 6d): a subscription that was just logged in is listed by the hub only once its
 // first measurement ended, seconds later. Until then "Manage subscriptions" says that the platform reads it now and reads
 // its list again by itself until the record is there; the check for a second login of one account waits for it, and an
-// awaited primary login counts as held, so a second one never replaces it. A listed record whose newest measurement
-// failed names the cause on its card, without a reading and beside one. Every address is invented.
+// awaited login keeps the ID it began with, so a second one beside it never takes its place. A listed record whose newest
+// measurement failed names the cause on its card, without a reading and beside one. Every address is invented.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useCallback } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -162,13 +162,13 @@ describe("an organization's login of the second provider", () => {
     expect(screen.queryByTestId('orgmanage.reading')).toBeNull();
   });
 
-  it('counts as the primary one while it is awaited, so a second login gets an ID of its own', async () => {
+  it('is awaited under the ID it began with, and a second login beside it gets another one', async () => {
     const w = await page(async () => undefined);
     await start();
     await waitFor(() => expect(w.d.sent).toHaveLength(1));
-    expect(await w.d.opened(0)).not.toHaveProperty('subscription_id');
-    await w.put(P1, programBody({ email: 'first@example.com' }), { program: true, primary: true });
-    w.unlisted.add(P1);
+    const { subscription_id: id } = (await w.d.opened(0)) as { subscription_id: string };
+    await w.put(id, programBody({ email: 'first@example.com' }), { program: true });
+    w.unlisted.add(id);
     await w.d.respond(0, { step: 'done' }, true);
     await screen.findByTestId('orgprogram.checking');
     fireEvent.click(screen.getByTestId('orgprogram.close'));
@@ -176,10 +176,12 @@ describe("an organization's login of the second provider", () => {
     expect(screen.queryByTestId('orgmanage.empty')).toBeNull();
     await start();
     await waitFor(() => expect(w.d.sent).toHaveLength(2));
-    expect(await w.d.opened(1)).toHaveProperty('subscription_id');
+    const second = (await w.d.opened(1)) as { subscription_id: string };
+    expect(second.subscription_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second.subscription_id).not.toBe(id);
     fireEvent.click(screen.getByTestId('orgprogram.close'));
     w.unlisted.clear();
-    expect(await screen.findByTestId(`subcard.${P1}`)).toBeVisible();
+    expect(await screen.findByTestId(`subcard.${id}`)).toBeVisible();
     await waitFor(() => expect(screen.queryByTestId('orgmanage.reading')).toBeNull());
   });
 });

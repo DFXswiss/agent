@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, LiteralString
 
 import httpx
 import pytest
@@ -676,16 +676,26 @@ def test_every_refused_reading_of_a_primary_record_is_told_in_every_round(
     run(store_dsn, body)
 
 
-def test_a_primary_record_that_goes_while_it_is_read_is_still_reported_with_its_need(store_dsn: str) -> None:
-    """The need is judged from the body whose token was sent, never from a second read of the cache."""
-
+@pytest.mark.parametrize(
+    ("lost", "told", "dropped"),
+    [
+        # the record opens no second time: the need is judged from the body whose token was sent
+        ("DELETE FROM runner.scope_key", [("unavailable", {"cause": "token_refused", "blocker": "manual"})], False),
+        # the hub knows the record no more (`cache.purge`): the refusal says nothing about what may take its place
+        ("DELETE FROM runner.credential_cache", [], True),
+    ],
+    ids=["key", "record"],
+)
+def test_a_refused_primary_record_whose_key_or_which_itself_goes_while_it_is_read(
+    store_dsn: str, lost: LiteralString, told: list[Any], dropped: bool
+) -> None:
     async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
         store_record(env, "claude_subscription", login_token(NOW + 86_400))
         await cache.fetch(env.context, ALICE, "claude_subscription")
 
         async def answer(_request: httpx.Request) -> httpx.Response:
             async with env.pool.connection() as conn:
-                await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s", (ALICE,))
+                await conn.execute(lost)
             return httpx.Response(401)
 
         primary = SubscriptionPoller(
@@ -694,8 +704,9 @@ def test_a_primary_record_that_goes_while_it_is_read_is_still_reported_with_its_
             client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(answer)),
         )
         await primary.tick(DESIRED, NOW)
-        wanted = {"cause": "token_refused", "blocker": "manual"}
-        assert needs(await quota_items(env)) == [("unavailable", wanted)]
+        assert needs(await quota_items(env)) == told
+        assert (f"answer_dropped owner={ALICE} status=401" in env.log()) is dropped
+        assert await primary.facts_of(ALICE, 99) is None  # what is read anew opens in neither case
 
     run(store_dsn, body)
 
