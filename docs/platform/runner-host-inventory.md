@@ -541,6 +541,10 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - after a restart of the target's runner no call runs twice, and the source ends an open one with the hub's word on the placement (`PlacedShell`, `remote.Sent`)
     - the tool error says once whether the command ran, did not run or may have run (`manager.CommandLost`), and the VM ends at once
     - a device that becomes unready between its two looks asks the hub before it refuses (`WorkVms.obtain`)
+  - Covered by, seventh part, a stopped VM keeps its disk: pull request #3455, the hub ([contracts/changes/ML-18-STOPPED-PLACEMENTS.md](../../contracts/changes/ML-18-STOPPED-PLACEMENTS.md))
+    - the state `stopped` with `kept_until` (hub migration `20261227192456_work_placement_stopped`), `stop` and `resume` of `agent_hub/workplace/store.py` and the job `workplace.kept`
+    - the runner's part is released only after every hub runs this one: an older hub leaves a stopped placement out of the target's orders, so its disk would be deleted
+    - left, the runner: the source stops and resumes a placed VM instead of ending it (`placed_source.py`, `manager.py`), the target keeps and starts the disk (`placed_target.py`)
   - Left, after the fifth part (each read again at `develop` 7d69364):
     - the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature; the features the runner announces (`agent_runner/sync/ws.py`) do not name it
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))
