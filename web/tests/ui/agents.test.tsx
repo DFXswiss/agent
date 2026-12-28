@@ -4,7 +4,7 @@
 // agent, never used), no orchestrator,
 // the `?agent=` hint, the dialogs of "Disconnect" and "Disconnect all agents" with a refused attempt, and the account
 // audit with its agent markers.
-import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -563,10 +563,9 @@ describe('AgentsSection', () => {
       },
     });
     mount(w, <AccountCards />, '/settings/activity');
-    expect(await screen.findByTestId('agents.activity.load-failed')).toHaveAttribute('data-code', 'unavailable');
-    cleanup();
+    expect(await screen.findByTestId('agents.activity.failed')).toHaveAttribute('data-code', 'unavailable');
     fail = false;
-    mount(w, <AccountCards />, '/settings/activity');
+    fireEvent.click(screen.getByTestId('agents.activity.reload'));
     expect(await screen.findByTestId('agents.activity.empty')).toHaveTextContent('No security activity yet.');
   });
 

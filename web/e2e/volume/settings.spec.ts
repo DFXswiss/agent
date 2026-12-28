@@ -294,7 +294,7 @@ for (const [list, id] of BILLING_LISTS)
         page
           .getByTestId(`billing.list.${list}.empty`)
           .or(page.getByTestId(`billing.list.${list}.rows`))
-          .or(page.getByTestId('billing.load-failed')),
+          .or(page.getByTestId('billing.list.failed')),
       primary: (page) => page.getByTestId(`billing.list.${list}.back`),
       also: [`list:${id}`],
     });
