@@ -270,13 +270,14 @@ def test_a_placed_run_whose_record_cannot_be_read_ends_with_the_restart_and_its_
     assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "restart")]
 
 
-@pytest.mark.parametrize("record", ["unreadable", "missing", "never written"])
+@pytest.mark.parametrize(("record", "lasted"), [("unreadable", 0), ("missing", 5000), ("never written", 0)])
 def test_a_placed_run_that_ended_with_the_restart_never_starts_again_on_the_device_of_its_session(
-    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, record: str
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, record: str, lasted: int
 ) -> None:
     """The run ends `restart` for want of its record, and by the operation's next attempt the switch is off. Red before:
     that attempt ran the command a second time, on the session's own device; then its answer lost the resources and the
-    duration the run's row has."""
+    duration the run's row has. Only the look at the runs of the runner before (`reconcile`) measures that duration
+    (`lasted`); a run that ends without a result of its target has 0 there."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     runs_on(scene)
     write = runkeep._write
@@ -309,9 +310,9 @@ def test_a_placed_run_that_ended_with_the_restart_never_starts_again_on_the_devi
     assert (result["state"], result["reason"], result["tail"]) == ("error", "vm_lost", MAY_HAVE_RUN)
     assert scene[DEVICE_A].world.started == []
     ((run_id, stored, resources),) = rows(scene[DEVICE_A], "SELECT run_id, result, resources FROM runner.test_run")
-    assert (run_id, stored["reason"], stored["duration_ms"]) == (result["run_id"], "restart", 5000)
+    assert (run_id, stored["reason"], stored["duration_ms"]) == (result["run_id"], "restart", lasted)
     assert resources["cpus"] == PARAMS["cpus"]  # ADR-390 section 6: every run says its resources
-    assert (result["resources"], result["duration_ms"]) == (resources, 5000)
+    assert (result["resources"], result["duration_ms"]) == (resources, lasted)
 
 
 def next_runner(devices: dict[str, Device], before: Runs) -> Runs:
