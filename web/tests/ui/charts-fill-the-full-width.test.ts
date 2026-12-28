@@ -316,32 +316,46 @@ const capped = (texts: string[]): string[] => {
   return unique.length > ALTERNATIVES ? [unique.join(' ')] : unique;
 };
 
-/** A value of an attribute by what it says: the text of a string, else its place in the file. */
-const valueKey = (value: ts.Expression): string =>
-  ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)
-    ? `'${classKey(value.text)}'`
-    : `${value.pos}:${value.end}`;
+/** Whether an attribute or property holds classes (`className`, `class`), whose order and repetition mean nothing. */
+const CLASS_NAMES = (name: string): boolean => name === 'className' || name === 'class';
 
-/** Alternatives of attribute values, equal ones once (the same values, by `valueKey`); only more than `ALTERNATIVES`
- *  distinct ones are pooled into one. */
-function distinct(found: ts.Expression[][]): ts.Expression[][] {
-  const unique = [...new Map(found.map((values) => [values.map(valueKey).join(','), values])).values()];
+/** A value of an attribute by what it says: a string of classes by its classes alone (`classKey`), any other string
+ *  (a style value: `'1fr 1fr'` is not `'1fr'`, `'0 16px'` is not `'16px 0'`) by its text with runs of white space as
+ *  one, anything else by its place in the file. */
+const valueKey = (value: ts.Expression, classes: boolean): string => {
+  if (!(ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value))) return `${value.pos}:${value.end}`;
+  return `'${classes ? classKey(value.text) : value.text.trim().replace(/\s+/g, ' ')}'`;
+};
+
+/** Alternatives of the values of one attribute or property, equal ones once (the same values, by `valueKey`; classes
+ *  compared as classes only for `className` and `class`); only more than `ALTERNATIVES` distinct ones are pooled into
+ *  one. */
+function distinct(found: ts.Expression[][], classes: boolean): ts.Expression[][] {
+  const key = (values: ts.Expression[]) => values.map((value) => valueKey(value, classes)).join(',');
+  const unique = [...new Map(found.map((values) => [key(values), values])).values()];
   return unique.length > ALTERNATIVES ? [[...new Set(unique.flat())]] : unique;
 }
 
-/** Every combination of one alternative of `left` with one of `right`, each alternative a list of expressions; equal
+/** Every combination of one alternative of `left` with one of `right`, each alternative a list of class values; equal
  *  alternatives once, beyond `ALTERNATIVES` distinct ones pooled into one. */
 function combine(left: ts.Expression[][], right: ts.Expression[][]): ts.Expression[][] {
-  return distinct(left.flatMap((one) => right.map((other) => [...one, ...other])));
+  return distinct(
+    left.flatMap((one) => right.map((other) => [...one, ...other])),
+    true,
+  );
 }
 
-/** The alternatives after a later value of one attribute or property, in source order: each alternative so far with
- *  each option, where a non-empty option replaces the value so far (the later value wins) and an empty one (a spread
- *  without that name, `cond && {…}` whose condition is false) keeps it; equal and empty options once, equal
- *  alternatives once, beyond `ALTERNATIVES` distinct ones pooled into one. */
-function override(found: ts.Expression[][], options: ts.Expression[][]): ts.Expression[][] {
-  const choices = distinct(options);
-  return distinct(found.flatMap((current) => choices.map((option) => (option.length === 0 ? current : option))));
+/** The alternatives after a later value of the attribute or property `name`, in source order: each alternative so far
+ *  with each option, where a non-empty option replaces the value so far (the later value wins) and an empty one (a
+ *  spread without that name, `cond && {…}` whose condition is false) keeps it; equal and empty options once, equal
+ *  alternatives once (`distinct`), beyond `ALTERNATIVES` distinct ones pooled into one. */
+function override(found: ts.Expression[][], options: ts.Expression[][], name: string): ts.Expression[][] {
+  const classes = CLASS_NAMES(name);
+  const choices = distinct(options, classes);
+  return distinct(
+    found.flatMap((current) => choices.map((option) => (option.length === 0 ? current : option))),
+    classes,
+  );
 }
 
 /** The value of the property `name` of an object literal, one list per alternative (empty without one): its own
@@ -357,14 +371,14 @@ function propertyAlternatives(
   let found: ts.Expression[][] = [[]];
   for (const property of object.properties) {
     if (ts.isPropertyAssignment(property) && property.name.getText() === name)
-      found = override(found, [[property.initializer]]);
+      found = override(found, [[property.initializer]], name);
     else if (ts.isShorthandPropertyAssignment(property) && property.name.text === name)
-      found = override(found, [[property.name]]);
+      found = override(found, [[property.name]], name);
     else if (ts.isSpreadAssignment(property) && depth < DEPTH) {
       const options = objectsOf(property.expression, consts).flatMap((inner) =>
         propertyAlternatives(inner, name, consts, depth + 1),
       );
-      if (options.length > 0) found = override(found, options);
+      if (options.length > 0) found = override(found, options, name);
     }
   }
   return found;
@@ -385,13 +399,14 @@ function attributeAlternatives(element: ts.JsxOpeningLikeElement, name: string, 
   for (const item of element.attributes.properties) {
     if (ts.isJsxAttribute(item) && item.name.getText() === name && item.initializer !== undefined) {
       const init = item.initializer;
-      if (ts.isStringLiteral(init)) found = override(found, [[init]]);
-      else if (ts.isJsxExpression(init) && init.expression !== undefined) found = override(found, [[init.expression]]);
+      if (ts.isStringLiteral(init)) found = override(found, [[init]], name);
+      else if (ts.isJsxExpression(init) && init.expression !== undefined)
+        found = override(found, [[init.expression]], name);
     } else if (ts.isJsxSpreadAttribute(item)) {
       const options = objectsOf(item.expression, consts).flatMap((object) =>
         propertyAlternatives(object, name, consts),
       );
-      if (options.length > 0) found = override(found, options);
+      if (options.length > 0) found = override(found, options, name);
     }
   }
   return found;
@@ -1400,6 +1415,16 @@ describe('every chart fills the full width (ADR-3757)', () => {
       [
         "<div className={`${row ? 'flex' : 'flex flex-col'} ${a ? 'gap-2' : 'gap-2'} ${b ? 'gap-2' : 'gap-2'} ${c ? 'gap-2' : 'gap-2'} ${d ? 'gap-2' : 'gap-2'} ${e ? 'gap-2' : 'gap-2'}`}><Chart id=\"a\" {...props} /><Chart id=\"b\" {...props} /></div>",
         'a row beside other content (flex)',
+      ],
+      // style values that differ only in the order or number of their parts stay apart: a template of two tracks or
+      // one, a margin across the width or along the height
+      [
+        "<div style={{ display: 'grid', ...(wide ? { gridTemplateColumns: '1fr 1fr' } : { gridTemplateColumns: '1fr' }) }}><Chart id=\"a\" {...props} /></div>",
+        'several columns (gridTemplateColumns: 1fr 1fr)',
+      ],
+      [
+        "<div style={{ ...(a ? { margin: '0 16px' } : { margin: '16px 0' }) }}><Chart id=\"a\" {...props} /></div>",
+        'an indentation (margin: 0 16px)',
       ],
       // an array that spreads itself ends, and the chart beside it is still counted
       [
