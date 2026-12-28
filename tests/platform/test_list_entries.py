@@ -509,6 +509,40 @@ def test_an_overrun_holds_its_own_run_alone_however_its_times_are_written(form: 
     assert entries.merged(TESTS, {"a": ran(20, "fail")}, files).rows["a"] == ran(20, "fail")
 
 
+def test_a_time_of_the_list_file_in_another_form_is_written_anew(made: List) -> None:
+    """The checks read the form with `Z` alone, so the entry that writes it stays, also after another call."""
+    content = made.file.read_text(encoding="utf-8")
+    lines = [line + other_form(UNTIL) if line.startswith("a,") else line for line in content.splitlines()]
+    made.file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert made.held()["a"][-1] == other_form(UNTIL)
+    made.ignore("a", UNTIL, 10)
+    assert made.held()["a"][-1] == UNTIL
+    made.renew("b", 20)
+    assert made.held()["a"][-1] == UNTIL
+
+
+@pytest.mark.parametrize("newer", [False, True])
+def test_an_overrun_the_list_file_repeats_keeps_its_entry_and_holds_no_newer_failure(
+    tmp_path: Path, *, newer: bool
+) -> None:
+    """The measuring run writes the row with its time into the file, which says no reason. Red on the old state: the
+    next call removed the entry with the overrun, and the newer failure stayed ignored."""
+    made = Tests(tmp_path)
+    made.renew("a", 10, bad=True)
+    results.ignore(made.file, "a", UNTIL, at(11), OVER)
+    if newer:
+        other = {file(21): entries.text_of(TESTS, MARK, {"a": ran(20, "fail")})}
+        for name, content in other.items():
+            (entries.folder(made.file) / name).write_text(content, encoding="utf-8")
+    results.store(made.file, results.file_rows(made.file) | {"a": results.Run(*ran(10, "fail", UNTIL))})
+    made.renew("b", 25)
+    assert OVER in "".join(entries.held(made.file).values())
+    if not newer:
+        assert made.held()["a"] == ran(10, "fail", UNTIL)
+        made.renew("a", 30, bad=True)
+    assert made.held()["a"] == ran(30 if not newer else 20, "fail")
+
+
 OVER = "106.2 ms: SELECT 1"
 LONG_OVER = "106.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
 

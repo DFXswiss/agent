@@ -285,13 +285,17 @@ def _one(
         until = "" if values[-1] == TAKEN_BACK else values[-1]
         # one that takes nothing back decides nothing, and neither does one that repeats the list file, unless another
         # entry of the same run says something else and would decide without it
-        of_run = {one[1]: "" if one[2][-1] == TAKEN_BACK else _when(one[2][-1]) for one in says if one[0] == at}
-        same = "" in of_run and set(of_run.values()) == {_when(until)}
+        # (compared as text: the row takes its text from here, and a check reads one form of it alone)
+        of_run = {one[1]: "" if one[2][-1] == TAKEN_BACK else one[2][-1] for one in says if one[0] == at}
+        same = "" in of_run and set(of_run.values()) == {until}
         if any(one[2][-1] not in ("", TAKEN_BACK) for one in says) and (values[-1] == TAKEN_BACK or not same):
             used.add(file)
-        given = _when(values[form.time])
-        if (given, _when(until)) in overruns and given != _when(run[form.time]):
-            until = ""  # given for another run than the newest one
+        given, ends = _when(values[form.time]), _when(until)
+        if (given, ends) in overruns:
+            # the list file says no reason, so without its entry the overrun would hold every later failure
+            used |= {one[1] for one in says if one[0] == at and _when(one[2][-1]) == ends}
+            if given != _when(run[form.time]):
+                until = ""  # given for another run than the newest one
     return (*run[:-1], until), used - {""}
 
 
