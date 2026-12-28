@@ -22,11 +22,22 @@
 //   (`basis-full`, `w-full`) is no part of the row;
 // - a cell of a table: `<td>`, `<th>`, `role="cell"`, `role="gridcell"`;
 // - a fractional width: `w-<a>/<b>` or `basis-<a>/<b>` below one, `w-[<n>%]`, `basis-[<n>%]` or `max-w-[<n>%]` below
-//   100 %, and the style `width`, `flexBasis` or `maxWidth` in percent below 100.
+//   100 %, and the style `width`, `flexBasis` or `maxWidth` in percent below 100;
+// - an alignment that narrows it: in a flex column `items-start|center|end|baseline` of the column or `self-…` of the
+//   child the chart stands in, in a grid `justify-items-…`/`place-items-…` or `justify-self-…`/`place-self-…`, unless
+//   that child takes the full width (`w-full`, or `self-stretch` in a column); in a row `items-*` and `self-*` align
+//   heights only and are allowed;
+// - an indentation between the chart and its content area: a margin or padding on one side across the width (`ml-*`,
+//   `mr-*`, `ms-*`, `me-*`, `pl-*`, `pr-*`, `ps-*`, `pe-*`, also `auto`); the insets of both sides (the card's, the page's)
+//   are allowed.
 //
 // Every class is read with or without a variant (`lg:grid-cols-2` fails as `grid-cols-2` does), from the strings of
 // `className` or `class`, also in a template, a condition or a constant string of the same file. Each offending
 // element is named once per kind, however many charts it holds.
+//
+// The rows of the chat timeline render their items through the chat-item registry (another file): an item that can
+// show a chart declares it (`ChatItem.charts`) and its row is never indented, also a subagent's (`Timeline.tsx`,
+// covered by `testrun.test.tsx`).
 //
 // It leaves to the review: a wrapper in another file (a page that puts a
 // chart component of another file into a grid, as the costs overview did), a class that comes from a prop, a function
@@ -336,8 +347,31 @@ function chartTags(file: ts.SourceFile): ReadonlySet<string> {
   return tags;
 }
 
-/** The kinds of place that put a chart beside other content (module comment). */
-type Kind = 'columns' | 'row' | 'cell' | 'fraction';
+/** The kinds of place that put a chart beside other content or narrow it (module comment). */
+type Kind = 'columns' | 'row' | 'cell' | 'fraction' | 'narrow' | 'inset';
+
+/** A flex column (`flex`/`inline-flex` with `flex-col`) or a grid: the containers whose alignment can narrow a child. */
+const container = (classes: readonly Token[]): 'column' | 'grid' | null => {
+  if (classes.some((token) => token.base === 'grid' || token.base === 'inline-grid')) return 'grid';
+  const flex = classes.some((token) => token.base === 'flex' || token.base === 'inline-flex');
+  const column = classes.some((token) => token.base === 'flex-col' || token.base === 'flex-col-reverse');
+  return flex && column ? 'column' : null;
+};
+
+/** The alignments that make a child narrower than its container across its width: in a flex column the cross axis
+ *  (`items-*`, `self-*`), in a grid the inline axis (`justify-items-*`, `justify-self-*`, `place-*`). */
+const NARROWS = {
+  column: { container: /^items-(start|center|end|baseline)$/, child: /^self-(start|center|end|baseline)$/ },
+  grid: {
+    container: /^(justify-items|place-items)-(start|center|end)$/,
+    child: /^(justify-self|place-self)-(start|center|end)$/,
+  },
+} as const;
+
+/** A margin or padding on one side across the width (`ml-4`, `pl-4`, `ms-2`, `mr-auto`): an indentation between a
+ *  chart and its content area. The insets of both sides (`px-4`, `p-4`, the card's and the page's) are not one, and a
+ *  negative margin indents nothing. */
+const INDENT = /^(ml|mr|ms|me|pl|pr|ps|pe)-(?!0$)/;
 
 /** Why the element `outer` puts the chart `chart` beside other content, per kind; `child` is the child of `outer` the
  *  chart stands in (null when the chart is given to `outer` as a prop), `repeated` whether a callback between them
@@ -391,6 +425,32 @@ function placeOffences(
     });
     if (styled.length > 0) found.push({ kind: 'fraction', what: `a fractional width (${styled[0]!})` });
   }
+  // a column or grid that narrows the child the chart stands in, by its own alignment or the child's; a child of the
+  // full width (`w-full`, or `self-stretch` in a column) is not narrowed
+  const box = container(classes);
+  if (box !== null) {
+    const opening =
+      child !== null && ts.isJsxElement(child)
+        ? child.openingElement
+        : child !== null && ts.isJsxSelfClosingElement(child)
+          ? child
+          : null;
+    const own = opening === null ? [] : tokens(opening, consts);
+    const full = own.some(
+      (token) =>
+        token.variant === '' && (token.base === 'w-full' || (box === 'column' && token.base === 'self-stretch')),
+    );
+    const narrow = full
+      ? undefined
+      : (own.find((token) => NARROWS[box].child.test(token.base)) ??
+        classes.find((token) => NARROWS[box].container.test(token.base)));
+    if (narrow !== undefined) {
+      const what = box === 'column' ? 'a flex column' : 'a grid';
+      found.push({ kind: 'narrow', what: `${what} that narrows it (${narrow.name})` });
+    }
+  }
+  const indent = classes.find((token) => INDENT.test(token.base));
+  if (indent !== undefined) found.push({ kind: 'inset', what: `an indentation (${indent.name})` });
   return found;
 }
 
@@ -543,6 +603,31 @@ describe('every chart fills the full width (ADR-3757)', () => {
       ],
       // a prop that takes the chart: the element that gets it encloses it
       ['<Card className="grid-cols-2" body={<Chart id="a" {...props} />} />', 'a grid of several columns'],
+      // a flex column or a grid that narrows it: by its own alignment, from a breakpoint, or by the child's
+      [
+        '<div className="flex flex-col items-start gap-1"><button type="button">Open</button><Chart id="a" {...props} /></div>',
+        'a flex column that narrows it (items-start)',
+      ],
+      ['<div className="flex flex-col md:items-center"><Chart id="a" {...props} /></div>', '(md:items-center)'],
+      [
+        '<div className="flex flex-col"><div className="self-center"><Chart id="a" {...props} /></div></div>',
+        'a flex column that narrows it (self-center)',
+      ],
+      [
+        '<div className="grid justify-items-center"><Chart id="a" {...props} /></div>',
+        'a grid that narrows it (justify-items-center)',
+      ],
+      // a component of the same file that renders a chart, given to a column that narrows its items
+      [
+        'function Panel() { return <div className="flex w-full flex-col"><Chart id="a" {...props} /></div>; }\n<div className="flex flex-col items-start"><button type="button">Open</button><Panel /></div>',
+        '<Panel> stands in a flex column that narrows it (items-start)',
+      ],
+      // an indentation between the chart and its content area: a subagent's chat row, a padding on one side
+      [
+        '<li className="ml-4 border-l-2 border-gray-200 pl-4 sm:ml-8"><Chart id="a" {...props} /></li>',
+        'an indentation (ml-4)',
+      ],
+      ['<div className="pl-6"><LineChart title="t" series={[]} xLabels={[]} /></div>', 'an indentation (pl-6)'],
     ];
     for (const [text, what] of offenders) {
       const found = placeFindings(path, text);
@@ -572,6 +657,15 @@ describe('every chart fills the full width (ADR-3757)', () => {
       '<div className="w-[100%]"><Chart id="a" {...props} /></div>',
       'function Row() { return <div className="grid grid-cols-2"><span /><span /></div>; }\n<div className="grid lg:grid-cols-2"><Row /><Row /></div>\n<Chart id="a" {...props} />',
       '<div className="grid grid-cols-2"><Chartist /><ChartOf /></div>',
+      // a column that aligns its items but the chart's child takes the full width; the alignment of a row; a grid's
+      // block axis; the insets of both sides (a card's); a negative margin; an indentation beside the chart
+      '<div className="flex flex-col items-start"><button type="button">Open</button><div className="w-full"><Chart id="a" {...props} /></div></div>',
+      '<div className="flex flex-col items-start"><button type="button">Open</button><div className="self-stretch"><Chart id="a" {...props} /></div></div>',
+      '<div className="flex items-center"><Chart id="a" {...props} /></div>',
+      '<div className="grid items-center"><Chart id="a" {...props} /></div>',
+      '<section className="rounded-lg border border-gray-200 px-4 py-2"><Chart id="a" {...props} /></section>',
+      '<div className="-ml-4 pl-0"><Chart id="a" {...props} /></div>',
+      '<div className="flex flex-col"><span className="ml-auto self-end">x</span><Chart id="a" {...props} /></div>',
     ];
     for (const text of alike) expect(placeFindings(path, text), text).toEqual([]);
     // the shared charts lay out their own parts: the gutter of the line chart is no second column

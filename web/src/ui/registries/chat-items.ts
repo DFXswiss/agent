@@ -13,6 +13,10 @@ export interface ChatItemProps {
 export interface ChatItem {
   readonly kind: string;
   readonly Component: ComponentType<ChatItemProps>;
+  /** The item can show a chart (the memory timeline of a run): its row is never indented, also a subagent's, so the
+   *  chart has the chat column's full width (ADR-3757: no margin, padding or indentation between a chart and its
+   *  content area); the label "Subagent 1.2" still names the subagent. */
+  readonly charts?: true;
 }
 
 const itemModules: ModuleMap = import.meta.glob('../chat-items/*.tsx', { eager: true });
