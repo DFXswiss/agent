@@ -18,6 +18,9 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import pytest
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
 from tests.platform.hub.capacity.test_moves import Moves
@@ -50,23 +53,46 @@ def _stored(moves: Moves) -> int:
     return int(found)
 
 
-def test_no_call_of_a_placed_run_waits_for_the_audit_lock_with_the_first_row_of_its_key(scene: Moves) -> None:
+class Answered:
+    """The HTTP requests the hub answered to the last byte, counted around its whole application."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.count = 0
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def counted(message: Message) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                self.count += 1
+
+        await self.app(scope, receive, counted)
+
+
+def test_no_call_of_a_placed_run_waits_for_the_audit_lock_with_the_first_row_of_its_key(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
     hub = scene.desk.hub
+    stack = hub.app.middleware_stack
+    assert stack is not None
+    answered = Answered(stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", answered)
     stored: dict[str, list[int]] = {}
     source = scene.fleet.client(scene.short)
     _, session = scene.task(state="working")
 
     def held(name: str, client: Any, path: str, body: dict[str, Any], *, status: int = 200) -> dict[str, Any]:
-        """One request answered while a writer holds the audit lock, writing the first row of its key, which is stored
-        to wait for its place. Counted per request: a placing poll beside a pass of the sweeper may store its row as
-        well."""
+        """Exactly one request answered while a writer holds the audit lock, writing the first row of its key, which is
+        stored to wait for its place. The rows are counted per request: a placing poll beside a pass of the sweeper may
+        store its row as well."""
         _first_rows(hub.app.state.hub.read_log)
         with ThreadPoolExecutor(max_workers=1) as worker, hub.pool.connection() as writer, writer.transaction():
             writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            rows = _stored(scene)
+            before, rows = answered.count, _stored(scene)
             answer = worker.submit(client.post, path, json=body).result(timeout=ANSWERED_S)
             stored.setdefault(name, []).append(_stored(scene) - rows)
         assert answer.status_code == status, (name, answer.text)
+        assert answered.count == before + 1, name
         return dict(answer.json())
 
     def placement(ticket: int) -> tuple[str, dict[str, Any], Any]:
@@ -94,7 +120,7 @@ def test_no_call_of_a_placed_run_waits_for_the_audit_lock_with_the_first_row_of_
     assert len(stored) == 7
     # each of them stored its one row instead of waiting for the lock
     assert stored == dict.fromkeys(stored, [1] * ROUNDS)
-    readwait.chain_all(hub.pool)
+    hub.flush_read_log()  # after a pass of the sweeper that may run now, which holds the audit lock
     with hub.pool.connection() as connection:
         assert readwait.status(connection)["waiting"] == 0
         assert verify_chain(connection).ok
