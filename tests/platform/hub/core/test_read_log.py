@@ -736,10 +736,10 @@ def test_no_repeat_row_names_a_lazy_first_row_that_is_not_there(
     waits: bool,
 ) -> None:
     """PR-3797 finding B: a lazy first row lost in a crash of the database, whose `seq` or waiting `id` another row
-    took, before the flushing thread of the orders found it missing. The transaction that writes the repeats checks the first
-    row itself (`ReadLog._lost`) and drops the repeats of that window, named in the log, on the sweep, for a window
-    ended early beyond `max_keys` and in the final flush of a stop; appended to the chain or stored to wait for their
-    place (`_store_repeats`). The repeats of a first row that is there are written."""
+    took, before the flushing thread of the orders found it missing. The transaction that writes the repeats checks the
+    first row itself (`ReadLog._lost`) and drops the repeats of that window, named in the log, on the sweep, for a
+    window ended early beyond `max_keys` and in the final flush of a stop; appended to the chain or stored to wait for
+    their place (`_store_repeats`). The repeats of a first row that is there are written."""
     if waits:  # the audit lock is found held: the first rows and the repeat rows wait for their place
         monkeypatch.setattr(readlog, "try_append_audits", lambda _connection, _rows: None)
     now = [0.0]
