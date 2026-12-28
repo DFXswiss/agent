@@ -311,9 +311,12 @@ Today's mechanism of item 7 is the model, and four of its properties need a chan
 3. **Unknown is a state of its own.**
    A list is empty, listed, unknown or disputed.
    A list nobody published is unknown: neither empty, which would open every repository, nor silently nothing, which would stop the workgroup's work.
-   An admin may enter the list of such a workgroup by hand, and RA-05 waits until no list is unknown or disputed and an admin has confirmed the newest version of every workgroup (section 10.2 of the specification).
-   The migration assigns only what an admin confirmed in the newest confirmation of the workgroup, also when a list is unknown or disputed again by then.
-   It never assigns what an admin excluded later, what the newest published list no longer names, or anything new since the confirmation; section 10.3 of the specification defines how a changed list is handled.
+   An admin may enter the list of such a workgroup by hand, and RA-05 waits until no list is unknown or disputed and every workgroup that is not archived has a confirmation by an admin, of any version (section 10.2 of the specification).
+   A later change of the list, of the use or of the exclusions never requires a new confirmation.
+   The migration applies the newest confirmation of each workgroup, without what an admin excluded later and without what the newest published list no longer names (section 10.3 of the specification).
+   An empty list still names everything, so it takes nothing out.
+   What is new since the confirmation is not assigned, only reported to the admins.
+   A repository first used after the confirmation waits for an admin's release: from the cutover on the task is held with an access request.
    Use alone assigns nothing, and assignments admins made independently stay.
 4. **An empty list is more than the reach of the App.**
    A workgroup with an empty list also works on repositories it reaches only through a person's own account (item 25), and the list of the organization's installations does not contain them.
@@ -339,7 +342,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   RA-01 therefore reads the installations itself and stores the ID of each repository.
 - The proposal is kept in `hub.repository_cutover_proposal`, one row per workgroup and name, with the reason of each entry and with what an admin took out (section 2.9 of the specification).
   The state of a workgroup's list and the counts of its entries are stored in `hub.repository_cutover_count`.
-  What an admin confirmed is kept in `hub.repository_cutover_confirmation`, one row per confirmed version, and the migration applies nothing else.
+  What an admin confirmed is kept in `hub.repository_cutover_confirmation`, one row per confirmation; the newest one of a workgroup is the source of the migration, which assigns nothing outside it.
 - A name of a list without a record is not assigned, and the admins see it as unresolved.
 
 ### Items 8 to 14: merging, releasing and checks
@@ -1368,7 +1371,7 @@ They are decisions of the platform's design, and none is the owner's.
 The specification carries them out; where it goes further, its section 12 names the decision.
 
 1. Any person with `wg:write` who holds the key, and any admin, may publish the list for the cutover, not only the author of the last settings event.
-2. A list nobody published is a state of its own, an admin may enter it by hand, and RA-05 waits for it.
+2. A list nobody published is a state of its own, an admin may enter it by hand, and RA-05 waits for it and for one confirmation of every workgroup that is not archived.
 3. The proposal for an empty list also contains the repositories the workgroup verifiably used; like every entry, they are assigned only when an admin confirmed them.
 4. Rules without an order of strictness are chosen by an admin before the cutover, and are never picked by the hub.
 5. Merge grants and merge orders are permissions, so every open one is kept, and its wider effect is named.
