@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-26), on the owner's orders of 2026-12-25.
 Amended on 2026-12-27 by [ADR-3234](3234-ignored-measurements-and-tests-per-repository.md): the table of the ignored per repository, and point 11.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the page shows and counts only the owner's repositories its reader reaches, and an owner is known to a reader who reaches at least one of them; `missing.repos` counts only for admins (points 2, 3 and 11).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no

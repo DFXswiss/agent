@@ -272,7 +272,6 @@ const GROW = [
   'button[data-testid="chat.earlier"]',
   'button[data-testid="notifications.more"]',
   'button[data-testid="operations.more"]',
-  'button[data-testid="audit.more"]',
 ];
 /** Every usable window control. */
 const ANY_GROW = GROW.map((control) => `${control}:not([disabled])`).join(', ');

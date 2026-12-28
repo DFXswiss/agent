@@ -432,6 +432,106 @@ describe('the own subscriptions of both providers in one list', () => {
   });
 });
 
+describe('the first own subscriptions of the landing page', () => {
+  const FIRST = '/v1/me/subscriptions?shared=brief&list=one&part=subscriptions&sort=attention&limit=10';
+  const seat = (index: number) => `0190f000-0000-7000-8000-0000000008${String(index).padStart(2, '0')}`;
+  const ONCE = { shown: null, onPart: () => undefined, live: () => true };
+
+  it('are at most ten in the order of the hub, what waits for a person first, with the numbers of all', async () => {
+    const { t, hub } = await world();
+    for (let index = 0; index < 12; index += 1)
+      await hub.add(seat(index), body(), { reading: reading(index, index === 3) });
+    const { seen, reading: read } = parts();
+    const found = await loadOwnManaged(t.context, read, true);
+    expect(found.items.map((item) => item.id)).toEqual([3, 11, 10, 9, 8, 7, 6, 5, 4, 2].map(seat));
+    expect(found).toMatchObject({ whole: true, failed: null, numbers: { total: 12, waiting: 1 } });
+    // the numbers are the hub's, so they are there before every record is read
+    expect(seen[0]).toMatchObject({ whole: false, numbers: { total: 12, waiting: 1 } });
+    expect(t.client.of(LIST).map((call) => call.target)).toEqual([FIRST]);
+  });
+
+  it('are those of the whole list of a hub without pages of it, which counts no waiting ones', async () => {
+    const w = await manageWorld({ older: true });
+    for (let index = 0; index < 11; index += 1) await w.put(seat(index), body(), { own: true });
+    w.needs.set(seat(4), { cause: 'token_refused', blocker: 'manual', since: TS });
+    const found = await loadOwnManaged(w.t.context, ONCE, true);
+    expect(found.items.map((item) => item.id)).toEqual([4, 0, 1, 2, 3, 5, 6, 7, 8, 9].map(seat));
+    expect(found.numbers).toEqual({ total: 11, waiting: null, unlisted: null });
+    expect(w.t.client.of(LIST)[0]!.target).toBe(FIRST);
+  });
+
+  it('keep the login whose need an older hub names later than the list, also behind ten others', async () => {
+    const w = await manageWorld({ older: true });
+    for (let index = 0; index < 11; index += 1) await w.put(seat(index), body(), { own: true });
+    await w.put(MINE, programBody(), { own: true, program: true, primary: true });
+    w.needs.set(MINE, { cause: 'token_refused', blocker: 'manual', since: TS });
+    const found = await loadOwnManaged(w.t.context, ONCE, true);
+    expect(found.items).toHaveLength(10);
+    expect(states(found)[0]).toEqual([MINE, 'login_needed']);
+    expect(found.numbers).toEqual({ total: 12, waiting: null, unlisted: null });
+  });
+
+  it('hold one with an open form that they no longer name, read again by its ID', async () => {
+    const { t, hub } = await world();
+    for (let index = 1; index <= 10; index += 1) await hub.add(seat(index), body({ name: `Seat ${index}` }));
+    const shown = await loadOwnManaged(t.context, ONCE, true);
+    await hub.add(seat(11), body());
+    await hub.add(seat(1), body({ name: 'Anew' }));
+    const open = (): ReadonlySet<string> => new Set([seat(1), seat(5)]);
+    const read = async (forms = open) => {
+      const { seen, reading: kept } = parts(shown);
+      return { seen, found: await loadOwnManaged(t.context, { ...kept, readAt: 2 }, true, forms) };
+    };
+    const { seen, found } = await read();
+    // also that one says when its read was started, else no write of it would ever be proved
+    expect(found.items.map((item) => item.readAt)).toEqual(Array(11).fill(2));
+    expect(found.items.map((item) => item.id)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(seat));
+    expect(found.items.at(-1)).toMatchObject({ name: 'Anew', status: 'logged_in', reading: null });
+    // it never goes away meanwhile, so its card and what was typed there stay
+    expect(seen.every((part) => part.items.some((item) => item.id === seat(1)))).toBe(true);
+    // without an open form there is none beside the ten
+    expect((await read(() => new Set())).found.items).toHaveLength(10);
+    // a form that opens while the records are read counts as well
+    let late: ReadonlySet<string> = new Set();
+    const opens = (done: () => void) => {
+      late = open();
+      done();
+    };
+    hub.heldGet.set(seat(9), { then: opens } as unknown as Promise<unknown>);
+    expect((await read(() => late)).found.items.at(-1)).toMatchObject({ id: seat(1), name: 'Anew' });
+    hub.heldGet.clear();
+    // one that cannot be read is no verdict, one that is gone or belongs to somebody else now stands there no more
+    hub.failGet.set(seat(1), new HubError('unavailable', 503));
+    const failed = (await read()).found;
+    expect(failed.items.at(-1)).toMatchObject({ id: seat(1), status: 'unchecked', code: 'unavailable', name: null });
+    expect(unreadCode(failed)).toBe('unavailable');
+    hub.failGet.clear();
+    hub.rows.get(seat(1))!.owner = ORG;
+    expect((await read()).found.items.map((item) => item.id)).not.toContain(seat(1));
+  });
+
+  it('say of one with an open form that its need is not known while more wait than they name', async () => {
+    const { t, hub } = await world();
+    for (let index = 1; index <= 10; index += 1) await hub.add(seat(index), body({ name: `Seat ${index}` }));
+    const shown = await loadOwnManaged(t.context, ONCE, true);
+    for (let index = 2; index <= 12; index += 1) await hub.add(seat(index), body(), { reading: reading(50, true) });
+    const found = await loadOwnManaged(t.context, parts(shown).reading, true, () => new Set([seat(1)]));
+    expect(found.numbers).toEqual({ total: 12, waiting: 11, unlisted: [] });
+    expect(found.items.at(-1)).toMatchObject({ id: seat(1), status: 'unchecked', code: null, name: 'Seat 1' });
+    expect(unreadCode(found)).toBeNull();
+  });
+
+  it('fail with the code of a hub that cannot answer, which is asked no second time', async () => {
+    const { t } = await world();
+    t.client.on(LIST, unavailable);
+    const found = await loadOwnManaged(t.context, ONCE, true);
+    expect(found).toEqual({ items: [], whole: false, failed: 'unavailable' });
+    expect(t.client.of(LIST)).toHaveLength(1);
+    t.client.on(LIST, () => ({ subscriptions: 'none', total: 3 }));
+    expect(await loadOwnManaged(t.context, ONCE, true)).toMatchObject({ items: [], failed: 'unavailable' });
+  });
+});
+
 describe('the state of the own login of the second provider', () => {
   it('is "not logged in" without a token', async () => {
     const { t, hub } = await world();

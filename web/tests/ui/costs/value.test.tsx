@@ -3,11 +3,11 @@
 // and orders of the chosen view, the comparison of both prices per million tokens and the factor (or the hub's reason
 // why there is none), the spread before the exact recording, the people and tasks with "Show all", the models and the
 // course on request, the way to the assumptions and, while the cost monitoring is on, to its page of the same figure;
-// the full lists of tasks, people and models with the hub's orders, search, cut and empty lines; the assumptions page
-// with the tiers and the prices per tier an admin saves (and the page reads again) and a member reads, one list per
-// provider with every plan of it; the counted subscriptions, titled by their address with the owner below, whose tier an
-// admin chooses; what was typed, saved or refused for one organization, which is none of the next; loading, failure, refusal
-// and the German texts.
+// the full lists of tasks, people and models with the hub's orders, search and empty lines, read on page by page; the
+// assumptions page with the tiers and the prices per tier an admin saves (and the page reads again) and a member reads,
+// one list per provider with every plan of it; the counted subscriptions, titled by their address with the owner below,
+// whose tier an admin chooses; what was typed, saved or refused for one organization, which is none of the next; loading, failure,
+// refusal and the German texts.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PLANS, TIERS } from '../../../src/core/costs/value';
@@ -32,6 +32,7 @@ import {
   writtenOf,
 } from './value-world';
 import { showPage } from './world';
+import { readOn } from '../reach';
 
 // the canvas chart is drawn in the browser specs; here it names its series and its value axis
 vi.mock('../../../src/ui/charts/UPlotChart', () => ({
@@ -446,7 +447,7 @@ describe('the full lists', () => {
       expect(infoTexts('value.info')).toEqual(['Both are comparison values: nothing is charged.']);
       const first = paramsOf(gets()[0]!.target);
       expect(first[`${list}_sort`]).toBe('subscription_desc');
-      if (list !== 'models') expect(first[list]).toBe('all');
+      expect(first.part).toBe(list);
       expect(screen.getByTestId(`value.${list}.page.back`)).toHaveAttribute('href', `${VALUE}?period=30d`);
       fireEvent.change(screen.getByTestId(`value.${list}.page.sort`), { target: { value: sort } });
       await waitFor(() => expect(paramsOf(gets().at(-1)!.target)[`${list}_sort`]).toBe(sort));
@@ -470,13 +471,21 @@ describe('the full lists', () => {
     expect(options.slice(0, 4)).toEqual(['api_desc', 'api_asc', 'tokens_desc', 'tokens_asc']);
   });
 
-  it.each(PAGES)('%s: the line of a list the hub cut', async (list) => {
-    open(
+  it.each(PAGES)('%s: reads on with the hub cursor over the span of the first page', async (list, row) => {
+    const { gets } = open(
       `${VALUE}/${list}`,
-      hub(() => answerOf({ [`${list}_truncated`]: true })),
+      hub((target) => {
+        const rows = answerOf()[list] as unknown[];
+        return paramsOf(target).before === 'c2'
+          ? answerOf({ [list]: rows.slice(1) })
+          : answerOf({ [list]: rows.slice(0, 1), next: 'c2' });
+      }),
     );
-    await waitFor(() => expect(screen.getByTestId(`value.${list}.truncated`)).toBeInTheDocument());
-    expect(text(`value.${list}.truncated`)).toMatch(/^The list shows the first (10|1,000) in this order\.$/);
+    await waitFor(() => expect(screen.getAllByTestId(row)).toHaveLength(1));
+    readOn(`value.${list}.page.rows`);
+    await waitFor(() => expect(screen.getAllByTestId(row)).toHaveLength(2));
+    const { from, to } = answerOf();
+    expect(paramsOf(gets()[1]!.target)).toMatchObject({ period: 'range', from, to, part: list, before: 'c2' });
   });
 
   it.each(PAGES)('%s: loading, then the line of a period without rows', async (list) => {
@@ -1058,6 +1067,53 @@ describe('the counted subscriptions and their tiers', () => {
     expect(screen.getByTestId('value.subscriptions.page.back')).toHaveAttribute('href', `${VALUE}/assumptions`);
   });
 
+  it('keeps the further rows read so far when a tier is chosen, and reads as many again', async () => {
+    const rows = answerOf().subscriptions as Record<string, unknown>[];
+    // the hub's list has three pages of one row; the viewer has read two of them
+    const all = [...rows, { ...rows[1]!, subscription_id: '01a26000-0000-7000-8000-00000000000d' }];
+    let days = 1;
+    let gate: Promise<void> = Promise.resolve();
+    let release: () => void = () => undefined;
+    const { gets } = open(
+      PAGE,
+      hub(
+        async (target) => {
+          const from = Number((paramsOf(target).before ?? 'c0').slice(1));
+          const page = { ...all[from]!, active_days: days };
+          await gate;
+          return closed(answerOf({ subscriptions: [page], next: from < 2 ? `c${from + 1}` : null }));
+        },
+        () => {
+          days = 5;
+          gate = new Promise((resolve) => (release = resolve));
+          return writtenOf(0, 1);
+        },
+      ),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(1));
+    readOn('value.subscriptions.page.rows');
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.tier')[1]).toBeEnabled());
+    const before = gets().length;
+    fireEvent.change(screen.getAllByTestId('value.subscription.tier')[1]!, { target: { value: 'pro' } });
+    // the rows stand while they are read again
+    await waitFor(() => expect(gets()).toHaveLength(before + 1));
+    expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2);
+    await act(async () => release());
+    const shown = () => screen.getAllByTestId('value.subscription.days').map((item) => item.textContent);
+    await waitFor(() => expect(shown()).toEqual(['5 days', '5 days']));
+    // both pages were read again, and the third only when the list is scrolled on
+    expect(
+      gets()
+        .slice(before)
+        .map((call) => paramsOf(call.target).before),
+    ).toEqual([undefined, 'c1']);
+    readOn('value.subscriptions.page.rows');
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(3));
+    expect(paramsOf(gets().at(-1)!.target).before).toBe('c2');
+  });
+
   it('titles one by the address of the own list and finds it by that, a closed one by its record ID', async () => {
     const [first, second] = ['01a26000-0000-7000-8000-00000000000a', '01a26000-0000-7000-8000-00000000000b'];
     const row = { key: first, provider: 'claude', source: 'record', primary: false, name: 'Team', status: 'measured' };
@@ -1228,14 +1284,7 @@ describe('the counted subscriptions and their tiers', () => {
     ]);
   });
 
-  it('names the cut of the hub and a period without subscriptions', async () => {
-    open(
-      PAGE,
-      hub(() => answerOf({ subscriptions_truncated: true })),
-      { role: 'admin' },
-    );
-    await waitFor(() => expect(screen.getByTestId('value.subscriptions.truncated')).toBeInTheDocument());
-    cleanup();
+  it('names a period without subscriptions', async () => {
     open(
       PAGE,
       hub(() => answerOf({ subscriptions: [] })),
@@ -1247,14 +1296,17 @@ describe('the counted subscriptions and their tiers', () => {
   });
 
   it('tells a member that only an admin sees the single subscriptions', async () => {
-    open(
+    const { calls } = open(
       PAGE,
       hub(() => fixtureOf('member-without-subscriptions.json')),
+      { role: 'colleague' },
     );
     await waitFor(() => expect(screen.getByTestId('value.subscriptions.none')).toBeInTheDocument());
     expect(text('value.subscriptions.none')).toMatch(
       /^The single subscriptions are shown to an organization admin only/,
     );
+    // the hub would refuse the list: it is not asked
+    expect(calls()).toEqual([]);
   });
 
   it('says while it reads', () => {

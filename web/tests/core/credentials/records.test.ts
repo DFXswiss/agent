@@ -187,6 +187,16 @@ describe('bodies', () => {
       expiresAt: null,
       relogin: 'logged_out',
     });
+    // what a logout writes: the owner's words, the address and the reason; nothing says where the login came from
+    const kept = { relogin: 'logged_out', email: 'own@example.com', name: 'Second' };
+    expect(validBody('openai_subscription', kept)).toBe(true);
+    expect(summarize('openai_subscription', kept)).toEqual({
+      kind: 'openai_subscription',
+      email: 'own@example.com',
+      origin: null,
+      expiresAt: null,
+      relogin: 'logged_out',
+    });
     expect(summarize('mailbox', MAILBOX)).toEqual({
       kind: 'mailbox',
       email: 'claude@example.com',

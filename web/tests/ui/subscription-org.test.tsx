@@ -112,7 +112,7 @@ describe('the list of the organization', () => {
     await screen.findByTestId('orgmanage.list');
     expect(rows('orgmanage.list')).toEqual([P2, P3, P1, A]);
     // the own ones of both providers, too: the ChatGPT login of the own sessions and a further Claude one
-    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE, SEAT]));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT, MINE]));
     expect(within(await card(MINE)).getByTestId('subcard.title')).toHaveTextContent(/^mine@example\.com$/);
     expect(screen.getByRole('list', { name: /^The organization's subscriptions that need/ })).toBeVisible();
     // the only organization is shown at once, without a choice
@@ -297,6 +297,15 @@ describe('the room both lists share on the landing page', () => {
     const all = screen.queryByTestId('orgmanage.overview.show-all');
     expect(all?.getAttribute('href') ?? null).toBe(moreOrg ? `/subscriptions/manage/all?org=${t.org}` : null);
     if (all !== null) expect(all).toHaveTextContent(`Show all ${org}`);
+    // which ones wait stands beside the way to the whole list, whose order is the status
+    if (moreOrg)
+      expect(screen.getByTestId('orgmanage.order')).toHaveTextContent(
+        /^Waiting for a login: 0\.\s*The full list is ordered by status\.$/,
+      );
+    else expect(screen.queryByTestId('orgmanage.order')).toBeNull();
+    // neither list reads more than ten
+    for (const path of ['/v1/me/subscriptions', `/v1/orgs/${t.org}/subscriptions`])
+      for (const { target } of t.client.of(`GET ${path}`)) expect(target).toContain('&sort=attention&limit=10');
     // adding stays on the page
     expect(screen.getByTestId('orgmanage.add')).toBeEnabled();
   });
@@ -307,7 +316,7 @@ describe('the room both lists share on the landing page', () => {
   ])('keeps an open $provider card of the organization when the own list takes its room', async ({ id }) => {
     const w = await page();
     await screen.findByTestId('orgmanage.list');
-    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE, SEAT]));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT, MINE]));
     const open = await act(id, 'edit');
     fireEvent.change(open.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
     // the own list is read again and holds seven now
@@ -320,7 +329,7 @@ describe('the room both lists share on the landing page', () => {
     fireEvent.click((await act(SEAT, 'edit')).getByTestId('subcard.save'));
     // while it is read, the rows of both lists stay
     expect(await screen.findByTestId('submanage.loading')).toBeVisible();
-    expect(rows('submanage.list')).toEqual([MINE, SEAT]);
+    expect(rows('submanage.list')).toEqual([SEAT, MINE]);
     expect(rows('orgmanage.list')).toEqual([P2, P3, P1, A]);
     release();
     await waitFor(() => expect(rows('submanage.list')).toHaveLength(7));
@@ -1896,7 +1905,7 @@ describe('moving a subscription', () => {
     const back = await act(SEAT, 'move');
     expect(back.getByTestId('submove.text')).toHaveTextContent('moves back to you');
     fireEvent.click(back.getByTestId('submove.yes'));
-    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE, SEAT]));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT, MINE]));
     await waitFor(() => expect(rows('orgmanage.list')).not.toContain(SEAT));
     expect(owner(SEAT)).toBe('me');
   });

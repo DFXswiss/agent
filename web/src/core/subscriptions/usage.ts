@@ -22,7 +22,9 @@
 // Per person across every subscription (`people`, `peopleTotal`; the owner's decision of 2026-12-11) the hub computes
 // the consumption in percent of one subscription's quota (`quotaPercent`: the sum of the person's estimated shares;
 // 100 = one full window of one subscription), its share of everybody's consumption and of everybody's tokens, and the
-// subscriptions the person used as the detail; the page shows them as they come, in the hub's order.
+// subscriptions the person used as the detail; the page shows them as they come, in the hub's order. With `&people=`
+// the hub answers with the first people alone, each with at most ten subscriptions, and with the number of the entries
+// and of the unused ones instead of the entries (LISTS-ADMIN): what the overview shows.
 //
 // A chosen span is ordered and its answer fetched (`orders.ts`, SUB-USAGE-ORDER): it can cover 92 days, more than one
 // request may work on.
@@ -73,7 +75,7 @@ export interface PersonUsage extends UsageFigures {
   readonly estimatedPercent: number | null;
   /** The person's sessions on the subscription, the latest use first (only when asked for one subscription). */
   readonly bySession: readonly SessionUse[];
-  /** More sessions than the hub lists (500): the oldest uses were cut. */
+  /** More sessions than were asked for, or than the hub lists (500): the oldest uses were cut. */
   readonly bySessionTruncated: boolean;
 }
 
@@ -113,6 +115,9 @@ export interface PersonSubscription {
   readonly subscriptionId: string;
   /** The provider family as in `SubscriptionUsage.provider`; null when the hub names none (an older one). */
   readonly provider: string | null;
+  /** The sealed address of one of another owner in an answer to `people`, which holds no entry (ADR-1892 section 6e);
+   *  null for an own one, in a whole answer and from an older hub. */
+  readonly address: SealedAddress | null;
   readonly tokens: number;
   /** 0..1: the person's share of the tokens on that subscription. */
   readonly tokenShare: number;
@@ -130,8 +135,10 @@ export interface PersonOverall extends UsageFigures {
   readonly quotaShare: number | null;
   /** 0..1: the person's share of everybody's tokens. */
   readonly tokenShare: number;
-  /** The subscriptions the person used, the largest estimated share first. */
+  /** The subscriptions the person used, the largest estimated share first (at most ten in an answer to `people`). */
   readonly subscriptions: readonly PersonSubscription[];
+  /** How many the person used. */
+  readonly subscriptionsTotal: number;
 }
 
 /** The figures of every person together. */
@@ -142,7 +149,11 @@ export interface PeopleTotal extends UsageFigures {
 
 export interface UsageAnswer {
   readonly period: UsagePeriod;
+  /** The entries; none in an answer to `people`. */
   readonly subscriptions: readonly SubscriptionUsage[];
+  /** How many entries the period has, and how many of them nobody used. */
+  readonly subscriptionsTotal: number;
+  readonly subscriptionsUnused: number;
   /** The people, the most consumed first (the hub's order). */
   readonly people: readonly PersonOverall[];
   readonly peopleTotal: PeopleTotal;
@@ -268,6 +279,7 @@ function personSubscription(value: unknown): PersonSubscription | null {
   return {
     subscriptionId: value.subscription_id,
     provider: typeof value.provider === 'string' ? value.provider : null,
+    address: hubAddress(value.address),
     tokens,
     tokenShare,
     estimatedPercent: estimated,
@@ -287,7 +299,9 @@ function personOverall(value: unknown): PersonOverall | null {
     const use = personSubscription(item);
     return use === null ? [] : [use];
   });
-  return { ...found, userId: value.user_id, quotaPercent, quotaShare, tokenShare, subscriptions };
+  // only an answer that cuts the list names its number
+  const subscriptionsTotal = count(value.subscriptions_total) ?? subscriptions.length;
+  return { ...found, userId: value.user_id, quotaPercent, quotaShare, tokenShare, subscriptions, subscriptionsTotal };
 }
 
 function peopleTotal(value: unknown): PeopleTotal | null {
@@ -324,7 +338,16 @@ export function parseUsage(body: unknown): UsageAnswer {
     named.add(found.userId);
     return [found];
   });
-  return { period: body.period as UsagePeriod, subscriptions, people, peopleTotal: total };
+  return {
+    period: body.period as UsagePeriod,
+    subscriptions,
+    // the whole answer names no number beside its rows
+    subscriptionsTotal: count(body.subscriptions_total) ?? subscriptions.length,
+    subscriptionsUnused:
+      count(body.subscriptions_unused) ?? subscriptions.filter((item) => item.people.length === 0).length,
+    people,
+    peopleTotal: total,
+  };
 }
 
 /** A local calendar day `YYYY-MM-DD` as Unix ms of its local midnight, null when it is no day. */
@@ -354,14 +377,19 @@ export function rangeOf(from: string, to: string): { readonly since: number; rea
   return until > since && until - since <= MAX_DAYS * DAY_MS ? { since, until } : null;
 }
 
-/** The request target of a period (`range` needs the span), of one subscription with the sessions of its people. */
+/** The request target of a period (`range` needs the span), of one subscription with the sessions of its people, at most
+ *  `sessions` of each (without it as many as the hub lists), or of the first `people` alone. */
 export function usageTarget(
   period: UsagePeriod,
   span?: { readonly since: number; readonly until: number },
   subscription?: string,
+  sessions?: number,
+  people?: number,
 ): string {
   const params = new URLSearchParams({ period });
   if (subscription !== undefined) params.set('subscription', subscription);
+  if (subscription !== undefined && sessions !== undefined) params.set('by_session', String(sessions));
+  if (subscription === undefined && people !== undefined) params.set('people', String(people));
   if (period === 'range' && span !== undefined) {
     params.set('since', new Date(span.since).toISOString());
     params.set('until', new Date(span.until).toISOString());
@@ -376,15 +404,18 @@ const unknownParameter = (error: unknown): boolean =>
 /** The hub's answer of a period, of one `subscription` alone with the sessions of its people; a chosen span is ordered
  *  (module comment) until `live` is false. An older hub refuses a parameter it does not know and is asked once more
  *  without it: one before SUB-USAGE-ORDER without the order, one before SUB-USAGE-SESSIONS, which lists the sessions of
- *  every subscription, without `subscription`; the page finds its subscription in the full answer. */
+ *  every subscription, without `subscription`; the page finds its subscription in the full answer. With `people` the
+ *  answer holds the first people alone; there is no second question without it: the client comes with its hub. */
 export async function loadUsage(
   context: RequestsContext,
   period: UsagePeriod,
   span?: { readonly since: number; readonly until: number },
   subscription?: string,
   live: () => boolean = () => true,
+  sessions?: number,
+  people?: number,
 ): Promise<UsageAnswer> {
-  const target = usageTarget(period, span, subscription);
+  const target = usageTarget(period, span, subscription, sessions, people);
   const asks: (() => Promise<unknown>)[] = [
     ...(period === 'range' ? [() => ordered(context, target, live, 'new')] : []),
     () => context.client.request('GET', target),

@@ -36,6 +36,8 @@ PAGES = 10
 REPOS_PER_PASS = 50
 UNNAMED, UNREAD, MISSING = "account_unknown", "right_unread", "right_missing"
 """Why no right is known or enough."""
+AUTHOR, CONFIRMED = ":author", ":confirmed"
+"""The marks of a kind of person beside the role (`Right.kind`)."""
 _NAME = (
     "INSERT INTO hub.github_account (user_id, account_id, named_at) VALUES (%(user)s, %(account)s, %(now)s)"
     " ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, named_at = EXCLUDED.named_at,"
@@ -67,8 +69,12 @@ _REPOS = (
 """The repositories with the accounts the organization's members name now, and when all of them were last read."""
 _KEEP = (
     "INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at) VALUES (%s, %s, %s, %s, %s)"
-    " ON CONFLICT (repo_id, account_id) DO UPDATE SET role = EXCLUDED.role, read_at = EXCLUDED.read_at"
+    " ON CONFLICT (repo_id, account_id) DO UPDATE SET role = EXCLUDED.role, read_at = EXCLUDED.read_at,"
+    " expired_at = NULL"
 )
+_EXPIRE = "UPDATE hub.github_right SET expired_at = %s WHERE expired_at IS NULL AND read_at < %s"
+_SHOWN = _OF.replace("g.role, g.read_at", "CASE WHEN g.expired_at IS NULL THEN g.role END, g.read_at")
+"""The same row as the pages show it: the job `personacts.settle` marks a right that became too old (`expire`)."""
 
 
 @dataclass(frozen=True)
@@ -88,6 +94,11 @@ class Right:
     def refusal(self, needed: str) -> str | None:
         """Why the person may not, None when the right is enough."""
         return None if self.allows(needed) else self.reason or MISSING
+
+    @property
+    def kind(self) -> str:
+        """The kind of person the stored offers know (`KINDS`): the role, or why none is known."""
+        return self.role or str(self.reason)
 
 
 def name(connection: Connection, user: UUID, account: int, now: datetime) -> bool:
@@ -110,6 +121,26 @@ def of(connection: Connection, user: UUID, org: UUID, repo: str, now: datetime) 
     if read_at is None or read_at < now - MAX_AGE:
         return Right(int(account), bool(confirmed), reason=UNREAD)
     return Right(int(account), bool(confirmed), str(role), read_at, None)
+
+
+def shown(connection: Connection, user: UUID, org: UUID, repo: str) -> Right:
+    """The stored right of the person's account as a page shows it (KONZEPT E-101); no write is judged by it."""
+    row = connection.execute(_SHOWN, {"user": user, "org": org, "repo": repo}).fetchone()
+    if row is None:
+        return Right()
+    account, confirmed, role, read_at = row
+    if role is None:
+        return Right(int(account), bool(confirmed), reason=UNREAD)
+    return Right(int(account), bool(confirmed), str(role), read_at, None)
+
+
+def expire(connection: Connection, now: datetime) -> int:
+    """Mark every right that is older than `MAX_AGE`; how many."""
+    return connection.execute(_EXPIRE, (now, now - MAX_AGE)).rowcount
+
+
+KINDS = (Right(), Right(0, reason=UNREAD), *(Right(0, role=role, reason=None) for role in ROLES))
+"""One right of every kind of person, for the offers stored in advance (`offers`); no account has the number 0."""
 
 
 def role_of(item: Any) -> tuple[int, str]:

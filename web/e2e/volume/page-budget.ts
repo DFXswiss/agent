@@ -4,7 +4,8 @@
 // the frame (`requestAnimationFrame`). A visit that takes longer than the bound (100 ms on the desktop, 400 ms on the
 // phone with its CPU ×4), or a request the page waited for that took longer than 50 ms at the hub (`Server-Timing:
 // hub`), both scaled by the slowdown of the test device calibrated in the tab (`speed.ts`), is printed and annotated
-// and fails no test (ADR-3753, `helpers/time-report.ts`). The check fails when the content did not show, when the
+// and fails no test (ADR-3753, `helpers/time-report.ts`); the line `PAGE-TIME` of each visit carries its times, as
+// measured, into the list of the page times, which judges them (`pageTimeLine`). The check fails when the content did not show, when the
 // visit read nothing from the hub or when a request names no hub time.
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { reportTimes } from '../helpers/time-report.ts';
@@ -82,6 +83,23 @@ export function overruns(ms: number | null, waited: readonly Waited[], bound: nu
   return found;
 }
 
+/** The line of a visit for the list of the page times (`scripts/page_times.py`, ADR-3753): the moment of the visit, the
+ *  project, the page, the visit's time and the slowest hub time of its requests, both in ms as measured, never scaled
+ *  by the slowdown of the test device; `-` where the visit gives none (the content did not show, or a request names no
+ *  hub time or there is none). The list judges them at the bounds of 06-web.md section 12.2a. */
+export function pageTimeLine(
+  at: Date,
+  project: string,
+  id: string,
+  ms: number | null,
+  waited: readonly Waited[],
+): string {
+  const times = waited.map((request) => request.hubMs);
+  const known = times.length > 0 && times.every((hubMs) => hubMs !== null);
+  const hub = known ? Math.max(...(times as number[])) : '-';
+  return `PAGE-TIME ${at.toISOString()} ${project} ${id} visit=${ms ?? '-'} hub=${hub}`;
+}
+
 /** Opens `to` through the app's router (the history and its `popstate`, as back and forward do); the page's clock at
  *  that moment. */
 const route = (page: Page, to: string): Promise<number> =>
@@ -150,7 +168,9 @@ export async function checkPageBudget(page: Page, info: TestInfo, id: string, pa
   const factor = await slowdown(page, phone(info) ? PHONE_FACTOR : 1);
   const bound = Math.round(boundOf(info) * factor);
   const hubBound = Math.round(HUB_BUDGET_MS * factor);
+  const at = new Date();
   const { ms, waited } = await inAppVisit(page, path, selector, Math.max(10_000, bound * 20));
+  console.log(pageTimeLine(at, info.project.name, id, ms, waited));
   const found = violations(ms, waited);
   const slow = overruns(ms, waited, bound, hubBound);
   const hub = waited.map((request) => `${request.name} ${request.hubMs ?? '-'} ms`).join(', ');

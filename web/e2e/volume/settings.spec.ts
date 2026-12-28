@@ -1,8 +1,8 @@
 // Volume gate (ADR-086 §4): the pages of the settings registry (ADR-642: the category "Account", the pages "Manage
 // subscriptions" and "Model access" of the category "AI subscriptions", "Organization skills" (ADR-433) and
 // "Credit and usage" of the organization, and the organization's "Task handling" of ADR-1012) and every settings
-// section on its page, for a member of a large org (the security activity of the agents section reads the user's
-// audit).
+// section on its page, for a member of a large org (the security activity reads the user's audit), and the list
+// pages of the cards of these pages.
 import type { Locator, Page } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
 import type { VolumeData } from './data.ts';
@@ -111,12 +111,25 @@ const PAGES: readonly {
 // literal ids: the completeness check reads them from this file (`coversOf`)
 export const COVERS = [
   'route:/settings',
+  'route:/settings/passkeys',
+  'route:/settings/confirmations',
+  'route:/settings/agents',
+  'route:/settings/activity',
   'route:/settings/preferences',
+  'route:/settings/preferences/push',
   'route:/settings/connections',
+  'route:/settings/connections/mailboxes',
+  'route:/settings/connections/mailboxes/workgroups',
   'route:/subscriptions/manage',
   'route:/subscriptions/access',
   'route:/o/:org/skills',
   'route:/o/:org/billing',
+  'route:/o/:org/billing/credits',
+  'route:/o/:org/billing/days',
+  'route:/o/:org/billing/workgroups',
+  'route:/o/:org/billing/people',
+  'route:/o/:org/billing/prices',
+  'route:/o/:org/billing/market-prices',
   'route:/o/:org/settings/task-handling',
   'settings:account',
   'settings:activity',
@@ -139,7 +152,19 @@ export const COVERS = [
   'settings:telegram',
   'settings:vault',
   'settings:work-notifications',
+  'list:billing.credits',
+  'list:billing.days',
+  'list:billing.workgroups',
+  'list:billing.people',
+  'list:billing.prices',
+  'list:billing.market',
+  'list:settings.agents',
+  'list:settings.passkeys',
+  'list:settings.confirmations',
   'list:settings.agents.activity',
+  'list:settings.mailboxes',
+  'list:settings.mailboxes.workgroups',
+  'list:settings.push',
 ];
 
 for (const view of PAGES) {
@@ -161,8 +186,104 @@ for (const view of PAGES) {
         id: `settings:${id}`,
         ready: () => section,
         primary: () => SECTIONS[id]!(page),
-        ...(id === 'activity' && { also: ['list:settings.agents.activity'] }),
       });
     }
   });
 }
+
+test('route:/settings/passkeys', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/passkeys',
+    path: '/settings/passkeys',
+    ready: (page) => page.getByTestId('passkeys.item').first(),
+    primary: (page) => page.getByTestId('passkeys.all.back'),
+    also: ['list:settings.passkeys'],
+  });
+});
+
+// no agent of the member waits for a confirmation (`gaps.ts`, `settings.confirmations`): the page says so
+test('route:/settings/confirmations', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/confirmations',
+    path: '/settings/confirmations',
+    ready: (page) => page.getByTestId('confirmations.none'),
+    primary: (page) => page.getByTestId('confirmations.all.back'),
+  });
+});
+
+test('route:/settings/agents', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/agents',
+    path: '/settings/agents',
+    ready: (page) => page.locator('[data-testid="agents.all"]:not(:has([data-testid="agents.loading"]))'),
+    primary: (page) => page.getByTestId('agents.all.back'),
+    also: ['list:settings.agents'],
+  });
+});
+
+test('route:/settings/activity', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/activity',
+    path: '/settings/activity',
+    ready: (page) => page.getByTestId('agents.activity.row').first(),
+    primary: (page) => page.getByTestId('agents.activity.all.back'),
+    also: ['list:settings.agents.activity'],
+  });
+});
+
+test('route:/settings/preferences/push', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/preferences/push',
+    path: '/settings/preferences/push',
+    ready: (page) => page.locator('[data-testid="push.all"]:not(:has([data-testid="push.devices.loading"]))'),
+    primary: (page) => page.getByTestId('push.all.back'),
+    also: ['list:settings.push'],
+  });
+});
+
+test('route:/settings/connections/mailboxes', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/connections/mailboxes',
+    path: '/settings/connections/mailboxes',
+    ready: (page) => page.locator('[data-testid="mailboxes.all"]:not(:has([data-testid="mailboxes.loading"]))'),
+    primary: (page) => page.getByTestId('mailboxes.all.back'),
+    also: ['list:settings.mailboxes'],
+  });
+});
+
+// the member has no mailbox: the page of a release says that the mailbox is gone
+test('route:/settings/connections/mailboxes/workgroups', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/connections/mailboxes/workgroups',
+    path: '/settings/connections/mailboxes/workgroups?mailbox=0190f000-0000-7000-8000-0000000000a1',
+    ready: (page) => page.getByTestId('mailboxes.failed'),
+    primary: (page) => page.getByTestId('mailboxes.workgroups.back'),
+    also: ['list:settings.mailboxes.workgroups'],
+  });
+});
+
+/** The list pages of the billing, each with the id of its list. */
+const BILLING_LISTS = [
+  ['credits', 'billing.credits'],
+  ['days', 'billing.days'],
+  ['workgroups', 'billing.workgroups'],
+  ['people', 'billing.people'],
+  ['prices', 'billing.prices'],
+  ['market-prices', 'billing.market'],
+] as const;
+
+for (const [list, id] of BILLING_LISTS)
+  test(`route:/o/:org/billing/${list}`, async ({ volume }, info) => {
+    await openView(volume, info, {
+      id: `route:/o/:org/billing/${list}`,
+      path: orgPath(volume.data, `/billing/${list}`),
+      // the volume hub books nothing and has no price list: a page without a row says so
+      ready: (page) =>
+        page
+          .getByTestId(`billing.list.${list}.empty`)
+          .or(page.getByTestId(`billing.list.${list}.rows`))
+          .or(page.getByTestId('billing.load-failed')),
+      primary: (page) => page.getByTestId(`billing.list.${list}.back`),
+      also: [`list:${id}`],
+    });
+  });

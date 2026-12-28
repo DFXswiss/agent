@@ -1,0 +1,49 @@
+{
+  "part": "device",
+  "devices": [],
+  "vms": [],
+  "orgs": [],
+  "summary": {
+    "devices": 1,
+    "online": 1,
+    "paused": 1,
+    "vms": 2,
+    "memory_alarms": 1,
+    "active_vms": 1,
+    "active_sessions": 22
+  },
+  "built_at": "2026-12-25T11:00:00.000Z",
+  "outdated": false,
+  "devices_total": 12,
+  "vms_total": 40,
+  "groups": {
+    "agent": {
+      "total": 0,
+      "attention": false
+    },
+    "pool": {
+      "total": 0,
+      "attention": false
+    },
+    "work": {
+      "total": 0,
+      "attention": false
+    },
+    "ci": {
+      "total": 0,
+      "attention": false
+    },
+    "test_run": {
+      "total": 0,
+      "attention": false
+    },
+    "stopped": {
+      "total": 0,
+      "attention": false
+    },
+    "broken": {
+      "total": 0,
+      "attention": false
+    }
+  }
+}

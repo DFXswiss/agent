@@ -5,20 +5,25 @@
 // - `loadOrgManaged`: ONE request, the one list with its sealed records (`orgList`), then every record of that answer
 //   opened here with the organization's key (`orgKeys`, `entryFrom`), whatever its provider. A record is a
 //   `Subscription` like an own one with its organization (`owned`); one that does not open is `unverifiable` with its
-//   code, or `unchecked` while a log it needs is missing. No token leaves this module.
+//   code, or `unchecked` while a log it needs is missing. No token leaves this module. The landing page reads the
+//   first ones alone (`first`, `orgFirst`): at most ten, what waits for a person first, with the hub's numbers of all.
+//   One whose card has an open form (`open`) and which they no longer name is read again by its ID and stands last.
 // - Two logins of one provider with one account share one quota, which the hub cannot see (`sameAccount`): the later row
-//   names the earlier one (`owned.sameAs`). A login learns its account only at the provider, so once it ended
-//   `refuseSameAccount` compares it and takes a second login of one account back (ADR-1882, "One account, one record");
-//   it names the records it was not compared with (`NotCompared`).
+//   names the earlier one (`owned.sameAs`), among the rows that were read. A login learns its account only at the
+//   provider, so once it ended `refuseSameAccount` compares it and takes a second login of one account back (ADR-1882,
+//   "One account, one record"); it names the records it was not compared with (`NotCompared`).
 // - A subscription whose first measurement has no outcome yet (ADR-1892 section 6d) and one without an address (section
 //   6e, `entryFrom`) is in no list.
 // - `labelManaged`, `mailboxManaged` and `logoutManaged` change an own subscription and an organization's of either
 //   provider alike (`changeSubscription` of `credentials/subscriptions.ts`).
 import { orgKeys } from '../credentials/orgkeys';
 import {
+  beyondList,
   changeSubscription,
   emailOf,
   entryFrom,
+  type FirstNumbers,
+  holdsWaiting,
   type Labels,
   labelSubscription,
   listedProvider,
@@ -26,8 +31,11 @@ import {
   logoutSubscription,
   type Mailbox,
   type Meta,
+  NO_FORMS,
+  type OpenForms,
   openSubscription,
   type Program,
+  readBeyond,
   removeSubscription,
   REVOKE_URL,
   setSubscriptionMailbox,
@@ -38,7 +46,8 @@ import { isRecord } from '../registry';
 import { type RequestsContext, RequestError, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
 import { programAccount } from './addresses';
-import { older, orgList, sealedRecords, type Seen } from './onelist';
+import { older, orgFirst, orgList, sealedRecords, type Seen } from './onelist';
+import type { Reading } from './ownmanage';
 
 /** Where the user ends a login of the second provider there (the platform cannot; `PROGRAM_REVOKE_AT` of the
  *  agent tool). */
@@ -84,6 +93,8 @@ const textOr = (value: unknown): string | null => (typeof value === 'string' ? v
 export interface OrgManaged {
   readonly org: string;
   readonly items: readonly Subscription[];
+  /** Only for the first ones: the hub's numbers of all. */
+  readonly numbers?: FirstNumbers;
   /** A former holder still has the organization's key: an admin rotates it. */
   readonly rotationDue: boolean;
 }
@@ -117,21 +128,31 @@ export function orgRows(body: Record<string, unknown>): OrgRow[] {
   );
 }
 
-/** The organization's subscriptions of both providers as its admin manages them (module comment); `readAt`: when this
- *  read was started (`Subscription.readAt`). */
-export async function loadOrgManaged(context: RequestsContext, org: string, readAt?: number): Promise<OrgManaged> {
-  const body = await orgList(context, org);
+/** The organization's subscriptions of both providers as its admin manages them (module comment), or with `first` the
+ *  first ones and those of `shown` with an open form (`open`); `readAt`: when this read was started
+ *  (`Subscription.readAt`). */
+export async function loadOrgManaged(
+  context: RequestsContext,
+  org: string,
+  first = false,
+  { shown, live, readAt }: Omit<Reading<OrgManaged>, 'onPart'> = { shown: null, live: () => true },
+  open: OpenForms = NO_FORMS,
+): Promise<OrgManaged> {
+  const page = first ? await orgFirst(context, org) : null;
+  const body = page === null ? await orgList(context, org) : page.body;
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || typeof body.rotation_due !== 'boolean')
     throw new HubError('unavailable', 200);
   const rows = orgRows(body);
-  const keys = rows.length === 0 ? [] : await orgKeys(context, org);
+  // asked for each time: a form opens and closes while the list is read
+  const again: Pick<Subscription, 'id'>[] = [];
+  const next = () =>
+    page !== null && live() ? beyondList(shown?.items ?? [], [...rows, ...again], open)[0] : undefined;
+  const keys = rows.length === 0 && next() === undefined ? [] : await orgKeys(context, org);
   const incomplete = logsIncomplete(context.store.getState().orgs, [org]);
   const accounts: { readonly provider: Program; readonly title: string; readonly account: ProgramAccount }[] = [];
   const items: Subscription[] = [];
-  for (const row of rows) {
-    const answer = { owner_id: org, record: row.record };
-    const found = await entryFrom(context, row, answer, keys, incomplete, body.addresses, org);
-    if (found === null) continue;
+  const add = (found: Awaited<ReturnType<typeof entryFrom>>) => {
+    if (found === null) return;
     const { item, body: opened } = found;
     let sameAs: string | null = null;
     // one that holds no login shares no quota
@@ -145,8 +166,20 @@ export async function loadOrgManaged(context: RequestsContext, org: string, read
       if (own !== null) accounts.push({ provider, title: accountTitle(own, item.name), account });
     }
     items.push({ ...item, owned: { org, sameAs }, ...(readAt !== undefined && { readAt }) });
+  };
+  for (const row of rows)
+    add(await entryFrom(context, row, { owner_id: org, record: row.record }, keys, incomplete, body.addresses, org));
+  const settled = page !== null && holdsWaiting(page.waiting, rows.length);
+  for (let before = next(); before !== undefined; before = next()) {
+    again.push(before);
+    add(await readBeyond(context, before, keys, incomplete, settled, org));
   }
-  return { org, items, rotationDue: body.rotation_due };
+  return {
+    org,
+    items,
+    ...(page !== null && { numbers: { total: page.total, waiting: page.waiting, unlisted: page.unlisted } }),
+    rotationDue: body.rotation_due,
+  };
 }
 
 // --- changes ---

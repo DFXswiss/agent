@@ -3,8 +3,8 @@
 // link the hub answers to this reader, newest first, read in pages of 100 as the list is scrolled, each as the row of
 // the task page with the other task's number and title and, for a writer, "Remove". A removal reads the range loaded so
 // far again. A link reads its other task when it is shown; while a search is on, the other tasks of every loaded link
-// are read as well (at most 8 at a time), so the search covers what each row says; a link whose task could not be read
-// just now stays in the search, with the failure and "Read again" above the list. A failed read of a further page is
+// are read as well (at most 8 at a time), so the search covers what each row says; a link whose task or whose title
+// could not be read just now stays in the search, with the failure and "Read again" above the list. A failed read of a further page is
 // said above the list with "Read again", a failed first read instead of the list. "Add link" stays on the task page.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
@@ -12,6 +12,8 @@ import { refuse } from '../../../core/org/batch';
 import type { ListPage } from '../../../core/org/pages';
 import { selectTaskRows } from '../../../core/attention/view';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import type { StoreState } from '../../../core/store/store';
+import { titleUnread } from '../../../core/tasks/list';
 import { LINKS_READ, linkSide, loadLinks, otherTask, type TaskLink } from '../../../core/tasks/links';
 import { FullListPage } from '../../calm/FullListPage';
 import { useQueryParam } from '../../calm/useQuery';
@@ -60,7 +62,8 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
   );
   const list = usePagedList(read, linkId, round);
   const links = list.rows ?? NO_LINKS;
-  useLinkTitles(links);
+  const [attempt, setAttempt] = useState(0);
+  const titlesFailed = useLinkTitles(links, attempt);
   const { removing, code, remove } = useRemoveLink(row.task_id, again);
   const [query] = useQueryParam(SEARCH_KEY);
   const [sort] = useQueryParam(SORT_KEY);
@@ -69,7 +72,6 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
   // what came of these reads by task: until its title is known or refused for good, a link stays in the search, which
   // cannot say yet that it does not match
   const [answers, setAnswers] = useState<ReadonlyMap<string, LinkedRead>>(NO_ANSWERS);
-  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!searching) return;
     let live = true;
@@ -90,8 +92,28 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
   );
   const name = useTaskNames(row.org_id, rows, false);
   const named = useMemo(() => new Map(rows.map((other) => [other.task_id, other])), [rows]);
-  // a task that another read brought meanwhile is known, whatever came of the read here
-  const answerOf = (task: string): LinkedRead | undefined => (named.has(task) ? 'known' : answers.get(task));
+  // a known task whose title is an event that is not read yet: the search cannot say either that it does not match
+  // (one string, the same while nothing of it changed)
+  const untitled = useStore(
+    useCallback(
+      (state: StoreState) =>
+        rows
+          .filter((other) => titleUnread(state, other))
+          .map((other) => other.task_id)
+          .join(' '),
+      [rows],
+    ),
+    app.store,
+  );
+  const untitledTasks = useMemo(() => new Set(untitled.split(' ')), [untitled]);
+  // a task that another read brought meanwhile is known, whatever came of the read here; its title is read on its own
+  const answerOf = (task: string): LinkedRead | undefined => {
+    const other = named.get(task);
+    if (other === undefined) return answers.get(task);
+    if (!untitledTasks.has(task)) return 'known';
+    const refused = titlesFailed.get(other.wg_id);
+    return refused === undefined ? undefined : { code: refused };
+  };
   const unread = (link: TaskLink): boolean => {
     const answer = answerOf(otherTask(link));
     return answer !== 'known' && answer !== 'refused';

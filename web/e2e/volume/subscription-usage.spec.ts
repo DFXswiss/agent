@@ -1,15 +1,15 @@
 // Volume gate (ADR-086 §4) and calm-page guard (ADR-796): the sub-pages of "Who used how much" (ADR-103) under the
 // large data set – the full list of the people of the period (ADR-103 §7), the full list of the subscriptions of the
-// period, the page of one subscription with its people, and the sessions of a person on it, which are listed only on
-// request.
+// period, the page of one subscription with its people, and the list page of the sessions of one of these people.
 import { test } from './fixtures.ts';
-import { measureHere, openView } from './views.ts';
+import { openView } from './views.ts';
 
 export const COVERS = [
   'route:/subscriptions/usage/people',
   'list:subscriptions.usage.persons',
   'route:/subscriptions/usage/all',
   'route:/subscriptions/usage/:subscription',
+  'route:/subscriptions/usage/:subscription/people/:person',
   'list:subscriptions.usage',
   'list:subscriptions.usage.people',
   'list:subscriptions.usage.sessions',
@@ -53,13 +53,13 @@ test('route:/subscriptions/usage/:subscription', async ({ volume }, info) => {
     primary: (view) => view.getByTestId('subusage.period.week'),
     also: ['list:subscriptions.usage.people'],
   });
-  // the sessions of a person: closed until asked for
-  const sessions = volume.page.getByTestId('subusage.person.sessions.toggle').first();
-  const since = Date.now();
-  await sessions.click({ timeout: 30_000 });
-  await measureHere(volume, info, since, {
-    id: 'list:subscriptions.usage.sessions',
+  // the list page of the sessions of one person
+  const user = await volume.page.getByTestId('subusage.person').first().getAttribute('data-user');
+  await openView(volume, info, {
+    id: 'route:/subscriptions/usage/:subscription/people/:person',
+    path: `${path.split('?')[0]}/people/${user}`,
     ready: (view) => view.getByTestId('subusage.session').first(),
-    primary: () => sessions,
+    primary: (view) => view.getByTestId('subusage.sessions.all.back'),
+    also: ['list:subscriptions.usage.sessions'],
   });
 });

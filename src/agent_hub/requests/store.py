@@ -487,7 +487,8 @@ def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b""
     return sum(fail_request(connection, request_id, now) for request_id in decided)
 
 
-def _lock_user(connection: Connection, user_id: UUID) -> None:
+def lock_user(connection: Connection, user_id: UUID) -> None:
+    """One request of a user is created at a time."""
     connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (user_id,))
 
 
@@ -784,7 +785,7 @@ def create_request(
     if header["kind"] in CENTRAL_ONLY:
         _central_only(connection, header, root_key)
     text = canonical(envelope).decode("ascii")
-    _lock_user(connection, user_id)
+    lock_user(connection, user_id)
     request_id = UUID(cast(str, header["id"]))
     existing = load(connection, request_id)
     if existing is not None:

@@ -4,4 +4,9 @@ import { lazyScreen } from '../../lazy/screen';
 
 const WorkgroupsScreen = lazyScreen(() => import('./WorkgroupsScreen'), 'WorkgroupsScreen');
 
-export const routes: RouteObject[] = [{ path: '/o/:org/workgroups', element: <WorkgroupsScreen /> }];
+const OutdatedVmsScreen = lazyScreen(() => import('./OutdatedVmsScreen'), 'OutdatedVmsScreen');
+
+export const routes: RouteObject[] = [
+  { path: '/o/:org/workgroups', element: <WorkgroupsScreen /> },
+  { path: '/o/:org/workgroups/:wg/vms', element: <OutdatedVmsScreen /> },
+];

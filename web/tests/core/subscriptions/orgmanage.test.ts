@@ -101,7 +101,7 @@ describe("the organization's subscriptions of both providers", () => {
   it('says of each row when the read that brought it was started', async () => {
     const w = await manageWorld();
     await fill(w);
-    const { items } = await loadOrgManaged(w.t.context, w.t.org, 3);
+    const { items } = await loadOrgManaged(w.t.context, w.t.org, false, { shown: null, live: () => true, readAt: 3 });
     expect(items.map((item) => item.readAt)).toEqual([3, 3, 3, 3]);
   });
 
@@ -117,6 +117,51 @@ describe("the organization's subscriptions of both providers", () => {
     expect(listed[1]).toEqual(listed[0]);
     const path = `/v1/orgs/${older.t.org}/subscriptions?records=sealed`;
     expect(older.t.client.of(list(older.t.org)).map((call) => call.target)).toEqual([`${path}&list=one`, path]);
+  });
+
+  it('reads the first ones alone for the landing page, with the numbers of all', async () => {
+    const [now, older] = [await manageWorld(), await manageWorld({ older: true })];
+    const seat = (index: number) => `0190f000-0000-7000-8000-0000000008${String(index).padStart(2, '0')}`;
+    for (const w of [now, older]) {
+      for (let index = 0; index < 11; index += 1) await w.put(seat(index), body({ name: `Seat ${index}` }));
+      // the oldest one, so no row of the first ten names it
+      await w.put(P1.replace('00f1', '0001'), programBody(), { program: true, primary: true });
+      w.needs.set(seat(2), { cause: 'token_refused', blocker: 'manual', since: '2026-12-01T00:00:00.000Z' });
+    }
+    const path = `/v1/orgs/${now.t.org}/subscriptions?records=sealed&list=one`;
+    const found = await loadOrgManaged(now.t.context, now.t.org, true);
+    expect(found.items.map((item) => item.id)).toEqual([2, 10, 9, 8, 7, 6, 5, 4, 3, 1].map(seat));
+    expect(found).toMatchObject({ numbers: { total: 12, waiting: 1, unlisted: [] } });
+    expect(now.t.client.of(list(now.t.org)).map((call) => call.target)).toEqual([`${path}&sort=attention&limit=10`]);
+    // a hub without the pages names every one, and the first ones of its list are shown
+    const before = await loadOrgManaged(older.t.context, older.t.org, true);
+    expect(before.items).toHaveLength(10);
+    expect(before.items[0]!.id).toBe(seat(2));
+    expect(before.numbers).toEqual({ total: 12, waiting: null, unlisted: null });
+  });
+
+  it('holds one with an open form that the first ones no longer name, read again by its ID', async () => {
+    const w = await manageWorld();
+    const seat = (index: number) => `0190f000-0000-7000-8000-0000000008${String(index).padStart(2, '0')}`;
+    for (let index = 1; index <= 10; index += 1) await w.put(seat(index), body({ name: `Seat ${index}` }));
+    const shown = await loadOrgManaged(w.t.context, w.t.org, true);
+    await w.put(seat(11), body());
+    await w.put(seat(1), body({ name: 'Anew', email: 'anew@example.com' }));
+    const read = (open: readonly string[]) =>
+      loadOrgManaged(w.t.context, w.t.org, true, { shown, live: () => true, readAt: 2 }, () => new Set(open));
+    const found = await read([seat(1), seat(5)]);
+    // also that one says when its read was started, else no write of it would ever be proved
+    expect(found.items.map((item) => item.readAt)).toEqual(Array(11).fill(2));
+    expect(found.items.map((item) => item.id)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(seat));
+    expect(found.items.at(-1)).toMatchObject({
+      name: 'Anew',
+      status: 'logged_in',
+      owned: { org: w.t.org, sameAs: null },
+    });
+    expect((await read([])).items).toHaveLength(10);
+    // moved to the user meanwhile: it is none of the organization's any more
+    await w.put(seat(1), body(), { own: true });
+    expect((await read([seat(1)])).items).toHaveLength(10);
   });
 
   it.each(BOTH)('names a login of one account, and compares none without an address ($provider)', async (which) => {

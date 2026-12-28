@@ -26,7 +26,7 @@ FIELDS = {
     "dispatch": frozenset({"workflow", "branch"}),
 }
 """The fields of each act; every other one is absent."""
-COMMON = frozenset({"act", "repo", "passed_over", "request"})
+COMMON = frozenset({"act", "repo", "passed_over", "request", "account_id"})
 
 
 class PersonActBody(BaseModel):
@@ -45,6 +45,8 @@ class PersonActBody(BaseModel):
     passed_over: PassedOver
     request: dict[str, Any]
     """The device request envelope of kind `github.person_act` (form checked by `requests.store`)."""
+    account_id: int | None = Field(default=None, ge=1, le=ACCOUNT_MAX)
+    """The GitHub account the page named to the person; another one by now refuses (`store.ACCOUNT_CHANGED`)."""
 
     @model_validator(mode="after")
     def _fields_of_the_act(self) -> PersonActBody:
