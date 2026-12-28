@@ -375,7 +375,19 @@
           "vms_total": {
             "type": "integer",
             "minimum": 0,
-            "description": "with `limit` or `part=devices`: every listed VM of the device"
+            "description": "with `limit`, `part=devices`, `part=overview` and `part=device`: every listed VM of the device"
+          },
+          "name_number": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "LISTS-ADMIN: the number of the device among the listed devices of the same name the hub knows (`host_name`, else `name_hint`, without regard to case), the oldest enrolment first; null while its name is its own; absent from an older hub"
           }
         },
         "required": [
@@ -1175,12 +1187,12 @@
     "devices_total": {
       "type": "integer",
       "minimum": 0,
-      "description": "with `limit` and `part=summary`: every listed device, exact"
+      "description": "with `limit`, `part=summary`, `part=overview` and `part=device`: every listed device, exact"
     },
     "vms_total": {
       "type": "integer",
       "minimum": 0,
-      "description": "with `limit` and `part=summary`: every listed VM, exact"
+      "description": "with `limit`, `part=summary`, `part=overview` and `part=device`: every listed VM, exact"
     },
     "part": {
       "type": "string",
@@ -1188,9 +1200,11 @@
         "devices",
         "vms",
         "queue",
-        "summary"
+        "summary",
+        "overview",
+        "device"
       ],
-      "description": "the list this page is of, or `summary`; only in an answer to `part`"
+      "description": "the list this page is of, `summary`, or what one page of the overview shows; only in an answer to `part`"
     },
     "next_before": {
       "$ref": "../common.json#/$defs/next_before",
@@ -1199,7 +1213,7 @@
     "total": {
       "type": "integer",
       "minimum": 0,
-      "description": "only in an answer to a page: every row of the list under the filters, exact, the same on every page; of `queue` the starts the device named, at most its 100 oldest"
+      "description": "only in an answer to a page: every row of the list under the filters, exact, the same on every page; of `queue` the starts the device named, at most its 100 oldest; with `part=overview` every device under the filters"
     },
     "low_total": {
       "type": "integer",
@@ -1265,6 +1279,147 @@
         "$ref": "../outbox/objects.json#/$defs/vm_queue_entry"
       },
       "description": "only with `part=queue`: the starts that wait, the longest waiting first"
+    },
+    "waiting": {
+      "type": "array",
+      "items": {
+        "$ref": "#/properties/devices/items"
+      },
+      "maxItems": 200,
+      "description": "only with `part=overview`: the first devices that central work starts wait for (`work_starts`), the oldest wait first"
+    },
+    "waiting_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `part=overview`: every listed device that central work starts wait for, exact"
+    },
+    "groups": {
+      "type": "object",
+      "description": "only with `part=device`: of each group of the device's VMs their number in the `state` asked for (`total`, exact) and whether one of them needs attention, whatever its state: set aside, or its newest memory sample raised an alarm (`attention`)",
+      "properties": {
+        "agent": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "attention": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "total",
+            "attention"
+          ],
+          "additionalProperties": false
+        },
+        "pool": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "attention": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "total",
+            "attention"
+          ],
+          "additionalProperties": false
+        },
+        "work": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "attention": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "total",
+            "attention"
+          ],
+          "additionalProperties": false
+        },
+        "ci": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "attention": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "total",
+            "attention"
+          ],
+          "additionalProperties": false
+        },
+        "test_run": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "attention": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "total",
+            "attention"
+          ],
+          "additionalProperties": false
+        },
+        "stopped": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "attention": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "total",
+            "attention"
+          ],
+          "additionalProperties": false
+        },
+        "broken": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "attention": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "total",
+            "attention"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "agent",
+        "pool",
+        "work",
+        "ci",
+        "test_run",
+        "stopped",
+        "broken"
+      ],
+      "additionalProperties": false
     }
   },
   "additionalProperties": false,
@@ -1620,6 +1775,85 @@
         "devices_total",
         "low_total",
         "vms_total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "the figures with the first devices under the filters and the first ones that work starts wait for; `vms` is empty",
+      "properties": {
+        "part": {
+          "type": "string",
+          "const": "overview"
+        },
+        "devices": {},
+        "vms": {},
+        "orgs": {},
+        "devices_truncated": {},
+        "vms_truncated": {},
+        "orgs_truncated": {},
+        "summary": {},
+        "hardware_total": {},
+        "work_state": {},
+        "assignment_cap": {},
+        "hub_starts": {},
+        "built_at": {},
+        "outdated": {},
+        "devices_total": {},
+        "vms_total": {},
+        "total": {},
+        "waiting": {},
+        "waiting_total": {}
+      },
+      "required": [
+        "part",
+        "devices",
+        "vms",
+        "orgs",
+        "summary",
+        "devices_total",
+        "vms_total",
+        "total",
+        "waiting",
+        "waiting_total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "the figures with one device, or none for one that is not listed, and the first VMs of each of its groups",
+      "properties": {
+        "part": {
+          "type": "string",
+          "const": "device"
+        },
+        "devices": {},
+        "vms": {},
+        "orgs": {},
+        "devices_truncated": {},
+        "vms_truncated": {},
+        "orgs_truncated": {},
+        "summary": {},
+        "hardware_total": {},
+        "work_state": {},
+        "ci_pulls": {},
+        "images": {},
+        "assignment_cap": {},
+        "built_at": {},
+        "outdated": {},
+        "devices_total": {},
+        "vms_total": {},
+        "groups": {}
+      },
+      "required": [
+        "part",
+        "devices",
+        "vms",
+        "orgs",
+        "summary",
+        "devices_total",
+        "vms_total",
+        "groups"
       ],
       "additionalProperties": false
     }

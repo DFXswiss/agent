@@ -24,6 +24,9 @@ A request without the new parameters gets the answer of before; only the monitor
 - `api/platform-fleet.request.json`: optional `limit`, `part` (`devices`, `vms`, `queue`, `summary`), `before`, `device`, `presence`, `kind`, `attention`, `sort`, `dir`, `q`, `group` and `state`; the response: `devices_total`, `vms_total` and `vms_total` of a device, or the page of the part.
   `part=summary` is the figures without a list, with `low_total`, the devices low on capacity.
   `part=queue` with `device` is the starts that wait on that device for a VM (`queue`, `entries`), which no answer gave before.
+  `part=overview` is what the first page of the platform overview shows: the figures, the first devices by `state`, `kind` and `sort` with `total`, and the first devices that work starts wait for (`waiting`, `waiting_total`).
+  `part=device` with `device` is what the page of one device shows: the figures, the device, and the first VMs of each group in a `state` with `groups` (`total`, `attention`).
+  `sort` also takes `status` and `load`, and every device names its `name_number`.
 - `api/monitoring-overview.response.json`: `vms_total` and `sessions_total` of a device, `sessions_total` of a VM and `workvms_total` of a session.
 - `api/monitoring-overview.request.json`: `part=device` with `device` and `part=vm` with `vm`: one page of the VMs on a device or of the sessions on a VM with their work VMs, as `part=unassigned`.
 - `api/org-audit.request.json`: optional `total=true` with `task`, without `target` and `before`; `api/org-audit.response.json`: with it `total`, the rows of the task the other filters keep.

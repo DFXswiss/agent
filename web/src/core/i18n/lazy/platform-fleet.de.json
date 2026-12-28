@@ -255,7 +255,6 @@
   "show-all.matches": "Alle {count} Treffer anzeigen",
   "show-all.matches.uncounted": "Alle Treffer anzeigen",
   "full-list": "Vollständige Liste öffnen",
-  "landing.sort.name": "Name",
   "landing.sort.state": "Zustand",
   "landing.sort.active": "Aktive Arbeit",
   "col.actions": "Aktionen",

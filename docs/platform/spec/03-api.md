@@ -4436,6 +4436,11 @@ row a reader does not see.
     `vms` takes `device`, `group`, `state` and `q` (the ID of the VM, its session or its task).
     `?part=summary` gives the figures without a list, with `devices_total`, `vms_total` and `low_total`, the devices low on capacity.
     `?part=queue&device=[&kind=]` gives the starts that wait on the device for a VM (`08-monitoring.md` §4.2), the longest waiting first: `{part,queue:{ts,stale,stale_at,counts}|null,entries,next_before,total}`, read from the device's newest report with the same right; `total` counts the starts it named (at most 100), `counts` all that wait.
+    `?part=overview[&state=][&kind=][&sort=][&dir=]` gives what the first page of the overview shows: every figure of the whole answer, the first `limit` devices with the one `state` (`offline`, `paused`, `restricted`, `online`) and their `total`, and the first `limit` devices that central work starts wait for, the oldest wait first (`waiting`, `waiting_total`); it names no VM.
+    `?part=device&device=[&state=]` gives what the page of one device shows: every figure of the whole answer, the device, and of each group of its VMs the first `limit` in that `state`; `groups` names per group their `total` in that state and whether a VM of the group needs `attention`, whatever its state (set aside, or its newest memory sample raised an alarm).
+    Neither has a `before`; a device that is not listed gives no device and no VM.
+    `sort` also takes `status`, the one state in its precedence, and `load`, the one load figure, for `devices` and `overview`.
+    `name_number` of a device is its number among the listed devices of the same name the hub knows (`host_name`, else `name_hint`), the oldest enrolment first, and null while its name is its own, so a part of the list tells two of one name apart as the whole list does.
     A parameter its part does not take is `400 request_invalid` at that parameter.
 - Endpoint: `GET /v1/platform/fleet/series`
   - Right: platform:admin

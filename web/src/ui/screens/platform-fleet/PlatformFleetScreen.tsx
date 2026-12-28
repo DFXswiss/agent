@@ -4,12 +4,14 @@
 // - `/platform/fleet` (`PlatformFleetScreen`), the landing page in the prototype's layout ("Fleet"): the card of tiles -
 //   the devices per state (the hub's `summary.states`, the four adding up to its devices), active sessions (with the
 //   active VMs) and every VM (the inventory, with reserve, stopped and set aside, and the test VMs) -, the charts of the
-//   platform's load and work over time (`FleetChartsSection.tsx`, open at load), the filters (search, sort,
-//   state, kind; each applies on change to the rows the page has) and the card table of the devices: the device's own
+//   platform's load and work over time (`FleetChartsSection.tsx`, open at load), the filters (sort, state, kind: the
+//   hub applies each on change; the search opens the full list, since only the client knows the sealed labels) and the
+//   card table of the devices: the device's own
 //   name with its hardware model below it, exactly one state (the hub's `status`, its reasons in the hint), one load
 //   figure (the hub's `load_use`, the binding resource in the hint), the last contact, the active work and every VM with
 //   its groups in neutral words, ordered by a click on a head; the page shows the first `LANDING_ROWS` rows of that
-//   order at every size (as cards on a phone), with "Show all {n}". CPU, memory and disk of a device and its hardware
+//   order at every size (as cards on a phone), with "Show all {n}". The page reads at most ten devices of either list
+//   and no VM (`overviewTarget`). CPU, memory and disk of a device and its hardware
 //   sizes are details of the page of one device;
 // - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters, in the same row;
 // - `/platform/fleet/:device` (`PlatformFleetDeviceScreen`), one device: its one state with its reasons in words, its
@@ -17,7 +19,8 @@
 //   measurement, its hardware sizes and their course over time (`DeviceResources.tsx`, `FleetChartsSection.tsx`), its
 //   further values (kind, version, uptime, last contact, network, the organizations it serves) and
 //   its VMs in the hub's six groups – agent VMs, reserve (pool), work VMs, CI VMs, stopped and set aside
-//   (`runner.vm_broken`) –, each group closed unless it needs attention, with a search and a filter by state. Each VM
+//   (`runner.vm_broken`) –, each group closed unless it needs attention, with a filter by state; it reads the device
+//   and the first VMs of each group alone (`deviceTarget`), and the search over the VMs is on their list page. Each VM
 //   shows its state in words, size (vCPU / RAM / disk), actual CPU and memory, uptime, organization and workgroup,
 //   its sessions or, for a work VM, its session. A group shows its first `VM_FIRST` VMs with "Show all {n}";
 // - `/platform/fleet/:device/vms` (`PlatformFleetVmsScreen`), the VMs of one device, read from the hub page by page
@@ -64,7 +67,7 @@ import '../../../core/i18n/lazy/vm-memory';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
-import { addressWith, SEARCH_KEY, searchMatches, SORT_KEY } from '../../../core/calm/query';
+import { addressWith, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { netRates } from '../../../core/monitoring/overview';
 import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
@@ -73,17 +76,20 @@ import {
   type CiPull,
   ciPullKey,
   decertifyCommand,
+  deviceTarget,
   DEVICE_RETIREMENT,
   type Fleet,
   type FleetDevice,
   type FleetVm,
   type HardwareTotal,
+  type FirstFilter,
   type FleetVmFilter,
   type FleetVmRow,
   GROUPS,
   groupsOf,
   type KnownNames,
   orgName,
+  overviewTarget,
   readFleetVms,
   readRetired,
   type Retired,
@@ -97,7 +103,6 @@ import { type DeviceState as HubState, STATES } from '../../../core/platform/fle
 import {
   type DeviceName as ShownName,
   deviceNames,
-  DEVICE_SORTS,
   deviceNeedsAttention,
   deviceOrder,
   type DeviceSort,
@@ -106,6 +111,7 @@ import {
   groupNeedsAttention,
   hardwareHint,
   hostValues,
+  LANDING_SORTS,
   NUMERIC_SORTS,
   vmCount,
   VM_STATES,
@@ -217,9 +223,9 @@ function useFleetAccess() {
   return { admin, ...known };
 }
 
-function useFleetPage() {
+function useFleetPage(target?: string) {
   const access = useFleetAccess();
-  return { ...access, ...useFleet(access.admin === true) };
+  return { ...access, ...useFleet(access.admin === true, target) };
 }
 
 type FleetPage = ReturnType<typeof useFleetPage>;
@@ -471,13 +477,15 @@ const deviceAttributes = (item: DeviceItem) => ({
   'data-state': item.device.status?.state ?? 'unknown',
 });
 
-/** The devices of the overview with their shown names: computed over every listed device, so the same device reads the
- *  same on every page, and again whenever a label the admin's client decrypts changes. */
-function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly DeviceItem[] {
+/** No device, one array for every render. */
+const NO_DEVICES: readonly FleetDevice[] = [];
+
+/** The devices with their shown names, computed again whenever a label the admin's client decrypts changes; the number
+ *  of a device among those of one name is the hub's, so it reads the same on every page. */
+function useDeviceItems(devices: readonly FleetDevice[], names: KnownNames): readonly DeviceItem[] {
   const { t, locale } = useI18n();
   const units = useUnits();
   return useMemo(() => {
-    const devices = fleet?.devices ?? [];
     const all = deviceNames(devices, names.devices);
     return devices.map((device) => {
       const shown = all.get(device.device_id)!;
@@ -497,7 +505,7 @@ function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly Device
           : null;
       return { device, name, shown, model };
     });
-  }, [fleet, names, t, units, locale]);
+  }, [devices, names, t, units, locale]);
 }
 
 /** The name of a device as the way to its page, in the plain look of a table's title (the copy control of its ID is
@@ -687,8 +695,8 @@ const stateTileTone = (state: HubState, count: number | null): Tone =>
  *  chosen order, at every size, as the table's own bound (`ResponsiveTable`'s `limit`), so no further row is rendered.
  *  Below `md` each row is a card of its lines, and ten of them made the page higher than a phone's landing page (§12.3c
  *  C2); from `md` on ten rows with the charts open made it 1 572 px high in the volume gate, over the 1 385 px of C2,
- *  and five keep it within (ADR-3035). The page holds the hub's ten, so the search, the filters and an order chosen
- *  work on all of them before the five are taken. */
+ *  and five keep it within (ADR-3035). The hub applies the filters and the order to every device before it gives the
+ *  first ten. */
 export const LANDING_ROWS = 5;
 
 /** The address of "Show all" with the landing page's filters and order taken along (ADR-796 C4: a link leads to the
@@ -710,39 +718,46 @@ export function showAllAddress(chosen: {
   });
 }
 
+/** What the landing page asks of the devices; nothing chosen gives the newest enrolled ones. */
+interface Chosen {
+  readonly state: HubState | null;
+  readonly kind: string;
+  readonly sort: TableSort | null;
+}
+const NOTHING_CHOSEN: Chosen = { state: null, kind: '', sort: null };
+const filterOf = ({ state, kind, sort }: Chosen): FirstFilter => ({ state: state ?? '', kind, sort });
+
 /** The landing page in the prototype's layout: the card of tiles with the hub's figures of the whole platform (the
  *  devices per state, active sessions, VMs), the charts of the platform (open at load, the C6 exception of the owner's
- *  order of 2026-12-26; a click closes them, kept in the address), the filters (search, sort, state, kind - each
- *  applies on change to the rows the page has, without a count of them), the card table of the devices (name with its model, one state, one load figure, last seen, active work, VMs), "Show all" with the
- *  hub's number of devices, and the work starts. */
-function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: KnownNames }) {
-  const { t, locale } = useI18n();
+ *  order of 2026-12-26; a click closes them, kept in the address), the filters (sort, state, kind - the hub applies
+ *  each on change to every device - and the search, which opens the full list: a label is sealed, so the hub cannot
+ *  search it), the card table of the devices (name with its model, one state, one load figure, last seen, active work,
+ *  VMs), "Show all" with the hub's number of devices, and the work starts. `pending`: the rows are those of the choice
+ *  before, until the hub has answered this one. */
+function Landing(props: {
+  readonly fleet: Fleet;
+  readonly names: KnownNames;
+  readonly chosen: Chosen;
+  readonly onChosen: (chosen: Chosen) => void;
+  readonly pending: boolean;
+}) {
+  const { fleet, names, chosen, onChosen, pending } = props;
+  const { state, kind, sort } = chosen;
+  const { t } = useI18n();
   const units = useUnits();
-  const items = useDeviceItems(fleet, names);
+  const navigate = useNavigate();
+  const rows = useDeviceItems(fleet.devices, names);
+  const waiting = useDeviceItems(fleet.first?.waiting ?? NO_DEVICES, names);
   const ids = { search: useId(), sort: useId(), state: useId(), kind: useId() };
   const namedDevices = useMemo(
-    () => items.map((item) => ({ device: item.device, name: item.name, path: devicePath(item.device) })),
-    [items],
+    () => waiting.map((item) => ({ device: item.device, name: item.name, path: devicePath(item.device) })),
+    [waiting],
   );
-  const [state, setState] = useState<HubState | null>(null);
   const [search, setSearch] = useState('');
-  const [kind, setKind] = useState('');
   // the hub's order until a sort is chosen; a click on a head turns the order of its column round
-  const [sort, setSort] = useState<TableSort | null>(null);
+  const setSort = (next: TableSort | null) => onChosen({ ...chosen, sort: next });
   const firstOf = (column: string): TableSort['direction'] =>
     NUMERIC_SORTS.includes(column as DeviceSort) ? 'desc' : 'asc';
-  const rows = useMemo(() => {
-    const kept = items.filter(
-      (item) =>
-        (state === null || item.device.status?.state === state) &&
-        (kind === '' || item.device.kind === kind) &&
-        searchMatches(deviceText(item), search, locale),
-    );
-    if (sort === null) return kept;
-    const compare = itemOrder(sort.column as DeviceSort, kept, locale);
-    const turn = sort.direction === 'asc' ? 1 : -1;
-    return [...kept].sort((a, b) => turn * compare(a.device, b.device));
-  }, [items, state, kind, search, sort, locale]);
   const counts = fleetCounts(fleet);
   // FLEET-ASSIGNMENT: what the work and test VMs do now and the starts that wait, shown as lines of the summary's
   // tiles (C14: the summary keeps at most six figures); null from an older hub
@@ -753,7 +768,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       header: t('platform-fleet.col.device'),
       kind: 'title',
       cell: (item) => <DeviceName item={item} />,
-      sortable: true,
     },
     {
       id: 'state',
@@ -826,16 +840,16 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   const filtered = state !== null || search !== '' || kind !== '' || sort !== null;
   const states = counts.states;
   // the number of "Show all", always one the hub counted (CONTRIBUTING.md: the client computes no count): its devices
-  // while no search, state or kind narrows them (an order alone changes no count); with the state alone, the hub's
-  // count of that state (`summary.states`); with a search or a kind, or from an older hub without the states, no
-  // number - whether the hub cut the list or not, never the length of the page's own rows
-  const narrowed = state !== null || search.trim() !== '' || kind !== '';
-  const matches = search.trim() === '' && kind === '' && state !== null ? (states?.[state] ?? null) : null;
-  // "Show all" while the full list holds more than the page shows: more rows than `LANDING_ROWS`, or more devices (or
-  // matches) at the hub than the page holds; else the plain way to the full list, which every fleet keeps for its
-  // filter "needs attention" and its orders by hardware (Review 2 of #3035)
+  // while no state or kind narrows them (an order alone changes no count); with the state alone, the hub's count of
+  // that state (`summary.states`); with a kind, its number of the devices under the filters. That one counts the listed
+  // devices, so there is no number while the hub cut its list, nor until it answered the filter just chosen
+  const narrowed = state !== null || kind !== '';
+  const listed = pending || fleet.devices_truncated === true ? null : (fleet.first?.total ?? null);
+  const matches = kind === '' && state !== null ? (states?.[state] ?? listed) : listed;
+  // "Show all" while the full list holds more than the page shows; else the plain way to the full list, which every
+  // fleet keeps for its filter "needs attention" and its orders by hardware (Review 2 of #3035)
   const total = narrowed ? matches : counts.devices;
-  const more = rows.length > LANDING_ROWS || (total === null ? fleet.devices_truncated === true : total > rows.length);
+  const more = total === null ? !pending : total > Math.min(rows.length, LANDING_ROWS);
   return (
     <>
       <Truncated fleet={fleet} />
@@ -953,17 +967,31 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
         testId="platform-fleet.devices.section"
       >
         <div className="flex min-w-0 flex-wrap items-end gap-4 px-4 pb-4" data-testid="platform-fleet.filters">
-          <label htmlFor={ids.search} className={`${FIELD_LABEL} basis-80 grow-[2]`}>
-            {t('platform-fleet.filter.search')}
-            <input
-              id={ids.search}
-              type="search"
-              className={FIELD}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              data-testid="platform-fleet.filter.search"
-            />
-          </label>
+          {/* the search opens the full list with its text, the filters and the order: that list holds every label */}
+          <form
+            role="search"
+            className="flex min-w-0 grow-[2] basis-80 items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void navigate(showAllAddress({ search, state, kind, sort }));
+            }}
+            data-testid="platform-fleet.filter.search-form"
+          >
+            <label htmlFor={ids.search} className={`${FIELD_LABEL} grow`}>
+              {t('platform-fleet.filter.search')}
+              <input
+                id={ids.search}
+                type="search"
+                className={FIELD}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                data-testid="platform-fleet.filter.search"
+              />
+            </label>
+            <button type="submit" className={`${BUTTON} shrink-0`} data-testid="platform-fleet.filter.search-open">
+              {t('platform-fleet.all.search')}
+            </button>
+          </form>
           <div className={`${FIELD_LABEL} min-w-40 max-w-72 grow basis-44`}>
             <label htmlFor={ids.sort}>{t('platform-fleet.filter.sort')}</label>
             <PickerSelect
@@ -972,7 +1000,10 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               options={[
                 { value: '', label: t('platform-fleet.sort.hub') },
                 // every sortable head of the table has its option, so the field always names the order shown
-                ...DEVICE_SORTS.map((column) => ({ value: column, label: t(`platform-fleet.landing.sort.${column}`) })),
+                ...LANDING_SORTS.map((column) => ({
+                  value: column,
+                  label: t(`platform-fleet.landing.sort.${column}`),
+                })),
               ]}
               value={sort?.column ?? ''}
               onChange={(column) => setSort(column === '' ? null : { column, direction: firstOf(column) })}
@@ -988,7 +1019,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               value={state ?? ''}
               onChange={(event) => {
                 const value = event.target.value;
-                setState(STATES.find((shown) => shown === value) ?? null);
+                onChosen({ ...chosen, state: STATES.find((shown) => shown === value) ?? null });
               }}
               data-testid="platform-fleet.filter.state"
             >
@@ -1006,7 +1037,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               id={ids.kind}
               className={FIELD}
               value={kind}
-              onChange={(event) => setKind(event.target.value)}
+              onChange={(event) => onChosen({ ...chosen, kind: event.target.value })}
               data-testid="platform-fleet.filter.kind"
             >
               <option value="">{t('platform-fleet.filter.all')}</option>
@@ -1019,10 +1050,8 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               type="button"
               className={`${BUTTON} shrink-0`}
               onClick={() => {
-                setState(null);
                 setSearch('');
-                setKind('');
-                setSort(null);
+                onChosen(NOTHING_CHOSEN);
               }}
               data-testid="platform-fleet.filter.reset"
             >
@@ -1039,7 +1068,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           limit={LANDING_ROWS}
           getKey={deviceKey}
           rowAttributes={deviceAttributes}
-          empty={items.length === 0 ? t('platform-fleet.empty') : t('platform-fleet.filter.none')}
+          empty={narrowed ? t('platform-fleet.filter.none') : t('platform-fleet.empty')}
           {...(sort !== null && { sort })}
           onSort={(column) =>
             setSort({
@@ -1049,8 +1078,8 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           }
           testId="platform-fleet.devices"
         />
-        {/* the way to the full list at every size of the fleet, taking the search, the state, the kind and the order
-            along, so it opens with the same rows (`showAllAddress`): "Show all" while it holds more than the page
+        {/* the way to the full list at every size of the fleet, taking the state, the kind and the order along, so it
+            opens with the same rows (`showAllAddress`): "Show all" while it holds more than the page
             shows (`more`), so every device stays reachable; else "Open the full list", the way to its filter "needs
             attention" and its orders by hardware, which the landing page does not offer */}
         <div
@@ -1059,7 +1088,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
         >
           <Link
             className={LINK}
-            to={showAllAddress({ search, state, kind, sort })}
+            to={showAllAddress({ search: '', state, kind, sort })}
             data-testid={more ? 'platform-fleet.show-all' : 'platform-fleet.full-list'}
           >
             {!more
@@ -1073,7 +1102,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
         </div>
       </Card>
       {/* scheduling, apart from the devices' host values (08-monitoring.md sections 1.2 and 4.3) */}
-      <WorkStartsSection devices={namedDevices} />
+      <WorkStartsSection devices={namedDevices} total={fleet.first?.waitingTotal ?? null} />
     </>
   );
 }
@@ -1083,7 +1112,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
 function Truncated({ fleet, devices = true }: { readonly fleet: Fleet; readonly devices?: boolean }) {
   const { t } = useI18n();
   const units = useUnits();
-  const shown = fleet.devices.length;
+  const shown = fleet.devices_total ?? fleet.devices.length;
   return (
     <>
       {devices && fleet.devices_truncated === true && (
@@ -1205,7 +1234,9 @@ function useRetiredNotice(): readonly [RetiredNoticeState | null, () => void] {
 
 export function PlatformFleetScreen() {
   const { t } = useI18n();
-  const page = useFleetPage();
+  const [chosen, setChosen] = useState<Chosen>(NOTHING_CHOSEN);
+  const target = overviewTarget(filterOf(chosen));
+  const page = useFleetPage(target);
   const [notice, closeNotice] = useRetiredNotice();
   if (page.admin !== true) return <Gate admin={page.admin} />;
   return (
@@ -1226,7 +1257,15 @@ export function PlatformFleetScreen() {
     >
       {notice !== null && <RetiredNotice notice={notice} onClose={closeNotice} />}
       <Status page={page} />
-      {page.fleet !== null && <Landing fleet={page.fleet} names={page.names} />}
+      {page.fleet !== null && (
+        <Landing
+          fleet={page.fleet}
+          names={page.names}
+          chosen={chosen}
+          onChosen={setChosen}
+          pending={page.asked !== target}
+        />
+      )}
     </Page>
   );
 }
@@ -1284,7 +1323,7 @@ export function PlatformFleetAllScreen() {
   const { t, locale } = useI18n();
   const page = useFleetPage();
   const { fleet } = page;
-  const items = useDeviceItems(fleet, page.names);
+  const items = useDeviceItems(fleet?.devices ?? NO_DEVICES, page.names);
   useOlderAddress();
   const sorts = useMemo<readonly SortDef<DeviceItem>[]>(
     () => [
@@ -1381,7 +1420,7 @@ export function PlatformFleetWorkStartsScreen() {
   const { t, locale } = useI18n();
   const page = useFleetPage();
   const { fleet } = page;
-  const items = useDeviceItems(fleet, page.names);
+  const items = useDeviceItems(fleet?.devices ?? NO_DEVICES, page.names);
   const { view, rows } = useMemo(
     () =>
       workStartsRows(items.map((item) => ({ device: item.device, name: item.name, path: devicePath(item.device) }))),
@@ -1633,19 +1672,18 @@ function Assignment({ vm, pull }: { readonly vm: FleetVm; readonly pull: CiPull 
 function Group(props: {
   /** The device the group belongs to (its lock is the device's). */
   readonly device: string;
+  /** The group with its first VMs in the state of the filter. */
   readonly entry: VmGroupEntry;
-  /** The VMs of the group that pass the search and the filter. */
-  readonly shown: readonly FleetVm[];
   readonly filtered: boolean;
-  /** The search and the filter chosen on the page, taken along to the list page. */
+  /** The filter chosen on the page, taken along to the list page. */
   readonly filters: Readonly<Record<string, string>>;
   readonly fleet: Fleet;
   readonly names: KnownNames;
 }) {
-  const { device, entry, shown, filtered, filters, fleet, names } = props;
+  const { device, entry, filtered, filters, fleet, names } = props;
   const { t } = useI18n();
   const units = useUnits();
-  const items = useMemo(() => shown.map((vm): VmItem => ({ vm, fleet, names })), [shown, fleet, names]);
+  const items = useMemo(() => entry.vms.map((vm): VmItem => ({ vm, fleet, names })), [entry, fleet, names]);
   const attention = groupNeedsAttention(entry);
   return (
     <div
@@ -1661,11 +1699,11 @@ function Group(props: {
         summary={t(`platform-fleet.group.${entry.group}`)}
         hint={
           filtered
-            ? t('platform-fleet.group.found', { shown: units.number(shown.length), count: units.number(entry.count) })
+            ? t('platform-fleet.group.found', { shown: units.number(entry.total), count: units.number(entry.count) })
             : units.number(entry.count)
         }
         attention={attention}
-        defaultOpen={filtered && shown.length > 0}
+        defaultOpen={filtered && entry.total > 0}
         urlKey={entry.group}
         heading={3}
         lockId={deviceSection(device, `group.${entry.group}`)}
@@ -1678,9 +1716,8 @@ function Group(props: {
         ) : (
           <Overview
             limit={VM_FIRST}
-            // the hub counts the group; it knows no number under a search of names only the client reads
-            total={filtered ? null : entry.count}
-            more={shown.length > VM_FIRST}
+            // the hub counts the group, also in the state of the filter
+            total={entry.total}
             allTo={vmsPath(device)}
             filters={{ ...filters, group: entry.group }}
             testId={`platform-fleet.vms.${entry.group}`}
@@ -1710,7 +1747,7 @@ function Group(props: {
 
 const vmsPath = (device: string): string => `${FLEET}/${encodeURIComponent(device)}/vms`;
 
-const DEVICE_KEYS = [SEARCH_KEY, 'state'];
+const DEVICE_KEYS = ['state'];
 
 /** The host values beside CPU, memory and disk (`hostValues`, 08-monitoring.md section 1.2): the free disk of the VM
  *  volume the runner reports, only while the sample names no disk (the volume shows once), and the macOS memory
@@ -1857,34 +1894,27 @@ function VmRoom({ device }: { readonly device: FleetDevice }) {
   );
 }
 
-/** The values of a device (what its card showed) and its VMs in their groups. */
-function DeviceDetail({
-  device,
-  name,
-  shown,
-  fleet,
-  names,
-}: Pick<DeviceItem, 'device' | 'name' | 'shown'> & { readonly fleet: Fleet; readonly names: KnownNames }) {
-  const { t, locale } = useI18n();
+/** The values of a device (what its card showed) and the first VMs of its groups, those in the state `values` names
+ *  (`set`, `reset`: the filter in the address). */
+function DeviceDetail(
+  props: Pick<DeviceItem, 'device' | 'name' | 'shown'> &
+    Pick<ReturnType<typeof useUrlFilters>, 'values' | 'set' | 'reset'> & {
+      readonly fleet: Fleet;
+      readonly names: KnownNames;
+    },
+) {
+  const { device, name, shown, fleet, names, values, set, reset } = props;
+  const { t } = useI18n();
   const units = useUnits();
   const startsText = useStartsText();
   const latest = device.latest;
   const groups = useMemo(() => groupsOf(fleet, device), [fleet, device]);
-  const { values, set, reset } = useUrlFilters(DEVICE_KEYS);
-  const query = values[SEARCH_KEY]!;
-  const wanted = values.state!;
-  const filtered = query !== '' || wanted !== '';
-  const passes = (vm: FleetVm): boolean =>
-    (wanted === '' || vm.state === wanted) && searchMatches(vmText({ vm, fleet, names }, t), query, locale);
-  const states = useMemo(
-    () => [...new Set(fleet.vms.filter((vm) => vm.device_id === device.device_id).map((vm) => vm.state))].sort(),
-    [fleet, device],
-  );
+  const filtered = values.state !== '';
   const filters: FilterDef[] = [
     {
       key: 'state',
       label: t('platform-fleet.col.state'),
-      options: states.map((state) => ({ value: state, label: t(vmStateKey(state)) })),
+      options: VM_STATES.map((state) => ({ value: state, label: t(vmStateKey(state)) })),
     },
   ];
   return (
@@ -2010,13 +2040,20 @@ function DeviceDetail({
 
       <h2 className="font-semibold">{t('platform-fleet.vms')}</h2>
       <FilterBar
-        search={{ label: t('platform-fleet.vms.search') }}
         filters={filters}
         values={values}
         onChange={set}
         onReset={reset}
         testId="platform-fleet.vms.filter"
       />
+      {/* the page reads the first VMs of each group alone, so the search over all of them is on their list page */}
+      <Link
+        className={`${LINK} self-start`}
+        to={addressWith(vmsPath(device.device_id), { state: values.state! })}
+        data-testid="platform-fleet.vms.search-all"
+      >
+        {t('platform-fleet.vms.search')}
+      </Link>
       {/* from `lg` the closed groups stand two by two and an opened one takes the whole width below its row, in the order
           of the hub (no dense packing: the order on screen is the order of reading); one below the other the closed
           groups made the page higher than ADR-796 C2 allows */}
@@ -2026,7 +2063,6 @@ function DeviceDetail({
             key={entry.group}
             device={device.device_id}
             entry={entry}
-            shown={filtered ? entry.vms.filter(passes) : entry.vms}
             filtered={filtered}
             filters={values}
             fleet={fleet}
@@ -2166,8 +2202,15 @@ export function PlatformFleetDeviceScreen() {
   const { t } = useI18n();
   // the route names the device
   const { device: id } = useParams() as { device: string };
-  const page = useFleetPage();
-  const items = useDeviceItems(page.fleet, page.names);
+  const { values, set, reset } = useUrlFilters(DEVICE_KEYS);
+  // a state the hub has no VM in is no filter it takes
+  const state = VM_STATES.find((known) => known === values.state) ?? '';
+  const target = deviceTarget(id, state, VM_FIRST);
+  const read = useFleetPage(target);
+  // what the page showed of another device is no answer for this one
+  const holds = read.asked === target || read.fleet?.devices[0]?.device_id === id;
+  const page = holds ? read : { ...read, fleet: null };
+  const items = useDeviceItems(page.fleet?.devices ?? NO_DEVICES, page.names);
   const retire = useRetireAllowed();
   if (page.admin !== true) return <Gate admin={page.admin} />;
   const found = items.find((item) => item.device.device_id === id) ?? null;
@@ -2205,6 +2248,9 @@ export function PlatformFleetDeviceScreen() {
           shown={found.shown}
           fleet={page.fleet}
           names={page.names}
+          values={{ state }}
+          set={set}
+          reset={reset}
         />
       )}
       {page.fleet !== null && found !== null && retire && <RetireSection device={found.device} name={found.name} />}

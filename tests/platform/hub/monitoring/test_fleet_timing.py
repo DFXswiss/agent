@@ -12,17 +12,18 @@ The hub builds the answer outside the request and stores it (`agent_hub.platform
 and analysed before the first build, which the first read asks for. Measured at the hub as ADR-1191 section 2 says
 (`HubTime`: from the request handed to the application to the last byte handed to the transport): that first read,
 `503 unavailable` with `Retry-After: 1` (`unavailable`), the first request after the build (`cold`), `TRIES` requests
-one after another (`warm`), `PARALLEL` clients at once, each in a process of its own over a socket as browsers are
-(`fleet_clients`), `ROUNDS` requests each (`concurrent`), and the same clients again while the devices' metrics items
-arrive at `LOAD_FACTOR` times the runners' rate (`mutation`, `Mutation`); in every phase the reads keep the answer
-current as the served hub does (`fleet_store.KEEP_SECONDS`), so the builder builds every `fleet_store.REFRESH_SECONDS`
-and for each read beside them. The read after a
-mutation phase, once a build that began after its last item is stored, shows the newest sample of every device and VM
-written, with the statements of a warm request. Each statement of the route and of the builds is measured by the hub's
-own timing (`agent_hub.http.timing.TIMINGS`, per statement shape and owner); the statement budget of the test run
-(`tests/platform/hub/statement_budget.py`) fails the test on any one over 100 ms as well. Printed: per phase the slowest
-request and the number over the bound, per statement shape of the route and of the builds its count and slowest run,
-and the statements of one request. The bound holds for the slowest single request and statement."""
+one after another (`warm`), the parts the first page and the page of one device ask (`pages`), `PARALLEL` clients at
+once, each in a process of its own over a socket as browsers are (`fleet_clients`), `ROUNDS` requests each
+(`concurrent`), and the same clients again while the devices' metrics items arrive at `LOAD_FACTOR` times the runners'
+rate (`mutation`, `Mutation`); in every phase the reads keep the answer current as the served hub does
+(`fleet_store.KEEP_SECONDS`), so the builder builds every `fleet_store.REFRESH_SECONDS` and for each read beside them.
+The read after a mutation phase, once a build that began after its last item is stored, shows the newest sample of
+every device and VM written, with the statements of a warm request. Each statement of the route and of the builds is
+measured by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per statement shape and owner); the statement
+budget of the test run (`tests/platform/hub/statement_budget.py`) fails the test on any one over 100 ms as well.
+Printed: per phase the slowest request and the number over the bound, per statement shape of the route and of the
+builds its count and slowest run, and the statements of one request. The bound holds for the slowest single request
+and statement."""
 
 from __future__ import annotations
 
@@ -47,7 +48,7 @@ from agent_core.signing import format_time as signing_time
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.http import timing
-from agent_hub.platform import fleet_store
+from agent_hub.platform import fleet_pages, fleet_store
 from agent_hub.scheduler.load import OCCUPYING
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -570,6 +571,16 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     # every warm request runs the same statements (the first one also stores its first read in the read log)
     per_warm, rest = divmod(_statement_count() - after_cold, TRIES)
     assert rest == 0
+
+    def pages() -> None:
+        # what the first page and the page of one device ask, in every order of the first page (`fleet_pages`)
+        device = _get(browser)["devices"][0]["device_id"]
+        asked = [{"part": "overview", "limit": "10", "sort": sort, "dir": "desc"} for sort in fleet_pages.SORTS]
+        asked += [{"part": "overview", "limit": "10", "state": "restricted"}, {"part": "device", "device": device}]
+        for params in asked:
+            assert browser.get(ROUTE, params=params).status_code == 200, params
+
+    phases.run("pages", pages)
     # the clients in processes of their own over a socket, as browsers are, each checking every request and answer
     # inside its call: a client in the hub's own process would spend the hub's interpreter on its own checks
     with served(hub.app) as url:
@@ -594,7 +605,7 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     assert all(
         len(phases.requests[name]) == PARALLEL * ROUNDS
         for name in phases.requests
-        if name not in ("unavailable", "cold", "warm")
+        if name not in ("unavailable", "cold", "warm", "pages")
     )
     # `_after_mutation` checked this answer with `_complete` (the estate, every VM once, the groups)
     assert set(hidden).isdisjoint(device["device_id"] for device in answer["devices"])
