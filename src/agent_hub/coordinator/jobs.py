@@ -99,5 +99,5 @@ def step_pull(context: Any, pull: tuple[UUID, int]) -> int:
 
 
 JOBS = (Job("coordinator.sweep", SWEEP_INTERVAL_SECONDS, sweep), nextstore.JOB, *writes.JOBS)
-"""The decisions of the machine, the next step of every open pull request (`nextstore`), and the hub's own GitHub writes of the mode (`writes`, owner decision of
-2026-12-21); the hub discovers jobs only here."""
+"""The decisions of the machine, the next step of every open pull request (`nextstore`), and the hub's own GitHub writes
+of the mode (`writes`, owner decision of 2026-12-21); the hub discovers jobs only here."""

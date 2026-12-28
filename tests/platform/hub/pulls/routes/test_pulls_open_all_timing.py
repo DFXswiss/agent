@@ -8,13 +8,13 @@ the switch on and off: each row of a page takes both lookups of `agent_hub.pulls
 
 Measured, `ROUNDS` times each: every page of the feature list in each of the four orders (the "Load all" of the page),
 the release list, the short pages of 10 rows of a preview, each state, each age of the page's age filter (`24h`, `3d`,
-`7d`) alone and with each person and `none`, each person and `none`, and each repository - every single request through
-the hub app as a member's signed request, from the client's call to its answer. Every request and every statement of the
-route the hub records (`agent_hub.http.timing`) must hold the bound, and so must every statement of a pass of the job
-that stores the field `work` (`agent_hub.coordinator.nextstore`), every answer of which changed - no percentile and no second round (ADR-1191
-section 2). The test prints the figures a pull request names: the requests, the slowest request at the client and at the
-hub, and the slowest statement with its text. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests
-marked `timing`")."""
+`7d`) alone and with each person and `none`, each person and `none`, and each repository - every single request
+through the hub app as a member's signed request, from the client's call to its answer. Every request and every
+statement of the route the hub records (`agent_hub.http.timing`) must hold the bound, and so must every statement of a
+pass of the job that stores the field `work` (`agent_hub.coordinator.nextstore`), every answer of which changed - no
+percentile and no second round (ADR-1191 section 2). The test prints the figures a pull request names: the requests,
+the slowest request at the client and at the hub, and the slowest statement with its text. Marked `timing`: CI runs it
+without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -127,11 +127,12 @@ SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'CI', 'check-' || n, '
   %(now)s
 FROM hub.core_repo r CROSS JOIN generate_series(1, {CHECKS}) n WHERE r.org_id = %(org)s;
 """
-"""The work the job of the field `work` reads (ADR-3368): seven in eight open pull requests have a task of their own that leads
-them, with a kept state of 20 further pull requests, links to 40 ended ones, a main session, 10 subagents with 20 state
-changes each and 200 operations, one of which ended in each of the last minutes, so nearly each row of a page is another
-task. Every second main session and one subagent of most tasks run. Every second task has a delivered fix job, which the
-machine orders again when nobody works on it, so its ended work and the 60 check runs of its head are read too."""
+"""The work the job of the field `work` reads (ADR-3368): seven in eight open pull requests have a task of their own
+that leads them, with a kept state of 20 further pull requests, links to 40 ended ones, a main session, 10 subagents
+with 20 state changes each and 200 operations, one of which ended in each of the last minutes, so nearly each row of a
+page is another task. Every second main session and one subagent of most tasks run. Every second task has a delivered
+fix job, which the machine orders again when nobody works on it, so its ended work and the 60 check runs of its head
+are read too."""
 RESULTS = (
     "CROSS JOIN LATERAL (VALUES (1, p.review1_result), (2, p.review2_result)) v(run, result) WHERE p.org_id = %(org)s"
 )
@@ -206,7 +207,8 @@ def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, r
             owner.execute(statement, params)
     assert stored(desk) == REPOS * OPEN
     owner.execute("ANALYZE hub.core_pull_next")
-    quiet(migrated_db, *SEEDED, "hub.core_pull_next")  # the seed's checkpoints and autovacuum before the first timed call
+    # the seed's checkpoints and autovacuum before the first timed call
+    quiet(migrated_db, *SEEDED, "hub.core_pull_next")
     assert scene.admin.browser.put(f"/v1/orgs/{scene.org}/pull-overview", json={"repos": SETTING}).status_code == 200
     return people
 

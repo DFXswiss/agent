@@ -8,7 +8,7 @@ Additive contract change (ADR-027 section 3) without a feature switch.
 ## Changed
 
 - Contract: `api/pulls-open-all.response.json`
-  - Added: `pulls[].work`, always present: `{kind, step, unknown, by, since, until, overdue}`.
+  - Added: `pulls[].work`, always present: `{kind, step, unknown, by, since, until, overdue}`, or null until the hub stored the first answer of a new pull request.
   - `kind`: `running`, `ordered`, `waiting`, `owner`, `idle` or `hidden`.
     `idle` says that none of the allowed states holds, so nothing works on the pull request; `hidden` that its task lies in a workgroup the caller does not read.
     A delivered job is `waiting` with `work_running` while other work of its task may be for it, and with `checks_pending` while a check run of the head runs.
@@ -25,15 +25,17 @@ No other field changes, and the request stays as it is.
 
 ## Hub
 
-- `agent_hub.coordinator.nextstep` decides nothing: it asks the functions of the coordinator for the work the hub counts for a pull request (`store.attributed`, `store.work_on`) and for the time a job is ordered again (`machine.again_at`).
+- `agent_hub.coordinator.nextstep` decides nothing: it asks the functions of the coordinator for the work the hub counts for a pull request (`store.attributed`, `store.work_on`) and for the time a job is ordered again (`machine.again_at`, `machine.review_again_at`).
 - It derives the field from the state the coordinator keeps, the running sessions and operations, the hub's stored decision and its live merge request.
-- No table, column, index or migration, and no call of GitHub.
-- `tests/platform/hub/coordinator/test_nextstep.py` checks each kind, and `tests/platform/hub/pulls/routes/test_pulls_open_all.py` the route.
-- `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py` holds every request and statement to 100 ms.
+- The job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`) stores the answer every five seconds when it changed; the route reads the stored one (KONZEPT E-101).
+- New table `hub.core_pull_next` (migration `20261228113748_core_pull_next`): `pull_id` uuid (primary key, `hub.core_pull`), `org_id` uuid, `wgs` uuid[], `work` jsonb, `outside` jsonb, `changed_at` timestamptz, none of them null.
+- No other table, column or index changes, and nothing is asked of GitHub.
+- `tests/platform/hub/coordinator/test_nextstep.py` checks each kind, and `tests/platform/hub/pulls/routes/test_pulls_open_all.py` the job and the route.
+- `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py` holds every request and statement to 100 ms, also while the job runs.
 
 ## Clients
 
-- The web client shows the field in the list of every open pull request (`EveryOpenPull.tsx`), in every language, and computes nothing of it.
+- The web client shows the field in the list of every open pull request (`EveryOpenPull.tsx`), in every language, and computes nothing of it; for null it says that the hub has not worked it out yet.
 
 ## Fixtures
 

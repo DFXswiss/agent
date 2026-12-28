@@ -3,10 +3,11 @@
 Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest.
 It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 10 (the rows of the list of every open pull request).
 
-- [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93), [E-87](../KONZEPT.md#e-87)
+- [KONZEPT](../KONZEPT.md): [E-101](../KONZEPT.md#e-101), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
 - Summary: Each row of `GET /v1/orgs/{org}/pulls/open-all` names what happens next on the pull request, who has the step, since when and until when.
   A pull request nothing works on is shown as exactly that.
+  A job works the answer out every five seconds and stores it, and the request reads the stored one.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -23,7 +24,7 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
    There is no second list and no new route.
 2. `agent_hub.coordinator.nextstep` derives it and decides nothing.
    Every bound is a constant of `agent_hub.coordinator.machine`, and a session or an operation counts for the pull request the machine itself ties it to (`store.Touches`).
-   The rule exists once: which work the hub counts for a pull request is `store.attributed` and `store.work_on`, and when a job nobody works on is ordered again is `machine.again_at`; the coordinator and the field call the same functions.
+   The rule exists once: which work the hub counts for a pull request is `store.attributed` and `store.work_on`, and when a job nobody works on is ordered again is `machine.again_at`, for a review job `machine.review_again_at`; the coordinator and the field call the same functions.
 3. The first that holds is shown:
    1. the hub's merge runs or is queued;
    2. only the owner's merge is missing;
@@ -41,8 +42,12 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
 6. A time the hub does not know is null.
    A step or reason the module does not know is shown as `unknown` with the machine's word, and the read never fails for it.
 7. A task of a workgroup the caller does not read shows `hidden`, as the list already hides that task.
-8. The field is read in the request, by six statements for the rows of the page only, one of which runs twice while a review works.
-   No table is added and nothing is asked of GitHub.
+   For that the hub stores two answers, one for a caller who reads every workgroup the answer names and one for every other.
+8. The job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`) works the answer out for every open pull request every five seconds and stores it in `hub.core_pull_next` when it changed ([KONZEPT E-101](../KONZEPT.md#e-101)).
+   The request reads the stored row and computes nothing of it.
+   `work` is null until the job stored the first answer of a new pull request.
+   A pull request whose answer cannot be worked out keeps its last one and holds back no other.
+   Nothing is asked of GitHub.
 
 There is no feature switch.
 
@@ -50,6 +55,7 @@ There is no feature switch.
 
 - The list tells the pull requests at rest from those in work, for every member of the organization.
 - Between the end of a turn and the machine's next pass a pull request is `idle` for some seconds; that is true at that moment.
+- The answer is at most about five seconds and the length of one pass old, and the browsers of the organization are told when it changed.
 - A new reason of the machine shows as `unknown` until it is added to the module, the contract and the client's texts.
 
 ## Not decided here
@@ -58,6 +64,8 @@ There is no feature switch.
 
 ## Alternatives considered
 
-- **A background job that prepares the field**: it would be as old as its last run, and it is not needed while the request holds 100 ms.
+- **Deriving the field in the request**: this was the first version of the change.
+  The owner decided on 2026-12-28 (E-101) that every value a page shows is stored before the page asks for it.
+- **Storing it with each write that changes it**: the answer also changes with the time alone, when a wait passes its bound, and with the writes of five areas.
 - **A route of its own**: the client would have to join two answers of different moments.
 - **Deriving it in the client**: the client computes no state (CONTRIBUTING, "The frontend shows what the database holds").

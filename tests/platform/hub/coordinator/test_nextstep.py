@@ -14,6 +14,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.automerge import reads
 from agent_hub.coordinator import machine, nextstep, store
 from agent_hub.coordinator.machine import State
 from agent_hub.coordinator.nextstep import Around, Live, Next, Pull, Request, Session, Task, derive

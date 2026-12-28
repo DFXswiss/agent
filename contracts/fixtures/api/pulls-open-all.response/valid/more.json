@@ -20,15 +20,7 @@
       "task_hidden": true,
       "person_id": null,
       "next": "release",
-      "work": {
-        "kind": "owner",
-        "step": "merge",
-        "unknown": null,
-        "by": { "kind": "owner", "id": null },
-        "since": null,
-        "until": null,
-        "overdue": false
-      }
+      "work": null
     }
   ],
   "more": true,
