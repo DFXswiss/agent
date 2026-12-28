@@ -363,7 +363,10 @@ A person may release with checks that did not pass where a GitHub admin could me
   Its criterion on approvals at GitHub holds no approval, since the approval gives one; the merge waits for it as for the review `main` asks for (section 7).
   A workgroup without valid kept constraints releases nothing (`merge_criteria`), as it merges nothing.
 - An exception for checks that did not pass: when nothing but checks that failed, are missing or still run holds the release, an admin may release anyway.
-  - The page names each of these checks with its state; the admin confirms them with one button on a page that shows every one of them and no other list, and the approval carries the names and the states that page showed.
+  - The page names each of these checks with its state; the admin confirms them with one button on a page that shows every one of them, and the approval carries the names and the states that page showed.
+    Amended on 2026-12-28 by the owner's words „I want it to work fully automatically with a button.“: wherever the exception is possible, an enabled button says what it does and with how many open checks, in place of the locked one, on the pull request and on the page of the approval.
+    Up to ten open checks are named as a warning right above that button on the page of the approval; pressing it is the one confirmation, and the gesture follows.
+    More than ten do not fit there, so the same button leads to the page that shows every one of them and no other list.
   - An admin is a person with the active role `admin` of the organization the release's workgroup belongs to, which another admin sets explicitly in the signed membership log.
     No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else gets no such button, and the hub refuses with `exception_not_admin`.
   - The hub accepts the exception only with the verified approval of section 4 in the same transaction, and only when the list names every check it holds as failed, missing or running for exactly this head; every approval of one release must except the same checks.

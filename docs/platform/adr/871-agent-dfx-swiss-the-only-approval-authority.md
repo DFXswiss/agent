@@ -221,7 +221,7 @@ is a **required check from one App**:
   actor merges into it, and the workgroup keeps `main` as a protected branch, so `github.merge` refuses it as well.
   Amended on 2026-12-24 for the release of DFXswiss/agent by [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 12: an admin of the organization on the platform may release with named checks that did not pass, only where GitHub itself does not require them.
   A required check, `agent/approval` among them where a ruleset of `main` requires it, is never excepted on the platform; merging past it stays with a bypass actor on GitHub's page.
-  Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): that person merges past it on the platform as well, through their own GitHub account with the role `admin`, and GitHub records the bypass as before.
+  Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): that person merges past it on the platform as well, through their own GitHub account where GitHub lets that account pass it, and GitHub records the bypass as before.
 
 **Ruleset changes** (Settings → Rules → Rulesets of each repository, the owner's admin account; read on 2026-12-09
 from the public rulesets pages; the API repository's rulesets were not readable and get the same change on its
