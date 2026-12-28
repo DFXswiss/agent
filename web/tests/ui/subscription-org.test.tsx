@@ -851,7 +851,8 @@ describe("the actions of the organization's subscriptions", () => {
   });
 
   // the plain login of the second provider fills the primary record while it has neither a name nor a note, so it is
-  // taken only when that is sure; the first provider's login names the record in every case
+  // taken only when that is sure; the first provider's login names the record in every case, here a further one, as a
+  // primary one of that provider takes no name and no note (`changeSubscription` refuses it)
   it.each(
     [
       { provider: 'openai', id: P1 },
@@ -861,10 +862,10 @@ describe("the actions of the organization's subscriptions", () => {
         (['runs', 'waits', 'got no answer'] as const).map((save) => ({ ...one, field, save })),
       ),
     ),
-  )('logs the primary one in by its ID while a save of its $field $save ($provider)', async ({ id, field, save }) => {
+  )('logs an unnamed one in by its ID while a save of its $field $save ($provider)', async ({ id, field, save }) => {
     const { t, d } = await page({}, undefined, async (world) => {
       await fill(world);
-      await world.put(A, body({ email: 'claude@example.com' }), { primary: true });
+      await world.put(A, body({ email: 'claude@example.com' }));
     });
     await card(id);
     const request = t.client.request.bind(t.client);
