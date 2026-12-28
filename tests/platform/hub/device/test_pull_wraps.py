@@ -274,7 +274,9 @@ def test_the_read_of_the_wraps_touches_only_the_index_entries_of_the_views_scope
     plan = "\n".join(str(row[0]) for row in explained)
     assert "JIT:" not in plan, plan
     assert "Index Only Scan using key_wrap_recipient_scope on key_wrap" in plan, plan
-    assert "scope_id = ANY" in plan.split("Index Only Scan", 1)[1].split("\n", 2)[1], plan  # an index condition
+    condition = plan.split("Index Only Scan", 1)[1].split("\n", 2)[1]
+    # by the device and the scopes: by the scopes alone it would read the wraps of every device
+    assert f"Index Cond: ((recipient_id = '{device}'::uuid) AND (scope_id = ANY" in condition, plan
     touched = BUFFERS.search(plan)
     assert touched is not None, plan
     assert sum(int(found or 0) for found in touched.groups()) <= PAGES, plan
