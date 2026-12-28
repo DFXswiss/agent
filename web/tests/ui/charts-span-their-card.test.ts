@@ -24,16 +24,19 @@
 // use of `<Chart>` and `<LineChart>` in `web/src`
 //
 // - with a height lower than the rule allows (`LEAST_HEIGHT`): the attribute `height`, or the property `height` of an
-//   object spread into it, each written as a number or as a constant of the same file that holds one;
+//   object spread into it, each written as a number, as a constant of the same file that holds one, or as a condition
+//   one of whose sides is such a value (`compact ? 40 : 200`);
 // - inside an element of the same file, up the tree of its JSX (also through a callback such as `map` or a prop that
 //   takes it), with a fixed width (`w-<n>`, `w-px`, `w-[<n>px|rem|em]`, `size-…` of these, with or without a variant
-//   such as `md:`; the style `width` as a number or a length) or a maximum width below 18 rem (`max-w-<n>`, `max-w-xs`,
-//   `max-w-[…]`, the style `maxWidth`), found in the strings of its `className` or `class`, also in a template, a
-//   condition or a constant string of the same file, and in a `style` written as an object.
+//   such as `md:`; the style `width` as a number or a length) or a maximum width below 18 rem (`max-w-<n>`,
+//   `max-w-[…]`, the style `maxWidth`; the named ones start at `max-w-xs`, 20 rem, and pass), found in the strings of
+//   its `className` or `class`, also in a template, a condition or a constant string of the same file, and in a
+//   `style` written as an object, whose values are read like a height. `w-0` beside `flex-1`, `grow` or `flex-grow` of
+//   the same variant fills the rest of its line and passes; `w-0` alone does not.
 //
 // It leaves to the review: a wrapper in a component of its own (also in the same file) or in another file, a height or
-// a width that comes from a prop, a function or another file, a width in percent or `calc(…)`, a fraction (`w-1/2`),
-// a column of a grid and a flex item that shrinks.
+// a width that comes from a prop, a function or another file or is computed (arithmetic, a call), a width in percent
+// or `calc(…)`, a fraction (`w-1/2`), a column of a grid and a flex item that shrinks.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
@@ -212,20 +215,20 @@ const unwrap = (node: ts.Expression): ts.Expression =>
 /** How deep a constant may lead to another before the scan gives up (a constant that names itself). */
 const DEPTH = 8;
 
-/** The plain value of an expression in its file: a number or a string, also through a constant; null for anything else. */
-function plainValue(
-  node: ts.Expression,
-  consts: ReadonlyMap<string, ts.Expression>,
-  depth = 0,
-): number | string | null {
+/** The plain values an expression may have in its file: a number or a string, also through a constant and on both sides
+ *  of a condition (`compact ? 40 : 200`); none for anything else (arithmetic, a call, a prop). */
+function plainValues(node: ts.Expression, consts: ReadonlyMap<string, ts.Expression>, depth = 0): (number | string)[] {
   const plain = unwrap(node);
-  if (ts.isNumericLiteral(plain)) return Number(plain.text);
-  if (ts.isStringLiteral(plain) || ts.isNoSubstitutionTemplateLiteral(plain)) return plain.text;
-  if (ts.isIdentifier(plain) && depth < DEPTH) {
+  if (ts.isNumericLiteral(plain)) return [Number(plain.text)];
+  if (ts.isStringLiteral(plain) || ts.isNoSubstitutionTemplateLiteral(plain)) return [plain.text];
+  if (depth >= DEPTH) return [];
+  if (ts.isConditionalExpression(plain))
+    return [...plainValues(plain.whenTrue, consts, depth + 1), ...plainValues(plain.whenFalse, consts, depth + 1)];
+  if (ts.isIdentifier(plain)) {
     const init = consts.get(plain.text);
-    return init === undefined ? null : plainValue(init, consts, depth + 1);
+    return init === undefined ? [] : plainValues(init, consts, depth + 1);
   }
-  return null;
+  return [];
 }
 
 /** The object literal an expression stands for in its file, also through a constant; null for anything else. */
@@ -302,27 +305,40 @@ function strings(node: ts.Node, consts: ReadonlyMap<string, ts.Expression>, dept
   return found;
 }
 
+/** The classes that let a flex item grow into the rest of its line. */
+const GROW = /^(?:flex-1|grow|flex-grow)$/;
+
 /** The widths an element sets in its classes and its style, each with what names it. */
 function widths(
   element: ts.JsxOpeningLikeElement,
   consts: ReadonlyMap<string, ts.Expression>,
 ): { readonly what: string; readonly max: boolean; readonly px: number }[] {
-  const classes = [...attribute(element, 'className', consts), ...attribute(element, 'class', consts)]
+  const names = [...attribute(element, 'className', consts), ...attribute(element, 'class', consts)]
     .flatMap((value) => strings(value, consts))
-    .flatMap((text) => text.split(/\s+/))
-    .flatMap((name) => {
-      const width = widthClass(name);
-      return width === null ? [] : [{ what: name, ...width }];
-    });
+    .flatMap((text) => text.split(/\s+/));
+  // `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant lets the element fill the rest of its line
+  const growing = new Set(
+    names.flatMap((name) => {
+      const variant = name.slice(0, name.lastIndexOf(':') + 1);
+      return GROW.test(name.slice(variant.length).replace(/^!/, '')) ? [variant] : [];
+    }),
+  );
+  const classes = names.flatMap((name) => {
+    const variant = name.slice(0, name.lastIndexOf(':') + 1);
+    if (name.slice(variant.length).replace(/^!/, '') === 'w-0' && growing.has(variant)) return [];
+    const width = widthClass(name);
+    return width === null ? [] : [{ what: name, ...width }];
+  });
   const styles = attribute(element, 'style', consts).flatMap((value) => {
     const object = objectOf(value, consts);
     if (object === null) return [];
     return (['width', 'maxWidth'] as const).flatMap((name) =>
-      properties(object, name, consts).flatMap((expression) => {
-        const plain = plainValue(expression, consts);
-        const px = plain === null ? null : pixels(plain);
-        return px === null ? [] : [{ what: `${name}: ${String(plain)}`, max: name === 'maxWidth', px }];
-      }),
+      properties(object, name, consts).flatMap((expression) =>
+        plainValues(expression, consts).flatMap((plain) => {
+          const px = pixels(plain);
+          return px === null ? [] : [{ what: `${name}: ${String(plain)}`, max: name === 'maxWidth', px }];
+        }),
+      ),
     );
   });
   return [...classes, ...styles];
@@ -356,12 +372,12 @@ function callerOffences(path: string, text: string): string[] {
     ) {
       const name = node.tagName.text;
       const line = file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
-      for (const expression of attribute(node, 'height', consts)) {
-        const plain = plainValue(expression, consts);
-        const px = plain === null ? null : pixels(plain);
-        if (px !== null && px < LEAST_HEIGHT[name]!)
-          found.push(`${path}:${line}: <${name}> is given a height of ${px} px, lower than ${LEAST_HEIGHT[name]} px`);
-      }
+      for (const expression of attribute(node, 'height', consts))
+        for (const plain of plainValues(expression, consts)) {
+          const px = pixels(plain);
+          if (px !== null && px < LEAST_HEIGHT[name]!)
+            found.push(`${path}:${line}: <${name}> is given a height of ${px} px, lower than ${LEAST_HEIGHT[name]} px`);
+        }
       for (const outer of enclosing(node))
         for (const width of widths(outer, consts).filter(narrow))
           found.push(
@@ -445,6 +461,18 @@ describe('every chart spans its card (ADR-3670)', () => {
       ['const LOW = 120;\n<LineChart title="t" series={[]} xLabels={[]} height={LOW} />', 'height of 120 px'],
       ['<Chart id="t" height={40} {...props} />', 'height of 40 px, lower than 80 px'],
       ['const SMALL = { height: 48, compact: true } as const;\n<Chart id="t" {...SMALL} />', 'height of 48 px'],
+      // either side of a condition: the low or narrow one is found
+      ['<LineChart title="t" series={[]} xLabels={[]} height={compact ? 40 : 200} />', 'height of 40 px'],
+      ['<div style={{ width: wide ? \'100%\' : 120 }}><Chart id="t" {...props} /></div>', 'a fixed width (width: 120)'],
+      // `w-px` in the attribute `class`, a fixed width in rem
+      ['<div class="w-px"><Chart id="t" {...props} /></div>', 'a fixed width (w-px)'],
+      [
+        '<div className="w-[10rem]"><LineChart title="t" series={[]} xLabels={[]} /></div>',
+        'a fixed width (w-[10rem])',
+      ],
+      // `w-0` alone, or beside a growth of another variant, keeps the chart at no width
+      ['<div className="w-0"><Chart id="t" {...props} /></div>', 'a fixed width (w-0)'],
+      ['<div className="w-0 md:flex-1"><Chart id="t" {...props} /></div>', 'a fixed width (w-0)'],
     ];
     for (const [text, what] of offenders) {
       const found = callerOffences(path, text);
@@ -452,8 +480,13 @@ describe('every chart spans its card (ADR-3670)', () => {
       expect(found[0], text).toContain(what);
     }
     // what looks alike and is allowed: a least width, a full or a wide maximum width, 18 rem exactly, a height class, a
-    // width on a sibling, the heights of the rule, the compact overview through its constants, other elements and tags
+    // width on a sibling, the heights of the rule (also on both sides of a condition), the compact overview through its
+    // constants, `w-0` that grows into the rest of its line, other elements and tags
     const alike = [
+      '<LineChart title="t" series={[]} xLabels={[]} height={compact ? 180 : 220} />',
+      '<div className="flex"><div className="w-0 flex-1"><Chart id="t" {...props} /></div></div>',
+      '<div className="w-0 grow"><Chart id="t" {...props} /></div>',
+      '<div className="md:w-0 md:flex-grow"><Chart id="t" {...props} /></div>',
       '<div className="w-full min-w-0 md:min-w-[18rem]"><Chart id="t" {...props} /></div>',
       '<div className="mx-auto max-w-3xl"><Chart id="t" {...props} /></div>',
       '<div className="max-w-[18rem] max-w-xs"><LineChart title="t" series={[]} xLabels={[]} /></div>',

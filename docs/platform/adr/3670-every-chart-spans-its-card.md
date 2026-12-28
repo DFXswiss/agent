@@ -73,12 +73,13 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
     That spec opens the timeline of a check in the CI tab and checks its three charts at 861 and 1280 px and, with the cell "Log" on a line of its own, at 735 px, in English and German.
     The browser helper `expectSpansItsCard` compares the drawing with the frame of its chart and that frame with the content box of the card or cell it stands in.
 13. The same check reads the parsed tree of every file of `web/src` (the TypeScript parser) and fails on every use of `<Chart>` and `<LineChart>` that is given
-    - a height lower than the rule allows: `height` below 80 px on `Chart` or below 180 px on `LineChart` (point 2), written as a number, as a constant of the same file or as the property of an object spread into the chart;
+    - a height lower than the rule allows: `height` below 80 px on `Chart` or below 180 px on `LineChart` (point 2), written as a number, as a constant of the same file, as the property of an object spread into the chart, or as a condition one of whose sides is such a value (`compact ? 40 : 200`);
     - a place of the same file that keeps it narrower than its card: an element it stands in, up the tree of its JSX (also through a callback such as `map` or a prop that takes the chart),
-      with a fixed width (`w-<n>`, `w-px`, `w-[<n>px|rem|em]`, `size-…`, with or without a variant such as `md:`, or the style `width` as a number or a length) or with a maximum width below 18 rem (`max-w-<n>`, `max-w-xs`, `max-w-[…]`, or the style `maxWidth`);
-      the widths are read from the strings of its `className` or `class`, also in a template, a condition or a constant string of the same file, and from a `style` written as an object.
-    Its fixtures prove each form and that a least width, a full or wide maximum width, 18 rem exactly, a height class, a width on a sibling and the heights of the rule pass.
-    It leaves to the review a wrapper in a component of its own (also in the same file) or in another file, a height or width that comes from a prop, a function or another file, a width in percent or `calc(…)`, a fraction (`w-1/2`), a column of a grid and a flex item that shrinks.
+      with a fixed width (`w-<n>`, `w-px`, `w-[<n>px|rem|em]`, `size-…`, with or without a variant such as `md:`, or the style `width` as a number or a length) or with a maximum width below 18 rem (`max-w-<n>`, `max-w-[…]`, or the style `maxWidth`);
+      the widths are read from the strings of its `className` or `class`, also in a template, a condition or a constant string of the same file, and from a `style` written as an object, whose values are read like a height.
+    The named maximum widths start at `max-w-xs` (20 rem) and pass, and `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant fills the rest of its line and passes; `w-0` alone does not.
+    Its fixtures prove each form and that a least width, a full or wide maximum width, 18 rem exactly, a height class, a width on a sibling, the heights of the rule (also on both sides of a condition) and a growing `w-0` pass.
+    It leaves to the review a wrapper in a component of its own (also in the same file) or in another file, a height or width that comes from a prop, a function or another file or is computed (arithmetic, a call), a width in percent or `calc(…)`, a fraction (`w-1/2`), a column of a grid and a flex item that shrinks.
 
 ## Consequences
 
