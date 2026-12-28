@@ -8,11 +8,12 @@ import {
   type Mailbox,
   noDeviceCause,
   orgLoginDevices,
-  PARALLEL,
-  setSubscriptionMailbox,
+  type Program,
+  PURPOSES,
   subscriptionDevices,
 } from '../../core/credentials/subscriptions';
 import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
+import { mailboxManaged } from '../../core/subscriptions/orgmanage';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useRequestView } from '../settings/sections/credentials/useRequestView';
@@ -53,6 +54,7 @@ export function SubscriptionMailbox({
   id,
   email,
   org,
+  program,
   writes,
   onChanged,
   onClose,
@@ -63,6 +65,7 @@ export function SubscriptionMailbox({
   /** The organization that owns the subscription (ADR-1892): an active admin sets, removes and checks its mailbox
    *  like the owner, sealed under the organization's key and checked on a device of that key. */
   readonly org?: string;
+  readonly program: Program;
   /** The writes of the subscription: one of the form takes its turn among them, and one that failed after the form was
    *  closed is told there, as the form itself can say it no more. */
   readonly writes: Writes;
@@ -90,7 +93,9 @@ export function SubscriptionMailbox({
     setSaving(true);
     writes.start();
     try {
-      await writes.inTurn(() => setSubscriptionMailbox(app.tasks, id, value, org));
+      const owned = org === undefined ? undefined : { org, program, sameAs: null };
+      const named = { id, ...(owned !== undefined && { owned }) };
+      await writes.inTurn(() => mailboxManaged(app.tasks, named, value));
       onChanged();
       if (shown.current) onClose();
     } catch (error) {
@@ -104,12 +109,14 @@ export function SubscriptionMailbox({
     setCheck(null);
     try {
       const found =
-        org === undefined ? await subscriptionDevices(app.tasks) : await orgLoginDevices(app.tasks, org, true);
+        org === undefined
+          ? await subscriptionDevices(app.tasks, program)
+          : await orgLoginDevices(app.tasks, org, true, program);
       // `parallel` names a preselected device that reads the subscription's own mailbox
       const device = found.parallel ? found.preselected : null;
       // without one: a missing login program is named (such a device takes no mailbox check of a subscription either)
       if (device === null) {
-        const cause = 'cause' in found ? found.cause : await noDeviceCause(app.tasks, PARALLEL);
+        const cause = 'cause' in found ? found.cause : await noDeviceCause(app.tasks, PURPOSES[program].parallel);
         return setFailure(cause === 'login_cli_missing' ? LOGIN_CLI_MISSING : 'no_device_available');
       }
       setCheck(await startCheck(app.tasks, device, 'mailbox', id, org));

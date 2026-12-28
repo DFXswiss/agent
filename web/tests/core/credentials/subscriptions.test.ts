@@ -314,23 +314,25 @@ describe('the login', () => {
     });
     const { features: _none, ...bare } = item([], true);
     t.client.on('GET /v1/me/devices', () => ({ devices: [item([], true), bare] }));
-    expect((await subscriptionDevices(t.context)).preselected).toBeNull();
+    expect((await subscriptionDevices(t.context, 'claude')).preselected).toBeNull();
     t.client.on('GET /v1/me/devices', () => ({ devices: [item(['subscriptions'], false)] }));
-    expect(await subscriptionDevices(t.context)).toMatchObject({ preselected: null });
+    expect(await subscriptionDevices(t.context, 'claude')).toMatchObject({ preselected: null });
     t.client.on('GET /v1/me/devices', () => ({ devices: [item(['subscriptions'], true)] }));
-    expect((await subscriptionDevices(t.context)).preselected).toBe(t.device.id);
+    expect((await subscriptionDevices(t.context, 'claude')).preselected).toBe(t.device.id);
     t.client.on('POST /v1/device-requests', (sent) => ({
       request_id: (sent as { envelope: { header: { id: string } } }).envelope.header.id,
       state: 'pending',
     }));
     const id = newSubscriptionId();
     await startSubscriptionLogin(t.context, t.device.id, {
+      program: 'claude',
       subscriptionId: id,
       mode: 'manual',
       name: ' Team ',
       note: '',
     });
     await startSubscriptionLogin(t.context, t.device.id, {
+      program: 'claude',
       subscriptionId: id,
       mode: 'automatic',
       email: 'a@example.com',

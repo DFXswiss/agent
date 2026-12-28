@@ -28,17 +28,15 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   pair stores nothing (`_same`, `unchanged` of the answer).
   A sealed item equals the current row only with the same sealed text; a new sealing of the same version and epoch
   (the repair of a stored text that does not open or names another address) is written.
-- **Limit 1** (`clear_for_login`): a person's login with a new account (`claude.login` with `request_id`) runs on a
-  platform device that holds no member key, so the device cannot seal the new address. The hub clears the current
-  addresses of the record in the same transaction (a row without `sealed`, `reason` `login`), and the owner's client -
-  for an organization's record an admin's client - writes new ones with its next visit of "All subscriptions" (an
-  admin's of `/subscriptions/orgs`), one request for every organization. Until then the row names the reason
-  (`admins_login`, `owner_login`).
-  Only a login that stored a new version clears; an idempotent repeat of stored bytes clears nothing.
-  The owner's own upload of the primary record (`PUT /v1/me/credentials/claude_subscription`) clears the same way when
-  it names another account or none.
-  The owner's upload of a new version of the second program's record (`PUT /v1/me/credentials/openai_subscription`),
-  which names no account, clears them every time.
+- **Limit 1** (`clear_for_login`): a person's login with a new account (`claude.login` or `program.login` with
+  `request_id`) runs on a platform device that holds no member key, so the device cannot seal the new address. The hub
+  clears the current addresses of the record in the same transaction (a row without `sealed`, `reason` `login`), and
+  the owner's client - for an organization's record an admin's client - writes new ones with its next visit of "All
+  subscriptions" (an admin's of `/subscriptions/orgs`), one request for every organization. Until then the row names the
+  reason (`admins_login`, `owner_login`). Only a login that stored a new version clears; an idempotent repeat of stored
+  bytes clears nothing. The owner's own upload of the primary record (`PUT /v1/me/credentials/claude_subscription`)
+  clears the same way when it names another account or none. The owner's upload of a new version of the second program's
+  record (`PUT /v1/me/credentials/openai_subscription`), which names no account, clears them every time.
 - **Limit 2**: the operator's pool reaches organizations the operator is no member of; no writer of such an
   organization exists, so its rows stay without an address and name the reason (`outside`).
 - **Reads** (`annotate`, `own_addresses`): one statement each for every row of an answer (`CURRENT`, `MEMBERS`,

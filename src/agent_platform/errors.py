@@ -357,18 +357,13 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "and kept its name and note. The other one is unchanged. Sign in with another account, and end this login at "
         "`revoke_at` if you no longer need it."
     ),
-    ("invalid_argument", "program_org"): (
-        "A new subscription of the second agent program beside your own one belongs to an organization: name it with "
-        "`--for-org <org_id>` (you are an admin of it). Your own one is logged in with `agent-platform program login`."
+    ("invalid_argument", "login_target"): (
+        "Name one login: `--id <subscription_id>` starts one, `--request <request_id>` follows one that runs (with "
+        "`--code` the code of the first agent program's login on stdin)."
     ),
-    ("invalid_argument", "program_options"): (
-        "The second agent program signs in with its own code in the browser, so the options of the first program's "
-        "login do not go with it (`--automatic`, `--email`, `--vnc`, `--org`, a mailbox, a registration): leave them "
-        "out. `--name`, `--note`, `--device` and `--wait` do."
-    ),
-    ("invalid_argument", "first_program_only"): (
-        "Only a subscription of the first agent program has an own mailbox; this one is of the second program. "
-        "`rename`, `note`, `use`, `login`, `logout` and `remove` take it by its ID."
+    ("invalid_argument", "login_code"): (
+        "This login takes no code from here: its user enters the code it shows at its address, and it ends by itself. "
+        "Follow it with `agent-platform subscriptions login --request <request_id> --wait 120`."
     ),
     ("hub_refused", "claim_held"): (
         "Another orchestrator of your user (`holder`) runs the passes until `until`: run none now. Take them once the "
@@ -425,7 +420,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "environment). Nothing was sent; `agent-platform subscriptions org --org <org_id>` lists the ones there are."
     ),
     ("hub_refused", "program_device_outdated"): (
-        "The device's runner keeps only one subscription of the second agent program per organization, so nothing was "
+        "The device's runner keeps only one subscription of the second agent program per owner, so nothing was "
         "sent to it: name an updated device with `--device <device_id>` (`agent-platform device list`), or run the "
         "command again once the device is updated."
     ),

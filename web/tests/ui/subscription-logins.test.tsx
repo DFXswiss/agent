@@ -117,7 +117,8 @@ describe('SubscriptionManager', () => {
     expect(await screen.findByTestId('submanage.empty')).toBeVisible();
     fireEvent.click(screen.getByTestId('submanage.add'));
     const start = screen.getByTestId('subadd.start');
-    expect(start).toBeDisabled();
+    // the name is optional: a subscription without one is titled by its address
+    expect(start).toBeEnabled();
     fireEvent.change(screen.getByTestId('subadd.name'), { target: { value: 'Team 2' } });
     fireEvent.change(screen.getByTestId('subadd.note'), { target: { value: 'reviews' } });
     fireEvent.click(start);

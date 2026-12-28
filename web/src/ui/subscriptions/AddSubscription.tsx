@@ -2,9 +2,11 @@
 // starts at once (`SubscriptionLogin`) and the new subscription is only measured until its use is switched on.
 // KOR-73 (ADR-100): with a device that runs logins side by side (`useParallel`) the form also takes the subscription's
 // own mailbox (then the login is automatic and the record is written first), the data of a new account with the
-// account holder's consents, and the organizations that may use it; otherwise it stays the single login of KOR-69.
+// account holder's consents, and the organizations that may use it; otherwise it stays the single login of KOR-69. Both
+// agent programs have the same form (the owner's order of 2026-12-27; the second one while the hub has it): the name is
+// optional, a subscription without one is titled by its address.
 import { type FormEvent, useState } from 'react';
-import { type LoginInput, newSubscriptionId } from '../../core/credentials/subscriptions';
+import { type LoginInput, newSubscriptionId, type Program } from '../../core/credentials/subscriptions';
 import { EMAIL_RE, isLabel } from '../../core/requests/bodies';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
@@ -18,14 +20,21 @@ import {
   type MailboxDraft,
   mailboxOf,
   OrgChoice,
+  ProgramChoice,
   useParallel,
+  useProgram,
 } from './fields';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import '../../core/i18n/lazy/subscription-login';
 
+/** Whether a device that takes no login with options still takes an automatic one of the provider. */
+const PLAIN_AUTOMATIC: Readonly<Record<Program, boolean>> = { claude: true, openai: false };
 const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 
 const emailOk = (email: string) => email.trim() === '' || (EMAIL_RE.test(email.trim()) && email.trim().length <= 254);
+
+/** An optional label: empty, or of the contract's form. */
+export const labelOr = (text: string, most: number): boolean => text.trim() === '' || isLabel(text.trim(), most);
 
 /** The login input of the form (`null` while it is not valid). */
 export function addInput(
@@ -40,13 +49,13 @@ export function addInput(
     readonly orgs: readonly string[];
   },
   parallel: boolean,
+  program: Program,
 ): LoginInput | null {
   const { name, note, email } = form;
-  if (!isLabel(name.trim(), 64) || !(note.trim() === '' || isLabel(note.trim(), 500)) || !emailOk(email)) return null;
+  if (!labelOr(name, 64) || !labelOr(note, 500) || !emailOk(email)) return null;
+  const base = { program, subscriptionId: id };
   if (!parallel) {
-    return form.automatic
-      ? { subscriptionId: id, mode: 'automatic', name, note, email }
-      : { subscriptionId: id, mode: 'manual', name, note };
+    return form.automatic ? { ...base, mode: 'automatic', name, note, email } : { ...base, mode: 'manual', name, note };
   }
   const mailbox = mailboxOf(form.mailbox);
   // registration data count only for an automatic login with its own mailbox
@@ -61,7 +70,7 @@ export function addInput(
   };
   const mode = mailbox === undefined ? ('manual' as const) : ('automatic' as const);
   return {
-    subscriptionId: id,
+    ...base,
     mode,
     create,
     ...(mode === 'automatic' && email.trim() !== '' && { email }),
@@ -72,7 +81,8 @@ export function addInput(
 export function AddSubscription({ onAdded, onClose }: { readonly onAdded: () => void; readonly onClose: () => void }) {
   const { t } = useI18n();
   // until the device is known the form is the single login of KOR-69; the new fields appear with a parallel device
-  const offered = useParallel();
+  const { both, program, setProgram } = useProgram();
+  const offered = useParallel(program);
   const parallel = offered === true || offered === null;
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
@@ -83,7 +93,9 @@ export function AddSubscription({ onAdded, onClose }: { readonly onAdded: () => 
   const [account, setAccount] = useState<AccountDraft>(EMPTY_ACCOUNT);
   const [orgs, setOrgs] = useState<readonly string[]>([]);
   const [id] = useState(() => newSubscriptionId());
-  const input = addInput(id, { name, note, automatic, email, mailbox, account, orgs }, parallel);
+  const offersAutomatic = !parallel && PLAIN_AUTOMATIC[program];
+  const form = { name, note, automatic: automatic && offersAutomatic, email, mailbox, account, orgs };
+  const input = addInput(id, form, parallel, program);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setStarted(input);
@@ -91,7 +103,8 @@ export function AddSubscription({ onAdded, onClose }: { readonly onAdded: () => 
   if (started !== null) return <SubscriptionLogin input={started} onDone={onAdded} onClose={onClose} />;
   return (
     <form className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" onSubmit={submit} data-testid="subadd">
-      <label htmlFor="subadd-name">{t('subscription-login.name')}</label>
+      {both && <ProgramChoice id="subadd" value={program} onChange={setProgram} />}
+      <label htmlFor="subadd-name">{t('subscription-login.org.name-optional')}</label>
       <input
         id="subadd-name"
         className={INPUT}
@@ -109,7 +122,7 @@ export function AddSubscription({ onAdded, onClose }: { readonly onAdded: () => 
         onChange={(event) => setNote(event.target.value)}
         data-testid="subadd.note"
       />
-      {!parallel && (
+      {offersAutomatic && (
         <label className="flex min-h-11 items-center gap-2">
           <input
             type="checkbox"
@@ -121,7 +134,7 @@ export function AddSubscription({ onAdded, onClose }: { readonly onAdded: () => 
         </label>
       )}
       {parallel && <MailboxFields id="subadd.mailbox" value={mailbox} onChange={setMailbox} />}
-      {(automatic || parallel) && (
+      {(form.automatic || parallel) && (
         <>
           <label htmlFor="subadd-email">
             {t(parallel ? 'subscription-login.sign-in-email' : 'subscription-login.email')}

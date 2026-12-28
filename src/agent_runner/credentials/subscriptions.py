@@ -51,7 +51,8 @@ one program ever meets a record of the other. What differs:
 - An empty list proves nothing by itself: while its feature `multi_agent` is off, the hub answers one for this kind
   whatever it holds. So before an empty list purges or proves anything, this device reads its state from the hub, which
   names whether the kind is served (`_served`); otherwise it counts as no list.
-- A new login keeps `name`, `note` and `use`, and `email` only while the account is the same one (`kept_fields`).
+- A new login keeps `name`, `note`, `use` and `mailbox`, and `email` only while the account is the same one
+  (`kept_fields`).
 
 One record is read and written at the hub one after the other on this device (`cache._fetch_lock`, by record ID).
 
@@ -63,7 +64,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import AsyncIterator, Mapping, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -79,6 +80,7 @@ from agent_runner.orgs import audit
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
 from agent_runner.reconcile import wire
+from agent_runner.subscription_kinds import SUBSCRIPTIONS
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KIND = "claude_subscription"
@@ -90,14 +92,14 @@ NOT_HELD = ("forbidden", "not_found")
 """The codes of a refused write that may mean that the hub does not hold the record (`held_at_hub` decides)."""
 STORED = "stored"
 UNPROVEN = "unproven"
-KEPT = {KIND: ("name", "note", "use", "mailbox"), PROGRAM_KIND: ("name", "note", "use")}
-"""Body fields a new login keeps from the record it replaces, by kind (`kept_fields`)."""
+KEPT = ("name", "note", "use", "mailbox")
+"""Body fields a new login keeps from the record it replaces, alike for both kinds (`kept_fields`)."""
 
 
 def kept_fields(kind: str, previous: Mapping[str, object], fields: Mapping[str, object]) -> dict[str, object]:
     """What a login with `fields` keeps from the body it replaces: `KEPT`, and for the second program the account's
     address while the login is of the same account."""
-    kept = {name: previous[name] for name in KEPT[kind] if name in previous}
+    kept = {name: previous[name] for name in KEPT if name in previous}
     account = previous.get("account_id")
     if kind == PROGRAM_KIND and "email" in previous and account is not None and account == fields.get("account_id"):
         kept["email"] = previous["email"]
@@ -231,6 +233,26 @@ async def fetch(context: Any, record_id: str, kind: str = KIND) -> Subscription 
     if owner is not None:
         await _purged(context, owner, record_id, kind)
     return None
+
+
+async def fetch_named(context: Any, record_id: str) -> Subscription | None:
+    """`fetch` of a record whose kind the caller does not know: the one its header names, of the registered ones; None
+    after a `404` (the owner's next list drops it from the cache)."""
+    async with AsyncExitStack() as locks:
+        for entry in SUBSCRIPTIONS:
+            await locks.enter_async_context(cache._fetch_lock(context, record_id, entry.kind))
+        try:
+            answer = await cache._sync(context).client.request("GET", _target(record_id))
+        except HubRefusal as refusal:
+            if refusal.status != 404:
+                raise
+            return None
+        record = answer.get("record")
+        header = record.get("header") if isinstance(record, Mapping) else None
+        named = header.get("kind") if isinstance(header, Mapping) else None
+        # a header of any other kind is refused with every registered one (`verify`)
+        kind = next((entry.kind for entry in SUBSCRIPTIONS if entry.kind == named), SUBSCRIPTIONS[0].kind)
+        return await _fetched(context, record_id, kind, answer)
 
 
 async def _fetched(context: Any, record_id: str, kind: str, answer: Mapping[str, object]) -> Subscription:

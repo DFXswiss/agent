@@ -4,14 +4,14 @@
     "agent_runner.credentials.cache": {
       "PUT_ATTEMPTS": "CR-06"
     },
-    "agent_runner.quota.further": {
-      "RETRY_S": "MQ-50"
-    },
     "agent_runner.quota.need": {
       "EXPIRING_S": "MQ-49"
     },
     "agent_runner.quota.openrouter": {
       "STALE_S": "MQ-47"
+    },
+    "agent_runner.quota.own_logins": {
+      "RETRY_S": "MQ-50"
     },
     "agent_runner.quota.reader": {
       "MAX_RETRY_AFTER_S": "MQ-47",

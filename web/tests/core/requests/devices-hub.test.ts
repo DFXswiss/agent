@@ -27,6 +27,11 @@ describe('the devices of a purpose', () => {
     // the second program's login: by its own announcement only, apart from the first program's login program
     expect(capabilities(['github.ways', 'login.program'])).toEqual(['program_login']);
     expect(capabilities([...logins, 'login.cli_missing', 'login.program'])).toEqual(['program_login']);
+    // its options like the first program's: only beside its login, the screen only with VNC
+    const second = ['github.ways', 'login.program', 'login.program_options'];
+    expect(capabilities(second)).toEqual(['program_login', 'program_parallel']);
+    expect(capabilities([...second, 'vnc'])).toEqual(['program_login', 'program_parallel', 'program_screen']);
+    expect(capabilities(['github.ways', 'login.program_options', 'vnc'])).toEqual([]);
     // the GitHub approval of a release (ADR-1821 section 7)
     expect(capabilities(['github.ways', 'github.release_review'])).toEqual(['release_review']);
   });
@@ -60,7 +65,7 @@ describe('the devices of a purpose', () => {
       `/v1/me/devices?purpose=subscription_login&wg=${WG}&task=x`,
     );
     // the hub prefers a device that runs logins side by side: the forms offer the new fields
-    expect(await parallelAvailable(t.context)).toBe(true);
+    expect(await parallelAvailable(t.context, 'claude')).toBe(true);
     t.client.on('GET /v1/me/devices', () => ({ devices: [], preferred: 5 }));
     await expect(devicesFor(t.context, 'request')).rejects.toMatchObject({ code: 'unavailable' });
   });

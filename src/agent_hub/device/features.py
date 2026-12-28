@@ -128,6 +128,10 @@ login starts it: the absolute path of the pinned build the installation puts on 
 purpose `program_login` only to such a device and stores a `program.login` only for it (`409 peer_outdated` with that
 device otherwise), a central executor included.
 
+`login.program_options` (the owner's order of 2026-12-27): that login takes every option of the first program's - the
+automatic login with a mailbox, the registration, the check for humans and its screen (`PROGRAM_OPTIONS`). The hub
+offers the purposes `program_parallel` and `program_screen` only to a device that announced `login.program` as well.
+
 `github.release_review` (ADR-1821 section 7): the runner submits the GitHub approval of a release through the approving
 person's own connected account (`RELEASE_REVIEW`). The hub offers the purpose `release_review` only to a central
 executor that announced it.
@@ -256,6 +260,12 @@ setting), announced only together with `subscriptions` (the login takes the firs
 program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
+PROGRAM_OPTIONS = "login.program_options"
+"""The runner's `program.login` takes every option of the first program's login (`mode`, `email`, `account`,
+`extended`, `vnc`, `mailbox`, the follow-ups `click` and `relay`; the owner's order of 2026-12-27, ADR-1027). Every
+runner of the release announces it; whether the device runs that login at all says `PROGRAM_LOGIN`. The hub offers the
+purposes `program_parallel` and `program_screen` only to a device that announced both (`agent_hub.requests.purposes`):
+an older runner refuses such a body (`upstream_error`), so clients send it the plain login only."""
 RELEASE_REVIEW = "github.release_review"
 """The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
 the approving person's GitHub review of exactly the released commit through that person's own connected account, as a
@@ -474,7 +484,12 @@ and cuts the last ones, `work.placed` first (`tests/platform/hub/device/test_fea
 Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 47, so the
 largest valid announcement is 64 tokens and 72 leaves room for eight. The token sorts early and stays; a hub of 64
 keeps all of them, and one of 60, 56, 52 or 48 cuts one more token for it, `vm.cpus`, `telegram`, `subagent.retry`
-and `review.once`, only of a fully configured central executor."""
+and `review.once`, only of a fully configured central executor.
+
+Since `login.program_options` (ADR-1027 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 48, so the
+largest valid announcement is 65 tokens and 72 leaves room for seven. The token sorts early and stays; a hub of 64 cuts
+`work.placed` alone, and one of 60, 56, 52 or 48 cuts one more token for it, `vm.choice`, `task.model`,
+`subagent.beside` and `review.ended`, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

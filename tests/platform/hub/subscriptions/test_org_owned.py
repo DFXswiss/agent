@@ -864,11 +864,21 @@ def test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_m
         admitted.browser.post("/v1/device-requests", json={"envelope": code, "org_id": studio.org}).status_code == 200
     )
 
+    def named() -> list[Any]:
+        # the record the login wrote, as the view of the request and of its follow-up with the code name it
+        views = [
+            admitted.browser.get(f"/v1/device-requests/{found}").json() for found in (request_id, code["header"]["id"])
+        ]
+        return [view["subscription_id"] for view in views]
+
+    assert named() == [None, None]
+
     # 5. the device writes the new login back under the organization's key while answering the admin's request
     logged = _org_record(studio, record_id, 2, device, _body(token="fresh-token"))
     answer = {"owner_id": studio.org, "record": logged, "expected_version": 1, "request_id": request_id}
     written = desk.client(device).put(f"/v1/device/subscriptions/{record_id}", json=answer)
     assert (written.status_code, written.json()) == (200, {"version": 2})
+    assert named() == [record_id, record_id]
     assert _opened(studio, admitted, admitted.browser.get(f"/v1/subscriptions/{record_id}").json(), device)[
         "token"
     ] == ("fresh-token")

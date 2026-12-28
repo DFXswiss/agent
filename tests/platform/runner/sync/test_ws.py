@@ -214,6 +214,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "model.program_records,model.program_personal,ready.hub,review.ended,github.release_review,"
                 "wait.self_pull,mac.refusal,loki.pending,program.sessions,start.confirmed,subagent.beside,"
                 "log.capacity,work.placed,"
+                "login.program_options,"
                 "central.requests,central.measurement,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log

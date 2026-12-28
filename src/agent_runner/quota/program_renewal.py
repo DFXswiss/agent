@@ -67,14 +67,17 @@ place of another record's. For the further ones (`Slot.record`), only towards a 
   `program_records.reread_regularly`): its sessions open the cached records, and a change whose notice it missed
   reaches it no other way. It only reads.
 
-**What a record needs** (`quota.need`; ADR-1882, section "Built: the need of every login"): for every record of
-every owner, a person's as an organization's, this device reports by its ID when it needs a login, by the one rule of
-the first program's primary records (`need.judge_primary`): the renewal was refused (`renewal_failed`), a login without
-a refresh token ends or has ended (`token_expiring`, `token_expired`), or the usage endpoint refused the login with a
-`401` (`token_refused`, `token_expired`, `renewal_failed`). The blocker is `manual`: the login is a device code its
-owner, or an admin of the organization, enters. The item is `quota {owner_id, subscription_id, unavailable: true,
-fetched_at, need}`; it is sent when the need changes and for each new version while there is one, and once without
-`need` when the record needs nothing (also at first sight after a start of the daemon), which clears it at the hub.
+**What a record needs** (`quota.need`; ADR-1882, sections "Built: the need of every login" and "one login for both
+programs"): for every record of every owner, a person's as an organization's, this device judges by its ID when it
+needs a login, by the rule of the first program: the renewal was refused (`renewal_failed`), a login without a refresh
+token ends or has ended (`token_expiring`, `token_expired`), or the usage endpoint refused the login with a `401`
+(`token_refused`, `token_expired`, `renewal_failed`). Then it does what `quota.further` does for the first program:
+where the platform holds a mailbox to sign in with, it logs the record in again by itself (`own_logins`,
+`login.unattended`), and the need carries the blocker of its last try, also after a restart;
+without a mailbox the blocker is `mailbox_missing`: a person logs it in. A `403` names no need and starts no login.
+The item is `quota {owner_id, subscription_id, unavailable: true, fetched_at, need}`; it is sent when the need changes
+and for each new version while there is one, and once without `need` when the record needs nothing (also at first sight
+after a start of the daemon), which clears it at the hub.
 
 The poller of the same logins (`program_quota`) hands over every reading that settled (`usage_settled`). After a `401`
 the login is renewed once before the refusal counts, as the first program's logins are; the renewed and the refused
@@ -96,6 +99,7 @@ hub has not announced (an open point of PR-A/B).
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -106,10 +110,12 @@ from psycopg.types.json import Jsonb
 from agent_runner.central import role
 from agent_runner.config import PROGRAM_OAUTH_CLIENT_ID, PROGRAM_TOKEN_URL
 from agent_runner.credentials import cache, program_records, subscriptions
+from agent_runner.login import unattended
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE, TOKEN_RE, claims
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import need, refusals, renewal
 from agent_runner.quota.further import owners
+from agent_runner.quota.own_logins import OwnLogins
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
@@ -296,7 +302,7 @@ def _record_id(record: Mapping[str, Any]) -> str:
 
 
 @dataclass
-class ProgramRenewer:
+class ProgramRenewer(OwnLogins):
     """The renewals of the second program's subscription logins on this device (module docstring)."""
 
     context: Any
@@ -314,6 +320,14 @@ class ProgramRenewer:
     """Owner -> the ID of its primary record as last read."""
     further: dict[str, list[str]] = field(default_factory=dict)
     """Owner -> the IDs of its further records as last read."""
+    items: dict[str, subscriptions.Subscription] = field(default_factory=dict)
+    """Record ID -> the record as last read: the platform's own login of it starts from here."""
+    mailboxes: dict[str, tuple[int, bool, float]] = field(default_factory=dict)
+    logins: dict[str, tuple[int, asyncio.Task[str]]] = field(default_factory=dict)
+    failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
+    restored: dict[str, bool] = field(default_factory=dict)
+    login: Any = unattended.login
+    """The platform's own logins (`own_logins.OwnLogins`)."""
     sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
     """Record ID -> (version, the need last reported for it)."""
     readings: dict[str, tuple[int, bool]] = field(default_factory=dict)
@@ -390,7 +404,21 @@ class ProgramRenewer:
             for owner in [name for name in per_owner if name not in named]:
                 del per_owner[owner]
         need.watch_for(self.context, WATCH).keep(seen)
-        kept: tuple[dict[str, Any], ...] = (self.reseal_after, self.facts, self.sent, self.readings, self.unread)
+        for record_id, (_version, task) in self.logins.items():
+            if record_id not in seen:
+                task.cancel()
+        kept: tuple[dict[str, Any], ...] = (
+            self.reseal_after,
+            self.facts,
+            self.sent,
+            self.readings,
+            self.unread,
+            self.items,
+            self.mailboxes,
+            self.logins,
+            self.failed,
+            self.restored,
+        )
         for per_record in kept:
             for record_id in [name for name in per_record if name not in seen]:
                 del per_record[record_id]
@@ -456,6 +484,7 @@ class ProgramRenewer:
                 self._replaced(item.id, item.version)
                 return  # perhaps a key not synced yet: read again at the next tick
             self.facts[item.id] = known
+        self.items[item.id] = item
         found = known[1]
         if found.renewable and found.expires is not None and now >= found.expires - renewal.RENEW_BEFORE_S:
             await self._renew(slot, now)
@@ -469,16 +498,21 @@ class ProgramRenewer:
             del self.facts[record_id]
 
     async def _report(self, owner: str, records: list[str], now: float) -> None:
-        """Report what each record of an owner needs (module docstring)."""
+        """Report what each record of an owner needs, and log in again what the platform can (module docstring)."""
         for record_id in records:
-            known = self.facts.get(record_id)
-            if known is None:
+            known, record = self.facts.get(record_id), self.items.get(record_id)
+            if known is None or record is None:
                 continue
+            await self.restore(record)
+            # after a login that worked, `known` may still be the version before it: no second login in this round
+            renewed = await self.ended(record, now) and record_id not in self.failed
             version, found = known
             read = self.readings.get(record_id)
             settled = read is not None and read[0] == version
             refused = read == (version, True)
-            wanted = need.judge_primary(found, now, refused=refused)
+            wanted = await self._need(record, found, now, refused=refused)
+            if wanted is not None and wanted.blocker != unattended.MAILBOX_MISSING and not renewed:
+                self.start(record, now)
             unread = self.unread.get(record_id) if found.token else None
             measured = found.token and not refused and unread is None
             need.watch_for(self.context, WATCH).mark(record_id, wanted or unread, now, measured=measured)
@@ -495,6 +529,15 @@ class ProgramRenewer:
             self.sent[record_id] = (version, wanted)
             if wanted is not None:
                 _line(self.context, f"program_need_reported id={record_id} cause={wanted.cause}")
+
+    async def _need(
+        self, item: subscriptions.Subscription, found: need.Facts, now: float, *, refused: bool
+    ) -> need.Need | None:
+        """The record's need now, judged as `further.FurtherPoller.need_of`."""
+        if need.cause(found, now, refused=refused) is None:
+            return None
+        mailbox = await self.can_sign_in(item, now)
+        return need.judge(found, now, refused=refused, mailbox=mailbox, failed=self.blocker(item))
 
     async def usage_settled(self, item: subscriptions.Subscription, now: float, refusal: int | None) -> renewal.Outcome:
         """A reading of the record's quota settled (`program_quota`; module docstring): `refusal` is the status the
@@ -601,7 +644,10 @@ class ProgramRenewer:
             version = int(record["header"]["version"])
             if slot.record is None:
                 self.primary[slot.owner] = _record_id(record)
-            self.facts[_record_id(record)] = (version, need.facts(body))
+            record_id = _record_id(record)
+            self.facts[record_id] = (version, need.facts(body))
+            if slot.record is None:
+                self.items[record_id] = subscriptions.Subscription(record_id, slot.owner, True, version, record)
             expiry = renewal.expires(body)
             force = force or refused == (_record_id(record), version)
             if expiry is None or not (force or now >= expiry - renewal.RENEW_BEFORE_S):
