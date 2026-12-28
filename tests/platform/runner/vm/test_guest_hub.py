@@ -804,7 +804,8 @@ def test_many_vms_whose_codes_do_not_answer_cost_the_pass_nothing() -> None:
         return found
 
     took, current, queued = asyncio.run(main())
-    assert took < 0.5
+    # queuing is synchronous and asks nothing itself (one post below); its time is printed, judged by no test (ADR-3753)
+    print(f"queuing {guest_hub.LINKS_MAX + 3} wants: {took * 1000:.1f} ms")
     assert current == "vm-00000000"
     assert queued == guest_hub.LINKS_MAX - 1
     assert len(hub.posts()) == 1

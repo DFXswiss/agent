@@ -19,7 +19,7 @@ responsible task: a reviewer is not the author.
    task's session waits for (`accepted`, `executing`);
 4. the newest main session is `stopping`, or ended its turn or ended less than `GUARD_AFTER` ago (a turn may end for
    a moment; HOT-51 and the conflict watch start their own attempts first; a person who just closed the task may
-   still close the pull request).
+   still close the pull request); the first notice of a head with a refused row does not wait ("Refused rows").
 
 Rules 1 to 4 hold for an open and a closed task alike.
 
@@ -93,6 +93,12 @@ stored rows, so the pass that follows a release that changes the decision, and e
 requests already in that state; a record whose model is unread (`model_read` false) is no ground, and a task in the
 working mode `coordinator` stays its hub's (rule 2), unless it handed this pull request back.
 
+**Refused rows** (ADR-3374). While the hub refuses a row of the test runs the pull request ignores (`Pull.refused`, from
+the kept facts of exactly the head, `agent_hub.automerge.ignores.refused`), nothing merges the head and no check of
+GitHub is red for it, so its session would wait for a merge that never comes. The first notice of such a head to a main
+session whose turn has ended does not wait for `GUARD_AFTER` (rule 4); every other rule holds, and the later notices
+follow "Again". Each notice names the rows and reasons as they are when it is handed (`agent_hub.notices.pull`).
+
 **Locks.** The task's prompt lock is tried first (`tasks.service.PROMPT_LOCK`, the first lock of every writer of a
 task's prompts), then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds
 is decided by the next pass, nothing waits (ADR-1191 section 3). While the switch `pull_supervision` is on, the lock of
@@ -115,6 +121,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import personwaits
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.automerge import ignores
 from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
@@ -174,8 +181,11 @@ _PULL = (
     + personwaits.WAITS
     + ", p.id, p.base, "
     + personwaits.LOGIN
-    + " FROM hub.core_pull p"
+    + ", CASE WHEN f.head_sha = p.head_sha THEN f.facts -> "
+    + ignores.KEPT
+    + " END FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s AND p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated"
 )
 _NEWEST = (
@@ -227,6 +237,8 @@ class Pull:
     decides: bool = False
     """Whether the switch `records_decide` is on: the Review 2 of the head is then a review record, a comment otherwise
     (`_REVIEW2`, `review_source.row`)."""
+    refused: tuple[tuple[str, str], ...] = ()
+    """The rows of the test runs the head may not ignore, with their reasons (module docstring, "Refused rows")."""
 
 
 NOTICE_CODES = {"notice": "told", "start": "started", "gave_up": "gave_up", "waits": "waits_for_person"}
@@ -285,7 +297,9 @@ def read_pull(connection: Connection, repo_id: UUID, number: int) -> Pull | None
     found = tasks.responsible(connection, row[0], [(repo_id, number)]).get((repo_id, number))
     task_id = None if found is None else UUID(found["task_id"])
     login = None if row[6] is None else str(row[6])
-    return Pull(repo_id, number, row[0], str(row[1]), str(row[2]), row[3] is True, task_id, row[4], str(row[5]), login)
+    place = (repo_id, number, row[0], str(row[1]), str(row[2]))
+    refused = ignores.refused(row[7])
+    return Pull(*place, row[3] is True, task_id, row[4], str(row[5]), waits_login=login, refused=refused)
 
 
 _REVIEW2 = {
@@ -558,9 +572,20 @@ def _held(
     if busy is not None and busy[0]:
         return Step("left", why="working"), None
     newest = connection.execute(_NEWEST, (task.id,)).fetchone()
-    if newest is not None and (newest[1] == STOPPING or (newest[3] is not None and newest[3] > now - GUARD_AFTER)):
+    if newest is None:
+        return None, None
+    recent = newest[3] is not None and newest[3] > now - GUARD_AFTER
+    if newest[1] == STOPPING or (recent and not _told_at_once(connection, pull, newest)):
         return Step("left", why="recent"), newest
     return None, newest
+
+
+def _told_at_once(connection: Connection, pull: Pull, newest: tuple[Any, ...]) -> bool:
+    """The head has a refused row and its session, whose turn has ended, got no notice of the head yet (module
+    docstring, "Refused rows")."""
+    if not pull.refused or newest[1] not in TURN_ENDED:
+        return False
+    return _newest_order(connection, pull, (NOTICE, START), newest[0]) is None
 
 
 def supervised(connection: Connection, pull: Pull) -> bool:

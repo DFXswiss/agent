@@ -4,7 +4,7 @@
 import type { ReactNode } from 'react';
 import { isLive, reasonKey, reasonValues } from '../../core/merges/model';
 import { REQUIRED_KEYS } from '../../core/release/approvalKeys';
-import { CHECK_LOCKS, EXCEPTION_REASONS } from '../../core/release/overview';
+import { CHECK_LOCKS, EXCEPTION_REASONS, type OwnRelease } from '../../core/release/overview';
 import { type ApprovalRequest, type Proposal, UNDELIVERED } from '../../core/release/releaseApproval';
 import type { GithubApproval } from '../../core/release/releaseReview';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
@@ -13,6 +13,7 @@ import { TimeLabel } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
 import { PersonName } from '../merges/parts';
+import { Conditions, OWN, reasonText } from '../personacts/words';
 import type { gateOf, Notice, ReadyView, View } from './useReleaseFlow';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
@@ -78,12 +79,15 @@ const LOCKS: readonly string[] = [
 const LAPSED: readonly string[] = ['key_not_allowlisted', 'key_retired'];
 /** The locks whose refusal says that a signed approval is kept, which a lock before the click has not: other words. */
 const LOCK_FIRST = ['facts_missing', 'frozen'];
+/** The reasons of the person's own act (ADR-3726). */
+const OF_THE_ACT: readonly string[] = OWN;
 /** The words of a reason the hub names: the approval's own, the merge executor's (`merge.reason.*`), else "another
  *  reason" with the code. */
 export function ReasonWords({ code }: { readonly code: string }) {
   const { t } = useI18n();
   if (REASONS.includes(code)) return <>{t(`release.approve.reason.${code}`)}</>;
   if (LOCKS.includes(code)) return <>{t(`release.lock.${code}`)}</>;
+  if (OF_THE_ACT.includes(code)) return <>{reasonText(t, code)}</>;
   const key = reasonKey(code);
   return <>{key === 'merge.reason.other' ? t('release.approve.reason.other', { code }) : t(key, reasonValues(code))}</>;
 }
@@ -109,7 +113,9 @@ export function NoticeLine({ notice }: { readonly notice: Notice }) {
         ? t(`release.approve.reason.${reason}`)
         : LOCKS.includes(reason)
           ? t(`release.lock.${reason}`)
-          : t('release.approve.reason.other', { code: reason })
+          : OF_THE_ACT.includes(reason)
+            ? reasonText(t, reason)
+            : t('release.approve.reason.other', { code: reason })
       : error(code).title;
   return (
     <div
@@ -258,6 +264,22 @@ export function CompareLink({ request }: { readonly request: Proposal['request']
   );
 }
 
+/** The person's own act: what it does, and every condition it passes over (ADR-3726). */
+export function OwnAct({ own }: { readonly own: OwnRelease }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid="release.own" data-act={own.act}>
+      <p className="m-0 text-sm text-gray-800">{t(`release.own.about.${own.act}`)}</p>
+      {own.act === 'merge' && own.conditions.length > 0 && (
+        <>
+          <Conditions codes={own.conditions} testId="release.own.conditions" />
+          <p className="m-0 text-sm text-amber-900">{t('release.own.logged')}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** The state of the request (module comment); `children`: what the page shows below it. */
 export function RequestState({
   view,
@@ -271,7 +293,10 @@ export function RequestState({
   const { t } = useI18n();
   const { approval } = view;
   const { request } = view.proposal;
-  const { state, count, lock, stalled, renews } = gate;
+  const { state, count, stalled, renews } = gate;
+  // the person's own act names everything that holds the release
+  const lock = gate.own === null ? gate.lock : null;
+  const byPerson = approval?.ownAct === true;
   const merge = approval?.mergeRequest ?? null;
   const ended = state === 'ordered' && merge !== null && !isLive(merge);
   // an ordered request was approved, whatever happened to its key since: its sentence follows the merge request, and
@@ -296,7 +321,13 @@ export function RequestState({
         wrap
       />
       <p className="m-0 text-sm text-gray-800" data-testid="release.approve.state">
-        {t(stalled ? 'release.approve.state.stalled' : `release.approve.state.${told}`)}
+        {t(
+          stalled
+            ? 'release.approve.state.stalled'
+            : byPerson && (told === 'ordered' || told === 'merged')
+              ? `release.own.state.${told}`
+              : `release.approve.state.${told}`,
+        )}
       </p>
       {reason !== null && (
         <p className="m-0 text-sm text-amber-900" data-testid="release.approve.reason" data-reason={reason}>
@@ -315,7 +346,7 @@ export function RequestState({
             : t('release.approve.merge', { state: t(`merge.state.${merge.state}`) })}
         </p>
       )}
-      {state === 'ordered' && (merge === null || isLive(merge) || approval!.githubApproval !== null) && (
+      {state === 'ordered' && !byPerson && (merge === null || isLive(merge) || approval!.githubApproval !== null) && (
         <GithubLine
           found={approval!.githubApproval}
           pull={request.pull}

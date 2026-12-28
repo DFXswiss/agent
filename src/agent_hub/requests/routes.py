@@ -10,6 +10,8 @@
 | `POST /v1/device/requests/{id}/picture` | `device_addressed` |
 | `POST /v1/device/requests/{id}/release-review` | `device_addressed` |
 
+`POST /v1/device/requests/{id}/person-act` is a route of the acts of a person on GitHub (`agent_hub.personacts`).
+
 `GET /v1/me/devices` lists one item per device and org with the workgroups that make the device eligible, its
 presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
 purposes it can serve (`can`); with the query `purpose` (and `org`, `wg`, `task`) the hub orders the rows for that
@@ -52,6 +54,8 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.routes import parse_id, user_id
+from agent_hub.personacts import store as personacts
+from agent_hub.personacts.outcomes import OUTCOMES as ACT_OUTCOMES
 from agent_hub.release import review
 from agent_hub.requests import device_list, purposes, store
 from agent_hub.stream.publish import Audience, hint, publish
@@ -69,8 +73,9 @@ class EnvelopeBody(BaseModel):
 
 
 class ResponseBody(EnvelopeBody):
-    """Body of `POST /v1/device/requests/{id}/responses`: with the final answer to a `github.release_review` its
-    outcome as a plain code (ADR-1821 section 7), since the hub cannot open the answer; refused for every other kind."""
+    """Body of `POST /v1/device/requests/{id}/responses`: with the final answer to a `github.release_review` or a
+    `github.person_act` its outcome as a plain code (ADR-1821 section 7, ADR-3726), since the hub cannot open the
+    answer; refused for every other kind."""
 
     outcome: (
         Literal[
@@ -82,6 +87,13 @@ class ResponseBody(EnvelopeBody):
             "review_invalid",
             "review_unreachable",
             "review_facts_missing",
+            "done",
+            "act_not_connected",
+            "act_no_access",
+            "act_refused",
+            "act_stale",
+            "act_invalid",
+            "act_unclear",
         ]
         | None
     ) = None
@@ -236,9 +248,11 @@ async def post_response(context: Context, principal: ActiveDevice, id: str, body
         def settle(row: store.RequestRow, final: bool) -> None:
             if body.outcome is None:
                 return
-            if row.kind != review.KIND or not final:
+            taken = {review.KIND: review.OUTCOMES, personacts.KIND: ACT_OUTCOMES}.get(row.kind, frozenset())
+            if body.outcome not in taken or not final:
                 raise HubError("request_invalid", detail={"pointers": ["/outcome"]})
-            review.record(connection, row.id, body.outcome, now)
+            keep = review.record if row.kind == review.KIND else personacts.record
+            keep(connection, row.id, body.outcome, now)
 
         return store.add_response(connection, device, request_id, body.envelope, now, root_key=root, settle=settle)
 
@@ -269,7 +283,7 @@ async def ask_release_review(context: Context, principal: ActiveDevice, id: str,
     root = context.config.platform_root_key
 
     def work(connection: Any) -> dict[str, Any]:
-        row = store.asked_review(connection, device, request_id, now, root_key=root)
+        row = store.asked_write(connection, device, request_id, now, kind=review.KIND, root_key=root)
         return review.ask(connection, row.id, now)
 
     return await _in_transaction(context, work)

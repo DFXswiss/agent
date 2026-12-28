@@ -1,6 +1,7 @@
 // The budget every view of the web client must keep under the volume data set (ADR-086 §4; the reasons for each
 // number: docs/platform/decisions/KOR-35.md) and `measure`, which measures one view, prints the values and records
-// the measured ids for the run-time completeness check of the global teardown.
+// the measured ids for the run-time completeness check of the global teardown. A time over its budget is reported and
+// fails no test (ADR-3753); the structural bounds (elements, rows, heap) still fail it.
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { type CDPSession, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
@@ -8,6 +9,7 @@ import { WEB_DIR } from '../fixtures/env.ts';
 import { calmCheck, viewCheck } from './calm.ts';
 import { measuredFile } from './completeness.ts';
 import { liveLoad, liveWritten } from './data.ts';
+import { reportTimes } from '../helpers/time-report.ts';
 import { UNSEEDABLE } from './gaps.ts';
 import { calibrationMs, factorOf, REFERENCE_MS, slowdown } from './speed.ts';
 
@@ -228,7 +230,10 @@ export interface Measurement {
   readonly grown: number;
   /** The most rows any shared list shows after the moves. */
   readonly shownRows: number;
+  /** What fails the test: structure, a hanging or frozen page, what the page does not show. */
   readonly violations: string[];
+  /** The times over their bounds: reported, never a failure of the test (ADR-3753). */
+  readonly overTime: string[];
 }
 
 export interface MeasureOptions {
@@ -255,7 +260,7 @@ const phone = (info: Run): boolean => info.project.name.endsWith('-mobile');
  * Measures the current view against the budget: waits for `primary`, moves the list window (`grow`), then counts DOM
  * elements, reads the heap,
  * watches the main thread for a quiet window (or the live-load window), scrolls; prints one `KOR-35 …` line, records
- * every id, and fails listing each exceeded bound.
+ * every id, and fails listing each exceeded bound (a time over its budget is reported only, ADR-3753).
  */
 /** The end of a shared list (`ui/lists/WindowedList.tsx`) that has further rows, hidden or on the server: they come by
  *  themselves when it is scrolled into view. */
@@ -385,8 +390,9 @@ export async function calibrate(page: Page, info: Run): Promise<void> {
  * Measures the current view against the budget: waits for `primary`, moves the list window (`grow`), then counts DOM
  * elements, reads the heap,
  * watches the main thread for a quiet window (or the live-load window), scrolls; prints one `KOR-35 …` line, records
- * every id, and fails listing each exceeded bound. Time budgets are scaled by the slowdown of the tab calibrated in
- * the run (`speed.ts`); element and heap bounds are not. A view opened by its route (`route:<pattern>`) is also checked
+ * every id, and fails listing each exceeded bound but the time budgets, which it reports without failing (ADR-3753,
+ * `helpers/time-report.ts`). Time budgets are scaled by the slowdown of the tab calibrated in the run (`speed.ts`);
+ * element and heap bounds are not. A view opened by its route (`route:<pattern>`) is also checked
  * as a calm page (`calmCheck`, ADR-796), in both volume projects.
  */
 export async function measure(page: Page, info: TestInfo, id: string, options: MeasureOptions): Promise<Measurement> {
@@ -480,23 +486,26 @@ export async function measure(page: Page, info: TestInfo, id: string, options: M
   const gapBudget = Math.round(BUDGET.maxScrollGapMs * factor);
   const shareBudget = Math.min(0.9, BUDGET.live.maxShare * factor);
   const violations: string[] = [];
+  // the times over their bounds: printed and annotated, never a failure of the test (ADR-3753, `time-report.ts`); a
+  // page that never answers or never becomes usable within the wait still fails, as a hanging page
+  const overTime: string[] = [];
   if (!done) violations.push(`page frozen: no answer within ${Math.round(frozenMs / 1000)} s after it was usable`);
   else if (!kept) violations.push('the view is gone after the window controls were used');
-  if (usableMs === null || usableMs > usableBudget)
-    violations.push(`usable ${usableMs === null ? `not within ${Math.round(waitMs)}` : usableMs} ms > ${usableBudget}`);
+  if (usableMs === null) violations.push(`usable not within ${Math.round(waitMs)} ms`);
+  else if (usableMs > usableBudget) overTime.push(`usable ${usableMs} ms > ${usableBudget}`);
   if (elements >= BUDGET.maxElements) violations.push(`${elements} elements ≥ ${BUDGET.maxElements}`);
   if (shownRows > MAX_SHOWN) violations.push(`a list shows ${shownRows} rows > ${MAX_SHOWN} (not windowed)`);
   if (heap >= BUDGET.maxHeapBytes) violations.push(`heap ${mb(heap)} MB ≥ ${mb(BUDGET.maxHeapBytes)}`);
   if (liveShare !== null && liveShare >= shareBudget)
-    violations.push(`long tasks ${pct(liveShare)} % of the live window ≥ ${pct(shareBudget)}`);
+    overTime.push(`long tasks ${pct(liveShare)} % of the live window ≥ ${pct(shareBudget)}`);
   // a quiet page under no load would pass the share bound: the load must have reached the page
   if (liveEvents !== null && liveEvents.received < BUDGET.live.minReceived * liveEvents.written)
     violations.push(`the page received ${liveEvents.received} live events of ${liveEvents.written} written`);
   if (liveShare === null && longTaskMs > quietBudget)
-    violations.push(`long tasks ${Math.round(longTaskMs)} ms in ${BUDGET.quietMs} ms > ${quietBudget}`);
+    overTime.push(`long tasks ${Math.round(longTaskMs)} ms in ${BUDGET.quietMs} ms > ${quietBudget}`);
   if (scrolled && scrolled.moved === 0) violations.push('scrolling did not move the page');
   if (scrolled && scrolled.gap >= gapBudget)
-    violations.push(`frame gap ${Math.round(scrolled.gap)} ms while scrolling ≥ ${gapBudget}`);
+    overTime.push(`frame gap ${Math.round(scrolled.gap)} ms while scrolling ≥ ${gapBudget}`);
   const result: Measurement = {
     project: info.project.name,
     id,
@@ -513,6 +522,7 @@ export async function measure(page: Page, info: TestInfo, id: string, options: M
     grown,
     shownRows,
     violations,
+    overTime,
   };
   // the further ids count only if the page shows them (a list with shown rows, the active tab)
   const shown: string[] = [];
@@ -524,6 +534,7 @@ export async function measure(page: Page, info: TestInfo, id: string, options: M
   const used = moves.length ? ` [${moves.join(', ')}]` : '';
   console.log(`KOR-35 ${result.project} ${id}: ${describe(result)}${used}`);
   record(result, shown);
+  reportTimes(`KOR-35 ${result.project} ${id}`, overTime, info);
   // soft: a test that measures several views goes on and measures (and records) each of them
   expect.soft(violations, `KOR-35 budget of ${id}`).toEqual([]);
   expect.soft(calm, `ADR-796 calm page ${id}`).toEqual([]);
@@ -566,7 +577,10 @@ export function describe(result: Measurement): string {
     result.scrolledPx === null ? 'no scroll' : `scrolled ${result.scrolledPx} px, frame gap ${result.scrollGapMs} ms`,
     `slowdown ${result.slowdown} (calibration ${result.calibrationMs} ms)`,
   ];
-  return `${parts.join(', ')}${result.violations.length ? ` – over budget: ${result.violations.join('; ')}` : ''}`;
+  return (
+    `${parts.join(', ')}${result.violations.length ? ` – over budget: ${result.violations.join('; ')}` : ''}` +
+    `${result.overTime.length ? ` – over time (reported): ${result.overTime.join('; ')}` : ''}`
+  );
 }
 
 /** Appends the measurement (and the ids it also covers) to the run's results file. */

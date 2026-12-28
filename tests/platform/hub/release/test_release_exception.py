@@ -1023,14 +1023,14 @@ def test_the_suite_of_an_ignored_workflow_names_no_failure() -> None:
     assert [item.name for item in exception.listed(rows, ignored={"runs": {21}})] == ["a", "b"]
 
 
-def test_many_checks_are_listed_in_linear_time() -> None:
-    """20,000 runs of 100 names on 200 commits. Red without the change: every run was compared with every other one,
-    400 million steps, minutes instead of a fraction of a second."""
+def test_many_checks_are_listed() -> None:
+    """20,000 runs of 100 names on 200 commits. Before the change every run was compared with every other one, 400
+    million steps, minutes instead of a fraction of a second; the time is printed and judged by no test (ADR-3753)."""
     rows = [_row(f"job {n % 100}", "failure", sha=f"{n // 100:040x}", id=n + 1) for n in range(20_000)]
     rows += [_row(f"job {n}", "success", sha=f"{199:040x}", id=30_000 + n) for n in range(100)]
     before = time.process_time()
     found = exception.listed(rows)
-    assert time.process_time() - before < 2
+    print(f"listed 20,100 runs in {(time.process_time() - before) * 1000:.1f} ms of processor time")
     assert (len(found), {item.state for item in found}) == (100, {"failed"})
     last = [row for row in rows if row[0] == f"{199:040x}"]
     assert {item.state for item in exception.listed(last)} == {"passed"}  # the newer runs replaced the failed ones

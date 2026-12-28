@@ -63,11 +63,12 @@
                 "program_login",
                 "program_parallel",
                 "program_screen",
-                "release_review"
+                "release_review",
+                "person_act"
               ]
             },
             "minItems": 0,
-            "maxItems": 9
+            "maxItems": 10
           },
           "in_wg": {
             "type": "boolean",

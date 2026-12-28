@@ -1,0 +1,372 @@
+// "With your GitHub account" on the page of a pull request in jsdom (ADR-3726, `ui/personacts`): the person's right, one
+// button per act GitHub would take, every condition listed before one goes past it, the refusal that names more, the
+// newest acts, the runs of the branch and the start of a workflow - against the simulated routes, in both languages.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import de from '../../src/core/i18n/lazy/acts.de.json';
+import en from '../../src/core/i18n/lazy/acts.en.json';
+import { HubError } from '../../src/core/net/signedFetch';
+import { ACT_FAILURES } from '../../src/core/personacts/acts';
+import { EVERY_MS, PersonActs, WAITING_MS } from '../../src/ui/personacts/PersonActs';
+import { OWN } from '../../src/ui/personacts/words';
+import {
+  ACT_ID,
+  actRow,
+  actsPage,
+  actsRoute,
+  connectAccount,
+  HEAD,
+  PULL,
+  right,
+  run,
+  runsRoute,
+  withExecutor,
+} from '../core/personacts/acts-hub';
+import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { mount } from './chat-world';
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const SECOND = '0190f000-0000-7000-8000-0000000000f2';
+
+async function shown(
+  answer: unknown | (() => unknown),
+  { orgs = 1, locale = 'en' as 'en' | 'de', onPlaces = undefined as ((places: unknown) => void) | undefined } = {},
+) {
+  const t = await taskWorld();
+  const ids = [t.org, SECOND].slice(0, orgs);
+  act(() =>
+    t.store.update('me', (me) => ({
+      ...me,
+      profile: { orgs: ids.map((org) => ({ org_id: org, role: 'admin', private: false, default_wg: t.wg })) },
+    })),
+  );
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  t.client.on(`GET ${actsRoute(t)}`, typeof answer === 'function' ? (answer as () => unknown) : () => answer);
+  mount(t, [{ path: '/', element: <PersonActs pull={PULL} {...(onPlaces && { onPlaces })} /> }], '/', locale);
+  return t;
+}
+const reads = (t: TaskWorld) => t.client.of(`GET ${actsRoute(t)}`).length;
+const orders = (t: TaskWorld) =>
+  t.client.of(`POST ${actsRoute(t)}`).map((call) => call.body as Record<string, unknown>);
+
+describe('the words', () => {
+  it('are there in both languages for every code of their own and every failure of an act', () => {
+    for (const code of [...OWN, ...ACT_FAILURES])
+      for (const words of [en, de] as Record<string, string>[]) expect(words[`reason.${code}`], code).toBeTruthy();
+    expect(Object.keys(de)).toEqual(Object.keys(en));
+  });
+});
+
+describe('the section', () => {
+  it('names the right and offers one button per act GitHub would take', async () => {
+    const t = await shown(actsPage());
+    expect(await screen.findByTestId('acts.right')).toHaveTextContent('Administrator');
+    expect(screen.getByTestId('acts')).toHaveAttribute('data-org', t.org);
+    const buttons = within(screen.getByTestId('acts.offered')).getAllByRole('button');
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      'Merge despite open conditions (2)',
+      'Approve',
+      'Close',
+    ]);
+    // the wrong state shows nothing: neither "Mark as ready" nor "Reopen", also not as impossible
+    expect(screen.queryByTestId('acts.held.ready')).toBeNull();
+    expect(screen.queryByTestId('acts.held.reopen')).toBeNull();
+    expect(screen.queryByTestId('acts.newest')).toBeNull();
+  });
+
+  it('says why GitHub would refuse an act, and the missing right once', async () => {
+    const conflict = { act: 'merge', refusal: 'not_mergeable', conditions: [] };
+    await shown(actsPage({ acts: [conflict] }));
+    expect(await screen.findByTestId('acts.held.merge')).toHaveAttribute('data-reason', 'not_mergeable');
+    expect(screen.getByTestId('acts.held.merge')).toHaveTextContent('Merge: not possible');
+    expect(screen.queryByTestId('acts.offered')).toBeNull();
+    cleanup();
+    const unread = right({ role: null, read_at: null, reason: 'right_unread' });
+    await shown(actsPage({ right: unread, acts: [{ ...conflict, refusal: 'right_unread' }] }));
+    expect(await screen.findByTestId('acts.right')).toHaveTextContent('up to two minutes');
+    expect(screen.queryByTestId('acts.held.merge')).toBeNull();
+  });
+
+  it('is not there for a pull request no organization keeps, and is not asked again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = await shown(() => {
+      throw new HubError('not_found', 404);
+    });
+    await waitFor(() => expect(reads(t)).toBe(1));
+    await act(async () => vi.advanceTimersByTimeAsync(2 * EVERY_MS));
+    expect(reads(t)).toBe(1);
+    expect(screen.queryByTestId('acts')).toBeNull();
+  });
+
+  it('says a failed read, and reads again', async () => {
+    let fails = true;
+    await shown(() => {
+      if (fails) throw new HubError('unavailable', 503);
+      return actsPage();
+    });
+    expect(await screen.findByTestId('acts.failed')).toHaveTextContent('could not be read');
+    fails = false;
+    fireEvent.click(screen.getByTestId('acts.retry'));
+    expect(await screen.findByTestId('acts.offered')).toBeVisible();
+  });
+
+  it('names the organization to a person with several, and hands the workgroup of a release to the page', async () => {
+    const places = vi.fn();
+    let wg: string | null = null;
+    const t = await shown(() => actsPage({ release_wg: wg }), { orgs: 2, onPlaces: places });
+    await screen.findByTestId('acts');
+    // the second organization does not keep the pull request
+    expect(screen.getAllByTestId('acts')).toHaveLength(1);
+    expect(places).not.toHaveBeenCalled();
+    const click = async () => {
+      fireEvent.click(screen.getByTestId('acts.do.close'));
+      fireEvent.click(await screen.findByTestId('acts.dialog.cancel'));
+    };
+    wg = t.wg;
+    await click(); // the closed dialog reads again
+    await waitFor(() => expect(places).toHaveBeenLastCalledWith([{ org: t.org, wg: t.wg }]));
+    wg = null;
+    await click();
+    await waitFor(() => expect(places).toHaveBeenLastCalledWith([]));
+    expect(places).toHaveBeenCalledTimes(2);
+  });
+
+  it('names the connected account, reads the right again, and drops an answer after it was left', async () => {
+    const unknown = right({ account_id: null, role: null, read_at: null, reason: 'account_unknown' });
+    let known = false;
+    let late: ((answer: unknown) => void) | null = null;
+    const t = await taskWorld();
+    await connectAccount(t);
+    t.client.on('PUT /v1/me/github-account', () => {
+      known = true;
+      return {};
+    });
+    act(() =>
+      t.store.update('me', (me) => ({
+        ...me,
+        profile: { orgs: [{ org_id: t.org, role: 'admin', private: false, default_wg: t.wg }] },
+      })),
+    );
+    t.client.on(`GET ${actsRoute(t)}`, () => actsPage(known ? {} : { right: unknown, acts: [] }));
+    const page = () => mount(t, [{ path: '/', element: <PersonActs pull={PULL} /> }], '/');
+    page();
+    expect(await screen.findByTestId('acts.offered')).toBeVisible();
+    expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(1);
+    cleanup();
+    t.client.on(`GET ${actsRoute(t)}`, () => new Promise((resolve) => (late = resolve)));
+    page();
+    await waitFor(() => expect(late).not.toBeNull());
+    cleanup();
+    await act(async () => late!(actsPage()));
+    expect(screen.queryByTestId('acts')).toBeNull();
+  });
+
+  it('names the account to the hub once, and leads a person without one to the connection', async () => {
+    const unknown = right({ account_id: null, role: null, read_at: null, reason: 'account_unknown' });
+    const t = await shown(actsPage({ right: unknown, acts: [] }));
+    expect(await screen.findByTestId('acts.connect')).toHaveAttribute('href', '/settings/connections');
+    expect(screen.getByTestId('acts.right')).toHaveTextContent('No GitHub account of yours is connected');
+    expect(t.client.of('GET /v1/me/credentials/github')).toHaveLength(1);
+    cleanup();
+    // a record that does not open here says nothing
+    const other = await taskWorld();
+    act(() =>
+      other.store.update('me', (me) => ({
+        ...me,
+        profile: { orgs: [{ org_id: other.org, role: 'admin', private: false, default_wg: other.wg }] },
+      })),
+    );
+    other.client.on(`GET ${actsRoute(other)}`, () => actsPage({ right: unknown, acts: [] }));
+    other.client.on('GET /v1/me/credentials/github', () => ({ record: null }));
+    mount(other, [{ path: '/', element: <PersonActs pull={PULL} /> }], '/');
+    expect(await screen.findByTestId('acts.right')).toHaveTextContent('in the background');
+    expect(screen.queryByTestId('acts.connect')).toBeNull();
+  });
+});
+
+describe('an act', () => {
+  it('lists every condition, goes past them with one click, and is read again until it is written', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let newest: unknown[] = [];
+    const t = await shown(() => actsPage({ newest }));
+    await withExecutor(t);
+    const conditions = ['checks_running', 'failed: platform / unit'];
+    t.client.on(`POST ${actsRoute(t)}`, () => {
+      newest = [actRow(t.me.id, { passed_over: conditions })];
+      return { act: newest[0] };
+    });
+    fireEvent.click(await screen.findByTestId('acts.do.merge'));
+    const dialog = await screen.findByTestId('acts.dialog');
+    expect(screen.getByTestId('acts.dialog.target')).toHaveTextContent(`dfxswiss/agent#2274 @ ${HEAD.slice(0, 12)}`);
+    const items = within(dialog).getAllByTestId('acts.dialog.conditions.item');
+    expect(items.map((item) => item.dataset.code)).toEqual(conditions);
+    expect(items[1]).toHaveTextContent('platform / unit – Failed');
+    expect(screen.getByTestId('acts.dialog.logged')).toHaveTextContent('logged with your name and the time');
+    expect(screen.getByTestId('acts.dialog.method')).toHaveValue('squash');
+    fireEvent.change(screen.getByTestId('acts.dialog.method'), { target: { value: 'rebase' } });
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    const row = await screen.findByTestId('acts.row');
+    expect(orders(t)).toHaveLength(1);
+    expect(orders(t)[0]).toMatchObject({
+      act: 'merge',
+      number: 2274,
+      base: 'develop',
+      head_sha: HEAD,
+      method: 'rebase',
+      passed_over: conditions,
+    });
+    expect(screen.queryByTestId('acts.dialog')).toBeNull();
+    expect(row).toHaveTextContent('Being written');
+    fireEvent.click(screen.getByTestId('acts.row.passed.toggle'));
+    expect(screen.getAllByTestId('acts.row.conditions.item')).toHaveLength(2);
+    newest = [actRow(t.me.id, { state: 'done', outcome: 'done' })];
+    await act(async () => vi.advanceTimersByTimeAsync(WAITING_MS + 1));
+    await waitFor(() => expect(screen.getByTestId('acts.row')).toHaveTextContent('Written on GitHub'));
+    // written: it is read at the calm pace again
+    const settled = reads(t);
+    await act(async () => vi.advanceTimersByTimeAsync(3 * WAITING_MS));
+    expect(reads(t)).toBe(settled);
+  });
+
+  it('shows the present conditions when more is open, and asks again', async () => {
+    const t = await shown(actsPage());
+    await withExecutor(t);
+    const open = ['checks_running', 'failed: platform / unit', 'changes_requested'];
+    t.client.on(`POST ${actsRoute(t)}`, () => {
+      throw new HubError('conflict', 409, { reason: 'conditions_changed', open_conditions: open });
+    });
+    fireEvent.click(await screen.findByTestId('acts.do.merge'));
+    fireEvent.click(await screen.findByTestId('acts.dialog.confirm'));
+    expect(await screen.findByTestId('acts.dialog.error')).toHaveTextContent('More is open than the list showed');
+    expect(screen.getAllByTestId('acts.dialog.conditions.item')).toHaveLength(3);
+    expect(screen.getByTestId('acts.dialog.confirm')).toHaveTextContent('(3)');
+    t.client.on(`POST ${actsRoute(t)}`, () => ({ act: actRow(t.me.id, { passed_over: open }) }));
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('acts.dialog')).toBeNull());
+    expect(orders(t).map((body) => (body.passed_over as unknown[]).length)).toEqual([2, 3]);
+  });
+
+  it('says every other refusal in words: no executor, a reason of the hub, a code alone', async () => {
+    const t = await shown(actsPage());
+    const refused = async (words: string) => {
+      fireEvent.click(await screen.findByTestId('acts.do.approve'));
+      expect(screen.getByTestId('acts.dialog.logged')).toHaveTextContent(/^GitHub writes this in your name\.$/);
+      expect(screen.queryByTestId('acts.dialog.method')).toBeNull();
+      fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+      expect(await screen.findByTestId('acts.dialog.error')).toHaveTextContent(words);
+      fireEvent.click(screen.getByTestId('acts.dialog.cancel'));
+    };
+    t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+    await refused('central executor is not reachable');
+    await withExecutor(t);
+    const refuse = (code: string, status: number, reason?: string) =>
+      t.client.on(`POST ${actsRoute(t)}`, () => {
+        throw new HubError(code, status, reason === undefined ? undefined : { reason });
+      });
+    refuse('forbidden', 403, 'right_missing');
+    await refused('GitHub does not give your account this right');
+    refuse('conflict', 409, 'something_new');
+    await refused('Another reason (something_new)');
+    refuse('rate_limited', 429);
+    await refused('Too many attempts');
+  });
+
+  it('merges into main and staging with a merge commit by default', async () => {
+    await shown(actsPage({ base: 'staging' }));
+    fireEvent.click(await screen.findByTestId('acts.do.merge'));
+    expect(screen.getByTestId('acts.dialog.method')).toHaveValue('merge');
+  });
+
+  it('says what came of the newest acts', async () => {
+    const t = await taskWorld();
+    const row = (index: number, change: Record<string, unknown>) =>
+      actRow(t.me.id, { ...change, id: ACT_ID.replace(/e1$/, `e${index}`) });
+    await shown(
+      actsPage({
+        newest: [
+          row(1, { state: 'failed', outcome: 'act_refused' }),
+          row(2, { state: 'failed', outcome: 'act_unclear', act: 'rerun', head_sha: null }),
+        ],
+      }),
+    );
+    const rows = await screen.findAllByTestId('acts.row');
+    expect(rows[0]).toHaveTextContent('Not written');
+    expect(rows[0]).toHaveTextContent('GitHub refused it.');
+    expect(rows[1]).toHaveTextContent('Unclear');
+    expect(rows[1]).toHaveTextContent('Look at the pull request before you try again');
+  });
+
+  it('speaks German', async () => {
+    await shown(actsPage(), { locale: 'de' });
+    expect(await screen.findByTestId('acts.do.merge')).toHaveTextContent(
+      de.despite.replace('{act}', de['do.merge']).replace('{count}', '2'),
+    );
+  });
+});
+
+describe('the runs of the branch', () => {
+  const open = async () => {
+    fireEvent.click(await screen.findByTestId('acts.branch.toggle'));
+  };
+
+  it('are read when a person opens them; a finished one runs again, a workflow starts', async () => {
+    const t = await shown(actsPage());
+    await withExecutor(t);
+    const runs = [
+      run(),
+      run({ id: 78, workflow: null, status: 'in_progress', conclusion: null }),
+      run({ id: 79, workflow: null, conclusion: 'stale' }),
+    ];
+    t.client.on(runsRoute(t), () => ({ runs, workflows: [{ workflow: 'ci.yml' }] }));
+    await screen.findByTestId('acts.offered');
+    expect(t.client.of(runsRoute(t))).toHaveLength(0);
+    await open();
+    const rows = await screen.findAllByTestId('acts.run');
+    expect(rows.map((row) => row.dataset.run)).toEqual(['77', '78', '79']);
+    expect(rows[0]).toHaveTextContent('Failed');
+    expect(rows[1]).toHaveTextContent('Running');
+    expect(rows[1]).toHaveTextContent('78');
+    expect(rows[2]).toHaveTextContent('Unknown state');
+    expect(within(rows[0]!).getByRole('link')).toHaveAttribute(
+      'href',
+      'https://github.com/dfxswiss/agent/actions/runs/77',
+    );
+    expect(within(rows[1]!).queryByTestId('acts.run.again')).toBeNull();
+    t.client.on(`POST ${actsRoute(t)}`, (body) => ({
+      act: actRow(t.me.id, { act: (body as { act: string }).act, head_sha: null }),
+    }));
+    fireEvent.click(within(rows[0]!).getByTestId('acts.run.again'));
+    expect(screen.getByTestId('acts.dialog.target')).toHaveTextContent('dfxswiss/agent: ci.yml #77');
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('acts.dialog')).toBeNull());
+    expect(orders(t)[0]).toMatchObject({ act: 'rerun', repo: 'dfxswiss/agent', run_id: 77, passed_over: [] });
+    // a run whose workflow the hub does not know is named by its number
+    fireEvent.click(within(screen.getAllByTestId('acts.run')[2]!).getByTestId('acts.run.again'));
+    expect(screen.getByTestId('acts.dialog.target')).toHaveTextContent('dfxswiss/agent: #79');
+    fireEvent.click(screen.getByTestId('acts.dialog.cancel'));
+    const start = screen.getByTestId('acts.dispatch');
+    expect(start).toBeDisabled();
+    fireEvent.change(screen.getByTestId('acts.workflow'), { target: { value: ' ci.yml ' } });
+    fireEvent.click(start);
+    expect(screen.getByTestId('acts.dialog.target')).toHaveTextContent('dfxswiss/agent: ci.yml @ feature');
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    await waitFor(() => expect(orders(t)).toHaveLength(2));
+    expect(orders(t)[1]).toMatchObject({ act: 'dispatch', workflow: 'ci.yml', branch: 'feature' });
+  });
+
+  it('say that none is known, and a failed read with its way back', async () => {
+    const t = await shown(actsPage());
+    t.client.on(runsRoute(t), () => {
+      throw new HubError('unavailable', 503);
+    });
+    await open();
+    expect(await screen.findByTestId('acts.runs.failed')).toHaveTextContent('could not be read');
+    t.client.on(runsRoute(t), () => ({ runs: [], workflows: [] }));
+    fireEvent.click(screen.getByTestId('acts.runs.retry'));
+    expect(await screen.findByTestId('acts.runs.none')).toBeVisible();
+  });
+});

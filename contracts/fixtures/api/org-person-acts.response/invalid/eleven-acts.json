@@ -1,0 +1,216 @@
+{
+  "repo": "dfxswiss/services",
+  "number": 41,
+  "state": "open",
+  "draft": true,
+  "base": "develop",
+  "head": "feature/example",
+  "head_sha": "2222222222222222222222222222222222222222",
+  "right": {
+    "account_id": 101,
+    "role": "write",
+    "read_at": "2026-12-28T12:30:00.000Z",
+    "reason": null
+  },
+  "acts": [
+    {
+      "act": "merge",
+      "refusal": null,
+      "conditions": [
+        "draft",
+        "checks",
+        "review2"
+      ]
+    },
+    {
+      "act": "ready",
+      "refusal": null,
+      "conditions": [
+        "review2_missing"
+      ]
+    },
+    {
+      "act": "approve",
+      "refusal": null,
+      "conditions": []
+    },
+    {
+      "act": "close",
+      "refusal": null,
+      "conditions": []
+    },
+    {
+      "act": "reopen",
+      "refusal": "not_closed",
+      "conditions": []
+    }
+  ],
+  "release_wg": null,
+  "newest": [
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "merge",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "draft",
+        "checks"
+      ],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "done",
+      "outcome": "done",
+      "outcome_at": "2026-12-28T12:30:04.000Z"
+    },
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "merge",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "draft",
+        "checks"
+      ],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "done",
+      "outcome": "done",
+      "outcome_at": "2026-12-28T12:30:04.000Z"
+    },
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "merge",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "draft",
+        "checks"
+      ],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "done",
+      "outcome": "done",
+      "outcome_at": "2026-12-28T12:30:04.000Z"
+    },
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "merge",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "draft",
+        "checks"
+      ],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "done",
+      "outcome": "done",
+      "outcome_at": "2026-12-28T12:30:04.000Z"
+    },
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "merge",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "draft",
+        "checks"
+      ],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "done",
+      "outcome": "done",
+      "outcome_at": "2026-12-28T12:30:04.000Z"
+    },
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "merge",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "draft",
+        "checks"
+      ],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "done",
+      "outcome": "done",
+      "outcome_at": "2026-12-28T12:30:04.000Z"
+    },
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "merge",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "draft",
+        "checks"
+      ],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "done",
+      "outcome": "done",
+      "outcome_at": "2026-12-28T12:30:04.000Z"
+    },
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "merge",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "draft",
+        "checks"
+      ],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "done",
+      "outcome": "done",
+      "outcome_at": "2026-12-28T12:30:04.000Z"
+    },
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "merge",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "draft",
+        "checks"
+      ],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "done",
+      "outcome": "done",
+      "outcome_at": "2026-12-28T12:30:04.000Z"
+    },
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "merge",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "draft",
+        "checks"
+      ],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "done",
+      "outcome": "done",
+      "outcome_at": "2026-12-28T12:30:04.000Z"
+    },
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "merge",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "draft",
+        "checks"
+      ],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "done",
+      "outcome": "done",
+      "outcome_at": "2026-12-28T12:30:04.000Z"
+    }
+  ]
+}
