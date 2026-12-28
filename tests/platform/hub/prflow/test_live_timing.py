@@ -387,6 +387,25 @@ def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
     _each_call("workgroup", lambda: handoff.workgroup(writer, pull))
 
 
+def _claims(writer: psycopg.Connection[Any], now: datetime) -> None:
+    """The check whether an intent was claimed, and the claim of one with its outcome, each in its own transaction."""
+    ran = writer.execute("SELECT encode(sha256(('i' || %s::text)::bytea), 'hex')", (OLD + 1,)).fetchone()
+    assert ran is not None
+    assert writer.execute(live._RAN, (ORG, ran[0])).fetchone() is not None
+    _each_call("claim check", lambda: writer.execute(live._RAN, (ORG, ran[0])).fetchone())
+
+    counter = iter(range(10_000))
+
+    def claim_and_record() -> None:
+        key = f"{next(counter):064x}"
+        with writer.transaction():
+            writer.execute(live._RUN, (uuid7(), ORG, key, live.CLAIMED, now))
+        with writer.transaction():
+            writer.execute(live._RUN, (uuid7(), ORG, key, "done", now))
+
+    _each_call("claim and outcome", claim_and_record)
+
+
 def _statements(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
@@ -412,21 +431,7 @@ def _statements(
     _each_call("pending read of the first kinds", lambda: writer.execute(live._PENDING, urgent).fetchall())
     _each_call("pending page", lambda: writer.execute(live._PENDING, page).fetchall())
 
-    ran = writer.execute("SELECT encode(sha256(('i' || %s::text)::bytea), 'hex')", (OLD + 1,)).fetchone()
-    assert ran is not None
-    assert writer.execute(live._RAN, (ORG, ran[0])).fetchone() is not None
-    _each_call("claim check", lambda: writer.execute(live._RAN, (ORG, ran[0])).fetchone())
-
-    counter = iter(range(10_000))
-
-    def claim_and_record() -> None:
-        key = f"{next(counter):064x}"
-        with writer.transaction():
-            writer.execute(live._RUN, (uuid7(), ORG, key, live.CLAIMED, now))
-        with writer.transaction():
-            writer.execute(live._RUN, (uuid7(), ORG, key, "done", now))
-
-    _each_call("claim and outcome", claim_and_record)
+    _claims(writer, now)
 
     middle = PULLS // 2
     pull = store.read_pull(writer, repo, middle)
