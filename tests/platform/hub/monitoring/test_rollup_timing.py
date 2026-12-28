@@ -1,6 +1,9 @@
 """U-HUB-monitoring-timing (rule E-87, ADR-1191 sections 2 and 6, #2074): the 5-minute rollup of one pass
 (`rollup.roll_up_buckets`: `rollup.TOUCHED` per slice of received samples, then `rollup.ROLLUP` per chunk of touched
-buckets), every single statement within 100 ms at production's volume.
+buckets), every single statement within 100 ms at production's volume (marked `timing`, ADR-3753).
+
+In every test run, on 130 work VMs with 300 samples each,
+`test_a_pass_reads_the_samples_of_each_touched_bucket_by_its_key` asserts the rows and the plan of the two scenes.
 
 The estate: `WORK_VMS` running work VMs, each sampled every 15 s for `SAMPLES` samples (`WORK_VMS * SAMPLES` raw
 samples, production's raw table over its 7 h retention as `docs/platform/hub-call-inventory.md` records it, V2); every
@@ -40,7 +43,6 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.quiet import quiet
 
-pytestmark = [pytest.mark.timing]
 WORK_VMS, SAMPLES = 1817, 1420
 """2,580,140 raw samples: 1,817 work VMs over the raw retention, sampled every 15 s - production's raw table (V2 of the
 call inventory: 2,580,000 and 2,760,000 rows)."""
@@ -90,18 +92,18 @@ class Timed:
         return found
 
 
-@pytest.mark.parametrize("scene", ["steady", "backlog"])
-def test_the_rollup_of_a_pass_stays_within_the_bound_at_production_volume(
-    watch: Watch, migrated_db: HubDatabase, scene: str
-) -> None:
+def _scene(
+    watch: Watch, database: HubDatabase, scene: str, *, vms: int, samples: int
+) -> tuple[dict[str, Any], list[rollup.Key]]:
+    """The scene at `vms` work VMs with `samples` samples each: the bounds of the pass and the buckets it touches."""
     now = watch.now()
     _, session = watch.session(watch.own, watch.mine.default_wg)
     values = {
         "now": now,
         "device": watch.own.id,
         "session": session,
-        "vms": WORK_VMS,
-        "samples": SAMPLES,
+        "vms": vms,
+        "samples": samples,
         "backlog": BACKLOG if scene == "backlog" else 0,
     }
     bounds = {
@@ -110,17 +112,49 @@ def test_the_rollup_of_a_pass_stays_within_the_bound_at_production_volume(
         "started": now,
         "since": now - PASS_INTERVAL,
     }
-    with migrated_db.admin() as connection:  # the scene, written beside the hub (no statement of the hub's)
+    with database.admin() as connection:  # the scene, written beside the hub (no statement of the hub's)
         connection.execute(SAMPLES_SQL, values)
+        connection.execute("ANALYZE hub.metric_sample")
         connection.execute(
             "INSERT INTO hub.metric_rollup_cursor (id, received_through) VALUES (1, %(since)s)"
             " ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through",
             bounds,
         )
         touched = rollup.touched_buckets(connection, bounds)
-    least = WORK_VMS * (BACKLOG * 15 // 300 if scene == "backlog" else 2)
+    least = vms * (BACKLOG * 15 // 300 if scene == "backlog" else 2)
     assert len(touched) >= least  # the late-commit window, and the backlog's hour, reach back over several buckets
     assert len(touched) > rollup.CHUNK  # more than one chunk
+    return bounds, touched
+
+
+def _keyed_plan(connection: Any, bounds: dict[str, Any], touched: list[rollup.Key]) -> None:
+    """The plan of `ROLLUP` for one chunk, printed and asserted (module docstring)."""
+    columns = (list(column) for column in zip(*touched[: rollup.CHUNK], strict=True))
+    chunk = {**bounds, **dict(zip(("kinds", "ids", "buckets"), columns, strict=True))}
+    plan = "\n".join(row[0] for row in connection.execute(f"EXPLAIN {rollup.ROLLUP}", chunk).fetchall())
+    print(plan)
+    assert "Nested Loop" in plan, plan
+    assert "Merge Join" not in plan, plan
+    assert "Hash Join" not in plan, plan
+
+
+@pytest.mark.parametrize("scene", ["steady", "backlog"])
+def test_a_pass_reads_the_samples_of_each_touched_bucket_by_its_key(
+    watch: Watch, migrated_db: HubDatabase, scene: str
+) -> None:
+    bounds, touched = _scene(watch, migrated_db, scene, vms=130, samples=300)
+    with watch.hub.pool.connection() as connection:
+        with connection.transaction(force_rollback=True):
+            assert rollup.roll_up_buckets(connection, bounds) == len(touched)
+        _keyed_plan(connection, bounds, touched)
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("scene", ["steady", "backlog"])
+def test_the_rollup_of_a_pass_stays_within_the_bound_at_production_volume(
+    watch: Watch, migrated_db: HubDatabase, scene: str
+) -> None:
+    bounds, touched = _scene(watch, migrated_db, scene, vms=WORK_VMS, samples=SAMPLES)
     quiet(migrated_db, "hub.metric_sample", "hub.metric_rollup")
     lines: list[str] = []
     slowest = 0.0
@@ -144,13 +178,8 @@ def test_the_rollup_of_a_pass_stays_within_the_bound_at_production_volume(
                 f" ROLLUP {max(took['ROLLUP'])} ms of {len(took['ROLLUP'])}"
             )
             slowest = max(slowest, *(seconds for _, seconds in timed.took))
-        columns = (list(column) for column in zip(*touched[: rollup.CHUNK], strict=True))
-        chunk = {**bounds, **dict(zip(("kinds", "ids", "buckets"), columns, strict=True))}
-        plan = "\n".join(row[0] for row in connection.execute(f"EXPLAIN {rollup.ROLLUP}", chunk).fetchall())
     print(f"\nrollup ({scene}) over {WORK_VMS * SAMPLES:,} raw samples:\n" + "\n".join(lines))
-    print(plan)
     assert rows == len(touched)
-    assert "Nested Loop" in plan, plan
-    assert "Merge Join" not in plan, plan
-    assert "Hash Join" not in plan, plan
+    with watch.hub.pool.connection() as connection:
+        _keyed_plan(connection, bounds, touched)
     assert slowest < BOUND_SECONDS, "\n".join(lines)
