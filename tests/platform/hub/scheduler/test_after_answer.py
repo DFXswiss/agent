@@ -573,9 +573,9 @@ def test_the_worker_continues_a_bounded_batch_per_pass_from_the_marks_cursor(
     attempts: list[str] = []
     real_attempt, real_pass = model_retry._attempt, model_retry.continue_later
 
-    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
         attempts.append(str(task_id))
-        return real_attempt(context, owner, task_id, session_id)
+        return real_attempt(context, owner, task_id, session_id, serves)
 
     def one_pass(context: Any, owner: UUID) -> int:
         before = len(attempts)
@@ -625,12 +625,12 @@ def test_a_write_during_a_pass_keeps_the_mark_open_from_the_start(desk: Desk, mo
     # a third write lands during the next pass: the pass moves nothing, the mark stays open at the start
     real = model_retry._attempt
 
-    def written(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+    def written(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
         with desk.hub.pool.connection() as connection:
             now = desk.hub.clock()
             connection.execute(model_retry.MARK_SQL, (owner, now, _program[0].kind, now))
         monkeypatch.setattr(model_retry, "_attempt", real)
-        return real(context, owner, task_id, session_id)
+        return real(context, owner, task_id, session_id, serves)
 
     monkeypatch.setattr(model_retry, "_attempt", written)
     assert model_retry.continue_later(context, owner) == 0
@@ -666,9 +666,9 @@ def spied(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     attempts: list[str] = []
     real = model_retry._attempt
 
-    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
         attempts.append(str(task_id))
-        return real(context, owner, task_id, session_id)
+        return real(context, owner, task_id, session_id, serves)
 
     monkeypatch.setattr(model_retry, "_attempt", attempt)
     return attempts
@@ -803,10 +803,10 @@ def test_a_write_during_a_retry_keeps_the_mark_the_write_reset(desk: Desk, monke
     assert cursor_of(desk) == (True, 0, found[1][0], (broken,))
     real = model_retry._attempt
 
-    def written(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+    def written(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
         now = desk.hub.clock()
         desk.execute(model_retry.MARK_SQL, owner, now, _program[0].kind, now)
-        return real(context, owner, task_id, session_id)
+        return real(context, owner, task_id, session_id, serves)
 
     monkeypatch.setattr(model_retry, "_attempt", written)
     later(desk, model_retry.RETRY_BACKOFF.total_seconds())
@@ -831,11 +831,11 @@ def test_the_cursor_only_moves_forward(desk: Desk, monkeypatch: pytest.MonkeyPat
     real = model_retry._attempt
     overlapping: list[int] = []
 
-    def overlapped(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+    def overlapped(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
         monkeypatch.setattr(model_retry, "_attempt", real)
         # the other pass runs twice meanwhile: the same two tasks first, then the next two
         overlapping.extend(model_retry.continue_later(context, owner) for _ in range(2))
-        return real(context, owner, task_id, session_id)
+        return real(context, owner, task_id, session_id, serves)
 
     monkeypatch.setattr(model_retry, "_attempt", overlapped)
     # the slower pass finds its two tasks continued by the other, and leaves the cursor past the fourth

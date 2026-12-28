@@ -501,9 +501,9 @@ def _fail_again(
             raise RuntimeError("deadlock detected")
         return real_lock(connection, task_id)
 
-    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
         attempted.append(str(task_id))
-        return real_attempt(context, owner, task_id, session_id)
+        return real_attempt(context, owner, task_id, session_id, serves)
 
     monkeypatch.setattr(model_retry, "lock_task", lock)
     monkeypatch.setattr(model_retry, "_attempt", attempt)

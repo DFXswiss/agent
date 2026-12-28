@@ -27,7 +27,7 @@ from agent_hub.models import access
 from agent_hub.models.access import SHARED, Order
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load, reschedule
-from agent_hub.sessions import model_kinds, model_retry, recovery
+from agent_hub.sessions import model_kinds, model_retry, recovery, retry
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -452,7 +452,7 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
             pinning.store(connection, task, pinning.SECOND, T0)
     access_cases.lacking(_desk(keys), case, session)
     failed, attempt = UUID(session), object()
-    monkeypatch.setattr(model_retry.retry, "planned", lambda *_args: attempt)
+    monkeypatch.setattr(retry, "planned", lambda *_args: attempt)
 
     def judged() -> tuple[dict[UUID, bool], bool, bool, bool]:
         """`model_kinds.pooled`, the platform's own attempt, the one after the failure and the one after a login."""
