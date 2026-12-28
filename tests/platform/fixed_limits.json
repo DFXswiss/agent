@@ -3039,6 +3039,7 @@
    "LIVE_LIMIT": "page"
   },
   "src/agent_hub/prflow/plan.py": {
+   "LIMITED_TRIES": "retry",
    "STATUS_LIMIT": "external",
    "UNSENT_WAIT_MAX": "time"
   },
