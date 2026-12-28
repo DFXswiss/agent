@@ -443,7 +443,7 @@ The start of the light checks was refused before any request, counted as carried
   A start of which one request was sent, or that GitHub answered, is never sent again this way, so no head gets two starts.
   Amended on 2026-12-28 (#3639) for exactly one answer, GitHub's own rate limit:
   - Reason: with that answer GitHub says that it carried out nothing, so no run began and the next start is the first one.
-    Of 52 refused starts looked up on 2026-12-27, 41 never brought checks at that head.
+    Of 52 refused starts looked up on 2026-12-27, 41 never brought checks at that head; that the used-up hourly quota was the cause is inferred from their times, since the kept code did not tell it from a missing permission.
   - It counts only where the provider recognizes the limit (`403` or `429` with `retry-after`, `x-ratelimit-remaining: 0`, the status `429` or the text of the secondary limit) and no workflow of the start was accepted, refused otherwise or left without an answer.
   - The outcome is `refused:limited_<code>` (`store.LIMITED`), in every repository, also where the retries of a run are a person's (`light.manual_retry`).
   - The provider holds the next start until the reset GitHub names; without a known reset the waits of `plan.unsent_wait` hold it.
