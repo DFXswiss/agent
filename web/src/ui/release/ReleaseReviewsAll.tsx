@@ -1,46 +1,31 @@
 // The list page of the reviews of a release (`/github/:owner/:repo/pull/:number/all?list=reviews`, 06-web.md section
 // 12.3c C3): every organization of the user that keeps the release with its two reviews, in the shared sub-page shell,
 // in the order of the person's organizations or by name, with a search over the names. The reads and the starts are
-// those of the section on the page of the pull request (`ReleaseReviews.tsx`). It says that there is none only when no
-// read failed.
+// those of the section on the page of the pull request (`ReleaseReviews.tsx`). While the read of an organization failed
+// the list is not known to be whole: the page says so with "Try again", and names no number and no "none".
 import { useCallback, useMemo } from 'react';
 import { type PullRef, pullLabel } from '../../core/pulls/address';
 import { deepLinkPath } from '../../core/pulls/deeplink';
-import type { StoreState } from '../../core/store/store';
-import { selectDirectory } from '../../core/tasks/directory';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
-import { useStore } from '../hooks/useStore';
+import { asGiven, byText } from '../calm/orders';
 import { useI18n } from '../i18n';
-import { useAppEnv } from '../shell/context';
+import { useOrgNames } from '../subscriptions/orgNames';
 import { OrgItem, orgKey, type OrgRows, ReviewNotes, useReleaseReviews } from './ReleaseReviews';
 
-/** The names of the organizations `orgs` (their IDs in one text) as the store holds them, '' for an unknown one. */
-function useOrgNames(orgs: string): ReadonlyMap<string, string> {
-  const { app } = useAppEnv();
-  const select = useCallback(
-    (state: StoreState): string =>
-      JSON.stringify(
-        (orgs === '' ? [] : orgs.split(' ')).map((org) => [org, selectDirectory(org)(state).orgName ?? '']),
-      ),
-    [orgs],
-  );
-  const encoded = useStore(select, app.store);
-  return useMemo(() => new Map(JSON.parse(encoded) as [string, string][]), [encoded]);
-}
-
 export function ReleaseReviewsAll({ pull }: { readonly pull: PullRef }) {
-  const { t } = useI18n();
-  const { reads, shown } = useReleaseReviews(pull, false);
+  const { t, locale } = useI18n();
+  const { reads, shown, reload } = useReleaseReviews(pull, false);
   const failed = (reads ?? []).some((read) => read.answer === null);
-  const names = useOrgNames(shown.map(orgKey).join(' '));
+  const known = useOrgNames(shown.map(orgKey));
+  const names = useMemo(() => new Map(known), [known]);
   // every row is one of `shown`, so the map holds its name
   const text = useCallback((item: OrgRows) => names.get(item.org)!, [names]);
   const sorts = useMemo<readonly SortDef<OrgRows>[]>(
     () => [
-      { id: 'own', label: t('release.reviews.all.sort.own'), compare: () => 0 },
-      { id: 'name', label: t('release.reviews.all.sort.name'), compare: (a, b) => text(a).localeCompare(text(b)) },
+      { id: 'own', label: t('release.reviews.all.sort.own'), compare: asGiven },
+      { id: 'name', label: t('release.reviews.all.sort.name'), compare: byText(text, locale) },
     ],
-    [t, text],
+    [t, text, locale],
   );
   const name = pullLabel(pull);
   return (
@@ -56,8 +41,10 @@ export function ReleaseReviewsAll({ pull }: { readonly pull: PullRef }) {
       searchPlaceholder={t('release.reviews.all.search')}
       sorts={sorts}
       ready={reads !== null && (shown.length > 0 || !failed)}
+      // an organization that did not answer may keep the release too: "Try again" reads it, scrolling does not
+      hasMore={failed}
       testId="release.reviews.all"
-      intro={<ReviewNotes shown={shown} unread={failed} />}
+      intro={<ReviewNotes shown={shown} unread={failed} onRetry={() => void reload()} />}
       empty={
         !failed && (
           <p

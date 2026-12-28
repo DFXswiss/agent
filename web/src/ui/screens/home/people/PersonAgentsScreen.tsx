@@ -26,7 +26,7 @@ function PersonAgents(props: Omit<AgentsProps, 'now'>) {
   const now = useNow(true, 30_000);
   // the GitHub identities the agents act as are named from the user's identity records
   useIdentities();
-  const { items, rows, list, load } = useAgents({ ...props, now }, PAGE_SIZE);
+  const { items, rows, list, load } = useAgents({ ...props, now }, PAGE_SIZE, 'held');
   const info = useRowInfo(rows);
   const text = useCallback((item: AgentItemProps) => titleText(info.get(item.id)?.title), [info]);
   const sorts = useMemo<readonly SortDef<AgentItemProps>[]>(
@@ -54,7 +54,8 @@ function PersonAgents(props: Omit<AgentsProps, 'now'>) {
       back={{ to: `/o/${encodeURIComponent(org)}/people`, label: t('mainagent.people.title') }}
       testId="home.person"
       {...(list.code !== null && {
-        intro: <AgentsError code={list.code} onReload={() => load(items.length > 0)} />,
+        // without a further page the first read failed, over rows an earlier visit left
+        intro: <AgentsError code={list.code} onReload={() => load(items.length > 0 && list.nextBefore !== null)} />,
       })}
       listId="home.people.agents"
       items={items}

@@ -98,7 +98,10 @@ function People(props: {
         intro: (
           <>
             {netFree && <PeopleElsewhere org={org} />}
-            {people.code !== null && <PeopleError org={org} code={people.code} more={order.length > 0} />}
+            {people.code !== null && (
+              // without a further page the first read failed, over rows an earlier visit left
+              <PeopleError org={org} code={people.code} more={order.length > 0 && people.nextAfter !== null} />
+            )}
           </>
         ),
       })}

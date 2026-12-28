@@ -1,11 +1,13 @@
 // The open main agents of one person (06-web.md section 4.0a, ADR-095 section 5; 03-api.md section 4.6):
 //
 // - `loadMainAgents`: `GET /v1/orgs/{org}/main-agents?owner=…&limit=…` (ten for the preview in the person's row, a page
-//   of the person's own list), then `before` = the previous page's `next_before`. After a reconnect (`refresh`) every
-//   page the list holds is read again and replaces it at once, so the reader keeps the place; a further page that was
-//   asked for before such a read ended belongs to the old list and is dropped. The task rows enter the `tasks` slice
-//   like the rows of a task list (a hub must not slip another org's task or another person's task into the list), the
-//   attention records the slice `mainAgents`;
+//   of the person's own list), then `before` = the previous page's `next_before`. After a reconnect the person's own
+//   list reads every page it holds again (`held`) and replaces it at once, so the reader keeps the place; the preview
+//   reads its ten rows again and no more (`first`), also where the person's own list left more in the store. Of two
+//   reads that start the list over, the later one counts; a further page and a failure that were asked for before the
+//   list was replaced belong to the old list and are dropped. The task rows enter the `tasks` slice like the rows of a
+//   task list (a hub must not slip another org's task or another person's task into the list), the attention records
+//   the slice `mainAgents`;
 // - the order the view shows: newest activity first, closed ones left out (a `task` frame may close one while the list
 //   is open; `selectAgentIds`);
 // - the attention record of an agent (`selectAgentAttention`): the newer of the situation view's record (live
@@ -18,7 +20,10 @@ import { isTaskRow, newestFirst, putTasks, type TaskRow, type TasksState } from 
 import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
-import { agentList, agentsFailed, agentsLoading, agentsPage } from './state';
+import { agentList, agentsFailed, agentsLoading, agentsPage, nextRead } from './state';
+
+/** What a quiet read after a reconnect asks for again: the first page alone, or every page the list holds. */
+export type Refresh = 'first' | 'held';
 
 /** The request target of a page of one person's main agents. */
 export function agentsTarget(org: string, owner: string, before: string | null, limit: number): string {
@@ -66,7 +71,7 @@ async function readPage(
 
 /**
  * Loads the first page (`more` false) or the next page of the main agents of `owner`, `limit` per page, or with
- * `refresh` every page the list holds again; returns the number of agents the read brought.
+ * `refresh` what the list holds again; returns the number of agents the read brought.
  */
 export async function loadMainAgents(
   context: TasksContext,
@@ -74,24 +79,30 @@ export async function loadMainAgents(
   owner: string,
   limit: number,
   more = false,
-  refresh = false,
+  refresh: Refresh | null = null,
 ): Promise<number> {
   const { store } = context;
   const held = () => agentList(store.getState().mainAgents, org, owner);
   const list = held();
-  if (!refresh && (list.status === 'loading' || (more && list.nextBefore === null))) return 0;
+  if (refresh === null && (list.status === 'loading' || (more && list.nextBefore === null))) return 0;
   const generation = store.generation;
-  if (!refresh) agentsLoading(store, org, owner);
+  const read = more ? list.read : nextRead();
+  // as in `loadPeople`
+  const replaced = () => store.generation !== generation || held().read !== list.read;
+  const outdated = () => store.generation !== generation || (more ? held().read !== read : held().read > read);
+  if (refresh === null) agentsLoading(store, org, owner);
   try {
-    const before = more ? list.nextBefore : null;
-    let { items, next } = await readPage(context, org, owner, before, limit);
-    for (let pages = 1; refresh && next !== null && pages * limit < held().ids.length; pages += 1) {
+    let { items, next } = await readPage(context, org, owner, more ? list.nextBefore : null, limit);
+    for (
+      let pages = 1;
+      refresh === 'held' && next !== null && !outdated() && pages * limit < held().ids.length;
+      pages += 1
+    ) {
       const page = await readPage(context, org, owner, next, limit);
       items = [...items, ...page.items];
       next = page.next;
     }
-    if (store.generation !== generation) return 0;
-    if (more && held().nextBefore !== before) return 0;
+    if (outdated()) return 0;
     putTasks(
       store,
       items.map((item) => item.task),
@@ -103,10 +114,11 @@ export async function loadMainAgents(
       attention: items.flatMap((item) => (item.attention === null ? [] : [item.attention])),
       nextBefore: next,
       first: !more,
+      read,
     });
     return items.length;
   } catch (error) {
-    if (store.generation === generation && !refresh) agentsFailed(store, org, owner, sendErrorCode(error));
+    if (refresh === null && !replaced()) agentsFailed(store, org, owner, sendErrorCode(error));
     return 0;
   }
 }

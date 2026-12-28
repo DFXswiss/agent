@@ -18,6 +18,9 @@
 //   it answers the failure for good, for example after an answer that was lost.
 // - The same answer names the workgroups where the person holds a live release grant (`start_in`). The page hands them to
 //   the release action (`onPlaces`, `ReleaseSection.tsx`), which so needs no task that links the pull request.
+// - Because of that the section draws ten organizations but reads every one, each time: no other answer of the hub names
+//   those workgroups together with whether the organization keeps the release, and none answers across organizations. An
+//   organization left out would lose its grants for the release action.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
@@ -197,8 +200,8 @@ export function useGrantPlaces(pull: PullRef): {
 }
 
 /** The reviews of the release per organization that shows them, null before every organization answered once; `unread`:
- *  a read of an organization that keeps the release failed. `release` says that the hub's row names the pull request as
- *  `staging` -> `main`. */
+ *  a read of an organization that keeps the release failed; `reload` reads every one again. `release` says that the
+ *  hub's row names the pull request as `staging` -> `main`. */
 export function useReleaseReviews(pull: PullRef, release: boolean) {
   const { app } = useAppEnv();
   const { reads: answered, reload, actions, setActions } = useReviews(pull, useOrgIds());
@@ -236,7 +239,7 @@ export function useReleaseReviews(pull: PullRef, release: boolean) {
     });
     return answer.open || rows.some((row) => row.action !== undefined) ? [{ org, answer, rows }] : [];
   });
-  return { reads: answered, shown, unread };
+  return { reads: answered, shown, unread, reload };
 }
 
 /** The section of the reviews (module comment); nothing for a pull request that is no open release. `onPlaces` takes the
@@ -251,7 +254,7 @@ export function ReleaseReviews({
   readonly onPlaces?: (places: readonly GrantPlace[]) => void;
 }) {
   const { t } = useI18n();
-  const { reads, shown, unread } = useReleaseReviews(pull, release);
+  const { reads, shown, unread, reload } = useReleaseReviews(pull, release);
   usePlaces(reads, onPlaces);
   if (!unread && shown.length === 0) return null;
   return (
@@ -276,20 +279,37 @@ export function ReleaseReviews({
           />
         </Overview>
       )}
-      <ReviewNotes shown={shown} unread={unread} />
+      <ReviewNotes shown={shown} unread={unread} onRetry={() => void reload()} />
     </section>
   );
 }
 
-/** What holds for the reviews shown: a read that failed, a base nobody knows yet, and what the release gate counts. */
-export function ReviewNotes({ shown, unread }: { readonly shown: readonly OrgRows[]; readonly unread: boolean }) {
+/** What holds for the reviews shown: a read that failed with "Try again", a base nobody knows yet, and what the release
+ *  gate counts. */
+export function ReviewNotes({
+  shown,
+  unread,
+  onRetry,
+}: {
+  readonly shown: readonly OrgRows[];
+  readonly unread: boolean;
+  readonly onRetry: () => void;
+}) {
   const { t } = useI18n();
   return (
     <>
       {unread && (
-        <p role="alert" className="m-0 text-sm text-red-800" data-testid="release.reviews.unread">
-          {t('release.reviews.unread')}
-        </p>
+        <div role="alert" className="flex flex-col gap-2 text-sm text-red-800" data-testid="release.reviews.unread">
+          <p className="m-0">{t('release.reviews.unread')}</p>
+          <button
+            type="button"
+            className={`${BUTTON} self-start`}
+            onClick={onRetry}
+            data-testid="release.reviews.unread.retry"
+          >
+            {t('release.reviews.retry')}
+          </button>
+        </div>
       )}
       {shown.some(({ answer }) => answer.open && answer.base_sha === null) && (
         <p className="m-0 text-sm text-gray-700" data-testid="release.reviews.no_base">

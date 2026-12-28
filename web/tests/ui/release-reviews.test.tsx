@@ -374,6 +374,37 @@ describe('the reviews of a release', () => {
     page();
     expect(await screen.findByTestId('release.reviews.unread')).toBeInTheDocument();
     expect(screen.queryByTestId('release.reviews.all.empty')).toBeNull();
+    // the failed first read is read again from the alert
+    given.now = () => answer(t.wg);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await rows()).toHaveLength(2);
+    expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
+  });
+
+  it('names no number on the list page while the read of an organization failed', async () => {
+    const others = Array.from({ length: 10 }, (_, n) => `0190f000-0000-7000-8000-00000000f${100 + n}`);
+    const { t, given } = await section((w) => answer(w.wg));
+    await rows();
+    cleanup();
+    for (const org of others) t.client.on(route(org), () => answer(t.wg));
+    profile(t, [...others, t.org]);
+    given.now = () => {
+      throw new HubError('unavailable', 503);
+    };
+    mount(t, [{ path: '/', element: <ReleaseReviewsAll pull={PULL} /> }], '/');
+    const shown = () => screen.getAllByTestId('release.reviews.org');
+    await waitFor(() => expect(shown()).toHaveLength(10));
+    expect(screen.queryByTestId('release.reviews.all.count')).toBeNull();
+    // a search without a match speaks of the organizations read alone
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
+    expect(await screen.findByTestId('release.reviews.all.none-loaded')).toBeInTheDocument();
+    expect(screen.queryByTestId('release.reviews.all.none')).toBeNull();
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    given.now = () => answer(t.wg);
+    fireEvent.click(screen.getByTestId('release.reviews.unread.retry'));
+    await waitFor(() => expect(shown()).toHaveLength(11));
+    expect(screen.getByTestId('release.reviews.all.count')).toHaveTextContent(/^11 entries$/);
+    expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
   });
 
   it('hands on the workgroups of the grants when they change, and keeps them after a failed read', async () => {

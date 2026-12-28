@@ -3,7 +3,7 @@
 | Route | Caller |
 |---|---|
 | `POST /v1/workgroups/{wg}/deploy-targets` | a member who writes the workgroup (`targets.create`) |
-| `GET /v1/workgroups/{wg}/deploy-targets?before=&limit=&total=` | a member who reads the workgroup: one page |
+| `GET /v1/workgroups/{wg}/deploy-targets?before=&limit=&total=&people=` | a member who reads the workgroup: one page |
 | `GET /v1/deploy-targets/{id}` | a member who reads the target's workgroup |
 | `PUT /v1/deploy-targets/{id}/ask` | a member who writes the workgroup: the people to ask (`targets.set_ask`) |
 | `POST /v1/deploy-targets/{id}/retire` | a member who writes the workgroup (`targets.retire`) |
