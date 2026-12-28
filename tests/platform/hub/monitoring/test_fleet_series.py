@@ -846,7 +846,8 @@ def test_the_redo_keeps_unknown_cores_that_became_known(watch: Watch) -> None:
     # Review 2 of #3610, hint: a measurement of another 300-s step of the same longer steps, after the cores became
     # known: the redo inserts its 300-s step with them, and the stored longer steps keep theirs (`REDO_COARSE_FILL`)
     new = old + timedelta(seconds=600)
-    assert floor_to(new, 300) != floor_to(old, 300) and floor_to(new, 1800) == floor_to(old, 1800)
+    assert floor_to(new, 300) != floor_to(old, 300)
+    assert floor_to(new, 1800) == floor_to(old, 1800)
     measure(watch, own, new, 40, 61, free=399, binding="memory", disk=700)
     watch.desk.execute(redo_statement())
     passes = 0

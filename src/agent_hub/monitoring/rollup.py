@@ -73,9 +73,9 @@ The marks of the fleet's charts (`hub.fleet_work_mark`, migrations `202612280040
 transaction, the pass marks every longest step of the fleet's charts (`FLEET_STEP_SECONDS`) but the one that holds its
 clock whose sessions' and work VMs' rollups it wrote (`mark_fleet_steps`), and records in
 `metric_rollup_cursor.fleet_marked_through` the cursor up to which it marked. A pass that finds that column NULL or
-other than the cursor it locked follows a writer that set no marks (the release before, during a rolling update): it marks
-every longest step of the rollups' retention once more (`FLEET_MARK`, `generate_series`); the pass of the fleet's
-steps recomputes them at eight per pass. No mark is deleted.
+other than the cursor it locked follows a writer that set no marks (the release before): it marks every longest step
+of the rollups' retention once more (`FLEET_MARK`, `generate_series`); the pass of the fleet's steps recomputes them
+at eight per pass, those that reach the retention edge within a day first. No mark is deleted.
 
 Every statement of the pass stays within ADR-1191's 100 ms (#2074, #2752): the pass reads the buckets of the received
 samples once (`read_touched`, in slices), and every recompute takes the keys that follow from them as parameters, a
