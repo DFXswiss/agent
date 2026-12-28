@@ -270,13 +270,18 @@ def busy_person(migrated_db: HubDatabase) -> UUID:
 
 
 def _found_by_the_index(connection: psycopg.Connection[Any], person: UUID) -> None:
-    plan = "\n".join(
+    """The steps are read from the person's range of `task_attention_step`: a walk of the whole index would name it
+    too."""
+    lines = [
         str(row[0])
         for row in connection.execute(
             f"EXPLAIN (ANALYZE) {steps.page_query(after=False)}", {"user": person, "limit": 101}
         ).fetchall()
-    )
-    assert "task_attention_step" in plan, plan
+    ]
+    plan = "\n".join(lines)
+    ranges = [lines[place + 1] for place, line in enumerate(lines[:-1]) if "task_attention_step" in line]
+    assert ranges, plan
+    assert all("Index Cond: (ref_id = " in line for line in ranges), plan
     assert "Seq Scan on task_attention" not in plan, plan
 
 
