@@ -294,15 +294,23 @@ def test_the_freer_program_serves_a_hosted_orchestrator_nobody_chose_one_for(key
 def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_orchestrator(
     keys: Keys, second: bool
 ) -> None:
-    """An unknown release comes after every known one; with equal ones, and with nothing to wait for, the first program
-    stays."""
+    """The release is the one the platform names for a subscription (`quotas.subscription_state`): the last of its
+    used-up windows and of its limit. An unknown one comes after every known one; with equal ones, and with nothing to
+    wait for, the first program stays."""
     sooner = _subscription(keys, second, 100, T0 + timedelta(hours=1))
     later = _subscription(keys, not second, 100, T0 + timedelta(hours=2))
     assert _hosted(keys) == CHOSEN[second]
     session = _session(keys)
-    _limit(keys, sooner, "exhausted", session)
+    _limit(keys, sooner, "exhausted", session, until=T0 + timedelta(hours=3))
     assert _hosted(keys) == CHOSEN[not second]
     keys.execute("UPDATE hub.access_limit SET ended_at = at")
+    assert _hosted(keys) == CHOSEN[second]
+    keys.execute(
+        "UPDATE hub.subscription_quota SET windows = %s WHERE credential_id = %s",
+        json.dumps([window("five_hour", 100)]),
+        sooner,
+    )
+    assert _hosted(keys) == CHOSEN[not second]
     keys.execute("UPDATE hub.subscription_quota SET windows = %s", json.dumps([USED_UP]))
     assert _hosted(keys) == CHOSEN[False]
     for record in (sooner, later):

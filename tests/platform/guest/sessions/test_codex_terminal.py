@@ -726,6 +726,13 @@ class Protocol:
         return InterruptResult()
 
 
+def shown(launch: dict[str, Any]) -> str:
+    """The conversation the client of a launch file shows: ``resume <conversation> --remote <socket>``."""
+    command, conversation, option, place = launch["argv"][-4:]
+    assert (command, option, place) == ("resume", "--remote", f"unix://{unit.terminal_socket(SESSION)}")
+    return str(conversation)
+
+
 def pane(tmp_path: Path, sockets: str, runner: TmuxRunner, **changes: Any) -> terminal_pane.SessionTerminal:
     base = tmp_path / "srv" / SESSION
     base.mkdir(parents=True, exist_ok=True)
@@ -762,7 +769,7 @@ def test_the_pane_exists_from_the_start_and_shows_the_conversation(
     protocol = Protocol()
     assert found.serve(protocol, Tap(Pipe()), THREAD)  # type: ignore[arg-type]
     launch = json.loads(Path(found.launch_file).read_text())
-    assert (launch["argv"][-1], launch["status"], launch["env"]) == (THREAD, found.status_file, {})
+    assert (shown(launch), launch["status"], launch["env"]) == (THREAD, found.status_file, {})
     assert f"--unit=agent-terminal-{SESSION}" in launch["argv"]
     base = Path(found.base)
     assert (base / unit.TERMINAL_CONFIG_SOURCE).read_text() == terminal_pane.CONFIG
@@ -777,9 +784,9 @@ def test_the_pane_exists_from_the_start_and_shows_the_conversation(
     assert found.submit(typed)
     assert handed == [typed]
     found.follow(SECOND_THREAD)
-    assert json.loads(Path(found.launch_file).read_text())["argv"][-1] == SECOND_THREAD
+    assert shown(json.loads(Path(found.launch_file).read_text())) == SECOND_THREAD
     found.follow("no thread")  # keeps the last one
-    assert json.loads(Path(found.launch_file).read_text())["argv"][-1] == SECOND_THREAD
+    assert shown(json.loads(Path(found.launch_file).read_text())) == SECOND_THREAD
     assert not found.left()
     Path(found.status_file).write_text("3\n")
     assert not found.left()  # a client that failed starts again
@@ -939,7 +946,7 @@ def test_a_person_begins_a_new_conversation(window: Running, session_paths: sess
     assert session is not None
     assert session.claude_session_id == SECOND_THREAD
     launch = json.loads(Path(session_paths.launch_dir, f"{SESSION}.terminal.json").read_text())
-    assert launch["argv"][-1] == SECOND_THREAD
+    assert shown(launch) == SECOND_THREAD
     screen.close()
 
 

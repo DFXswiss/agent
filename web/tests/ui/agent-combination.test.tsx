@@ -241,7 +241,7 @@ describe('the field "Agent" of a new task', () => {
       answer: (world, body) => created(world, body, { ...AGY, model_id: null }),
     });
     fireEvent.change(await screen.findByTestId('composer.agent'), {
-      target: { value: 'antigravity-cli/google/subscription' },
+      target: { value: 'antigravity-cli/google/api_key' },
     });
     expect(await send(t)).toMatchObject(AGY);
     await waitFor(() => expect(router.state.location.search).toBe('?tab=chat'));

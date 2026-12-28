@@ -108,7 +108,9 @@ def test_a_session_starts_only_in_a_vm_whose_guest_holds_the_change_the_hub_name
         assert found.vms.calls[-1]["avoid"] == [first]
         assert (report.started, report.reason) == (False, "combination_unavailable")
         assert found.guest.names().count("create_session") == 1  # the first session's alone
-        [failed] = [item for item in await found.of_kind("session_transition") if item["state"] == "failed"]
+        assert (await found.transitions(session_id(2)))[-1] == ("failed", "combination_unavailable")
+        statuses = [item for header, item in await found.pushed_events() if header["kind"] == "session.status"]
+        [failed] = [item for item in statuses if item["state"] == "failed"]
         assert failed["details"] == failure.change_details(CHANGE)
         await _golden(env, CHANGE)
         assert (await starter.start(entry(3, **named))).started

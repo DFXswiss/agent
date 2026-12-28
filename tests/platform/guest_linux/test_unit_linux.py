@@ -217,12 +217,17 @@ SCREEN = textwrap.dedent(
     }
     out = {name: probe.observe(check) for name, check in tries.items()}
     out["env"] = sorted(os.environ)
-    cgroup = open("/proc/self/cgroup").read().strip().split("::", 1)[1]
-    for name in ("memory.max", "pids.max"):
-        out[name] = open(f"/sys/fs/cgroup{cgroup}/{name}").read().strip()
     print(json.dumps(out))
     """
 )
+BOUNDS = textwrap.dedent(
+    """
+    cgroup = open("/proc/self/cgroup").read().strip().split("::", 1)[1]
+    print(*(open(f"/sys/fs/cgroup{cgroup}/{name}").read().strip() for name in ("memory.max", "pids.max")))
+    """
+)
+"""The bounds of the unit as the kernel holds them. Landlock hides the control groups from the client as from a session,
+so they are read without that layer, as `test_unit_properties_take_effect` reads those of a session's unit."""
 
 
 class Silent:
@@ -306,7 +311,10 @@ def test_the_second_programs_terminal_client_reaches_its_socket_and_nothing_else
     for name in ("platform", "internet"):
         assert seen[name].startswith("errno:"), (name, seen[name])  # not even a socket of that family
     assert set(seen["env"]) - SYSTEMD_ENV == {key for key, _ in unit.environment(shown)}
-    assert (seen["memory.max"], seen["pids.max"]) == (str(512 * 1024**2), "64")
+    command = [guest.python, "-I", "-c", BOUNDS]
+    result = run_unit(unit.systemd_run(shown, command, unit_name=f"agent-unit-test-{uuid.uuid4().hex}", mode="pipe"))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == [str(512 * 1024**2), "64"]
 
 
 @pytest.mark.parametrize("end", [["stop"], ["kill", "--signal=KILL"]], ids=["stopped", "killed"])

@@ -525,7 +525,7 @@ def test_locate_reads_the_session_and_its_vm(monkeypatch: pytest.MonkeyPatch) ->
         return rows.get(session)
 
     async def vm_get(_pool: Any, vm_id: str) -> Any:
-        return None if vm_id == "vm-gone" else SimpleNamespace(lima_name=f"agent-{vm_id}")
+        return None if vm_id == "vm-gone" else SimpleNamespace(id=vm_id, lima_name=f"agent-{vm_id}")
 
     async def current(_pool: Any, vm_id: str, change: Any) -> bool:
         if change == terminal.PROGRAM_GUEST:
