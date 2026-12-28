@@ -21,9 +21,14 @@ what the hub keeps of the branch, else the base GitHub's current merge answer wa
 
 **No fork.** `hub.core_pull.release` says only that the head branch is named like one of the release branches. A pull
 request whose kept facts of any head call it a fork's is no release: GitHub fixes the head repository when a pull
-request is opened. The hub builds these facts only once a task, a merge request or a review record names the pull
-request, so a new release has none; until then a review starts only while the head is the kept tip of the repository's
-own `staging` (`_Pull.own`).
+request is opened. The hub builds these facts by itself only for the release of the platform's own repository
+(`automerge.hubfacts`), elsewhere once a task, a merge request or a review record names the pull request, so a new
+release has none at first; until then a review starts only while the head is the kept tip of the repository's own
+`staging` (`_Pull.own`).
+
+**Where the person may release.** `start_in` names the workgroups of the person's live grants whether a task links the
+pull request or not, and for a closed one too: the page of the pull request shows the release approval of exactly these
+(ADR-1821, amendment of 2026-12-28).
 
 **The start** (`start`): the person has a live grant to merge the repository into `main` in the task's workgroup (`403
 forbidden`, `no_grant`), the pull request is open and known to be the repository's own (`409 conflict`, `not_open`), the

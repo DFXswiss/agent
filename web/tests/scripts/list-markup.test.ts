@@ -662,12 +662,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the notes card per organisation that links or names the pull request (a handful) and its notes, the newest ' +
       'NOTES_SHOWN = 5, the others on its list page, the WindowedList pulls.notes (ADR-2925)',
   },
-  'src/ui/release/ReleaseSection.tsx': {
-    count: 1,
-    reason:
-      'the release section per organisation and workgroup that links the release pull request (a handful, ' +
-      'ADR-1821 section 4)',
-  },
   'src/ui/records/TodoList.tsx': {
     count: 1,
     reason:
