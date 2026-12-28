@@ -3322,6 +3322,32 @@ def test_the_size_a_registration_answer_named_is_kept_bounded_and_dropped() -> N
     assert (orders.remembered_cpus(context, "second"), orders.remembered_cpus(context, "child-0")) == (1, None)
 
 
+def test_the_program_a_registration_answer_named_is_kept_bounded_dropped_and_forgotten() -> None:
+    """ADR-1027 (contracts/changes/ADR-1027-child-program.md): the agent program of a child (`child_program`) is kept
+    like its size: per child until the device state lists it, replaced by a later answer, dropped with its operation
+    or its end and bounded by `MAX_CHILDREN` (oldest first); without a daemon context nothing is kept."""
+    first, second = ("codex-app-server", object()), ("codex-app-server", object())
+    orders.remember_program(None, "child", first)
+    assert orders.remembered_program(None, "child") is None
+    context = SimpleNamespace()
+    assert orders.remembered_program(context, "child") is None
+    orders.remember_program(context, "child", first)
+    orders.remember_program(context, "child", second)
+    assert orders.remembered_program(context, "child") is second
+    orders.drop(context, "child")
+    assert orders.remembered_program(context, "child") is None
+    for child in ("listed", "starting", "ended", "running"):
+        orders.remember_program(context, child, first)
+    orders.memory(context).held.update({"ended": 1, "running": 1})
+    orders.forget(context, {"running"}, {"sessions": [{"session_id": "listed"}]})
+    kept = [orders.remembered_program(context, child) for child in ("listed", "starting", "ended", "running")]
+    assert kept == [None, first, None, first]
+    for n in range(orders.MAX_CHILDREN):
+        orders.remember_program(context, f"child-{n}", first)
+    assert len(orders.memory(context).programs) == orders.MAX_CHILDREN
+    assert orders.remembered_program(context, "starting") is None
+
+
 def test_the_size_of_a_child_is_forgotten_once_the_state_lists_it_or_it_ended() -> None:
     """ADR-1085 (Review 1 of #1226, contracts/changes/ADR-1085-child-vm-cpus.md): the size is kept until the device
     state lists the child - its entry's `vm_cpus` counts from then on - and dropped when a child provisioned under an

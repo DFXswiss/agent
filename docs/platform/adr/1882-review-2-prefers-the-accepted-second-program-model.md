@@ -20,6 +20,7 @@ Amended on 2026-12-27 by the owner's decision that no subscription is a primary 
 Where an earlier section names a primary or a further record of a subscription, that section replaces it.
 Amended on 2026-12-27 by the owner's order to treat both kinds of subscription the same in every part (section "Built: one list and one shape"): one list, one shape and one set of routes by ID for both providers.
 Amended a second time on 2026-12-27 by the owner's order that both programs' subscriptions are treated the same (section "Built: the need of every login"): a person's login reports what it needs like an organization's and like one of the first program.
+Amended on 2026-12-27 (section "Amendment of 2026-12-27: Review 2 of a task of the second program"): such a task's reviewer runs the model it names and falls back to the base's model for the same reasons.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -1066,6 +1067,24 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
 - The release that accepts the program makes every gate require `gpt-6.3-astra`, and the reviewer of a first-program task runs on the second program, without an operator step.
 - A Review 2 of the wrong model, of mixed models or without a model never counts, and its refusal names the model to run.
 
+## Amendment of 2026-12-27: Review 2 of a task of the second program
+
+Since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 5 the hub gives ordinary tasks the second program, so a task's own program may be the one of the preferred Review 2 model.
+
+- A subagent of a task of the second program runs the model its request names, else the one of its owner's setting for subagents, else its task's, as in the first program; a model the family does not list is passed over, and without any the family's default applies.
+  The registration answer (`child_program`, `child_model`) and the device state name the same model.
+- A reviewer of the preferred model of such a task is an ordinary child on the task's combination: it needs no own one and may stay beside its parent.
+- It falls back to the base's `review2_model` for the reasons `credential`, `quota` and `start_failed`, judged for the access kind its task keeps.
+  `no_device` cannot hold: the program runs where its task does.
+- The task's pin does not allow the base's model, so on a fallback, or when the reviewer asks for the base's `review2_model` itself, the child gets its own combination of the first program (`hub.session_combination`).
+  Its access kind is the task's: an own API key only while the owner holds one, else a subscription under the crossing rule of the access decision; never DFX access.
+- In a test workgroup such a child is `denied` with `model_not_allowed`, and no fallback is recorded.
+  All sessions of the task share its one VM ([ADR-112](112-test-workgroup-vm-per-task.md)), and a VM holds the sessions of one program ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
+  A reviewer of the preferred model runs there as anywhere, because it runs the task's program.
+- Every gate counts that Review 2 as for a first-program task, because the fallback is recorded for the task (decision 4 of the amendment of 2026-12-23).
+- The next attempt of a reviewer on the task's own combination is an ordinary attempt: its access is not judged again before it starts.
+  When it gets none, it fails, and the parent's next request falls back with `start_failed`.
+
 ## Amendment of 2026-12-21: the runner passes the reviewer request on to the hub
 
 The runner's check of `subagent.request` (step 7) admitted only models of its packaged catalog, the first program's, so the request of decision 4 failed on the device with `model_not_allowed`.
@@ -1085,6 +1104,8 @@ The parent's runner starts a child it keeps before any device state lists it, fr
   In either case no child exists; it never runs on the wrong program, and the merge waits for a Review 2 of the preferred model (decision 9).
 - The rule is a deviation from rule E-92 (ADR-1774 section 1 points 2 and 3), recorded as gap (d) of V5 in [ADR-1774 section 5](1774-every-vm-is-self-contained-and-placed-independently.md#5-implementation-gaps-built-state-at-develop-0e570ae); the owner decides it.
   It can be lifted once the registration answer names the child's program under a feature the runner announces and the runner starts the child with it.
+  The answer names it since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (`child_program`, runner feature `child.program`): an ordinary child of a task of the second program and a child whose program the hub chose stay beside their parent on such a runner.
+  The rule above holds for the reviewer alone until the owner lifts it.
 
 ## Amendment of 2026-12-22: the runner judges no subagent's model
 
@@ -1118,7 +1139,7 @@ A task that had finished its reviews was idle or ended, so its pull request stoo
 
 This builds on the amendments "the runner passes the reviewer request on to the hub" and "the reviewer never starts on its parent's device".
 
-- Found by reading, without a test: the program missing from the registration answer also reaches every subagent of a task pinned to the second program that starts on its parent's device, which starts without its program as well.
+- Closed by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (`child_program`) - found by reading, without a test: the program missing from the registration answer also reaches every subagent of a task pinned to the second program that starts on its parent's device, which starts without its program as well.
 - The test `tests/platform/hub/models/test_review_2_second_program_path.py` runs one Review 2 from the session's request to the merge gates.
   It covers the runner's formal check, the hub's registration and the reviewer's own combination, the placement on another device that runs the program, and that device's state as the runner's parser reads it.
   It goes on with the hub's record of the model, the A38 record check and the decision of both merge gates; a second test denies the reviewer of a task that holds a dedicated Mac.

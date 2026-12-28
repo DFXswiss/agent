@@ -66,6 +66,7 @@ CODEX_KEY = {"agent_program": "codex-app-server", "provider_family": "openai", "
 CODEX_LOGIN = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
 GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
 CLAUDE_KEY = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "api_key"}
+CLAUDE_LOGIN = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "subscription"}
 RELAY_FAILED = {"trigger": "start", "reason": "combination_unavailable", "detail": "relay"}
 
 
@@ -141,9 +142,9 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
     desk, scene = _desk(keys), keys.bill.scene
     _obeying(keys)
     found = _workgroup(keys)
-    # the migrated default (ADR-1027 section 5): the first program with the creator's current access
+    # the migrated default (ADR-1027 section 5): the hub chooses the program with the creator's current access
     assert found["agent_default"] == {
-        "agent_program": "claude-code",
+        "agent_program": "auto",
         "provider_family": None,
         "access_kind": None,
         "model_id": None,
@@ -228,12 +229,14 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     """ADR-1027 section 5 (the reading of owner requirement 7): no member loses the access they run on today - each
     new task stores its creator's current access by the rules of ADR-818 section 2, and keeps it."""
     desk, scene = _desk(keys), keys.bill.scene
-    hub, wg, org = keys.hub, UUID(scene.wg), UUID(desk.org)
+    hub, wg, org = keys.hub, UUID(scene.wg), desk.org
     writer, reader = scene.writer, scene.reader
 
     def current(user: str) -> Combination:
         with hub.pool.connection() as connection:
-            return defaults.current_access(connection, UUID(user), org, hub.config.platform_root_key)
+            found, model = defaults.for_creator(connection, wg, UUID(user), hub.config.platform_root_key)
+        assert model is None
+        return found
 
     platform = Combination("claude-code", "openrouter", "platform")
     # nothing at all: `auto` starts on the subscription step
@@ -249,7 +252,7 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     class Granted:
         @staticmethod
         def operator_subscribed(found: str) -> bool:
-            return found == str(org)
+            return found == org
 
     monkeypatch.setattr(defaults, "platform_state", lambda *_args: Granted())
     assert current(writer.id) == ALLOWED[0]
@@ -644,7 +647,8 @@ def test_a_relayed_family_the_logs_bar_is_asked_for_no_record_and_no_relay(
     connection: Any = SimpleNamespace(execute=lambda *_args: SimpleNamespace(fetchone=lambda: row))
     facts = access_module.facts_of(connection, session, T0, b"")
     assert facts is not None
-    assert facts.pinned == Combination(*pin)
+    assert facts.pinned is not None
+    assert (facts.pinned.program, facts.pinned.family, facts.pinned.kind) == pin
     assert facts.logs is logs
     assert facts.unavailable == (combinations.PROFILE if profile else None)
     assert (facts.relay_record, facts.relay_served) == (not logs, not logs)
@@ -1049,7 +1053,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
     # no other that runs it no device is named and the child waits (rule E-92: never a full device, `placement.Waits`)
     # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
     # moves, `capacity.move`, ADR-1284 decision 6)
-    keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
+    keys.execute("UPDATE hub.device SET features = features || ARRAY['capacity.move', 'child.program']")
     # both placement branches ask the batched room (`with_room`) once: only the issuer's device has room, in order
     monkeypatch.setattr(
         child_placement,
@@ -1371,7 +1375,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
     # a subagent on another device: only a device that runs the program, else it stays with its parent
     # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
     # moves, `capacity.move`, ADR-1284 decision 6)
-    keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
+    keys.execute("UPDATE hub.device SET features = features || ARRAY['capacity.move', 'child.program']")
     # both placement branches ask the batched room (`with_room`) once: only the issuer's device has room, in order
     monkeypatch.setattr(
         child_placement,

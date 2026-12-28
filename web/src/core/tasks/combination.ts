@@ -21,8 +21,9 @@
 //   that waits or failed with that reason (`combination_detail`); a refused send may also name `owner_decision_open`.
 // - `offered` / `heldFor`: whether the hub lets a row be chosen now (its `held`, e.g. `owner_decision_open` for the
 //   subscription logins awaiting the owner's decision) - the client keeps no list of such rows.
-// - The migrated default (`currentAccess`): Claude Code with the creator's current access, which the hub resolves at
-//   each task's creation; a composer left on it sends no combination.
+// - The migrated default (`currentAccess`): the creator's current access, from which the hub chooses program, family
+//   and kind at each task's creation; a composer left on it sends no combination. `automatic`: the hub says that it
+//   chooses the program too (`agent_program` `auto`), so a model of either program may go with such a task.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -72,11 +73,13 @@ export interface AgentRow extends AgentTriple {
 }
 
 /** What `GET /v1/workgroups/{wg}` says about agents: the default (a full combination, null from a hub without one or
- *  for the migrated default), whether the default is the migrated one - Claude Code with the creator's current access,
- *  resolved by the hub at each task's creation (`currentAccess`) - and the allowed rows. */
+ *  for the migrated default), whether the default is the migrated one - the creator's current access,
+ *  from which the hub chooses the program at each task's creation (`currentAccess`) -, whether the hub chooses among
+ *  both programs (`automatic`; false from an older hub, whose migrated default runs the first one) - and the rows. */
 export interface AgentSetup {
   readonly default: Combination | null;
   readonly currentAccess: boolean;
+  readonly automatic: boolean;
   readonly combinations: readonly AgentRow[];
 }
 
@@ -122,9 +125,13 @@ export function rowOf(value: unknown): AgentRow | null {
 /** The row may be chosen now: the hub holds it back for no reason (`held` null). */
 export const offered = (row: AgentRow): boolean => row.held === null;
 
-/** The migrated default of the contract: a program with `provider_family` and `access_kind` null. */
+/** The migrated default of the contract: `agent_program` `auto` (`claude-code` from an older hub) with
+ *  `provider_family` and `access_kind` null. */
 const migrated = (value: unknown): boolean =>
   isRecord(value) && isText(value.agent_program) && value.provider_family === null && value.access_kind === null;
+
+/** The migrated default of a hub that chooses the program of each task. */
+const AUTO = 'auto';
 
 /** The parts of `GET /v1/workgroups/{wg}` about agents (malformed rows dropped, duplicates kept once). */
 export function parseAgentSetup(body: unknown): AgentSetup {
@@ -139,6 +146,7 @@ export function parseAgentSetup(body: unknown): AgentSetup {
   return {
     default: combinationOf(body.agent_default),
     currentAccess: migrated(body.agent_default),
+    automatic: migrated(body.agent_default) && (body.agent_default as Record<string, unknown>).agent_program === AUTO,
     combinations,
   };
 }
@@ -199,6 +207,10 @@ export const LEGACY_FAMILIES: readonly string[] = ['claude', 'openrouter'];
  *  the catalog's models, never those of a relayed family, which the hub refuses for such a task). */
 export const FIRST_FAMILY = 'claude';
 
+/** The family of the second program, whose models the hub also takes for a task whose program it chooses
+ *  (`AgentSetup.automatic`): the model then decides the program. */
+export const SECOND_FAMILY = 'openai';
+
 /**
  * The models of `list` that belong to `family`, as the hub names them (`provider_family` of each model, sent while the
  * feature `multi_agent` is on). The two families of the first program share the hub's catalog - a model the hub names
@@ -213,6 +225,14 @@ export function familyModels(list: OrgModels, family: string): OrgModels {
   if (!named) return first ? list : { ...list, models: [], withheld: [] };
   if (first) return { ...list, models: list.models.filter((item) => LEGACY_FAMILIES.includes(item.family ?? '')) };
   return { ...list, models: list.models.filter((item) => item.family === family), withheld: [] };
+}
+
+/** The models of `list` for a task whose program the hub chooses: those of both programs, in the hub's order. */
+export function automaticModels(list: OrgModels): OrgModels {
+  const first = familyModels(list, FIRST_FAMILY);
+  const second = familyModels(list, SECOND_FAMILY);
+  const kept = new Set([...first.models, ...second.models]);
+  return { ...first, models: list.models.filter((item) => kept.has(item)) };
 }
 
 /** The `detail` of a `combination_unavailable` failure: a known detail, else null (the generic text). */

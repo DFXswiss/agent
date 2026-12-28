@@ -2639,11 +2639,10 @@ names its own in `combination_detail` (below).
   `antigravity-cli`/`google`/`subscription`|`api_key`.
 - **`POST /v1/tasks`** takes the optional `agent_program`, `provider_family`, `access_kind` - all three or none - and
   `model_id`.
-  Absent: the workgroup's `agent_default` is copied into the task at creation; the migrated default
-  (`provider_family` and `access_kind` null) is `claude-code` with **the creator's current access**, resolved at the
-  creation with the rules of ADR-818 §2 (the creator's preference; for `auto` the own subscription, the own API key,
-  the organization's subscriptions, DFX access - `claude-code`/`openrouter`/`platform` -, in this order) and stored
-  with the task.
+  Absent: the workgroup's `agent_default` is copied into the task at creation; for the migrated default (`agent_program` `auto`, `provider_family` and `access_kind` null) the hub chooses program, family and kind from **the creator's current access** at the creation and stores them with the task.
+  The accesses of the first and the second program take part alike (ADR-1027 §5 "One choice across both agent programs", `agent_hub.agents.choice`): the creator's preference and crossing rules, then the best free subscription.
+  A `model_id` without a combination decides the program by its family.
+  A task a session captures (`task.capture`, §9) gets its combination in the same way.
   A triple outside the table, a partial triple (each missing field among the pointers) or a model
   outside the combination: `400 request_invalid`.
   A combination whose use waits for the owner (`subscription` of
@@ -2666,7 +2665,8 @@ names its own in `combination_detail` (below).
 - **Every session of the task** - main sessions, resumes, restarts, re-placements, failover successors, subagents
   (`subagent.request` naming another program, family or kind is refused `params_invalid`) - runs the task's
   combination.
-  The one exception is the Review 2 subagent of ADR-1882: a `subagent.request` of a first-program task with the profile
+  A subagent that names no model, of a task whose program the hub chose (`by_hub`), takes part in the hub's choice across both programs and may run the other one with its own combination (ADR-1027 §5, `hub.session_combination`).
+  The other exception is the Review 2 subagent of ADR-1882: a `subagent.request` of a first-program task with the profile
   `review` that names the preferred Review 2 model of an accepted program runs that program with its own combination
   (`hub.session_combination`) while that model is in effect (every device the hub gives gate work takes the decision,
   ADR-1932 section 2 as amended on 2026-12-22, `policy.in_effect`); when neither the task's organization holds a
@@ -2749,7 +2749,7 @@ names its own in `combination_detail` (below).
 
 - Endpoint: `GET /v1/workgroups/{wg}`
   - Right: wg:read
-  - Body / answer: carries in addition (switch on) `agent_default {agent_program, provider_family, access_kind, model_id, set_by, set_at}` - for the migrated default `claude-code` with the other five null: the creator's current access - and `agent_combinations` (the rows of the table, each `{agent_program, provider_family, access_kind, runtime_feature, relayed, held}`;
+  - Body / answer: carries in addition (switch on) `agent_default {agent_program, provider_family, access_kind, model_id, set_by, set_at}` - for the migrated default `auto` with the other five null: the hub chooses from the creator's current access - and `agent_combinations` (the rows of the table, each `{agent_program, provider_family, access_kind, runtime_feature, relayed, held}`;
     `held` is `owner_decision_open` for a combination waiting for the owner, else null - the client shows it and keeps no list of its own)
 - Endpoint: `PUT /v1/workgroups/{wg}/agent-default`
   - Right: wg:write + org:admin (the workgroup's admins; the vocabulary of §3 has no right of its own for them)
@@ -7861,6 +7861,8 @@ it as an executor or role model (ADR-1012 §4), else the owner's default with
 `required: false`; `model_id` `null` when none of them names one.
 The runner starts the
 child on that model, as a required one where the hub says so.
+A child that names no model, of a task whose program the hub chose (`task_combination.by_hub`), takes part in the hub's choice across both programs (ADR-1027 §5) and may run another program than its task.
+`child_program {agent_program, program}` names the program of a child of another program than the first one that stays on its parent's device, in the form of `sessions[].agent_program` and `sessions[].program` (§6.1), only to a device that announced `child.program`; from any other device such a child goes elsewhere.
 Only a device whose
 runner announced the feature `model.access_order` gets the field: the parser of an older runner refuses unknown fields
 of this answer, and for such a runner the order is recorded as not applied.

@@ -204,6 +204,7 @@ FEATURES = (
     "subagent.beside",
     "log.capacity",
     "model.own_records",
+    "child.program",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -296,7 +297,10 @@ back to its parent's device only when it announced it;
 (contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it;
 `model.own_records` - it opens exactly the owner's subscription an order of the source `own` names (`subscription_id`,
 `model.ordered`, ADR-1882), so the hub orders another one than the forms without a record ID mean only to such a
-device; and it logs a person's subscription of the second agent program in by its ID (`login.program_login`)."""
+device; and it logs a person's subscription of the second agent program in by its ID (`login.program_login`);
+`child.program` - it reads `child_program` of the registration answer of `subagent.request` and starts the child on that
+agent program (`sessions.desired.with_program`, contracts/changes/ADR-1027-child-program.md), so the hub leaves a child
+of another program than the first one with its parent only on such a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

@@ -447,11 +447,11 @@ def _one(
     # the disk reservations are read once, after the lock (`load.refreshed`): the read of `candidates` was always
     # replaced unread (V7 of the hub call inventory, as `load.decide`)
     found = load.refreshed(connection, load.candidates(connection, wg, now, online_seconds, reserved_now=False))
-    able = _able(connection, task, found, now, online_seconds)
+    able = _able(connection, task, found, now, online_seconds, session_id=session_id)
     running = able.running
     # a child's attempt after a refusal for capacity, or a first child that waits since its registration: only on a
     # device that takes one placed later and runs its own program when it has one (a review child of ADR-1882 on a
-    # first-program task, whose task's runtime names none), and only a placement
+    # first-program task, or a subagent whose program the hub chose), and only a placement
     # (`agent_hub.sessions.child_retry`); waiting changes nothing of its task. Task 01a29cae: both choices below go only
     # where the session can open a subscription it may run on, while a device can (`load.choose_reaching`), judged by
     # the session's own combination when it has one
@@ -506,13 +506,22 @@ class _Able:
     runtime: str | None
 
 
-def _able(connection: Any, task: TaskRow, found: list[Candidate], now: datetime, online_seconds: int) -> _Able:
-    """The candidates of `found` for a session of the task, judged for its owner, its program and its model."""
+def _able(
+    connection: Any,
+    task: TaskRow,
+    found: list[Candidate],
+    now: datetime,
+    online_seconds: int,
+    *,
+    session_id: UUID | None = None,
+) -> _Able:
+    """The candidates of `found` for a session of the task, judged for its owner, its program and its model.
+    `session_id`: that session, whose own combination names its program before the task's (`load.runtime_of`)."""
     owned = load.with_owner(connection, found, task.owner_id)
     # a canary task goes only to the device its rollout named (ADR-1821 section 13, `load.held`)
     owned = load.held(connection, owned, task.id, now, online_seconds)
-    # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
-    runtime = load.runtime_of(connection, task.id)
+    # only the devices that run the session's program: a subagent's own, else the task's (ADR-1027, `load.with_runtime`)
+    runtime = load.runtime_of(connection, task.id, session_id)
     running = load.with_runtime(connection, owned, runtime)
     # a task whose model is chosen goes only to a device that runs it (ADR-641 section 2)
     return _Able(bool(owned), load.with_model(connection, running, load.task_model(connection, task.id)), runtime)

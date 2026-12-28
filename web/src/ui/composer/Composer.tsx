@@ -27,9 +27,10 @@
 // hub lists for the workgroup, preselected on the workgroup's default; the chosen one goes with the task as
 // `agent_program`, `provider_family` and `access_kind`, and the field "Model" then offers only the models of its
 // family. Rows the hub holds back (`held`) are listed disabled. Where the workgroup's default is the migrated one
-// (Claude Code with the creator's current access), the field starts on "your current access" and sends no combination,
-// so the hub resolves it at creation. A refusal of the hub (`combination_unavailable`) is shown with the part it names
-// as missing. Off: neither the field nor a request field - the composer as before.
+// (the creator's current access), the field starts on "your current access" and sends no combination, so the hub
+// chooses it at creation; the field "Model" then offers the models of both programs, and a chosen one decides which.
+// A refusal of the hub (`combination_unavailable`) is shown with the part it names as missing. Off: neither the field
+// nor a request field - the composer as before.
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
 // How the task is handled (ADR-1012, `HandlingChoice`, only while the hub has the feature on): above the prompt field;
@@ -58,6 +59,7 @@ import { COORDINATOR, todoMeta } from '../../core/tasks/handling';
 import { selectable } from '../../core/tasks/models';
 import {
   type AgentTriple,
+  automaticModels,
   CLAUDE_CODE,
   COMBINATION_UNAVAILABLE,
   type FailureDetail,
@@ -196,10 +198,14 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const defaultModel: string | null = sameTriple(agent, agentDefault) ? agentDefault!.model_id : null;
   const wanted: string = model ?? defaultModel ?? DEFAULT_MODEL;
   // with an agent chosen, only the models of its provider family are offered (as the hub names the family); without one
-  // (the migrated default, the creator's current access, or an agent setup not read yet) the task runs the first
-  // program, so only the models of its families - never one of a relayed family, which the hub refuses
+  // the models of both programs where the hub chooses the program (the migrated default), else - an orchestrator task,
+  // an older hub, an agent setup not read yet - those of the first program's families, never one the hub refuses
   const modelList =
-    models.status !== 'ready' ? null : familyModels(models.list, agent === null ? FIRST_FAMILY : agent.provider_family);
+    models.status !== 'ready'
+      ? null
+      : agent === null && setup?.automatic === true && !orchestrator
+        ? automaticModels(models.list)
+        : familyModels(models.list, agent === null ? FIRST_FAMILY : agent.provider_family);
   // only a model the list of this organization offers for choice goes with the task; else the default (a model chosen
   // in another organization that this one lists without an access is not kept)
   const chosenModel =
