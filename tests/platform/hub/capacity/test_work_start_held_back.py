@@ -176,8 +176,6 @@ def test_a_placed_start_names_the_reason_of_every_device_and_no_figure_it_did_no
     found = held.held_back("disk", capacity, cpus=1, memory_mib=2048, disk_mib=15 * GIB, anywhere=True)
     assert f": {held.ANYWHERE['disk']}. This device has 20.0 GiB of disk free" in found["message"]
     assert held.AGAIN not in found["message"]
-    ineligible = held.held_back("ineligible", capacity, cpus=1, memory_mib=2048, disk_mib=15 * GIB, anywhere=True)
-    assert f": {held.TEXTS['ineligible']}. " in ineligible["message"]
     unread = held.held_back("turn", None, cpus=2, memory_mib=4096, disk_mib=15 * GIB, anywhere=True)
     assert unread["short"] == []
     assert unread["disk"]["free_mib"] is None
@@ -186,6 +184,34 @@ def test_a_placed_start_names_the_reason_of_every_device_and_no_figure_it_did_no
     assert unread["message"].startswith(f"Waiting for central VM assignment: {held.TEXTS['turn']}. The VM needs ")
     assert unread["message"].endswith(" of disk, 4.0 GiB of memory and 2 cores.")
     assert not list(_contract().iter_errors({"state": "waiting", "held_back": unread}))
+
+
+PLACED_WHY = {
+    "turn": "an older start of this device goes first",
+    "busy": (
+        "each device of the workgroup that holds its disk now is offline, on an old runner, unpaid, without a fresh"
+        " load score, failing its starts or held back by its open grants, its CPU or its memory"
+    ),
+    "disk": "no device of the workgroup that may take it has reported room for its disk now",
+    "refused": "only a device that refused it or lost its VM a short while ago could take it",
+    "ineligible": "no device of the workgroup takes part in placed work VMs of this size, or this device takes no part",
+}
+"""Every reason a placed start waits with (`agent_hub.workplace.store.admit` ends `closed` and `impossible` instead)
+and its sentence, as Review 2 of #3573 asked it true: `busy` names the order of a decision beside the grants, CPU and
+memory, `disk` the reported room, `refused` a loss beside a refusal, `ineligible` a caller that takes no part."""
+
+
+@pytest.mark.parametrize("reason", sorted(PLACED_WHY))
+def test_each_reason_of_a_placed_wait_has_its_true_sentence_in_the_shape_of_the_contract(reason: str) -> None:
+    """Review 2 of #3573: the sentences of a placed wait misstated why a device was left out. The whole sentence of
+    each reason, with the caller's figures, fits the contract and `MESSAGE_MAX` uncut."""
+    capacity = Capacity.of({**ROOM, disk.ROOM: 8 * GIB, "cpus": 8})
+    found = held.held_back(reason, capacity, cpus=2, memory_mib=4096, disk_mib=15 * GIB, anywhere=True)
+    assert not list(_contract().iter_errors({"state": "waiting", "held_back": found})), found
+    assert found["message"] == (
+        f"Waiting for central VM assignment: {PLACED_WHY[reason]}. This device has 8.0 GiB of disk free for 15.0 GiB"
+        " needed, 39.1 GiB of memory free for 4.0 GiB needed, and 8 cores for 2 asked."
+    )
 
 
 def test_an_unknown_reason_is_named_as_it_is() -> None:
