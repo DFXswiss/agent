@@ -54,7 +54,7 @@ class Routes:
         self.refusal: PlatformError | None = None
         self.removed_kind: str | None = PROGRAM
         self.hidden = False
-        self.unlisted: set[str] = set()  # served by its ID only: no outcome of a measurement yet
+        self.unlisted: set[str] = set()  # in the sealed records, not in the list: no outcome of a measurement yet
         self.logins: dict[str, str] = {}  # the record each `program.login` wrote, as the hub names it
         found.hub.call = self.call  # type: ignore[method-assign]
 
@@ -93,9 +93,11 @@ class Routes:
         self.hub.program_rows = [
             {"kind": PROGRAM, "record": record, "primary": found == self.primary, "state": None, "need": None}
             for found, record in sorted(self.hub.program.items(), key=lambda item: item[0] != self.primary)
-            if found not in self.unlisted
         ]
-        return self.inner(method, path, body)
+        answer = self.inner(method, path, body)
+        if "kas" in answer:  # the one list; a hub before it waits for no outcome
+            answer["subscriptions"] = [row for row in answer["subscriptions"] if row["id"] not in self.unlisted]
+        return answer
 
 
 @pytest.fixture
@@ -128,7 +130,7 @@ def test_every_record_is_listed_with_its_name_and_a_second_login_of_an_account_i
     first = routes.hold(_body("first@example.com"), primary=True)
     unnamed = [routes.hold(_body(None)), routes.hold(_body(None))]  # no address: compared with none
     answer = _run(routes.account, "org", "--org", routes.account.org)
-    listed = {row["id"]: row for row in answer["program_subscriptions"]}
+    listed = {row["id"]: row for row in answer["subscriptions"]}
     assert next(iter(listed)) == first
     assert set(listed) == {first, further, twin, colleague, *unnamed}
     assert listed[first]["primary"] is True
@@ -165,7 +167,7 @@ def test_an_admin_renames_notes_logs_out_and_removes_a_record(routes: Routes, pr
     assert kept == {"name": "Seat", "note": "for reviews", "relogin": "logged_out", "email": "seat@example.com"}
     assert credentials.valid_program_subscription(kept)
     assert all("use" not in put for put in routes.puts)  # a use is the first program's
-    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["program_subscriptions"]}
+    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["subscriptions"]}
     assert (listed[rid]["status"], listed[rid]["title"]) == ("not_logged_in", "seat@example.com")
     # a use is the first program's alone
     assert _reason(found, "use", "--id", rid, "--measure") == ("invalid_argument", "first_program_only")
@@ -305,7 +307,7 @@ def test_the_list_names_the_reason_when_a_stored_address_decided_the_comparison(
     later = routes.hold(second)
     other = routes.hold(_body("other@example.com"))
     found = routes.account
-    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["program_subscriptions"]}
+    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["subscriptions"]}
     reason = "token_unreadable" if side in ("earlier", "later", "both") else None
     assert (listed[later]["same_account_as"], listed[later].get("address_fallback")) == (earlier, reason)
     assert ("address_fallback" in listed[later]) == (reason is not None)
@@ -519,14 +521,26 @@ def test_a_login_of_an_account_the_organization_has_is_taken_back(routes: Routes
 
 
 def test_a_login_the_list_does_not_name_yet_is_compared_all_the_same(routes: Routes, done: None) -> None:
-    """ADR-1892 section 6d: the list names a record from the outcome of its first measurement on, its ID serves it from
-    its creation."""
+    """ADR-1892 section 6d: the list names a record from the outcome of its first measurement on, its sealed records
+    hold it from its creation."""
     older = routes.hold(_body("seat@example.com"), primary=True, ts=EARLIER)
     new = routes.hold(_body("seat@example.com", name="Twin"))
     routes.unlisted = {new}
     routes.logins["r1"] = new
     assert _refused_twin(lambda: _followed(routes.account))[0] == older
     assert set(routes.hub.program) == {older}
+
+
+def test_a_rotation_seals_a_record_the_list_does_not_name_yet_again(routes: Routes) -> None:
+    """The hub refuses a rotation without every record of the organization, also one that waits for its first outcome or
+    its address (ADR-1892 sections 6d and 6e)."""
+    listed, waiting = routes.hold(_body("seat@example.com"), primary=True), routes.hold(_body("new@example.com"))
+    routes.unlisted = {waiting}
+    shown = [row["id"] for row in _run(routes.account, "org", "--org", routes.account.org)["subscriptions"]]
+    assert shown == ([listed, waiting] if routes.hub.older else [listed])
+    rotated = orgsubs.org_rotate(routes.account, SimpleNamespace(org=routes.account.org), CONTEXT)  # type: ignore[arg-type]
+    assert rotated["records"] == 2
+    assert {rid: record["header"]["epoch"] for rid, record in routes.hub.program.items()} == {listed: 2, waiting: 2}
 
 
 @pytest.mark.parametrize("side", ["new", "older", "none"])
@@ -583,7 +597,7 @@ def test_both_logins_stay_when_the_other_one_was_written_since(routes: Routes, d
     _run(found, "rename", "--id", known, "--name", "Main")
     routes.logins["r1"] = new
     assert _followed(found)["step"] == "done"
-    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["program_subscriptions"]}
+    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["subscriptions"]}
     assert listed[new]["same_account_as"] == known
 
 

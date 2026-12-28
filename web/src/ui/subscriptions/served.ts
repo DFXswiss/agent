@@ -14,7 +14,7 @@ import type { ServedBy, SessionSubscriptions } from '../../core/consumption/cons
 import { relativeTime } from '../../core/calm/time';
 import { formatNumber, localTimeZone } from '../../core/i18n';
 import '../../core/i18n/lazy/consumption';
-import { openAddressOf, ownProgramAddress, type ProgramAddress } from '../../core/subscriptions/addresses';
+import { openAddressOf } from '../../core/subscriptions/addresses';
 import { loadSubscriptions, providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { useStore } from '../hooks/useStore';
 import type { useI18n } from '../i18n';
@@ -100,35 +100,6 @@ export function useSubscriptionRows(wanted: boolean): ReadonlyMap<string, Subscr
   return rows;
 }
 
-/** The name of an own subscription the list of the first program's records does not hold (`useOwnProgram`). */
-export type UnlistedName = (id: string) => string | null;
-
-/** Names an own subscription that is not in the user's list: the own login of the second program by its address, which
- *  is read once and only when `wanted`; until then and while it could not be read by the record ID. Any other one is
- *  gone or has no address: null, it is not shown. */
-export function useOwnProgram(wanted: boolean): UnlistedName {
-  const { app } = useAppEnv();
-  // undefined until it is read
-  const [program, setProgram] = useState<ProgramAddress | null | undefined>(undefined);
-  useEffect(() => {
-    if (!wanted || program !== undefined) return undefined;
-    let live = true;
-    void ownProgramAddress(app.tasks).then((found) => live && setProgram(found));
-    return () => {
-      live = false;
-    };
-  }, [app, wanted, program]);
-  return useCallback<UnlistedName>(
-    (id) => {
-      if (program === undefined) return id;
-      if (program === null) return null;
-      if (program.id === null) return id;
-      return program.id === id && !program.missing ? (program.email ?? id) : null;
-    },
-    [program],
-  );
-}
-
 /** A row of the hub that names a subscription and carries its address (a served subscription, a counted one of the AI
  *  value overview, an entry of "Who used how much"). */
 export type AddressedRow = Pick<ServedBy, 'subscriptionId' | 'address'>;
@@ -172,10 +143,6 @@ export function useServedName(blocks: readonly (SessionSubscriptions | null)[]):
   const me = useStore((state) => state.me.userId, app.store);
   const own = blocks.some((block) => block?.served.some((served) => served.ownerId === me) === true);
   const rows = useSubscriptionRows(own);
-  const unlisted = useOwnProgram(
-    rows !== null &&
-      blocks.some((block) => block?.served.some((item) => item.ownerId === me && !rows.has(item.subscriptionId))),
-  );
   const others = blocks.flatMap((block) => block?.served.filter((served) => served.ownerId !== me) ?? []);
   const addressOf = useRowAddresses(others);
   // one namer while what it names by stays the same, so a list is not rebuilt on every render
@@ -186,11 +153,12 @@ export function useServedName(blocks: readonly (SessionSubscriptions | null)[]):
       // all
       if (served.ownerId !== me)
         return served.address === null ? null : titleById(served.subscriptionId, addressOf(served));
-      // an own record with its second line (`fullName`); while the list is not known by its ID
+      // an own record with its second line (`fullName`); while the list is not known by its ID, and one the known list
+      // does not hold is gone or has no address: it is not shown
       if (rows === null) return titleById(served.subscriptionId, null);
       const row = rows.get(served.subscriptionId);
-      return row === undefined ? unlisted(served.subscriptionId) : fullName(row);
+      return row === undefined ? null : fullName(row);
     },
-    [me, rows, unlisted, addressOf, fullName, titleById],
+    [me, rows, addressOf, fullName, titleById],
   );
 }

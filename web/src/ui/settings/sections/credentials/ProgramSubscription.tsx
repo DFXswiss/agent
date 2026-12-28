@@ -5,19 +5,16 @@
 // (`ProgramLogin.tsx`, the request `program.login`, like the first program's login: the device stores the record
 // itself), or a password field for a login's token with an optional expiry; the field is cleared after saving and the
 // token is never shown again. Nothing is saved without the account's own address (ADR-1892 section 6e): only a token
-// that names it is taken, never an entered address, and the field says so. An active admin of an organization moves the
-// stored login there (`MoveToOrg`, ADR-1882 as amended on 2026-12-25).
+// that names it is taken, never an entered address, and the field says so. Its name, its note and a move to an
+// organization are on "Manage subscriptions", as for every subscription (PR-3381).
 import { type FormEvent, useState } from 'react';
 import { tokenAddress } from '../../../../core/credentials/address';
 import { programSubscriptionBody, putCredential } from '../../../../core/credentials/records';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { MoveToOrg } from '../../../subscriptions/MoveSubscription';
-import { useAdminOrgs } from '../../../subscriptions/orgNames';
 import { failureCode, useRefusal } from '../../../subscriptions/refusal';
-import { BUTTON, PRIMARY } from './DevicePicker';
+import { PRIMARY } from './DevicePicker';
 import { ProgramLogin } from './ProgramLogin';
-import '../../../../core/i18n/lazy/subscription-login';
 
 type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
 const TEST_ID = 'openai-subscription';
@@ -43,8 +40,6 @@ export function ProgramSubscription({
   const reason = useRefusal();
   const [token, setToken] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
-  const [moving, setMoving] = useState(false);
-  const adminOf = useAdminOrgs();
   const [status, setStatus] = useState<Status>('idle');
   const body = programSubscriptionBody(token, expiresAt);
   const unnamed = token.trim() !== '' && tokenAddress(token.trim()) === null;
@@ -106,27 +101,6 @@ export function ProgramSubscription({
           {t('credentials.program-subscription.save')}
         </button>
       </form>
-      {stored && adminOf.length > 0 && !moving && (
-        <button
-          type="button"
-          className={`${BUTTON} self-start`}
-          onClick={() => setMoving(true)}
-          data-testid={`${TEST_ID}.move`}
-        >
-          {t('subscription-login.move.to-org')}
-        </button>
-      )}
-      {/* also once the login is gone from the own ones: the form still says what the move could not compare */}
-      {moving && (
-        <MoveToOrg
-          target={{ program: 'openai' }}
-          onMoved={() => {
-            setMoving(false);
-            onSaved();
-          }}
-          onClose={() => setMoving(false)}
-        />
-      )}
       {status === 'saved' && (
         <p role="status" data-testid={`${TEST_ID}.saved`}>
           {t('credentials.program-subscription.saved')}

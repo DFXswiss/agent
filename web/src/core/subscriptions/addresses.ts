@@ -20,8 +20,7 @@
 // and the place that names the subscription shows its record ID (`subscriptionNames` of `ui/subscriptions/texts.ts`).
 // That is not the same as no address at all: a subscription whose record names none and for which the hub holds none is
 // not shown and not counted, on no page.
-import { memberKey, PROGRAM_KIND, programEmail } from '../credentials/address';
-import { fetchRecord, openRecord, ownKeys } from '../credentials/records';
+import { memberKey } from '../credentials/address';
 import type { Secret } from '../crypto/secret';
 import { openAddress, openOwnerAddress } from '../crypto/subaddress';
 import { isRecord } from '../registry';
@@ -154,38 +153,4 @@ export async function ownStored(
     email: await storedAddress(owner, keys, addressEntries(found).get(id), version),
     missing: holdsNone(found, id),
   };
-}
-
-/** The owner's own login of the second program and its account's address. */
-export interface ProgramAddress {
-  /** Its record ID; null while the login could not be read, so nobody can say which one it is. */
-  readonly id: string | null;
-  readonly email: string | null;
-  /** Its record names no address and the hub holds none: it is not shown (module comment). */
-  readonly missing: boolean;
-}
-
-const UNREAD: ProgramAddress = { id: null, email: null, missing: false };
-
-/** The address of the owner's own login of the second program at this read: the one its opened record names
- *  (`programEmail`), else the stored one (`ownStored`). Null when there is no such login; one that could not be read or
- *  does not open here has no address and is not `missing`. */
-export async function ownProgramAddress(context: RequestsContext): Promise<ProgramAddress | null> {
-  const { userId, identity } = context.store.getState().me;
-  if (userId === null || identity === null) return UNREAD;
-  let id: string | null = null;
-  try {
-    const record = await fetchRecord(context, PROGRAM_KIND);
-    if (record === null) return null;
-    id = isRecord(record) && isRecord(record.header) && typeof record.header.id === 'string' ? record.header.id : null;
-    const keys = await ownKeys(context, userId, identity);
-    const { header, body } = await openRecord(context, PROGRAM_KIND, record, keys);
-    const target = { id: String(header.id), version: header.version as number, owner: userId };
-    const email = programEmail(body);
-    return email !== null
-      ? { id: target.id, email, missing: false }
-      : { id: target.id, ...(await ownStored(context, target, keys)) };
-  } catch {
-    return { ...UNREAD, id };
-  }
 }

@@ -6,6 +6,7 @@ Amended 2026-12-27 (section 6d): the measuring device stores the address, and a 
 Amended again 2026-12-27 (section 6e): a subscription cannot be stored without its address; it replaces what sections 6c and 6d say of a missing one.
 Amended a third time 2026-12-27 (section 6f): a refused reading is a need with its time, for every reader, and never usable.
 Amended 2026-12-24 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section 1: the store admits several subscriptions of the second program per organization).
+Amended 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): an organization's list holds the subscriptions of both providers in one array and one shape, and the KAS login in a field of its own; where this record says `program_records`, that is the form for older clients.
 Section 6b amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
 The decision amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
 

@@ -15,7 +15,8 @@ import { Secret } from '../../src/core/crypto/secret';
 import { buildPlatformEntries } from '../../src/core/log/entries';
 import { appendPlatform } from '../../src/core/log/platform';
 import { setPlatform } from '../../src/core/store/slices/orgs';
-import { KIND, OPERATOR_ROLE, programRow } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
+import { OPERATOR_ROLE, type SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -2214,14 +2215,23 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       screen.getAllByTestId('attention.subscription.provider').map((el) => [el.dataset.provider, el.textContent]);
     expect(providers()).toEqual(found.map(() => ['claude', 'Claude']));
     cleanup();
-    const second = programRow({
+    const second: SubscriptionRow = {
       key: id(9),
       provider: 'openai',
-      measuredAt: null,
-      unreadable: false,
+      source: 'record',
+      primary: true,
+      name: null,
+      note: null,
+      email: null,
+      status: 'login_needed',
+      code: null,
+      use: 'own',
+      state: null,
+      reading: null,
+      changedAt: null,
       need: { cause: 'token_expired', blocker: 'manual', since: NOW - H },
-      verified: true,
-    });
+      mailbox: false,
+    };
     mount(t, [{ path: '/', element: <SubscriptionRequests rows={[second]} asking={null} now={NOW} /> }], '/');
     await waitFor(() => expect(providers()).toEqual([['openai', 'ChatGPT']]));
     cleanup();

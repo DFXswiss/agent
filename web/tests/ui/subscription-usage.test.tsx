@@ -17,7 +17,8 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase, setActiveOrg } from '../../src/core/store/slices/session';
-import { KIND, type SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
+import type { SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
 import { dayOf } from '../../src/core/subscriptions/usage';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -574,17 +575,20 @@ describe('who used how much: the landing page', () => {
     expect(await screen.findByTestId('subusage.load-failed')).toHaveAttribute('data-code', 'unavailable');
   });
 
-  it('shows the loading state and the own login of the second program in the detail of a person', async () => {
+  it('shows the loading state and the own login of the second provider in the detail of a person', async () => {
     const t = await world();
     let release: (value: unknown) => void = () => undefined;
     onUsage(t, () => new Promise((resolve) => (release = resolve)));
     open(t);
     expect(await screen.findByTestId('subusage.loading')).toHaveTextContent('Loading usage');
     const alone = entry(t, { subscription_id: sub(8), people: [person(t.me.id, 10, 1, 40)] });
-    // the list of the first program's records does not hold it: it is named by its own address, once that is read
+    // it is in the one list like every other own one and named by its address, once its record is read
     const login = { token: 'not-real', kind: 'oauth_login', email: 'program@example.com' };
     const record = await storedRecord(t, 'openai_subscription', login, { id: sub(8) });
-    t.client.on('GET /v1/me/credentials/openai_subscription', () => ({ record }));
+    const list = (await t.client.request('GET', '/v1/me/subscriptions')) as { subscriptions: object[] };
+    const own = { ...list.subscriptions[0]!, id: sub(8), provider: 'openai', primary: true };
+    t.client.on('GET /v1/me/subscriptions', () => ({ ...list, subscriptions: [own, ...list.subscriptions] }));
+    t.client.on(`GET /v1/subscriptions/${sub(8)}`, () => ({ owner_id: t.me.id, primary: true, record }));
     const me = overall(t.me.id, 40, 1, 10, [[sub(8), 10, 1, 40]]);
     await act(async () => release(answer('five_hour', [alone], [me])));
     fireEvent.click(within(persons()[0]!).getByTestId('subusage.people.detail.toggle'));
@@ -745,8 +749,7 @@ describe('who used how much: the full list', () => {
       period: 'five_hour',
       subscriptions: [
         entry(t),
-        // an own one no list holds and that is no login of the second program, and another owner's the hub names none
-        // for
+        // an own one no list holds, and another owner's the hub names none for
         entry(t, { subscription_id: sub(8), ...unused }),
         entry(t, { subscription_id: sub(9), owner_id: OWNER, own: false, address: null, ...unused }),
       ],

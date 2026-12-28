@@ -1,7 +1,7 @@
 // The login of a subscription no list holds (ADR-1892 section 6e): the notification of its owner names it by its record
 // ID, and `unlistedLogin` finds how it logs in - an own further one by link and code or from its own mailbox, the own
-// subscription and the own login of the second program on "Model access", an organization's of both programs on a device
-// of its key - and finds nothing for an ID that is gone. Every address and token is invented.
+// subscription of either provider on "Model access", an organization's of both providers on a device of
+// its key - and finds nothing for an ID that is gone. Every address and token is invented.
 import { describe, expect, it } from 'vitest';
 import { Secret } from '../../../src/core/crypto/secret';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -36,23 +36,25 @@ describe('the login of a subscription no list holds', () => {
     expect(await unlistedLogin(t.context, A)).toEqual({ kind: 'claude', name: null, input });
   });
 
-  it('is on "Model access" for the own subscription and the own login of the second program', async () => {
+  it('is on "Model access" for the own subscription of either provider', async () => {
     const { t, hub } = await world();
     const access = { kind: 'page', path: '/subscriptions/access?renew=1#settings-credentials' };
     await hub.add(A, nameless(), { primary: true });
     expect(await unlistedLogin(t.context, A)).toEqual(access);
-    // the hub names the own login of the second program by its kind only
+    // an older hub names the own login of the second provider by its kind only
     const record = await storedRecord(t, 'openai_subscription', programBody(), { id: MINE });
     t.client.on('GET /v1/me/credentials/openai_subscription', () => ({ record }));
     expect(await unlistedLogin(t.context, MINE)).toEqual({
       kind: 'page',
       path: '/subscriptions/access?renew=openai#settings-credentials',
     });
+    await hub.add(MINE, programBody(), { primary: true, kind: 'openai_subscription' });
+    expect(await unlistedLogin(t.context, MINE)).toMatchObject({ kind: 'page' });
     // any other ID is gone, or not the reader's to log in
     expect(await unlistedLogin(t.context, SEAT)).toBeNull();
   });
 
-  it('is the organization’s own login of either program', async () => {
+  it('is the organization’s own login of either provider', async () => {
     const w = await manageWorld();
     const org = w.t.org;
     await w.put(A, nameless({ name: 'Tessa' }));

@@ -1,9 +1,11 @@
-// The hub of an organization's subscriptions of both agent programs as its active admin manages them (ADR-1892, ADR-1882
-// as amended on 2026-12-25), on top of `orgWorld`: every record lies in one place (`rows`) with its owner, so a move
-// between the user and the organization is a change of that owner; `program_records` with the primary one first; the
-// transfer jobs of `/v1/orgs/{org}/subscription-transfers` (one pending item per record, `done` or `failed`); and the
-// own login of the second program as `/v1/me/credentials/openai_subscription`. The summary names the user's own records
-// of both programs, without the ones no list names yet (`unlisted`).
+// The hub of an organization's subscriptions of both providers as its active admin manages them (ADR-1892, ADR-1882 as
+// amended on 2026-12-27), on top of `orgWorld`: every record lies in one place (`rows`) with its owner, so a move
+// between the user and the organization is a change of that owner; the one list of either owner, the newest ID first
+// (every row has the same time of its last change); and the transfer jobs of `/v1/orgs/{org}/subscription-transfers`
+// (one pending item per record, `done` or `failed`). With `older` it is a hub before the one list (PR-3381): it refuses
+// `list=one`, names the organization's records of the second provider in `program_records` with the primary one first,
+// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows no `same_login`.
+// Every write is checked for its addresses (`address-rule.ts`), and a record in `unlisted` is in no list yet.
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { formatTime } from '../../../src/core/encoding/time';
@@ -12,13 +14,13 @@ import { openCredential } from '../../../src/core/crypto/credential';
 import type { Secret } from '../../../src/core/crypto/secret';
 import type { Sealed } from '../../../src/core/crypto/signed';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { PROGRAM_KIND } from '../../../src/core/subscriptions/addresses';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { sealed } from '../github/identity-hub';
 import type { Actor } from '../log/world';
 import { TS } from '../log/world';
-import { account, answer as summaryAnswer, SUMMARY, variant } from '../subscriptions/answer';
 import { type AddressedWrite, checkAddresses } from './address-rule';
-import { orgWorld } from './org-hub';
+import { orgWorld, refuseOneList } from './org-hub';
 import { body, type Row } from './sub-hub';
 
 /** The organization's primary subscription of the second program and two further ones, and the user's own login. */
@@ -49,7 +51,16 @@ interface Job {
 const headerOf = (row: Row) => (row.record as Sealed).header as Record<string, unknown>;
 const isProgram = (row: Row) => headerOf(row).kind === 'openai_subscription';
 
-export async function manageWorld(options: { member?: boolean; on?: boolean; multiAgent?: boolean } = {}) {
+export interface ManageOptions {
+  readonly member?: boolean;
+  readonly on?: boolean;
+  readonly multiAgent?: boolean;
+  /** A hub before the one list (module comment). */
+  readonly older?: boolean;
+}
+
+export async function manageWorld(options: ManageOptions = {}) {
+  const older = options.older === true;
   const { t, hub, key, answer } = await orgWorld(options);
   setConfig(t.store, {
     models: {},
@@ -107,6 +118,12 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
   const handle = hub.handle.bind(hub);
   hub.handle = (method, id, sent) => {
     const known = hub.rows.get(id);
+    // by its ID an older hub knows no own record of the second provider
+    if (older && known !== undefined && ownerOf(known) === me && isProgram(known)) throw new HubError('not_found', 404);
+    return byId(method, id, sent);
+  };
+  const byId: typeof hub.handle = (method, id, sent) => {
+    const known = hub.rows.get(id);
     if (method === 'PUT' && known !== undefined && hub.failPut.length === 0 && known.version !== sent.expected_version)
       throw new HubError('version_conflict', 409);
     const found = handle(method, id, sent);
@@ -127,9 +144,22 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
     need: needs.get(id) ?? null,
     failure: failures.get(id) ?? null,
   });
+  /** A row of the one list. */
+  const oneRow = (id: string, row: Row) => ({
+    ...meta(id, row),
+    kind: isProgram(row) ? PROGRAM_KIND : 'claude_subscription',
+    provider: isProgram(row) ? 'openai' : 'claude',
+    use: {},
+    state: null,
+    fable_state: null,
+    duplicate: null,
+    limits: [],
+  });
+  const all = (owner: string) =>
+    [...hub.rows.entries()].filter(([, row]) => ownerOf(row) === owner).sort(([a], [b]) => (a < b ? 1 : -1));
   const of = (owner: string, program: boolean) =>
     [...hub.rows.entries()].filter(([, row]) => ownerOf(row) === owner && isProgram(row) === program);
-  const listed = (owner: string, program: boolean) => of(owner, program).filter(([id]) => !unlisted.has(id));
+  const listed = (rows: [string, Row][]) => rows.filter(([id]) => !unlisted.has(id));
   const entries = (owner: string, known: unknown[]) => [
     ...known,
     ...[...hub.rows.entries()]
@@ -144,34 +174,55 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
         owner_due: false,
       })),
   ];
-  t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
-    ...answer,
-    rotation_due: false,
-    owner_requests: { count: 0, subscriptions: [] },
-    addresses: entries(t.org, stored.org),
-    subscriptions: listed(t.org, false).map(([id, row]) => meta(id, row)),
-    records: of(t.org, false).map(([id, row]) => ({ id, record: row.record })),
-    program_records: listed(t.org, true)
-      .sort(([, one], [, other]) => Number(other.primary) - Number(one.primary))
-      .map(([id, row]) => ({ ...meta(id, row), kind: 'openai_subscription', record: row.record })),
-  }));
-  t.client.on('GET /v1/me/subscriptions', () => ({
-    subscriptions: listed(me, false).map(([id, row]) => meta(id, row)),
-    own_addresses: entries(me, stored.own),
-  }));
-  t.client.on(SUMMARY, () => {
-    const now = Date.parse(TS);
-    const records = listed(me, false).map(([id]) => account(id));
-    const programs = listed(me, true).map(([id]) =>
-      account(id, { source: 'program', provider: 'openai', program: { need: needs.get(id) ?? null } }),
-    );
-    return summaryAnswer(now, variant(now, [...records, ...programs]));
+  const sealedOf = (rows: readonly [string, Row][]) => rows.map(([id, row]) => ({ id, record: row.record }));
+  t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, (_body, target) => {
+    const common = {
+      ...answer,
+      rotation_due: false,
+      owner_requests: { count: 0, subscriptions: [] },
+      addresses: entries(t.org, stored.org),
+    };
+    if (!older)
+      return {
+        ...common,
+        subscriptions: listed(all(t.org)).map(([id, row]) => oneRow(id, row)),
+        kas: null,
+        // also of the ones no list names yet
+        records: sealedOf(all(t.org)),
+      };
+    refuseOneList(target);
+    return {
+      ...common,
+      subscriptions: listed(of(t.org, false)).map(([id, row]) => meta(id, row)),
+      records: sealedOf(of(t.org, false)),
+      program_records: listed(of(t.org, true))
+        .sort(([, one], [, other]) => Number(other.primary) - Number(one.primary))
+        .map(([id, row]) => ({ ...meta(id, row), kind: PROGRAM_KIND, record: row.record })),
+    };
   });
-  t.client.on('GET /v1/me/credentials/openai_subscription', () => {
-    const found = of(me, true)[0];
+  t.client.on('GET /v1/me/subscriptions', (_body, target) => {
+    const own_addresses = entries(me, stored.own);
+    if (!older) return { subscriptions: listed(all(me)).map(([id, row]) => oneRow(id, row)), own_addresses };
+    refuseOneList(target);
+    return { subscriptions: listed(of(me, false)).map(([id, row]) => meta(id, row)), own_addresses };
+  });
+  // the own login of the second provider by its kind, which serves an older client and an older hub
+  const primaryOwn = () => {
+    const found = of(me, true).find(([, row]) => row.primary);
     if (found === undefined) throw new HubError('not_found', 404);
-    return { record: found[1].record };
+    return found;
+  };
+  const byKind = `/v1/me/credentials/${PROGRAM_KIND}`;
+  t.client.on(`GET ${byKind}`, () => ({ record: primaryOwn()[1].record }));
+  t.client.on(`PUT ${byKind}`, (sent) => {
+    // a field an older hub does not know: it points at the body
+    if (older && 'same_login' in (sent as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
+    // a new login names its account; the owner's words alone change nothing of it, and a hub from before asks for none
+    const { same_login: words } = sent as { same_login?: boolean };
+    checkAddresses(sent as AddressedWrite, !older && words !== true, []);
+    return byId('PUT', primaryOwn()[0], sent as Record<string, unknown>);
   });
+  t.client.on(`DELETE ${byKind}`, () => byId('DELETE', primaryOwn()[0], {}));
 
   // the transfer jobs (`agent_hub.subscriptions.orgowned`)
   const base = `/v1/orgs/${t.org}/subscription-transfers`;
@@ -248,8 +299,9 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
 
 export type ManageWorld = Awaited<ReturnType<typeof manageWorld>>;
 
-/** Two subscriptions of the first program and three of the second one: the primary one without a name, a named further
- *  one that waits for a login, and one of the same account as the primary one; and the user's own of both programs. */
+/** The organization's subscription of the first provider and three of the second one: the primary one without a name, a
+ *  named further one that waits for a login, and one of the same account as the primary one; and the user's own of both
+ *  providers. */
 export async function fill(w: ManageWorld): Promise<void> {
   await w.put(SEAT, body({ name: 'My seat', email: 'seat@example.com', note: 'the review seat' }), { own: true });
   await w.put(MINE, programBody({ email: 'mine@example.com' }), { program: true, own: true, primary: true });

@@ -12,7 +12,6 @@ import { isProgramSubscriptionBody } from '../../../src/core/credentials/records
 import { isSubscriptionRecord, isUse } from '../../../src/core/credentials/subscriptions';
 import { Secret } from '../../../src/core/crypto/secret';
 import { openAddress, openOwnerAddress } from '../../../src/core/crypto/subaddress';
-import { HubError } from '../../../src/core/net/signedFetch';
 import { epochKey, ORG as ORG_SCOPE } from '../../../src/core/log/state';
 import { orgEntry } from '../../../src/core/store/slices/orgs';
 import type { StoreState } from '../../../src/core/store/store';
@@ -22,7 +21,7 @@ import {
   hubAddress,
   isAddress,
   openAddressOf,
-  ownProgramAddress,
+  ownStored,
   PROFILE_CLAIM,
   programEmail,
   readStoredAddress,
@@ -31,7 +30,7 @@ import {
 } from '../../../src/core/subscriptions/addresses';
 import { memberKey, ownedEntry, sealedAddress, strangeAddress } from '../../ui/addresses-world';
 import { A, B, C } from '../credentials/sub-hub';
-import { credWorld, type CredWorld, seed } from '../credentials/world';
+import { credWorld, type CredWorld } from '../credentials/world';
 
 const OTHER_ORG = '0190f000-0000-7000-8000-0000000000e9';
 const FIXTURES = join(import.meta.dirname, '../../../../contracts/fixtures/credentials');
@@ -203,49 +202,21 @@ describe('the address stored for the owner', () => {
     expect(await readStoredAddress(t.context, { ...record, owner: t.me.id }, keys)).toBeNull();
   });
 
-  it("names the owner's own login of the second program at every call", async () => {
+  it('names an own record whose body names none, and says whether the hub holds one at all', async () => {
     const t = await credWorld();
-    const login = { account_id: 'acct-2', kind: 'oauth_login', refresh_token: 'refresh-not-real' };
-    const serve = async (token: string) => {
-      const record = await seed(t, 'openai_subscription', { ...login, token });
-      t.client.on('GET /v1/me/credentials/openai_subscription', () => ({ record }));
-      return (record.header as { id: string }).id;
-    };
-    const id = await serve(jwt({ [PROFILE_CLAIM]: { email: 'own-gpt@example.com' } }));
-    expect(await ownProgramAddress(t.context)).toEqual({ id, email: 'own-gpt@example.com', missing: false });
-    // read again at the next call: nothing is kept
-    await ownProgramAddress(t.context);
-    expect(t.client.of('GET /v1/me/credentials/openai_subscription')).toHaveLength(2);
-    // a token that names none: the one the hub holds for its owner
-    await serve('sk-not-a-jwt');
-    const entry = await ownedEntry(t.me.id, t.credKey, id, 'stored@example.com', { kind: 'openai_subscription' });
-    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: [entry] }));
-    expect(await ownProgramAddress(t.context)).toEqual({ id, email: 'stored@example.com', missing: false });
+    const keys = [{ epoch: 1, key: t.credKey }];
+    const serve = (answer: unknown) => t.client.on('GET /v1/me/subscriptions', () => answer);
+    const found = () => ownStored(t.context, { id: A, version: 1, owner: t.me.id }, keys);
+    const entry = await ownedEntry(t.me.id, t.credKey, A, 'stored@example.com', { kind: 'openai_subscription' });
+    serve({ subscriptions: [], own_addresses: [entry] });
+    expect(await found()).toEqual({ email: 'stored@example.com', missing: false });
     // the hub holds none: missing; one that does not open here, or an answer that does not say, is not
-    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: [] }));
-    expect(await ownProgramAddress(t.context)).toEqual({ id, email: null, missing: true });
-    const unopened = { ...entry, address: { ...entry.address, epoch: 9 } };
-    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: [unopened] }));
-    expect(await ownProgramAddress(t.context)).toEqual({ id, email: null, missing: false });
-    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
-    expect(await ownProgramAddress(t.context)).toEqual({ id, email: null, missing: false });
-    // the stored address could not be read: the login is known, its address is not
-    t.client.on('GET /v1/me/subscriptions', () => {
-      throw new HubError('unavailable', 503);
-    });
-    expect(await ownProgramAddress(t.context)).toEqual({ id, email: null, missing: false });
-    // a login that could not be read, and none without a session: nobody can say which one it is
-    const unread = { id: null, email: null, missing: false };
-    t.client.on('GET /v1/me/credentials/openai_subscription', () => {
-      throw new HubError('unavailable', 503);
-    });
-    expect(await ownProgramAddress(t.context)).toEqual(unread);
-    t.client.on('GET /v1/me/credentials/openai_subscription', () => {
-      throw new HubError('not_found', 404);
-    });
-    expect(await ownProgramAddress(t.context)).toBeNull();
-    t.store.update('me', (me) => ({ ...me, identity: null }));
-    expect(await ownProgramAddress(t.context)).toEqual(unread);
+    serve({ subscriptions: [], own_addresses: [] });
+    expect(await found()).toEqual({ email: null, missing: true });
+    serve({ subscriptions: [], own_addresses: [{ ...entry, address: { ...entry.address, epoch: 9 } }] });
+    expect(await found()).toEqual({ email: null, missing: false });
+    serve({ subscriptions: [] });
+    expect(await found()).toEqual({ email: null, missing: false });
   });
 
   it('is none only where the hub says so', async () => {

@@ -24,7 +24,7 @@ import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { useOwnProgram, useSubscriptionRows } from '../../subscriptions/served';
+import { useSubscriptionRows } from '../../subscriptions/served';
 import { useTexts } from '../../subscriptions/texts';
 
 /** The reasons a session waits on the subscription its order names that have a sentence of their own (the hub's
@@ -79,17 +79,16 @@ export function SessionAccess({ session }: { readonly session: string }) {
   // other owners the reader's sessions may use - are read once, only when the chosen one is a subscription
   const chosenId = found?.chosen?.subscriptionId ?? null;
   const rows = useSubscriptionRows(chosenId !== null);
-  const unlisted = useOwnProgram(rows !== null && chosenId !== null && !rows.has(chosenId));
   const now = useNow(true, 60_000);
   if (found === null) return null;
   const when = (at: number) => logTime(at, { locale, timeZone: localTimeZone(), now });
   const name = (chosen: AccessCandidate): string | null => {
     if (chosen.label !== null) return chosen.label;
     if (chosen.subscriptionId === null) return t('consumption.decision.unnamed');
-    // while the list is not known by its ID; one it does not hold is the own login of the second program or not shown
+    // while the list is not known by its ID; one it does not hold is not shown
     if (rows === null) return titleById(chosen.subscriptionId, null);
     const row = rows.get(chosen.subscriptionId);
-    return row === undefined ? unlisted(chosen.subscriptionId) : fullName(row);
+    return row === undefined ? null : fullName(row);
   };
   const eligible = found.candidates.filter((candidate) => candidate.eligible).length;
   const access = accessText(texts, error, found, name);

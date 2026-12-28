@@ -524,6 +524,34 @@ def test_the_first_login_of_an_organization_and_a_persons_login_are_as_before(st
     run(store_dsn, body)
 
 
+def test_a_persons_login_without_an_id_keeps_the_words_of_the_stored_record(store_dsn: str) -> None:
+    """PR-3381: the write of a person's primary login reads the record it replaces as an organization's does; one that
+    does not open is replaced, as before."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        words = {"name": "Seat", "note": "Kept"}
+        before = login("one", account_id="account-one", email="a@example.com", **words)
+        own = hub.add(before, owner=ALICE, kind=PROGRAM_KIND, primary=True)
+        request = uuid7()
+        env.hub.stored_requests[request] = Stored({"header": {"id": request, "user": ALICE, "follows": ""}})
+        same = login("same", account_id="account-one")
+        del same["email"]  # the token names no address: the record's stays, as the account is the same one
+        assert await program_records.store_login(env.context, ALICE, None, same, request) == 2
+        assert hub.opened(own) == {**same, **words, "email": "a@example.com"}
+        # another account: its own address takes the place of the former one, the owner's words stay
+        other = login("other")
+        assert await program_records.store_login(env.context, ALICE, None, other, request) == 3
+        assert hub.opened(own) == {**other, **words}
+        assert hub.puts == []
+        stored = env.hub.records[(ALICE, PROGRAM_KIND)]
+        stored["ct"] = "A" * len(stored["ct"])
+        fresh = login("fresh")
+        assert await program_records.store_login(env.context, ALICE, None, fresh, request) == 4
+        assert hub.opened(own) == fresh
+
+    run(store_dsn, body)
+
+
 def test_a_login_naming_another_owners_record_is_refused(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         three(hub)

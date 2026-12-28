@@ -10,7 +10,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import { historyRange } from '../../src/core/subscriptions/summary';
 import { HOUR_MS, hoursTarget, hoursWindow, zoneMinute } from '../../src/core/subscriptions/hours';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { COMPUTED_PALETTE } from '../../src/ui/screens/costs/palette';
 import { HoursChart } from '../../src/ui/subscriptions/HoursChart';

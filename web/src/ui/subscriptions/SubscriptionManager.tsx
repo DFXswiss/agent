@@ -1,23 +1,21 @@
-// The subscriptions of the user of both providers with "Add a subscription" (KOR-69, ADR-090; rules E-30, E-31), the page
-// "Manage subscriptions" as a calm page (ADR-796): "Add a subscription" and "Add several subscriptions" first
+// The subscriptions of the user of both providers with "Add a subscription" (KOR-69, ADR-090; rules E-30, E-31), the
+// page "Manage subscriptions" as a calm page (ADR-796): "Add a subscription" and "Add several subscriptions" first
 // (KOR-73, ADR-100: `AddSeveral` when the device runs logins side by side; each finished login reads the list again
-// while the batch stays open), then the figures – how many subscriptions the list holds and how many of them carry
-// each status (rule E-58: numbers of rows, no rule of the page's own) – and the ten subscriptions that need
-// attention first (a login, then the ones not verified), one row each (`SubscriptionCard`). "Show all {n}" leads to
-// the full list `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by provider, use and
-// state). The list is the one of `loadOwnManaged`, read again after every change and, after a login, until the new
-// subscription is listed (`useAdded`); the rows stay while it is read, so an open dialog and its outcome stay visible.
-// Each row is shown as soon as it is read; until the list is whole, and when a part of it could not be read, the page
-// states no number of it.
-// ADR-1882 as amended on 2026-12-25: an active admin of an organization manages its subscriptions of both agent
-// programs below the own ones (`OrgManager`), with the same rows; their full list is the same sub-page with the
-// organization in its address (`?org=`). The page keeps the height of a calm page with both lists: beside that section
-// they show at most `ROWS_TOGETHER` rows together, the own ones first.
+// while the batch stays open), then the figures – how many subscriptions the list holds and how many of them carry each
+// status (rule E-58: numbers of rows, no rule of the page's own) – and the ten subscriptions that need attention first
+// (a login, then the ones not verified), one row each (`SubscriptionCard`). "Show all {n}" leads to the full list
+// `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by provider, use and state). The list
+// is the one of `loadOwnManaged`, read again after every change and, after a login, until the new subscription is
+// listed (`useAdded`); the rows stay while it is read, so an open dialog and its outcome stay visible. Each row is
+// shown as soon as it is read; until the list is whole, and when it could not be read, the page states no number of it.
+// ADR-1882 as amended on 2026-12-25: an active admin of an organization manages its subscriptions below the own ones
+// (`OrgManager`), with the same rows; their full list is the same sub-page with the organization in its address
+// (`?org=`). The page keeps the height of a calm page with both lists: beside that section they show at most
+// `ROWS_TOGETHER` rows together, the own ones first.
 import { useCallback, useMemo, useState } from 'react';
 import { PROGRAMS } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { attention, MANAGE_STATUSES, manageCounts, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
-import { programOf } from '../../core/subscriptions/orgmanage';
 import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
 import { byTitle, providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
@@ -167,7 +165,7 @@ const providerFilter = (label: string): FilterDef => ({
 });
 
 const matchesProvider = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
-  values.program === '' || programOf(entry.item) === values.program;
+  values.program === '' || entry.item.provider === values.program;
 
 const matchesManaged = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
   matchesProvider(entry, values) &&
@@ -211,7 +209,7 @@ function OwnAll() {
   );
   const filters = useMemo<readonly FilterDef[]>(
     () => [
-      providerFilter(t('subscription-login.org.program')),
+      providerFilter(t('subscription-login.provider')),
       {
         key: 'use',
         label: t('subscription-login.use.open'),
@@ -258,7 +256,7 @@ function OwnAll() {
 const matchesOrg = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
   matchesProvider(entry, values) && (values.state === '' || entry.item.status === values.state);
 
-/** The full list of an organization's subscriptions of both programs, for its active admin. */
+/** The full list of an organization's subscriptions of both providers, for its active admin. */
 function OrgAll({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const admin = useAdminOrgs().includes(org);
@@ -301,7 +299,7 @@ function OrgAllList({ org }: { readonly org: string }) {
   );
   const filters = useMemo<readonly FilterDef[]>(
     () => [
-      providerFilter(t('subscription-login.org.program')),
+      providerFilter(t('subscription-login.provider')),
       {
         key: 'state',
         label: t('subscription-login.filter.state'),

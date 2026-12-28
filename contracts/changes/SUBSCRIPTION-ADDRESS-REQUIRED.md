@@ -23,6 +23,7 @@ A login, a transfer, an upload of another account and a `PUT /v1/subscriptions/{
 A missing one is `400 request_invalid` with the pointer `/address` or `/addresses` and `detail.reason` `address_required`; nothing is stored.
 Both are refused for every other kind of credential (`params_invalid`).
 A write without a request (a renewal, a re-seal, a new version of a pool secret) may name `address` and `addresses`; without them the stored ones stay.
+A `PUT /v1/me/credentials/openai_subscription` with `same_login` ([PR-3381](PR-3381.md)) changes only the owner's words: it needs no address and keeps the stored ones.
 
 No client writes a record before its login completed: `claude.login` takes the subscription's own `mailbox` in its first request (mode `automatic` with `subscription_id`), and the device stores it with the login.
 
@@ -35,6 +36,7 @@ No client writes a record before its login completed: `claude.login` takes the s
 - `quota.need.cause` gains `address_unknown` (a record from before whose account nobody names, whether its login works or has ended; its owner is told to log it in again) and `login_incomplete` (a record that holds no login and nothing a login left; the hub removes it once it is 30 minutes old by the hub's time).
   `login_incomplete` carries `version`, the version of the record the device opened; the hub removes nothing while another version is stored, and nothing without the record's `subscription_id` beside it.
   No answer names either: such a record is in no list.
+- A row of the one list (`list=one`, [PR-3381](PR-3381.md)) carries the optional `failure` of the newest measurement, as every listed row does.
 - `shared_subscription_row` gains `need`, as the owner reads it in `subscriptions[].need`; absent from an older hub.
 - The cause `unreadable` of `subscription_need` is now stored by the hub for every reading the provider refused without a need of the device, with the time of the first refusal; such a record is not usable in any answer (ADR-1892 section 6f).
 

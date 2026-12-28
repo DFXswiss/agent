@@ -71,7 +71,16 @@ the owner's credential key, and `addresses`, sealed for the members of organizat
 organization's record, its own entry of `addresses`) the write is `400 request_invalid` with the reason
 `address_required`. They are stored in the transaction of the record (`agent_hub.subscriptions.addresses.with_record`);
 an upload of another account - or of one it does not name - and every login end the former ones first. A renewal keeps
-them.
+them, and so does a write that says that the login is the stored one, which needs no `address` (below).
+
+**A write that leaves the login alone** (`same_login: true`, PR-3381, ADR-1882 as amended on 2026-12-27). The owner's
+own `openai_subscription` is renamed and annotated through this route, and the hub cannot open the record to see that
+only the owner's words changed. So the owner's client says so, as it states the mirror of a sealed use: such a write
+ends no used-up mark, no block and no stored address and is no occasion to decide the access of sessions again.
+`PUT /v1/subscriptions/{id}` does decide again after every write, because the record's sealed use may have changed; the
+own login of the second program lends nobody anything. A false statement keeps only limits of the writer's own
+subscription. Any other kind with it, and a write without a stored version to keep (`expected_version` 0), is
+`400 params_invalid`.
 
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
@@ -186,13 +195,16 @@ BotId = Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
 
 class PutBody(RecordBody):
     """Body of `PUT /v1/me/credentials/{kind}`; `account_ref` only for `claude_subscription` (HOT-39), `bot_id` only and
-    always for `telegram_bot` (`records.put_record`)."""
+    always for `telegram_bot` (`records.put_record`), `same_login` only for a new version of an `openai_subscription`
+    whose login is the stored one (module docstring)."""
 
     account_ref: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
     bot_id: BotId | None = None
     address: OwnerAddressBody | None = None
-    """The account's address of a subscription, always (ADR-1892 section 6e); refused for every other kind."""
+    """The account's address of a subscription, always but with `same_login` (ADR-1892 section 6e); refused for every
+    other kind."""
     addresses: Addresses | None = None
+    same_login: Literal[True] | None = None
 
 
 class DevicePutBody(RecordBody):
@@ -326,6 +338,9 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
     subscription = found_kind == records.SUBSCRIPTION
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
+    words_only = body.same_login is True
+    if words_only and (found_kind != records.PROGRAM_SUBSCRIPTION or body.expected_version == 0):
+        raise HubError("params_invalid")
     if found_kind == records.KAS and org_kas_on(context):
         # the KAS login is the organization's (module docstring): no user stores or replaces one any more
         raise HubError("forbidden", detail={"reason": "org_owned"})
@@ -335,7 +350,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         _require_orchestrator(connection, principal, found_kind)
-        same = False
+        same = words_only
         if subscription:
             # HOT-39: an account that is an organization's subscription is never stored again as an own one
             accounts.refuse_duplicate(connection, user, body.account_ref)
@@ -362,7 +377,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             now=now,
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
-            given=given(body.address, body.addresses, needed=True),
+            given=given(body.address, body.addresses, needed=not words_only),
         )
         if subscription and change.stored:
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
@@ -370,8 +385,8 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             accounts.uploaded(connection, user, body.account_ref, now)
         if change.stored and found_kind in ADDRESSED:
             # ADR-1892 section 6e: the upload brings the account's address for the owner's organizations. One of
-            # another account - or of one it does not name, as the second program's (`account_ref`) - ends the stored
-            # ones first
+            # another account - or of one it does not name, as a new login of the second program (`account_ref`) -
+            # ends the stored ones first
             addresses.with_record(
                 connection,
                 addresses.Record(UUID(str(body.record["header"]["id"])), change.version, user, now),
@@ -379,9 +394,11 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
                 allowed=lambda: [str(org.id) for org in member_orgs(connection, user)],
                 replace=not same,
             )
+        account = _account_change(connection, user, found_kind, now)
+        if words_only:
+            return change, account, effects  # the login is the one the last decisions were made on
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
-        account = _account_change(connection, user, found_kind, now)
         # ADR-818 section 6: the hub decides the access of the owner's live sessions again, right after the answer,
         # in transactions that lock the task rows before any audit row (`agent_hub.models.pending`); the open row
         # belongs to this attempt, so an attempt aborted as a deadlock victim leaves none

@@ -1,13 +1,13 @@
 // The subscriptions of the user's organizations that wait for an admin's login or check (ADR-1892, behind the hub's
 // switch `org_subscriptions`), as the list of its page `/subscriptions/orgs` (`OrgSubscriptionsScreen.tsx`): for
-// every organization the user is an active admin of (`adminOrgIds`), the rows the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions` -
-// exactly the cases the tile "Needs a decision" counts (`useOrgSubscriptions`).
+// every organization the user is an active admin of (`adminOrgIds`), the rows the hub names in `owner_requests` of
+// `GET /v1/orgs/{org}/subscriptions` - exactly the cases the tile "Needs a decision" counts (`useOrgSubscriptions`).
 //
 // - `OrgEntryRow`: one of them in the list - titled with its address, its own name and its provider beside it, its
-//   organization, what it needs with the cause (`needText`) and since when, and its actions: "Log in now" (the login of KOR-69 on a device of
-//   the organization's key, automatic with its own mailbox, so the provider's check for humans is shown here and the
-//   admin's click goes to the device, `SubscriptionLogin` with `org`) and "Own mailbox" (set, replace, remove and check
-//   it, `SubscriptionMailbox` with `org`).
+//   organization, what it needs with the cause (`needText`) and since when, and its actions: "Log in now" (the login of
+//   KOR-69 on a device of the organization's key, automatic with its own mailbox, so the provider's check for humans is
+//   shown here and the admin's click goes to the device, `SubscriptionLogin` with `org`) and "Own mailbox" (set,
+//   replace, remove and check it, `SubscriptionMailbox` with `org`).
 // - `OrgNotices`, above the list: per organization what concerns its records as a whole. A key that waits for its
 //   rotation says so with the command that rotates it; the logins go on meanwhile. While the hub has not checked the
 //   signature of some records yet (`unchecked`), it says how many and offers to read again. A failed read says why.
@@ -107,7 +107,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           </span>
         )}
         <span className="text-gray-600" data-testid="orgsubs.row.provider">
-          {providerName(row.program)}
+          {row.provider === null ? t('subscription-login.org.provider.unknown') : providerName(row.provider)}
         </span>
         {blocker !== null && (
           <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={blocker}>
@@ -134,14 +134,14 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           <button type="button" className={BUTTON} onClick={toggleLogin} data-testid="orgsubs.row.login">
             {t('subscription-login.login-now')}
           </button>
-          {row.program === 'claude' && (
+          {row.provider === 'claude' && (
             <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
               {t('subscription-login.org.mailbox')}
             </button>
           )}
         </div>
       )}
-      {running?.what === 'login' && row.program === 'openai' && (
+      {running?.what === 'login' && row.provider === 'openai' && (
         <OrgProgramLogin
           key={`${row.key}:${running.round}`}
           target={{ org: row.org, ...(row.byId && { subscriptionId: row.key }) }}
@@ -149,7 +149,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           onClose={toggleLogin}
         />
       )}
-      {running?.what === 'login' && row.program === 'claude' && (
+      {running?.what === 'login' && row.provider === 'claude' && (
         <SubscriptionLogin
           key={`${row.key}:${running.round}`}
           org={row.org}

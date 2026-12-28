@@ -262,14 +262,13 @@ def test_nobody_but_an_admin_of_the_organization_manages_a_record(desk: Any, mak
     assert admin.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 404
 
 
-def test_a_persons_own_record_stays_behind_its_own_routes(desk: Any) -> None:
-    """The routes by ID know an organization's records of the program only: a person's own one is unknown to them, a
-    write of it is `403 forbidden`, a new one of a person needs an organization, and `use` is the first program's."""
+def test_a_persons_own_record_is_written_through_its_own_routes(desk: Any) -> None:
+    """The routes by ID read and remove a person's own record of the program (`test_onelist.py`, PR-3381); a write of it
+    is `403 forbidden`, a new one of a person needs an organization, and `use` is the first program's."""
     studio = _studio(desk)
     admin = studio.scene.admin
     own = _own(studio, admin)
-    assert admin.browser.get(f"/v1/subscriptions/{own}").status_code == 404
-    assert admin.browser.delete(f"/v1/subscriptions/{own}").status_code == 404
+    assert admin.browser.get(f"/v1/subscriptions/{own}").json()["primary"] is True
     mine = studio.desk.record(admin, KIND, record_id=own, version=2, body=PROGRAM_LOGIN)
     _refused(_put(admin, mine, 1), 403, "forbidden")
     new = studio.desk.record(admin, KIND, record_id=str(uuid7()), body=PROGRAM_LOGIN)
@@ -449,7 +448,7 @@ def _asked(studio: Studio, query: str = "") -> tuple[list[str], list[str]]:
     return sorted(found["owner_requests"]["subscriptions"]), sorted(found["unchecked"]["subscriptions"])
 
 
-@pytest.mark.parametrize("query", ["", "?records=sealed"])
+@pytest.mark.parametrize("query", ["", "?records=sealed", "?list=one", "?records=sealed&list=one"])
 def test_the_list_checks_no_signature_in_its_request(desk: Any, monkeypatch: pytest.MonkeyPatch, query: str) -> None:
     """ADR-1882, "Built: a limit per program" point 7: without a kept check the list names the records of both programs
     as not checked yet and none as waiting; the background thread alone makes the checks, and the next read names the
@@ -622,14 +621,17 @@ def test_the_checks_come_in_small_pages_with_a_pause_and_one_hand_over_per_organ
 
 
 def test_the_contract_takes_every_record_that_can_wait() -> None:
-    """`owner_requests` and `unchecked` can name every subscription an organization holds: the further ones of both
-    programs up to their limit and the primary one of the second program."""
+    """`owner_requests`, `unchecked` and the one list can name every subscription an organization holds: the further
+    ones of both programs up to their limit and the primary one of the second program."""
     contract = Path(__file__).resolve().parents[4] / "contracts" / "api" / "org-subscriptions.response.json"
     named = json.loads(contract.read_text(encoding="utf-8"))["properties"]
     most = 2 * records.MAX_SUBSCRIPTIONS + 1
     for name in ("owner_requests", "unchecked"):
         found = named[name]["properties"]
         assert (found["count"]["maximum"], found["subscriptions"]["maxItems"]) == (most, most)
+    # and so can the one list of both and its sealed records (PR-3381)
+    assert max(form["maxItems"] for form in named["subscriptions"]["anyOf"]) == most
+    assert named["records"]["maxItems"] == most
 
 
 def test_the_request_names_the_record_its_login_wrote(desk: Any) -> None:

@@ -1,8 +1,8 @@
-// Moving a subscription between a person and an organization without a new login, for both agent programs (ADR-1892
-// section 4, ADR-1882 as amended on 2026-12-25; the twin of `agent-platform subscriptions transfer`, one subscription
-// at a time):
+// Moving a subscription between a person and an organization without a new login, for both providers (ADR-1892
+// section 4, ADR-1882 as amended on 2026-12-25 and 2026-12-27; the twin of `agent-platform subscriptions transfer`, one
+// subscription at a time):
 //
-// - `moveToOrg`: a further subscription of the first program of the user, or its own login of the second program, moves
+// - `moveToOrg`: a subscription of the user of either provider - of the first one a further one - moves
 //   to an organization the user is an active admin of. `moveBack`: one of the organization's subscriptions the user
 //   moved there moves back to the user (the hub refuses any other one, `not_moved_by_you`).
 // - The browser opens the record with its present owner's key before anything is sent - a record that does not open
@@ -10,12 +10,12 @@
 //   under its newest epoch with the same ID and the next version and stores it (`PUT .../items/{id}`). The hub moves no
 //   key and sees no body; there is never a second copy of a login.
 // - The same write stores the account's address for the new owner and for the members of the organizations that may see
-//   the record there (ADR-1892 section 6e, `addressFields`). A record from before whose address nobody can name does not move: `address_required`,
-//   before any job is started.
-// - A login of the second program whose access token is renewed within the next minutes does not move (`renewal_due`):
+//   the record there (ADR-1892 section 6e, `addressFields`). A record from before whose address nobody can name does
+//   not move: `address_required`, before any job is started.
+// - A login of the second provider whose access token is renewed within the next minutes does not move (`renewal_due`):
 //   the provider rotates the refresh token with every renewal, and one written to the former owner after the move would
 //   leave the moved record with a dead one. A newer version stored before the write is opened and sealed again, once.
-// - One account, one record: a login of the second program whose account the organization already holds is refused
+// - One account, one record: a login of the second provider whose account the organization already holds is refused
 //   before any job (`same_account`), since both would share one quota. The organization's records that do not open here
 //   cannot be compared: the move goes on and names them (`NotCompared`).
 // - A move whose answer was lost, or that ended before its write, leaves the job's item pending. The same move started
@@ -27,22 +27,34 @@ import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
-import { ADDRESS_REQUIRED, addressFields, bodyEmail, orgAddresses, ownOrgs } from '../credentials/address';
+import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from '../credentials/address';
 import { ensureOrgKey, orgKeys } from '../credentials/orgkeys';
-import { currentKey, fetchRecord, openRecord, ownKeys } from '../credentials/records';
-import { fetchSubscription, KIND, openSubscription, type Program } from '../credentials/subscriptions';
+import { currentKey, ownKeys } from '../credentials/records';
+import {
+  emailOf,
+  fetchSubscription,
+  kindOfProvider,
+  openSubscription,
+  type Program,
+} from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
-import { type EpochKey, PROGRAM_KIND, readStoredAddress } from './addresses';
-import { accountOf, type NotCompared, programRows, sameAccount } from './orgmanage';
-import { openProgramRecord } from './orgs';
+import { PROGRAM_KIND, readStoredAddress } from './addresses';
+import { orgList } from './onelist';
+import { accountOf, type NotCompared, orgRows, sameAccount } from './orgmanage';
 import { detailOf, moveBackRefusal, refusalOf } from './refusals';
 
 /** How long before its access token expires the elected device renews a login (`agent_runner.quota.renewal`), and the
  *  time a move must finish in beside it (`RENEW_BEFORE_S` and `MOVE_MARGIN_S` of `agent_platform.orgsubs`). */
 export const RENEW_BEFORE_MS = 1_800_000;
 export const MOVE_MARGIN_MS = 900_000;
+
+/** The subscription a move takes: one whose provider is known, as of every record that opens. */
+export interface MoveTarget {
+  readonly id: string;
+  readonly provider: Program;
+}
 
 type Direction = 'to_org' | 'to_user';
 
@@ -57,7 +69,7 @@ interface OpenedLogin {
 
 interface Move {
   readonly org: string;
-  readonly program: Program;
+  readonly provider: Program;
   readonly direction: Direction;
   readonly userId: string;
   readonly identity: Identity;
@@ -65,66 +77,32 @@ interface Move {
 
 const base = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/subscription-transfers`;
 
-function moveOf(context: RequestsContext, org: string, program: Program, direction: Direction): Move {
+function moveOf(context: RequestsContext, org: string, provider: Program, direction: Direction): Move {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) throw new RequestError('unauthorized');
-  return { org, program, direction, userId, identity };
+  return { org, provider, direction, userId, identity };
 }
 
-const kindOf = (move: Move): string => (move.program === 'openai' ? PROGRAM_KIND : KIND);
-
-/** The opened record with the address of its account (`address_required` when nobody can name it). */
-async function withAddress(
-  context: RequestsContext,
-  move: Move,
-  found: Omit<OpenedLogin, 'email'>,
-  keys: readonly EpochKey[],
-): Promise<OpenedLogin> {
-  const present = move.direction === 'to_org' ? { owner: move.userId } : { owner: move.org, org: move.org };
-  const email =
-    bodyEmail(kindOf(move), found.body) ??
-    (await readStoredAddress(context, { id: found.id, version: found.version, ...present }, keys));
-  if (email === null) throw new RequestError(ADDRESS_REQUIRED);
-  return { ...found, email };
-}
-
-/** The user's own login of the second program (`program_missing` without one). */
-async function openOwnProgram(context: RequestsContext, move: Move): Promise<OpenedLogin> {
-  const record = await fetchRecord(context, PROGRAM_KIND);
-  if (record === null) throw new RequestError('program_missing');
-  const keys = await ownKeys(context, move.userId, move.identity);
-  const found = await openRecord(context, PROGRAM_KIND, record, keys);
-  const login = {
-    id: found.header.id as string,
-    version: found.header.version as number,
-    body: { ...(found.body as Record<string, unknown>) },
-  };
-  return withAddress(context, move, login, keys);
-}
-
-/** Opens the record `id` at its present owner (module comment). */
+/** Opens the record `id` at its present owner with the address of its account (`address_required` when nobody can name
+ *  it). */
 async function open(context: RequestsContext, move: Move, id: string): Promise<OpenedLogin> {
   const toOrg = move.direction === 'to_org';
-  if (toOrg && move.program === 'openai') {
-    const found = await openOwnProgram(context, move);
-    if (found.id !== id) throw new RequestError('program_missing');
-    return found;
-  }
-  const answer = await fetchSubscription(context, id);
+  const answer = await fetchSubscription(context, id, toOrg && move.provider === 'openai');
   if (answer === null) throw new RequestError('not_found');
   const keys = toOrg ? await ownKeys(context, move.userId, move.identity) : await orgKeys(context, move.org);
-  const found =
-    move.program === 'openai'
-      ? await openProgramRecord(context, move.org, isRecord(answer) ? answer.record : null, keys)
-      : await openSubscription(context, id, answer, keys, toOrg ? undefined : move.org);
-  if (found.header.id !== id) throw new RequestError('header_invalid');
-  const login = { id, version: found.header.version as number, body: { ...found.body } };
-  return withAddress(context, move, login, keys);
+  const found = await openSubscription(context, id, answer, keys, toOrg ? undefined : move.org);
+  if (found.provider !== move.provider) throw new RequestError('header_invalid');
+  const version = found.header.version as number;
+  const present = toOrg ? { owner: move.userId } : { owner: move.org, org: move.org };
+  const email =
+    emailOf(found.provider, found.body) ?? (await readStoredAddress(context, { id, version, ...present }, keys));
+  if (email === null) throw new RequestError(ADDRESS_REQUIRED);
+  return { id, version, body: { ...found.body }, email };
 }
 
-/** `renewal_due` for a login of the second program that is renewed within the next minutes (module comment). */
+/** `renewal_due` for a login of the second provider that is renewed within the next minutes (module comment). */
 function checkRenewal(context: RequestsContext, move: Move, login: OpenedLogin): void {
-  if (move.program !== 'openai' || typeof login.body.expires_at !== 'string') return;
+  if (move.provider !== 'openai' || typeof login.body.expires_at !== 'string') return;
   const expiry = Date.parse(login.body.expires_at);
   if (context.now() >= expiry - RENEW_BEFORE_MS - MOVE_MARGIN_MS) throw new RequestError('renewal_due');
 }
@@ -133,15 +111,16 @@ function checkRenewal(context: RequestsContext, move: Move, login: OpenedLogin):
  *  not open here, so were not compared. */
 async function checkAccount(context: RequestsContext, org: string, login: OpenedLogin): Promise<NotCompared[]> {
   const ours = { ...accountOf(login.body), email: login.email.toLowerCase() };
-  const answer = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/subscriptions`);
-  const rows = programRows(isRecord(answer) ? answer.program_records : null);
+  const answer = await orgList(context, org);
+  const rows = isRecord(answer) ? orgRows(answer).filter((row) => row.provider === 'openai') : [];
   if (rows.length === 0) return [];
   const keys = await orgKeys(context, org);
   const notCompared: NotCompared[] = [];
   for (const row of rows) {
     let theirs;
     try {
-      theirs = (await openProgramRecord(context, org, row.record, keys)).body;
+      const held = { owner_id: org, record: row.record };
+      theirs = (await openSubscription(context, row.id, held, keys, org)).body;
     } catch (error) {
       notCompared.push({ id: row.id, code: requestErrorCode(error) });
       continue;
@@ -174,7 +153,7 @@ async function pendingJob(context: RequestsContext, move: Move, id: string, job:
 /** Records the job of one subscription, or finds the pending one of the same move; its ID. */
 async function startJob(context: RequestsContext, move: Move, id: string): Promise<string> {
   const job = uuid7(context.now());
-  const filter = move.program === 'openai' ? `program=${PROGRAM_KIND}` : 'web';
+  const filter = move.provider === 'openai' ? `program=${PROGRAM_KIND}` : 'web';
   try {
     await context.client.request('POST', base(move.org), {
       body: { id: job, direction: move.direction, filter, subscriptions: [id] },
@@ -190,7 +169,7 @@ async function startJob(context: RequestsContext, move: Move, id: string): Promi
   }
 }
 
-/** A `conflict` in the words of the direction: the new owner holds a login of the second program and takes no other -
+/** A `conflict` in the words of the direction: the new owner holds a login of the second provider and takes no other -
  *  a person never, an organization while further ones are switched off. */
 function exists(error: HubError, move: Move): unknown {
   if (error.code === 'conflict' && detailOf(error).reason === 'exists')
@@ -218,7 +197,7 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
   const header = newHeader({
     id: login.id,
     owner,
-    kind: kindOf(move),
+    kind: kindOfProvider(move.provider),
     version: login.version + 1,
     epoch,
     author: move.userId,
@@ -254,25 +233,24 @@ async function run(context: RequestsContext, move: Move, login: OpenedLogin): Pr
   if (!(await store(context, move, job, newest))) throw new RequestError('version_conflict');
 }
 
-/** Moves a further subscription of the first program (`id`), or the user's own login of the second program, to the
- *  organization (module comment). The answer names the organization's records the login was not compared with. */
+/** Moves a subscription of the user to the organization (module comment). The answer names the organization's records
+ *  the login was not compared with. */
 export async function moveToOrg(
   context: RequestsContext,
   org: string,
-  target: { readonly program: 'claude'; readonly id: string } | { readonly program: 'openai' },
+  target: MoveTarget,
 ): Promise<readonly NotCompared[]> {
-  const move = moveOf(context, org, target.program, 'to_org');
-  const login =
-    target.program === 'claude' ? await open(context, move, target.id) : await openOwnProgram(context, move);
+  const move = moveOf(context, org, target.provider, 'to_org');
+  const login = await open(context, move, target.id);
   checkRenewal(context, move, login);
-  const notCompared = target.program === 'openai' ? await checkAccount(context, org, login) : [];
+  const notCompared = target.provider === 'openai' ? await checkAccount(context, org, login) : [];
   await run(context, move, login);
   return notCompared;
 }
 
 /** Moves one of the organization's subscriptions back to the user who moved it there (module comment). */
-export async function moveBack(context: RequestsContext, org: string, program: Program, id: string): Promise<void> {
-  const move = moveOf(context, org, program, 'to_user');
+export async function moveBack(context: RequestsContext, org: string, provider: Program, id: string): Promise<void> {
+  const move = moveOf(context, org, provider, 'to_user');
   const login = await open(context, move, id);
   checkRenewal(context, move, login);
   await run(context, move, login);

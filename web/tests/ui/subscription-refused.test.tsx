@@ -1,12 +1,13 @@
 // U-WEB-ui-subscriptions (ADR-1892 section 6f): a subscription whose usage reading the provider refused is a need with
 // its cause and since when, never "old", "not measured" or "usable" - the reader's own with its login, one of another
-// owner with the same cause and time and that its owner has to log it in, without an action; of both agent programs,
+// owner with the same cause and time and that its owner has to log it in, without an action; of both providers,
 // from an older hub that names no need of a shared one, and in both languages. "Action needed" counts the reader's own
 // alone (the hub's `owner_requests`).
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Secret } from '../../src/core/crypto/secret';
 import { setPhase } from '../../src/core/store/slices/session';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -36,12 +37,12 @@ interface Options {
   readonly provider?: string;
   /** The need of the shared one; undefined: an older hub, which names none, nor who has to act, and calls it usable. */
   readonly need?: Record<string, unknown>;
-  /** What the summary says otherwise of the second program's own login. */
-  readonly program?: Record<string, unknown>;
+  /** The own one of the second provider does not verify. */
+  readonly unverifiable?: boolean;
 }
 
-/** An own subscription of each program and one shared with the organization, each with a refused reading. */
-async function refusedWorld({ provider = 'claude', need, program = {} }: Options) {
+/** An own subscription of each provider and one shared with the organization, each with a refused reading. */
+async function refusedWorld({ provider = 'claude', need, unverifiable = false }: Options) {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   const reading = { fetched_at: iso(READ), unreadable: true, windows: [] };
@@ -68,17 +69,22 @@ async function refusedWorld({ provider = 'claude', need, program = {} }: Options
     ...states,
     ...(need !== undefined && { need }),
   };
-  t.client.on(LIST, () => ({ subscriptions: [own], shared: [shared] }));
+  const second = { ...own, id: PROGRAM, provider: 'openai', primary: true };
+  t.client.on(LIST, () => ({ subscriptions: [second, own], shared: [shared] }));
   const body = { ...SUBSCRIPTION, name: 'Night', use: { pool: true, orgs: [] } };
   const record = await storedRecord(t, KIND, body, { id: OWN });
   t.client.on(`GET /v1/subscriptions/${OWN}`, () => ({ owner_id: t.me.id, primary: false, record }));
+  const login = { token: 'second-token-not-real', kind: 'oauth_login', email: 'second@example.com' };
+  const sealing = { id: PROGRAM, ...(unverifiable && { key: Secret.random() }) };
+  const other = await storedRecord(t, 'openai_subscription', login, sealing);
+  t.client.on(`GET /v1/subscriptions/${PROGRAM}`, () => ({ owner_id: t.me.id, primary: true, record: other }));
   const refused = { measured_at: iso(READ), unreadable: true, state: need === undefined ? 'usable' : 'other' };
   const found = variant(NOW, [
+    sub(PROGRAM, { ...refused, provider: 'openai', ...(unverifiable && { verdict: 'unverifiable', state: null }) }),
     sub(OWN, refused),
-    sub(PROGRAM, { ...refused, source: 'program', provider: 'openai', program: { need: NEED }, ...program }),
     sub(SHARED, { ...refused, source: 'shared', provider }),
   ]);
-  const asking = [OWN, ...(program.verdict === 'unverifiable' ? [] : [PROGRAM])];
+  const asking = [...(unverifiable ? [] : [PROGRAM]), OWN];
   t.client.on(SUMMARY, () => (need === undefined ? answer(NOW, found) : asked(NOW, asking, found)));
   await assertServedPair(t.client);
   return t;
@@ -127,7 +133,7 @@ describe('a subscription whose reading the provider refused', () => {
     mount(t, PAGES, '/subscriptions/all', language);
     await listed();
     expect(new Set(shownKeys())).toEqual(new Set([OWN, PROGRAM, SHARED]));
-    // the reader's own of both programs: with the login, on the line and in the menu
+    // the reader's own of both providers: with the login, on the line and in the menu
     for (const key of [OWN, PROGRAM]) {
       expectRefused(key);
       const found = within(row(key));
@@ -187,7 +193,7 @@ describe('a subscription whose reading the provider refused', () => {
   });
 
   it('marks a refused reading as old also not where the subscription does not verify', async () => {
-    const t = await refusedWorld({ need: NEED, program: { verdict: 'unverifiable', state: null } });
+    const t = await refusedWorld({ need: NEED, unverifiable: true });
     mount(t, PAGES, '/subscriptions/all');
     await listed();
     const found = within(row(PROGRAM));

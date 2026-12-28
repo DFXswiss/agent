@@ -13,7 +13,6 @@ import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionMana
 import { manageDevices, manageWorld, MINE, P1, P2, programBody } from '../core/credentials/manage-hub';
 import { A, B, body, reading, world } from '../core/credentials/sub-hub';
 import { TS } from '../core/log/world';
-import { SUMMARY } from '../core/subscriptions/answer';
 import { ownedEntry } from './addresses-world';
 import { mount } from './chat-world';
 import { device, features, PARALLEL } from './device-requests';
@@ -83,29 +82,29 @@ function OwnList() {
   );
 }
 
-describe('the own login of the second program that was just logged in', () => {
-  it('is in no list and waited for until the summary names it', async () => {
+describe('the own login of the second provider that was just logged in', () => {
+  it('is in no list and waited for until the hub names it', async () => {
     const w = await manageWorld();
     await w.put(MINE, programBody({ email: 'mine@example.com' }), { program: true, own: true, primary: true });
     w.unlisted.add(MINE);
     mount(w.t, [{ path: '/s', element: <OwnList /> }], '/s');
     fireEvent.click(await screen.findByTestId('own.added'));
     expect(await screen.findByTestId('own.reading')).toHaveTextContent(READING);
-    const reads = w.t.client.of(SUMMARY).length;
-    await waitFor(() => expect(w.t.client.of(SUMMARY).length).toBeGreaterThan(reads + 1));
+    const reads = w.t.client.of(OWN).length;
+    await waitFor(() => expect(w.t.client.of(OWN).length).toBeGreaterThan(reads + 1));
     expect(screen.queryByTestId(`own.${MINE}`)).toBeNull();
     expect(screen.getByTestId('own.reading')).toBeVisible();
     w.unlisted.clear();
     expect(await screen.findByTestId(`own.${MINE}`)).toHaveTextContent('logged_in');
     await waitFor(() => expect(screen.queryByTestId('own.reading')).toBeNull());
     // it is there: nothing is read again for it
-    const after = w.t.client.of(SUMMARY).length;
+    const after = w.t.client.of(OWN).length;
     await pause(100);
-    expect(w.t.client.of(SUMMARY)).toHaveLength(after);
+    expect(w.t.client.of(OWN)).toHaveLength(after);
   });
 });
 
-describe("an organization's login of the second program", () => {
+describe("an organization's login of the second provider", () => {
   async function page(seed: (w: Awaited<ReturnType<typeof manageWorld>>) => Promise<void>) {
     const w = await manageWorld();
     await seed(w);

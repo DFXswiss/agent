@@ -129,10 +129,27 @@ def _scene(keys: Keys, *, reading: bool = True, forged: bool = False) -> dict[st
     return {"fetched": fetched, "later": later}
 
 
-def _answer(actor: Actor) -> Any:
-    response = actor.browser.get("/v1/me/subscriptions/summary")
+ONE = pytest.mark.parametrize("one", [False, True], ids=["before", "one-list"])
+"""Asked as an older client does and with `list=one` (PR-3381): there the login is a row of the caller's records like
+the first program's (source `record`, no `program`), and its need is in the list."""
+
+
+def _answer(actor: Actor, one: bool = False) -> Any:
+    response = actor.browser.get("/v1/me/subscriptions/summary", params={"list": "one"} if one else {})
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def _need(actor: Actor, row: Json, one: bool) -> Any:
+    """What the login needs: beside its row as before, or in the one list of the caller's subscriptions."""
+    if not one:
+        assert row["source"] == "program"
+        return row["program"]["need"]
+    assert (row["source"], "program" in row) == ("record", False)
+    response = actor.browser.get("/v1/me/subscriptions", params={"list": "one"})
+    assert response.status_code == 200, response.text
+    [found] = [item["need"] for item in response.json()["subscriptions"] if item["id"] == row["key"]]
+    return found
 
 
 def _requests(actor: Actor) -> int:
@@ -144,6 +161,11 @@ def _requests(actor: Actor) -> int:
 
 def _rows(answer: Json, variant: str = "general") -> dict[str, Json]:
     return {item["key"]: item for item in answer[variant]["subscriptions"]}
+
+
+def _ranked(orders: Json) -> dict[str, dict[str, int]]:
+    """The rank of every subscription per order, whatever the place of those of one rank."""
+    return {name: {item["key"]: item["rank"] for item in found} for name, found in orders.items()}
 
 
 def _line(answer: Json, provider: str, part: str = "preview") -> Json:
@@ -185,6 +207,10 @@ def test_the_second_programs_subscription_is_a_row_of_its_own_beside_the_first_p
     ]
     assert [group["headline"]["free_percent"] for group in workspace["groups"]] == pytest.approx([63.0, 48.0])
     assert (workspace["counted"], workspace["usable"]) == (2, 2)
+    # every part names its own provider, in the category of both and in the group of each (SUB-PROVIDER)
+    named = {PRIMARY: "claude", PROGRAM: FAMILY}
+    assert {part["key"]: part["provider"] for part in workspace["subscriptions"]} == named
+    assert {part["key"]: part["provider"] for group in workspace["groups"] for part in group["subscriptions"]} == named
     assert [(line["category"], line["provider"]) for line in general["preview"]["lines"]] == [
         ("workspace", "claude"),
         ("workspace", FAMILY),
@@ -196,7 +222,29 @@ def test_the_second_programs_subscription_is_a_row_of_its_own_beside_the_first_p
     _fixture(FIXTURES / "valid" / "second-program.json", answer)
 
 
-def test_a_block_of_the_familys_key_holds_only_the_second_programs_row_and_asks_its_owner(keys: Keys) -> None:
+def test_the_one_list_changes_the_source_of_the_row_and_no_figure(keys: Keys) -> None:
+    """The answer to `list=one` is the one of before but for the row itself: its source, no `program`, and its place by
+    its last change among the caller's records (`onelist.records_of`)."""
+    writer = keys.bill.meter.scene.writer
+    _scene(keys)
+    before, one = _answer(writer), _answer(writer, one=True)
+    for variant in ("general", "fable"):
+        assert list(_rows(one, variant)) == [PROGRAM, PRIMARY]
+        assert _need(writer, _rows(one, variant)[PROGRAM], True) is None
+        rows = _rows(before, variant)
+        rows[PROGRAM] = {name: value for name, value in rows[PROGRAM].items() if name != "program"}
+        rows[PROGRAM]["source"] = "record"
+        assert _rows(one, variant) == rows
+        assert _ranked(one[variant]["orders"]) == _ranked(before[variant]["orders"])
+        beside = set(before[variant]) - {"subscriptions", "orders"}
+        assert {name: one[variant][name] for name in beside} == {name: before[variant][name] for name in beside}
+    assert one["owner_requests"] == before["owner_requests"]
+
+
+@ONE
+def test_a_block_of_the_familys_key_holds_only_the_second_programs_row_and_asks_its_owner(
+    keys: Keys, one: bool
+) -> None:
     """A block of `own:<family>:<owner>` (the provider refused the login, `401`/`403`) makes the second program's row
     not usable without a known end, names its need (a login by its owner, since the block), holds it in the preview of
     its own line and counts it in the tile - the first program's row stays as it is. A block of the first program's
@@ -207,13 +255,12 @@ def test_a_block_of_the_familys_key_holds_only_the_second_programs_row_and_asks_
     clock = keys.hub.clock()
     blocked = clock - timedelta(minutes=3)
     _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", blocked)
-    answer = _answer(writer)
+    answer = _answer(writer, one)
     rows = _rows(answer)
     refused = {"free_percent": 0.0, "usable": False, "at": None}
     assert (rows[PROGRAM]["state"], rows[PROGRAM]["figure"]) == ("exhausted", refused)
-    assert rows[PROGRAM]["program"] == {
-        "need": {"cause": "provider_refused", "blocker": "manual", "since": format_time(blocked)}
-    }
+    since = format_time(blocked)
+    assert _need(writer, rows[PROGRAM], one) == {"cause": "provider_refused", "blocker": "manual", "since": since}
     assert rows[PRIMARY]["state"] == "usable"
     assert _line(answer, FAMILY)["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [PROGRAM]}]
     assert _line(answer, "claude")["held"] == []
@@ -221,17 +268,21 @@ def test_a_block_of_the_familys_key_holds_only_the_second_programs_row_and_asks_
     assert _requests(writer) == 1
     # the first program's own key blocked as well: each row by its own key
     _limit(keys, limits.own_key(writer.id), "blocked", blocked)
-    answer = _answer(writer)
+    answer = _answer(writer, one)
     assert _line(answer, "claude")["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
     assert _line(answer, FAMILY)["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [PROGRAM]}]
     # both ask their owner, in the order of the rows
-    assert answer["owner_requests"] == {"count": 2, "subscriptions": [PRIMARY, PROGRAM]}
+    asking = [PROGRAM, PRIMARY] if one else [PRIMARY, PROGRAM]
+    assert answer["owner_requests"] == {"count": 2, "subscriptions": asking}
     assert _requests(writer) == 2
 
 
 @pytest.mark.parametrize("cause", ["token_expiring", "token_expired", "token_refused", "renewal_failed"])
 @pytest.mark.parametrize("record", [PRIMARY, PROGRAM])
-def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(keys: Keys, record: str, cause: str) -> None:
+@ONE
+def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(
+    keys: Keys, record: str, cause: str, one: bool
+) -> None:
     """The stored need of either program's own record (`hub.subscription_need`) is the need of its row and asks its
     owner on the page and in the tile, before what the hub concludes from a block, until a report without one. For the
     first program that report is a refused reading, which the hub names itself since the first refusal (ADR-1892 section
@@ -254,46 +305,47 @@ def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(keys: Ke
 
     def shown() -> Any:
         if record == PROGRAM:
-            return _rows(_answer(writer))[PROGRAM]["program"]["need"]
+            return _need(writer, _rows(_answer(writer, one))[PROGRAM], one)
         return _needs(writer)[PRIMARY]
 
     wanted = {"cause": cause, "blocker": "manual"}
     since = report(30, wanted)
     asked = {"count": 1, "subscriptions": [record]}
     assert shown() == {**wanted, "since": since}
-    assert (_answer(writer)["owner_requests"], _requests(writer)) == (asked, 1)
+    assert (_answer(writer, one)["owner_requests"], _requests(writer)) == (asked, 1)
     report(20, None)
     left = None if record == PROGRAM else {"cause": "unreadable", "blocker": "manual", "since": since}
     assert shown() == left
     asks = 0 if left is None else 1
-    assert (_answer(writer)["owner_requests"]["count"], _requests(writer)) == (asks, asks)
+    assert (_answer(writer, one)["owner_requests"]["count"], _requests(writer)) == (asks, asks)
     again = report(10, wanted)
     since = again if left is None else since
     own = limits.own_key(writer.id, FAMILY) if record == PROGRAM else limits.own_key(writer.id)
     _limit(keys, own, "blocked", keys.hub.clock() - timedelta(minutes=3))
     assert shown() == {**wanted, "since": since}
-    assert (_answer(writer)["owner_requests"], _requests(writer)) == (asked, 1)
+    assert (_answer(writer, one)["owner_requests"], _requests(writer)) == (asked, 1)
 
 
-def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(keys: Keys) -> None:
+@ONE
+def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(keys: Keys, one: bool) -> None:
     """Without a reading the row has no figure and is left out of its headline (`failed`), and nothing
     asks; an unreadable reading (`unavailable`, the usage endpoint refused the token) asks its owner for a login
     since that reading, as a record of the first program does."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     _scene(keys, reading=False)
-    rows = _rows(_answer(writer))
+    rows = _rows(_answer(writer, one))
     assert (rows[PROGRAM]["measured_at"], rows[PROGRAM]["state"], rows[PROGRAM]["figure"]) == (None, None, None)
-    assert rows[PROGRAM]["program"] == {"need": None}
-    [workspace] = _answer(writer)["general"]["sections"]
+    assert _need(writer, rows[PROGRAM], one) is None
+    [workspace] = _answer(writer, one)["general"]["sections"]
     assert [part for part in workspace["subscriptions"] if part["key"] == PROGRAM] == [
-        {"key": PROGRAM, "free_percent": None, "left": "failed"}
+        {"key": PROGRAM, "provider": FAMILY, "free_percent": None, "left": "failed"}
     ]
     fetched = _program_reading(keys, unavailable=True)
-    answer = _answer(writer)
+    answer = _answer(writer, one)
     program = _rows(answer)[PROGRAM]
     assert (program["unreadable"], program["figure"]) == (True, None)
-    assert program["program"] == {"need": {"cause": "unreadable", "blocker": "manual", "since": fetched}}
+    assert _need(writer, program, one) == {"cause": "unreadable", "blocker": "manual", "since": fetched}
     assert answer["owner_requests"] == {"count": 1, "subscriptions": [PROGRAM]}
     assert _requests(writer) == 1
 
@@ -327,7 +379,10 @@ def test_the_course_line_of_the_second_program_carries_its_figure_from_its_own_s
         assert first == pytest.approx([90 * 70 / 100] * len(first))
 
 
-def test_a_record_of_the_second_program_that_does_not_verify_is_in_no_figure_and_never_usable(keys: Keys) -> None:
+@ONE
+def test_a_record_of_the_second_program_that_does_not_verify_is_in_no_figure_and_never_usable(
+    keys: Keys, one: bool
+) -> None:
     """ADR-082 section 9.14, the rule of the first program's records (`agent_hub.subscriptions.verdict`): the second
     program's login is sealed under the owner's `CK` like them, so the hub judges it the same way. One whose stored
     signature does not verify is `unverifiable`: no state, release, figure or need, left out of every headline and
@@ -336,15 +391,15 @@ def test_a_record_of_the_second_program_that_does_not_verify_is_in_no_figure_and
     writer = meter.scene.writer
     _scene(keys, forged=True)
     _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", keys.hub.clock() - timedelta(minutes=3))
-    answer = _answer(writer)
+    answer = _answer(writer, one)
     for variant in ("general", "fable"):
         program = _rows(answer, variant)[PROGRAM]
-        assert (program["source"], program["verdict"]) == ("program", "unverifiable")
+        assert (program["source"], program["verdict"]) == ("record" if one else "program", "unverifiable")
         assert (program["state"], program["release"], program["figure"]) == (None, None, None)
-        assert program["program"] == {"need": None}
+        assert program.get("program") == (None if one else {"need": None})
         [workspace] = answer[variant]["sections"]
         assert [part for part in workspace["subscriptions"] if part["key"] == PROGRAM] == [
-            {"key": PROGRAM, "free_percent": None, "left": "unverifiable"}
+            {"key": PROGRAM, "provider": FAMILY, "free_percent": None, "left": "unverifiable"}
         ]
         [group] = [group for group in workspace["groups"] if group["provider"] == FAMILY]
         assert (group["headline"], group["counted"], group["usable"], group["unverifiable"]) == (None, 0, 0, 1)
@@ -374,7 +429,10 @@ def test_the_contract_bounds_the_rows_with_one_login_per_family() -> None:
     assert [value for value in found if value > 5000] == [bound] * 7
 
 
-def test_with_multi_agent_off_nothing_of_the_second_program_shows(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+@ONE
+def test_with_multi_agent_off_nothing_of_the_second_program_shows(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, one: bool
+) -> None:
     """Condition 3 of the owner decision of 2026-12-14: while `multi_agent` is off the second program's login is not
     read - no row, no group, no line, nothing in the tile, also while its key is blocked - and the first program's
     rows are as before."""
@@ -384,7 +442,7 @@ def test_with_multi_agent_off_nothing_of_the_second_program_shows(keys: Keys, mo
     _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", keys.hub.clock())
     monkeypatch.setattr(subscription_routes, "MULTI_AGENT", OFF)
     monkeypatch.setattr(attention_routes, "MULTI_AGENT", OFF)
-    answer = _answer(writer)
+    answer = _answer(writer, one)
     for variant in ("general", "fable"):
         assert list(_rows(answer, variant)) == [PRIMARY]
         [workspace] = answer[variant]["sections"]

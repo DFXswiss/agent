@@ -13,12 +13,12 @@ import { blockOrg, setPlatform } from '../../../src/core/store/slices/orgs';
 import { ed25519KeyPair } from '../../../src/core/crypto/keys';
 import { buildPlatformEntries } from '../../../src/core/log/entries';
 import { appendPlatform } from '../../../src/core/log/platform';
+import { KIND } from '../../../src/core/credentials/subscriptions';
 import {
   ageParts,
   freeLevel,
   FULLEST,
   isFable,
-  KIND,
   listedItems,
   listedRows,
   listSubscriptions,
@@ -210,6 +210,9 @@ describe('parsing', () => {
       use: null,
     });
     expect(openedBody({ use: { pool: false, orgs: 'x' } }).use).toBeNull();
+    // the second provider's login names its address in the record where its token names none
+    const second = { token: 'not-a-jwt', email: 'second@example.com', name: 'Second' };
+    expect(openedBody(second, 'openai')).toMatchObject({ name: 'Second', email: 'second@example.com', token: true });
   });
 });
 
@@ -371,6 +374,31 @@ describe('loadSubscriptions', () => {
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Zwei' });
     expect(await names()).toEqual(['One', 'Zwei']);
     expect([reads(1), reads(2)]).toEqual([3, 3]);
+  });
+
+  it('opens a record of the second provider like every other one, primary or further', async () => {
+    const t = await credWorld();
+    const need = { cause: 'provider_refused', blocker: 'manual', since: AT };
+    const second = (n: number, more: Record<string, unknown> = {}) => item(n, { provider: 'openai', ...more });
+    t.client.on('GET /v1/me/subscriptions', () => ({
+      subscriptions: [second(1, { primary: true, need }), second(2), second(3), second(4)],
+    }));
+    const serveSecond = async (n: number, body: unknown) => {
+      const record = await storedRecord(t, 'openai_subscription', body, { id: id(n) });
+      serve(t, n, () => ({ owner_id: t.me.id, primary: n === 1, record }));
+    };
+    const login = { token: 'second-token-not-real', kind: 'oauth_login', email: 'second@example.com' };
+    await serveSecond(1, login);
+    await serveSecond(2, { relogin: 'logged_out', name: 'Out' });
+    // read leniently, though its body breaks the contract of its kind
+    await serveSecond(3, { ...login, name: 'Zed', extra: 1 });
+    // 4 is gone at a hub that serves it neither by its ID nor by its kind
+    const rows = await openSubscriptions(t.context, await listSubscriptions(t.context));
+    expect(rows.map((row) => [row.key, row.provider, row.source, row.name, row.email, row.status, row.use])).toEqual([
+      [id(1), 'openai', 'record', null, 'second@example.com', 'login_needed', 'own'],
+      [id(2), 'openai', 'record', 'Out', null, 'not_logged_in', { pool: false, orgs: [] }],
+      [id(3), 'openai', 'record', 'Zed', 'second@example.com', 'logged_in', { pool: false, orgs: [] }],
+    ]);
   });
 
   it('opens nothing without a session or an unlocked identity', async () => {
@@ -573,7 +601,7 @@ describe('loadSubscriptions', () => {
     t.context.refreshLog.mockImplementation(() => logs);
     const list = await listSubscriptions(t.context);
     // without the own use and tasks of the subscriptions of other owners, which no page reads (SUB-SHARED-BRIEF)
-    expect(t.client.of('GET /v1/me/subscriptions')[0]!.target).toBe('/v1/me/subscriptions?shared=brief');
+    expect(t.client.of('GET /v1/me/subscriptions')[0]!.target).toBe('/v1/me/subscriptions?shared=brief&list=one');
     // the rows of the list: the hub's reading and need, nothing only the owner can read, still opening
     const listed = listedRows(list);
     expect(listed.map((row) => [row.key, row.name, row.status, row.use, opening(row)])).toEqual([

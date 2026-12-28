@@ -491,15 +491,16 @@ def test_an_owners_upload_of_another_account_clears_and_of_the_same_keeps(desk: 
 
 def test_an_owners_upload_of_a_new_version_of_the_second_program_clears_its_addresses(desk: Any) -> None:
     # Review 1 of #2355, finding 3: the owner's own upload of the second program's primary record
-    # (`PUT /v1/me/credentials/openai_subscription`) names no account (`account_ref`), so every newly stored version
-    # may hold another account and ends the stored addresses with the write; a repeat of the stored bytes keeps them
+    # (`PUT /v1/me/credentials/openai_subscription`) names no account (`account_ref`), so every newly stored login
+    # may hold another account and ends the stored addresses with the write; a repeat of the stored bytes keeps them,
+    # and so does a write that says it changed only the owner's name or note (`same_login`, PR-3381)
     studio = Studio(desk)
     owner = studio.scene.admin
 
-    def upload(version: int, record_id: str | None = None, *, repeat: Any = None) -> Any:
+    def upload(version: int, record_id: str | None = None, *, repeat: Any = None, **said: Any) -> Any:
         body = {"token": f"t-{version}", "refresh_token": "r", "account_id": f"acc-{version}", "kind": "oauth_login"}
         record = repeat or desk.record(owner, "openai_subscription", version=version, body=body, record_id=record_id)
-        payload = {"record": record, "expected_version": record["header"]["version"] - 1}
+        payload = {"record": record, "expected_version": record["header"]["version"] - 1, **said}
         response = owner.browser.put("/v1/me/credentials/openai_subscription", json=payload)
         assert response.status_code == 200, response.text
         return record
@@ -514,6 +515,9 @@ def test_an_owners_upload_of_a_new_version_of_the_second_program_clears_its_addr
     _wrote(_write(owner, primary, _sealed(studio, primary, "other-gpt@example.com"), version=2, sig=second["sig"]))
     upload(2, repeat=second)
     assert _reasons(studio, primary) == [("written",), ("login",), ("written",)]
+    upload(3, primary, same_login=True)
+    assert _reasons(studio, primary) == [("written",), ("login",), ("written",)]
+    assert _own_due(owner, primary) == []
 
 
 def test_a_record_deleted_and_created_again_with_its_id_and_version_takes_no_delayed_write(desk: Any) -> None:

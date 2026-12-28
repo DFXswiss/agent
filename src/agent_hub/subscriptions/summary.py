@@ -41,6 +41,9 @@ The organization's login of that family (ADR-1882 as amended on 2026-12-23: held
 subscriptions, also after a person moved the own login there) is a row of the organization's subscriptions for every
 member (`shared.usable_by` names it, `shared_rows` shows it with source `shared` and its family as the provider),
 never a row of the person's own.
+Asked with `list=one` (PR-3381, `agent_hub.subscriptions.onelist`), the own subscriptions of both providers are rows of
+one kind instead: source `record`, made by `_records` alone, their need in the list of the subscriptions and no
+`program`. An older client, which does not ask, keeps the row with the source `program`.
 
 **One figure per subscription** (`account_free`): what is left is the product of the shares left of its counted
 windows (the 5 hours and the week; a token file its fullest window; with "Fable" also the week of Fable, of the week and
@@ -115,14 +118,14 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import collector
-from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, Identity
+from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, SUBSCRIPTION, Identity
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions, unopened
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import coursepages, history, orgowned, outcomes
+from agent_hub.subscriptions import coursepages, history, onelist, orgowned, outcomes
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import (
     Shared,
@@ -136,6 +139,7 @@ from agent_hub.subscriptions.shared import (
 )
 from agent_hub.subscriptions.store import (
     FamilyRecord,
+    access_keys,
     blocked_since,
     family_records,
     need_of,
@@ -709,7 +713,11 @@ def totals(members: Sequence[Row], now: int) -> dict[str, Any]:
         "total": len(members),
         "asking": len(owner_keys(members)),
         "left_out": {reason: sum(1 for _row, left, _free, _at in parts if left == reason) for reason in LEFT_OUT},
-        "subscriptions": [{"key": row.key, "free_percent": free, "left": left} for row, left, free, _at in parts],
+        # each part names its provider itself (SUB-PROVIDER), so a category of several needs no join by key
+        "subscriptions": [
+            {"key": row.key, "provider": row.provider, "free_percent": free, "left": left}
+            for row, left, free, _at in parts
+        ],
     }
 
 
@@ -1109,10 +1117,12 @@ def _records(
     *,
     stored: list[Identity] | None = None,
     active: Mapping[str, list[limits.Limit]] | None = None,
+    listed: Sequence[Mapping[str, Any]] | None = None,
     check: bool = True,
 ) -> list[Row]:
-    """The rows of the caller's own records, `stored` when the caller read them already; `active`: the limits that hold
-    for their keys, when the caller read them already (`read`). Nothing more is read for no record."""
+    """The rows of the caller's own records of either provider, `stored` when the caller read them already; `active`:
+    the limits that hold for their keys (`access_keys`) and `listed` their rows of `rows_for`, when the caller read
+    them already. Nothing more is read for no record."""
     stored = owner_records(connection, user) if stored is None else stored
     if not stored:
         return []
@@ -1125,20 +1135,17 @@ def _records(
     verdicts = {str(key): found for key, found in judged.items()}
     # the limits the hub keeps centrally (ADR-818 section 6): a block ends with a new login or, for a further record,
     # unless the block is confirmed, when its current version is shown to work after the block (`Row.blocked`)
-    own = limits.own_key(user)
+    keys = {str(identity.id): access_keys(identity) for identity in stored}
     if active is None:
-        held = limits.states(connection, [own, *(str(identity.id) for identity in stored)], now)
-    else:
-        held = limits.states_in(
-            {key: active[key] for key in (own, *(str(identity.id) for identity in stored)) if key in active}
-        )
+        active = limits.active(connection, (key for found in keys.values() for key in found), now)
     rows = []
-    for item in rows_for(connection, user, now, stored, held=active):
+    for item in rows_for(connection, user, now, stored, held=active) if listed is None else listed:
         record = item["id"]
+        held = limits.state([limit for key in keys[record] for limit in active.get(key, [])])
         verdict = verdicts.get(record, UNVERIFIABLE)
         known = verdict == VERIFIED
         workspace = item["primary"] or record in shared or not known
-        blocked = _blocked(held.get(own if item["primary"] else record))
+        blocked = _blocked(held)
         usage, fable = usage_of(item["state"]), usage_of(item["fable_state"], fable=True)
         rows.append(
             Row(
@@ -1150,12 +1157,13 @@ def _records(
                 usage=unread_usage(usage, item["reading"], blocked=blocked) if known else None,
                 fable_usage=unread_usage(fable, item["reading"], blocked=blocked) if known else None,
                 fable_windows=None,
-                # only an opened record has a name the client could send
-                name=query.names.get(record) if known else None,
+                # only an opened record has a name the client could send, and a token file is one of the first provider
+                name=query.names.get(record) if known and item["provider"] == PROVIDER else None,
                 entry=None,
                 blocked=blocked,
                 asks=known and item["need"] is not None and item["need"]["blocker"] is not None,
                 failure=item["failure"],
+                provider=item["provider"],
             )
         )
     return rows
@@ -1473,22 +1481,24 @@ def read(
     now: datetime,
     *,
     programs: bool = False,
+    one: bool = False,
 ) -> Inputs:
     """The rows and, with a span, the prepared rows of the course (module docstring): the reads of the
     answer, nothing computed yet (`compute` runs outside the transaction). `programs`: the switch `multi_agent` is on,
     so the caller's own subscription logins of the second agent program are rows too (`program_rows`); off, they are
-    read not at all. The limits of all records are one read: the answer is made beside the requests in the hub's one
-    process, so every statement less counts for each of them (ADR-2721 point 11)."""
+    read not at all. `one`: the client asked for the one list of both providers (`onelist`), so those logins are rows of
+    the caller's records like every other one. The limits of all records are one read: the answer is
+    made beside the requests in the hub's one process, so every statement less counts for each of them (ADR-2721 point
+    11)."""
     connection.execute(NO_JIT)
     orgs = _granted(connection, user, platform)
     usable = usable_by(connection, user, platform, jit_off=True)
-    stored = owner_records(connection, user)
-    logins = family_records(connection, user) if programs else []
+    stored = onelist.records_of(connection, user, programs=programs) if one else owner_records(connection, user)
+    logins = family_records(connection, user) if programs and not one else []
     active = limits.active(
         connection,
         [
-            limits.own_key(user),
-            *(str(identity.id) for identity in stored),
+            *(key for identity in stored for key in access_keys(identity)),
             *(str(shared.id) for shared in usable),
             *(limits.own_key(user, login.family) for login in logins),
         ],
@@ -1545,13 +1555,20 @@ def org_owner_keys(
 
 
 def org_asking(
-    connection: Connection, org: UUID, platform: PlatformState | None, now: datetime, *, programs: bool = False
+    connection: Connection,
+    org: UUID,
+    platform: PlatformState | None,
+    now: datetime,
+    *,
+    programs: bool = False,
+    found: onelist.Read | None = None,
 ) -> tuple[list[str], list[str]]:
     """`org_owner_keys` for the organization's list, which checks no signature in its request (ADR-1882, "Built: a limit
     per program" point 7): beside the keys of the subscriptions that ask, the keys of those whose signature check is
     not made yet (`verdict_rule.UNCHECKED`). One of the latter is never among the former: whether it asks is known once
-    its check is made."""
-    rows = _org_records(connection, org, platform, now, programs=programs, check=False)
+    its check is made. `found`: the organization's records with their rows, when the caller read them already
+    (`onelist.read`), so neither is read a second time."""
+    rows = _org_records(connection, org, platform, now, programs=programs, check=False, found=found)
     return owner_keys(rows), [row.key for row in rows if row.verdict == verdict_rule.UNCHECKED]
 
 
@@ -1563,10 +1580,20 @@ def _org_records(
     *,
     programs: bool,
     check: bool = True,
+    found: onelist.Read | None = None,
 ) -> list[Row]:
-    """The rows of the organization's own records (`org_owner_keys`)."""
-    stored = orgowned.asked_records(connection, org, programs=programs)
-    return subscription_rows(_records(connection, org, Query({}, None), now, platform, stored=stored, check=check), [])
+    """The rows of the organization's own records (`org_owner_keys`), of `found` (`org_asking`) when it is given."""
+    query = Query({}, None)
+    if found is None:
+        stored = orgowned.asked_records(connection, org, programs=programs)
+        return subscription_rows(_records(connection, org, query, now, platform, stored=stored, check=check), [])
+    stored = [identity for identity in found.identities if programs or identity.kind == SUBSCRIPTION]
+    asked = {str(identity.id) for identity in stored}
+    listed = [row for row in found.rows if row["id"] in asked]
+    rows = _records(
+        connection, org, query, now, platform, stored=stored, active=found.active, listed=listed, check=check
+    )
+    return subscription_rows(rows, [])
 
 
 def org_requests(

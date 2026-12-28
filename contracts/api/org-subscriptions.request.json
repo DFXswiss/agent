@@ -2,13 +2,19 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-subscriptions.request.json",
   "title": "GET /v1/orgs/{org}/subscriptions request",
-  "description": "records=sealed adds records, every subscription record of the organization sealed under its credential key, in the same answer (ADR-1892 section 6c: the agent tool of an admin opens them and writes their addresses for the members, `subscriptions addresses --org`); any other value is 400 request_invalid with the pointer /records.",
+  "description": "records=sealed adds records, every subscription record of the organization sealed under its credential key, in the same answer (ADR-1892 section 6c: the agent tool of an admin opens them and writes their addresses for the members, `subscriptions addresses --org`); any other value is 400 request_invalid with the pointer /records. list=one (PR-3381) answers every subscription of both providers in one list and one shape, the KAS login in a field of its own and, with records=sealed, every sealed record in the one array records; any other value is 400 request_invalid with the pointer /list.",
   "type": "object",
   "properties": {
     "records": {
       "type": "string",
       "enum": [
         "sealed"
+      ]
+    },
+    "list": {
+      "type": "string",
+      "enum": [
+        "one"
       ]
     }
   },

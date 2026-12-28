@@ -10,7 +10,6 @@ import {
   FULLEST,
   type Need,
   opening,
-  providerName,
   shownEmail,
   type SubscriptionRow,
   unloaded,
@@ -35,15 +34,15 @@ export const TICK_MS = 30_000;
  * THE ONE NAME OF A SUBSCRIPTION (owner order of 2026-12-23: every subscription shows its e-mail address; ADR-1892
  * section 6e: none is stored without it), for every place that names a subscription - the subscriptions page, the usage
  * screens, the access of a session, what a subscription needs, its limits, the served subscriptions: its e-mail address,
- * for every row alike - an own record by the address it names (else the one stored for it, `storedAddress`), the own
- * login of the second program by its own (`ownProgramAddress`), a subscription of another owner (an organization's, a
- * person's share, the operator's pool) by the address its record carries sealed for the reader's organization, which
- * the load of the row opened (`core/subscriptions/addresses.ts`). Never a person's name, and no text ever stands in
- * place of the address: a subscription whose address is not opened here - still read, a key this browser does not hold,
- * a record that does not verify (it is never named by what it claims, ADR-082 section 9.14) - is named by its record
- * ID, the justified deviation from C4/C9 of ADR-1892 section 6c; what is wrong with it says its status. A subscription
- * that has no address at all is on no page (`holdsNone`). A token file, which is
- * no record, is named by its label. The own name, the use or the program of a row is its second line (`detail`).
+ * for every row alike - an own record by the address it names, whatever its provider (else the one stored for it,
+ * `storedAddress`), a subscription of another owner (an organization's, a person's share, the operator's pool) by the
+ * address its record carries sealed for the reader's organization, which the load of the row opened
+ * (`core/subscriptions/addresses.ts`). Never a person's name, and no text ever stands in place of the address: a
+ * subscription whose address is not opened here - still read, a key this browser does not hold, a record that does not
+ * verify (it is never named by what it claims, ADR-082 section 9.14) - is named by its record ID, the justified
+ * deviation from C4/C9 of ADR-1892 section 6c; what is wrong with it says its status. A subscription that has no
+ * address at all is on no page (`holdsNone`). A token file, which is no record, is named by its label. The own name or
+ * the use of a row is its second line (`detail`).
  */
 export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
   /** The title of a subscription by its ID and its opened address (function comment). */
@@ -52,12 +51,11 @@ export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
   const title = (row: SubscriptionRow): string => {
     if (row.source === 'operator') return row.name ?? row.key;
     if (row.source === 'shared') return titleById(row.key, row.shared?.address ?? null);
-    return titleById(row.key, row.source === 'program' ? row.email : shownEmail(row));
+    return titleById(row.key, shownEmail(row));
   };
-  /** The second line of a row: an own record's own name (or "own sessions" for the one of the own sessions), the
-   *  program of the second program's login; null for every other row. */
+  /** The second line of a row: an own record's own name (or "own sessions" for the one of the own sessions); null for
+   *  every other row. */
   const detail = (row: SubscriptionRow): string | null => {
-    if (row.source === 'program') return t('subscriptions.program.name', { program: providerName(row.provider) });
     if (row.source !== 'record') return null;
     const name = opening(row) || unverifiable(row) || unloaded(row) ? null : row.name;
     return name ?? (row.primary ? t('subscriptions.own') : null);
@@ -98,12 +96,9 @@ export function useTexts() {
   // the one name of a subscription (`subscriptionNames`), the same functions while the locale stays
   const { titleById, title, detail, fullName } = useMemo(() => subscriptionNames(t), [t]);
   /** The status of a row in a word, with the code of a record that does not verify here ("not verifiable
-   *  (header_invalid)"); one without a code - the hub's verdict alone, the second agent program's own login - without
-   *  the bracket ("not verifiable"). */
+   *  (header_invalid)"). */
   const statusText = (row: SubscriptionRow): string =>
-    row.status === 'unverifiable' && row.code === null
-      ? t('subscriptions.row.unverifiable')
-      : t(`subscriptions.status.${row.status}`, { code: row.code ?? '' });
+    t(`subscriptions.status.${row.status}`, { code: row.code ?? '' });
   /** Why the newest measurement of a subscription failed, as a sentence (the twin of `FAILURE_TEXTS` of the agent
    *  tool); without a cause (an older hub) or with one this client does not know, that its measurement failed. */
   const failureText = (failure: Failure | null): string =>

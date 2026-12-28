@@ -1,7 +1,7 @@
 // U-WEB-ui-subscriptions (owner order of 2026-12-23: every subscription shows its e-mail address, a placeholder name
 // is not allowed; ADR-1892 section 6e: none is stored without it): the one name of a subscription
 // (`subscriptionNames` of `texts.ts`) for every kind of row - one the organization owns, one a person shares, one of
-// the operator's pool, an own record, the second program's login, a token file - as a plain member sees it: its e-mail
+// the operator's pool, an own record, one of the second provider, a token file - as a plain member sees it: its e-mail
 // address, which the hub returns with the row sealed for the reader's organization and the load opens with that
 // organization's member key. Where it is not opened here the record ID names the subscription, never a sentence, a
 // person's name or "Name not known yet". A sealed address opens only for its organization, epoch and record. Every
@@ -49,8 +49,16 @@ const item = (id: string, owner: string | null, orgs: readonly string[], address
   address,
 });
 
-const program = (email: string | null): SubscriptionRow =>
-  ({ ...base, key: PROGRAM, provider: 'openai', source: 'program', use: 'own', email }) as SubscriptionRow;
+const second = (email: string | null): SubscriptionRow =>
+  ({
+    ...base,
+    key: PROGRAM,
+    provider: 'openai',
+    source: 'record',
+    primary: true,
+    use: 'own',
+    email,
+  }) as SubscriptionRow;
 
 function Titles({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
   const { title, detail } = useTexts();
@@ -87,7 +95,7 @@ describe('the one name of every subscription', () => {
     const rows = [
       ...(await openSharedAddresses(t.store.getState(), sharedRows(body))),
       { ...base, key: OWN, source: 'record', primary: true, email: 'mine@example.com', use: 'own' } as SubscriptionRow,
-      program('my-gpt@example.com'),
+      second('my-gpt@example.com'),
       { ...base, key: 'operator:seat-file', source: 'operator', name: 'seat-file', use: { pool: true, orgs: [] } } as SubscriptionRow, // prettier-ignore
     ];
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
@@ -97,9 +105,9 @@ describe('the one name of every subscription', () => {
     // the own record by its address, "own sessions" its second line
     expect(titleOf(OWN)).toBe('mine@example.com');
     expect(rowOf(OWN)).toHaveTextContent('own sessions');
-    // the own login of the second program by its account's address, its program as second line
+    // one of the second provider alike
     expect(titleOf(PROGRAM)).toBe('my-gpt@example.com');
-    expect(rowOf(PROGRAM)).toHaveTextContent('Your ChatGPT subscription');
+    expect(rowOf(PROGRAM)).toHaveTextContent('own sessions');
     // a token file is no record and has no address: its label
     expect(titleOf('operator:seat-file')).toBe('seat-file');
     expect(document.body).not.toHaveTextContent('Name not known yet');
@@ -118,7 +126,7 @@ describe('the one name of every subscription', () => {
         record(OWN, { status: 'login_needed', need: { cause: 'token_expired', blocker: 'manual', since: 0 } }),
         // one that does not verify is never named by what it claims
         record(ORG_OWNED, { status: 'unverifiable', code: 'header_invalid', email: 'claimed@example.com' }),
-        program(null),
+        second(null),
       ];
       mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/', locale);
       await waitFor(() => expect(titleOf(OWN)).toBe(OWN));
@@ -184,7 +192,7 @@ describe('the one name of every subscription', () => {
     const rows = [
       row(ORG_OWNED, { source: 'shared' }),
       row('operator:seat-file', { source: 'operator' }),
-      program(null),
+      second(null),
       row(OWN, { status: 'unverifiable' }),
     ];
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');

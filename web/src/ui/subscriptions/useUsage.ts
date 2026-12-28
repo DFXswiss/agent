@@ -33,7 +33,7 @@ import { cachedSelector } from '../hooks/cachedSelector';
 import { useStore } from '../hooks/useStore';
 import { knownPersonName, personName } from '../names/names';
 import { useAppEnv } from '../shell/context';
-import { useOwnProgram, useRowAddresses } from './served';
+import { useRowAddresses } from './served';
 import { useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
 
@@ -173,9 +173,6 @@ export function useUsageNames(
   const me = useStore((state) => state.me.userId, app.store);
   const directory = useStore(selectDirectory(org ?? ''), app.store);
   const addressOf = useRowAddresses(entries.filter((usage) => !usage.own));
-  const unlisted = useOwnProgram(
-    entries.some((usage) => usage.own && !rows.some((row) => row.key === usage.subscriptionId)),
-  );
   const directories = useStore(
     useMemo(() => directoriesSelector(rows), [rows]),
     app.store,
@@ -184,18 +181,18 @@ export function useUsageNames(
     const byKey = new Map(rows.map((row) => [row.key, row]));
     // every subscription by its e-mail address (owner order of 2026-12-23, `title` of `texts.ts`), never by its owner's
     // or its label: one of another owner by the address its entry carries (ADR-1892 section 6e) and, until that is
-    // opened, by the one its row of the list carries; an own one as the list titles it, the own login of the second
-    // program the list does not hold by its own (`useOwnProgram`)
+    // opened, by the one its row of the list carries; an own one as the list titles it, one the list does not hold is
+    // not shown
     const shared = (usage: SubscriptionUsage) => !usage.own && !usage.primary;
     const named = (usage: SubscriptionUsage): boolean =>
-      byKey.has(usage.subscriptionId) || (usage.own ? unlisted(usage.subscriptionId) !== null : usage.address !== null);
+      byKey.has(usage.subscriptionId) || (!usage.own && usage.address !== null);
     return {
       shared,
       listed: entries.filter(named),
       title: (usage) => {
         const row = byKey.get(usage.subscriptionId);
         if (!usage.own) return titleById(usage.subscriptionId, addressOf(usage) ?? row?.shared?.address ?? null);
-        return row === undefined ? titleById(usage.subscriptionId, unlisted(usage.subscriptionId)) : title(row);
+        return row === undefined ? titleById(usage.subscriptionId, null) : title(row);
       },
       person: (id) => {
         if (id === me) return t('subusage.you');
@@ -207,5 +204,5 @@ export function useUsageNames(
         return personName(t, directory, id);
       },
     };
-  }, [rows, entries, t, directory, directories, me, title, titleById, addressOf, unlisted]);
+  }, [rows, entries, t, directory, directories, me, title, titleById, addressOf]);
 }

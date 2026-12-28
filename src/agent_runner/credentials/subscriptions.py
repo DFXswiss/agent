@@ -49,7 +49,7 @@ record of the other. What differs:
 - An empty list proves nothing by itself: while its feature `multi_agent` is off, the hub answers one for this kind
   whatever it holds. So before an empty list purges or proves anything, this device reads its state from the hub, which
   names whether the kind is served (`_served`); otherwise it counts as no list.
-- A new login keeps `name` and `note`, and `email` only while the account is the same one (`kept_fields`).
+- A new login keeps `name`, `note` and `use`, and `email` only while the account is the same one (`kept_fields`).
 
 One record is read and written at the hub one after the other on this device (`cache._fetch_lock`, by record ID).
 
@@ -88,7 +88,7 @@ NOT_HELD = ("forbidden", "not_found")
 """The codes of a refused write that may mean that the hub does not hold the record (`held_at_hub` decides)."""
 STORED = "stored"
 UNPROVEN = "unproven"
-KEPT = {KIND: ("name", "note", "use", "mailbox"), PROGRAM_KIND: ("name", "note")}
+KEPT = {KIND: ("name", "note", "use", "mailbox"), PROGRAM_KIND: ("name", "note", "use")}
 """Body fields a new login keeps from the record it replaces, by kind (`kept_fields`)."""
 
 

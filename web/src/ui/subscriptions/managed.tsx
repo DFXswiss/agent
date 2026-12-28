@@ -49,7 +49,6 @@ export function useLoaded<T>(load: (reading: Reading<T>) => Promise<T>): {
     load({
       shown: shown.current,
       onPart: (found) => show({ kind: 'loading', found }),
-      live: () => current,
     }).then(
       (found) => show({ kind: 'ready', found }),
       (error: unknown) => show({ kind: 'error', code: requestErrorCode(error) }),
@@ -67,11 +66,11 @@ export const foundOf = <T,>(state: Loaded<T>): T | null => (state.kind === 'erro
 /** How long a list is read every `RELOAD_MS`: the hub names a record without any outcome after two minutes at the
  * latest (ADR-1892 section 6d). Afterwards the refresh of the page (`useLoaded`) goes on alone. */
 const ADDED_MS = 180_000;
-/** Stands for the ID of an organization's primary login of the second program, which its device chooses. */
+/** Stands for the ID of an organization's primary login of the second provider, which its device chooses. */
 export const PRIMARY_LOGIN = 'primary';
 
 const isAdded = (item: Subscription, id: string): boolean =>
-  item.id === id || (id === PRIMARY_LOGIN && item.primary && item.owned?.program === 'openai');
+  item.id === id || (id === PRIMARY_LOGIN && item.primary && item.owned !== undefined && item.provider === 'openai');
 
 /** The subscriptions just logged in (`expect` with their IDs) that the list does not name yet: a record is listed once
  *  its first measurement ended, seconds after its login, so the list is read again until it is there. */

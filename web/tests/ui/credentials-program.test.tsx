@@ -41,8 +41,14 @@ async function programWorld(): Promise<CredWorld> {
   return t;
 }
 
-async function shown(multiAgent = true, locale: 'en' | 'de' = 'en'): Promise<CredWorld> {
+/** The section of the user; `stored` is the body of the login their hub holds already. */
+async function shown(
+  multiAgent = true,
+  stored: Record<string, unknown> | null = null,
+  locale: 'en' | 'de' = 'en',
+): Promise<CredWorld> {
   const t = await programWorld();
+  if (stored !== null) await seed(t, 'openai_subscription', stored);
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
   t.client.on('GET /v1/me/model-credentials', () => ({ credentials: [], executors: [] }));
   setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: multiAgent } } as unknown as PlatformConfig);
@@ -121,7 +127,7 @@ describe('the second agent program’s subscription login', () => {
     ['en', /names no address of its account/],
     ['de', /Adresse/],
   ] as const)('takes no token without an address and says why, with no field for one (%s)', async (locale, why) => {
-    const t = await shown(true, locale);
+    const t = await shown(true, null, locale);
     const input = await screen.findByTestId('openai-subscription.input');
     const save = screen.getByTestId('openai-subscription.save');
     expect(screen.queryByTestId('openai-subscription.email')).toBeNull();
@@ -136,6 +142,35 @@ describe('the second agent program’s subscription login', () => {
     fireEvent.change(input, { target: { value: TOKEN } });
     expect(save).toBeEnabled();
     expect(screen.queryByTestId('openai-subscription.unnamed')).toBeNull();
+  });
+
+  it('keeps the name and the note of the stored login when a new token replaces it', async () => {
+    const words = { name: 'Seat', note: 'for reviews' };
+    const login = { token: 'test-program-login-before', refresh_token: 'test-program-refresh', kind: 'oauth_login' };
+    const t = await shown(true, { ...login, ...words, email: 'seat@example.com' });
+    const save = async (token: string) => {
+      fireEvent.change(await screen.findByTestId('openai-subscription.input'), { target: { value: token } });
+      fireEvent.click(screen.getByTestId('openai-subscription.save'));
+      expect(await screen.findByTestId('openai-subscription.saved')).toBeVisible();
+    };
+    await save(TOKEN);
+    // the login before goes as a whole, and with it its address: the new token names its own
+    expect(await opened(t, 'openai_subscription')).toEqual({ ...words, token: TOKEN, email: EMAIL });
+    expect(t.hub.records.get('openai_subscription')!.version).toBe(2);
+    noSecrets();
+  });
+
+  it('replaces a stored login that does not open', async () => {
+    const t = await shown();
+    const record = await seed(t, 'openai_subscription', { token: 'test-program-login-before', name: 'Seat' });
+    t.hub.records.set('openai_subscription', {
+      ...t.hub.records.get('openai_subscription')!,
+      record: { ...record, ct: 'AAAA' },
+    });
+    fireEvent.change(await screen.findByTestId('openai-subscription.input'), { target: { value: TOKEN } });
+    fireEvent.click(screen.getByTestId('openai-subscription.save'));
+    expect(await screen.findByTestId('openai-subscription.saved')).toBeVisible();
+    expect(await opened(t, 'openai_subscription')).toEqual({ token: TOKEN, email: EMAIL });
   });
 
   it('keeps the token and shows the reason when the hub refuses the save', async () => {

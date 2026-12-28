@@ -13,7 +13,7 @@ import consumption from '../../src/core/i18n/lazy/consumption.en.json';
 import { setPhase } from '../../src/core/store/slices/session';
 import { loadSession } from '../../src/core/store/slices/sessions';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { SessionAccess } from '../../src/ui/screens/session/SessionAccess';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { credWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -119,7 +119,7 @@ describe('why a session runs on its subscription', () => {
   });
 
   it('says nothing of a subscription without an address, and the rest of the line stays', async () => {
-    // no list holds it and it is no login of the second program (ADR-1892 section 6e)
+    // the known list does not hold it (ADR-1892 section 6e)
     const found = await line(decision(candidate(12, { subscription_id: SUB }), { candidates: [candidate(null)] }));
     await waitFor(() => expect(found).not.toHaveTextContent('Runs on'));
     expect(found).not.toHaveTextContent(SUB);
