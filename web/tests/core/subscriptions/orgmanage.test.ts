@@ -85,6 +85,29 @@ describe("the organization's subscriptions of both providers", () => {
     expect(older.t.client.of(list(older.t.org)).map((call) => call.target)).toEqual([`${path}&list=one`, path]);
   });
 
+  it('reads the first ones alone for the landing page, with the numbers of all and the primary one held', async () => {
+    const [now, older] = [await manageWorld(), await manageWorld({ older: true })];
+    const seat = (index: number) => `0190f000-0000-7000-8000-0000000008${String(index).padStart(2, '0')}`;
+    for (const w of [now, older]) {
+      for (let index = 0; index < 11; index += 1) await w.put(seat(index), body({ name: `Seat ${index}` }));
+      // the oldest one, so no row of the first ten names it
+      await w.put(P1.replace('00f1', '0001'), programBody(), { program: true, primary: true });
+      w.needs.set(seat(2), { cause: 'token_refused', blocker: 'manual', since: '2026-12-01T00:00:00.000Z' });
+    }
+    const path = `/v1/orgs/${now.t.org}/subscriptions?records=sealed&list=one`;
+    const found = await loadOrgManaged(now.t.context, now.t.org, true);
+    expect(found.items.map((item) => item.id)).toEqual([2, 10, 9, 8, 7, 6, 5, 4, 3, 1].map(seat));
+    expect(found).toMatchObject({ primaryHeld: true, numbers: { total: 12, waiting: 1 } });
+    expect(now.t.client.of(list(now.t.org)).map((call) => call.target)).toEqual([
+      `${path}&sort=attention&limit=10`,
+    ]);
+    // a hub without the pages names every one, and the first ones of its list are shown
+    const before = await loadOrgManaged(older.t.context, older.t.org, true);
+    expect(before.items).toHaveLength(10);
+    expect(before.items[0]!.id).toBe(seat(2));
+    expect(before.numbers).toEqual({ total: 12, waiting: null });
+  });
+
   it('names a login of the same account by its name, and compares none without an address', async () => {
     const w = await manageWorld();
     await w.put(P1, programBody({ email: 'x@example.com' }), { program: true, primary: true });

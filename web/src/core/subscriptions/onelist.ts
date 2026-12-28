@@ -17,6 +17,7 @@
 // it is refused (`removal_hub_outdated`).
 import { fetchRecord } from '../credentials/records';
 import { HubError } from '../net/signedFetch';
+import { pageTotal, PREVIEW } from '../org/pages';
 import { isRecord } from '../registry';
 import { requestErrorCode, RequestError, type RequestsContext } from '../requests/client';
 import { PROGRAM_KIND } from './addresses';
@@ -126,6 +127,60 @@ export async function orgList(context: RequestsContext, org: string): Promise<un
   };
 }
 
+/** The first rows of a list as a page that shows more than the list asks for them, with the hub's numbers of all. */
+export interface FirstRows {
+  /** The hub's answer with at most `PREVIEW` rows in `subscriptions`. */
+  readonly body: unknown;
+  /** Every row of the list. */
+  readonly total: number | null;
+  /** How many of all wait for a login or a check of a person, null from a hub that names no such number. */
+  readonly waiting: number | null;
+}
+
+/** The order of the first rows: what waits for a person, then what the platform settles by itself, then the rest, each
+ *  newest change first. The hub knows no status that only an opened record says. */
+const FIRST = `sort=attention&limit=${PREVIEW}`;
+
+const asksPerson = (row: unknown): boolean =>
+  isRecord(row) && isRecord(row.need) && row.need.blocker !== null && row.need.blocker !== undefined;
+
+/** The first rows of `path`; a hub that has no pages of the one list refuses them or answers with the whole list
+ *  (`whole` reads it), whose first rows are then the same ones, those that wait for a person first. */
+async function firstRows(
+  context: RequestsContext,
+  path: string,
+  total: 'total' | 'subscriptions_total',
+  whole: () => Promise<unknown>,
+): Promise<FirstRows> {
+  let body: unknown;
+  try {
+    body = await context.client.request('GET', path);
+  } catch (error) {
+    if (!(error instanceof HubError && error.code === 'request_invalid')) throw error;
+    body = await whole();
+  }
+  if (!isRecord(body) || !Array.isArray(body.subscriptions)) return { body, total: null, waiting: null };
+  const named = pageTotal({ total: body[total] }).total;
+  const waiting = Number.isInteger(body.waiting_total) ? (body.waiting_total as number) : null;
+  if (named !== undefined) return { body, total: named, waiting };
+  const rows: readonly unknown[] = body.subscriptions;
+  const first = [...rows].sort((a, b) => Number(asksPerson(b)) - Number(asksPerson(a))).slice(0, PREVIEW);
+  return { body: { ...body, subscriptions: first }, total: rows.length, waiting: null };
+}
+
+/** The first own subscriptions of both providers. */
+export const ownFirst = (context: RequestsContext): Promise<FirstRows> =>
+  firstRows(context, `${asOne(OWN_LIST)}&part=subscriptions&${FIRST}`, 'total', () => ownList(context));
+
+/** The first subscriptions of an organization with the sealed record of each. */
+export const orgFirst = (context: RequestsContext, org: string): Promise<FirstRows> =>
+  firstRows(
+    context,
+    `${asOne(`/v1/orgs/${encodeURIComponent(org)}/subscriptions?records=sealed`)}&${FIRST}`,
+    'subscriptions_total',
+    () => orgList(context, org),
+  );
+
 /** The sealed records of an answer of `orgList`, by ID. */
 export function sealedRecords(body: Record<string, unknown>): ReadonlyMap<string, unknown> {
   const records = Array.isArray(body.records) ? body.records.filter(isRecord) : [];
@@ -148,11 +203,12 @@ export function ownSources(body: unknown): unknown {
   return { ...body, general: variant(body.general), fable: variant(body.fable) };
 }
 
-/** The figures of `target` (`ordered`) in the form of the one list; an older hub is asked without it and its answer is
- *  mapped (`ownSources`). */
+/** The figures of `target` (`ordered`) in the form of the one list, with the first `PREVIEW` organizations that hold a
+ *  task by its urgency (`holds`; `/subscriptions/paused` lists every one); an older hub is asked without both and its
+ *  answer is mapped (`ownSources`). */
 export async function ownFigures(context: RequestsContext, target: string, live: () => boolean): Promise<unknown> {
   try {
-    return await ordered(context, asOne(target), live);
+    return await ordered(context, `${asOne(target)}&holds=${PREVIEW}`, live);
   } catch (error) {
     if (!older(error)) throw error;
   }

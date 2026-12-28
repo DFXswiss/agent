@@ -234,6 +234,45 @@ describe('the own subscriptions of both providers in one list', () => {
   });
 });
 
+describe('the first own subscriptions of the landing page', () => {
+  const FIRST = '/v1/me/subscriptions?shared=brief&list=one&part=subscriptions&sort=attention&limit=10';
+  const seat = (index: number) => `0190f000-0000-7000-8000-0000000008${String(index).padStart(2, '0')}`;
+  const ONCE = { shown: null, onPart: () => undefined };
+
+  it('are at most ten in the order of the hub, what waits for a person first, with the numbers of all', async () => {
+    const { t, hub } = await world();
+    for (let index = 0; index < 12; index += 1)
+      await hub.add(seat(index), body(), { reading: reading(index, index === 3) });
+    const { seen, reading: read } = parts();
+    const found = await loadOwnManaged(t.context, read, true);
+    expect(found.items.map((item) => item.id)).toEqual([3, 11, 10, 9, 8, 7, 6, 5, 4, 2].map(seat));
+    expect(found).toMatchObject({ whole: true, failed: null, numbers: { total: 12, waiting: 1 } });
+    // the numbers are the hub's, so they are there before every record is read
+    expect(seen[0]).toMatchObject({ whole: false, numbers: { total: 12, waiting: 1 } });
+    expect(t.client.of(LIST).map((call) => call.target)).toEqual([FIRST]);
+  });
+
+  it('are those of the whole list of a hub without pages of it, which counts no waiting ones', async () => {
+    const w = await manageWorld({ older: true });
+    for (let index = 0; index < 11; index += 1) await w.put(seat(index), body(), { own: true });
+    w.needs.set(seat(4), { cause: 'token_refused', blocker: 'manual', since: TS });
+    const found = await loadOwnManaged(w.t.context, ONCE, true);
+    expect(found.items.map((item) => item.id)).toEqual([4, 0, 1, 2, 3, 5, 6, 7, 8, 9].map(seat));
+    expect(found.numbers).toEqual({ total: 11, waiting: null });
+    expect(w.t.client.of(LIST)[0]!.target).toBe(FIRST);
+  });
+
+  it('fail with the code of a hub that cannot answer, which is asked no second time', async () => {
+    const { t } = await world();
+    t.client.on(LIST, unavailable);
+    const found = await loadOwnManaged(t.context, ONCE, true);
+    expect(found).toEqual({ items: [], whole: false, failed: 'unavailable' });
+    expect(t.client.of(LIST)).toHaveLength(1);
+    t.client.on(LIST, () => ({ subscriptions: 'none', total: 3 }));
+    expect(await loadOwnManaged(t.context, ONCE, true)).toMatchObject({ items: [], failed: 'unavailable' });
+  });
+});
+
 describe('the state of the own login of the second provider', () => {
   it('is "not logged in" without a token', async () => {
     const { t, hub } = await world();

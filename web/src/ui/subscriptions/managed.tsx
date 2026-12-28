@@ -4,8 +4,9 @@
 // (`SubscriptionCard`), and "Loading" or the failure with "Try again".
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
+import { formatNumber } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
-import { attention, shortList } from '../../core/subscriptions/manage-view';
+import { shortList } from '../../core/subscriptions/manage-view';
 import { type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
@@ -80,24 +81,31 @@ export function ManagedRow({ item: { item, ...told } }: RowProps<Managed>) {
   return <SubscriptionCard item={item} {...told} />;
 }
 
-/** The short list of `items` on the landing page: the ones that need attention first, as many as there is `room` for.
+/** The short list of `items` on the landing page, the first ones in the hub's order: as many as there is `room` for.
  *  A card with an open form stays in it until the form is closed (`shortList`), so a row that arrives late or changes
- *  its state never takes an edit or a login in progress away. `count` is the number of all rows. */
+ *  its state never takes an edit or a login in progress away, also when the hub's first ones no longer name it: then it
+ *  stands last, as it was when its form opened. `count` is the number of the rows that were read. */
 export function useShortList(
   items: readonly Subscription[] | undefined,
   room: number,
   onChanged: () => void,
   onMoved: () => void,
 ): { readonly count: number; readonly shown: readonly Managed[]; readonly limit: number } {
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
-  const onOpen = useCallback<OnOpen>((id, opened) => {
-    setOpen((before) => new Set(opened ? [...before, id] : [...before].filter((other) => other !== id)));
+  const [open, setOpen] = useState<ReadonlyMap<string, Subscription>>(() => new Map());
+  const onOpen = useCallback<OnOpen>((item, opened) => {
+    setOpen((before) => {
+      const next = new Map(before);
+      if (opened) next.set(item.id, item);
+      else next.delete(item.id);
+      return next;
+    });
   }, []);
-  const rows = useMemo(
-    () => [...(items ?? [])].sort(attention).map((item): Managed => ({ item, onChanged, onMoved, onOpen })),
-    [items, onChanged, onMoved, onOpen],
-  );
-  return { count: rows.length, ...shortList(rows, open, room) };
+  const rows = useMemo(() => {
+    const read = new Set((items ?? []).map((item) => item.id));
+    const kept = [...open.values()].filter((item) => !read.has(item.id));
+    return [...(items ?? []), ...kept].map((item): Managed => ({ item, onChanged, onMoved, onOpen }));
+  }, [items, open, onChanged, onMoved, onOpen]);
+  return { count: items?.length ?? 0, ...shortList(rows, open, room) };
 }
 
 /** The text a search of a full list matches. */
@@ -108,6 +116,18 @@ export const managedText = (entry: Managed): string =>
  *  space of its own above and below them and ten rows fit the height of a calm page. */
 const COMPACT = { className: 'md:py-1' } as const;
 export const compactRow = () => COMPACT;
+
+/** Below the first ones of a list that has more: in which order the whole one stands, since only the list page reads
+ *  the status of every subscription, and, where no figure names it (`waiting`), how many wait for a login. */
+export function MoreLine({ waiting = null, testId }: { readonly waiting?: number | null; readonly testId: string }) {
+  const { t, locale } = useI18n();
+  return (
+    <p className="flex flex-wrap gap-x-2 text-sm text-gray-600" data-testid={testId}>
+      {waiting !== null && <span>{t('subscription-login.first.waiting', { n: formatNumber(waiting, locale) })}</span>}
+      <span>{t('subscription-login.first.order')}</span>
+    </p>
+  );
+}
 
 /** While the list is not there: "Loading", or the failure with "Try again". The own list, which is read in parts
  *  (`part`), says the same beside the rows it has: that some could not be read, or that more are to come. */

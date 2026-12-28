@@ -161,11 +161,11 @@ describe('the query', () => {
     const found = await loadSummary(context, [row(id(1), { name: 'Team' })], null, NOW);
     expect(found.at).toBe(NOW);
     expect(client.calls[0]!.target).toBe(
-      `${SUMMARY}?names=${encodeURIComponent(`${id(1)}:ca8b22d0db83a22d`)}&list=one`,
+      `${SUMMARY}?names=${encodeURIComponent(`${id(1)}:ca8b22d0db83a22d`)}&list=one&holds=10`,
     );
     // anybody else: no names
     await loadSummary({ client, store: store(false) } as never, [row(id(1), { name: 'Team' })], null, NOW);
-    expect(client.calls[1]!.target).toBe(`${SUMMARY}?list=one`);
+    expect(client.calls[1]!.target).toBe(`${SUMMARY}?list=one&holds=10`);
     await loadSummary(context, [], historyRange('24h'), NOW);
     // the range with its lead step (`leadRange`), and the chart's preview as long as the range
     const window = historyWindow(leadRange(historyRange('24h')), NOW);
@@ -182,7 +182,7 @@ describe('the query', () => {
     client.on(`GET ${SUMMARY}`, () => one);
     const context = { client, store: { getState: () => ({ me: { userId: 'u', profile: null }, orgs: {} }) } } as never;
     const found = await loadSummary(context, [], null, NOW, 'general');
-    expect(client.calls[0]!.target).toBe(`${SUMMARY}?variant=general&list=one`);
+    expect(client.calls[0]!.target).toBe(`${SUMMARY}?variant=general&list=one&holds=10`);
     expect(found.fable).toBeNull();
     expect(found.general).not.toBeNull();
     // the variant asked for is missing, or both were asked for and one is missing: no figures
@@ -225,7 +225,7 @@ describe('the order of the figures (SUB-SUMMARY-ORDER)', () => {
     const read = loadSummary(context(client), [], null, NOW, null, undefined, () => live);
     const refused = expect(read).rejects.toMatchObject({ code: 'unavailable' });
     await vi.advanceTimersByTimeAsync(100);
-    const first = `${SUMMARY}?list=one`;
+    const first = `${SUMMARY}?list=one&holds=10`;
     expect(client.calls.map((call) => call.target)).toEqual([first, `${first}&order=${'a'.repeat(22)}`]);
     live = false;
     await vi.advanceTimersByTimeAsync(5000);
@@ -245,7 +245,7 @@ describe('the order of the figures (SUB-SUMMARY-ORDER)', () => {
     await vi.advanceTimersByTimeAsync(100);
     expect((await read).general!.accounts.map((found) => [found.key, found.source])).toEqual([[id(40), 'record']]);
     expect(client.calls.map((call) => call.target)).toEqual([
-      `${SUMMARY}?list=one`,
+      `${SUMMARY}?list=one&holds=10`,
       SUMMARY,
       `${SUMMARY}?order=${'a'.repeat(22)}`,
     ]);

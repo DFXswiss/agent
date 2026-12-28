@@ -244,11 +244,20 @@
       "type": "integer",
       "minimum": 0,
       "description": "only in an answer to `part`: every row of the list, exact, the same on every page"
+    },
+    "waiting_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "LISTS-SUBSCRIPTIONS: only with `list=one`, `sort` and `limit` or `part`, without `need` and `state`: how many rows of `subscriptions` have a need with a blocker, so wait for a person; exact, whichever rows the page holds"
+    },
+    "primary_held": {
+      "type": "boolean",
+      "description": "LISTS-SUBSCRIPTIONS: only with `list=one` and `limit`: the organization holds its primary subscription of the second agent program, whether the page lists it or not"
     }
   },
   "anyOf": [
     {
-      "description": "with list=one: the one shape, never program_records",
+      "description": "with list=one: the one shape, never program_records; with `limit` the first rows with their totals",
       "properties": {
         "subscriptions": {
           "type": "array",
@@ -261,7 +270,10 @@
         "addresses": {},
         "rotation_due": {},
         "owner_requests": {},
-        "unchecked": {}
+        "unchecked": {},
+        "subscriptions_total": {},
+        "waiting_total": {},
+        "primary_held": {}
       },
       "required": [
         "subscriptions",
@@ -338,6 +350,34 @@
         "total": {},
         "records": {},
         "addresses": {}
+      },
+      "required": [
+        "part",
+        "subscriptions",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "with list=one: one page of the one list of both providers; with records=sealed the sealed records of both kinds and the addresses of its rows",
+      "properties": {
+        "subscriptions": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/one_subscription"
+          }
+        },
+        "part": {
+          "type": "string",
+          "const": "subscriptions"
+        },
+        "next_before": {},
+        "total": {},
+        "records": {},
+        "addresses": {},
+        "waiting_total": {}
       },
       "required": [
         "part",

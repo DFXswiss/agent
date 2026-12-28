@@ -79,7 +79,7 @@ import { logsIncomplete } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import { meOrgs } from '../account/session';
 import { PROGRAM_KIND, programEmail } from '../subscriptions/addresses';
-import { ownList, readById, removeById, writeSecond } from '../subscriptions/onelist';
+import { type FirstRows, ownFirst, ownList, readById, removeById, writeSecond } from '../subscriptions/onelist';
 import { inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
 import type { LoginMode } from './login';
 
@@ -310,7 +310,10 @@ export function readingOf(value: unknown): SubscriptionReading | null {
 
 /** The user's own subscriptions of both providers (`ownList`); a malformed answer is `unavailable`. */
 export async function listSubscriptions(context: RequestsContext): Promise<Meta[]> {
-  const body = await ownList(context);
+  return metasOf(await ownList(context));
+}
+
+function metasOf(body: unknown): Meta[] {
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || !body.subscriptions.every(isMeta)) {
     throw new HubError('unavailable', 200);
   }
@@ -446,16 +449,43 @@ export async function entryFrom(
   return { item, body };
 }
 
-/** Every own subscription (module comment), most room first, the records read side by side (at most `RECORD_READS` at
- *  once), so one that is slow holds back no other. `onPart` gets the rows read so far after each record, with the ones
- *  of `shown` (an earlier read) for the listed records that are still to come; one that cannot be read is a row of its
- *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. */
+/** Every own subscription (module comment), most room first (`openListed`). */
 export async function loadSubscriptions(
   context: RequestsContext,
   onPart: (rows: readonly Subscription[]) => void = () => undefined,
   shown: readonly Subscription[] = [],
 ): Promise<Subscription[]> {
-  const listed = await listSubscriptions(context);
+  return openListed(context, await listSubscriptions(context), onPart, shown, byRoom);
+}
+
+/** The numbers the hub names of the whole list beside its first rows. */
+export type FirstNumbers = Pick<FirstRows, 'total' | 'waiting'>;
+
+/** The first own subscriptions in the hub's order, what waits for a person first (`ownFirst`); `onNumbers` gets the
+ *  hub's numbers of all of them before a record is read. */
+export async function loadFirstSubscriptions(
+  context: RequestsContext,
+  onNumbers: (numbers: FirstNumbers) => void,
+  onPart: (rows: readonly Subscription[]) => void,
+  shown: readonly Subscription[],
+): Promise<Subscription[]> {
+  const { body, total, waiting } = await ownFirst(context);
+  const listed = metasOf(body);
+  onNumbers({ total, waiting });
+  return openListed(context, listed, onPart, shown, () => 0);
+}
+
+/** The subscriptions of `listed` in the order of `compare`, the records read side by side (at most `RECORD_READS` at
+ *  once), so one that is slow holds back no other. `onPart` gets the rows read so far after each record, with the ones
+ *  of `shown` (an earlier read) for the listed records that are still to come; one that cannot be read is a row of its
+ *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. */
+async function openListed(
+  context: RequestsContext,
+  listed: readonly Meta[],
+  onPart: (rows: readonly Subscription[]) => void,
+  shown: readonly Subscription[],
+  compare: (a: Subscription, b: Subscription) => number,
+): Promise<Subscription[]> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const keys = listed.length === 0 ? [] : await ownKeys(context, userId, identity);
@@ -469,7 +499,7 @@ export async function loadSubscriptions(
     listed
       .map((meta) => known.get(meta.id) ?? null)
       .filter((item) => item !== null)
-      .sort(byRoom);
+      .sort(compare);
   const read = async (meta: Meta): Promise<Subscription | null> => {
     let answer: unknown;
     try {

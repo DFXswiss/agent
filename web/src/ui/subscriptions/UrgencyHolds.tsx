@@ -2,9 +2,9 @@
 // organization of the user that holds any, as the hub counts and orders them (`urgency_holds` of the summary, most held
 // first, `core/urgency/hold.ts`), each a link to the paused tasks of that organization (the start page with its tile
 // "Paused", `?show=paused`, the one place of that list, rule E-61; it also holds the tasks that wait for model quota,
-// the hub's situation `paused`), and the thresholds. The line names at most `OVERVIEW_LIMIT` (10) organizations (calm
-// pages, ADR-796 C3); with more, "Show all {n}" below it leads to their list page (`/subscriptions/paused`,
-// `UrgencyHoldsScreen.tsx`). The hub gives no total of the held tasks over the organizations, so none is shown (the
+// the hub's situation `paused`), and the thresholds. The line names and loads at most `OVERVIEW_LIMIT` (10)
+// organizations (calm pages, ADR-796 C3; `holds` of the summary); with more, "Show all {n}" below it leads to their
+// list page (`/subscriptions/paused`, `UrgencyHoldsScreen.tsx`). The hub gives no total of the held tasks over the organizations, so none is shown (the
 // client adds nothing up, owner rule 2026-12-10). Nothing is shown while the feature `urgency_quota_pause` is off or the
 // hub names no holds; with no organization that holds a task the line says "none".
 import { Fragment } from 'react';
@@ -60,7 +60,7 @@ export function UrgencyHoldsLine({ holds }: { readonly holds: UrgencyHolds | nul
   const on = useStore(urgencyQuotaPauseOn, app.store);
   if (!on || holds === null) return null;
   const { low, normal, high } = holds.thresholds;
-  const { orgs } = holds;
+  const { orgs, total } = holds;
   // two facts of the card "Model availability" (the DFX Work design: no paragraph), the held tasks per organization
   // and the thresholds of the pause
   return (
@@ -80,8 +80,8 @@ export function UrgencyHoldsLine({ holds }: { readonly holds: UrgencyHolds | nul
         </InfoRow>
       </dt>
       <dd className="min-w-0 text-gray-900" data-testid="subscriptions.urgency.orgs">
-        {/* the summary names every organization, so its length is the hub's number of them */}
-        <Overview total={orgs.length} allTo={PAUSED_PATH} testId="subscriptions.urgency.first">
+        {/* an older hub names every organization and not their number */}
+        <Overview total={total ?? orgs.length} allTo={PAUSED_PATH} testId="subscriptions.urgency.first">
           <span>
             {orgs.length === 0 ? t('subscriptions.urgency.none') : <Orgs orgs={orgs.slice(0, OVERVIEW_LIMIT)} />}
           </span>

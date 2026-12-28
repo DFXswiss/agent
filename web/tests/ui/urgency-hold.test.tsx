@@ -333,6 +333,19 @@ describe('the facts of the card "Model availability" of "My subscriptions"', () 
     expect(all).toHaveAttribute('href', '/subscriptions/paused');
   });
 
+  it("shows the hub's number of organizations when the answer names the first ten alone", async () => {
+    const t = await taskWorld();
+    switched(t, true);
+    const orgs = Array.from({ length: 10 }, (_, index) => ({
+      org_id: `0190f000-0000-7000-8000-${String(index + 1).padStart(12, '0')}`,
+      held: 1,
+    }));
+    const holds = urgencyHolds(servedHolds({ orgs, orgs_total: 137, next_before: 'WzEsMl0' }));
+    mount(t, [{ path: '/s', element: <UrgencyHoldsLine holds={holds} /> }], '/s');
+    expect(screen.getAllByTestId('subscriptions.urgency.org')).toHaveLength(10);
+    expect(screen.getByTestId('subscriptions.urgency.first.show-all')).toHaveTextContent('Show all 137');
+  });
+
   it('shows the way to the rest from the eleventh organization on', async () => {
     const t = await taskWorld();
     switched(t, true);

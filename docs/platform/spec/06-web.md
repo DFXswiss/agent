@@ -1090,6 +1090,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Without an organization that holds a task the count reads "none" / "keine".
   The organizations stand in the hub's order, the most held first.
   The line names at most ten organizations (C3 of §12.3c); with more, one link "Show all {n}" / "Alle {n} anzeigen" below it leads to the list page of these organizations, in the same form (`/subscriptions/paused`, list `subscriptions.paused`, `part=urgency_holds` of the summary).
+  The page reads no more than these ten: it asks the summary with `holds=10`, and the hub names the number of all in `orgs_total`.
   Each organization stands once on the page (§12.3b).
   Each count is a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`), the one place of that list (E-61, `one-place.test.tsx`); that tile also holds the tasks that wait for model quota.
   The page shows no total over the organizations (the hub names none, and the client adds nothing up) and no figure of an organization; the counts and the thresholds are the hub's, and every number is formatted by locale.
@@ -4867,20 +4868,19 @@ there).
 
 **"Manage subscriptions" is a calm page** ([ADR-796](../adr/796-calm-pages.md), §12.3c).
 The landing page
-`/subscriptions/manage` opens with "Add a subscription" and "Add several subscriptions", then six figures –
-the subscriptions of the list and, per state, the ones that carry exactly it (login needed, not logged in, not
-verifiable, not checked yet, logged in, in the words of the rows; rule E-58: numbers of rows, no rule of the page's
-own) – and at most ten subscriptions (seven beside the section of an organization, below), the ones that need attention first
-(a login the provider asks for, one never logged in, then the ones not verifiable or not checked yet, then the
-logged-in ones with the most room first); "Show all {n}" leads to the full list `/subscriptions/manage/all` (`FullListPage`, list
-`subscriptions.manage`) with a search (name, address, note, mailbox), the orders "needs attention first", name and
-"most room", and the filters provider, use and state.
+`/subscriptions/manage` opens with "Add a subscription" and "Add several subscriptions", then two figures of the hub: the subscriptions of the list and how many wait for a login (`total` and `waiting_total`).
+Below them stand at most ten subscriptions (seven beside the section of an organization, below), and the page reads no more than these ten (`GET /v1/me/subscriptions?list=one&part=subscriptions&sort=attention&limit=10`).
+They stand in the hub's order `attention`: what waits for a person first, then what the platform settles by itself, then the rest, each the newest change first.
+The hub cannot tell a subscription that was never logged in or does not verify, since only the opened record says it; a line below the ten says "The full list is ordered by status." / "Die ganze Liste ist nach Status geordnet."
+"Show all {n}" leads to the full list `/subscriptions/manage/all` (`FullListPage`, list `subscriptions.manage`), which alone reads every record.
+It has a search (name, address, note, mailbox), the orders "needs attention first" (a login the provider asks for, one never logged in, then the ones not verifiable or not checked yet, then the logged-in ones with the most room first), name and "most room", and the filters provider, use and state.
+From a hub that has no pages of the one list the page takes the first ten of the whole list, and the number of the waiting ones reads "–".
 The list and every count cover the own subscriptions of both providers (owner order of 2026-12-27): one list of the hub (`GET /v1/me/subscriptions?list=one`), which holds the ChatGPT login of the person while the hub has `multi_agent` on (`core/subscriptions/ownmanage.ts`).
 Whether a login has to be renewed is the hub's answer (`need` of the row in that list).
 The check of the record comes before that need, for either provider: one that does not verify is "Not verifiable" and is not named by what it claims.
 The records are read side by side and each row appears as soon as it is read, so none waits for another; a record that cannot be read is a row "Not checked yet", never "Logged in", beside the others, with "Try again" above the list as soon as that failure is known, also while another read still runs.
 When the list itself cannot be read again, the rows shown before stay below "Not all subscriptions could be loaded" with "Try again".
-Until every row is read, and after such a failure, the figures read "–" and the full list states no number.
+Until every row that the page asked for is read, and after such a failure, the figures read "–" and the full list states no number.
 The same holds while the list is read again after a change: its rows stay, and the numbers come back when that read has ended.
 A subscription is one line: its name and address, its provider, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
@@ -5115,12 +5115,13 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 
 - One list holds the organization's subscriptions of both providers in one shape.
   It is read with one request (`GET /v1/orgs/{org}/subscriptions?records=sealed&list=one`; from an older hub without `list`, mapped by `core/subscriptions/onelist.ts`), and every record is verified and opened in the browser with the organization's key; a token is never shown.
+  The landing page reads its first ten alone (`sort=attention&limit=10`), with the records of these rows; "Show all {n}" takes the hub's `subscriptions_total`, and the line below the rows names the ones that wait for a login (`waiting_total`) and that the full list is ordered by status.
   "Show all {n}" leads to `/subscriptions/manage/all?org=<id>` (list `subscriptions.manage.org`) with search, order and the filters provider and state.
   With several organizations the admin chooses one first, in a line that opens on request, and only that one is read.
 - The landing page stays a calm page with both lists (ADR-796 C2): beside this section they show at most seven rows together, the own ones first, each the ones that need attention first.
   Where the own list leaves no row, "Add a subscription" and "Show all {n}" of the organization stay.
 - A row is the row of an own subscription (`SubscriptionCard`), which names its provider in both lists ("Provider not reported" for one the web does not know, whose record does not open here).
-  A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
+  A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}"), among the rows the page has read: the landing page compares its ten, the full list every one.
 - "Add a subscription" asks for the provider, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
   The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
   After a login of the second program the page checks whether the organization already has that account.

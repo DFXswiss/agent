@@ -1,7 +1,8 @@
 // U-WEB-ui-subscriptions (KOR-69, ADR-090; calm pages ADR-796): "Manage subscriptions" as a calm page – the landing
-// page opens with "Add" and its figures (the subscriptions, and how many carry each status: rule E-58), then at most ten subscriptions, the ones that need attention first, and "Show all {n}"; the full list
-// `/subscriptions/manage/all` has every subscription with search, order and the filters provider, use and state, keeps its state
-// in the address, and its rows are the same cards with the same actions and forms. The dialogs themselves are the
+// page opens with "Add" and the hub's figures (the subscriptions, and how many wait for a login), then at most
+// ten subscriptions, read and shown in the hub's order, what waits for a person first, and "Show all {n}"; the full
+// list `/subscriptions/manage/all` has every subscription with search, order and the filters provider, use and state,
+// keeps its state in the address, and its rows are the same cards with the same actions and forms. The dialogs themselves are the
 // subject of `subscription-logins.test.tsx`.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -14,6 +15,8 @@ import { body, ORG, reading, type SubHub, world } from '../core/credentials/sub-
 import { mount } from './chat-world';
 
 const id = (index: number) => `0190f000-0000-7000-8000-0000000009${String(index).padStart(2, '0')}`;
+
+const OWN_LIST = 'GET /v1/me/subscriptions';
 
 const PAGES = [
   { path: '/subscriptions/manage', element: <SubscriptionManager /> },
@@ -69,34 +72,30 @@ const address = (router: Awaited<ReturnType<typeof page>>['router']) =>
   `${router.state.location.pathname}${router.state.location.search}${router.state.location.hash}`;
 
 describe('Manage subscriptions: the landing page', () => {
-  it('opens with the figures and the ten subscriptions that need attention first', async () => {
-    const { router } = await page('/subscriptions/manage');
+  it('opens with the figures of the hub and reads ten subscriptions alone, what waits for a person first', async () => {
+    const { t, router } = await page('/subscriptions/manage');
     await screen.findByTestId('submanage.list');
     await counted(12);
     // adding stays first and prominent
     const manager = screen.getByTestId('submanage.manager');
     expect(manager.querySelector('button')).toBe(screen.getByTestId('submanage.add'));
     expect(screen.getByTestId('submanage.add').className).toContain('bg-blue-700');
-    // rule E-58: every figure is the number of rows, or of the rows that carry exactly one status, in the rows' words
+    // one request for the first ten; the numbers of all are the hub's
+    expect(t.client.of(OWN_LIST).map((call) => call.target)).toEqual([
+      '/v1/me/subscriptions?shared=brief&list=one&part=subscriptions&sort=attention&limit=10',
+    ]);
     expect([...screen.getByTestId('submanage.overview.figures').children].map((node) => node.textContent)).toEqual([
       'Subscriptions12',
-      'Login needed1',
-      'Not logged in1',
-      'Not verifiable1',
-      'Not checked yet0',
-      'Logged in9',
+      'Waiting for a login1',
     ]);
-    expect(within(figure('login_needed')).getByText('1')).toHaveAttribute('data-tone', 'bad');
-    expect(within(figure('not_logged_in')).getByText('1')).toHaveAttribute('data-tone', 'warn');
-    expect(within(figure('unverifiable')).getByText('1')).toHaveAttribute('data-tone', 'bad');
-    expect(within(figure('unchecked')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
-    expect(within(figure('logged_in')).getByText('9')).toHaveAttribute('data-tone', 'good');
-    // at most ten rows: the login the provider asks for, the one never logged in, the one that does not verify, then
-    // the logged-in ones with the most room first
+    expect(within(figure('waiting')).getByText('1')).toHaveAttribute('data-tone', 'bad');
+    // at most ten rows: the login the provider asks for, then the newest change; what only an opened record says is
+    // known on the full list alone, and the page says so
     expect(screen.getByRole('list', { name: 'The subscriptions that need attention first' })).toBe(
       screen.getByTestId('submanage.list'),
     );
-    expect(cards('submanage.list')).toEqual([id(9), id(10), id(11), ...Array.from({ length: 7 }, (_, i) => id(i))]);
+    expect(cards('submanage.list')).toEqual([9, 11, 10, 8, 7, 6, 5, 4, 3, 2].map(id));
+    expect(screen.getByTestId('submanage.order')).toHaveTextContent(/^The full list is ordered by status\.$/);
     const refused = screen.getByTestId(`subcard.${id(9)}`);
     expect(within(refused).getByTestId('subcard.state')).toHaveTextContent(/^Login needed$/);
     expect(within(refused).getByTestId('subcard.state')).toHaveAttribute('data-tone', 'bad');
@@ -146,8 +145,8 @@ describe('Manage subscriptions: the landing page', () => {
     expect(within(card).getByTestId('subcard.mailbox')).toHaveTextContent('Mailbox: box@example.com');
     expect(document.body.innerHTML).not.toContain('not-real');
     expect(screen.queryByTestId('submanage.overview.show-all')).toBeNull();
-    expect(within(figure('login_needed')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
-    expect(within(figure('unverifiable')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
+    expect(screen.queryByTestId('submanage.order')).toBeNull();
+    expect(within(figure('waiting')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
   });
 
   it('gives every state its tone', () => {
@@ -181,7 +180,7 @@ describe('Manage subscriptions: the landing page', () => {
     // the actions are named by the card's title, the address
     expect(within(team).getByRole('button', { name: 'Aktionen für team@example.com' })).toBeInTheDocument();
     expect(figure('all')).toHaveTextContent('Abos2');
-    expect(figure('login_needed')).toHaveTextContent('Anmeldung nötig0');
+    expect(figure('waiting')).toHaveTextContent('Warten auf Anmeldung0');
   });
 });
 
@@ -214,8 +213,7 @@ describe.each([
     await page('/subscriptions/manage', ownSessions(provider, refused));
     const own = within(await screen.findByTestId(`subcard.${id(0)}`));
     await counted(2);
-    expect(figure('login_needed')).toHaveTextContent(refused ? /1$/ : /0$/);
-    expect(figure('logged_in')).toHaveTextContent(refused ? /1$/ : /2$/);
+    expect(figure('waiting')).toHaveTextContent(refused ? /1$/ : /0$/);
     expect(own.getByTestId('subcard.title')).toHaveTextContent(/^own@example\.com$/);
     expect(own.getByTestId('subcard.program')).toHaveTextContent(shown);
     expect(own.getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
@@ -262,7 +260,7 @@ describe.each([
     // no number of a list that is not read, neither while it is read again nor after the failure
     await waitFor(() => expect(figure('all')).toHaveTextContent(/^Subscriptions–$/));
     expect(await screen.findByTestId('submanage.failed')).toHaveTextContent('Not all subscriptions could be loaded');
-    expect(figure('logged_in')).toHaveTextContent(/–$/);
+    expect(figure('waiting')).toHaveTextContent(/–$/);
     expect(screen.getByTestId('submanage.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getByTestId(`subcard.${id(0)}`)).toBeVisible();
     hub.failGet.clear();
@@ -287,8 +285,6 @@ describe.each([
   });
 });
 
-const OWN_LIST = 'GET /v1/me/subscriptions';
-
 /** What the hub's answers wait for (`until`), until `release`. */
 function late() {
   let release: () => void = () => undefined;
@@ -306,24 +302,23 @@ function choose(index: number, action: string) {
 
 describe('Manage subscriptions: while the list is read', () => {
   it('keeps a card with an open form among the ten until it is closed, whatever comes before it', async () => {
-    const { until, release } = late();
-    await page('/subscriptions/manage', async (hub) => {
-      await ownSessions('openai', true)(hub);
-      for (let index = 2; index <= 10; index += 1) await hub.add(id(index), body({ name: `Seat ${index}` }));
-      hub.heldGet.set(id(0), until);
+    const { hub } = await page('/subscriptions/manage', async (first) => {
+      for (let index = 1; index <= 10; index += 1) await first.add(id(index), body({ name: `Seat ${index}` }));
     });
     const ids = (...from: number[]) => from.map(id);
     await screen.findByTestId('submanage.list');
-    await waitFor(() => expect(cards('submanage.list')).toEqual(ids(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)));
-    const last = choose(10, 'edit');
+    await counted(10);
+    expect(cards('submanage.list')).toEqual(ids(10, 9, 8, 7, 6, 5, 4, 3, 2, 1));
+    const last = choose(1, 'edit');
     fireEvent.change(last.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
-    // the login of the other provider arrives and needs its owner first
-    release();
+    // another one arrives, so the hub's first ten no longer name the one with the open form
+    await hub.add(id(11), body({ name: 'Seat 11' }));
+    fireEvent.click(choose(5, 'edit').getByTestId('subcard.save'));
     await counted(11);
-    expect(cards('submanage.list')).toEqual(ids(0, 1, 2, 3, 4, 5, 6, 7, 8, 10));
+    expect(cards('submanage.list')).toEqual(ids(11, 10, 9, 8, 7, 6, 5, 4, 3, 1));
     expect(last.getByTestId('subcard.name')).toHaveValue('Half typed');
     fireEvent.click(last.getByTestId('subcard.cancel'));
-    expect(cards('submanage.list')).toEqual(ids(0, 1, 2, 3, 4, 5, 6, 7, 8, 9));
+    expect(cards('submanage.list')).toEqual(ids(11, 10, 9, 8, 7, 6, 5, 4, 3, 2));
   });
 
   it.each([
@@ -339,9 +334,9 @@ describe('Manage subscriptions: while the list is read', () => {
     else hub.heldGet.set(id(slow), until);
     fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
     await waitFor(() => expect(figure('all')).toHaveTextContent(/^Subscriptions–$/));
-    expect(figure('logged_in')).toHaveTextContent(/–$/);
+    expect(figure('waiting')).toHaveTextContent(/–$/);
     expect(screen.getByTestId('submanage.loading')).toBeVisible();
-    expect(cards('submanage.list')).toEqual([id(0), id(1)]);
+    expect(cards('submanage.list')).toEqual([id(1), id(0)]);
     release();
     await counted(2);
     expect(screen.queryByTestId('submanage.loading')).toBeNull();
@@ -364,7 +359,7 @@ describe('Manage subscriptions: while the list is read', () => {
     // the old failure is over at once, not only with the next answer
     expect(screen.queryByTestId('submanage.failed')).toBeNull();
     await counted(2);
-    expect(figure('logged_in')).toHaveTextContent(/2$/);
+    expect(figure('waiting')).toHaveTextContent(/0$/);
   });
 
   it('shows an own login that does not verify as "Not verifiable", also while the hub names its need', async () => {
@@ -375,8 +370,8 @@ describe('Manage subscriptions: while the list is read', () => {
     const own = within(await screen.findByTestId(`subcard.${id(0)}`));
     await counted(2);
     expect(own.getByTestId('subcard.state')).toHaveTextContent(/^Not verifiable$/);
-    expect(figure('unverifiable')).toHaveTextContent(/1$/);
-    expect(figure('login_needed')).toHaveTextContent(/0$/);
+    // the hub names the need of the row, whatever the browser says of its record
+    expect(figure('waiting')).toHaveTextContent(/1$/);
     expect(own.getByTestId('subcard.title')).toHaveTextContent('Address cannot be read');
     expect(own.queryByTestId('subcard.login')).toBeNull();
   });

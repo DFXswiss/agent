@@ -4,9 +4,16 @@
 // - Every row is handed on as soon as it is read (`Reading.onPart`), and a failure stays where it is: a listed record
 //   that cannot be read is its row's (`unchecked`), and when the list or the keys cannot be read, the rows shown before
 //   stay and the list says that it is not whole (`failed`).
+// - The landing page reads the first ones alone (`first`): at most ten in the hub's order, what waits for a person
+//   first, with the hub's numbers of all of them. The list page reads every one, most room first.
 // - No part is whole before the read has ended, also when the list is read again: the rows shown before stay, but
 //   nobody knows yet whether they still hold. A row whose read failed before loses that failure until its next answer.
-import { loadSubscriptions, type Subscription } from '../credentials/subscriptions';
+import {
+  type FirstNumbers,
+  loadFirstSubscriptions,
+  loadSubscriptions,
+  type Subscription,
+} from '../credentials/subscriptions';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 
 /** One read of a list that is handed on in parts. */
@@ -17,10 +24,12 @@ export interface Reading<T> {
 }
 
 export interface OwnManaged {
-  /** The own subscriptions, most room first. */
+  /** The own subscriptions, most room first; the first ones alone in the hub's order. */
   readonly items: readonly Subscription[];
-  /** Whether `items` are all of them as the last read found them: false while a read runs, the first one or a further
-   *  one, and after a failure. */
+  /** Only for the first ones: the hub's numbers of all, once it named them. */
+  readonly numbers?: FirstNumbers;
+  /** Whether `items` are all the read asked for, as the last read found them: false while a read runs, the first one or
+   *  a further one, and after a failure. */
   readonly whole: boolean;
   /** Why the list could not be read, null without a failure. */
   readonly failed: string | null;
@@ -36,10 +45,12 @@ export const unreadCode = (found: OwnManaged): string | null => found.items.find
 
 const ONCE: Reading<OwnManaged> = { shown: null, onPart: () => undefined };
 
-/** Every own subscription of both providers (module comment), most room first; `unauthorized` without an identity. */
+/** Every own subscription of both providers (module comment), most room first, or with `first` the first ones;
+ *  `unauthorized` without an identity. */
 export async function loadOwnManaged(
   context: RequestsContext,
   { shown, onPart }: Reading<OwnManaged> = ONCE,
+  first = false,
 ): Promise<OwnManaged> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) throw new RequestError('unauthorized');
@@ -47,20 +58,26 @@ export async function loadOwnManaged(
   let items: readonly Subscription[] = (shown?.items ?? []).map((item) =>
     failedRead(item) ? { ...item, code: null } : item,
   );
-  const part = () => onPart({ items, whole: false, failed: null });
+  let numbers = shown?.numbers;
+  const now = (whole: boolean, failed: string | null): OwnManaged => ({
+    items,
+    whole,
+    failed,
+    ...(numbers !== undefined && { numbers }),
+  });
+  const part = () => onPart(now(false, null));
+  const onRows = (rows: readonly Subscription[]) => {
+    items = rows;
+    part();
+  };
   // the failure of the read before is over
   if (shown !== null) part();
   try {
-    items = await loadSubscriptions(
-      context,
-      (rows) => {
-        items = rows;
-        part();
-      },
-      items,
-    );
-    return { items, whole: true, failed: null };
+    items = first
+      ? await loadFirstSubscriptions(context, (found) => void (numbers = found), onRows, items)
+      : await loadSubscriptions(context, onRows, items);
+    return now(true, null);
   } catch (error) {
-    return { items, whole: false, failed: requestErrorCode(error) };
+    return now(false, requestErrorCode(error));
   }
 }

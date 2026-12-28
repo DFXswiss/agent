@@ -262,13 +262,6 @@ def _choice(
     return asked
 
 
-def _whole(wanted: ordered.Wanted | None, *, one: bool) -> None:
-    """The one list of both providers (`list=one`, `onelist`) has no pages: beside `limit` or `part` it is
-    `400 request_invalid`, never an answer in the other form."""
-    if one and wanted is not None:
-        raise HubError("request_invalid", detail={"pointers": ["/list"]})
-
-
 LISTS = ("subscriptions", "shared")
 """The lists of `GET /v1/me/subscriptions` a request with `part` reads page by page."""
 
@@ -307,8 +300,8 @@ async def get_subscriptions(
     The lists whole; with `limit` at most that many rows of `subscriptions` and `shared` with
     `subscriptions_total` and `shared_total`; with `part` one page of that list with `next_before` and `total`. A page
     reads only its own rows. `own_addresses` stays whole beside `limit` - it is the work the caller's client has to
-    do, no list - and names the rows of the page with `part=subscriptions`. Neither goes with `list=one`, whose list is
-    whole.
+    do, no list - and names the rows of the page with `part=subscriptions`. With `list=one` the same holds for the
+    one list of both providers (`onelist.paged`), and `sort` also names `waiting_total`.
 
     With `limit` or `part`: `need=1`, `state` and `sort` (`attention`, `created`; `choice`) choose and order the rows of
     `subscriptions`, `via` (an organization's ID or `pool`) those of `shared`, `provider` both; `groups` counts the
@@ -319,13 +312,20 @@ async def get_subscriptions(
     if shared not in (None, "brief"):
         raise HubError("request_invalid", detail={"pointers": ["/shared"]})
     wanted, brief = ordered.asked(LISTS, part=part, before=before, limit=limit), shared == "brief"
-    _whole(wanted, one=one)
     asked = _choice(wanted, (choice.ATTENTION, choice.CREATED), need=need, state=state, sort=sort)
     which = _usable(wanted, provider, via)
     if asked.judges and wanted is not None and wanted.part == "shared":
         raise HubError("request_invalid", detail={"pointers": ["/part"]})
 
     def own(connection: Any, page_of: ordered.Wanted) -> dict[str, Any]:
+        if one:
+            every = onelist.records_of(connection, user, programs=programs)
+            mine = [item for item in every if which.provider in (None, store.provider_of(item.kind))]
+            answer = onelist.paged(mine, onelist.reader(connection, user, now), page_of, asked)
+            if page_of.part is None:
+                return answer
+            shown = [str(row["id"]) for row in answer["subscriptions"]]
+            return answer | {"own_addresses": addresses.own_addresses(connection, user, shown)}
         # every record of this list is one of the first program
         held = store.owner_records(connection, user) if which.provider in (None, store.PROVIDER) else []
         rows: Sequence[Mapping[str, Any]]
@@ -342,7 +342,7 @@ async def get_subscriptions(
         else:
             plain = ordered.page(held, store.place, store.PLACE, before=page_of.before, limit=page_of.limit)
             rows, page = store.rows_for(connection, user, now, plain.rows), (plain.total, plain.extra())
-        answer: dict[str, Any] = {"subscriptions": rows}
+        answer = {"subscriptions": rows}
         if page_of.part is None:
             return answer | {"subscriptions_total": page[0]}
         ids = [str(row["id"]) for row in rows]
@@ -615,6 +615,7 @@ async def get_subscriptions_summary(
     part: str | None = None,
     section: str | None = None,
     provider: str | None = None,
+    holds: str | None = None,
 ) -> Response:
     # `list=one`: the caller's subscriptions of both providers as rows of one source (`onelist`, PR-3381)
     # `skip`, `unloaded` and `cursor` of older clients stay declared - the pipeline refuses an undeclared parameter -
@@ -625,7 +626,7 @@ async def get_subscriptions_summary(
     if found is None:
         params = {"names": names, "since": since, "until": until, "step": step, "ahead": ahead, "variant": variant}
         params |= {"limit": limit, "sort": sort, "before": before}
-        params |= {"part": part, "section": section, "provider": provider}
+        params |= {"part": part, "section": section, "provider": provider, "holds": holds}
         found = _ordered(context, user, summary.checked(params, now), (*params.values(), list), one=one)
     elif found.answer.done():
         return Response(found.answer.result(), media_type="application/json")
@@ -663,9 +664,7 @@ def _ordered(
             return _json(summary.part_page(begun.part, inputs.rows, holds, now))
         body = summary.compute(inputs, begun, now)
         if holds is not None:
-            if query.page is not None:
-                holds = {**holds, "orgs": holds["orgs"][: query.page.limit], "orgs_total": len(holds["orgs"])}
-            body["urgency_holds"] = holds
+            body["urgency_holds"] = holds if query.holds is None else summary.first_holds(holds, query.holds)
         return _json(body)
 
     return orders.place(context, user, asked, answer)
@@ -1042,15 +1041,18 @@ async def get_org_subscriptions(
     number; with `part` (`subscriptions`, `program_records`) one page of that list alone with `next_before` and
     `total`. A page reads only its own rows. With `part` `records=sealed` adds `records` and `addresses` of the
     page's rows alone. `need=1`, `state` and `sort` (`attention`, `waiting`; `choice`) go with `limit` or `part`: they
-    choose and order the rows of the lists, never the figures and requests beside them. None of them goes with
-    `list=one`, whose list is whole."""
+    choose and order the rows of the lists, never the figures and requests beside them.
+
+    With `list=one` they all hold for the one list (`onelist.paged`), which has the one part `subscriptions`: `limit`
+    also names `primary_held` (whether the organization holds its primary subscription of the second program, listed or
+    not) and with `sort` `waiting_total`, and `records` and `addresses` are those of the listed rows."""
     user, found, now = user_id(principal), path_id(org), context.clock()
     root, session = context.config.platform_root_key, session_paired(principal)
     if records not in (None, "sealed"):
         raise HubError("request_invalid", detail={"pointers": ["/records"]})
     sealed, one = records == "sealed", onelist.asked(list)
-    wanted = ordered.asked(orgowned.PARTS, part=part, before=before, limit=limit)
-    _whole(wanted, one=one)
+    parts = orgowned.PARTS[:1] if one else orgowned.PARTS
+    wanted = ordered.asked(parts, part=part, before=before, limit=limit)
     asked = _choice(wanted, (choice.ATTENTION, choice.WAITING), need=need, state=state, sort=sort)
     # a login of the second program can only be started with `multi_agent` on, so only then one of its records asks
     programs = context.config.features.enabled(MULTI_AGENT)
@@ -1068,13 +1070,21 @@ async def get_org_subscriptions(
         lists: dict[str, Any]
         read: onelist.Read | None = None
         if wanted is not None:
-            lists = orgowned.limited(
-                held, kas, wanted, lambda kept: store.rows_for(connection, found, now, kept), asked
-            )
+            if one:
+                lists = onelist.paged(held, onelist.reader(connection, found, now), wanted, asked)
+                if wanted.part is None:
+                    second = any(item.primary and item.kind != KIND for item in held)
+                    lists |= {"kas": kas[0] if kas else None, "primary_held": second}
+                else:
+                    lists["part"] = wanted.part
+            else:
+                lists = orgowned.limited(
+                    held, kas, wanted, lambda kept: store.rows_for(connection, found, now, kept), asked
+                )
             if wanted.part is not None:
                 if sealed:
                     ids = {str(row["id"]) for row in lists[wanted.part] if "id" in row}
-                    kept = [item for item in held if item.kind == KIND and str(item.id) in ids]
+                    kept = [item for item in held if (one or item.kind == KIND) and str(item.id) in ids]
                     lists["records"] = onelist.sealed(kept)
                     lists["addresses"] = addresses.org_addresses(connection, found, sorted(ids))
                 return lists, []
@@ -1088,7 +1098,11 @@ async def get_org_subscriptions(
         due = orgowned.rotation_due(connection, found, root)
         platform = platform_state(connection, root)
         asking, unchecked = summary.org_asking(connection, found, platform, now, programs=programs, found=read)
-        if sealed:
+        if sealed and one and wanted is not None:
+            ids = {str(row["id"]) for row in lists["subscriptions"]}
+            lists["records"] = onelist.sealed([item for item in held if str(item.id) in ids])
+            lists["addresses"] = addresses.org_addresses(connection, found, sorted(ids))
+        elif sealed:
             lists["records"] = onelist.sealed([item for item in held if one or item.kind == KIND])
             lists["addresses"] = addresses.org_addresses(connection, found)
         shown = None if wanted is None else wanted.limit

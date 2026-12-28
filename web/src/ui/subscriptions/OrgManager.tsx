@@ -1,7 +1,8 @@
 // The subscriptions of an organization of both providers on "Manage subscriptions" (ADR-1892, ADR-1882 as amended
 // on 2026-12-25; the twin of `agent-platform subscriptions org` with `add`, `login`, `rename`, `note`, `logout`,
-// `remove` and `transfer`): one list of the first ones that need attention - as many as the own list leaves room for
-// (`rows`), so the page stays a calm one -, whatever their provider, each the same row and
+// `remove` and `transfer`): one list of the first ones in the hub's order, what waits for a person first - as many as
+// the own list leaves room for (`rows`), so the page stays a calm one, and never more than ten read -, whatever their
+// provider, each the same row and
 // actions as an own subscription (`SubscriptionCard`), "Add a subscription" for either provider and "Show all {n}" to
 // the full list. Shown only to an active admin of an organization while the hub has `org_subscriptions` on
 // (`useAdminOrgs`); with several organizations one is chosen first, in a line that opens on request, and only that one
@@ -23,6 +24,7 @@ import {
   LoadState,
   managedKey,
   ManagedRow,
+  MoreLine,
   useLoaded,
   useShortList,
 } from './managed';
@@ -32,13 +34,15 @@ import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/subscription-login';
 
-/** The organization's subscriptions, read when shown, on `reload` and after every move (`round`). */
+/** The organization's subscriptions, or with `first` the first ones, read when shown, on `reload` and after every move
+ *  (`round`). */
 export function useOrgManaged(
   org: string,
+  first: boolean,
   round = 0,
 ): { readonly state: Loaded<OrgManaged>; readonly reload: () => void } {
   const { app } = useAppEnv();
-  const load = useCallback(() => loadOrgManaged(app.tasks, org), [app, org]);
+  const load = useCallback(() => loadOrgManaged(app.tasks, org, first), [app, org, first]);
   const { state, reload } = useLoaded(load);
   const read = useRef(round);
   useEffect(() => {
@@ -82,10 +86,12 @@ function OrgList({
   readonly onMoved: () => void;
 }) {
   const { t } = useI18n();
-  const { state, reload } = useOrgManaged(org, round);
+  const { state, reload } = useOrgManaged(org, true, round);
   const [adding, setAdding] = useState(false);
   const found = foundOf(state);
   const { count, shown, limit } = useShortList(found?.items, room, reload, onMoved);
+  const total = found?.numbers?.total ?? null;
+  const waiting = found?.numbers?.waiting ?? null;
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="orgmanage.org" data-org={org}>
       {/* what the organization holds decides how the second provider's login is named, so the form waits for the list */}
@@ -114,7 +120,7 @@ function OrgList({
       <LoadState state={state} reload={reload} testId="orgmanage" />
       {found !== null && count === 0 && <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>}
       {count > 0 && (
-        <Overview total={count} limit={limit} allTo={allTo} testId="orgmanage.overview">
+        <Overview total={total} limit={limit} allTo={allTo} testId="orgmanage.overview">
           {limit > 0 && (
             <OverviewList
               items={shown}
@@ -125,6 +131,7 @@ function OrgList({
               testId="orgmanage.list"
             />
           )}
+          {total !== null && total > limit && <MoreLine waiting={waiting} testId="orgmanage.order" />}
         </Overview>
       )}
     </div>

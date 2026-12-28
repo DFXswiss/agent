@@ -101,6 +101,11 @@
       "type": "integer",
       "minimum": 0,
       "description": "only in an answer to `part`: every row of the list, exact, the same on every page"
+    },
+    "waiting_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "LISTS-SUBSCRIPTIONS: only with `list=one`, `sort` and `limit` or `part`, without `need` and `state`: how many rows of `subscriptions` have a need with a blocker, so wait for a person; exact, whichever rows the page holds"
     }
   },
   "additionalProperties": false,
@@ -114,7 +119,8 @@
         "own_addresses": {},
         "subscriptions_total": {},
         "shared_total": {},
-        "groups": {}
+        "groups": {},
+        "waiting_total": {}
       },
       "required": [
         "subscriptions"
@@ -132,7 +138,8 @@
         },
         "next_before": {},
         "total": {},
-        "own_addresses": {}
+        "own_addresses": {},
+        "waiting_total": {}
       },
       "required": [
         "part",

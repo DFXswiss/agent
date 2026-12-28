@@ -20,6 +20,7 @@ import { sealed } from '../github/identity-hub';
 import type { Actor } from '../log/world';
 import { TS } from '../log/world';
 import { account, SUMMARY, unchecked, variant } from '../subscriptions/answer';
+import { firstOf } from './first-rows';
 import { orgWorld, refuseOneList } from './org-hub';
 import { body, type Row } from './sub-hub';
 
@@ -155,12 +156,17 @@ export async function manageWorld(options: ManageOptions = {}) {
   t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, (_body, target) => {
     const common = { ...answer, rotation_due: false, owner_requests: { count: 0, subscriptions: [] } };
     if (!older)
-      return {
-        ...common,
-        subscriptions: all(t.org).map(([id, row]) => oneRow(id, row)),
-        kas: null,
-        records: sealedOf(all(t.org)),
-      };
+      return firstOf(
+        {
+          ...common,
+          subscriptions: all(t.org).map(([id, row]) => oneRow(id, row)),
+          kas: null,
+          records: sealedOf(all(t.org)),
+          ...(target.includes('limit=') && { primary_held: of(t.org, true).some(([, row]) => row.primary) }),
+        },
+        target,
+        'subscriptions_total',
+      );
     refuseOneList(target);
     return {
       ...common,
@@ -172,7 +178,7 @@ export async function manageWorld(options: ManageOptions = {}) {
     };
   });
   t.client.on('GET /v1/me/subscriptions', (_body, target) => {
-    if (!older) return { subscriptions: all(me).map(([id, row]) => oneRow(id, row)) };
+    if (!older) return firstOf({ subscriptions: all(me).map(([id, row]) => oneRow(id, row)) }, target, 'total');
     refuseOneList(target);
     return { subscriptions: of(me, false).map(([id, row]) => meta(id, row)) };
   });

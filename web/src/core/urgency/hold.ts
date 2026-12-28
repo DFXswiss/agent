@@ -51,7 +51,10 @@ export interface OrgHolds {
 
 export interface UrgencyHolds {
   readonly thresholds: Readonly<Record<HeldUrgency, number>>;
+  /** The first organizations, the most held tasks first. */
   readonly orgs: readonly OrgHolds[];
+  /** The hub's number of all of them, null from a hub that names every one without their number. */
+  readonly total: number | null;
 }
 
 const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T => list.includes(value as T);
@@ -109,5 +112,6 @@ export function urgencyHolds(value: unknown): UrgencyHolds | null {
   if (!isRecord(value) || !isRecord(value.thresholds) || !Array.isArray(value.orgs)) return null;
   const { low, normal, high } = value.thresholds;
   if (!isPercent(low) || !isPercent(normal) || !isPercent(high)) return null;
-  return { thresholds: { low, normal, high }, orgs: orgHolds(value.orgs) };
+  const total = Number.isInteger(value.orgs_total) ? (value.orgs_total as number) : null;
+  return { thresholds: { low, normal, high }, orgs: orgHolds(value.orgs), total };
 }

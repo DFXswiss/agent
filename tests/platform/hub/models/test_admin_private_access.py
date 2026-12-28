@@ -749,6 +749,18 @@ def test_a_session_of_the_private_organization_is_held_and_released_by_the_figur
     asked = {"part": "urgency_holds", "limit": "1"}
     page = keys.bill.scene.writer.browser.get("/v1/me/subscriptions/summary", params=asked).json()
     assert (page["entries"], page["total"]) == (summary.json()["urgency_holds"]["orgs"][:1], len(counted))
+    # the summary with at most one of them names the same first one, their number and the cursor of the next page
+    first = keys.bill.scene.writer.browser.get("/v1/me/subscriptions/summary", params={"holds": "1"}).json()
+    listed = first["urgency_holds"]
+    assert listed == {
+        **summary.json()["urgency_holds"],
+        "orgs": page["entries"],
+        "orgs_total": page["total"],
+        "next_before": page["next_before"],
+    }
+    behind = {"part": "urgency_holds", "before": listed["next_before"]}
+    rest = keys.bill.scene.writer.browser.get("/v1/me/subscriptions/summary", params=behind).json()
+    assert listed["orgs"] + rest["entries"] == summary.json()["urgency_holds"]["orgs"]
     # the figure of the admin's organization recovers: both holds end alike once the minimum hold has passed
     _used(keys, record, 10.0)
     released_at = _later(keys, rule.HOLD_MIN.total_seconds() / 60)

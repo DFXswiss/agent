@@ -5,11 +5,13 @@
 // - `loadOrgManaged`: ONE request, the one list with its sealed records (`orgList`), then every record of that answer
 //   opened here with the organization's key (`orgKeys`, `entryFrom`), whatever its provider. A record is a
 //   `Subscription` like an own one with its organization (`owned`); one that does not open is `unverifiable` with its
-//   code, or `unchecked` while a log it needs is missing. No token leaves this module.
+//   code, or `unchecked` while a log it needs is missing. No token leaves this module. The landing page reads the
+//   first ones alone (`first`, `orgFirst`): at most ten, what waits for a person first, with the hub's numbers of all.
 // - Two logins of the second provider with one account share one quota, which the hub cannot see (`sameAccount`): the
-//   later row names the earlier one (`owned.sameAs`). A login learns its account only at the provider, so once it ended
-//   `refuseSameAccount` compares it and takes a second login of one account back (ADR-1882, "One account, one record");
-//   the records that do not open here were not compared, and it names them (`NotCompared`).
+//   later row names the earlier one (`owned.sameAs`), among the rows that were read. A login learns its account only
+//   at the provider, so once it ended `refuseSameAccount` compares it and takes a second login of one account back
+//   (ADR-1882, "One account, one record"); the records that do not open here were not compared, and it names them
+//   (`NotCompared`).
 // - `renameManaged`, `noteManaged` and `logoutManaged` change an own subscription and an organization's of either
 //   provider alike (`changeSubscription` of `credentials/subscriptions.ts`).
 import { orgKeys } from '../credentials/orgkeys';
@@ -17,6 +19,7 @@ import {
   changeSubscription,
   type Edit,
   entryFrom,
+  type FirstNumbers,
   listedProvider,
   logoutSubscription,
   type Meta,
@@ -34,7 +37,7 @@ import { isRecord } from '../registry';
 import { type RequestsContext, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
 import { programEmail } from './addresses';
-import { orgList, sealedRecords } from './onelist';
+import { orgFirst, orgList, sealedRecords } from './onelist';
 
 /** Where the user ends a login of the second provider there (the platform cannot; `PROGRAM_REVOKE_AT` of the
  *  agent tool). */
@@ -66,6 +69,8 @@ export const sameAccount = (one: ProgramAccount, other: ProgramAccount): boolean
 export interface OrgManaged {
   readonly org: string;
   readonly items: readonly Subscription[];
+  /** Only for the first ones: the hub's numbers of all. */
+  readonly numbers?: FirstNumbers;
   /** The organization holds its primary subscription of the second provider. */
   readonly primaryHeld: boolean;
   /** A former holder still has the organization's key: an admin rotates it. */
@@ -100,9 +105,11 @@ export function orgRows(body: Record<string, unknown>): OrgRow[] {
   );
 }
 
-/** The organization's subscriptions of both providers as its admin manages them (module comment). */
-export async function loadOrgManaged(context: RequestsContext, org: string): Promise<OrgManaged> {
-  const body = await orgList(context, org);
+/** The organization's subscriptions of both providers as its admin manages them (module comment), or with `first` the
+ *  first ones. */
+export async function loadOrgManaged(context: RequestsContext, org: string, first = false): Promise<OrgManaged> {
+  const page = first ? await orgFirst(context, org) : null;
+  const body = page === null ? await orgList(context, org) : page.body;
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || typeof body.rotation_due !== 'boolean')
     throw new HubError('unavailable', 200);
   const rows = orgRows(body);
@@ -124,7 +131,12 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
   return {
     org,
     items,
-    primaryHeld: rows.some((row) => row.provider === 'openai' && row.primary),
+    ...(page !== null && { numbers: { total: page.total, waiting: page.waiting } }),
+    // the first rows need not name the primary one, so the hub says it beside them
+    primaryHeld:
+      typeof body.primary_held === 'boolean'
+        ? body.primary_held
+        : rows.some((row) => row.provider === 'openai' && row.primary),
     rotationDue: body.rotation_due,
   };
 }

@@ -203,6 +203,7 @@
     "sublimits.left-out": "state",
     "subscription-login.batch.most": "state",
     "subscription-login.batch.no-device": "error",
+    "subscription-login.first.order": "state",
     "subscription-login.login-cli-missing": "error",
     "subscription-login.mailbox.invalid": "error",
     "subscription-login.mailbox.valid": "state",
