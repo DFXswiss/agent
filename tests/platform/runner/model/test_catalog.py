@@ -152,6 +152,7 @@ def _price(**values: object) -> Callable[[dict[str, Any]], None]:
         (_broken(lambda d: d["models"][ASTRA]["long_context_price"].update(above_input_tokens=0)), "models"),
         (_broken(lambda d: d["models"][ASTRA]["long_context_price"].update(input=-1)), "models"),
         (_broken(lambda d: d["models"][ASTRA]["long_context_price"].update(extra=1)), "models"),
+        (_broken(lambda d: d["models"][ASTRA].pop("price_per_mtok")), "models"),  # a step without its ordinary price
         (_broken(lambda d: d["access"].pop("api_key")), "access/api_key"),
         (_broken(lambda d: d["access"]["platform"].__setitem__("allowed", "x")), "access/platform"),
         (_broken(lambda d: d["access"]["platform"].__setitem__("default", PRO + "x")), "access/platform"),

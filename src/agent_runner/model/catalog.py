@@ -9,7 +9,8 @@ maximum output and the list prices in USD per million tokens.
 
 - `parse_catalog(data)` checks what the runner relies on and raises `model_catalog_invalid` naming the first bad place
   (`version`, `root`, `models`, `access/<kind>`): every allowed model is listed under `models`, a default is allowed,
-  the platform has a default. Prices are optional for the runner (a model without prices costs 0 at list price).
+  the platform has a default. Prices are optional for the runner (a model without prices costs 0 at list price), but
+  `long_context_price` stands only beside `price_per_mtok`, as in the schema.
 - `load_catalog(path)`: the file at `path`, else the packaged catalog.
 - `list_cost_micro_usd(model, tokens)`: the list price of one request in micro-USD (05 section 10.4 `list_price` and
   `subscription_equivalent`): `input`, `output`, `cache_read` and `cache_write` tokens times their price per million
@@ -172,11 +173,12 @@ def parse_catalog(data: object) -> Catalog:
         if not isinstance(info, dict):
             raise CatalogInvalid(where)
         _model_id(model, where)
+        price = _price(info.get("price_per_mtok"), where)
+        long_context = _long_context(info.get("long_context_price"), where)
+        if long_context is not None and price is None:
+            raise CatalogInvalid(where)
         models[model] = ModelInfo(
-            _int(info.get("context_window"), where),
-            _int(info.get("max_output"), where),
-            _price(info.get("price_per_mtok"), where),
-            _long_context(info.get("long_context_price"), where),
+            _int(info.get("context_window"), where), _int(info.get("max_output"), where), price, long_context
         )
     access: dict[str, AccessPolicy] = {}
     for kind in ACCESS_KINDS:
