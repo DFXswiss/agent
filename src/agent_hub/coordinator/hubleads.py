@@ -85,8 +85,9 @@ def put(
 ) -> dict[str, Any]:
     """`PUT /v1/workgroups/{wg}/hub-leads` in the caller's transaction (module docstring), which runs in READ COMMITTED
     as every append to the audit chain does. It locks nothing until it changes something: the checks and the stored
-    value are plain reads, and a refusal or the same value again (`unchanged`) answers from them alone, so it never waits
-    for an append to the organization's log, which holds the organization's row from its first check to its commit.
+    value are plain reads, and a refusal or the same value again (`unchanged`) answers from them alone, so it never
+    waits for an append to the organization's log, which holds the organization's row from its first check to its
+    commit.
 
     A change takes the global audit lock (`agent_hub.audit.chain.wait_audit_lock`, the lock `append_audit` takes in this
     transaction anyway, so it is taken once) and reads the admin right, the archived state and the stored value again
@@ -95,9 +96,9 @@ def put(
     (`agent_hub.orgs.append.persist_range`), so it holds the audit lock at its commit: one that committed before is seen
     by the second read, and one still running commits after this change and stands after it in the audit chain. Of two
     changes at once the second reads the first one's value under the lock, writes nothing and answers it. No row is
-    locked before the audit lock, so the lock order of the audit chain holds. `session`: the caller is an agent that acts
-    as a session (`modes.choice.session_agent`), refused once the right is checked, as `PUT /v1/orgs/{org}/merge-rules`
-    does."""
+    locked before the audit lock, so the lock order of the audit chain holds. `session`: the caller is an agent that
+    acts as a session (`modes.choice.session_agent`), refused once the right is checked, as
+    `PUT /v1/orgs/{org}/merge-rules` does."""
     org = rights.wg_org(connection, wg)
     if org is None:
         raise HubError("not_found")

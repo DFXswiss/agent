@@ -24,7 +24,7 @@ from agent_hub.orgs import rights
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.release.test_release_timing import CALLS, _measure
@@ -43,13 +43,13 @@ SELECT %(wg)s, m.principal_id, 'write', 1 FROM hub.org_member m WHERE m.org_id =
 SEEDED = ("hub.wg", "hub.wg_hub_leads", "hub.org_member", "hub.wg_access")
 
 
-def _seed(checkpoints: Checkpoints, migrated_db: HubDatabase) -> None:
-    desk = checkpoints.outbox.desk
+def _seed(ops: Ops, migrated_db: HubDatabase) -> None:
+    desk = ops.desk
     named = {
         "org": desk.org,
         "wg": desk.wg,
-        "admin": checkpoints.scene.admin.id,
-        "now": checkpoints.outbox.hub.clock(),
+        "admin": ops.scene.admin.id,
+        "now": ops.hub.app.state.hub.clock(),
         "workgroups": WORKGROUPS,
         "members": MEMBERS,
     }
@@ -60,10 +60,10 @@ def _seed(checkpoints: Checkpoints, migrated_db: HubDatabase) -> None:
     quiet(migrated_db, *SEEDED)
 
 
-def _timer(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Timer:
+def _timer(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> Timer:
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
-    app = checkpoints.outbox.hub.app
+    app = ops.hub.app
     timer = Timer(app.middleware_stack)
     monkeypatch.setattr(app, "middleware_stack", timer)
     return timer
@@ -78,11 +78,11 @@ def _within(measured: dict[str, list[float]]) -> None:
 
 @pytest.mark.timing
 def test_every_request_of_the_setting_stays_below_100_ms(
-    checkpoints: Checkpoints, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _seed(checkpoints, migrated_db)
-    timer = _timer(checkpoints, monkeypatch)
-    scene, desk = checkpoints.scene, checkpoints.outbox.desk
+    _seed(ops, migrated_db)
+    timer = _timer(ops, monkeypatch)
+    scene, desk = ops.scene, ops.desk
     path = f"/v1/workgroups/{desk.wg}/hub-leads"
     current = {"enabled": False}
 
@@ -106,7 +106,7 @@ def test_every_request_of_the_setting_stays_below_100_ms(
         "PUT hub-leads (the same value)": _measure(timer, same),
         "PUT hub-leads (refused)": _measure(timer, refused),
     }
-    with checkpoints.outbox.hub.pool.connection() as holder, holder.transaction(force_rollback=True):
+    with ops.hub.pool.connection() as holder, holder.transaction(force_rollback=True):
         # an append to the organization's log holds this row from its first check to its commit
         holder.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (UUID(desk.org),))
         measured["PUT hub-leads (a change, the organization's row held)"] = _measure(timer, change)
@@ -115,11 +115,9 @@ def test_every_request_of_the_setting_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_setting_stays_below_100_ms(
-    checkpoints: Checkpoints, migrated_db: HubDatabase
-) -> None:
-    _seed(checkpoints, migrated_db)
-    scene, desk, hub = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub
+def test_every_statement_of_the_setting_stays_below_100_ms(ops: Ops, migrated_db: HubDatabase) -> None:
+    _seed(ops, migrated_db)
+    scene, desk, pool, clock = ops.scene, ops.desk, ops.hub.pool, ops.hub.app.state.hub.clock
     org, wg, admin, reader = UUID(desk.org), UUID(desk.wg), UUID(scene.admin.id), UUID(scene.reader.id)
     statements: dict[str, Callable[[psycopg.Connection[Any]], object]] = {
         "the workgroup's organization (`rights.wg_org`)": lambda c: rights.wg_org(c, wg),
@@ -128,10 +126,10 @@ def test_every_statement_of_the_setting_stays_below_100_ms(
         "archived (`rights.wg_archived`)": lambda c: rights.wg_archived(c, wg),
         "the stored value (`hubleads._ROW`)": lambda c: c.execute(hubleads._ROW, (wg,)).fetchone(),
         "the audit lock, free (`wait_audit_lock`)": wait_audit_lock,
-        "the write (`hubleads._WRITE`)": lambda c: c.execute(hubleads._WRITE, (wg, org, True, admin, hub.clock())),
+        "the write (`hubleads._WRITE`)": lambda c: c.execute(hubleads._WRITE, (wg, org, True, admin, clock())),
     }
     measured: dict[str, list[float]] = {}
-    with hub.pool.connection() as connection:
+    with pool.connection() as connection:
         for name, run in statements.items():
             found = measured.setdefault(name, [])
             for _ in range(CALLS):
