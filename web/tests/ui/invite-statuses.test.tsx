@@ -146,29 +146,14 @@ describe('the inviter’s invitation list at volume', () => {
     expect(rows()).toHaveLength(0);
   });
 
-  it('orders the invitations by title, status and expiry, an accepted one without an expiry last', async () => {
+  it('shows the invitations in the order of the hub, without an order of these ten', async () => {
     const client = new FakeClient();
     paged(client, [hint(id(5), { status: 'opened' }), hint(id(4), { status: 'registered' }), ACC_A], 100);
-    const state = logState();
-    // the expiry is the signed entry's: the registered one ends first
-    const sooner = { ...state.invites.get(id(4))!, expires: formatTime(NOW + 1_800_000) };
-    show(client, { ...state, invites: new Map(state.invites).set(id(4), sooner) } as unknown as OrgState);
+    show(client);
     const statuses = () => [...rows()].map((row) => row.getAttribute('data-status'));
     await waitFor(() => expect(statuses()).toEqual(['opened', 'registered', 'accepted']));
-    const orderBy = (column: string) =>
-      fireEvent.click(
-        screen.getAllByTestId('members.invites.rows.sort').find((head) => head.getAttribute('data-column') === column)!,
-      );
-    // Accepted, Account created, Link opened
-    orderBy('status');
-    expect(statuses()).toEqual(['accepted', 'registered', 'opened']);
-    orderBy('expires');
-    expect(statuses()).toEqual(['opened', 'registered', 'accepted']);
-    orderBy('expires');
-    expect(statuses()).toEqual(['registered', 'opened', 'accepted']);
-    // "Invitation for Bob" before the ones without a name
-    orderBy('invitation');
-    expect(statuses()[0]).toBe('accepted');
+    // the orders by title, status and expiry are the list page's, once it is read whole
+    expect(screen.queryByTestId('members.invites.rows.sort')).toBeNull();
   });
 
   it('says "no open invitations" when every listed one is accepted and keeps the rows after a failed revocation', async () => {

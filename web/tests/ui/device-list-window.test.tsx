@@ -107,7 +107,10 @@ describe('every device', () => {
     const row = await screen.findByTestId('devices.retired.item');
     expect(row).toHaveAttribute('data-device', dev1);
     expect(within(row).getByTestId('devices.retired.reason')).toHaveTextContent('broken');
-    expect(targets(w, 'devices')).toEqual([`/v1/orgs/${w.org}/devices?retired=only&limit=200`]);
+    // the list asks the hub for them alone; the other read is the one that labels an admin's unnamed devices
+    expect(targets(w, 'devices').filter((target) => target.includes('retired='))).toEqual([
+      `/v1/orgs/${w.org}/devices?retired=only&limit=200`,
+    ]);
   });
 
   it('keeps the retired devices from a member who is no admin', async () => {

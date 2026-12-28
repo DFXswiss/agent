@@ -335,7 +335,7 @@ describe('AgentsSection', () => {
     await waitFor(() => expect(release).not.toBeNull());
     act(() => release!());
     await waitFor(() => expect(screen.queryByTestId('agents.dialog')).toBeNull());
-    expect(screen.getAllByTestId('agents.item')).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByTestId('agents.item')).toHaveLength(1));
     await act(async () => {
       fireEvent.click(screen.getByTestId('agents.disconnect-all'));
     });

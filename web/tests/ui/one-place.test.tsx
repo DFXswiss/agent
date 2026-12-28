@@ -301,6 +301,11 @@ const ROWS: Readonly<Record<string, string>> = {
 
 /** View components rendered by several modules, with why that is one place. */
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
+  // the ten rows of a list of the cost monitoring with the link to their list page (ADR-1010)
+  CostList: {
+    modules: ['src/ui/screens/costs/CostsPersonScreen.tsx', 'src/ui/screens/costs/CostsScreen.tsx'],
+    reason: 'the frame of a list: the people and tasks of the organization, and the tasks of one person',
+  },
   // the frame of one provider's plans on the assumptions page of the AI value overview (ADR-1164)
   ProviderGroup: {
     modules: ['src/ui/screens/costs/value/parts.tsx', 'src/ui/screens/costs/value/prices.tsx'],
@@ -674,6 +679,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     // the way back of the list of the organizations' subscriptions that wait for an admin
     'src/ui/screens/subscriptions/OrgSubscriptionsScreen.tsx',
+    // the way back of the list of the organizations that hold a task by its urgency
+    'src/ui/screens/subscriptions/UrgencyHoldsScreen.tsx',
     // a notification that names no subscription
     'src/ui/screens/notifications/useOpen.ts',
     // the account menu of the header (the DFX Work design's shell): "AI subscriptions"
@@ -696,6 +703,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/subscriptions/ProviderList.tsx',
     // `loginPath` as well; the card links only the subscription of the own sessions, whose place is "Model access"
     'src/ui/subscriptions/SubscriptionCard.tsx',
+    // the rows of the list before the figures of an older hub are there
+    'src/ui/subscriptions/UnfiguredList.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -717,6 +726,7 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/subscriptions/ProviderList.tsx',
     // the way back of its full list
     'src/ui/subscriptions/SubscriptionManager.tsx',
+    'src/ui/subscriptions/UnfiguredList.tsx',
   ],
   '/subscriptions/access': [
     'src/ui/screens/home/Actions.tsx',
@@ -727,12 +737,15 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/subscriptions/SubscriptionCard.tsx',
     // the way back of the full list of the organizations' KAS logins
     'src/ui/settings/sections/credentials/OrgKas.tsx',
+    'src/ui/subscriptions/UnfiguredList.tsx',
   ],
   // the attention action "Connect", and the stored-credentials list's link of the Telegram bot to its one place, the
   // section "Telegram" (through the settings pages' `pagePath` and `sectionAnchor`, resolved by `pageLinks`)
   '/settings/connections': [
     'src/ui/screens/home/Actions.tsx',
     'src/ui/settings/sections/credentials/CredentialList.tsx',
+    // the way back of the list of the mailboxes
+    'src/ui/settings/sections/mailboxes/MailboxesScreen.tsx',
   ],
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
@@ -872,10 +885,7 @@ const SHOWN = '/o/:org?show=';
  *  itself, in the shared shell without a way back (06-web.md section 12.3c). */
 const LIST_ROUTES: Readonly<Record<string, string>> = {
   '/o/:org/audit': 'src/ui/screens/audit/AuditScreen.tsx',
-  '/notifications': 'src/ui/screens/notifications/NotificationsScreen.tsx',
-  '/o/:org/starts': 'src/ui/screens/starts/StartsScreen.tsx',
   '/o/:org/workgroups': 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
-  '/o/:org/github': 'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx',
 };
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,

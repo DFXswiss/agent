@@ -4719,7 +4719,7 @@ all still shown, in these places:
   Since ADR-3033 a platform device whose label is missing or nothing but hardware is named by the host name the hub serves (`host_name`), so devices of one model read apart without a number; a hardware-only label then stays the title of the link and the value "Label" on the device's page, and the hardware name the value "Hardware" there.
   A hardware name that is only the host name is no hardware: it stands neither below the name nor as the hardware on the device's page.
   The search and the order by name on the full list use the shown name; "· no. n" remains only for names that are truly equal.
-  The number of a device whose host name or hardware name is shown is the hub's `name_number`, counted over all listed devices, so a page that reads a few devices names each as the full list does.
+  The number of a device whose host name or hardware name is shown, also as its label, is the hub's `name_number`, counted over all listed devices, so a page that reads a few devices names each as the full list does.
   The hub cannot open the labels, so a device keeps that number when others of its hardware name have a label; devices of one label are numbered by the client among those the page read.
   **One state**: a row shows exactly one state label, the hub's `status.state` in words: "Online", "Restricted", "Paused" or "Offline" ("Online", "Eingeschränkt", "Pausiert", "Offline").
   No second label stands beside it: what made the state - offline, paused, low capacity, the runner below the minimum version, a device state other than active, not reachable by its newest sample - are the hub's `status.reasons`.

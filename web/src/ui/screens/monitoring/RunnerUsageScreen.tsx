@@ -12,7 +12,7 @@ import {
   DEFAULT_CAPACITY_RANGE,
   loadRunnerUsage,
   type RunnerPerson,
-  type RunnerUsage,
+  type RunnerUsage as RunnerUsageAnswer,
 } from '../../../core/monitoring/capacity';
 import { LIMIT, type ListPage } from '../../../core/org/pages';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
@@ -45,7 +45,7 @@ const personKey = (person: RunnerPerson): string => person.userId;
 function useRunnerPages(org: string, range: string) {
   const { app } = useAppEnv();
   const [turn, setTurn] = useState(0);
-  const [newest, setNewest] = useState<RunnerUsage | null>(null);
+  const [newest, setNewest] = useState<RunnerUsageAnswer | null>(null);
   const reload = useCallback(() => setTurn((value) => value + 1), []);
   useFreshReload(app.store, reload, POLL_MS);
   const read = useCallback(

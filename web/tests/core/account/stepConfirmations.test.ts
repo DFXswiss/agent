@@ -97,7 +97,7 @@ describe('the open confirmations', () => {
     await loadConfirmations({ request }, 'b', 10);
     expect(request.mock.calls.map(([method, target]) => [method, target])).toEqual([
       ['GET', '/v1/me/step-confirmations?limit=10'],
-      ['GET', '/v1/me/step-confirmations?limit=10&before=b'],
+      ['GET', '/v1/me/step-confirmations?before=b&limit=10'],
     ]);
   });
 });

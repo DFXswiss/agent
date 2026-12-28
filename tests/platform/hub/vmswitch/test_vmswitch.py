@@ -118,11 +118,13 @@ def test_a_row_reads_the_first_outdated_vms_with_their_number(outbox: Outbox) ->
     reader, path = outbox.scene.reader, f"/v1/workgroups/{outbox.desk.wg}"
     whole = reader.browser.get(path).json()
     assert "outdated_total" not in whole
-    assert len(whole["devices"][0]["vms"]) == 3
+    # the whole answer names every device of the workgroup, also those without a VM
+    [listed] = [device["vms"] for device in whole["devices"] if device["vms"]]
+    assert len(listed) == 3
     first = reader.browser.get(f"{path}?outdated=1").json()
     [device] = first["devices"]
     [vm] = device["vms"]
-    status = whole["devices"][0]["vms"][0]["upgrade"]
+    status = listed[0]["upgrade"]
     assert (first["outdated_total"], first["members"], vm["vm_id"]) == (2, [], held)
     assert vm["upgrade"] == {
         **status,

@@ -523,7 +523,7 @@ describe('who used how much: the landing page', () => {
     await waitFor(() => expect(t.client.of(USAGE).at(-1)!.target).toContain('period=week'));
     expect(address(router)).toBe('/subscriptions/usage?period=week');
     fireEvent.click(screen.getByTestId('subusage.period.range'));
-    await waitFor(() => expect(t.client.of(USAGE).at(-1)!.target).toContain('period=range&since='));
+    await waitFor(() => expect(t.client.of(USAGE).at(-1)!.target).toContain('period=range&people=8&since='));
     expect(router.state.location.search).toBe(`?period=range&from=${dayOf(NOW - 6 * 86_400_000)}&to=${dayOf(NOW)}`);
     expect(screen.getByTestId('subusage.period.range')).toBeChecked();
     const calls = t.client.of(USAGE).length;
@@ -772,9 +772,10 @@ describe('who used how much: the full list', () => {
     expect(address(router)).toBe('/subscriptions/usage/all');
     expect(allKeys()).toEqual([OTHER]);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
-    // the two filters stand beside the search: by what the hub lists (people or none) and by its flag `own` – no
-    // filter by a fill level of the page's own (rule E-58)
-    expect(screen.queryByTestId('calm.filter.more')).toBeNull();
+    // two filters stand beside the search: by what the hub lists (people or none) and by its flag `own`; the one by a
+    // person is among the further ones – no filter by a fill level of the page's own (rule E-58)
+    expect(screen.queryByLabelText('Used by')).toBeNull();
+    expect(screen.getByTestId('calm.filter.more')).toBeInTheDocument();
     expect(screen.queryByLabelText('Fill level')).toBeNull();
     fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'unused' } });
     expect(address(router)).toBe('/subscriptions/usage/all?use=unused');
@@ -1177,7 +1178,9 @@ describe('who used how much: one subscription', () => {
     const total = await screen.findByTestId('subusage.total');
     expect(total).toHaveTextContent('Total16K tokens');
     expect(within(total).getByTestId('subusage.total.estimated')).toHaveTextContent(/^–$/);
-    expect(t.client.of(USAGE).at(-1)!.target).toContain(`period=range&subscription=${SUB}&since=2026-11-`);
+    const { target } = t.client.of(USAGE).at(-1)!;
+    expect(target).toContain(`period=range&subscription=${SUB}&`);
+    expect(target).toContain('&since=2026-11-');
     expect(screen.getByTestId('subusage.from')).toHaveValue('2026-11-20');
     expect(screen.getByTestId('subusage.to')).toHaveValue('2026-11-21');
     // only the end of the span changes: a valid span is read

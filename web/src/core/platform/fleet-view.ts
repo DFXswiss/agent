@@ -315,7 +315,8 @@ export function deviceOrder(
 // control of the row. A device enrolled later takes the next number, so the numbers of the others stay; only a device
 // that leaves the list moves the numbers of the ones enrolled after it. A page that reads a few devices alone cannot
 // number them, so a device that reads by a name the hub knows (its host name or hardware name) takes the number the hub
-// gives it among all of them (`name_number`), on every page the same.
+// gives it among all of them (`name_number`), on every page the same; so does a device whose label is its hardware
+// name.
 
 //
 // The name column shows only the device's own name: a label that also writes the hardware ("dfx02 Mac Studio M3
@@ -462,7 +463,10 @@ export function deviceNames(
       left.set(key, number - 1);
       const ambiguous = base === null || total.get(key)! > 1;
       const own = ambiguous ? number : null;
-      const shown = source === 'label' || device.name_number === undefined ? own : device.name_number;
+      // a label that is the hardware name reads by the name the hub numbers, so the hub's number tells it apart
+      const byHub =
+        device.host_name === undefined && key === same(device.name_hint ?? null) ? device.name_number : null;
+      const shown = source === 'label' ? (byHub ?? own) : device.name_number === undefined ? own : device.name_number;
       return [device.device_id, { base, source, number: shown, ...(full !== undefined && { full }) }];
     }),
   );

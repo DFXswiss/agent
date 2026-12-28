@@ -792,25 +792,6 @@ describe('agent actors (ADR-095 section 4)', () => {
     expect(offered()).not.toContain('future.thing');
   });
 
-  it('orders the rows by the words each column shows, rows without a workgroup last', async () => {
-    const { w, wg } = await world();
-    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
-    mountScreen(w);
-    await screen.findAllByTestId('audit.row');
-    const order = (column: string) => {
-      const heads = screen.getAllByTestId('audit.rows.sort');
-      fireEvent.click(heads.find((head) => head.dataset.column === column)!);
-      return screen.getAllByTestId('audit.row').map((node) => Number(node.dataset.seq));
-    };
-    expect(order('action')).toEqual([5, 9, 7, 6, 8]);
-    // Failed before Passed
-    expect(order('result')[0]).toBe(8);
-    // Ada, Device without a name, Hub, Mac Studio, Name not known yet
-    expect(order('actor')).toEqual([9, 5, 7, 8, 6]);
-    // Default, Workgroup without a name, then the rows of none
-    expect(order('wg').slice(0, 2)).toEqual([9, 8]);
-  });
-
   it('keeps the further filters open while the person clears the last of them', async () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));

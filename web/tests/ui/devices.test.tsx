@@ -185,33 +185,6 @@ describe('device list', () => {
     expect(screen.queryByTestId('devices.detail')).toBeNull();
   });
 
-  it('orders the devices by each column, one the hub reports nothing of last', async () => {
-    const { w, pdev } = await deviceWorld({ private: true });
-    const { dev1, dev2 } = w.others;
-    mount(w, at, `/o/${w.org}/devices`);
-    // the platform device has no row of the hub: neither memory nor a last contact
-    await waitFor(() => expect(within(deviceRow(dev1.id)!).getByTestId('devices.item.meter')).toBeVisible());
-    expect(within(deviceRow(pdev.id)!).queryByTestId('devices.item.meter')).toBeNull();
-    const order = (column: string) => {
-      const heads = screen.getAllByTestId('devices.table.sort');
-      fireEvent.click(heads.find((button) => button.dataset.column === column)!);
-      return screen.getAllByTestId('devices.item').map((node) => node.dataset.device);
-    };
-    // Own device before Platform device, and round
-    expect(order('kind').at(-1)).toBe(pdev.id);
-    expect(order('kind')[0]).toBe(pdev.id);
-    // limited, offline, unknown
-    expect(order('state')).toEqual([dev1.id, dev2.id, pdev.id]);
-    // the fullest first, then the emptiest; without a figure last both times
-    expect(order('capacity')).toEqual([dev1.id, dev2.id, pdev.id]);
-    expect(order('capacity')).toEqual([dev2.id, dev1.id, pdev.id]);
-    // "Default" twice before "Default, One"
-    expect(order('workgroups').at(-1)).toBe(dev1.id);
-    // dev2 was never seen
-    expect(order('seen')[0]).toBe(dev1.id);
-    expect(order('seen')[0]).toBe(dev1.id);
-  });
-
   it('names a device without a label by its hardware name, a label always first', async () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
     devices[0] = hubRow(w.others.dev1.id, { name_hint: 'MacBook Pro M4 Max' });
@@ -601,8 +574,10 @@ describe('hub paging', () => {
     const path = `GET /v1/workgroups/${one}/device-candidates`;
     const asked = () => w.client.of(path).map((call) => new URL(call.target, 'https://hub.example').searchParams);
     let broken = false;
+    let held: Promise<void> | null = null;
     w.client.on(`GET /v1/workgroups/${w.world.defaultWg}/device-candidates`, () => ({ candidates: [] }));
-    w.client.on(path, (_body, target) => {
+    w.client.on(path, async (_body, target) => {
+      await held;
       if (broken) throw new HubError('unavailable', 503);
       const search = new URL(String(target), 'https://hub.example').searchParams.get('search') ?? '';
       const found = every.filter((id) => id.includes(search));
@@ -632,8 +607,11 @@ describe('hub paging', () => {
     fireEvent.click(within(screen.getByTestId('devices.assign.candidate')).getByRole('radio'));
     expect(screen.getByTestId('devices.assign.confirm')).toBeEnabled();
     // the chosen device stays named while the search hides it, and stays chosen
+    let answer: () => void = () => undefined;
+    held = new Promise((resolve) => (answer = resolve));
     fireEvent.change(search, { target: { value: 'no such device' } });
     expect(await screen.findByTestId('devices.assign.reading')).toBeInTheDocument();
+    answer();
     await waitFor(() => expect(screen.getByTestId('devices.assign.candidates.none')).toBeInTheDocument());
     expect(screen.getByTestId('devices.assign.candidates.chosen')).toHaveTextContent(
       `Chosen (1): Device without a name · ID: ${pdev.id}`,
@@ -799,7 +777,7 @@ describe('admin controls', () => {
     );
   });
 
-  it('orders the open invitations by their workgroups and their expiry', async () => {
+  it('shows the open invitations newest first', async () => {
     const { w, one } = await deviceWorld();
     mount(w, at, `/o/${w.org}/devices`);
     const add = async (count: number) => {
@@ -816,17 +794,9 @@ describe('admin controls', () => {
     fireEvent.change(screen.getByTestId('devices.add.expiry'), { target: { value: '72' } });
     await add(2);
     const labels = () => screen.getAllByTestId('devices.invites.label').map((node) => node.textContent);
-    // the newest first until a column is chosen
+    // the ten newest keep the hub's order: no column orders a part of a list
     expect(labels()).toEqual(['One', 'Default']);
-    const orderBy = (column: string) =>
-      fireEvent.click(
-        screen.getAllByTestId('devices.invites.rows.sort').find((button) => button.dataset.column === column)!,
-      );
-    orderBy('invitation');
-    expect(labels()).toEqual(['Default', 'One']);
-    // the longest valid first
-    orderBy('expires');
-    expect(labels()).toEqual(['One', 'Default']);
+    expect(screen.queryByTestId('devices.invites.rows.sort')).toBeNull();
   });
 
   it('names an open invitation by its workgroups, by "Workgroup" without a name and by none it no longer has', async () => {

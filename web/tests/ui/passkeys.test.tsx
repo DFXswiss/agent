@@ -94,7 +94,7 @@ describe('passkeys section', () => {
     fireEvent.click(addOn('this-device'));
     fireEvent.click(await screen.findByTestId('passkeys.add.confirm'));
     expect(await screen.findByTestId('passkeys.add.notice')).toHaveTextContent('The passkey was added');
-    expect(await screen.findAllByTestId('passkeys.item')).toHaveLength(2);
+    await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(2));
   });
 
   it('says why a passkey was not added: the gesture cancelled, or the authenticator already holds one', async () => {
@@ -154,7 +154,7 @@ describe('passkeys section', () => {
       last_used_at: '2026-12-01T09:30:00.000Z',
       prf_seen: true,
     };
-    hub.override.set('GET /v1/me/passkeys?limit=10', () => ({ passkeys: [row], next_before: null, total: 1 }));
+    hub.override.set('GET /v1/me/passkeys', () => ({ passkeys: [row], next_before: null, total: 1 }));
     // the list is read again with the profile
     await act(async () => void (await app.loadMe()));
     await waitFor(() =>
@@ -179,12 +179,12 @@ describe('passkeys section', () => {
       last_used_at: null,
       prf_seen: true,
     }));
-    hub.override.set('GET /v1/me/passkeys?limit=10', () => ({
-      passkeys: rows.slice(0, 10),
-      next_before: 'next',
-      total: 12,
-    }));
-    hub.override.set('GET /v1/me/passkeys?limit=100', () => ({ passkeys: rows, next_before: null, total: 12 }));
+    hub.override.set('GET /v1/me/passkeys', () => {
+      const { target } = hub.log.findLast((call) => call.target.startsWith('/v1/me/passkeys'))!;
+      return target === '/v1/me/passkeys?limit=10'
+        ? { passkeys: rows.slice(0, 10), next_before: 'next', total: 12 }
+        : { passkeys: rows, next_before: null, total: 12 };
+    });
     await act(async () => router.navigate('/settings/passkeys'));
     await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(12));
     // the newest has the highest number: the hub's total
@@ -438,7 +438,7 @@ describe('the settings page after it and its window are gone', () => {
       }
       // the loads of the recovery-code section and of the security activity are waiting for their answers
       await waitFor(() =>
-        expect(held).toEqual(expect.arrayContaining(['GET /v1/me/bundles/recovery', 'GET /v1/me/audit?limit=100'])),
+        expect(held).toEqual(expect.arrayContaining(['GET /v1/me/bundles/recovery', 'GET /v1/me/audit?limit=10'])),
       );
       expect(screen.getByTestId('passkeys.recovery')).toHaveAttribute('data-status', 'loading');
       view.unmount();

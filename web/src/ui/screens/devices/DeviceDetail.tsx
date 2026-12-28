@@ -70,7 +70,10 @@ const attributesOf = (item: DetailRow): RowAttributes =>
 
 const DetailLine = memo(
   ({ item }: { readonly item: DetailRow }) => (
-    <li {...attributesOf(item)}>{item.kind === 'card' ? <DeviceCard card={item} /> : <TreeRowView item={item} />}</li>
+    // focusable by the page alone: the focus of a warning that ends moves to its device (`LowBadge`)
+    <li tabIndex={-1} {...attributesOf(item)}>
+      {item.kind === 'card' ? <DeviceCard card={item} /> : <TreeRowView item={item} />}
+    </li>
   ),
   (before, after) => sameDetailRow(before.item, after.item),
 );
@@ -112,7 +115,7 @@ export function DeviceDetail(props: { readonly org: string; readonly row: Device
 /** The card alone, above the list of the device's VMs on its page (inside a `TreeContext`). */
 export function DeviceHead({ card }: { readonly card: CardRow }) {
   return (
-    <div {...cardAttributes(card)}>
+    <div tabIndex={-1} {...cardAttributes(card)}>
       <DeviceCard card={card} />
     </div>
   );

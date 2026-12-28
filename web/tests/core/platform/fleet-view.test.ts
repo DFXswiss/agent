@@ -509,6 +509,18 @@ describe('the name of a device', () => {
     ]);
   });
 
+  it('gives a device whose label is its hardware name the number of the hub, whatever the order of the page', () => {
+    const devices = listed([
+      { name_hint: 'Mac mini M4', name_number: 1 },
+      { name_hint: 'Mac mini M4', name_number: 2 },
+    ]);
+    const labels = new Map([[devices[1]!.device_id, 'mac mini m4']]);
+    for (const order of [devices, [...devices].reverse()]) {
+      const shown = deviceNames(order, labels);
+      expect(devices.map((device) => shown.get(device.device_id)!.number)).toEqual([1, 2]);
+    }
+  });
+
   it('keeps the numbers of the devices when a newer one of the same name is enrolled', () => {
     const before = deviceNames(listed([{ name_hint: 'Mac mini M4' }, { name_hint: 'Mac mini M4' }]), new Map());
     expect([before.get(DEVICE)!.number, before.get(OTHER)!.number]).toEqual([2, 1]);
