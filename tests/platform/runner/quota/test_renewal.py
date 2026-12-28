@@ -70,7 +70,7 @@ def login(token: str = TOKEN, refresh: str | None = REFRESH, **extra: Any) -> di
     return body
 
 
-SET_BY_THE_OWNER = {
+SET_BY_THE_OWNER: dict[str, Any] = {
     "name": "Mine",
     "note": "Kept",
     "use": {"pool": False, "orgs": ["0190f0f0-0000-7000-8000-0000000000a1"]},

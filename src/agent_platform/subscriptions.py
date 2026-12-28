@@ -198,7 +198,7 @@ from agent_platform.devicereq import (
 )
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
-from agent_platform.hub import may_have_taken_effect, rate_pause
+from agent_platform.hub import may_have_taken_effect, rate_pause, segment
 from agent_platform.orgs import find_org
 from agent_platform.reader import excluded
 from agent_platform.resign import Resigner, left

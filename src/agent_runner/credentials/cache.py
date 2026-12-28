@@ -393,7 +393,7 @@ async def verify_record(context: Any, owner: str, kind: str, record: object) -> 
     return header, key
 
 
-async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None) -> dict[str, Any] | None:
+async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
     """Fetch, verify and cache one record; None after a `404` (purged). Hub refusals other than `404` and transport
     errors propagate; a refused record raises `RecordRefused` (logged and counted).
 

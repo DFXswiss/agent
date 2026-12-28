@@ -172,7 +172,8 @@ def test_without_the_write_path_the_provider_is_never_asked(store_dsn: str, monk
 
 def test_a_due_login_is_stored_before_it_is_written(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(env: Env, endpoint: Endpoint) -> None:
-        kept = {"name": "Mine", "note": "Kept", "email": "own@example.com"}  # what a renewal writes again unchanged
+        # what a renewal writes again unchanged
+        kept: dict[str, Any] = {"name": "Mine", "note": "Kept", "email": "own@example.com"}
         base = add(env, login(**kept))
         new = jwt({"exp": EXP})
         endpoint.answers.append(tokens(access=new))

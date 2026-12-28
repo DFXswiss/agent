@@ -17,7 +17,7 @@
         },
         {
           "type": "array",
-          "description": "only with the query list=one (PR-3381): every subscription of the owner, of both providers, newest change first, at most 200 further ones of each and one primary record",
+          "description": "only with the query list=one (PR-3381): every subscription of the owner, of both providers, newest change first, at most 200 of each",
           "items": {
             "$ref": "objects.json#/$defs/one_subscription"
           },
