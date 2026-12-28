@@ -6,6 +6,7 @@ ADR-027 section 3 (additive).
 
 - `operation_waiting.reason` adds `vm_room`: the start of the operation's VM (`test.run`, `workvm.request`, `browser.open`) waits for room.
   `message` starts with the sentence of the hub's last `held_back` (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the reason with the figures of disk, memory and cores.
+  For a `test.run` the hub places on a device (ADR-1776) it names the hub's reason and the cores, memory and disk the run needs, without a device's figures.
   `until` is the time the platform ends the wait when no room came free; until then it asks again by itself.
 - The guest's change file is `src/agent_guest/contract_changes/VM-ROOM-WAITING.json` (ADR-491).
   The runner sends this reason only to a guest with that change (`guest_features.VM_ROOM_WAITING`); an older guest gets the `pending` answer without `waiting`, as before.

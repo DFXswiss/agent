@@ -31,12 +31,9 @@ WEBAUTHN = {
 EXCEPTED = WEBAUTHN | {
     ("POST", "/v1/workgroups/{wg}/release-approvals"),
     ("POST", "/v1/vnc/{request}/passes"),
-    ("POST", "/v1/orgs/{org}/person-acts"),
-    ("PUT", "/v1/me/github-account"),
 }
-"""The WebAuthn ceremonies, the release approval of ADR-1821, which is the person's get() ceremony, the pass to a
-sandbox's screen (ADR-106 section 3a), which only the person takes over, and the person's own acts on GitHub with the
-name of their account (ADR-3726), which no agent gives."""
+"""The WebAuthn ceremonies, the release approval of ADR-1821, which is the person's get() ceremony, and the pass to a
+sandbox's screen (ADR-106 section 3a), which only the person takes over."""
 BRIDGE = {("PUT", "/v1/me/host"), ("POST", "/v1/me/host/poll"), ("POST", "/v1/me/host/answer")}
 """The laptop bridge's writes (ADR-904 section 4): the pipeline admits the browser and the agent alike, and the handler
 refuses the browser (`403 forbidden`, `agent_only`) - the bridge is a part of the user's agent tool - and the agent of a

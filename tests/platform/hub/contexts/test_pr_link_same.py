@@ -21,9 +21,11 @@ import pytest
 
 from agent_hub.contexts import same, store
 from agent_hub.crypto import context
+from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from tests.platform.hub.autofix.support import without_auto_fix
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
@@ -931,3 +933,84 @@ def test_a_pull_request_continued_after_its_task_closed_shows_the_watched_link(o
     mine = first_page(ops, person=scene.reader.id)
     assert [row["epoch"] for row in mine["items"]] == [2]
     assert (mine["counts"]["open"], mine["counts"]["conflict"], mine["counts"]["untold"]) == (1, 1, 1)
+
+
+class Recording:
+    """A connection that keeps every statement with its parameters."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection = connection
+        self.statements: list[tuple[str, Any]] = []
+
+    def execute(self, query: str, params: Any = None) -> Any:
+        self.statements.append((query, params))
+        return self.connection.execute(query, params)
+
+
+OPEN, WATCHED, ENDED, MARKED = 620, 3000, 3000, 100
+"""The links of the plan below in the mix of the measured list: open ones, those only the conflict watch holds merged,
+those with an outcome, and the open links marked with the one before them."""
+
+
+def test_the_open_list_reads_the_links_of_a_pull_request_by_their_key_without_statistics(
+    ops: Ops, migrated_db: HubDatabase
+) -> None:
+    """A table just filled, before the first statistics (its autovacuum is off): the planner expects one open link in
+    the workgroup. It must read the links of a pull request by their key all the same (`same._members`, the index
+    `pr_link_root`), never every open link for each open one (ADR-1191)."""
+    task, _session = ops.session()
+    with migrated_db.admin() as admin:
+        admin.execute("ALTER TABLE hub.pr_link SET (autovacuum_enabled = off)")
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at, outcome, outcome_at,"
+        " outcome_seen_at) SELECT %s, 1, lpad(i::text, 42, '0') || 'A', %s, %s, now(),"
+        " CASE WHEN i > %s THEN 'merged' END, CASE WHEN i > %s THEN now() END, CASE WHEN i > %s THEN now() END"
+        " FROM generate_series(1, %s) i",
+        ops.scene.wg,
+        task,
+        ops.scene.writer.id,
+        *[OPEN + WATCHED] * 3,
+        OPEN + WATCHED + ENDED,
+    )
+    ops.desk.execute(
+        "UPDATE hub.pr_link l SET same_epoch = 1, same_tag = lpad((i - 1)::text, 42, '0') || 'A'"
+        " FROM generate_series(2, %s, 2) i WHERE l.wg_id = %s AND l.tag = lpad(i::text, 42, '0') || 'A'",
+        2 * MARKED,
+        ops.scene.wg,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
+        " SELECT %s, 1, lpad(i::text, 42, '0') || 'A', 'merged', now(), now() FROM generate_series(%s::int, %s::int) i",
+        ops.scene.wg,
+        OPEN + 1,
+        OPEN + WATCHED,
+    )
+    with transaction(ops.hub.pool) as connection:
+        recording = Recording(connection)
+        page = store.list_links(
+            cast(Any, recording),
+            UUID(ops.scene.wg),
+            task_id=None,
+            cursor=None,
+            limit=50,
+            now=ops.hub.clock(),
+            online_seconds=120,
+            open_only=True,
+        )
+        assert page["counts"]["open"] == OPEN - MARKED
+        [(query, params)] = [found for found in recording.statements if same.counted_link() in found[0]]
+        ((plan,),) = connection.execute("EXPLAIN (FORMAT JSON) " + query, params).fetchall()
+    with migrated_db.admin() as admin:
+        statistics = "SELECT count(*) FROM pg_catalog.pg_stats WHERE schemaname = 'hub' AND tablename = 'pr_link'"
+        assert admin.execute(statistics).fetchone() == (0,), "the table was analyzed: another state was planned"
+    nodes, read = [plan[0]["Plan"]], {}
+    while nodes:
+        node = nodes.pop()
+        nodes += node.get("Plans", [])
+        if node.get("Relation Name") == "pr_link" and node["Alias"] in ("same_link", "same_age"):
+            read[node["Alias"]] = node.get("Index Cond") or node.get("Recheck Cond") or ""
+    assert set(read) == {"same_link", "same_age"}, plan
+    # the whole key: by the epoch alone the index would still give every link of that epoch
+    for condition in read.values():
+        assert "(COALESCE(same_epoch, epoch) = " in condition, read
+        assert "(COALESCE(same_tag, tag) = " in condition, read

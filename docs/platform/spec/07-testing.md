@@ -976,8 +976,7 @@ tests of every test file on one shard, except that the job `runner` of `platform
 `shard-times.json`), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test`
 at most 7)
 and the job after them at most 2, and a newer run of the same pull request (a newer head) or of the
-same branch normally cancels the older run in the same workflow.
-The light run of every head of `develop` goes on to its end, and no later push replaces it (ADR-957).
+same branch cancels the older run in the same workflow, on `develop` as well (ADR-957).
 Only the current commit counts for release.
 The guard keeps at most one waiting run per pr group: one group per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed run that names no pull request (docs/a38-guard.md).
 This repository itself runs no guard since ADR-871

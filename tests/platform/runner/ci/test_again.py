@@ -5,6 +5,7 @@ in-memory doubles of `test_controller.py`."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -856,6 +857,52 @@ def _ordered(tmp_path: Path, **changes: Any) -> tuple[Controller, FakeLink, Fake
     _tick(control, poll=False)
     assert len(link.ops("check")) == 2
     return control, link, github, clock, orders
+
+
+@pytest.mark.parametrize("statuses", ["both", "aggregate"])
+@pytest.mark.parametrize("way", ["definition", "back", "ordered"])
+def test_the_last_status_of_a_heavy_check_survives_a_turn_that_does_not_post_it(
+    tmp_path: Path, way: str, statuses: str
+) -> None:
+    """Review 1 of #4075: the heavy check `unit` failed and GitHub refused its `failure`. The base changes the
+    definition, or the pull request goes to another head and back, and the handled command is not applied again, so the
+    new turn posts nothing for `unit`: its `failure` is posted later, never lost. Only a new command (`ordered`), whose
+    run posts a status of its own, drops it."""
+    control, link, github, clock, _logs = _controller(tmp_path, repositories=[_statuses_entry(statuses)])
+    github.files["develop"] = ONE_HEAVY
+    orders = [Order(1, 7, SHA, ("unit", "lint"), 2_000_000.0)]
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands(tuple(orders))
+
+    control.commands = commands
+    _tick(control)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    link.finish("ck-000000000001", "failed")
+    link.finish("ck-000000000002")
+    github.fail["status"] = ["server_error"]
+    _tick(control, poll=False)
+    assert _of(github, SHA, "agent/unit")[-1] == ("pending", "running")  # the failure was refused
+    github.fail["status"] = ["server_error"]
+    if way == "definition":
+        github.files["develop"] = ONE_HEAVY + b"\n"
+        asyncio.run(control.poll())
+    else:
+        github.open = [Pull(7, NEW, "develop")]
+        asyncio.run(control.poll())
+        github.open = [Pull(7, SHA, "develop")]
+        asyncio.run(control.poll())
+    assert [(item.sha, item.context, item.state) for item in control.leftovers] == [(SHA, "agent/unit", "failure")]
+    if way == "ordered":
+        orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
+        asyncio.run(control.poll())
+        assert control.leftovers == []
+        assert "failure" not in [state for state, _text in _of(github, SHA, "agent/unit")]
+        return
+    _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _of(github, SHA, "agent/unit")[-1][0] == "failure"
 
 
 def test_a_new_command_runs_a_check_that_ended_in_an_error_again(tmp_path: Path) -> None:

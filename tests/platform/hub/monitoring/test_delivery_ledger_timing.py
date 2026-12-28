@@ -1,6 +1,11 @@
-"""U-HUB-delivery-ledger-timing (timing, ADR-1191, ADR-2032 S1a): `GET /v1/platform/github-mirror` and every statement
-of the job `deliveryledger.compare` stay below 100 ms on each call, on a real PostgreSQL, at the volume of a webhook
-whose secret was wrong for GitHub's whole three days, beside 49 more hooks with open gaps of their own.
+"""U-HUB-delivery-ledger-timing (ADR-1191, ADR-2032 S1a): `GET /v1/platform/github-mirror` and every statement of the
+job `deliveryledger.compare` read by key, on a real PostgreSQL, and stay below 100 ms on each call at the volume of a
+webhook whose secret was wrong for GitHub's whole three days, beside 49 more hooks with open gaps of their own.
+
+Every test run asserts the plans, on `1 / SHARE` of the volume below: those of the job in
+`test_every_gap_statement_reads_only_the_hook_s_own_rows`, those of the route in `test_delivery_ledger.py`, because
+`scripts/measure_response_time.py` measures a route by any test of this file that calls it. A measuring run of the
+response times (`timing`, ADR-3753) asserts them again at the whole volume and times each call there.
 
 The volume: 200 000 stored deliveries (`hub.github_delivery_raw`, more than a day at the measured peak of 6 417 an
 hour); 50 compared hooks; on the measured hook 250 000 open `signature` gaps (three days of refused deliveries at about
@@ -25,11 +30,10 @@ never by counting those rows -, and asserts the plan of each of its statements.
 Each route call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole stack (`Timer` of the
 auto-fix timing test); each statement by the wall clock around it, in its own transaction, as the job runs it.
 Every one of the `CALLS` measured calls stays below 100 ms; the 99th percentile and the median are printed as an aid
-for reports. Before the measurement each gap statement's plan is asserted
-(`test_every_gap_statement_reads_only_the_hook_s_own_rows`): every scan of `hub.gh_delivery_gap` is an index scan of
-the named index with a condition on `hook` (or on the primary key `id` of a row found so), never a sequential scan, so
-its cost does not grow with the other hooks' gaps; `close_stored` reads `hub.github_delivery_raw` by a range of its
-primary key.
+for reports. Before the measurement each gap statement's plan is asserted (`_gap_plans`): every scan of
+`hub.gh_delivery_gap` is an index scan of the named index with a condition on `hook` (or on the primary key `id` of a
+row found so), never a sequential scan, so its cost does not grow with the other hooks' gaps; `close_stored` reads
+`hub.github_delivery_raw` by a range of its primary key.
 """
 
 from __future__ import annotations
@@ -59,6 +63,9 @@ from tests.platform.hub.quiet import quiet
 
 HOOK = "app:6080269"
 RAW, SIGNATURE, FAILED, CLOSED, HOOKS = 200_000, 250_000, 2_000, 500_000, 50
+SHARE = 20
+"""The tests of the plans seed `1 / SHARE` of the volume: enough rows that PostgreSQL chooses the plans of the whole one
+(it does so at a fiftieth as well, while at a two-hundredth it reads the small tables whole)."""
 SEED = """
 INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers, body, size,
   digest, received_at)
@@ -150,19 +157,20 @@ so no statement measured before them closes one: neither `close_stored` (no stor
 their IDs), `close_for_import` (the last day) nor `close_expired` (three days)."""
 
 
-def _seed(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+def _seed(watch: Watch, owner: psycopg.Connection[Any], share: int = 1) -> None:
+    """`1 / share` of the volume of the module docstring; every hook is there, whatever the share."""
     now = watch.hub.clock()
     values = {
         "hook_id": uuid.uuid4(),
         "now": now,
-        "raw": RAW,
+        "raw": RAW // share,
         "hooks": HOOKS,
         "measured": HOOK,
-        "failed": FAILED,
-        "signature": SIGNATURE,
-        "closed": CLOSED,
-        "asked": ASKED,
-        "parked": PARKED,
+        "failed": FAILED // share,
+        "signature": SIGNATURE // share,
+        "closed": CLOSED // share,
+        "asked": ASKED // share,
+        "parked": PARKED // share,
         "gone": GONE,
     }
     for statement in SEED.split(";"):
@@ -243,11 +251,17 @@ def _report(measured: dict[str, list[float]]) -> None:
     assert not any(over.values()), {name: found for name, found in over.items() if found}
 
 
+def _seed_a_share(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """`1 / SHARE` of the volume with its statistics, for a test of the plans."""
+    _seed(watch, owner, SHARE)
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+
+
 def _route_plans(connection: Any) -> None:
-    """The plan of every statement of the route but `NEWEST_GAPS` (asserted by
-    `test_every_gap_statement_reads_only_the_hook_s_own_rows`), printed and asserted: the hooks' rows (`HEALTH`, one row
-    per compared hook, at most `store.MAX_HOOKS`, which the planner may read whole), the newest stored delivery by the
-    primary key, and the mirror's figures (ADR-2032 S3a): its position by the keys of `gh_position` and of the stored
+    """The plan of every statement of the route but `NEWEST_GAPS` (asserted by `_gap_plans`), printed and asserted: the
+    hooks' rows (`HEALTH`, one row per compared hook, at most `store.MAX_HOOKS`, which the planner may read whole), the
+    newest stored delivery by the primary key, and the mirror's figures (ADR-2032 S3a): its position in `gh_position`
+    (three rows, never more, which the planner reads whole once it has their statistics) and by the key of the stored
     deliveries, and the running totals of `hub.gh_total` (at most `totals.ROWS_MAX` rows, which the planner may read
     whole) - no row of `hub.gh_count`, `hub.gh_compare` or `hub.gh_sync_reason`, whatever they hold."""
     plans = {
@@ -264,8 +278,15 @@ def _route_plans(connection: Any) -> None:
     assert set(mirror_figures.STATEMENTS) == {mirror_figures.POSITION, mirror_figures.TOTALS}
     assert "gh_hook_health" in plans["store.HEALTH"]
     assert "Limit" in plans["store.HEALTH"]
-    mirror_timing._uses(connection, store.NEWEST_DELIVERY, (), "github_delivery_raw_pkey")
-    mirror_timing._uses(connection, mirror_figures.POSITION, (), "gh_position_pkey", "github_delivery_raw_pkey")
+    newest = _scans(connection, store.NEWEST_DELIVERY, (), "github_delivery_raw")
+    assert [(kind, found) for kind, found, _ in newest] == [("Index Scan", "github_delivery_raw_pkey")], newest
+    assert "Limit" in plans["store.NEWEST_DELIVERY"]  # the key's last row alone, so the scan has no condition
+    assert "Sort" not in plans["store.NEWEST_DELIVERY"]
+    assert set(re.findall(r" on (\w+)", plans["figures.POSITION"])) == {"gh_position", "github_delivery_raw"}
+    raw = _scans(connection, mirror_figures.POSITION, (), "github_delivery_raw")
+    assert len(raw) == 2, raw  # the newest stored delivery and the first one behind the position
+    assert all("Index" in kind and found == "github_delivery_raw_pkey" for kind, found, _ in raw), raw
+    assert connection.execute("SELECT count(*) FROM hub.gh_position").fetchall() == [(3,)]
     mirror_timing._uses(connection, mirror_figures.TOTALS, ())
     assert re.findall(r" on (\w+)", plans["figures.TOTALS"]) == ["gh_total"]
     assert mirror_timing._bounded_rows(connection) <= totals.ROWS_MAX
@@ -337,11 +358,13 @@ def _scans(connection: Any, sql: str, params: Any, table: str = "gh_delivery_gap
     return scans
 
 
-def _plans(now: Any) -> dict[str, tuple[Any, ...]]:
-    """Each gap statement of `store` with parameters of the measurement and the index its rows are found by (each of
-    them, where the database may choose between two that both hold only rows of the hook)."""
+def _plans(now: Any, share: int) -> dict[str, tuple[Any, ...]]:
+    """Each gap statement of `store` with parameters of the measurement at `1 / share` of the volume and the index
+    its rows are found by (each of them, where the database may choose between two that both hold only rows of the
+    hook)."""
+    newest = f"raw-{RAW // share - 1}"
     window = now - timedelta(seconds=ledger.WINDOW_SECONDS)
-    after = {"after": RAW - FAILED, "n": store.STORED_BATCH, "hook": HOOK, "settled": now, "now": now}
+    after = {"after": (RAW - FAILED) // share, "n": store.STORED_BATCH, "hook": HOOK, "settled": now, "now": now}
     return {
         "CLOSE_STORED": (store.CLOSE_STORED, after, "gh_delivery_gap_hook_delivery_id_key"),
         "CLOSE_EXPIRED failed": (
@@ -375,8 +398,8 @@ def _plans(now: Any) -> dict[str, tuple[Any, ...]]:
             "gh_delivery_gap_to_arm",
         ),
         "DUE": (askstore.DUE, {"hook": HOOK, "now": now, "n": 1}, "gh_delivery_gap_due"),
-        "TAKE_GAP": (askstore.TAKE_GAP, {"hook": HOOK, "delivery": f"raw-{RAW - 1}", "now": now, "next": now}, KEY),
-        "ANSWER_GAP": (askstore.ANSWER_GAP, _answer(f"raw-{RAW - 1}", now), "gh_delivery_gap_pending", KEY),
+        "TAKE_GAP": (askstore.TAKE_GAP, {"hook": HOOK, "delivery": newest, "now": now, "next": now}, KEY),
+        "ANSWER_GAP": (askstore.ANSWER_GAP, _answer(newest, now), "gh_delivery_gap_pending", KEY),
         "RECOVER_PENDING": (askstore.RECOVER_PENDING, {"hook": HOOK, "n": store.BATCH}, "gh_delivery_gap_pending"),
     }
 
@@ -400,34 +423,35 @@ def _answer(delivery: str, now: Any, *, outcome: str = "asked", hook: str = HOOK
     }
 
 
-@pytest.mark.timing
-def test_every_gap_statement_reads_only_the_hook_s_own_rows(
-    watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase
-) -> None:
-    """No statement of a pass reads the open gaps of every hook."""
-    _seed(watch, owner)
-    quiet(migrated_db, *SEEDED)
+def _gap_plans(connection: Any, now: Any, share: int = 1) -> None:
+    """No statement of a pass reads the open gaps of every hook (module docstring), nor does the route's list."""
+    plans = _plans(now, share)
+    for name, (sql, params, *indexes) in plans.items():
+        scans = _scans(connection, sql, params)
+        assert scans, name
+        assert all(kind in ("Index Scan", "Index Only Scan", "Bitmap Index Scan") for kind, _, _ in scans), (
+            name,
+            scans,
+        )
+        assert any(found in indexes and "hook" in cond for _, found, cond in scans), (name, scans)
+        others = [(found, cond) for _, found, cond in scans if found not in indexes]
+        assert all(found == "gh_delivery_gap_pkey" and "id" in cond for found, cond in others), (name, scans)
+    _, stored_params, _ = plans["CLOSE_STORED"]
+    raw = _scans(connection, store.CLOSE_STORED, stored_params, "github_delivery_raw")
+    assert [(kind, found) for kind, found, _ in raw] == [("Index Scan", "github_delivery_raw_pkey")], raw
+    newest = _scans(connection, store.NEWEST_GAPS, {"hooks": store.MAX_HOOKS, "n": store.MAX_GAPS + 1})
+    assert sorted(found for _, found, _ in newest) == [
+        "gh_delivery_gap_failed",
+        "gh_delivery_gap_signature",
+        "gh_delivery_gap_unstored",
+    ]
+    assert all("Index" in kind and "hook" in cond for kind, _, cond in newest), newest  # the route's gaps
+
+
+def test_every_gap_statement_reads_only_the_hook_s_own_rows(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    _seed_a_share(watch, owner)
     with watch.hub.app.state.hub.pool.connection() as connection:
-        for name, (sql, params, *indexes) in _plans(watch.hub.clock()).items():
-            scans = _scans(connection, sql, params)
-            assert scans, name
-            assert all(kind in ("Index Scan", "Index Only Scan", "Bitmap Index Scan") for kind, _, _ in scans), (
-                name,
-                scans,
-            )
-            assert any(found in indexes and "hook" in cond for _, found, cond in scans), (name, scans)
-            others = [(found, cond) for _, found, cond in scans if found not in indexes]
-            assert all(found == "gh_delivery_gap_pkey" and "id" in cond for found, cond in others), (name, scans)
-        _, stored_params, _ = _plans(watch.hub.clock())["CLOSE_STORED"]
-        raw = _scans(connection, store.CLOSE_STORED, stored_params, "github_delivery_raw")
-        assert [(kind, found) for kind, found, _ in raw] == [("Index Scan", "github_delivery_raw_pkey")], raw
-        newest = _scans(connection, store.NEWEST_GAPS, {"hooks": store.MAX_HOOKS, "n": store.MAX_GAPS + 1})
-        assert sorted(found for _, found, _ in newest) == [
-            "gh_delivery_gap_failed",
-            "gh_delivery_gap_signature",
-            "gh_delivery_gap_unstored",
-        ]
-        assert all("Index" in kind and "hook" in cond for kind, _, cond in newest), newest  # the route's gaps
+        _gap_plans(connection, watch.hub.clock(), SHARE)
 
 
 @pytest.mark.timing
@@ -438,6 +462,8 @@ def test_every_statement_of_the_job_stays_below_100_ms(
     pool, now = watch.hub.app.state.hub.pool, watch.hub.clock()
     _seed_asks(owner, now)
     quiet(migrated_db, *SEEDED)
+    with pool.connection() as connection:
+        _gap_plans(connection, now)
     _NOW[0] = now
     window = now - timedelta(seconds=ledger.WINDOW_SECONDS)
     pages = iter(range(0, 10_000_000, listing.PER_PAGE))

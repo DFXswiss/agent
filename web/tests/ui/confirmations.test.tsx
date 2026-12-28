@@ -19,9 +19,14 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { CONFIG } from '../core/account/hub';
 import { appStandIn } from './app-stand-in';
 import { explained } from './explained';
+import { askedAct, HEAD, NODE } from '../core/personacts/acts-hub';
 
-const fresh = vi.hoisted(() => ({ assertion: vi.fn() }));
+const fresh = vi.hoisted(() => ({ assertion: vi.fn(), seal: vi.fn() }));
 vi.mock('../../src/core/account/proof', () => ({ freshAssertion: fresh.assertion }));
+vi.mock('../../src/core/personacts/acts', async (original) => ({
+  ...(await original<typeof import('../../src/core/personacts/acts')>()),
+  sealAct: fresh.seal,
+}));
 
 const EN = createI18n('en');
 const KNOWN = {
@@ -99,6 +104,7 @@ function mountSection(
 afterEach(() => {
   cleanup();
   fresh.assertion.mockReset();
+  fresh.seal.mockReset();
 });
 
 describe('the confirmations section', () => {
@@ -282,6 +288,69 @@ describe('the confirmations section', () => {
       `/v1/me/step-confirmations/${KNOWN.confirmation_id}/confirm`,
       { assertion: { ceremony_id: 'c' } },
     ]);
+  });
+
+  describe('of an act on GitHub', () => {
+    const ORG = '0193d5c4-8f00-7000-8000-000000000009';
+    const row = (change: Record<string, unknown> = {}) => ({
+      ...KNOWN,
+      method: 'POST',
+      route: '/v1/orgs/{org}/person-acts',
+      target: `/v1/orgs/${ORG}/person-acts`,
+      act: askedAct(change),
+    });
+    const NO_PULL = { number: null, base: null, head_sha: null, method: null, node_id: null, passed_over: [] };
+
+    it('shows the act whole, and seals exactly it with the confirmation', async () => {
+      fresh.assertion.mockResolvedValue({ ceremony_id: 'c' });
+      fresh.seal.mockResolvedValue({ ct: 'sealed' });
+      const calls = mountSection({ 'GET /v1/me/step-confirmations': { confirmations: [row()], cut: false } });
+      const shown = await screen.findByTestId('confirmations.act');
+      for (const words of ['Merge', 'dfxswiss/example', '41', 'develop', HEAD, NODE, 'Squash and merge'])
+        expect(shown).toHaveTextContent(words);
+      expect(within(shown).getByTestId('acts.account')).toHaveTextContent('The GitHub account 42 writes this.');
+      expect(within(shown).getAllByTestId('confirmations.act.conditions.item')).toHaveLength(1);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('confirmations.confirm'));
+      });
+      const order = {
+        act: 'merge',
+        repo: 'dfxswiss/example',
+        number: 41,
+        base: 'develop',
+        head_sha: HEAD,
+        method: 'squash',
+      };
+      const beside = expect.objectContaining({ node: NODE });
+      expect(fresh.seal).toHaveBeenCalledWith(expect.anything(), { org: ORG }, order, beside);
+      expect(calls).toContainEqual([
+        'POST',
+        `/v1/me/step-confirmations/${KNOWN.confirmation_id}/confirm`,
+        { assertion: { ceremony_id: 'c' }, request: { ct: 'sealed' } },
+      ]);
+    });
+
+    it('confirms nothing while no executor takes it', async () => {
+      fresh.seal.mockResolvedValue(null);
+      mountSection({ 'GET /v1/me/step-confirmations': { confirmations: [row()], cut: false } });
+      fireEvent.click(await screen.findByTestId('confirmations.confirm'));
+      expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent('central executor is not reachable');
+      expect(fresh.assertion).not.toHaveBeenCalled();
+      expect(screen.getByTestId('confirmations.confirm')).toBeEnabled();
+    });
+
+    it('names a run and a workflow', async () => {
+      const again = row({ ...NO_PULL, act: 'rerun', run_id: 77, failed_only: true });
+      const start = row({ ...NO_PULL, act: 'dispatch', workflow: 'ci.yml', branch: 'feature' });
+      const rows = [again, { ...start, confirmation_id: UNKNOWN.confirmation_id }];
+      mountSection({ 'GET /v1/me/step-confirmations': { confirmations: rows, cut: false } });
+      const [first, second] = await screen.findAllByTestId('confirmations.act');
+      expect(first).toHaveTextContent('Run failed jobs again');
+      expect(first).toHaveTextContent('77');
+      expect(second).toHaveTextContent('ci.yml');
+      expect(second).toHaveTextContent('feature');
+      expect(screen.queryByTestId('confirmations.act.conditions')).toBeNull();
+    });
   });
 
   it('declines one request without a passkey', async () => {

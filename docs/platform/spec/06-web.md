@@ -206,7 +206,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of the open main agents of one person, newest activity first or by title, 50 a page from the hub while scrolling, with search over the titles (§4.0a, ADR-796)
   - Right: org:member
 - Route: `/o/:org/github-quota`
-  - Screen: the full list behind the section "GitHub quota" of "Model availability": every GitHub identity of the period (`?range=`) with its free share and its reset, the scarcest first or by name, with search over the names (§4.0, ADR-796)
+  - Screen: the full list behind the section "GitHub quota" of "Model availability": every GitHub identity of the period (`?range=`) with its free share and the time until its reset, in the order of the hub, the scarcest first or by name (`GET /v1/platform/github-quota/identities`), with search over the names (§4.0, ADR-796)
   - Right: platform:admin
 - Route: `/o/:org/tasks`
   - Screen: the tasks of the readable workgroups: the summary and the ten newest tasks (§5.1a, KOR-32, ADR-796)
@@ -1788,14 +1788,19 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Below its two charts a platform admin also sees the section "GitHub quota" (`GitHubQuotaChart.tsx`, the owner's orders of 2026-12-27 and 2026-12-28), from `GET /v1/platform/github-quota`; every figure in it is a free share, never a used one.
   At its top left stands the large figure of "Model availability" (`FreeShare`): "34.9% free", the share of the hourly requests of all identities together that is free now (`free.percent`), with its bar.
   Beside it stand how many of the identities with a live window are usable, when the scarcest one is full again and how many requests were held back in the period; the (i) of the heading says what counts.
-  While no identity has a live window the sentence `subscriptions.github.none` stands in place of the figure, never 0 %.
-  Below it stands one row per identity with its name, its free share as a bar and a number and its reset, the scarcest first; an identity without a live window says so in words and stands last.
+  While no identity has a live window (`kept.state` `none`) the sentence `subscriptions.github.none` stands in place of the figure, never 0 %.
+  Where the kept figure is not the current one, a sentence of its own says so in that place: `subscriptions.github.renewing` while the hub works it out again (`renewing`; the section then reads again after ten seconds) and `subscriptions.github.behind` with the time of the last pass when its job stands still (`behind`).
+  At the moment the hub names as the end of its figures (`kept.valid_until`, counted from its clock `kept.read_at`) the figure gives way at once to the sentence of the state the hub names as the next one (`kept.then`) and the section reads again; five seconds before it, it reads ahead, so a figure the hub renewed in time stays in its place.
+  These reads and the one of every minute may overlap: an answer or a failure of a read that began before the one shown is left out, so an older one takes no newer figure away.
+  The full list says the same above its rows.
+  Below it stands one row per identity with its name, its free share as a bar and a number and the time until its reset (the exact time on demand, C7), the scarcest first; an identity without a live window says so in words and stands last.
   Ten rows stand here; while there are more, "Show all" leads to `/o/:org/github-quota` with the chosen period (C3), without a number, because the hub names none.
   Below the rows stands the chart "Free GitHub quota over time": the free share over the chosen period, one line per App installation and account with its name.
   It follows the period of the page and its time axis and writes 0 % as a line on the ground of the axis, never as a gap.
   More than four lines take the eight colours of `QUOTA_PALETTE`; from the ninth on they are dashed, dotted, then in dashes and dots, with the same look beside the name, with one dot more for each further round of the colours, so no two lines look alike.
-  The hub answers in pages (`next_after`), all of one window (`to`), and the section shows the lines of all of them.
-  The free share, the usable identities, the scarcest one and the held requests are the hub's figures of all identities; the browser adds nothing and only puts the rows in the order of the hub's shares.
+  The hub answers in pages (`next_after`), all of one window (`to`) and one kept order, and the section shows the lines of all of them; the full list is read the same way.
+  A read begins once more when the hub no longer keeps that order (`conflict`), never for a mere new pass of its job.
+  The free share, the usable identities, the scarcest one and the held requests are the hub's figures of all identities; the rows come in the hub's order (`overview`), the lines in the order of its pages, and the browser adds, sorts and compares nothing (E-101).
   A failed read takes the figures away and shows its reason with "Reload", so no old figure stands as the current one.
   Nobody else sees it or asks for it, because the route's right is `platform:admin`; it has no feature switch.
   The one period of the page and one switch "Preview" hold for both charts; the milestones "When free again" stay on "My subscriptions", and the controls "Data table" are out of sight until they have the keyboard focus.
@@ -2856,8 +2861,12 @@ the look of Claude Code started locally.
   scroll and scrolls it back when the content changes or changes its size.
   While a row above the loaded lines is still in view (the header of a main session, a stop or a failure of a session),
   older lines can come in between two lines in view: then both hold the first line below the older ones.
-  What comes in below a loaded line (an answer above a prompt written during its turn, the line of a finished turn) is no
-  older line and changes nothing about which line is held.
+  The same holds below a focused row that the list's window left, and when older calls join the first run of tool calls
+  or file changes: the run is then a new row in the place of the old one, and the first line below it stays.
+  A new row has an estimated height until the browser draws it: the list goes on holding that line until the new rows
+  have their real height, unless the person scrolls or opens something meanwhile.
+  What comes in below a loaded line that stays (an answer above a prompt written during its turn, the line of a finished
+  turn) is no older line and changes nothing about which line is held.
   In full screen the status line says "esc to exit full screen" /
   "esc beendet Vollbild" instead of "esc to interrupt".
   It follows a new main session after a resume or failover and
@@ -4261,6 +4270,14 @@ Until the setting names a task no run can start, and the page says so.
   Before the confirmation it says what GitHub does not promise: Ready, a close and a reopening are tied to no commit, and a draft stays ready when GitHub refuses its merge.
   After `conditions_changed` the page shows the new list, and nothing was sent to GitHub.
   Each time it is opened it names the person's connected account to the hub again.
+  For a pull request the organization does not keep, the page names it to the hub (`POST /v1/orgs/{org}/person-pulls`) and reads the stored state every 3 seconds while the hub's read is due (`outside`).
+  It says in one quiet line that the read is awaited, that GitHub did not answer or that GitHub does not show the pull request (`acts.outside`, `data-state`); a person with several organizations sees the last one for none of them.
+  While GitHub has not named the person's account to the hub, the page has the central executor ask for it once per visit (`credential.check` of the kind `github`, ADR-3819).
+  When that comes to nothing, it says so and links the connection (`acts.connect`).
+  The dialog of a merge offers the methods the repository allows, the hub's choice first; a refusal for the method shows the allowed ones.
+  While it stays open the page asks for a new read once a minute; the runs of the branch are there for a kept repository only.
+  A finished run with a failed job also has "Run failed jobs again" (`acts.run.failed`).
+  In the settings section "Confirmations" an act an agent asks for shows whole, with the pull request's ID at GitHub (`confirmations.act`), and confirming it seals and signs exactly that act.
   The request is sealed to the central executor in the browser; while none is online, nothing is sent and the page says so.
   The page shows the outcome and, after a lost answer, that the hub's facts will show what came of it.
   The outcome is the central executor's report of GitHub's answer.
@@ -4750,14 +4767,15 @@ all still shown, in these places:
   It always shows its one decimal place ("38.0% free"); with nothing free the bar is empty and the figure is red.
   It has the look of the head figure of "Model availability" (`ui/calm/FreeShare.tsx`, one component for both), and it is no tile (C14).
   Beside it stands "10 of 14 devices usable" / "10 von 14 Geräten nutzbar", the hub's `summary.usable` of `summary.devices`; an older hub without `usable` leaves it out, and so does the hub after an operator's change until its next build.
-  On a phone the figure and the count stand on one line with the bar below them in the full width, and the tiles stand 8 px apart, so the page keeps within the calm-page height (C2).
+  On a phone the figure and the count stand on one line with the bar below them in the full width, and the tiles stand 8 px apart, so the page keeps within the calm-page height (C2; ADR-3035 names the measured heights).
   The i symbol of the card's heading says what the figure means: for each device the resource it has least of left counts, weighted by its CPU cores; below it stand the time of the step and the number of measured devices.
   It also says what counts as usable, which the state alone decides: a device that is online or restricted by low capacity alone, even if starts on it keep failing.
   The figure is the newest computed 300-second step of the chart "Free capacity of the platform", never a figure of the page's own.
   It therefore equals the last computed point of the chart in the ranges 1h, 5h and 24h (the default); the last point of 7d, 30d and 90d averages a longer step and may differ.
-  Without a current measurement (`free` or `free.pct` null, or an older hub) the page says "There is no measurement of the free capacity right now." with no bar, no 0 % and no older value.
+  Without a current measurement (`free` or `free.pct` null, or an older hub) the page says "No measurement of the free capacity right now." with no bar, no 0 % and no older value.
   The tiles are the four states of the hub's `summary.states` (offline, paused, restricted, online), then active sessions and VMs: six figures (C14).
-  The four state counts are the hub's and add up to its `summary.devices`, which stands once below the first of them ("of 9 devices"); the page counts no state of its own (E-58).
+  The four state counts are the hub's and add up to its `summary.devices`; the page counts no state of its own (E-58).
+  That number stands once on the card: in the line of the free capacity ("10 of 14 devices usable"), and below the first state ("of 9 devices") only while the hub sends no `usable`.
   A state tile that counts a device takes the tone of its state (offline bad, paused and restricted a warning); a tile at zero and the tile online stay calm.
   An older hub without `summary.states` shows a dash in each of the four tiles, never a zero it did not count.
   Two figures the page had as tiles of their own before the one state are lines of tiles (contracts/changes/FLEET-SUMMARY-TOTALS.md, no tile and no sum of the page).
@@ -4877,7 +4895,7 @@ all still shown, in these places:
   Below the name, apart from the state, it says "Differs from the other devices" with the features, as in its row (rule E-78); that is no state.
   The region "Free capacity and resources" lists the reasons of the state in words, each with since when, and shows the free capacity (`load_use.free_pct`) with the resource that binds and the time of its measurement.
   Beside it stand CPU as cores used of the CPUs present, memory and disk as used of present, each with the hub's free share in the small line below it (`free_shares`, "6.0 GiB of 8.0 GiB" and "25% free"), and the time of the measurement.
-  Where the sample has no CPU, the CPU is what the hub's load measurement leaves (`free_shares.cpu`): "83% of the whole device free" with "from its capacity measurement, 08:00" (the time of that measurement) in the small line below, greyed with "(last report)" while `load.fresh` is false or the device is offline.
+  Where the sample has no CPU, the CPU is what the hub's load measurement leaves (`free_shares.cpu`): "83% of the whole device free" with "capacity measured 08:00" (the time of that measurement) in the small line below, greyed with "(last report)" while `load.fresh` is false or the device is offline.
   On a wide screen these values stand in five columns: the ones with a second line (free capacity, CPU, memory, disk, reachability) in the first row, the time of the sample and the hardware in the second, so the page keeps within the calm-page height (C2).
   The small line of the disk also names its free space from the same sample (`disk_free_bytes`, "90 GiB free (90%)").
   "Reachability" is a value of the sample, not a second state: "Reachable", or "Unreachable" in red while current, each with the time of the sample; "Not known" without a sample; an old report is greyed with "(last report)" and no longer red.
@@ -4890,7 +4908,7 @@ all still shown, in these places:
   The VMs stand in the seven groups, each a disclosure with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory raised an alarm – or the address names it (`?pool=1`).
   The page reads `GET /v1/platform/fleet?part=device&device=&limit=3` with the chosen `state`: the device, the first three VMs of each group and the hub's word on each group (`groups`: how many VMs it holds in that state, and whether one of them needs attention, also one the page did not read).
   A filter by state applies to all groups, and a group with a match opens; it offers every state a VM can have.
-  The search over the VMs (kind, state, organization, workgroup) matches names only the client reads, so it stands on their list page: "Search VMs" / "VMs suchen" leads there with the state.
+  The search over the VMs (kind, state, organization, workgroup) matches names only the client reads, so it stands on their list page: "Search VMs" / "VMs suchen", beside the filter on one line (C2), leads there with the state.
   A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's state nor its free capacity.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
   Its queue has one place, "VMs waiting (reserved)" of the room for VMs: the queued VMs and their memory, and below them the hub's fresh `vm_queue` as "waiting for a VM - work: n, CI: n, sessions: n" with "reasons - memory: n, …" while any is named, then "oldest waiting since" and "queue reported" with their times; a queue older than 60 s is no line.
@@ -5199,13 +5217,14 @@ At its turn it leaves nothing out and reads no row, because the row it was sent 
 An organization's primary subscription of the second provider logs in without its ID only when it surely has no name, no note and no mailbox: while a save of one of them runs, waits or got no answer, it logs in by its ID.
 Without the ID a device keeps the name, the note and the mailbox of the stored record when it can open it; an older device, and any device when the record does not open, keeps none of them.
 A save with nothing to write closes its form, sends nothing and leaves the messages of what failed before.
-A choice of the form "Use" whose save got no answer is in doubt until a later read.
+A choice of the form "Use" that an own save may have changed after what the form shows was read is in doubt, until the list the form stands in is read again; a read of another list of the same subscription ends no doubt here.
 In an open form a choice is in doubt as well while another save of it runs or waits, and once that save was stored or got no answer; when that save ends with nothing sent, the form names it no longer.
 The form follows this while it is open and keeps every choice as it is shown and what the person toggled.
 The form names it, with its check box also when the person is no member of the organization or no operator any more, as long as the person did not toggle it there.
 An access is given or withdrawn only by a choice the person toggled in the open form, or by "Only measure" when that is the choice saved.
-So a choice in doubt that was toggled is written as the form shows it, and a release that was stored without an answer is withdrawn when the person takes it back.
-"Only measure" withdraws every one; when its save got no answer and the person goes back to "For sessions of…", every choice they did not toggle is in doubt again.
+A choice the person toggled, also there and back, is always written as the form shows it, whatever the hub holds by then and whether or not the form names it in doubt: a release the form did not know of is withdrawn when the person toggled it on and off again.
+The doubt decides only what the form names, never what of these choices is written, because no browser knows every save.
+"Only measure" withdraws every one the form shows or names in doubt; when its save got no answer and the person goes back to "For sessions of…", every choice they did not toggle is in doubt again.
 One the person left alone stays as the hub's record holds it: a release that was withdrawn is not given again, and one that was given is not withdrawn.
 When several saves of the use got no answer, this holds for the choices of all of them, also of the ones another form of the subscription sent since this one opened; a save that failed before anything was sent leaves none in doubt.
 A save that still waits when the browser is locked or unlocked with other keys is not sent.
@@ -5215,8 +5234,9 @@ A mailbox that could not be stored or removed is said in its form, and on the ro
 The form "Use" stays open with what the person chose there when the record cannot be read again; the row says "Not checked yet" until it is read.
 Every own subscription has it, the one of the own sessions too, of either provider (ADR-1882 as amended on 2026-12-28): there the form opens with nothing chosen and saves nothing before a choice is made.
 It says that the own sessions use the subscription now, and afterwards only where the chosen use releases it; a release needs at least one place, the pool or an organization, else only "Only measure" can be saved.
-After that save it is a subscription like any other.
-Saving it writes only what the person changed there onto the use the record holds then: a release another device withdrew meanwhile is not given again, and one it added stays; the form then shows the result.
+It says that of the own sessions only while the record on the screen does and no other save of the use may have changed it since; the form stays without a choice all the same, and why it cannot be saved stays visible.
+After that save it is a subscription like any other, and its form stays open too when the record cannot be read or opened again.
+Saving it writes only what the person toggled there onto the use the record holds then: a release another device withdrew meanwhile is not given again, and one it added stays, unless the person toggled that choice; the form then shows the result.
 "Only measure" is refused with its reason when another device released the subscription further meanwhile; nothing is written, and the form shows the current use.
 A save that would release it to more than 50 organizations, because another device added one meanwhile, is refused with that reason; nothing is written, the choices stay, and the form opens with the current use the next time.
 A use that could not be saved is said in its form, and on the row when that form was closed before.

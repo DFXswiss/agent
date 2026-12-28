@@ -134,9 +134,10 @@ own identity signed and whose passkey approval the caller verified. No task owne
 personal record opens there.
 
 Acts of a person on GitHub (`github.person_act`, ADR-3726): `opened_for_approval(context, person)` opens that person's
-own `github` body for the one act that person's own identity signed; the release to a workgroup, which lets the agents
-of a task act with the connection, plays no part. Only an account of the person's own opens: never the App form
-(`app_form`), never the operator's account or a copy of its token (`shared`).
+own `github` body for the one act that person's own identity signed, and for the question whose account it is
+(`github.account_check`, ADR-3819); the release to a workgroup, which lets the agents of a task act with the connection,
+plays no part. Only an account of the person's own opens: never the App form (`app_form`), never the operator's account
+or a copy of its token (`shared`).
 """
 
 from __future__ import annotations

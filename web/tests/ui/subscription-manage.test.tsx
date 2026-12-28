@@ -253,12 +253,14 @@ describe.each([
     // a release without a place would end the own sessions like "Only measure": it is no choice, nor is taking the last
     // place away again
     const undecided = () => {
-      expect(own().getByTestId('subuse.own')).toHaveTextContent('at least one place');
+      expect(own().getByTestId('subuse.own')).toBeVisible();
+      expect(own().getByTestId('subuse.place')).toHaveTextContent('at least one place');
       expect(own().getByTestId('subuse.save')).toBeDisabled();
     };
     undecided();
     fireEvent.click(own().getByTestId(`subuse.org.${t.org}`));
     expect(own().queryByTestId('subuse.own')).toBeNull();
+    expect(own().queryByTestId('subuse.place')).toBeNull();
     expect(own().getByTestId('subuse.save')).toBeEnabled();
     fireEvent.click(own().getByTestId(`subuse.org.${t.org}`));
     undecided();

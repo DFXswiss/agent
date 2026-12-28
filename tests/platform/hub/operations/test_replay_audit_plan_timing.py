@@ -16,12 +16,14 @@ the looked-up operation's rows after them, the newest of the task (the far end o
 (`_timed` of `test_rare_audit_plan_timing`, whose history size, plans and bound this test takes); every execution is
 timed from the call to the last row and must stay below `BOUND_MS` in the measurement - no average, percentile or
 repetition excuses one.
-The generic plan must read `audit_org_target_newest` and no sequential scan of `hub.audit`. The registration test
-repeats `TRIES` registrations of the task beside the same history and times each repetition."""
+The generic plan must enter `audit_org_target_newest` by the organization and the operation, with no sequential scan
+of `hub.audit`. The registration test repeats `TRIES` registrations of the task beside the same history and times each
+repetition."""
 
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -75,15 +77,22 @@ def _seed(database: HubDatabase, org: str, task: str, history: int) -> None:
             admin.execute(_SEED, {"org": org, "task": owner, "n": history, "target": None, "check": "passed"})
 
 
-def _lookups(database: HubDatabase, history: int) -> list[tuple[str, str, float]]:
-    """Every lookup beside `history` audit rows per task, its answers and its generic plan checked; returns the
-    executions at or over `BOUND_MS`, which only the measurement judges (ADR-3753)."""
+def _vacuumed(database: HubDatabase) -> None:
+    """The statistics and the visibility map the plans need, for the test of every run: the part of `quiet` that waits
+    for nothing. How long an autovacuum worker runs says nothing about a plan."""
+    with database.admin() as admin:
+        admin.execute("VACUUM (ANALYZE, PARALLEL 0) hub.audit")
+
+
+def _lookups(database: HubDatabase, history: int, settle: Callable[[], None]) -> list[tuple[str, str, float]]:
+    """Every lookup beside `history` audit rows per task, which `settle` gives their statistics, its answers and its
+    generic plan checked; returns the executions at or over `BOUND_MS`, which only the measurement judges (ADR-3753)."""
     org, task = str(uuid7()), str(uuid7())
     operation, missing = str(uuid7()), str(uuid7())
     _seed(database, org, task, history)
     with database.admin() as admin:  # the operation's own rows, the task's newest
         admin.execute(_SEED, {"org": org, "task": task, "n": 3, "target": operation, "check": "rejected"})
-    quiet(database, "hub.audit")
+    settle()
     over: list[tuple[str, str, float]] = []
     for mode in ("auto", "force_generic_plan"):
         with database.connect(database.writer_role, autocommit=True) as connection:
@@ -104,7 +113,11 @@ def _lookups(database: HubDatabase, history: int) -> list[tuple[str, str, float]
             if mode == "force_generic_plan":
                 plan = _generic_plan(connection, register.REPLAY_AUDIT)
     _publish(f"ADR-1191 replay audit generic plan:\n```\n{plan}\n```")
-    assert INDEX in plan, plan
+    assert f"using {INDEX} on audit" in plan, plan
+    # both columns are the key the plan enters by; as a `Filter` they would be judged row by row along the index
+    [entered] = [line for line in plan.splitlines() if "Index Cond: " in line]
+    assert "(org_id = $1)" in entered, plan
+    assert "(target_id = $2)" in entered, plan
     assert "Seq Scan on audit" not in plan, plan
     return over
 
@@ -112,14 +125,14 @@ def _lookups(database: HubDatabase, history: int) -> list[tuple[str, str, float]
 def test_the_replay_audit_lookup_answers_as_before_and_reads_its_index_in_its_generic_plan(
     migrated_db: HubDatabase,
 ) -> None:
-    _lookups(migrated_db, PLAN_HISTORY)
+    _lookups(migrated_db, PLAN_HISTORY, lambda: _vacuumed(migrated_db))
 
 
 @pytest.mark.timing
 def test_the_replay_audit_lookup_reads_its_index_within_the_bound_in_its_generic_plan(
     migrated_db: HubDatabase,
 ) -> None:
-    over = _lookups(migrated_db, HISTORY)
+    over = _lookups(migrated_db, HISTORY, lambda: quiet(migrated_db, "hub.audit"))
     assert over == [], f"executions at or over {BOUND_MS} ms: {over}"
 
 
