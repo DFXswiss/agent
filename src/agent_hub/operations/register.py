@@ -713,14 +713,14 @@ def _answer(
 
 CHILD_PROGRAM_SQL = (
     "SELECT COALESCE(sc.agent_program, c.agent_program), COALESCE(sc.provider_family, c.provider_family),"
-    " ARRAY[s.requested_model, s.subagent_setting_model,"
-    " CASE WHEN sc.session_id IS NULL THEN t.model_id ELSE sc.model_id END]"
+    f" {access.PROGRAM_MODELS}"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s"
 )
 """The program, family and named models of a child as its entry of the device state reads them (`agent_hub.sessions.
-device_state.SESSIONS_SQL`): its own combination, else its task's; four probes of primary keys."""
+device_state.SESSIONS_SQL`): its own combination, else its task's, and the models the access decision reads as well
+(`access.PROGRAM_MODELS`); four probes of primary keys."""
 
 
 def _child_program(connection: Connection, child: UUID, *, with_model: bool) -> dict[str, Any]:

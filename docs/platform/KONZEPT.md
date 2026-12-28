@@ -949,7 +949,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Geändert 2026-12-07 („If I can use it, it must be shown to me“): ein mit einer
   Organisation geteiltes Abo nennt den Mitgliedern dieser Organisation seinen Besitzer, nach Organisation gruppiert;
   der Pool des Betreibers bleibt ohne Besitzer – [ADR-754](adr/754-the-owner-of-an-organizations-shared-subscription.md).
-  Die Clients benennen jedes geteilte Abo mit seiner E-Mail-Adresse, nie mit dem Mitgliedsnamen des Besitzers; der Hub nennt den Besitzer nur mit seiner ID, bei einem Abo einer Organisation mit deren ID ([ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6c).
+  The clients title every shared subscription with its e-mail address or the reason there is none, never with its owner's member name; the hub names the owner by ID only, for a subscription an organization owns by that organization's ID ([ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6c).
   **Geschärft durch [E-73](#e-73)** (2026-12-08): Die Zahl „netto frei“ je Abo ist auch die Zahl, nach der der Hub
   das Abo einer Session wählt ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
   Seit dem 2026-12-16 nur bei einer vollständigen Messung: der Hub wählt nach dem Produkt aus 5-Stunden-Fenster und Woche, und eine Messung ohne eines der beiden Fenster zählt als ungemessen (ADR-818, Ergänzung).
@@ -4662,6 +4662,28 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds") and `REVIEW.md` ("A page shows only what the database holds").
   No complete list of the places that still compute or fetch at request time exists yet, only the partial ones [frontend-logic-inventory.md](frontend-logic-inventory.md) and [github-request-inventory.md](github-request-inventory.md); the complete list comes first, then one pull request per area.
 
+<a id="e-102"></a>
+
+### E-102 – The Agent platform is never stricter than GitHub
+
+- **Datum:** 2026-12-28
+- **Rule** (priority 1):
+  1. **Everything GitHub allows.**
+     Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss.
+  2. **The same bypass.**
+     Where the owner, as an administrator, can bypass or skip a check on GitHub, the owner can do the same on the Agent platform.
+  3. **Never stricter.**
+     The Agent platform is never stricter than GitHub for carrying out merges and comparable actions.
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-28: „nimm das als regel auf! alles was ich auf github.com direkt tun kann, muss auch über agnet.dfx.swiss technisch möglich sein.
+  wenn ich als admin eine prüfung umgehebn bzw überspringen kann, dann muss ich das auch auf der agent plattform tun können.
+  die agent plattform darf niemals strenger sein als die github plattofrm für das ausführen von merges und so.“
+- **Bezug:** Extends to every merge and every comparable action what [ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12 says of the release into `main`.
+  Changes [E-60](#e-60) as far as it binds the owner: the merge grant, and the forks, protected paths and releases it leaves to a merge outside the hub.
+  Changes [E-59](#e-59) as far as its order of reviews and checks holds a merge the owner orders.
+  Any other older text that refuses the owner on the platform what GitHub allows is superseded as far as it contradicts this rule.
+- **Umsetzung:** offen – the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules").
+  A pull request of its own brings the platform and the older texts in line; until then the platform refuses what it refuses today; examples stand under [Offene Abweichungen](#d-offen).
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -5293,6 +5315,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
     No complete list of such places exists yet.
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
+- Regel / Stelle: [E-102](#e-102) Stricter than GitHub
+  - Gebauter Stand heute: The hub's merge executor refuses a merge that GitHub would let an administrator carry out, for example with a check that did not pass, without a review or without a merge grant ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 1 and 4).
+    Only the release into `main` of DFXswiss/agent has an exception an administrator can give, and it ends at a check GitHub requires ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
+  - Schließt: One pull request that brings the platform and the older texts in line with the rule
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
   - Gebauter Stand heute: Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-,
     Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;

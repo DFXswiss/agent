@@ -15,4 +15,4 @@ the other active members of that organization; the operator's pool stays without
   An older hub sends none.
   The former invalid
   fixture `shared-with-owner.json` is valid now (`valid/shared-owner.json`); `invalid/shared-owner-not-uuid.json` keeps
-  the field a user ID.
+  the field an ID, a user's or an organization's.
