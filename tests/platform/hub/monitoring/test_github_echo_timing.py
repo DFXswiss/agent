@@ -84,6 +84,7 @@ def statements(watch: Watch, found: timing.Timings, hook: dict[str, Any], count:
     with timing.attributed("webhooks.relay"):
         assert relayed(watch) == count
     made = shapes(found, "webhooks.relay") - start
+    assert sum(made.values()) > 0, name  # counted at all: nothing seen on either side would compare as equal
     print("relay statements per delivery", name, sum(made.values()) / count, {t: n / count for t, n in made.items()})
     return sum(made.values()) / count
 
