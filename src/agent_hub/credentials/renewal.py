@@ -4,7 +4,7 @@ ADR-092 section 2, ADR-538 section 6 step P2).
 Every subscription is judged alike, of either agent program, of a person or of an organization, whichever uses it has
 (the owner decision of 2026-12-27, ADR-1882): by its ID (`PUT /v1/device/subscriptions/{id}`,
 `agent_hub.subscriptions.routes`) or, from an older runner, through the form that names its owner alone (`PUT
-/v1/device/credentials/{owner}/openai_subscription` with `renewal: true`, `agent_hub.credentials.routes`). A device may
+/v1/device/credentials/{owner}/{kind}` with `renewal: true`, `agent_hub.credentials.routes.RENEWABLE`). A device may
 re-seal or renew the stored record of the owner (`may_renew`) when
 
 1. the record lies under an older epoch than the owner's current `CK` epoch (a re-seal), or

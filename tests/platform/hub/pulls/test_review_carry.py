@@ -140,11 +140,14 @@ class App:
         self.answers[f"contents/{path}@{ref}"] = {
             "encoding": "base64",
             "content": base64.encodebytes(text.encode()).decode(),
+            "size": len(text.encode()),
         }
 
 
 def file(name: str = "src/a.py", patch: str | None = PATCH, status: str = "modified", **more: Any) -> dict[str, Any]:
-    return {"filename": name, "status": status, "changes": 2, **more} | ({} if patch is None else {"patch": patch})
+    signs = [line[:1] for line in (patch or "").split("\n")]
+    counts = {"additions": signs.count("+"), "deletions": signs.count("-"), "changes": 2}
+    return {"filename": name, "status": status, **counts, **more} | ({} if patch is None else {"patch": patch})
 
 
 @pytest.fixture
@@ -508,6 +511,21 @@ def test_a_file_without_a_patch_is_judged_by_its_blobs(app: App) -> None:
     assert judge(app).reason == "own_change"
 
 
+@pytest.mark.parametrize("cut", [OTHER, HEAD], ids=["reviewed", "new"])
+@pytest.mark.parametrize("count", ["additions", "deletions"])
+def test_a_cut_patch_counts_as_none(app: App, cut: str, count: str) -> None:
+    """The patch of one head ends after the reviewed hunk, though GitHub counts one more line: the texts of the merge
+    bases place the hunk, and only the count tells of the line by hand after it."""
+    for ref, digit in ((OLD_BASE, "1"), (MAIN, "1"), (OTHER, "2"), (HEAD, "3")):
+        app.blobs(("src/a.py", ref, digit))
+        app.content("src/a.py", ref, "a\nb\nend\n")
+    assert judge(app).proof == "patch"
+    app.compared(cut, {OTHER: OLD_BASE, HEAD: MAIN}[cut], file() | {count: 2})
+    assert judge(app).reason == "own_change"
+    app.blobs(("src/a.py", HEAD, "2"))  # the same blob at both heads needs no patch
+    assert judge(app).proof == "patch"
+
+
 def test_a_renamed_file_is_the_same_only_with_the_same_content(app: App) -> None:
     """GitHub names no patch and no changed line of a renamed binary, also when its content changed."""
     app.compared(OTHER, OLD_BASE, moved())
@@ -603,6 +621,28 @@ def test_a_text_counts_only_as_the_blob_the_commit_names(app: App, ref: str) -> 
         app.asked.clear()
         assert judge(app) == Judged(reason="unreadable")
         assert f"git/blobs/{'8' * 40}" not in app.asked
+
+
+@pytest.mark.parametrize("large", [False, True], ids=["in the answer", "in its blob"])
+def test_a_text_counts_only_whole_and_as_utf_8(app: App, large: bool) -> None:
+    """The new head holds the automatic merge and a line by hand after it: a text cut before that line would prove the
+    review, though every blob is the one the commit names."""
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    texts(app, CODE, OWN, CODE.replace("four", "four base"), MERGED + "by hand\n")
+    address = f"contents/{TEXT}@{HEAD}"
+    whole = app.answers[address] | {"sha": "3" * 40}  # the blob `texts` gives it there
+    if large:
+        app.answers[address] = whole | {"encoding": "none", "content": ""}
+        address = f"git/blobs/{whole['sha']}"
+        app.answers[address] = whole
+    assert judge(app).reason == "own_change"
+    data = base64.b64decode(whole["content"])
+    for wrong in (MERGED.encode(), b"", b"\xff" + data[1:]):  # cut, empty, no UTF-8 of the right size
+        app.answers[address] = whole | {"content": base64.b64encode(wrong).decode()}
+        assert judge(app) == Judged(reason="unreadable")
+    app.answers[address] = whole | {"content": "*" + whole["content"]}  # no base64
+    assert judge(app) == Judged(reason="unreadable")
 
 
 def test_a_place_counts_only_as_the_blob_the_merge_base_names(app: App) -> None:

@@ -244,6 +244,7 @@ NOT_PER_TASK = {
     "subscription_cache": "subscription records",
     "subscription_renewal": "renewed subscription tokens owed to the hub",
     "own_order": "the subscription a form without an ID means for an owner",
+    "login_refusal": "what the usage endpoint refused, keyed by the record ID of a login, no session or task",
     # 20261216230556_central_kept: only a central executor writes them, for sessions of other devices
     "central_kept_copy": "a central executor's sealed copy of a result for a session on another device; gone 30"
     " minutes after the hub ended its operation (`central.operations.KEEP_S`)",

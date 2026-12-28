@@ -108,6 +108,33 @@ def test_the_need_of_a_reading_without_an_id_and_of_records_that_are_not_the_own
     assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(0,)]
 
 
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("blocker", [None, "human_check"])
+def test_a_403_alone_is_shown_as_unreadable_and_a_stored_need_goes_before_it(
+    meter: Meter, named: bool, blocker: str | None
+) -> None:
+    """The usage endpoint refused the reading alone (`403`): the device reports it unreadable without a need, and
+    the hub names `unreadable`. A need of a `401` the device reports goes before it, while the platform's own login runs
+    (blocker null) and after it stopped at a check for humans; a later report without a need withdraws it."""
+    writer = meter.scene.writer
+    meter.subscribe(writer)
+    if named:
+        record, extra = (found := _further(meter, writer)), {"subscription_id": found}
+    else:
+        record, extra = meter.record(writer), {}
+    first, second, third = meter.time(-30), meter.time(-20), meter.time(-10)
+    assert _unavailable(meter, writer, first, None, **extra) == ("ok", None)
+    assert _needs(writer)[record] == {"cause": "unreadable", "blocker": "manual", "since": first}
+    assert _notices(writer) == []
+    wanted = {"cause": "renewal_failed", "blocker": blocker}
+    assert _unavailable(meter, writer, second, wanted, **extra) == ("ok", None)
+    assert _needs(writer)[record] == {**wanted, "since": second}
+    assert len(_notices(writer)) == (0 if blocker is None else 1)
+    assert _unavailable(meter, writer, third, None, **extra) == ("ok", None)
+    # since the last report, whether it names the record's ID or not
+    assert _needs(writer)[record] == {"cause": "unreadable", "blocker": "manual", "since": third}
+
+
 def test_a_read_notification_is_sent_again_for_the_next_occasion(meter: Meter) -> None:
     writer = meter.scene.writer
     meter.subscribe(writer)

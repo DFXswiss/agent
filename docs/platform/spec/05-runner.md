@@ -4060,6 +4060,11 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   of writing it (§10.6b).
   Setup-token
   records are never renewed.
+  Towards a hub with `subscriptions.api` 11 or above every such record, a person's own login too, is renewed by its ID in these steps.
+  Towards an older hub that names `subscriptions.primary_renewal`, the record a form without an ID means is renewed by the same steps through that form: written with `PUT /v1/device/credentials/{owner}/claude_subscription` and `renewal: true`, its row by its ID in `runner.subscription_renewal` (`quota/subscription.py`).
+  Through that form only a central executor (`central.role.acting`) renews it; an ordinary runner reports it at its first `401`, and only writes a renewal it stored before.
+  Towards a hub that names neither it is not renewed.
+  When that form means another record while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
   Neither request nor answer is logged.
   The provider revokes the former access token with
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
@@ -4219,15 +4224,24 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 
 The records of the second agent program are judged by the same rule, a person's and an organization's alike (`quota/program_renewal.py`, ADR-1882, section "Built: the need of every login").
 The device that renews them reports by record ID towards a hub with `subscriptions.api >= 9`: `quota {owner_id, subscription_id, unavailable: true, fetched_at, need?}` without `family`, an item of its own beside the reading, which carries no `need`.
-Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a `401` names the need, windows withdraw it, and a `403` does neither.
+Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a `401` names the need, windows withdraw it, and a `403` names none.
 After a `401` the login is renewed once before the refusal counts, and the renewed login is read at the next tick.
-A record of the first program is handled the same way.
-Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, settles that the login is refused; it is not renewed again before the next reading, 24 h later.
+Every record of the first program is handled the same way.
+Every login is renewed by the device the hub names for the owner, an ordinary runner until a central executor measures (ADR-538 step P2).
+Towards a hub below `subscriptions.api` 11 only a central executor renews the record of the first program a form without an ID means, and only when the hub names `subscriptions.primary_renewal`; an ordinary runner reports it at its first `401`.
+Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, settles that the login is refused; it is not renewed again because of a `401` before the regular reading 24 h later.
+A login whose access token ends earlier is still renewed 1800 s before that end.
+All of this belongs to one version of the record and stays through a restart (`runner.login_refusal`, `quota/refusals.py`): another login that takes its place gets its own renewal, also within the wait after a refused one, and a renewal the hub takes late stays the one renewal of its `401`, also when the login it replaces is read once more meanwhile.
+A renewal that was given up, or that a central executor ended other than `written`, leaves no such mark.
+One rule for a `403`, for both programs and also after a restart: it keeps the need of a `401` for the same version, and it withdraws the need of another version.
 A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) reports nothing, and what was reported before stays (`renewal.Outcome`).
 The login is then read and renewed again after 30, 60, 120 and 240 s, and after that with every round of 900 s, never only after 24 h.
+Those early tries come once until a reading settles, so a longer outage starts no second sequence.
+A `403` alone starts no login of the platform itself (§11.7), also where a mailbox exists.
 The metric counts that time as well, from the first `401` on (`renewal_failed`, blocker `none`), until a reading settles.
 A record that does not open in a read (its key is missing) withdraws nothing.
 Where the device reads the quota, only a settled reading of the current version withdraws a need, so neither a restart nor a new login the endpoint refuses as well ends it.
+Towards a hub with `subscriptions.api` 8 or 9 that is the record of the second program a form without an ID means alone.
 
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)
 

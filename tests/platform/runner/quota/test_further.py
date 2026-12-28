@@ -13,7 +13,8 @@ import pytest
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.quota import further as further_module
-from agent_runner.quota.further import EARLY_RETRY_S, FurtherPoller, api, owners
+from agent_runner.quota.further import FurtherPoller, api, owners
+from agent_runner.quota.renewal import EARLY_RETRY_S
 from agent_runner.quota.subscription import SubscriptionPoller
 from agent_runner.sync.outbox import open_item
 

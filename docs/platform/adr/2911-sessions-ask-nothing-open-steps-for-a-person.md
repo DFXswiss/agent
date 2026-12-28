@@ -52,7 +52,7 @@ Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.
 6. **The platform refuses each way.**
    - `human.question`, `human.approval` and `person.request`: the hub's check H4a (`rejected`, `question_needs_reason`) for every runner, the runner's pre-check before it; the message says to do the work.
    - `AskUserQuestion`: the guest denies it with the same words.
-   - The last answer: the hub's early-stop rule (version 5) reads the line `Open for a person: ...`, an offered choice and work parked on a person as open work, and the hub continues the session.
+   - The last answer: the hub's early-stop rule (version 5, since #3561 version 6) reads the line `Open for a person: ...`, an offered choice and work parked on a person as open work, and the hub continues the session.
      The rule no longer takes such a line out unread; it takes out only `Other work worth doing: ...`, and that one only while it parks nothing on a person.
    - Waiting: a question or an open step, also one recorded before, is no legitimate reason for a standstill (`agent_hub.earlystop`, `agent_hub.movedtarget`) and holds no booking of a finished task (`agent_hub.tasks.completion`).
 7. **The list stays, and nothing new of a session enters it.**

@@ -57,6 +57,9 @@ class SubscriptionHub:
     """The hub's feature `multi_agent`: off, the second program's records are unknown and their list is empty."""
     state_api: int | None = None
     """`subscriptions.api` of the device state while `programs` is on (off: 6); None leaves the state as it is."""
+    primary_renewal: bool = True
+    """The hub takes the renewal of a first-program login through the form without an ID
+    (`subscriptions.primary_renewal`)."""
     state_refusals: list[tuple[int, Json]] = field(default_factory=list)
 
     def hidden(self, owner: str, kind: str) -> bool:
@@ -67,7 +70,9 @@ class SubscriptionHub:
             return self.state_refusals.pop(0)
         if self.state_api is None:
             return answered
-        section = {"api": self.state_api if self.programs else 6, "shared": [], "duplicates": []}
+        section: Json = {"api": self.state_api if self.programs else 6, "shared": [], "duplicates": []}
+        if self.primary_renewal:
+            section["primary_renewal"] = True
         return answered[0], {**answered[1], "subscriptions": section}
 
     def install(self) -> SubscriptionHub:
@@ -92,10 +97,10 @@ class SubscriptionHub:
         return self
 
     def unnamed_written(self, method: str, parts: list[str]) -> None:
-        """A write of the second program through the form without an ID is a write of the same served record."""
-        if method != "PUT" or parts[:3] != ["v1", "device", "credentials"] or parts[4:] != [PROGRAM_KIND]:
+        """A write through the form without an ID is a write of the same served record."""
+        if method != "PUT" or parts[:3] != ["v1", "device", "credentials"] or parts[4:] not in ([KIND], [PROGRAM_KIND]):
             return
-        record = self.hub.records.get((parts[3], PROGRAM_KIND))
+        record = self.hub.records.get((parts[3], parts[4]))
         if record is not None:
             self.served[str(record["header"]["id"])] = Served(parts[3], True, record)
 
@@ -168,7 +173,7 @@ class SubscriptionHub:
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
         unnamed = current is not None and current.primary
         self.served[record_id] = Served(owner, unnamed, record)
-        if unnamed and kind == PROGRAM_KIND:  # the same record of the form without an ID
+        if unnamed:  # the same record of the form without an ID
             self.hub.records[(owner, kind)] = record
         return 200, {"version": version + 1}
 
@@ -216,7 +221,7 @@ class SubscriptionHub:
         found = record_id or uuid7()
         record = make_record(body, owner=owner, kind=kind, version=version, epoch=epoch, author=author, record_id=found)
         self.served[found] = Served(owner, primary, record)
-        if primary and kind == PROGRAM_KIND:  # the same record of the form without an ID
+        if primary:  # the same record of the form without an ID
             self.hub.records[(owner, kind)] = record
         return found
 

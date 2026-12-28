@@ -239,6 +239,7 @@ CREDENTIAL_TABLES = (
     "subscription_cache",
     "subscription_renewal",
     "own_order",
+    "login_refusal",
     "operator_binding",
     "operator_origin",
     "operator_github_user",

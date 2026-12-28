@@ -33,10 +33,12 @@ devices get the hint `credentials {owner_id}` and, after a rotation, the recipie
 frame/hint. Unknown kinds and foreign owners are `404 not_found` for reads and `403 forbidden` for device writes.
 
 **Renewal without a request** (the owner decision of 2026-12-14: the second agent program's credentials are handled
-exactly like the first program's). A device writes the owner's stored `openai_subscription` record (`RENEWABLE`) with
+exactly like the first program's; since 2026-12-27 a person's own first-program login, which may be a full login with
+a refresh token, is renewed the same way). A device writes the owner's stored record of a kind of `RENEWABLE` with
 `renewal: true` instead of a `request_id` - exactly one of the two, else `400 request_invalid` with the pointer
 `/renewal` - by the one rule of every subscription (`agent_hub.credentials.renewal.may_renew`), announced with
-`subscriptions.api` 7; a runner told level 11 or above writes it by its ID (`PUT /v1/device/subscriptions/{id}`). The
+`subscriptions.api` 7 for the second program's kind and with `subscriptions.primary_renewal` for the first program's; a
+runner told level 11 or above writes it by its ID (`PUT /v1/device/subscriptions/{id}`). The
 record is checked as every device write (`records.put_record`: form, author = the device, header owner and kind, the
 current epoch, `409 version_conflict` against `expected_version`). Any other kind or device `403 forbidden`; a device
 that may write for the owner `404 not_found` without a stored record.
@@ -197,10 +199,10 @@ class DevicePutBody(RecordBody):
     bot_id: BotId | None = None
 
 
-RENEWABLE = frozenset({"openai_subscription"})
-"""The kinds a device renews here without a request (`renewal: true`): the second agent program's subscription login, by
-the rule of every subscription (`agent_hub.credentials.renewal.may_renew`). A login of the first program is renewed by
-its ID alone (`PUT /v1/device/subscriptions/{id}`)."""
+RENEWABLE = frozenset({"claude_subscription", "openai_subscription"})
+"""The kinds a device renews here without a request (`renewal: true`): the subscription login of both agent programs, by
+the rule of every subscription (`agent_hub.credentials.renewal.may_renew`). A runner told `subscriptions.api` 11 or
+above renews it by its ID (`PUT /v1/device/subscriptions/{id}`)."""
 
 
 class RulesPutBody(RecordBody):
