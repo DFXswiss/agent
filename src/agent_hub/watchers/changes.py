@@ -19,7 +19,8 @@ row, no notification row, and inside a request no extra read. Four occasions:
   write that completes a task therefore tells through this path alone, whichever route, job or agent closed it:
   `changed` writes no row for a write that closes the task, by whichever field (it asks the task's state before and
   after the write, not the value of one field); a person it assigns the finished task to still watches it.
-- `requested` (inside the registration of `person.request`, `agent_hub.tasks.requests.create`): a session captured
+- `requested` (inside the registration of `task.capture`, `agent_hub.tasks.requests.create`; of `person.request` until
+  #3282): a session captured
   the task for another person; the owner watches it as its creator and the person as its assignee, and nobody is
   told `task.assigned` - the attention record `needs_decision/assigned` tells the person (`task.attention`). A task
   captured with `task.capture` has no assignee: only the owner watches it.
@@ -106,16 +107,12 @@ def created(
         work.announce(effects, task.id, now)
 
 
-def requested(
-    connection: Connection, switches: Switches, task: TaskRow, assignee: UUID | None, *, actor: Actor, now: datetime
-) -> None:
-    """A task a session captured for `assignee` with `person.request`, or for nobody with `task.capture` (module
-    docstring), in the registration's transaction; `actor` is the session that asked."""
+def requested(connection: Connection, switches: Switches, task: TaskRow, *, actor: Actor, now: datetime) -> None:
+    """A task a session captured with `task.capture` (module docstring), in the registration's transaction; `actor` is
+    the session that asked."""
     if not switches.enabled(WORK_MANAGEMENT):
         return
     store.add(connection, task, task.owner_id, store.CREATOR, actor=actor, now=now)
-    if assignee is not None:
-        store.add(connection, task, assignee, store.ASSIGNEE, actor=actor, now=now)
 
 
 def snapshot(connection: Connection, switches: Switches, task_id: UUID) -> Snapshot | None:

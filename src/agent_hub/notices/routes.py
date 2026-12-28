@@ -96,6 +96,7 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
         connection,
         device,
         LIST_MAX - len(found),
+        now,
         classes=switches.enabled(FINDING_CLASSES),
         outside=outside.on(switches),
         hub=outside_read.acting(switches),

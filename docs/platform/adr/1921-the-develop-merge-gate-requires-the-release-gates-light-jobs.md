@@ -9,6 +9,7 @@ Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-op
 The device codes `checks_rule=<code>` of decision 1 remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 (owner order)"): no ruleset or branch rule of `develop` requires a status check, and the rule files of `develop` are withdrawn.
 Amended on 2026-12-27 by the owner's order ([amendment](#amendment-of-2026-12-27-red-light-checks-show-before-staging)): the light checks run and show on every feature pull request and on `develop`, also where no task leads the pull request; the correction of 2026-12-21 stands, GitHub holds nobody's merge by hand, and the rule file of `staging` is withdrawn as well.
+Point 6 of that amendment is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): a start by hand needs a Review 1 of the head without a defect, except on a pull request no task leads.
 The merge queue stays withdrawn.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the heavy suites are no longer judged on `staging`; the release into `main` needs fresh results of the heavy tests, and `release suites` is removed.
 
@@ -71,7 +72,7 @@ Decision:
 5. Everyone else sees the result before the merge: the light checks run on the head of every feature pull request and on every push to `develop`, and show there as counted results.
    Whoever merges by hand reads them on the head; GitHub does not refuse the merge.
 6. The result of a dispatched run shows on the pull request as the commit statuses `platform-pr-check / check (workflow_dispatch)` and `platform-static / static (workflow_dispatch)`, because GitHub does not count the check runs of a dispatched run ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)).
-   Anyone with write access starts the light checks of a branch of this repository by hand, without a review:
+   When they did not start by themselves, anyone with write access starts the light checks of a head by hand, once its Review 1 has no defect or when no task leads the pull request ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)):
    `gh workflow run platform-pr-check.yml --ref <branch> -f head=<head sha> -f pr=<number>`, and the same with `platform-static.yml`.
    For the head of `develop` a re-run of its push run renews the result.
    A pull request from a fork gets no dispatch; a person takes its change into a branch of this repository, as [ADR-902](902-no-ci-before-review-1.md) says already.

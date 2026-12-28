@@ -47,6 +47,7 @@ import { LiveRegion } from '../a11y/LiveRegion';
 import { CONTENT_ID } from '../a11y/SkipLink';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { useI18n } from '../i18n';
+import { matching } from '../lists/choices';
 import { useAppEnvOrNull } from '../shell/context';
 import '../../core/i18n/lazy/lists';
 import '../../core/i18n/lazy/work';
@@ -535,8 +536,9 @@ export interface MenuSearch {
 }
 
 /**
- * The choices a menu shows: all of them up to ten, else the first ten that match the search (`KeyboardMenu`), as the
- * searchable picker of a dialog (`ui/lists/Picker.tsx`). `clear` empties the search: a menu opens without one.
+ * The choices a menu shows: all of them up to ten, else the first ten that match the search (`KeyboardMenu`), the
+ * best match first as in the searchable picker of a dialog (`ui/lists/choices.ts`). `clear` empties the search: a menu
+ * opens without one.
  */
 export function useMenuSearch<T>(
   items: readonly T[],
@@ -546,8 +548,7 @@ export function useMenuSearch<T>(
   const [query, setQuery] = useState('');
   const clear = useCallback(() => setQuery(''), []);
   if (items.length <= OVERVIEW_LIMIT) return { shown: items, search: undefined, clear };
-  const needle = query.trim().toLocaleLowerCase(locale);
-  const matches = items.filter((item) => text(item).toLocaleLowerCase(locale).includes(needle));
+  const matches = matching(items, (item) => [text(item)], query, locale);
   const shown = matches.slice(0, OVERVIEW_LIMIT);
   return { shown, search: { query, onQuery: setQuery, shown: shown.length, total: matches.length }, clear };
 }

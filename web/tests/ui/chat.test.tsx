@@ -537,9 +537,9 @@ describe('chat timeline and items', () => {
       task: { state: 'failed' },
     });
     const card = screen.getByTestId('chat.model-access');
-    expect(card).toHaveTextContent('Connect your Claude subscription');
+    expect(card).toHaveTextContent('Connect a subscription – the task continues by itself');
     expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions/access');
-    expect(within(card).getByTestId('chat.model-access.connect')).toHaveTextContent('Connect Claude subscription');
+    expect(within(card).getByTestId('chat.model-access.connect')).toHaveTextContent(/^Connect a subscription$/);
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
     expect(screen.getByTestId('chat.model-access')).toHaveTextContent('the owner has been asked');
     expect(screen.queryByTestId('chat.model-access.connect')).toBeNull();

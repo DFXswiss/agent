@@ -523,7 +523,7 @@ CORE_SETTINGS = {
     "core_pull_overview": ("org_id", "repos", "set_by", "set_at"),
     # ADR-1153, amendment of 2026-12-26 (migration `20261227090552_core_merge_rule`): when the hub merges, one row per
     # organization, repository and base as an admin wrote it; it names no pull request
-    "core_merge_rule": ("org_id", "repo", "base", "merge_after", "pulls", "set_by", "set_at"),
+    "core_merge_rule": ("org_id", "repo", "base", "merge_after", "pulls", "set_by", "set_at", "repair_ignores"),
 }
 """The `hub.core_*` tables that are no pull request table: an organization's setting, each with exactly these columns
 and no foreign key, so none can come to hold a second copy of the pull request state of `CORE_PULL_TABLES`."""
@@ -687,6 +687,9 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pull_record_pull",),
         # the notes of tasks about such a pull request (ADR-2925, `CORE_REPO_REFERRERS`), their texts sealed
         ("pull_note",),
+        # who a pull request waits for (`agent_hub.personwaits`, migration `20261227120033_pull_person_wait`): the hub's
+        # own row ID of a pull request of the two kinds above and the GitHub login, no state of the pull request
+        ("pull_person_wait",),
     ]
     # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
     assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])

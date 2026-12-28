@@ -28,6 +28,8 @@ subscriptions. No record takes the place of another, and a caller that names a r
   before the device read it. The primary record is read only when the list names another ID or version of it than this
   device caches, or one of the two has none. The list alone clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
+  An organization's and a person's record keep their owner's words alike (`subscriptions.kept_fields`), also when the
+  request names neither the record nor its words, as an older client's.
 """
 
 from __future__ import annotations
@@ -206,7 +208,7 @@ async def _store_primary(
     delays: Sequence[float],
     sleep: Sleep | None,
 ) -> int:
-    """The login of an organization's primary record; with `record_id` only while the primary record is that one."""
+    """The login of an owner's primary record; with `record_id` only while the primary record is that one."""
 
     async def slot() -> tuple[int, str, Mapping[str, object]]:
         kept: dict[str, object] = {}
@@ -242,8 +244,8 @@ async def store_login(
     sleep: Sleep | None = None,
 ) -> int:
     """Store a login as the owner's record `record_id`, a further one or the primary one; without an ID as the primary
-    one (module docstring). The stored version. `name`, `note` and - for the same account - `email` of the record stay
-    unless `fields` names them."""
+    one (module docstring). The stored version. `name`, `note`, `use` and - for the same account - `email` of the record
+    stay unless `fields` names them."""
     if record_id is not None:
         try:
             return await subscriptions.store_login(
@@ -252,7 +254,4 @@ async def store_login(
         except CredentialUnavailable as unavailable:
             if unavailable.code != "primary":
                 raise
-    elif not await is_org(context, owner):
-        # a person's one record: the write from before, which reads the current record for its version and ID only
-        return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep)
     return await _store_primary(context, owner, record_id, fields, request_id=request_id, delays=delays, sleep=sleep)

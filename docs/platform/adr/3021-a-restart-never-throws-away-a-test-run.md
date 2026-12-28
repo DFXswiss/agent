@@ -64,13 +64,14 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    That device keeps the order, the VM and the job of a run it carries, sealed as in point 5 and named by the attempt, right before the job starts.
    A runner that stops leaves the VM and the job and renews the attempt's lease once more; the next one follows the job from there and seals its result as if nothing had happened.
    The hub needs no word of it: the attempt runs for it all the time, and a lease of 90 seconds covers a restart.
-   So the next one renews that lease before it judges the device's own runs, which may take longer.
+   So the next one renews that lease without waiting for its judgement of the device's own runs, which may take longer.
    A stopping runner leaves these runs in a shutdown hook, before its hub client closes, and settles there one whose command had ended.
    A run whose settling takes longer than the hook waits (3 seconds) is settled by the next runner: from the job while its VM is there, and from the end of the run, which is kept before that VM goes.
    A disk that does not answer holds that VM for 10 seconds at most, and never into the time its lifetime leaves for the deletion.
    A kept attempt no target takes up has its VM deleted by the end of its lifetime as well (ADR-1849).
    A run cut off before its command began ends `error` (`start_failed`) with a sentence that names the restart, also when the job was noted but never began.
    The end of its output is kept with the record as in point 5, for a VM that does not answer after the restart.
+   A kept file that cannot be read is tried again for two seconds before the run is given up, here and in point 5.
 
 ## Rejected
 

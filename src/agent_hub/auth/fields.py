@@ -50,7 +50,7 @@ def not_null(value: object) -> object:
     as a contract that takes the field's type whenever the field is there asks - e.g. `expected_version` of
     `org-rule-put.request.json` and `org-topic-types-put.request.json`, where the field left out means no check."""
     if value is None:
-        raise ValueError("an integer when given, never null")
+        raise ValueError("a value when given, never null")
     return value
 
 

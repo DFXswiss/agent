@@ -28,7 +28,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.automerge import check_details, review_columns
+from agent_hub.automerge import check_details, ignores, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.automerge.store import conditions_of
@@ -182,6 +182,7 @@ def _details(kept: Any) -> tree.Details | None:
         not_started=tuple((str(name), waits is True) for name, waits in kept["not_started"]),
         helpers=frozenset(kept["helpers"]),
         time_limit=frozenset(kept["time_limit"]),
+        ignores=tuple((str(row), str(reason)) for row, reason in kept.get(ignores.KEY, ())),
     )
 
 

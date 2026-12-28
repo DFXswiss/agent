@@ -621,6 +621,11 @@ class Estate:
                 (core_pull, org, core_repo, "b" * 40, now, now, "b" * 40, now),
             ),
             (
+                # the wait of that pull request for a person (`agent_hub.personwaits`)
+                "INSERT INTO hub.pull_person_wait (pull_id, org_id, login, set_at) VALUES (%s, %s, 'someone', %s)",
+                (core_pull, org, now),
+            ),
+            (
                 # the writer ignores that pull request in their own reads (ADR-1035 amendment 1)
                 "INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)"
                 " VALUES (%s, %s, %s, %s, %s)",
@@ -1301,8 +1306,8 @@ class Estate:
             (
                 # the organization's role models and preselected handling (ADR-1012 section 4)
                 "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
-                " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
-                " 'claude-opus-5-5', 'orchestrator', %s, %s)",
+                " default_handling, default_modes, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
+                " 'claude-opus-5-5', 'orchestrator', ARRAY['coordinator'], %s, %s)",
                 (org, writer.id, now),
             ),
             # the organization's unique name and a former one (ADR-2813)

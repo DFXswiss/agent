@@ -309,3 +309,24 @@ def test_a_rerun_takes_only_red_first_attempts_of_light_workflows() -> None:
     )
     assert runs.rerun(found, 7, ["pr-check.yml"]).ids == (1, 2)
     assert runs.rerun(found, 7, []).ids == ()
+
+
+@pytest.mark.parametrize(
+    ("changes", "waits"),
+    [
+        ({}, True),
+        ({"status": "queued"}, True),
+        ({"linked_numbers": (), "linked_head_sha": None}, True),  # from the pull request's own branch
+        ({"attempt": 2}, False),  # re-run already
+        ({"status": "completed", "conclusion": "failure"}, False),
+        ({"workflow_file": ".github/workflows/heavy-suite.yml"}, False),
+        ({"workflow_file": None}, False),
+        ({"linked_numbers": (8,)}, False),  # another pull request's
+    ],
+)
+def test_a_rerun_waits_only_for_a_going_first_attempt_of_a_light_workflow(
+    changes: dict[str, Any], *, waits: bool
+) -> None:
+    light = {"workflow_file": ".github/workflows/pr-check.yml", "status": "in_progress", "conclusion": None}
+    found = pull(run(1, **{**light, **changes}), run(2, conclusion="failure"))
+    assert runs.going(found, 7, ["pr-check.yml"]) is waits

@@ -15,7 +15,7 @@
 // - `?waiting=1`: the same list with exactly the ones that ask for a login or a check (the hub's `owner_requests`), the
 //   least free first without a choice. The overview's "Action needed" and the home page's "Needs a decision" lead here.
 // - `?login=<id>` (a notification, "Needs a decision") opens that login at once and is removed from the address; the own
-//   subscription's opens on "Model access".
+//   subscription's, of either provider, opens on "Model access".
 //
 // Every figure is the hub's (`useSubscriptionsRead`); the rows add what only the owner can read - name, note, use. The
 // figures come first, the records are opened behind them (within 100 ms).
@@ -28,6 +28,7 @@ import { inOrder, LIST_ORDERS, type ListOrder, WAITING_ORDERS } from '../../../c
 import { CATEGORIES } from '../../../core/subscriptions/summary';
 import {
   LOGIN_PARAM,
+  onAccessPage,
   opening,
   ownerAsks,
   providerName,
@@ -77,9 +78,8 @@ function useListPage() {
   const [round, setRound] = useState(0);
   const onLogin = useCallback<OnLogin>(
     (row) => {
-      // the own subscription and the second agent program's login log in on "Model access" (`startLoginPath`: the own
-      // subscription's login opens there at once)
-      if (row.primary || row.source === 'program') {
+      // these log in on "Model access" (`startLoginPath`: the own subscription's login opens there at once)
+      if (onAccessPage(row)) {
         void navigate(startLoginPath(row));
       } else {
         setLoginKey(row.key);
@@ -105,10 +105,10 @@ function useListPage() {
   }, [wanted, search, setSearch]);
   // a login starts once its record is opened (whether it holds its own mailbox decides how it runs)
   const login =
-    rows?.find((row) => row.key === loginKey && row.source === 'record' && !row.primary && !opening(row)) ?? null;
-  // the own subscription logs in in its credentials on "Model access": a link to it (the hub's notification names its
-  // ID) goes there and opens its login at once ("Log in again")
-  const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && row.primary) ?? null;
+    rows?.find((row) => row.key === loginKey && row.source === 'record' && !onAccessPage(row) && !opening(row)) ?? null;
+  // one that logs in on "Model access": a link to it (the hub's notification names its ID) goes there and, for the own
+  // subscription of either provider, opens its login at once ("Log in again")
+  const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && onAccessPage(row)) ?? null;
   useEffect(() => {
     if (own !== null) void navigate(startLoginPath(own));
   }, [own, navigate]);
@@ -226,9 +226,10 @@ function ListBody({
   const asks = ownerAsks(asking);
   const all = [...(page?.entries.values() ?? [])].filter((entry) => !only || asks(entry.row));
   const noneShown = only && all.length === 0;
-  // that none waits is the hub's word alone: its newest answer names none. After a failed read, from an older hub that
-  // names none at all, and while it names one the list does not hold (yet), it is not known
-  const unknown = noneShown && !(state.current && asking?.length === 0);
+  // how many wait is the hub's word alone, by its newest answer. After a failed read (rows of an earlier one stay, but
+  // are not counted), from an older hub that names none at all, and while it names one the list does not hold (yet),
+  // it is not known
+  const unknown = only && !(state.current && (all.length > 0 || asking?.length === 0));
   const found = all.filter(
     ({ row, account }) =>
       (category === '' || account.category === category) &&
@@ -248,21 +249,20 @@ function ListBody({
   const count = (value: number) => formatNumber(value, locale);
   return (
     <>
-      {page !== null && page.entries.size === 0 && (
-        // whether one waits comes first: a list that holds none does not say it while the hub may know one
-        <p className="text-gray-700" data-testid={unknown ? 'subscriptions.all.none' : 'subscriptions.empty'}>
-          {t(unknown ? 'subscriptions.waiting.unknown' : 'subscriptions.empty')}
-        </p>
-      )}
-      {page !== null && page.entries.size > 0 && (
-        <>
-          {!unknown && (
-            <p
-              className="text-sm text-gray-600"
-              role="status"
-              data-testid="subscriptions.all.count"
-              data-count={items.length}
-            >
+      {page !== null && (
+        // one live region for all it can say, so a screen reader hears every change of it
+        <div role="status">
+          {unknown ? (
+            // whether one waits comes first: a list that holds none does not say it while the hub may know one
+            <p className="text-gray-700" data-testid="subscriptions.all.none">
+              {t('subscriptions.waiting.unknown')}
+            </p>
+          ) : page.entries.size === 0 ? (
+            <p className="text-gray-700" data-testid="subscriptions.empty">
+              {t('subscriptions.empty')}
+            </p>
+          ) : (
+            <p className="text-sm text-gray-600" data-testid="subscriptions.all.count" data-count={items.length}>
               {narrowed
                 ? t('calm.list.count.filtered', { shown: count(items.length), total: count(all.length) })
                 : all.length === 1
@@ -270,33 +270,29 @@ function ListBody({
                   : t('calm.list.count', { count: count(all.length) })}
             </p>
           )}
-          <WindowedList
-            listId="subscriptions.all"
-            items={items}
-            getKey={itemKey}
-            Row={ListRow}
-            same={sameItem}
-            rowAttributes={itemAttributes}
-            newest="start"
-            page={PAGE_ROWS}
-            maxRows={MAX_ROWS}
-            testId="subscriptions.all.rows"
-            className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
-            // an open row menu or (i) paints beyond the box of its row (as the rows of `FullListPage`)
-            rowClassName="min-w-0 px-2 py-1 sm:px-4 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
-            empty={
-              <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.all.none">
-                {t(
-                  unknown
-                    ? 'subscriptions.waiting.unknown'
-                    : noneShown
-                      ? 'subscriptions.waiting.none'
-                      : 'calm.list.none',
-                )}
-              </p>
-            }
-          />
-        </>
+        </div>
+      )}
+      {page !== null && page.entries.size > 0 && !(unknown && noneShown) && (
+        <WindowedList
+          listId="subscriptions.all"
+          items={items}
+          getKey={itemKey}
+          Row={ListRow}
+          same={sameItem}
+          rowAttributes={itemAttributes}
+          newest="start"
+          page={PAGE_ROWS}
+          maxRows={MAX_ROWS}
+          testId="subscriptions.all.rows"
+          className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
+          // an open row menu or (i) paints beyond the box of its row (as the rows of `FullListPage`)
+          rowClassName="min-w-0 px-2 py-1 sm:px-4 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
+          empty={
+            <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.all.none">
+              {t(noneShown ? 'subscriptions.waiting.none' : 'calm.list.none')}
+            </p>
+          }
+        />
       )}
     </>
   );

@@ -1,4 +1,4 @@
-"""Claude subscriptions logged in centrally against the hub double (ADR-090, rules E-30, E-31): `subscriptions list`
+"""Subscriptions logged in centrally against the hub double (ADR-090, rules E-30, E-31): `subscriptions list`
 (status, use and the last reading, never a token), `add` and `login` (a `claude.login` with the subscription's ID to a
 device that announced `subscriptions`), `rename`, `note`, `logout` (sealed again by the user) and `remove`."""
 
@@ -24,8 +24,9 @@ from agent_runner.crypto.log.state import ORG as LOG_ORG
 from agent_runner.crypto.subaddress import seal_address
 
 from .conftest import Tool, wait_for
+from .fakes import onelist
 from .fakes.relay import opened, relay
-from .fakes.subscriptions import KIND, add, state_of
+from .fakes.subscriptions import KIND, add, second, state_of
 from .hubfake import HubFake, Json, Request, User, now_ms_text
 from .seeding import assign_device
 from .test_admit import paired, team
@@ -321,7 +322,7 @@ def test_the_address_write_names_the_version_of_the_opened_header_never_the_newe
             puts.append((path.split("/")[3], sent))
             return {"written": len(sent["addresses"])}
         answer = hub_call(method, path, sent)
-        return {**answer, "own_addresses": own} if path == "/v1/me/subscriptions" else answer
+        return {**answer, "own_addresses": own} if onelist.asked(path)[0] == "/v1/me/subscriptions" else answer
 
     monkeypatch.setattr(opened_account, "call", call)
     # the organization's member key is no part of this test: each due organization gets the address as it is
@@ -331,10 +332,15 @@ def test_the_address_write_names_the_version_of_the_opened_header_never_the_newe
         lambda _account, _opener, _record, email, orgs: ([_written(org, email) for org in orgs], {}),
     )
     found = subaddresses.store(opened_account, type("Args", (), {"org": None})(), None)
-    assert found["written"] == [{"id": newer, "orgs": [ORG]}, {"id": first, "orgs": [ORG]}]
+    assert found["written"] == [{"id": rid, "provider": "claude", "orgs": [ORG]} for rid in (newer, first)]
     # the record that does not verify is never written
     assert found["skipped"] == [
-        {"id": stranger, "reason": "unreadable", "next": subaddresses.STEPS["unreadable"]},
+        {
+            "id": stranger,
+            "provider": "claude",
+            "reason": "unreadable",
+            "next": subaddresses.STEPS["unreadable"],
+        },
     ]
     assert puts == [
         (newer, {"version": 3, "sig": newer_record["sig"], "addresses": [_written(ORG, "team@example.com")]}),
@@ -453,9 +459,11 @@ def test_the_address_writers_admit_only_a_record_its_contract_allows(
         owner, key = (account.id, account.cred_keys[1]) if path == "own" else (ORG, org_key)
         record = _sealed_as(owner, kind, content, key, account)
         record_id = record["header"]["id"]
+        if path == "own":
+            hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
     entry = {"id": record_id, "kind": kind, "version": 1, "sealed": [_written(ORG, "stored")], "due": []}
     answer = {
-        "subscriptions": [],
+        "subscriptions": [{"id": record_id}] if kind == KIND else [],
         "records": [{"id": record_id, "record": record}] if kind == KIND else [],
         "program_records": [{"kind": kind, "record": record}] if kind == PROGRAM_KIND else [],
         "addresses": [entry],
@@ -468,12 +476,11 @@ def test_the_address_writers_admit_only_a_record_its_contract_allows(
         if method == "PUT" and target.endswith("/addresses"):
             puts.append((target.split("/")[3], sent))
             return {"written": len(sent["addresses"])}
-        if target == f"/v1/me/credentials/{PROGRAM_KIND}":
-            return {"record": record}
-        if target == f"/v1/orgs/{ORG}/subscriptions?records=sealed":
-            return answer
+        plain = onelist.asked(target)[0]
+        if plain == f"/v1/orgs/{ORG}/subscriptions?records=sealed":
+            return onelist.of_org(answer, ORG, sealed=True)
         found = hub_call(method, target, sent)
-        return {**found, "own_addresses": [entry]} if target == "/v1/me/subscriptions" else found
+        return {**found, "own_addresses": [entry]} if plain == "/v1/me/subscriptions" else found
 
     # the verified log of the organization: the user its admin and a reader of its credential key, epoch 1
     member = SimpleNamespace(sig=b64u_encode(account.identity.sig_public()))
@@ -717,6 +724,144 @@ def test_list_names_the_provider_of_every_subscription_and_counts_them(tool: Too
     older = tool.run("subscriptions", "list")[1]
     assert ([item["provider"] for item in _entries(older)], older["shared"][0]["providers"]) == ([None], {"unknown": 1})
     assert older["providers"] == {"claude": 1}
+
+
+GPT = {"token": "pasted-token", "refresh_token": "r", "kind": "oauth_login", "email": "gpt@example.com"}
+"""The user's own login of the second provider."""
+
+
+def _held(hub: HubFake, user: User) -> Json:
+    """The user's own login of the second provider as the hub holds it, opened."""
+    record = hub.credentials[(user.id, PROGRAM_KIND)]["record"]
+    author = record["header"]["author"]
+    key = user.identity.sig_public() if author == user.id else hub.agents[author].sig
+    return cast(Json, parse_json(open_credential(user.cred_keys[1], record, key)))
+
+
+@pytest.mark.parametrize("form", onelist.FORMS)
+def test_list_holds_the_own_subscriptions_of_both_providers_with_the_same_fields(
+    tool: Tool, hub: HubFake, account: User, form: str
+) -> None:
+    """PR-3381: the own login of the second provider stands in the one list, opened and titled like every other one,
+    also at a hub that lists it apart; such a hub names no reading of it there."""
+    state_of(hub).older = form == "older-hub"
+    first = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(10.0))
+    other = second(hub, account, {**GPT, "name": "Seat", "note": "n"}, reading=reading(5.0))
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    assert listed["providers"] == {"claude": 1, "openai": 1}
+    rows = {item["id"]: item for item in listed["subscriptions"]}
+    assert set(rows) == {first, other}
+    if form == "one-list":
+        # a primary one adds its own name, a stored address its reason; every other field is every row's
+        assert rows[other]["week_percent"] == 5.0
+        assert set(rows[other]) == {*rows[first], "record_name", "address_fallback"}
+    shown = {name: rows[other][name] for name in ("provider", "primary", "status", "note", "email", "title", "mailbox")}
+    assert shown == {
+        "provider": "openai",
+        "primary": True,
+        "status": "logged_in",
+        "note": "n",
+        "email": "gpt@example.com",
+        "title": "gpt@example.com",
+        "mailbox": None,
+    }
+    assert (rows[other]["record_name"], rows[other]["address_fallback"]) == ("Seat", "token_unreadable")
+    assert "pasted-token" not in json.dumps(listed)
+    # a refused login names the command that logs it in, and the hub's need where it names one
+    need = {"cause": "provider_refused", "blocker": "manual", "since": now_ms_text()}
+    second(hub, account, {"relogin": "renewal_refused", "email": "gpt@example.com"}, record_id=other)
+    state_of(hub).needs[other] = need
+    [row] = [item for item in tool.run("subscriptions", "list")[1]["subscriptions"] if item["id"] == other]
+    assert (row["status"], row["next"]) == (
+        "login_needed" if form == "one-list" else "relogin",
+        f"agent-platform subscriptions login --id {other}",
+    )
+    # one that does not open says so
+    hub.credentials[(account.id, PROGRAM_KIND)]["record"]["ct"] = "AAAA"
+    [row] = [item for item in tool.run("subscriptions", "list")[1]["subscriptions"] if item["id"] == other]
+    assert (row["status"], row["address_missing"]) == ("unverifiable", "unverifiable")
+
+
+@pytest.mark.parametrize("form", onelist.FORMS)
+def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
+    tool: Tool, hub: HubFake, account: User, form: str
+) -> None:
+    """PR-3381: `rename`, `note`, `logout` and `remove` take the own login of either provider by its ID, also where the
+    hub serves it by its kind alone; a login keeps its owner's words."""
+    state_of(hub).older = form == "older-hub"
+    rid = second(hub, account, GPT)
+    named = tool.run("subscriptions", "rename", "--id", rid, "--name", "Seat")[1]
+    assert (named["subscription_id"], named["version"]) == (rid, 2)
+    tool.run("subscriptions", "note", "--id", rid, "--note", "reviews")
+    assert _held(hub, account) == {**GPT, "name": "Seat", "note": "reviews"}
+    tool.run("subscriptions", "note", "--id", rid, "--clear")
+    out = tool.run("subscriptions", "logout", "--id", rid)[1]
+    assert (out["status"], out["revoke_at"]) == ("not_logged_in", subscriptions.PROGRAM_REVOKE_AT)
+    assert _held(hub, account) == {"name": "Seat", "relogin": "logged_out", "email": "gpt@example.com"}
+    assert state_of(hub).puts == []  # the hub takes the user's primary record by its kind alone
+    # the owner's words are no new login, the logout is none of them; an older hub does not know the field
+    changed = [True, False] if form == "older-hub" else [True]
+    said = [put.get("same_login", False) for put in state_of(hub).kind_puts]
+    assert said == [*changed, *changed, *changed, False]
+    # a use and a mailbox are the first provider's
+    assert tool.run("subscriptions", "use", "--id", rid, "--measure")[1]["reason"] == "first_program_only"
+    removed = tool.run("subscriptions", "remove", "--id", rid)[1]
+    assert (removed["status"], removed["revoke_at"]) == ("removed", subscriptions.PROGRAM_REVOKE_AT)
+    assert (account.id, PROGRAM_KIND) not in hub.credentials
+    again = tool.run("subscriptions", "remove", "--id", rid)[1]
+    assert (again["status"], "revoke_at" in again) == ("removed", False)
+
+
+@pytest.mark.parametrize("form", onelist.FORMS)
+def test_the_own_login_of_the_second_provider_is_logged_in_again_by_its_id(
+    tool: Tool, hub: HubFake, account: User, form: str
+) -> None:
+    """The user's primary login of the second provider by its ID: the plain login of that record, which every device
+    takes."""
+    state_of(hub).older = form == "older-hub"
+    hub.features = {"multi_agent": True}
+    _org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).programs.add(device)
+    relay(hub).script["program.login"] = [[({**AUTHORIZE, "user_code": "ABCD-1234"}, False)]]
+    rid = second(hub, account, GPT)
+    code, started = tool.run("subscriptions", "login", "--id", rid, "--wait", "5")
+    assert code == 0, started
+    assert (started["subscription_id"], started["step"]) == (rid, "authorize")
+    assert opened(hub, started["request_id"]) == {"kind": PROGRAM_KIND}
+    assert tool.run("subscriptions", "login", "--id", rid, "--automatic")[1]["reason"] == "program_options"
+
+
+def test_the_re_seal_after_a_rotation_takes_a_further_login_of_either_provider(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`resign_replaced` seals a further record of a replaced agent again by its own kind (PR-3381)."""
+    records = [
+        sealed(hub, account, body(name="Own")),
+        _sealed_as(account.id, PROGRAM_KIND, GPT, account.cred_keys[1], account),
+    ]
+    ids = [add(hub, account.id, record) for record in records]
+    opened = Account.open(Home.from_env(tool.env))
+    changed: list[str] = []
+    real = subscriptions.open_own
+
+    def replaced(found: Account, record_id: str, *args: Any, **options: Any) -> Any:
+        real(found, record_id, *args, **options)  # opens as its own kind
+        raise subscriptions.Unverifiable("author_not_writer")
+
+    def change(_account: Account, record_id: str, edit: Any, _resigner: Any, *, program_edit: Any) -> Json:
+        assert edit is program_edit
+        edit({})
+        changed.append(record_id)
+        return {}
+
+    monkeypatch.setattr(subscriptions, "open_own", replaced)
+    monkeypatch.setattr(subscriptions, "change", change)
+    try:
+        assert subscriptions.resign_replaced(opened, Resigner(opened)) == 2
+    finally:
+        opened.close()
+    assert sorted(changed) == sorted(ids)
 
 
 def test_the_help_of_a_list_of_both_programs_names_both() -> None:
@@ -1037,6 +1182,33 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     for broken in ({"period": "week"}, {"period": "week", "subscriptions": [{"subscription_id": own}]}):
         state_of(hub).usage = broken
         assert tool.run("subscriptions", "usage", "--period", "week")[1]["reason"] == "response_invalid"
+
+
+def test_usage_names_the_provider_the_hub_names_and_null_for_an_older_hub(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-1882: every entry and every subscription of a person has `provider`; null when the hub names none."""
+    span = {"since": "2026-11-26T10:00:00.000Z", "until": "2026-11-26T13:00:00.000Z"}
+    named, silent = uuid7(), uuid7()
+    row: Json = {"owner_id": uuid7(), "primary": False, "own": False, **span, "measured": None, "total": None}
+    row["people"] = []
+    uses = [{"subscription_id": named, "provider": "openai"}, {"subscription_id": silent}]
+    state_of(hub).usage = {
+        "period": "week",
+        "subscriptions": [
+            {**row, "subscription_id": named, "provider": "openai"},
+            {**row, "subscription_id": silent},
+        ],
+        "people": [{"user_id": account.id, "subscriptions": uses}, {"user_id": uuid7()}],
+    }
+    code, found = tool.run("subscriptions", "usage", "--period", "week")
+    assert code == 0, found
+    assert {item["subscription_id"]: item["provider"] for item in found["subscriptions"]} == {
+        named: "openai",
+        silent: None,
+    }
+    assert [use["provider"] for use in found["people"][0]["subscriptions"]] == ["openai", None]
+    assert "subscriptions" not in found["people"][1]  # an answer without them gets none
 
 
 RANGE = ("subscriptions", "usage", "--period", "range", "--since", "2026-11-01T00:00:00.000Z")

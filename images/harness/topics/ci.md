@@ -6,16 +6,15 @@
 
 - In a core repository no check of a head runs before its Review 1 holds, so a head without checks is no failure.
   Then the light checks start: format, lint, types, build and unit tests without services.
-  Three exceptions: a release pull request that a bot opened between the repository's own branches has its light
-  checks without a review, a coordinated pull request that no task leads gets them from the hub without one, and a
-  platform job may tell you to start named light checks earlier.
+  Which pull requests have them without a review, and that nobody starts them earlier, says topic `run-order`.
 <!-- switch: records_decide -->
   They start on a draft as well, and the label `ci` starts nothing.
 <!-- switch end -->
 <!-- switch: !records_decide -->
   The Review 1 comment starts them (topic `reviews-by-comment`).
 <!-- switch end -->
-- Heavy suites start only by hand, on a person's order, and no label starts one; that one did not run is no defect.
+- Heavy suites start only by hand, on a person's order and after green light checks of the head (topic `run-order`).
+  No label starts one, and that one did not run is no defect.
   One exception: where the platform's entry of a repository says so, the platform starts them itself on the head of
   the release `staging` -> `main`; start one again there only when a person asks for it.
 <!-- switch: pull_records pull_records_all_repositories !pull_records_outside_hub -->
@@ -27,7 +26,7 @@
   It starts none for a head branch in a fork, where that file names none, or where the platform runs the light checks
   itself; those and all other checks run on their own triggers.
 <!-- switch end -->
-- A run held for the approval of a fork's pull request waits for the repository; name it as a point for a person.
+- A run held for the approval of a fork's pull request waits for the repository: name it in your answer.
 
 ## Wait and read
 

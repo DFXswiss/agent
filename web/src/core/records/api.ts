@@ -17,8 +17,8 @@
 // - `readOutside`: while the hub's switches `pull_records` and `pull_records_all_repositories` are on, a pull request
 //   outside the core repositories (`404` of `readPull`) through the first page of `GET …/records`, which then names the
 //   hub's row of it (`pull`: its head, task and counts) and the records of that head (`head_records`, at most
-//   `HEAD_RECORDS`, also when they lie beyond the first page); it has no state and no stored decision. Without the row
-//   the page rejects as `not_found`.
+//   `HEAD_RECORDS`, also when they lie beyond the first page), and why the hub does not merge it and who can (`hold`);
+//   it has no state and no stored decision. Without the row the page rejects as `not_found`.
 // - `readFindings`: `GET /v1/orgs/{org}/records/{record}/findings` - the record and its findings, at most 50, by
 //   position (`{record, findings}`); `readRecord` takes only the record of the same answer.
 //
@@ -58,6 +58,7 @@ import {
   MAX_FINDINGS,
   PAGE,
   type PullCounts,
+  type PullHold,
   type PullRecord,
   type ReviewCarry,
   type Todo,
@@ -136,6 +137,8 @@ export interface PullView {
   readonly counts: PullCounts | null;
   /** The stored decision, once a route serves it. */
   readonly decision: Decision | null;
+  /** Why the hub does not merge a pull request outside the core repositories, and who can; null everywhere else. */
+  readonly hold: PullHold | null;
 }
 
 /** The pull request with its records at the head (module comment); `not_found` rejects as the hub answered it. */
@@ -189,6 +192,7 @@ export async function readPull(
       decision !== null && (decision as Decision).on_head && (decision as Decision).head_sha === answer.head_sha
         ? (decision as Decision)
         : null,
+    hold: null,
   };
 }
 
@@ -222,6 +226,7 @@ export async function readOutside(
     carry: [],
     counts: pull.counts,
     decision: null,
+    hold: pull.hold ?? null,
   };
 }
 

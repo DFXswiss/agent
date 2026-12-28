@@ -1214,7 +1214,8 @@ row adds `R-` rows with their tests and replaces the row here.
   - Requirement: PR conflict auto-fix button; updates the PR branch, no automatic merge.
   - Status: gebaut
   - As built today: Pull requests per task and workgroup with a fresh conflict state ("being checked" while GitHub computes); "Fix conflicts" sends a fixed instruction to the original session (resume, ADR-072);
-    `github.merge_base` merges the base into the workspace with markers, the merge commit has two parents and is verified against the preparation, fast-forward push, never a merge of the pull request ([A2](../KONZEPT.md#a-2), [ADR-084](../adr/084-fix-conflicts-by-merge-commit.md)); the instruction asks for the tests with `test.run` before the merge commit (K-27).
+    `github.merge_base` merges the base into the workspace with markers, the merge commit has two parents and is verified against the preparation, fast-forward push, never a merge of the pull request ([A2](../KONZEPT.md#a-2), [ADR-084](../adr/084-fix-conflicts-by-merge-commit.md));
+    the instruction asks for the push of the merge commit first and for the targeted tests with `test.run` after it (K-27, [ADR-1088](../adr/1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)).
   - Package: KOR-48
 - ID: K-42
   - Ref: [Idee 42](../KONZEPT.md#k-idee-42)
@@ -1435,7 +1436,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Nothing runs on the user's computer except at most a Claude session that steers agent.dfx.swiss; everything local today (the `agent` tool with ledger, coordinator, A38, AI accounts, `knock` and dashboard, the legacy hub, the tooling that builds, checks,
     merges and releases the platform) becomes a working mode of the platform that is chosen per session or task – by a sentence in the prompt, in the web client or with the agent tool – never forced and never on by default, and is then carried out completely;
     the accesses these need (Apple signing, server access, mailboxes, subscriptions) move along without asking, services on the computer that do not come from this repository stay out.
-    The one exception to "never on by default" is the preselected `coordinator` of the owner's order of 2026-12-21, still the creating person's choice ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
+    The one exception to "never on by default" is `coordinator`, preselected where the organization's setting names it, still the creating person's choice ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addenda "The chosen default" and "The default is a setting").
   - Status: offen
   - Where: [ADR-098](../adr/098-working-modes.md) (KOR-72; build packages in its §9)
 - ID: E-33
@@ -1588,6 +1589,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-59](../KONZEPT.md#e-59)
   - Rule (short): What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
     A full suite counts and the checks of a head start only after the defect-free Review 1 of the same head; a new head needs a new Review 1 unless the hub carried the record over to it ([ADR-2930](../adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); markdown-only pull requests need no report; fork holds stay.
+    A heavy run of a pull request starts only when every light check of the head is green ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   - Status: gebaut
   - Where: [ADR-655](../adr/655-full-suite-after-review-1.md): the A38 guard refuses a local CI report whose run started before that comment, the runner holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run`, the CI controller holds the checks of a head (except the release pull request of a release rule, spec 16 §18.2, since 2026-12-06);
     [ADR-692](../adr/692-pull-request-ci-of-this-repository-after-review-1.md): this repository's own pull request suites on GitHub Actions wait for that comment as well.
@@ -1872,10 +1874,10 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-2054](../adr/2054-every-work-vm-has-one-core-test-run-included.md): `agent_hub.sessions.work_cap`, `agent_hub.capacity.starts`, `agent_runner.workvm.work_cap`, `agent_runner.workvm.session_request`; switch `work_vm_one_core_all` (`src/agent_hub/features.json`)
 - ID: E-98
   - Ref: [E-98](../KONZEPT.md#e-98)
-  - Rule (short): A session that is unsure of the right method evaluates the existing solutions, decides by the principle "consistent with what exists, and professional", records the decision and goes on; it does everything it can do and comes to a standstill only when that is done, naming each remaining point in one exact line.
-    No session asks a question; what only a person can do (`sign_in`, `missing_access`, `reserved_approval`, `order_conflict`, `security`) is an open step of that person, listed until it is closed ([ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)); a subagent reports to its main agent.
+  - Rule (short): A session that is unsure of the right method evaluates the existing solutions, decides by the principle "consistent with what exists, and professional", records the decision and goes on; it does everything it can do and comes to a standstill only when that is done.
+    No session asks a question or hands anything to a person; what a protection makes technically impossible for it, it reports in one plain sentence nothing waits for ([ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)); a subagent reports to its main agent.
   - Status: offen
-  - Where: [ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md): `images/harness/RULES.md` (section "Work your task through to the end"); the reason of an open step and the continuation of an early stop behind the switch `work_through` (`src/agent_hub/features.json`)
+  - Where: [ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md): `images/harness/RULES.md` (section "Work your task through to the end"); the refusals of ADR-2911 without a switch, the continuation of an early stop behind the switch `work_through` (`src/agent_hub/features.json`)
 - ID: E-99
   - Ref: [E-99](../KONZEPT.md#e-99)
   - Rule (short): Where `claude-opus-5-5` was the platform's default for a session without a chosen model, it is `claude-opus-5-6`: the catalog's `first_program_defaults.opus` and DFX's executor and single-session model; the value is the hub's, every explicit or stored choice stays, and the Sonnet, Haiku and Fable defaults stay.

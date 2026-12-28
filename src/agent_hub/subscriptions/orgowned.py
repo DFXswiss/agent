@@ -7,10 +7,9 @@ another user's record.
 
 - `admin_orgs(connection, user)`: the organizations the user is an active admin of, sorted.
 - `manageable(connection, record_id, user, enabled=..., programs=...)`: the record the caller may manage - its own, or
-  one of an organization it is an active admin of while the switch is on - else `404 not_found`. An organization's
-  subscriptions of the second program (`PROGRAM_KINDS`, the primary one and the further ones, ADR-1882 amendment of
-  2026-12-24) are managed here by the same right; a person's own one is not (`/v1/me/credentials`). Who is an admin is
-  the existing right `rights.ORG_ADMIN` (`rights.can`, `rights.require`), used by every route of this module.
+  one of an organization it is an active admin of while the switch is on - else `404 not_found`. A record of either
+  provider is managed by the same right, a person's own one too (PR-3381). Who is an admin is the existing right
+  `rights.ORG_ADMIN` (`rights.can`, `rights.require`), used by every route of this module.
 - `org_records(connection, org)`: the organization's subscription records of either program, the primary one first, then
   newest change first; `program_rows` the rows of its subscriptions of the second program.
 - Transfer (section 4): `start_transfer`, `put_item`, `transfer_view`, `transfers_of`. A job moves the caller's own
@@ -49,7 +48,7 @@ from agent_hub.credentials import notices, orgkas, records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
-from agent_hub.subscriptions.store import provider_of
+from agent_hub.subscriptions.store import IS_SUBSCRIPTION, provider_of
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
 Connection = psycopg.Connection[Any]
@@ -90,7 +89,7 @@ def manageable(
     """The subscription record the caller manages (module docstring), `404 not_found` otherwise; `programs` False (the
     feature `multi_agent` off): the second program's records are unknown."""
     identity = records.load_subscription(connection, record_id)
-    if identity is None or (identity.kind != KIND and (not programs or identity.owner.kind != records.ORG)):
+    if identity is None or (identity.kind != KIND and not programs):
         raise HubError("not_found")
     if identity.owner.kind == records.USER and identity.owner.id == user:
         return identity
@@ -140,25 +139,6 @@ def program_rows(
         sealed = records.record_json(identity.header_text, identity.ct, identity.sig)
         second.append({"kind": identity.kind, "record": sealed, **shown})
     return first, second
-
-
-SEALED = (
-    "SELECT id, header_text, ct, sig FROM hub.credential WHERE owner_id = %s AND owner_kind = 'org' AND kind = %s"
-    " ORDER BY id"
-)
-"""Every subscription record of an organization sealed as stored, one statement over the index of the owner's records
-(at most `records.MAX_SUBSCRIPTIONS` rows)."""
-
-
-def org_sealed(connection: Connection, org: UUID) -> list[dict[str, Any]]:
-    """The organization's first-program subscription records as `{id, record}` by ID (`GET /v1/orgs/{org}/subscriptions`
-    with `records=sealed`, ADR-1892 section 6c): an admin's client opens them with the organization's key in one request
-    to seal their addresses for the members."""
-    rows = connection.execute(SEALED, (org, KIND)).fetchall()
-    return [
-        {"id": str(record_id), "record": records.record_json(text, bytes(ct), bytes(sig))}
-        for record_id, text, ct, sig in rows
-    ]
 
 
 # --- transfer -----------------------------------------------------------------------------------------------------
@@ -546,7 +526,8 @@ def transfer_view(connection: Connection, org: UUID, transfer_id: UUID) -> dict[
         Item(UUID(str(row[0])), UUID(str(row[1])), UUID(str(row[2])), *row[3:]).json()
         for row in connection.execute(
             "SELECT i.credential_id, i.from_owner, i.to_owner, i.state, i.reason, i.updated_at, c.kind"
-            " FROM hub.subscription_transfer_item i LEFT JOIN hub.credential c ON c.id = i.credential_id"
+            " FROM hub.subscription_transfer_item i"
+            f" LEFT JOIN hub.credential c ON c.id = i.credential_id AND {IS_SUBSCRIPTION}"
             " WHERE i.transfer_id = %s ORDER BY i.credential_id",
             (transfer_id,),
         )

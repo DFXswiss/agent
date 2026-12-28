@@ -577,8 +577,9 @@ agent-platform task create --wg <wg_id> --text - --handling orchestrator  < prom
 agent-platform task capture --wg <wg_id> --title "…" --handling todo    # a captured task is always a to-do
 agent-platform task start --task <task_id> --handling orchestrator      # changed before the first prompt
 agent-platform task handling --task <task_id> --handling orchestrator   # change it while no main session runs
-agent-platform org task-handling [--org <org_id>]   # the role models and the preselected handling, one line each
+agent-platform org task-handling [--org <org_id>]   # the role models, the preselected handling and working modes
 agent-platform org task-handling --set orchestrator_model=<model_id> --set default_handling=session   # admins
+agent-platform org task-handling --set default_modes=coordinator   # or none: the modes a new task starts with
 ```
 
 `task show`, `task list` and `task overview` name each task's `handling`.
@@ -596,7 +597,7 @@ that way prefers when none is chosen and its workgroup's default agent names non
 it and your user's access fallback applies, unlike a model chosen with `--model`; `executor_model`: the model a
 subagent of a task handled by an orchestrator session prefers when its request names no model, at any depth; a
 subagent below one that named its own model follows that one, unless a person chose the task's model, which it then
-runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection).
+runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection; `default_modes`: the working modes a new task starts with).
 An
 orchestrator session always runs the first agent program, Claude Code: `task create --handling orchestrator` with
 another agent program is refused (`/agent_program`), and `task handling --handling orchestrator` for a task pinned to
@@ -1120,7 +1121,8 @@ and says what it ended.
 **Working modes** (the field "Arbeitsweisen" of the task form and the chips of the task page, ADR-098): a mode adds a
 way of working to a task (for example `a38`).
 None is ever on by itself; choose one only when your user asks for it.
-The one exception is `coordinator`: while the hub has the switch `coordinator_default` on (`src/agent_hub/features.json`), `task create` names it with the task unless you give `--no-coordinator`, as the task form shows it ticked (ADR-1417, addendum "The chosen default").
+The one exception is `coordinator`: while the organization's setting names it (`default_modes` of `org task-handling`, none until an admin sets it), `task create` names it with the task unless you give `--no-coordinator`, as the task form shows it ticked (ADR-1417, addendum "The default is a setting").
+When the setting cannot be read, the task is created without it, and the answer carries the `warning` `default_modes_unread`.
 As a main orchestrator made from a session you may not choose a mode: there the hub refuses it, and `task create` then creates the task without the default's `coordinator`, so the default never makes it fail.
 
 ```sh
@@ -1398,6 +1400,7 @@ The CI controller takes the start on its next poll, at most once.
 `pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
 `--before` with the page's `next` shows older ones.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
+Start them only once every light check of the head is green (ADR-3478); the hub does not check it.
 
 ```
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
@@ -1470,7 +1473,7 @@ For `main` a rule only adds one: with `--base main --merge-after release_gate` a
 
 ```sh
 agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
-agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins
+agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off
 ```
 
 **Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.
@@ -1533,7 +1536,7 @@ with a person.
 `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
 `effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
 `review2`, `checks`, `release_base`, `protected_path`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting -
-checks`).
+checks`), which also says who can merge it when only a person can (`not_admin`, `protected_path`, `release_base` ...).
 Use it only when your user asks for it.
 `pr list` and `pr show` also carry what the merge of a link left open (ADR-1153: a merge never waives Review 2 or its fixes): `obligation` (`state` `review`, `fix` or `met`, `opened_at`, `fix`) and `obligation_line` (`Merged, review pending`, `Merged, fix pending`, or null).
 A merged pull request is no open pull request, so plain `pr list` does not list it; `pr list --obligations` (with `--wg`, `--task` or `--org`) lists exactly the merged pull requests whose reviews or fixes are still owed, and `pr show` names the obligation of the one pull request.
@@ -1600,9 +1603,7 @@ each task of `involved`.
 same text the web client's "Fix conflicts" button sends).
 The task's own session then merges the base branch into
 the pull request's branch with a merge commit, resolves the conflicts and pushes the branch; it never merges, closes
-or force-pushes the pull request, decides a resolution it is unsure of itself and records it in the pull request, and
-records an open step of your user (`person.request`, reason `order_conflict`) only when a resolution would change the
-core they decided.
+or force-pushes the pull request, and decides a resolution it is unsure of itself and records it in the pull request.
 Follow
 it with `task follow`.
 The command refuses a pull request whose state in the hub shows no conflict (`pr_no_conflict` with the `reason`:
@@ -2614,14 +2615,14 @@ agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessi
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>
-agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions (its admins, ADR-1892)
-agent-platform subscriptions transfer --org <org_id> --id <subscription_id>   # move one of your own, of either program
+agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions of both providers (its admins, ADR-1892)
+agent-platform subscriptions transfer --org <org_id> --id <subscription_id>   # move one of your own, of either provider
 agent-platform subscriptions transfer --org <org_id> --back --id <subscription_id>   # move one you moved back to you
 agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-run   # which own ones would move
 agent-platform subscriptions transfer --org <org_id> --domain example.com   # move them to the organization, no new login
 agent-platform subscriptions transfer --org <org_id> --job <job_id>   # go on with an interrupted transfer
 agent-platform subscriptions transfer --org <org_id> --back --job <job_id>   # undo it: the records come back to you
-agent-platform subscriptions transfer --org <org_id> --program --dry-run   # your own login of the second program
+agent-platform subscriptions transfer --org <org_id> --program --dry-run   # your own ChatGPT subscription
 agent-platform subscriptions transfer --org <org_id> --program   # move it to the organization, no new login
 agent-platform subscriptions org-rotate --org <org_id>           # a new key for the organization after an admin left
 agent-platform subscriptions addresses [--org <org_id>]          # store the subscriptions' addresses for the members
@@ -2751,10 +2752,14 @@ operator's pool last; one another member shared with an organization names its o
 member name in that organization).
 You cannot change them.
 Every entry names its `provider`: `claude` (Claude) or `openai` (ChatGPT).
-So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `decision` in `session show` and of `moved` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
+So do the plans of `subscriptions transfer --dry-run` and `subscriptions mailbox --from-kas`.
+So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `quotas --org`, of `decision` in `session show` and of `moved` and `items` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
+So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`, `owner_requests`), of `held` in `subscriptions history --preview`, and the results of `subscriptions addresses` and `subscriptions add-many`; null there means that neither the hub nor the kind of the record names one.
 `providers` counts the entries per provider, at the top for your user's own `subscriptions` and in each group of `shared` for that organization, so "how many ChatGPT subscriptions does the organization hold" is `providers.openai` of its group.
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
+Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
+`use` and `mailbox` take a Claude subscription only (`first_program_only`).
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
@@ -2802,8 +2807,8 @@ it up with `--job`); a new transfer while an earlier job's item is pending is
 `transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
 login to another organization - then a new transfer releases it.
 `not_compared` in the answer of `transfer --program` or of a `program login` of the organization names its
-subscriptions of that program whose records do not open here (`id`, and why in `unverifiable`): whether one of them is
-of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
+subscriptions of that program whose records do not open here (`id`, `provider`, and why in `unverifiable`): whether
+one of them is of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
 (`same_account_as`).
 `address_fallback` (`token_unreadable`) in an answer that names, stores or compares a login of that program: its
 token could not be decoded, so the address is the one its record keeps and may be of an earlier account; tell your user.
@@ -2921,7 +2926,7 @@ mail account, or two, stays `unchanged`, and so does one whose mail account alre
 (`in_use`), is matched by another named subscription too (`shared`; name one of them with `--id`) or does not name
 its webmail autologin switch (`autologin_unknown`).
 While a subscription or mailbox record does not open, nothing
-changes (`records_unverifiable`; `unverifiable` names the records to repair or remove).
+changes (`records_unverifiable`; `unverifiable` names the records to repair or remove, `unverifiable_subscriptions` the subscriptions among them with their `provider`).
 **Warning: without
 `--dry-run` it replaces the password of every matched mail account at the provider** - a mail program or person still
 using the old password is locked out.
@@ -3349,7 +3354,7 @@ through this tool and the platform's API; never look for another way around its 
 Where your user is needed (the situation view of the web client's home):
 
 ```sh
-agent-platform status --steps                            # your user's open steps, over all organizations
+agent-platform status --steps                            # the tasks assigned to your user, over all organizations
 agent-platform status --attention [--org <org_id>]        # counters, decisions, stuck tasks
 agent-platform status --overview [--org <org_id>]         # the start page's tiles and open_total, all organizations
 agent-platform task list --org <org_id> --state needs-decision [--mine]   # also blocked, working, done
@@ -3359,16 +3364,13 @@ agent-platform task model-consent --task <task_id>                       # quota
 ```
 
 **Open steps.**
-A session asks no question while it works: it decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on.
-What only a person can do - a merge into `main`, a login or second factor, a missing right or secret, spending money, a step that cannot be undone, a contradiction to an explicit order, a security message - it records as an open step with `person.request`, after it finished everything else.
-An open step is a task assigned to that person; its title names the action, and its description says what is to be done, why only a person can do it and the link or command.
-`status --steps` lists the open steps of your user over every organization, the most urgent first and within an urgency the longest waiting first, with every task a colleague assigned to them.
+A session asks no question while it works and hands nothing to a person: it decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on.
+The hub refuses `human.question`, `human.approval` and `person.request` of every session (`question_needs_reason`, for a subagent `rights_denied`), and sends a session back to work whose last answer parks work on a person.
+What is technically impossible for a session, such as a merge into `main` or a passkey, it names in one plain sentence of its last answer; nothing waits for it.
+`status --steps` lists the tasks that wait for your user by name over every organization, the most urgent first and within an urgency the longest waiting first: the tasks a colleague assigned to them, and the steps sessions recorded before this rule.
 `task show --task <task_id>` prints the description.
-A step stays in the list until its task is closed, also while the session that recorded it works on or ends.
-When your user did it, close it: `agent-platform task close --task <task_id>`; the session that recorded it is then woken and reads it.
-When your user approves an action the session then carries out, your user writes exactly that themselves on the step's whiteboard in the web client, as an entry of its own that nobody edits: an entry you write approves nothing, an edited one neither, and a closed step alone is no approval.
-Ask them to do it and give them the link to the task; close the step only after their entry is there.
-When your user does not want the action, write that on the whiteboard (`whiteboard add --task <task_id>`), then close it: the session reads the whiteboard before it acts.
+Such a task stays in the list until it is closed: `agent-platform task close --task <task_id>`; a session that recorded it and still rests is then woken.
+A step of that time that asks for an approval needs the approval as your user's own entry on its whiteboard in the web client, never edited: an entry you write approves nothing, and a closed step alone is no approval.
 Never close a step your user did not decide, and never carry out a step for them that only they may do.
 Tell your user about a step of the urgency `high` or `urgent` at once.
 
@@ -3390,7 +3392,7 @@ A pause begins and ends right after the hub's answer to the call that made it du
 Raising the urgency lifts the pause at once when the figure reaches the new threshold at that moment, and always with `urgent`: `agent-platform task edit --task <task_id> --urgency urgent`.
 A figure that reaches the threshold only after the raise lifts it after the 15 minutes, and lowering the urgency never lifts it.
 Raise it only on your user's order: the pause protects the quota every task of the organization shares.
-`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general` or `fable`, `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
+`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general`, `fable` or `openai` (the second agent program), `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
 The `figure` is the one the hub keeps, every 60 seconds, and the one the rule judges by: at most about a minute old, and null when the kept one is five minutes old or older.
 `subscriptions summary` names `urgency_holds`: the `thresholds` and per organization that holds a task now in the workgroups your user reads, the most held first, how many of those tasks the rule holds (`held`), the figure of each variant and its `line`.
 Without these fields the rule holds nothing and the tool prints nothing of it.

@@ -37,6 +37,8 @@ export const LIST_IDS = [
   'repos.measuring',
   // the test runs, endpoints and ignored entries behind the figures of the page of a GitHub owner, 100 a page of the hub
   'github-owner.entries',
+  // every maintained repository of a GitHub owner with how much it ignores (ADR-3234)
+  'github-owner.ignored-repos',
   // every repository of the open pull request overview of an organization (ADR-1516, at most 50; calm pages C4)
   'open-pulls.all',
   // the open pull requests of one repository of that overview, loaded in pages of 50 (ADR-1516 section 5)
@@ -150,6 +152,8 @@ export const LIST_IDS = [
   'subscriptions.org-waiting',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
+  // every workgroup one item of the agent vault may be used in
+  'settings.vault.workgroups',
   // the organizations whose KAS login the user manages (ADR-418 as amended on 2026-12-23; one per organization the
   // user is an active admin of, `/v1/me` names at most 1000)
   'settings.kas',

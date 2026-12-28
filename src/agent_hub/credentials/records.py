@@ -937,12 +937,13 @@ def delete_identity(
     root_key: bytes,
     wg: UUID | None = None,
 ) -> Change:
-    """Hard-delete a record of a kind in `MULTI_KINDS`, or an organization's subscription of the second program; what
-    names it goes with it (foreign keys: defaults, readings, mirrors), no other record becomes primary. `wg`: the
-    workgroup of a `personal_rules` record, named in the audit. The caller authorized the deletion for the owner
-    `identity` names, read before this owner's lock: the record goes only while it still has that owner, else `404
-    not_found` - a transfer that moved it to another owner meanwhile (`subscriptions.orgowned.put_item`, which holds the
-    owners' locks) is never undone by a deletion authorized for the former one."""
+    """Hard-delete a record of a kind in `MULTI_KINDS`, or a subscription of the second program, an organization's or a
+    person's own (PR-3381), the primary one included; what names it goes with it (foreign keys: defaults, readings,
+    mirrors), no other record becomes primary. `wg`: the workgroup of a `personal_rules` record, named in the audit. The
+    caller authorized the deletion for the owner `identity` names, read before this owner's lock: the record
+    goes only while it still has that owner, else `404 not_found` - a transfer that moved it to another owner meanwhile
+    (`subscriptions.orgowned.put_item`, which holds the owners' locks) is never undone by a deletion authorized for the
+    former one."""
     lock_owner(connection, identity.owner.id, identity.owner.kind)
     row = connection.execute(
         "DELETE FROM hub.credential WHERE id = %s AND owner_id = %s AND owner_kind = %s RETURNING version",

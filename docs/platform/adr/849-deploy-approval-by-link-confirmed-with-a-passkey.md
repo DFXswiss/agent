@@ -209,6 +209,8 @@ The header key set is exactly `{"v","id","target","kind","ts","meta","enc_alg"}`
 
 - `after` is a decimal integer from `0` (default `0`), `limit` from `1` to `50` (default `20`).
   The answer holds the entries with `seq > after` in ascending order, each as `{"entry": <entry>, "received": "<hub time, header form>", "seq": <seq>}`; `next` is the highest `seq` returned (or `after` when none) and `more` says whether further entries exist.
+  Since 2026-12-27 `before=<seq>` instead of `after` answers the entries with `seq < before`, the newest first, and `next` is then the lowest `seq` returned (or `before` when none); both together are `request_invalid` (400).
+  The approval page reads this way, ten entries at a time, until it has everything of its request, and after a signature only the entries added since; the device keeps reading with `after`.
   The page is bounded so the call answers within the 100 ms of [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md).
 - The body of a `POST`/`PUT` is one entry (3.4) whose `kind` is that of the endpoint and whose `target` is the path's.
 - **Idempotency**: an entry whose `id` the hub already stored with the same bytes answers `200` with its `seq`; with other bytes `event_conflict` (409).

@@ -595,7 +595,7 @@ async def facts_of(env: Env, op_type: str, params: dict[str, Any]) -> dict[str, 
 
 
 def unknown(**changes: Any) -> dict[str, Any]:
-    return {"requested": True, "present": None, "review1": None, **changes}
+    return {"requested": True, "present": None, "review1": None, "person": False, **changes}
 
 
 def test_every_type_that_sets_labels_names_its_facts() -> None:
@@ -620,7 +620,7 @@ def test_ci_on_a_pull_request_without_a_review_1_is_named_for_the_hub(store_dsn:
 
     async def body(env: Env) -> None:
         found = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["bug", name]})
-        assert found == {"requested": True, "present": False, "review1": False}
+        assert found == {"requested": True, "present": False, "review1": False, "person": False}
         assert f"GET /repos/{REPO}/issues/1/comments" in github.seen
         assert github.writes == []
 
@@ -635,7 +635,7 @@ def test_the_incident_of_980_is_named_for_the_hub(store_dsn: str) -> None:
 
     async def body(env: Env) -> None:
         found = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["CI"]})
-        assert found == {"requested": True, "present": False, "review1": False}
+        assert found == {"requested": True, "present": False, "review1": False, "person": False}
         async with _client(env) as client:
             read = await label_ci.read_facts(client, REPO, 1, "github.update_pull_request")
         assert read == label_ci.Facts(requested=True, present=False, review1=False)
@@ -669,7 +669,7 @@ def test_ci_after_a_clean_review_1_of_the_current_head_is_named(store_dsn: str, 
 
     async def body(env: Env) -> None:
         found = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["bug", name]})
-        assert found == {"requested": True, "present": False, "review1": True}
+        assert found == {"requested": True, "present": False, "review1": True, "person": False}
         assert f"GET /repos/{REPO}/collaborators/octo-user/permission" in github.seen
 
     with_github(store_dsn, github, body)
@@ -719,10 +719,10 @@ def test_keeping_a_ci_a_person_set_and_removing_ci_are_named(store_dsn: str) -> 
 
     async def body(env: Env) -> None:
         kept = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["bug", "ci"]})
-        assert kept == {"requested": True, "present": True, "review1": None}
+        assert kept == {"requested": True, "present": True, "review1": None, "person": False}
         assert f"GET /repos/{REPO}/issues/1/comments" not in github.seen  # nothing more to read
         removed = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["bug"]})
-        assert removed == {"requested": False, "present": None, "review1": None}
+        assert removed == {"requested": False, "present": None, "review1": None, "person": False}
         title = await facts_of(env, "github.update_pull_request", {"number": 1, "title": "T"})
         assert title["requested"] is False
 
@@ -819,15 +819,17 @@ def test_an_issue_and_a_new_issue_are_named(store_dsn: str) -> None:
                 "requested": True,
                 "present": False,
                 "review1": False,
+                "person": False,
             }
             assert await facts_of(env, "github.create_issue", {"title": "T", "labels": [name]}) == {
                 "requested": True,
                 "present": False,
                 "review1": False,
+                "person": False,
             }
         github.issue_labels = ["ci"]
         kept = await facts_of(env, "github.update_issue", {"number": 2, "labels": ["CI", "bug"]})
-        assert kept == {"requested": True, "present": True, "review1": None}
+        assert kept == {"requested": True, "present": True, "review1": None, "person": False}
         assert (await facts_of(env, "github.update_issue", {"number": 2, "labels": []}))["requested"] is False
         assert (await facts_of(env, "github.create_issue", {"title": "T", "labels": ["bug"]}))["requested"] is False
 
@@ -991,3 +993,126 @@ def test_the_hub_takes_the_facts_only_from_limits_api_2() -> None:
     assert label_ci.hub_takes_facts({"limits": {"api": 3}})
     for desired in (None, {}, {"limits": {"api": 1}}, {"limits": {"api": True}}, {"limits": 2}):
         assert not label_ci.hub_takes_facts(desired)
+
+
+# --- a label that names who waits for whom (#3317) ----------------------------------------------------------------
+
+API = "https://api.github.com"
+GRAPHQL_REPO = f"{API}/repos/octo-org/graphql-client"
+WAIT_SPELLINGS = ("waits-for:owner-login", "Waits-For:dev-one", " waits-for:dev-one ", "waits-for:")
+
+
+@pytest.mark.parametrize("name", WAIT_SPELLINGS)
+def test_a_label_that_names_a_person_is_named_for_the_hub(store_dsn: str, name: str) -> None:
+    github = GitHub()
+
+    async def body(env: Env) -> None:
+        for op_type, params in (
+            ("github.update_pull_request", {"number": 1, "labels": ["bug", name]}),
+            ("github.update_issue", {"number": 2, "labels": [name]}),
+            ("github.create_issue", {"title": "T", "labels": [name]}),
+        ):
+            assert (await facts_of(env, op_type, params))["person"] is True, op_type
+
+    with_github(store_dsn, github, body)
+
+
+@pytest.mark.parametrize(
+    ("params", "person"),
+    [
+        ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": '["waits-for:dev-one"]'}, True),
+        ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":["\\u0077aits-for:dev-one"]}'}, True),
+        (
+            {"url": GRAPHQL_URL, "method": "POST", "body": '{"query":"mutation{createLabel(name:\\"Waits-for:a\\")}"}'},
+            True,
+        ),
+        (
+            {
+                "url": GRAPHQL_URL,
+                "method": "POST",
+                "body": '{"query":"mutation($n:ID!){updateLabel(name:$n){id}}","variables":{"n":"waits-for:a"}}',
+            },
+            True,
+        ),
+        ({"url": f"{ISSUE_URL}/labels?labels[]=waits-for%3Aa", "method": "POST"}, True),
+        ({"url": ISSUE_URL, "method": "PATCH", "body": '{"issue":{"labels":[{"name":"waits-for:a"}]}}'}, True),
+        # a text or a search that mentions such a label sends none
+        (
+            {"url": GRAPHQL_URL, "method": "POST", "body": '{"query":"{search(query:\\"label:waits-for:a\\"){id}}"}'},
+            False,
+        ),
+        (
+            {
+                "url": GRAPHQL_URL,
+                "method": "POST",
+                "body": '{"query":"mutation{addComment(input:{body:\\"label waits-for:a is gone\\"}){id}}"}',
+            },
+            False,
+        ),
+        ({"url": f"{ISSUE_URL}/comments", "method": "POST", "body": '{"body":"waits-for:dev-one is gone"}'}, False),
+        ({"url": ISSUE_URL, "method": "PATCH", "body": '{"title":"waits-for: ends","labels":["bug"]}'}, False),
+        ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": "labels[]=waits-for%3Adev-one"}, True),
+        ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": "labels[]=bug%3Adev-one"}, False),
+        ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":["bug"]}'}, False),
+        ({"url": f"{ISSUE_URL}/labels/waits-for%3Adev-one", "method": "GET"}, False),
+        ({"url": "https://example.com/x", "method": "POST", "body": "waits-for:dev-one"}, False),
+        # a repository whose name holds the word GraphQL is written by REST
+        ({"url": f"{GRAPHQL_REPO}/issues/5/labels", "method": "POST", "body": '["waits-for:dev-one"]'}, True),
+        ({"url": f"{GRAPHQL_REPO}/issues/5", "method": "PATCH", "body": '{"labels":["waits-for:dev-one"]}'}, True),
+        ({"url": f"{GRAPHQL_REPO}/issues/5/labels", "method": "POST", "body": '["bug"]'}, False),
+        ({"url": f"{GRAPHQL_REPO}/issues/5/comments", "method": "POST", "body": '{"body":"waits-for:a"}'}, False),
+        # a repository whose name holds the words of a label route is no label route by itself
+        ({"url": f"{GRAPHQL_REPO}-issues/releases", "method": "POST", "body": '{"name":"waits-for:dev-one"}'}, False),
+        ({"url": f"{GRAPHQL_REPO}-issues", "method": "PATCH", "body": '{"name":"waits-for:dev-one"}'}, False),
+        ({"url": f"{API}/repos/octo-org/labels/releases", "method": "POST", "body": '{"name":"waits-for:a"}'}, False),
+        ({"url": f"{GRAPHQL_REPO}-issues/labels", "method": "POST", "body": '{"name":"waits-for:dev-one"}'}, True),
+        ({"url": f"{API}/%72epos/o/./issues//tags", "method": "POST", "body": '{"name":"waits-for:a"}'}, False),
+        (
+            {
+                "url": f"{GRAPHQL_REPO}/actions/workflows/issues.yml/dispatches",
+                "method": "POST",
+                "body": '{"ref":"main","inputs":{"name":"waits-for:dev-one"}}',
+            },
+            False,
+        ),
+        ({"url": f"{GRAPHQL_REPO}/contents/labels/a.md", "method": "PUT", "body": '{"name":"waits-for:a"}'}, False),
+        ({"url": f"{GRAPHQL_REPO}/issues", "method": "POST", "body": '{"labels":["waits-for:dev-one"]}'}, True),
+        ({"url": f"{GRAPHQL_REPO}/labels/old", "method": "PATCH", "body": '{"new_name":"waits-for:dev-one"}'}, True),
+        ({"url": f"{API}/repos/octo-org/x/../y/%69ssues//5/labels", "method": "PUT", "body": '["waits-for:a"]'}, True),
+        # a comma belongs to the name of a label; only a query string or a form lists names by it
+        ({"url": f"{GRAPHQL_REPO}/labels", "method": "POST", "body": '{"name":"docs, waits-for:a"}'}, False),
+        ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": '["docs, waits-for:a"]'}, False),
+        ({"url": f"{API}/repos/octo-org/x/labels", "method": "POST", "body": "name=docs, waits-for:a"}, False),
+        ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": "labels=docs, waits-for:a"}, True),
+        ({"url": f"{API}/repositories/7/issues/5/labels", "method": "POST", "body": '["waits-for:dev-one"]'}, True),
+    ],
+)
+def test_a_web_request_that_writes_such_a_label_is_named(params: dict[str, Any], person: bool) -> None:
+    assert label_ci.web_facts(params).person is person
+
+
+@pytest.mark.parametrize(("api", "sent"), [(19, True), (18, False)])
+def test_through_the_pipeline_the_label_of_3240_is_refused(
+    store_dsn: str, github: Double, api: int, sent: bool
+) -> None:
+    """DFXswiss/agent#3240: the platform's account set `waits-for:owner-login` on the pull request. The registration
+    names it to a hub that takes the fact, the hub refuses, nothing reaches GitHub and the session reads what to do."""
+
+    async def body(kit: OKit) -> None:
+        kit.pipeline.env.desired = {"limits": {"api": api}}
+        sid = await kit.session()
+        kit.hub.decisions.append({"state": "rejected", "error_code": "label_forbidden"})
+        labels = ["ci", "waits-for:owner-login"]
+        op = await kit.run(sid, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": labels})
+        assert (op.state, op.error_code) == ("rejected", "label_forbidden")
+        (registration,) = kit.hub.requests
+        assert registration["label_ci"].get("person") is (True if sent else None)
+        assert not any(line.startswith("PATCH") for line in github.paths())
+
+    pipeline_run(store_dsn, github, body)
+
+
+def test_the_refusal_of_such_a_label_sends_the_session_back_to_work() -> None:
+    assert "do the work" in label_ci.PERSON_REFUSED
+    assert "agent.dfx.swiss" in label_ci.PERSON_REFUSED
+    assert label_ci.PERSON_REFUSED.isascii()

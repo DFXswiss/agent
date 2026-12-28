@@ -202,6 +202,8 @@ Existing: `rate_limited` (429,
 3. **Read**: `GET /v1/community/messages?before=` page by page; verify and decrypt; on `community {change:"message"}`
    pull `?after=<newest seq>`; on `community {change:"delete", seq}` drop the plaintext of that `seq` at once and pull
    the same way.
+   The browser reads and pulls messages only while the community screen is open.
+   Behind every other page it reads `GET /v1/community` on these frames instead, which carries the reader's figures, because a page asks the hub for no messages it does not show (ADR-796).
    The menu of a message offers exactly the row's `actions`; when `GET /v1/community` shows a changed
    `moderator`, the client reads its loaded messages again (`?after=` from the oldest one), so every row carries the
    hub's actions for the new role; a reading that fails is repeated at the next read of `GET /v1/community`.
@@ -259,7 +261,7 @@ Frame (`03-api.md` §5):
   all users of agent.dfx.swiss.
   Community messages are readable by every user – do not share confidential
   information here. agent.dfx.swiss never asks for codes or passkeys in the community."
-- Every visit of the screen while the client runs reads `GET /v1/community` and the newest page of messages again, as the start does.
+- Every visit of the screen while the client runs reads `GET /v1/community` and the newest page of messages again, as a start with the screen open does.
   The screen then shows that page and what is newer; the older pages loaded before are dropped (scrolling to them reads them again).
   Every row of that page is checked and opened again from the bytes the hub returned, the rows of a page side by side.
   What the client holds shows meanwhile, the screen carries `data-read` once that read is back and the client is ready (`06-web.md` §12.2a), and a failed read shows its catalog error with "Try again".

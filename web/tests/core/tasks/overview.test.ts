@@ -264,6 +264,34 @@ describe('loads', () => {
     listLoading(t.store, 'w1', 'working');
     await loadOverview(t.context, ['w1'], 'working', true);
     expect(t.client.calls).toHaveLength(3);
+    expect(t.client.calls.every((call) => call.target.includes(`limit=${PAGE_SIZE}`))).toBe(true);
+  });
+
+  it('asks every list for the first n rows alone, which hold the first n of the merge', async () => {
+    const t = await taskWorld();
+    // the ten newest are all of w1, so ten of every list are needed and enough
+    const rowsOf = (wg: string, newest: number) =>
+      Array.from({ length: 30 }, (_, index) => row(t, `${wg}-${String(index).padStart(2, '0')}`, wg, newest - index));
+    for (const [wg, newest] of [
+      ['w1', 1000],
+      ['w2', 900],
+    ] as const) {
+      t.client.on(`GET /v1/workgroups/${wg}/tasks`, (_body, target) => {
+        const limit = Number(new URLSearchParams(target.split('?')[1]).get('limit'));
+        return { tasks: rowsOf(wg, newest).slice(0, limit), next_before: String(limit) };
+      });
+    }
+    await loadOverview(t.context, ['w1', 'w2'], null, false, 10);
+    expect(t.client.calls.map((call) => new URLSearchParams(call.target.split('?')[1]).get('limit'))).toEqual([
+      '10',
+      '10',
+    ]);
+    const { merged } = overview(t.store.getState(), query(t, ['w1', 'w2']));
+    expect(ids(merged)).toEqual(
+      rowsOf('w1', 1000)
+        .slice(0, 10)
+        .map((item) => item.task_id),
+    );
   });
 
   it('merges the first ten rows of several workgroups from ten rows of each', async () => {
