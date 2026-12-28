@@ -53,13 +53,14 @@ organization (the recorded exception of ADR-538 section 6, D-538-1) only that de
 `test.run` of it (ADR-1776 section 5), with the tools of a test run (`RUN_TOOLS`), only while its attempt runs and only
 for the items the run's ticket named (`runplace.store.opens_item`): an active own device of the same organization
 assigned to the workgroup; everything after that is decided as for the session's device. An unknown session is
-`404 not_found`, and the session must not have ended (`404 not_found`, `session`). The item is asked for the session's task. The device gets the sealed record only when it holds the
-collection's key (personal: `credentials.eligibility.holds`; workgroup: assigned to it; organization: a device of it) -
-otherwise, like an unknown item, `404 not_found` - and `refusal` finds nothing: `revoked`, `expired`, `workgroup`,
-`task`, `tool`, `owner` (a personal item serves only its owner's tasks, and only while the task's workgroup is one
-of the owner's private organization - private, created by the owner, no other user a member - in which the owner is
-the only member with write access and that has no active write release to support - checked again at each use,
-ADR-904 decision 13) or `vm` (a tool of `VM_TOOLS` without a release of the item for the task that has not ended, set by
+`404 not_found`, and the session must not have ended (`404 not_found`, `session`). The item is asked for the session's
+task. The device gets the sealed record only when it holds the collection's key (personal:
+`credentials.eligibility.holds`; workgroup: assigned to it; organization: a device of it) - otherwise, like an
+unknown item, `404 not_found` - and `refusal` finds nothing: `revoked`, `expired`, `workgroup`, `task`, `tool`,
+`owner` (a personal item serves only its owner's tasks, and only while the task's workgroup is one of the owner's
+private organization - private, created by the owner, no other user a member - in which the owner is the only
+member with write access and that has no active write release to support - checked again at each use, ADR-904
+decision 13) or `vm` (a tool of `VM_TOOLS` without a release of the item for the task that has not ended, set by
 the task's owner, while the task's workgroup still has no other writer, `vm_writer`) or `kind` (a tool of `VM_TOOLS`
 for a kind outside `tool_kinds`) or `confirm` (the tool `ssh` for a session the owner has not confirmed while the
 release asks for it).

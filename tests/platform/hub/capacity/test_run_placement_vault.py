@@ -140,7 +140,8 @@ def test_only_the_target_of_the_running_attempt_opens_the_items_the_run_named(sc
     assert use(scene, scene.room, item, session) == FORBIDDEN
     # the hub audits the same action, naming the device that asked; a device that may not ask writes no use
     rows = scene.desk.rows(
-        "SELECT result, device_id::text, session_id::text, detail FROM hub.audit WHERE action = 'vault.use' ORDER BY seq"
+        "SELECT result, device_id::text, session_id::text, detail FROM hub.audit"
+        " WHERE action = 'vault.use' ORDER BY seq"
     )
     assert rows == [
         ("ok", scene.room.id, session, {"tool": "test_env"}),

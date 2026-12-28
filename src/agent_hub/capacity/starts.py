@@ -1114,8 +1114,9 @@ def same(
 ) -> None:
     """Refuse a request that names another start than its ticket, with the same errors on the judged path and before a
     ticket read without its row's lock answers it: `id_conflict` for a run of another operation, other cores, another
-    model access or other vault items, `request_invalid` for other cores and, for the kind `ci`, another RAM. The RAM of a ticket of the kind
-    `work` may be that of another class because the hub placed it (`_foreign`), so it refuses nothing.
+    model access or other vault items, `request_invalid` for other cores and, for the kind `ci`, another RAM. The RAM of
+    a ticket of the kind `work` may be that of another class because the hub placed it (`_foreign`), so it refuses
+    nothing.
 
     `ask`: the model access bound to the ticket's operation, read by the statement that read the ticket
     (`runplace.ASK_SQL`): the transaction that opens a ticket binds its ask too (`first_access`), so a read that shows
@@ -1176,7 +1177,8 @@ def opened(
     judgement in it - and never violates the unique key. With the operation's lock held no other ticket can bind the
     operation, so the check before the insert (`runplace.check_bound`, a statement of its own that sees every ticket
     committed until then) holds until the commit: of two tickets with different cores, another model access or other
-    vault items the second is `409 id_conflict`. Who opens a run's ticket binds its model access next (`first_access`)."""
+    vault items the second is `409 id_conflict`. Who opens a run's ticket binds its model access next
+    (`first_access`)."""
     names = [_opening(key)]
     if req.operation_id is not None:
         names.append(str(req.operation_id))

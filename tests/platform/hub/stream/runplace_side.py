@@ -163,14 +163,7 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
         client: Any = channel
         peers = {device: Keys(kem=bytes.fromhex(k), sig=bytes.fromhex(s)) for device, (k, s) in spec["peers"].items()}
 
-        async def post(path: str, body: Any) -> Any:
-            named = dict(body)
-            if spec.get("names_no_items"):  # a runner of before ADR-1776's amendment of 2026-12-28
-                named.pop("vault", None)
-            return await hub.request("POST", path, named)
-
-        if "vault" in spec:
-            _vault(spec, hub)
+        post = _posts(spec, hub)
         kem = x25519_private(bytes.fromhex(spec["kem"]))
         follow = asyncio.ensure_future(_target(spec, runs, post, client, peers, kem, signing, machine, hub))
         out: dict[str, Any] = {}
@@ -183,9 +176,8 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
         out.update(await follow)
         stopping.set()
         await asyncio.wait_for(running, 30)
-        out["started"] = len(machine.started)
+        out |= {"started": len(machine.started), "placed_items": [job.get("vault") for job in machine.started]}
         out["members"] = _members(machine)
-        out["placed_items"] = [started.get("vault") for started in machine.started]
         async with db.connection() as conn:
             cursor = await conn.execute(
                 "SELECT scope, session_id::text, task_id::text, state, delete_reason FROM runner.workvm"
@@ -198,6 +190,20 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
         return out
     finally:
         await db.close()
+
+
+def _posts(spec: dict[str, Any], hub: HubClient) -> Any:
+    """The signed requests of this device to the hub, its uses of vault items included."""
+    if "vault" in spec:
+        _vault(spec, hub)
+
+    async def post(path: str, body: Any) -> Any:
+        named = dict(body)
+        if spec.get("names_no_items"):  # a runner of before ADR-1776's amendment of 2026-12-28
+            named.pop("vault", None)
+        return await hub.request("POST", path, named)
+
+    return post
 
 
 def _vault(spec: dict[str, Any], hub: HubClient) -> None:

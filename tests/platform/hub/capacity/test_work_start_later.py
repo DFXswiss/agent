@@ -85,11 +85,13 @@ class Start:
         self.scene, self.kind, self.session, self.ticket = scene, kind, session, ticket
         self.operation = operation(scene, session) if kind == "run" else ""
         self.model: dict[str, Any] | None = None  # the model access a run asks for (ADR-2970)
+        self.vault: list[str] | None = None  # the vault items a run names (ADR-1776 section 5)
 
     def body(self, action: str = "poll", cpus: int = 1) -> dict[str, Any]:
         if self.kind == "run":
             body = run(self.session, self.operation, self.ticket, cpus=cpus, action=action)
-            return body if self.model is None else {**body, "model": self.model}
+            body = body if self.model is None else {**body, "model": self.model}
+            return body if self.vault is None else {**body, "vault": self.vault}
         kind = "ci" if self.kind == "ci" else "work"
         return sized(self.session, self.ticket, cpus, kind=kind, action=action)
 
@@ -591,6 +593,38 @@ def test_a_poll_with_another_model_access_than_its_ticket_is_refused_on_every_pa
     found.model = model
     assert found.post().json()["placement_id"] == granted["placement_id"]
     assert bound(scene) == kept
+
+
+def test_a_poll_with_other_vault_items_than_its_ticket_is_refused_on_every_path(scene: Moves) -> None:
+    """ADR-1776 section 5: the items are bound with the ticket, also where a poll is answered without the locks."""
+    found = start(scene, "run")
+    scene.desk.execute(
+        "UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = ANY(%s::uuid[])",
+        scene.desk.org,
+        [scene.short.id, scene.room.id],
+    )
+    items, others = [str(uuid.uuid4())], ([str(uuid.uuid4())], None)
+    found.vault = items
+
+    def refused() -> None:
+        for found.vault in others:
+            assert found.post().status_code == 409
+        found.vault = items
+
+    with held(scene):
+        assert found.post().json() == left("run")
+        refused()  # the open ticket under its row
+        with row_held(scene, found):
+            refused()  # read without the row
+    later.wait()
+    granted = found.post().json()
+    assert granted["state"] == "placed"
+    refused()
+    with row_held(scene, found):
+        refused()  # the live attempt, read without the ticket's row
+        assert found.post().json()["placement_id"] == granted["placement_id"]
+    with session_held(scene, found):
+        refused()  # and without the session's row
 
 
 @pytest.mark.parametrize("lock_held", [True, False])

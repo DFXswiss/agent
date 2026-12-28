@@ -270,7 +270,8 @@ def check_operation(
     the size every later ticket must repeat. The model access is bound the same way (ADR-2970,
     `agent_hub.runplace.relay.bind`): `ask` is what the request names, and it must be the bound one; once another ticket
     named the operation, that also holds for none, so no later ticket brings model access to a run that asked for none
-    (`check_bound`). So are the vault items the run names (`items`, sorted; None: none). Two statements over primary and partial indexes."""
+    (`check_bound`). So are the vault items the run names (`items`, sorted; None: none). Two statements over primary
+    and partial indexes."""
     row = connection.execute(
         "SELECT o.session_id, o.task_id, o.device_id, o.type, o.state, a.models, a.max_tokens FROM hub.operation o"
         " LEFT JOIN hub.run_relay_ask a ON a.operation_id = o.id WHERE o.id = %s",
@@ -301,9 +302,9 @@ def check_bound(
     items: list[UUID] | None,
 ) -> None:
     """`409 id_conflict` when another ticket than `key` bound the operation to other cores, another session, another
-    model access than `ask` or other vault items than `items`, none included (`check_operation`). A new ticket is checked again right before its row is
-    written, once no other request can write the operation's first ticket (`agent_hub.capacity.starts.opened`). One
-    statement over the index of the tickets' operations."""
+    model access than `ask` or other vault items than `items`, none included (`check_operation`). A new ticket is
+    checked again right before its row is written, once no other request can write the operation's first ticket
+    (`agent_hub.capacity.starts.opened`). One statement over the index of the tickets' operations."""
     other = connection.execute(
         f"SELECT w.cpus, w.session_id, w.vault_items, {ASK_SQL} FROM hub.work_start w WHERE w.operation_id = %s"
         " AND NOT (w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s) ORDER BY w.seq LIMIT 1",

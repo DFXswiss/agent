@@ -14,11 +14,11 @@ start is never judged only by the luck of its polls, and the next poll finds the
 What `left` writes needs no placement lock: a new ticket gets its row, and with it its place in the order of its
 device's starts, at once (`starts.opened`: of the first polls that arrive together one opens the ticket, and the first
 tickets of one run operation bind its cores, its vault items and its model access, `starts.first_access`, one after
-another; a request that meets the other one before its commit writes nothing, and the worker judges the ticket once that one committed); a
-refused grant is given back; a waiting ticket keeps its time. It gives no grant and sets no target. It takes no row of
-the task or the session either, because the start judged meanwhile holds them when it is one of the same task, and only
-its own ticket's row, `SKIP LOCKED`: a ticket another transaction holds is being judged, reported or closed right now,
-so nothing is left to write.
+another; a request that meets the other one before its commit writes nothing, and the worker judges the ticket once
+that one committed); a refused grant is given back; a waiting ticket keeps its time. It gives no grant and sets no
+target. It takes no row of the task or the session either, because the start judged meanwhile holds them when it is one
+of the same task, and only its own ticket's row, `SKIP LOCKED`: a ticket another transaction holds is being judged,
+reported or closed right now, so nothing is left to write.
 Without the row of the session, whose stop may commit right after its read, it hands out no run attempt or placement
 made meanwhile either: the next poll answers that one under the rows (`starts._unjudged_run`, `work.unjudged`).
 
@@ -160,7 +160,8 @@ TICKET_SQL = (
 )
 AGE_SQL = (
     f"SELECT w.cpus, w.memory_mib, w.operation_id, {runplace.ASK_SQL}, w.vault_items, w.closed_at IS NOT NULL,"
-    " w.created_at, w.retry_at FROM hub.work_start w WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
+    " w.created_at, w.retry_at FROM hub.work_start w"
+    " WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
 )
 """What binds a ticket whose row another transaction holds (`starts.same`) and the figures of `_poll_ms`, read without a
 lock."""
