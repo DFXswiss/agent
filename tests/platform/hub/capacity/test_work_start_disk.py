@@ -17,7 +17,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.capacity import disk, room, starts
+from agent_hub.capacity import disk, held, room, starts
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler.core import Capacity
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
@@ -106,6 +106,38 @@ def child(scene: Moves, task: str, parent: str) -> str:
 )
 def test_judge(figures: dict[str, int], need: int, expected: str) -> None:
     assert disk.judge(Capacity.of({**ROOM, **figures}), need) == expected
+
+
+@pytest.mark.parametrize(
+    ("figures", "cpus", "weighed"),
+    [
+        ({disk.CONTAINER_GROWTH: 0}, 12, 16),  # what a start is charged, whatever its size
+        ({disk.CONTAINER_GROWTH: 0}, 1, 15),
+        ({disk.CONTAINER_GROWTH: 0, disk.BASE: 50 * GIB}, 1, 16),  # its clone is the 50 GiB of the base
+        ({disk.ROOM: 0}, 12, 180),  # a runner before the measured figures: the whole disk of the clone
+        ({disk.ROOM: 0, disk.BASE: 50 * GIB}, 1, 50),
+    ],
+)
+def test_the_weighed_disk_is_the_least_room_a_start_fits(figures: dict[str, int], cpus: int, weighed: int) -> None:
+    """`disk.weighed_mib` names the figure `disk.judge` compares: with exactly that room the start fits, with one MiB
+    less it waits. The refusal and the wait before it name it. Red before: a refusal named 15 GiB with a clone base of
+    50 GiB, and 16 GiB where the whole disk was weighed; the wait named 16 GiB there as well."""
+    need = disk.need_mib(cpus, "M6")
+
+    def with_room(mib: int) -> Capacity:
+        room_key, reserve = (disk.ROOM, 0) if disk.ROOM in figures else (disk.CONTAINER_FREE, diskroom.reserve_mib())
+        return Capacity.of({**ROOM, **figures, room_key: reserve + mib})
+
+    short = with_room(weighed * GIB - 1)
+    assert disk.weighed_mib(short, need) == weighed * GIB
+    assert disk.judge(with_room(weighed * GIB), need) == disk.FITS
+    assert disk.judge(short, need) == disk.LATER
+    refused = starts.waited(None, need, cpus, starts.BACKSTOP, starts.DISK, source=short)
+    assert f" s for {weighed} GiB of disk" in refused["message"]
+    assert ("sk for fewer cores" in refused["message"]) is (weighed == 180)  # only there a smaller size needs less
+    waiting = held.held_back("disk", short, cpus=cpus, memory_mib=2048, disk_mib=need)
+    assert waiting["disk"] == {"need_mib": weighed * GIB, "free_mib": weighed * GIB - 1}
+    assert held.TEXTS["disk"] in waiting["message"]
 
 
 def test_need_follows_the_class_table() -> None:
@@ -372,7 +404,7 @@ def test_a_start_that_waits_for_disk_ends_at_the_backstop(scene: Moves) -> None:
         120 * GIB,
         188 * GIB,
     )
-    assert answer["message"].startswith(f"A VM of 8 cores waited {BACKSTOP_S + 12} s for 16 GiB of disk")
+    assert answer["message"].startswith(f"A VM of 8 cores waited {BACKSTOP_S + 12} s for 120 GiB of disk")
     assert ticket(scene, session) == [(None, "disk", 120 * GIB, True)]
     assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "closed"}
     assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE target IS NOT NULL") == [(0,)]
@@ -426,7 +458,7 @@ def test_the_backstop_counts_from_when_the_wait_for_disk_began(scene: Moves) -> 
     scene.desk.hub.clock.advance(3)
     answer = poll()
     assert (answer["state"], answer["reason"]) == ("impossible", "wait")
-    assert answer["message"].startswith(f"A VM of 2 cores waited {BACKSTOP_S + 2} s for 16 GiB of disk")
+    assert answer["message"].startswith(f"A VM of 2 cores waited {BACKSTOP_S + 2} s for 30 GiB of disk")
 
 
 @pytest.mark.parametrize("gap", [BACKSTOP_S - 1, BACKSTOP_S, 10 * BACKSTOP_S])
@@ -453,7 +485,7 @@ def test_a_gap_between_two_judgements_is_no_wait_for_disk(scene: Moves, gap: int
     scene.desk.execute("UPDATE hub.work_start SET retry_at = %s WHERE session_id = %s", scene.now(), second)
     answer = poll(1)  # judged again one second later
     assert (answer["state"], answer["reason"]) == ("impossible", "wait")
-    assert answer["message"].startswith(f"A VM of 2 cores waited {BACKSTOP_S} s for 16 GiB of disk")
+    assert answer["message"].startswith(f"A VM of 2 cores waited {BACKSTOP_S} s for 30 GiB of disk")
 
 
 def test_a_grant_lets_the_backstop_count_anew(scene: Moves) -> None:
