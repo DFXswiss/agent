@@ -119,6 +119,8 @@ There is no feature switch.
   The page does not offer it the merge while GitHub's rule holds the pull request.
 - The acts cover the repositories whose pull requests the hub keeps (listed and coordinated); for another one the hub knows no head and no right.
 - The hub offers an act only while the right it read is not older than 15 minutes.
+- For a merge that is no release, the named conditions come from the stored decision of the pull request, which does not judge the workgroup's own merge criteria ([ADR-094](094-rights-profiles-and-agent-roles.md)).
+  Such a criterion neither holds the act nor stands in its list; the approval of a release lists it.
 
 ## Consequences
 
