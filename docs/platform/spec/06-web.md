@@ -1386,8 +1386,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      for a login); the provider line names how many of them ask their owner ("action needed: 2", the hub's `asking`
      of that line, by the rule of this section above) instead of "n not readable", and such a line is never marked old.
      The button opens the login on the page of the list (`/subscriptions/all`): automatic for a subscription with its own mailbox, so the
-     provider's check for humans is shown right there (`HumanCheck`), else link and code; a further one of the second
-     provider logs in there with its link and code, by its ID.
+     provider's check for humans is shown right there (`HumanCheck`), else link and code; both hold for either provider.
      The login of the own sessions' subscription, of either provider, is in its credentials on the page "Model access"
      (§8.2, `/subscriptions/access#settings-credentials`).
      `/subscriptions/all?login=<id>` opens a login at once (one click from "Needs a decision" or from the
@@ -5274,7 +5273,10 @@ A record that does not verify says "Nicht prüfbar" with its code and the error 
 offers only "Remove"; one whose author the logs do not name while a log of the user's organizations, or the platform
 log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082
 §9.14).
-A subscription of the second provider logs in with its link and code, a further one by its ID; a further one offers "Use" like one of the first provider.
+A subscription of the second provider logs in with its link and code, or automatically with its own mailbox, a further one by its ID; a further one offers "Use" like one of the first provider.
+A login by hand of a record that holds its own mailbox, or that does not open here, goes only to a device that keeps the mailbox (`can` `program_parallel`), else it is refused with `no_device_available` and nothing is sent.
+The primary login of the credentials section offers and preselects such a device then (`primaryProgramDevices`).
+A record or a key that cannot be read ends the login with that error, never with `no_device_available`.
 Its own mailbox and its automatic login are those of the first provider, and "Add a subscription" asks for the provider while the hub has the second one.
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
 subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further subscription that is not logged in or
@@ -5400,7 +5402,7 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   To a device with `can` `subscription_screen` (`program_screen` for the second provider) an automatic login says `vnc: true`; while its check waits and its newest `needs_human` says `vnc_available: true`, the button "Take over the screen" of §5.4b stands below the picture (`LoginTakeOver`).
   It sends `vnc.open {kind: "login", id}` with the login's request to the login's device (ADR-106 section 3a); while the person works on the screen no picture comes, and the login goes on by itself.
   The login of one subscription closes by itself once it is done; when its screen was taken over it stays with the reason of the connection's end until the person closes it, and the list is read again then.
-  While a login of the second provider still has to give its new subscription the chosen use, "Close" first says that the use is not saved yet and where to set it, with "Close anyway" and "Keep open" (`CloseLogin`, also in "Add several").
+  While a login of either provider still has to give its new subscription the chosen use, "Close" first says that the use is not saved yet and where to set it, with "Close anyway" and "Keep open" (`CloseLogin`, also in "Add several").
   The organizations' list reads itself again also when another action takes the login's place; `/subscriptions/all` has its own refresh for that.
   A
   fallback names its `reason`.
