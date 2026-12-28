@@ -34,6 +34,7 @@ import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.github_budgets import jobs, quota
+from agent_hub.http import limits
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring import github_capacity_volume as volume
 from tests.platform.hub.monitoring.support import Watch
@@ -257,6 +258,8 @@ def _full_list(reader: Any, hub_time: HubTime) -> None:
 def test_every_request_of_every_period_holds_the_bound(
     watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     tables = (volume.HOUR_TABLE, volume.MINUTE_TABLE)
     volume.seed(watch, migrated_db, *tables)
     with migrated_db.admin() as connection:
