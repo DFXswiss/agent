@@ -851,6 +851,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `review` is the caller's sealed device request `github.release_review` (§4.10, ADR-1821 section 7): the approval that orders the merge stores it and releases it to the central executor in the same transaction (`hub.release_review`); every other approval ignores it, and a `review` the hub refuses (the codes of `POST /v1/device-requests`) refuses the whole approval.
     `act` `{passed_over, request}` is the caller's own act on GitHub beside the approval (ADR-3726, `agent_hub.personacts.release`), never together with `exception` or `review` (`400 request_invalid`).
     With it the caller needs no release grant, and the conditions the page shows in `own` are passed over by their names: `passed_over` (at most 80) names each of them, and one that is left out is `409 conflict` reason `conditions_changed` with the present ones in `detail.open_conditions`.
+    One open check among them covers every check of the head in every state, and a check that moves after the approval holds nothing.
     `request` is the sealed device request `github.person_act` (§4.10): the central executor merges the pull request with the caller's own account, and the merge executor never claims that merge request.
     What refuses it is `409 conflict` with `refusal` of `own`, and a right that is unknown or not enough `403 forbidden` with `account_unknown`, `right_unread` or `right_missing`.
     `request` null is the rollout of a release that was merged on GitHub: the text's head must be the one GitHub merged (`not_merged`, `stale_head`, `facts_missing`, `stale_tree`), nothing is written there, and the merge request is stored as `merged`.
@@ -902,6 +903,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     The `POST` also takes `rerun` (`run_id`) and `dispatch` (`workflow`, `branch`), which name no pull request; a pull request act pins `base` and `head_sha`, a merge names its `method`; every field that is not of the act is left out or null (`400 request_invalid`).
     Refusals: `403 forbidden` reason `release_approval_required`; `409 conflict` with a `refusal` above, `pull_unknown`, `base_mismatch`, `stale_head`, `run_unknown` or `run_active`;
     `409 conflict` reason `conditions_changed` with the present conditions in `detail.open_conditions` when `passed_over` leaves one out, because the person decided on something else.
+    One open check among them covers every check of the head in every state, and once the act is ordered no check holds it.
     `request` is the sealed device request `github.person_act` (§4.10), stored in the same transaction, one per act (`id_conflict` for a used one); audit `pr.person_act {event, act, pull, head, count, passed_over, part, parts, role, role_read_at, outcome}`, `event` `ordered` or `ended`
 - Endpoint: `GET /v1/orgs/{org}/merge-freeze` / `PUT /v1/orgs/{org}/merge-freeze` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: org:member / org:member and a live merge manager

@@ -284,6 +284,7 @@ A merge request of the hub, whoever asked for it, keeps every condition of this 
 - Section 2: it is an act of the organization (`POST /v1/orgs/{org}/person-acts`) and needs no task that links the pull request.
 - Sections 4 and 5: this executor and its assessment do not judge it.
   The person names every open condition of the platform instead, and the hub refuses a list that leaves one out.
+  An open check in that list covers every check ([ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
 - Section 6: a freeze holds the hub's merges and those of agents; for the person's own act it is one of the named conditions.
 - Section 7: the hub's merge writer stays the one that merges for the hub.
   The person's merge is written by the central executor of [ADR-538](538-a-runner-is-only-hardware.md) with the person's account, once and with the head pinned.

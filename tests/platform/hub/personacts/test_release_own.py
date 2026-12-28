@@ -297,10 +297,29 @@ def test_the_act_goes_with_neither_an_exception_nor_a_review(checkpoints: Checkp
     assert release.approve(review=release.sealed(), **options)[0] == 400
 
 
-def test_a_condition_that_came_up_ends_the_merge_before_the_write(checkpoints: Checkpoints) -> None:
+@pytest.mark.parametrize("before", [_running, _unread])
+def test_checks_that_move_never_ask_the_person_again(checkpoints: Checkpoints, before: Any) -> None:
+    """The page showed running or unread checks; they fail before the passkey is given, and the merge goes on."""
+    release = Release(checkpoints)
+    before(checkpoints)
+    shown = release.own()["conditions"]
+    red_checks(checkpoints)
+    assert set(release.own()["conditions"]) - set(shown), "the checks stand differently now"
+    request = release.ordered(*shown)
+    assert release.may(request)[1]["state"] == "write"
+
+
+def test_a_check_that_fails_after_the_order_does_not_stop_the_write(checkpoints: Checkpoints) -> None:
     release = Release(checkpoints)
     request = release.ordered(*release.own()["conditions"])
     red_checks(checkpoints)
+    assert release.may(request)[1]["state"] == "write"
+
+
+def test_a_condition_that_came_up_ends_the_merge_before_the_write(checkpoints: Checkpoints) -> None:
+    release = Release(checkpoints)
+    request = release.ordered(*release.own()["conditions"])
+    _frozen(checkpoints)
     assert release.may(request)[1]["reason"] == "conditions_changed"
     release.answer(request, "act_stale")
     assert release.settle() == ("refused", "act_stale", None)

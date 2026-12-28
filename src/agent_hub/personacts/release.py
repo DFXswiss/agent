@@ -267,7 +267,8 @@ SOUND = Shown(open=True, fresh=True, computed=True, current=True)
 
 def held(connection: Connection, act: UUID, scope: Scope) -> str | None:
     """Why the merge of the release is not written any more, None while it may be: another approval took its place or
-    it was cancelled, the text expired, the facts moved, or a condition came up the person did not pass over."""
+    it was cancelled, the text expired, the facts moved, or a condition came up the person did not pass over;
+    never for a check that moved (`store.uncovered`)."""
     row = connection.execute(_HELD, (act,)).fetchone()
     if row is None:
         return "replaced"
@@ -282,4 +283,5 @@ def held(connection: Connection, act: UUID, scope: Scope) -> str | None:
         return moved
     found = exception.read(connection, scope.org, release.pull, scope.now, wg)
     judged = conditions(connection, scope.org, SOUND, found)
-    return judged.refusal or ("conditions_changed" if store.uncovered(judged.conditions, passed_over) else None)
+    new = store.uncovered(judged.conditions, passed_over, ordered=True)
+    return judged.refusal or ("conditions_changed" if new else None)

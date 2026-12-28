@@ -10,11 +10,13 @@ own connected account, so GitHub judges the right at the write and nobody gains 
 - **Asked** (`create`, `POST /v1/orgs/{org}/person-acts`): the act with the head pinned, every condition the person
   passes over (`passed_over`) and the request `github.person_act`, sealed to the central executor. A list that leaves a
   present condition out is refused (`conditions_changed`, with the present ones): the person decided on something else.
+  The checks count as one (`uncovered`): who passes over an open check passes over the checks, whatever they do next.
   Never an agent (`agents.scope.EXCEPTIONS`), never a session. A release of DFXswiss/agent goes with its approval
   (`release`), never here (`release_approval_required`).
 - **Written once** (`ask`, `POST /v1/device/requests/{id}/person-act`): the executor names the account it opened, which
   confirms or replaces the named one (`rights.confirm`); the hub judges everything again and answers the stored act,
-  which the executor compares with the sealed one. `written_at` is set in the same transaction, and a request that has
+  which the executor compares with the sealed one. A check that moved since the order holds nothing
+  (`uncovered`). `written_at` is set in the same transaction, and a request that has
   one gets no second permission: an answer that was lost is never followed by a blind second write.
 - **Settled** (`record`): the executor's outcome, a plain code beside its sealed answer. What came of the act on GitHub
   the hub's own reader keeps, which is asked to read the pull request anew.
@@ -24,6 +26,7 @@ Each step is one `pr.person_act` audit row, or several where the names of the co
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -82,6 +85,8 @@ GITHUB_HOLDS = {"blocked": "github_blocked", "behind": "github_behind"}
 ANSWER_WITHIN = timedelta(minutes=16)
 """How long after its creation an act without an outcome may still get one: the 15 minutes of a device request."""
 SHOWN = 10
+OF_CHECKS = re.compile(r"checks(?:_[a-z_]+)?|release_gate|(?:failed|missing|running|skipped|passed): .*", re.DOTALL)
+"""The conditions the checks of the head make: their summaries, the gate over them, and each check with its state."""
 _COLUMNS = (
     "id, request_id, org_id, person_id, account_id, act, repo, number, base, head_sha, method, node_id, run_id,"
     " workflow, branch, passed_over, role, role_read_at, release_id, created_at, written_at, outcome, outcome_at"
@@ -296,9 +301,12 @@ def judge(connection: Connection, scope: Scope, asked: Asked, right: rights.Righ
     return Judged(refusal, judged.conditions, judged.needs), found
 
 
-def uncovered(present: Sequence[str], given: Sequence[str]) -> bool:
-    """A present condition the person did not name."""
-    return not set(present) <= set(given)
+def uncovered(present: Sequence[str], given: Sequence[str], *, ordered: bool = False) -> bool:
+    """A present condition the person did not name. The checks move by themselves while one decides, so an open check
+    the person named covers every check in every state; and once the act is `ordered`, a check holds it no more. GitHub
+    merges a pinned head at once, and what its own rules require it judges itself at the write."""
+    checks = ordered or any(OF_CHECKS.fullmatch(code) for code in given)
+    return any(code not in given and not (checks and OF_CHECKS.fullmatch(code)) for code in present)
 
 
 def audit(connection: Connection, row: tuple[Any, ...], event: str, now: datetime) -> None:
@@ -503,7 +511,7 @@ def ask(connection: Connection, request: UUID, account: int, switches: runs.Swit
         from agent_hub.personacts import release  # noqa: PLC0415 - it stores its acts through this module
 
         reason = release.held(connection, act["id"], scope)
-    elif reason is None and uncovered(judged.conditions, act["passed_over"]):
+    elif reason is None and uncovered(judged.conditions, act["passed_over"], ordered=True):
         reason = "conditions_changed"
     if reason is not None:
         return _ended(reason)

@@ -88,6 +88,8 @@ Read in the source at `d4304cc5`, before any change.
 3. **The bypass is explicit and complete.**
    The request names every condition the person passes over, as the page showed it.
    The hub computes the conditions again and refuses a list that leaves one out.
+   The checks of the head count as one condition, because they move by themselves: who passes over an open check passes over the checks in every state.
+   Once the act is ordered, a check that moves holds it no more; GitHub itself judges what its rules require.
 4. **Every act is audited** as `pr.person_act`: who, which act, the pull request and head, what was passed over, the right and the time it was read, and later the outcome.
 5. **The right is read in the background.**
    A client names the GitHub account of its person, which it knows from the sealed record.

@@ -643,6 +643,7 @@ The person needs the right to write in the workgroup that releases, as for every
 - Everything else of section 12 is a condition the person names: the freeze, an overview not read yet, checks that failed, are missing, run, are unclear or unread, a missing review, the criteria of the workgroup and GitHub's own word on the merge.
 - A check or a review GitHub requires, another rule that blocks and a head behind `main` need the role `admin` of the account in the repository.
 - The hub judges the conditions again when it takes the approval and refuses a list that leaves a present one out (`conditions_changed`).
+  An open check in the list covers every check in every state, and a check that moves after the approval no longer holds the merge.
 - The central executor verifies the approval over the text itself, asks the hub once whether it may write, and merges with a merge commit and the text's head pinned.
   Before it lets the write happen, the hub judges the release once more: the text has not expired, the facts name the text's head, base and tree, and no new condition came up.
 - Whether GitHub merged, only the hub's own facts say (rule [E-93](../KONZEPT.md#e-93)): the job `personacts.settle` ends the merge request `merged` once they show the merge at exactly the head.

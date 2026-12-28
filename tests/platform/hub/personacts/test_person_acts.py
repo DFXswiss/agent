@@ -137,10 +137,28 @@ def test_a_condition_the_person_did_not_name_refuses(checkpoints: Checkpoints) -
     assert acts.audit() == []
 
 
+@pytest.mark.parametrize(
+    ("present", "given", "asks", "stops"),
+    [
+        (["checks_red", "failed: a"], ["checks_running", "running: a"], False, False),
+        (["running: b\nc", "checks_running"], ["checks"], False, False),
+        (["release_gate"], ["missing: a"], False, False),
+        (["checks_red"], ["text"], True, False),
+        (["checks", "text"], ["checks"], True, True),
+        (["release_reviews"], ["checks_red"], True, True),
+        ([], [], False, False),
+    ],
+)
+def test_an_open_check_covers_the_checks_and_nothing_else(
+    present: list[str], given: list[str], asks: bool, stops: bool
+) -> None:
+    assert (store.uncovered(present, given), store.uncovered(present, given, ordered=True)) == (asks, stops)
+
+
 def test_what_changed_until_the_write_ends_the_act(checkpoints: Checkpoints) -> None:
     acts = Acts(checkpoints)
     request = acts.ordered("merge")
-    conditions_of(checkpoints, ["checks"])
+    conditions_of(checkpoints, ["text"])
     assert acts.may(request)[1]["reason"] == "conditions_changed"
     conditions_of(checkpoints, [])
     acts.set_pull(head_sha=OTHER)
