@@ -221,7 +221,7 @@ History: `hub.keep_row('wg','wg_id','wg_id','','','')`.
 | `stale_at` | state | `timestamptz` | NULL | none | no reason holds any more |
 | `excluded_by` | person | `uuid` | NULL | none | |
 | `excluded_at` | time | `timestamptz` | NULL | none | `CHECK ((excluded_at IS NULL) = (excluded_by IS NULL))` |
-| `applied_at` | time | `timestamptz` | NULL | none | set by the migration of RA-05 |
+| `applied_at` | time | `timestamptz` | NULL | none | set by the cutover (section 10.3) |
 
 - `CHECK (from_connection OR from_list OR from_use OR stale_at IS NOT NULL)`; index `(org_id, wg_id, name)`.
 - A workgroup's list is in one of four states, stored in `hub.repository_cutover_count` below: `empty` (no `settings.workgroup` event, or an empty published list), `listed`, `unknown` (an event exists and nobody published it), `disputed`.
@@ -263,7 +263,7 @@ History: `hub.keep_row('wg','wg_id','wg_id','','','')`.
 | `confirmed_by` | person, an organization admin | `uuid` | NOT NULL | none | |
 | `confirmed_at` | time | `timestamptz` | NOT NULL | none | |
 | `replaced_at` | state | `timestamptz` | NULL | none | a newer confirmation took its place |
-| `applied_at` | time | `timestamptz` | NULL | none | set by the migration of RA-05 |
+| `applied_at` | time | `timestamptz` | NULL | none | set by the cutover (section 10.3) |
 
 - **Why it is needed.**
   Any one person who writes in a workgroup can publish its list (R9), so without it that person would decide which repositories the workgroup is assigned for good.
@@ -275,8 +275,27 @@ History: `hub.keep_row('wg','wg_id','wg_id','','','')`.
 - What is new since the confirmation is never assigned by it.
   - A repository the connection reaches for the first time after a confirmation does not enter the proposal of that workgroup, unless a task of it used the repository.
   - A repository first used after the confirmation waits for an admin's release at the cutover: the task is held with a request and goes on by itself after the release (section 4.5).
-- R9, R11, R26, the job and the migration first lock the workgroup's row of `hub.repository_cutover_count`, so version and contents always fit together.
+- R9, R11, R26, the job `repositories.proposal` and the freeze of the cutover first lock the workgroup's row of `hub.repository_cutover_count`, so version and contents always fit together.
 - History: `hub.keep_row('wg','wg_id','id','','','')`.
+
+`hub.repository_cutover_state` (RA-05) says per workgroup how far the cutover is (section 10.3):
+
+| Column | Kind | Type | NULL | Default | Key or check |
+|---|---|---|---|---|---|
+| `wg_id` | key | `uuid` | NOT NULL | none | PRIMARY KEY |
+| `org_id` | scope | `uuid` | NOT NULL | none | index `(org_id, wg_id)` |
+| `state` | state | `text` | NOT NULL | `'waiting'` | `CHECK (state IN ('waiting','frozen','done'))` |
+| `confirmation_id` | reference | `uuid` | NULL | none | the confirmation applied; NULL: never confirmed |
+| `repository_ids` | what is assigned, sorted | `uuid[]` | NOT NULL | `'{}'` | fixed by the freeze; GIN index |
+| `position` | number of IDs worked through | `integer` | NOT NULL | `0` | `CHECK (position BETWEEN 0 AND cardinality(repository_ids))` |
+| `frozen_at` | time | `timestamptz` | NULL | none | `CHECK ((state = 'waiting') = (frozen_at IS NULL))` |
+| `done_at` | time | `timestamptz` | NULL | none | `CHECK ((state = 'done') = (done_at IS NOT NULL))` |
+
+- The state goes one way, `waiting` → `frozen` → `done`; only the job `repositories.cutover` changes it, and no route, setting or person does.
+- The migration of RA-05 inserts one row per workgroup that exists.
+- **A workgroup without a row counts as `done`**, so one made later is decided by its assignments from its first moment, and a lost row closes and never opens.
+- It is no projection and is part of the backup, because it says which workgroups the hub decides for.
+- History: `hub.keep_row('wg','wg_id','wg_id','','','','position')`.
 
 ### 2.10 `hub.org_repository_rule`: rules of a repository (RA-04)
 
@@ -911,10 +930,14 @@ A read answered `public` is registered as a public read, and the registration na
 
 The answer also says whether it decides.
 Before RA-05 the answer has `enforced: false`: the hub records the use (section 2.7), and the sealed list decides as today.
-From RA-05 on the answer has `enforced: true`: the runner does not read the sealed list any more, so an older, narrower list can never refuse an assigned repository.
-`enforced` is a constant of the deployed code, not a setting.
-The runner keeps per organization that it got `enforced: true` once.
-From then on `enforced: false`, or a hub without the route, is no decision (point 6), so an older hub opens nothing.
+From RA-05 on the answer has `enforced: true` for every workgroup whose cutover is `done` (section 2.9): the runner does not read the sealed list any more, so an older, narrower list can never refuse an assigned repository.
+For the short time a workgroup's cutover is not `done`, ask and registration treat it as before RA-05: `enforced: false`, no hold, and no refusal by the hub.
+The hub reads that state by key, without a lock, so neither waits for the cutover.
+An operation registered in that time counts as registered before the cutover.
+Wherever this document says "from RA-05 on" about the decision on a task's repositories, it means from `done` of the task's workgroup on; the refusal of a vault item in `web.request` holds from the deployment.
+`enforced` follows from the deployed code and that state, which goes one way and which nobody sets; it is not a setting.
+The runner keeps per workgroup that it got `enforced: true` once.
+From then on `enforced: false`, or a hub without the route, is no decision for that workgroup (point 6), so an older hub opens nothing.
 
 `github.list_repositories` names no repository: from RA-05 on the hub answers it from the assignments, and the device asks GitHub for no list.
 
@@ -1414,6 +1437,7 @@ Every route and body gets its entry in `contracts/` (changed in the source the c
 | S12 chart | `/pulls/open-history` | the reach row, and at most 31 rows of one line | unique key of `core_pull_open_day` |
 | S13 gain of an admission | R8 | the assignments of at most 50 workgroups, one page, and the reach row | unique assignment, keys of records and reach |
 | S14 decision about a fork | R20, registration | 1 row per table | `(org_id, github_id)`, unique assignment |
+| S15 state of the cutover | R11, R20, R26, registration | 1 row | key of `hub.repository_cutover_state` |
 
 - No route calls GitHub, waits for a device or builds a derived row (E-101).
 - No statement of a route counts, adds up or groups: a test reads the statements of the routes of section 6.2 and fails on an aggregate function that is not entered with its reason.
@@ -1466,7 +1490,7 @@ The order is:
 RA-01 → RA-02 → RA-03 → RA-04 → RA-08 → RA-05 → RA-06 → RA-07 → RA-09 → RA-10, then RA-11 and RA-12.
 
 RA-08 comes before RA-05, because a held task needs a request an admin can decide.
-RA-05, RA-06 and RA-07 follow each other in the same release or in directly following ones; until RA-07 the detours of the read routes stay open as they are today.
+RA-05, RA-06 and RA-07 follow each other in directly following releases; RA-06 waits until the cutover of every workgroup is `done` (section 10.4), and until RA-07 the detours of the read routes stay open as they are today.
 
 | Stage | What decides | Open detours |
 |---|---|---|
@@ -1513,35 +1537,58 @@ The condition for releasing RA-05 to an environment is a query with the result 0
 - rule rows of a proposed repository with an entry in `undecided`, because a missing choice or stopped merges would interrupt somebody's work (R13 empties `undecided`, because it sets every rule);
 - active devices without the runner release.
 
-### 10.3 The migration of the cutover
+### 10.3 The cutover
 
-It runs in one transaction of the deployment of RA-05:
+The migration of RA-05 only creates `hub.repository_cutover_state` with one row per workgroup (section 2.9); it assigns nothing and takes no lock a route waits for.
+The job `repositories.cutover` starts with the hub and works in short transactions, one after the other and never two at once.
+No transaction holds locks of two workgroups, and none works on more than one workgroup or one batch of rules.
 
-1. **It locks before it reads.**
-   Before the first assignment is inserted, it takes all locks in this order:
-   - the advisory locks for requests of all workgroups, in the order of the workgroup IDs, because an assignment ends open requests and that lock comes before every other one (section 4.5);
-   - then the rows of `hub.repository_cutover_count` of all workgroups, in the same order;
-   - then the published lists, the confirmations and the proposal entries with their exclusions.
+1. **Its steps.**
+   - **Freeze**, one transaction per workgroup, in the order of the workgroup IDs.
+     It locks the row of `hub.repository_cutover_count`, then the row of the state, and reads the published list, the newest confirmation and the entries with their exclusions.
+     It stores the result of point 2 in `repository_ids` and sets `frozen`.
+   - **Rules**, once every workgroup is frozen: point 3, at most 50 repositories per transaction.
+   - **Assign**, workgroup by workgroup, at most 50 repositories per transaction.
+     It takes the workgroup's advisory lock for requests first (section 4.5), then the row of the state, inserts the assignments, ends the requests they answer and moves `position`.
+   - **Done**: the transaction of the last batch, or one of its own for an empty set, also sets `done` and `applied_at` of the confirmation.
+     From its commit on the hub decides for this workgroup.
 
-   Checking and assigning happen under these locks and commit together, so a publication, an exclusion or a confirmation is either complete before the cutover or comes after it.
-   An exclusion or a confirmation after the cutover gets `409 applied`.
-   A later publication only changes the stored list and assigns nothing.
+   Until `done` the assignments decide nothing and today's place decides, so a half-assigned workgroup is never enforced and nobody is interrupted.
+   After a restart the job goes on at `state` and `position`; a second process finds the row changed and does nothing twice.
+   A step that fails is tried again, the other workgroups go on, and the admins are told; the rules wait until every workgroup is frozen.
+
+   **What a route does meanwhile.**
+   - R4 and R18 assign at once, in every state; nothing has to be recorded for later.
+     A batch skips a repository that is assigned already, and one whose assignment was removed since `frozen_at`.
+   - R9 changes the stored list.
+     Before the freeze this narrows the set, afterwards it assigns nothing and takes nothing away.
+   - R11 and R26 work as before until the freeze; from then on the set is decided and they answer `409 applied`, the answer they have after every cutover.
+   - R20 and the registration read the state without a lock (section 4.2); an ask opens a hold only after `done`, when the job is finished with the workgroup.
+
+   **The bound.**
+   - A freeze reads the entries of one workgroup, at most 1,000 repositories; every other transaction writes at most 50 assignments or 50 rules.
+   - Each statement stays within 100 ms, and each whole transaction, from its first lock to its commit, within 50 ms, at the size of section 10.4.
+     So a route that meets the job waits for one such transaction at most, not for the cutover, and its answer stays within 100 ms.
+   - The lock on `hub.repository_revision` (section 2.6) is held by an assigning transaction for the same short time.
+   - If the measurement shows more, the batch gets smaller; the limit is never raised, and no route answers with a timeout or an error instead.
+   - A workgroup with more than 1,000 confirmed repositories is measured at its own number before RA-05 is released.
 2. **It applies the newest confirmation of each workgroup, and only narrows it.**
-   It inserts one assignment with `origin = 'cutover'` per ID in `repository_ids`, and sets `applied_at` on confirmation and entry.
-   Left out are:
+   It inserts one assignment with `origin = 'cutover'` per ID of the frozen set, and sets `applied_at` on confirmation and entry.
+   The freeze takes the set from `repository_ids` of the confirmation and leaves out:
    - what an admin excluded since;
    - what the newest published list no longer names; an empty list names everything, and a disputed one takes nothing away;
    - a record that is gone.
 
    Assignments admins made before stay.
    Another `digest` than the confirmed one does not matter here: a settings save or the first use of another repository takes nothing from the workgroup.
-3. It sets `effective_at` on the rule rows, computed from the assigned workgroups with the strictness of section 2.10; a row an admin already set keeps the admin's values.
+3. It sets `effective_at` on the rule rows, computed with the strictness of section 2.10 from the workgroups that hold the repository in their frozen set or as an assignment; a row an admin already set keeps the admin's values.
+   This comes before the first assignment of the cutover, so no workgroup is `done` while a repository of its set has no rule in force.
 4. **What is new since the confirmation is never assigned.**
-   It is reported to the admins at the hub's start, and from then on follows the normal rule: a new repository for the admins, and a request once somebody asks for it or a task needs it.
+   It is reported to the admins once the workgroup is `done`, and from then on follows the normal rule: a new repository for the admins, and a request once somebody asks for it or a task needs it.
    So a repository first used after the confirmation waits for an admin's release: the task is held with a request and goes on by itself after the release (section 4.5).
 5. **Only a workgroup that was never confirmed gets nothing**, apart from assignments admins made.
-   The condition of section 10.2 excludes it at a release; the migration does not fail on it, because that would stop the deployment for everybody, and the admins are told.
-6. It counts, per workgroup, the assignments made, the entries left out with the reason and the new ones into one audit row, with the ID and the digest of the confirmation.
+   The condition of section 10.2 excludes it at a release; the cutover does not stop on it, because that would hold up everybody; its frozen set is empty, and the admins are told.
+6. With `done` it counts, per workgroup, the assignments made, the entries left out with the reason and the new ones into one audit row, with the ID and the digest of the confirmation.
 
 A name of a published list without a record is not assigned.
 It is shown to the admins as unresolved, before and after the cutover.
@@ -1553,17 +1600,25 @@ Its first use after the cutover is held and can be released in one step.
 
 "Reach before equals reach after plus what admins took out or did not confirm", per workgroup and repository:
 
-- **Test:** a database with confirmed workgroups of the list states `empty` and `listed`, a shared repository, a renamed one, an unresolved name, an excluded entry and an archived workgroup runs the migration; for every pair the test compares today's rule (`WorkgroupSettings.allows` and the reach of the connection) with `decide`.
-- **Test of the confirmation:** each of these happens between the confirmation and the migration, and also at the same time as the migration, in both orders:
+- **Test:** a database with confirmed workgroups of the list states `empty` and `listed`, a shared repository, a renamed one, an unresolved name, an excluded entry and an archived workgroup runs the cutover; for every pair the test compares today's rule (`WorkgroupSettings.allows` and the reach of the connection) with `decide`.
+- **Test of the confirmation:** each of these happens between the confirmation and the freeze of the workgroup, and also at the same time as the freeze, in both orders:
   - a settings save that changes no repository, and the first use of another one: every confirmed entry is assigned, and nothing new;
     a task that uses the other one again is held and goes on after an admin's release;
   - a publication that adds a private repository: the confirmed entries are assigned, the new one is not and is reported to the admins;
   - a publication that no longer names a confirmed repository, and an exclusion by an admin: that one is not assigned, all others are;
   - a second publication that makes the list disputed, and a save nobody published yet: the confirmed entries are assigned;
   - a workgroup that was never confirmed gets nothing, the admins are told, and the other workgroups get theirs.
-- **Test of the lock order:** while the migration works on a first workgroup, R4 and R18 each assign a repository to a second one that has an open request, in both orders: the migration first, and the route first.
-  No run ends in a deadlock; the one that comes second waits, the assignment exists exactly once, and the request and its holds end as `assigned`.
+- **Test of the lock order:** R4 and R18 each assign a repository with an open request while the job assigns, in both orders: once to the workgroup the job works on, also a repository of the same batch, and once to another one.
+  No run ends in a deadlock; the one that comes second waits for one transaction at most, the assignment exists exactly once, and the request ends as `assigned`.
+- **Test of the states:** the job is stopped after every single transaction and started again.
+  In each state R4, R9, R11, R18, R20, R26 and the registration answer as section 10.3 says, and at the end the assignments are those of a run without a stop.
+  An assignment an admin removed after the freeze is not made again.
+  A workgroup that is not `done` is never enforced and gets no hold; one without a row in `hub.repository_cutover_state` is enforced.
+- **Measurement against 100 ms** (ADR-1191), with 200 workgroups of 1,000 confirmed repositories each and 50 open requests in the workgroup the job works on:
+  - every statement of every step alone, and every transaction from its first lock to its commit, within the bounds of section 10.3;
+  - R4, R9, R11, R18, R20, R26 and the registration, each single request while the job runs, for the workgroup it works on and for another one: every answer within 100 ms.
 - **Query before:** `repository_ids` of the confirmations, per workgroup the sorted IDs and their number, kept in the release note.
+- **Query of the end:** the number of rows of `hub.repository_cutover_state` that are not `done` is 0; RA-06 is deployed to an environment only then.
 - **Query after:** the active assignments per workgroup.
   Both must be equal, apart from what section 10.3 leaves out and what admins assigned in between, which the query names.
 - **In operation:** the number of new holds per workgroup in the first 24 hours; a hold on a repository that was confirmed and not left out is a defect of the cutover and is looked at.
@@ -1588,7 +1643,7 @@ Its first use after the cutover is held and can be released in one step.
 
 | Package | The floor, which stays | What a revert may take back |
 |---|---|---|
-| RA-05 | records, assignments and S1; R20 with `enforced: true`; the binding registration (1) | waiting, notices and the hub's mirror for operations |
+| RA-05 | records, assignments, S1, cutover state and its job; R20 with `enforced: true`; the binding registration (1) | waiting, notices and the hub's mirror for operations |
 | RA-06 | the decision before the start and before the last write of every executor, and for every read of a device | the new keys: settings, grants and orders by repository |
 | RA-07 | the filters with their register, and `404` without reach | the stored figures and their job |
 | RA-09 | the check of release and assignment before a rollout; targets made by admins only | copies for further workgroups, and the pages |
@@ -1601,7 +1656,7 @@ Its first use after the cutover is held and can be released in one step.
 
 - Check after deployment: section 10.4.
 - **No revert returns to the sealed list.**
-  `enforced` stays `true`, and no device reads the list again; an empty one would open every repository to the operations of a task, new ones included, and undo what RA-06 to RA-09 closed.
+  `hub.repository_cutover_state` stays, `enforced` stays `true` for every workgroup that is `done`, and no device reads its list again; an empty one would open every repository to the operations of a task, new ones included, and undo what RA-06 to RA-09 closed.
 - **Taken back is how a missing assignment is handled.**
   Without the waiting the hub answers `refused` instead of `held`: the operation ends with `repository_not_released`, and its request stays with the admins.
   Open holds end as `ended` in the migration of the revert, and `waiting` becomes 0.
@@ -1742,12 +1797,12 @@ Deployed before RA-05.
 
 - **Goal:** from here on the hub decides for every operation of a task, and empty means nothing.
 - **Modules:**
-  - hub: `repoaccess/decision.py`, `repoaccess/holds.py`; `operations/register.py`; `src/agent_hub/notices/` (kind `repository`); `src/agent_hub/dfx_app/provider.py`;
+  - hub: `repoaccess/decision.py`, `repoaccess/holds.py`, `repoaccess/cutover.py` (the job `repositories.cutover`); `operations/register.py`; `src/agent_hub/notices/` (kind `repository`); `src/agent_hub/dfx_app/provider.py`;
   - hub, the reads for an operation (section 6.2): `ghmirror/`, `contexts/`;
   - runner, vault items in `web.request` (`vaultuse/`): refused to the hosts of GitHub;
   - runner: `operations/pipeline.py`, `operations/hold.py`, `github/precheck.py`, `github/app.py`, `github/repos.py`, `github/watch.py`, `github/automerge.py`, `github/stand_in.py`, `github/rebase.py`, `contexts/outcomes.py`.
-- **Tables:** 2.12; assignments and effective rules by the migration of section 10.3.
-- **Routes and rights:** R19; R20 with `enforced: true`; the registration binding.
+- **Tables:** 2.12 and `hub.repository_cutover_state` (2.9); assignments and effective rules by the job of section 10.3.
+- **Routes and rights:** R19; R20 with `enforced: true` and the registration binding, for every workgroup that is `done`.
 - **Command line and web:** the waiting card; `repos list` and `wg settings` read the new place; the release of a vault item into a VM says that a key or a token can open repositories the platform does not decide on.
 - **Migration and backfill:** section 10.3.
 - **Acceptance:**
@@ -1777,7 +1832,7 @@ Deployed before RA-05.
   - steps and texts are the same for a private and a missing name;
   - the revert of section 10.5, also with RA-06 deployed, keeps an `auto_merge` an admin set to off since the cutover;
   - after that revert, alone and with RA-06 to RA-09 deployed, a workgroup with an empty sealed list still reaches only its assignments;
-  - a runner that got `enforced: true` once sends nothing to GitHub for a task on a later `enforced: false` or without the route.
+  - a runner that got `enforced: true` once for a workgroup sends nothing to GitHub for its tasks on a later `enforced: false` or without the route, and goes on as before for a workgroup that is not `done` yet.
 - **Depends on:** RA-03, RA-04, RA-08, and the runner release of RA-02 on every active device (section 10.2).
 - **For users on the day:**
   - nobody loses a confirmed repository, except where an admin took it out or the workgroup's own list no longer names it;
@@ -1876,7 +1931,7 @@ Deployed before RA-05.
 
 - **Goal:** what no longer decides is gone.
 - **Modules:** `settings.workgroup` in the contract, web, command line and runner; `mergepolicy/constraints.py`; `github_access.Scope` reads records.
-- **Tables:** `hub.wg_merge_constraints`, `hub.wg_repository_list`, `hub.repository_cutover_proposal`, `hub.repository_cutover_confirmation`, `hub.workgroup_repository_use`, `hub.auto_merge_release` and `hub.installation_reach` are no longer written; they stay readable (E-66) and are not dropped.
+- **Tables:** `hub.wg_merge_constraints`, `hub.wg_repository_list`, `hub.repository_cutover_proposal`, `hub.repository_cutover_confirmation`, `hub.repository_cutover_state`, `hub.workgroup_repository_use`, `hub.auto_merge_release` and `hub.installation_reach` are no longer written; they stay readable (E-66) and are not dropped.
 - **Routes and rights:** R9 to R11, R26, `merge-constraints` and `repo-watches` with `repo-overview` are removed; the device's second line reads its workgroup's assignments from R20's answer, which it keeps no longer than the operation.
 - **Migration and backfill:** the check on `hub.deploy_target` that an active target names its repository (section 2.13).
   The double writes to `hub.pr_link_auto_merge` and `repo` end.
@@ -1913,6 +1968,7 @@ They complete the frame of ADR-3765 and are not the owner's decisions.
 2. A request lasts 14 days, then it lapses with all its holds; a hold has no deadline of its own, and a withdrawal ends the holds too (section 4.5).
 3. The uses of a workgroup are recorded before the cutover, because the hub cannot know which repositories a person's own account reaches.
 4. The cutover assigns only what an organization admin confirmed in person; RA-05 is released only when every workgroup has a confirmation, of whatever version (sections 10.2 and 10.3).
+   It runs workgroup by workgroup in short transactions, and each workgroup is enforced from its own `done` on, so no request waits for the whole cutover.
 5. RA-08 is deployed before RA-05.
 6. Rules without an order of strictness are chosen by an admin, and the cutover waits for that choice and for every rule that would stop merges.
 7. A merge an admin asks for in person needs no assignment.

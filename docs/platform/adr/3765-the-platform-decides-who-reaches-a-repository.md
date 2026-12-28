@@ -271,13 +271,15 @@ They hold until the owner decides otherwise.
    The confirmation records the version the admin saw, and it stays usable when the proposal changes later; a newer confirmation takes its place.
    Reason: every assignment is made by an admin (the owner's decision 4), and a publication by a member of the workgroup alone must not open a repository.
 6. The package RA-05 is released only when every workgroup that is not archived has a confirmation, no list is unknown or disputed, no rule is undecided (section 8), and every active device (one that served a session in the last 7 days) runs the runner that asks the hub.
-7. RA-05 applies, in its migration on deployment, the **newest confirmation** of each workgroup:
+7. After the deployment of RA-05 the hub applies, workgroup by workgroup, the **newest confirmation** of each:
    - It leaves out what an admin excluded since, and what the newest published list no longer names; an empty list still names everything.
    - What is new since the confirmation is never assigned, only reported to the admins; its use waits for their release (section 5).
    - So a save of the settings or a new use of a repository between confirmation and cutover takes no other confirmed repository from the workgroup, and nobody's work on those is interrupted.
    - Only a workgroup that was never confirmed gets nothing, and the release condition of point 6 excludes that case.
-   - The final check and the activation are one transaction, which locks the settings, the proposal, the confirmation and the exclusions of the workgroup, so no change falls between them.
-   - From then on empty means nothing, and the devices no longer read the sealed list.
+   - One short transaction per workgroup checks the newest list, the confirmation and the exclusions under their lock and fixes the set, so no change falls between check and decision.
+   - The set is then assigned in small batches, and the last one switches the workgroup over; until then its operations are decided as today, so nobody meets a half-assigned workgroup.
+   - From then on empty means nothing for this workgroup, and the devices no longer read its sealed list.
+   - Reason for the short transactions: one transaction over all workgroups would make every request about repositories wait for the whole cutover, against the 100 ms of [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md).
 8. The protection comes package by package, and the [threat model](../repository-access/threat-model.md) names the package that closes each detour:
    - from RA-05 the hub decides git transport, the GitHub operations of tasks and the minting of their tokens;
    - RA-06 adds the hub's own readers and executors, merges and check starts included;
@@ -290,6 +292,7 @@ A repository that only a person's own account reaches and that no task used in t
 Its first use after the cutover waits for an admin's release.
 
 There is no feature switch: the owner ordered none, and the rollout is a sequence of deployed pull requests and migrations.
+The state of a workgroup's cutover is none either: it goes one way, and nobody sets it.
 The order, the check of each step and the way back are in the specification.
 
 ## What stays with the workgroup, and why

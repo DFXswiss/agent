@@ -35,7 +35,8 @@ The decision is [ADR-3765](../adr/3765-the-platform-decides-who-reaches-a-reposi
 The entries of Part 1 name only what differs from these rules.
 
 - **Before the cutover** (RA-01 to RA-04 and RA-08 deployed): records, assignments, the proposal, the repository rules and the requests exist, and every decision is still made from today's place.
-- **At the cutover** (the migration of RA-05): what an admin confirmed of the proposal is applied in one transaction, the assignments decide from then on, and the repository rules replace the values of the workgroup.
+- **At the cutover** (a job of RA-05): the repository rules replace the values of the workgroup.
+  What an admin confirmed of the proposal is applied workgroup by workgroup in short transactions, and the assignments decide for a workgroup once its last one is made (section 10.3 of the specification).
 - **After the cutover**: today's place decides nothing any more.
   It stays stored until RA-10, which ends its writes and removes the code that read it.
   No revert opens what a deployed package closed, and none returns to the sealed list (section 10.5 of the specification).
@@ -313,7 +314,7 @@ Today's mechanism of item 7 is the model, and four of its properties need a chan
    A list nobody published is unknown: neither empty, which would open every repository, nor silently nothing, which would stop the workgroup's work.
    An admin may enter the list of such a workgroup by hand, and RA-05 waits until no list is unknown or disputed and every workgroup that is not archived has a confirmation by an admin, of any version (section 10.2 of the specification).
    A later change of the list, of the use or of the exclusions never requires a new confirmation.
-   The migration applies the newest confirmation of each workgroup, without what an admin excluded later and without what the newest published list no longer names (section 10.3 of the specification).
+   The cutover applies the newest confirmation of each workgroup, without what an admin excluded later and without what the newest published list no longer names (section 10.3 of the specification).
    An empty list still names everything, so it takes nothing out.
    What is new since the confirmation is not assigned, only reported to the admins.
    A repository first used after the confirmation waits for an admin's release: from the cutover on the task is held with an access request.
@@ -342,7 +343,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   RA-01 therefore reads the installations itself and stores the ID of each repository.
 - The proposal is kept in `hub.repository_cutover_proposal`, one row per workgroup and name, with the reason of each entry and with what an admin took out (section 2.9 of the specification).
   The state of a workgroup's list and the counts of its entries are stored in `hub.repository_cutover_count`.
-  What an admin confirmed is kept in `hub.repository_cutover_confirmation`, one row per confirmation; the newest one of a workgroup is the source of the migration, which assigns nothing outside it.
+  What an admin confirmed is kept in `hub.repository_cutover_confirmation`, one row per confirmation; the newest one of a workgroup is the source of the cutover, which assigns nothing outside it.
+  How far the cutover of a workgroup is, is kept in `hub.repository_cutover_state`.
 - A name of a list without a record is not assigned, and the admins see it as unresolved.
 
 ### Items 8 to 14: merging, releasing and checks

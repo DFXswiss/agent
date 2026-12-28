@@ -167,7 +167,7 @@ All of these are closed by RA-07 unless another package is named; until then the
   A request already at GitHub finishes, and a token already minted lives at most one hour (section 4.6 of the specification).
 - **T54:** what was public before was public.
 - **T63:** each package has a floor that stays in every revert, also in one of an earlier package (section 10.5 of the specification).
-  A runner that got the hub's decision once takes an older hub's answer for none, so a rollback of the hub stops operations and opens nothing.
+  A runner that got the hub's decision once for a workgroup takes an older hub's answer for none, so a rollback of the hub stops operations and opens nothing.
 - **T74:** the list of a workgroup is sealed, so a person of the workgroup publishes it, and one writer is enough.
   Whatever that person adds would become an assignment for the whole workgroup, also after the admins looked at the proposal.
   Therefore an admin confirms one version with its source event, its repository IDs and its exclusions.
@@ -220,7 +220,8 @@ Each line is a test of the named package, beside its acceptance criteria.
 - RA-05: a member of another workgroup, with a personal account that reaches the private repository, tries every `github.*` type with its name, its old name, its name in capitals, as `upstream` and as the head of a pull request; no request with an able credential leaves the device.
 - RA-05: an account that may only read writes through a fork whose parent is not assigned, a fork of another account, a fork made during the operation and a record of the connection reported as a fork.
 - RA-05: `github.rebase` without `upstream` on a fork whose private parent is not assigned, with a person's account and with a company account's App; nothing of the parent is asked for, also not through the fork.
-- RA-05: after the admin confirmed, a writer publishes a list with one more private repository, before and during the migration; it is not assigned.
+- RA-05: after the admin confirmed, a writer publishes a list with one more private repository, before and during the cutover; it is not assigned.
+- RA-05: while the cutover of a workgroup is not done, its operations are decided as today; from its last step on the sealed list opens nothing more, and a workgroup without a stored state is decided by its assignments.
 - RA-05: the registration names another fork than the ask did, one that is not allowed; it is refused.
 - RA-05: an assignment is removed at every point between the decision and the commit of a registration; no registration commits after the removal.
 - RA-05: for every type that names a repository, a device registers the operation without `repositories`, with a wrong list, with a foreign session and with a foreign ID.
