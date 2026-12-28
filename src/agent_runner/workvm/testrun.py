@@ -1284,6 +1284,7 @@ class TestRuns:
                 record=record,
                 ticket=str(begun["ticket"]),
                 goes_on=run.begun is not None,
+                begun=run.placement is not None,
             )
         except BaseException as error:
             stopped = isinstance(error, asyncio.CancelledError)
@@ -1299,6 +1300,8 @@ class TestRuns:
 
     async def _end_placed(self, run: Run, reason: str, *, state: str = "error", answer: bool = True) -> None:
         """End a placed run without a result of a target."""
+        from agent_runner.runplace.source import MAY_HAVE_RUN, VM_LOST  # noqa: PLC0415 - it imports this module
+
         run.result = {
             "run_id": run.run_id,
             "state": state,
@@ -1307,7 +1310,7 @@ class TestRuns:
             "ready_ms": 0,
             "summary": None,
             "log": None,
-            "tail": "",
+            "tail": MAY_HAVE_RUN if reason == VM_LOST else "",
             "reason": _result_reason(reason),
             "resources": run.resources,
         }
@@ -1316,7 +1319,10 @@ class TestRuns:
     async def _go_on_placed(self, ctx: OperationContext, survivor: Survivor, scratch: Path) -> None:
         """Go on with a placed run of the runner before this one: its attempt at the hub is followed by the kept
         ticket, whatever became of it meanwhile. A record this runner cannot read, or a hub that places none of this
-        device's runs any more, ends the run as the restart does (`RESTART`), and the attempt with it."""
+        device's runs any more, ends the run as the restart does (`RESTART`), and the attempt with it. Such a hub had
+        named an attempt already: its command may have started, so the run ends `vm_lost` and is not started again."""
+        from agent_runner.runplace.source import VM_LOST  # noqa: PLC0415 - the placed path imports this module
+
         run, active, begun = survivor.run, survivor.active, survivor.begun
         try:
             files = _placed_files_of(begun, scratch)
@@ -1336,7 +1342,7 @@ class TestRuns:
             except OperationFailed:
                 await self.workvms.deps.sleep(self.poll_seconds)
         if source is None:
-            await _to_end(self._give_up_placed(run, begun, RESTART))
+            await _to_end(self._give_up_placed(run, begun, RESTART if run.placement is None else VM_LOST))
             return
         exported = scratch / "export.tar"
         assert self.keep is not None  # the run's record came from it

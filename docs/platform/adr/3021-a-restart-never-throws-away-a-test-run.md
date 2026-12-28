@@ -60,6 +60,7 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    The next one asks with the same ticket, which the hub answers with the same attempt, also when the run ended meanwhile, and takes its result.
    A workspace that still has to be sent is sent only while its digest is the kept one; otherwise the attempt fails once its target asks for it, and the next one exports it anew.
    An attempt nobody can follow any more is cancelled at the hub and its ticket closed: the operation ended meanwhile, the record cannot be read, or the hub places no run of this device any more.
+   In the last case a run the hub had named an attempt for ends `vm_lost` and is not started again, because its command may have run ([ADR-1776](1776-placed-test-runs.md) section 3).
 9. **A placed run goes on over a restart of the device it runs on.**
    That device keeps the order, the VM and the job of a run it carries, sealed as in point 5 and named by the attempt, right before the job starts.
    A runner that stops leaves the VM and the job and renews the attempt's lease once more; the next one follows the job from there and seals its result as if nothing had happened.

@@ -25,7 +25,7 @@ from agent_runner import bulkio, lifecycle, registry, sealfile
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.runplace import shutdown
 from agent_runner.runplace import target as placed_target
-from agent_runner.runplace.source import CANCEL, GONE, WORK_START, Source
+from agent_runner.runplace.source import CANCEL, GONE, MAY_HAVE_RUN, WORK_START, Source
 from agent_runner.runplace.target import CUT_OFF, Target
 from agent_runner.runplace.wiring import TARGET_ATTRIBUTE
 from agent_runner.sync.http import HubTransportError
@@ -228,23 +228,36 @@ def test_a_placed_run_whose_session_ended_over_the_restart_is_cancelled(scene: d
     assert hub.cancels == ["operation_ended"]
 
 
-@pytest.mark.parametrize("case", ["record", "unplaced"])
-def test_a_placed_run_nobody_can_follow_ends_with_the_restart_and_its_attempt(
-    scene: dict[str, Device], case: str
+def test_a_placed_run_the_hub_places_no_more_is_not_started_again_after_the_restart(scene: dict[str, Device]) -> None:
+    """The switch went off while the runner restarted. Red before: the operation's next attempt ran the command a
+    second time, on the session's own device."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> dict[str, Any]:
+        new.served = lambda _context: False
+        await new.reconcile()
+        return await new.execute(again())
+
+    result = restarted(scene, hub, at="running", then=then)
+    assert (result["state"], result["reason"], result["tail"]) == ("error", "vm_lost", MAY_HAVE_RUN)
+    assert hub.cancels == ["operation_ended"]
+    assert scene[DEVICE_A].world.started == []
+    assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "vm_lost")]
+
+
+def test_a_placed_run_whose_record_cannot_be_read_ends_with_the_restart_and_its_attempt(
+    scene: dict[str, Device],
 ) -> None:
-    """A record this runner cannot read, or a hub that places no run of this device any more."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     runs_on(scene)
 
     async def then(_old: Runs, new: Runs, _source: Source) -> OperationFailed:
         assert new.keep is not None
-        if case == "record":
-            begun = await new.keep.get(runkeep.BEGUN, TASK, OP)
-            assert begun is not None
-            del begun["digest"]
-            await new.keep.put(runkeep.BEGUN, TASK, OP, begun)
-        else:
-            new.served = lambda _context: False
+        begun = await new.keep.get(runkeep.BEGUN, TASK, OP)
+        assert begun is not None
+        del begun["digest"]
+        await new.keep.put(runkeep.BEGUN, TASK, OP, begun)
         await new.reconcile()
         with pytest.raises(OperationFailed) as failed:
             await new.execute(again())
