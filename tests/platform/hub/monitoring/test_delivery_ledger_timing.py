@@ -278,7 +278,10 @@ def _route_plans(connection: Any) -> None:
     assert set(mirror_figures.STATEMENTS) == {mirror_figures.POSITION, mirror_figures.TOTALS}
     assert "gh_hook_health" in plans["store.HEALTH"]
     assert "Limit" in plans["store.HEALTH"]
-    mirror_timing._uses(connection, store.NEWEST_DELIVERY, (), "github_delivery_raw_pkey")
+    newest = _scans(connection, store.NEWEST_DELIVERY, (), "github_delivery_raw")
+    assert [(kind, found) for kind, found, _ in newest] == [("Index Scan", "github_delivery_raw_pkey")], newest
+    assert "Limit" in plans["store.NEWEST_DELIVERY"]  # the key's last row alone, so the scan has no condition
+    assert "Sort" not in plans["store.NEWEST_DELIVERY"]
     assert set(re.findall(r" on (\w+)", plans["figures.POSITION"])) == {"gh_position", "github_delivery_raw"}
     raw = _scans(connection, mirror_figures.POSITION, (), "github_delivery_raw")
     assert len(raw) == 2, raw  # the newest stored delivery and the first one behind the position
