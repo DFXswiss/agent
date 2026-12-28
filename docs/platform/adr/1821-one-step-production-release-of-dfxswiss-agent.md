@@ -152,7 +152,8 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 
 **Amendment of 2026-12-28, the owner's order: the App gives the review.**
 
-> Once more: I want to order a rollout with my passkey. With my passkey, not with my GitHub.
+> Once more: I want to order a rollout with my passkey.
+> With my passkey, not with my GitHub.
 > I want it to work fully automatically with a button.
 
 - **What happened.**

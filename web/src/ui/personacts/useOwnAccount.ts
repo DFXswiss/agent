@@ -8,7 +8,8 @@ import { useAppEnv } from '../shell/context';
 export interface OwnAccount {
   /** False when the person connected none, or the one kept for them belongs to the operator. */
   readonly connected: boolean;
-  /** Its number, null for none and for a record that does not open here: that one says nothing against the person. */
+  /** Its number, null for none and for a record that does not open here: that one says nothing against the person, and
+   *  whose right the hub knows stays unsaid. */
   readonly id: number | null;
 }
 

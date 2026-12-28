@@ -88,7 +88,7 @@ Its limits:
 1. Open the page of the pull request and read the section "Release to production": the commit, its pull requests, its checks, its migrations and its switches.
 2. Press "Check the release request and approve", read every line of the release request on the page it opens, press "Approve with your passkey" there and confirm with the passkey you sign in with; the operator must have allowlisted that key once ([release-gate-trust.md](release-gate-trust.md)).
 3. The platform's App gives the review at GitHub in your name, the hub merges, and the target deploys exactly that merge.
-   The page shows each step by itself until production runs the commit; nothing is left to press.
+   The page follows the merge by itself, and the section "Release to production" of the pull request's page shows the rollout until production runs the commit; nothing is left to press.
 
 ## 5. When the page does not offer the approval
 

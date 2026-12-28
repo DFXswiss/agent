@@ -12,7 +12,8 @@ Amended on 2026-12-19 by the owner's rule that DEV and STG never reach a real DF
 Amended on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): the required check `agent/approval` is withdrawn for the `develop` rulesets of every repository of section 2.
 No instruction applies a required status check to a `develop` branch, and a person can always merge into `develop` by hand; `staging` and `main` stay as decided.
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md), for section 2: the platform changes no ruleset, and a person whom GitHub lets pass a required check, `agent/approval` included, does so on the platform as well.
-The person's own GitHub account writes that merge or that approving review; the App still submits no approving review and passes no rule.
+The person's own GitHub account writes that merge or that approving review; the App passes no rule.
+It submits an approving review in one case only: for a release a person approved with their passkey, in that person's name ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7, amended on 2026-12-28).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no

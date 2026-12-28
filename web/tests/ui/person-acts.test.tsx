@@ -188,7 +188,15 @@ describe('the section', () => {
     expect(screen.getByTestId('acts.right')).toHaveTextContent('A release does not need one');
     expect(screen.getByTestId('acts')).not.toHaveTextContent('Administrator');
     expect(screen.queryByTestId('acts.offered')).toBeNull();
+    expect(screen.queryByTestId('acts.branch')).toBeNull();
     expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(0);
+  });
+
+  it('says no right of an account it cannot tell to be of the person', async () => {
+    await shown(actsPage(), { unopened: true });
+    expect(await screen.findByTestId('acts.offered')).toBeVisible();
+    expect(screen.getByTestId('acts')).not.toHaveTextContent('Administrator');
+    expect(screen.queryByTestId('acts.connect')).toBeNull();
   });
 
   it('names the own account in place of another one the hub still knows', async () => {

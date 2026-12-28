@@ -118,11 +118,20 @@ function useActs(org: string, pull: PullRef) {
       () => undefined,
     );
   }, [app, known, id, reload]);
-  return { read, reload, connected: account?.connected ?? null };
+  return { read, reload, connected: account?.connected ?? null, own: id !== null };
 }
 
 /** The person's right on GitHub, or that no account of theirs is connected, with the way to connect one. */
-function RightLine({ answer, connected }: { readonly answer: Answer; readonly connected: boolean }) {
+function RightLine({
+  answer,
+  connected,
+  own,
+}: {
+  readonly answer: Answer;
+  readonly connected: boolean;
+  /** The person's record names an account of their own; else the right the hub knows is not said to be theirs. */
+  readonly own: boolean;
+}) {
   const { t } = useI18n();
   const { role, reason } = answer.right;
   if (!connected)
@@ -134,6 +143,7 @@ function RightLine({ answer, connected }: { readonly answer: Answer; readonly co
         </Link>
       </div>
     );
+  if (!own && role !== null) return null;
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.right" data-role={role} data-reason={reason}>
       <span>
@@ -345,7 +355,7 @@ function OrgActs({
   const { t } = useI18n();
   const label = useActLabel();
   const directory = useDirectory(org, true);
-  const { read, reload, connected } = useActs(org, pull);
+  const { read, reload, connected, own } = useActs(org, pull);
   const [asked, setAsked] = useState<Asked | null>(null);
   const answer = read.kind === 'ready' ? read.answer : null;
   const place = answer === null ? undefined : answer.release_wg;
@@ -383,7 +393,7 @@ function OrgActs({
         <h2 className={CARD_TITLE}>{t('acts.title')}</h2>
       </InfoRow>
       {named && <span className="text-sm text-gray-600">{directory.orgName}</span>}
-      {connected !== null && <RightLine answer={answer} connected={connected} />}
+      {connected !== null && <RightLine answer={answer} connected={connected} own={own} />}
       {usable.length > 0 && (
         <div className="flex min-w-0 flex-wrap gap-2" data-testid="acts.offered">
           {usable.map(({ act, conditions }) => (
@@ -416,14 +426,16 @@ function OrgActs({
           />
         </div>
       )}
-      <Disclosure summary={t('acts.runs')} testId="acts.branch">
-        <Runs
-          key={newest[0]?.id}
-          org={org}
-          answer={answer}
-          onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}` })}
-        />
-      </Disclosure>
+      {connected === true && (
+        <Disclosure summary={t('acts.runs')} testId="acts.branch">
+          <Runs
+            key={newest[0]?.id}
+            org={org}
+            answer={answer}
+            onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}` })}
+          />
+        </Disclosure>
+      )}
       {asked !== null && (
         <ActDialog
           org={org}
