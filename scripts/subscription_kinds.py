@@ -25,7 +25,7 @@ than its entry allows and also more than the merge base with `origin/develop` ha
 two pull requests that pass one by one never turn develop, or the branch of somebody else, red together. When the
 merge base cannot be read the list alone decides, and the output says why. Fewer places than listed are a hint as
 well. The list only shrinks: one that allows more than the list of the merge base fails (`growth`), so nobody lists
-the place they add.
+the place they add. A place moved from one listed file to another counts as added there.
 
 `make platform-lint` runs this script, so it is part of the static checks of every pull request.
 
@@ -71,6 +71,7 @@ CHECK = "scripts/subscription_kinds.py"
 """This script: a merge base without it is from before the allow-list."""
 SHRINK = "python3 scripts/subscription_kinds.py --shrink"
 BASE_REF = "origin/develop"
+GROWN = "a new place is repaired and never listed, also one that moved here from another listed file"
 FETCH = ("fetch", "--quiet", "--no-tags")
 FETCH_SECONDS = 60.0
 """How long one git command that may fetch for the merge base takes at most; then the allow-list alone decides."""
@@ -514,7 +515,7 @@ def texts_of(registry: Registry, text: str) -> Iterator[tuple[str, str]]:
 
 TOKEN = re.compile(
     r"(?P<string>'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\")"
-    r"|(?P<template>`(?:\\.|[^`\\])*`)"
+    r"|(?P<template>`)"
     r"|(?P<name>[A-Za-z_$][\w$]*)"
     r"|(?P<sign>[=!]==?|=>|[^\s\w])"
 )
@@ -558,8 +559,47 @@ def without_comments(text: str) -> str:
     return COMMENT_OR_TEXT.sub(blank, text)
 
 
-def tokens_of(code: str) -> list[Token]:
-    return [Token(str(match.lastgroup), match.group(0), match.start()) for match in TOKEN.finditer(code)]
+def tokens_of(code: str, at: int = 0, end: int | None = None) -> list[Token]:
+    """The tokens of a piece of code; a template is one, whatever its expressions hold (`expressions`)."""
+    found: list[Token] = []
+    while match := TOKEN.search(code, at, len(code) if end is None else end):
+        form, at = str(match.lastgroup), match.end()
+        if form == "template":
+            at = template(code, match.start())[0]
+        found.append(Token(form, code[match.start() : at], match.start()))
+    return found
+
+
+def template(code: str, start: int) -> tuple[int, list[tuple[int, int]]]:
+    """Where the template that begins at `start` ends, and the places of its expressions `${...}`."""
+    parts: list[tuple[int, int]] = []
+    at = start + 1
+    while at < len(code) and code[at] != "`":
+        if code.startswith("${", at):
+            parts.append((at + 2, closing(code, at + 2)))
+            at = parts[-1][1]
+        at += 2 if code[at : at + 1] == "\\" else 1
+    return at + 1, parts
+
+
+def closing(code: str, at: int) -> int:
+    """The place of the brace that ends the expression beginning at `at`."""
+    depth = 0
+    while match := TOKEN.search(code, at):
+        at = template(code, match.start())[0] if match.group(0) == "`" else match.end()
+        if match.group(0) == "}" and depth == 0:
+            return match.start()
+        depth += {"{": 1, "}": -1}.get(match.group(0), 0)
+    return len(code)
+
+
+def expressions(code: str, tokens: Iterable[Token]) -> Iterator[list[Token]]:
+    """The tokens of every expression in the templates among `tokens`, also in the templates of an expression."""
+    for token in tokens:
+        for start, end in template(code, token.start)[1] if token.form == "template" else ():
+            inner = tokens_of(code, start, end)
+            yield inner
+            yield from expressions(code, inner)
 
 
 class Script:
@@ -570,6 +610,9 @@ class Script:
         self.code = without_comments(text)
         self.tokens = tokens_of(self.code)
         self.starts = [token.start for token in self.tokens]
+        # the expressions of the templates stand behind the code, each behind a sign that belongs to neither side
+        for inner in expressions(self.code, tuple(self.tokens)):
+            self.tokens += [Token("sign", ";", inner[0].start if inner else 0), *inner]
         self.constants = {match.group("name"): match.end() for match in CONSTANT.finditer(self.code)}
         self.declared = [(match.start(), match.group("name")) for match in DECLARED.finditer(self.code)]
         self.imports: dict[str, tuple[str, str]] = {}
@@ -704,7 +747,8 @@ class Scripts:
             if value is not None:
                 parts = [
                     frozenset({token.value}) if token.form in {"string", "template"} else self.held(source, token.text)
-                    for token in value
+                    for part in (value, *expressions(script.code, value))
+                    for token in part
                     if token.form != "sign"
                 ]
                 self._held[key] = frozenset[str]().union(*parts)
@@ -1125,7 +1169,7 @@ def main(argv: Sequence[str], root: Path = ROOT) -> int:
     except NoBaseError as reason:
         print(f"{reason}: compared with the allow-list alone")
     for problem in grown:
-        print(f"{ALLOW_LIST}: {problem}: a new place is repaired and never listed")
+        print(f"{ALLOW_LIST}: {problem}: {GROWN}")
     return 1 if added(above, before, places) or grown else 0
 
 

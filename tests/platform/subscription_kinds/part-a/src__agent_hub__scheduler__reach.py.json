@@ -1,6 +1,6 @@
 {
   "source": "src/agent_hub/scheduler/reach.py",
-  "why": "Placement asks for the subscription of one kind only.",
+  "why": "A task without a pin, or pinned to the first program, is placed by the subscriptions of a kind this module names; only a further family brings its own.",
   "found": {
     "kind": 1,
     "alias": 2

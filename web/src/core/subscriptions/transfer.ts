@@ -30,7 +30,6 @@ import { fetchSubscription, kindOfProvider, openSubscription, type Program } fro
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
-import { PROGRAM_KIND } from './addresses';
 import { orgList } from './onelist';
 import { accountOf, type NotCompared, orgRows, sameAccount } from './orgmanage';
 import { detailOf, moveBackRefusal, refusalOf } from './refusals';
@@ -135,7 +134,7 @@ async function pendingJob(context: RequestsContext, move: Move, id: string, job:
 /** Records the job of one subscription, or finds the pending one of the same move; its ID. */
 async function startJob(context: RequestsContext, move: Move, id: string): Promise<string> {
   const job = uuid7(context.now());
-  const filter = move.provider === 'openai' ? `program=${PROGRAM_KIND}` : 'web';
+  const filter = move.provider === 'openai' ? `program=${kindOfProvider(move.provider)}` : 'web';
   try {
     await context.client.request('POST', base(move.org), {
       body: { id: job, direction: move.direction, filter, subscriptions: [id] },

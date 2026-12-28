@@ -30,6 +30,7 @@ Status: Accepted (2026-12-27).
 3. **The check.**
    `scripts/subscription_kinds.py` scans `src/agent_hub`, `src/agent_runner`, `src/agent_platform`, `src/agent_guest` and `web/src`.
    It finds a kind in a string, in SQL text, in a catalog key or as an object key; a kind put together from its parts; a constant or alias that holds some but not all kinds, through imports, and a lookup in a constant table with constant keys (`CREDENTIAL_KINDS[OPENAI]["subscription"]`); and a comparison with the family, program or agent name of some kinds.
+   In a script the expressions of a template (`${...}`) are read like any other code.
    The table may be wrapped by `dict` or `MappingProxyType` or joined with `|` or `**`.
    It also finds the codes `first_program…`, `second_program…`, `program_record…` and `org_program…`, and the texts "first program", "second program" and "program record" in English and German.
    It finds the name of one provider as a fixed value as well: in a list of allowed values (`Literal`, a union of texts, the choices of a command), as a default (of an argument, a class field, an option, a lookup, `or`, a conditional expression) and, in the web, as a field (`provider: 'claude'`).
@@ -57,6 +58,8 @@ Status: Accepted (2026-12-27).
    Every run also compares the list with the one of the merge base: no entry may be raised, so a new place cannot be made green by listing it in the same change.
    The lint goes on without a merge base and says so; `test_subscription_kinds_ceiling.py` holds the same rule in the heavy suite and fails then.
    A file the base does not list takes only what other entries give up, so a renamed or split file keeps its places and anything beyond fails even though it is listed.
+   A place that moves from one listed file to another listed one is refused as well, because the entry of the second one would have to rise.
+   It is repaired with the move, or moves into a file that is not listed yet; the message says so.
    There is no total in the list, so two repairs of different files never change the same line.
    The order is carried out when the list is empty and the check on develop prints no hint.
    An empty list alone proves nothing: a place that reached develop without an entry is only a hint.
@@ -90,6 +93,7 @@ The review looks for these:
 - a difference behind a flag or a parameter (`program=True`), a value of a column that means one kind without its name (`source = 'program'`), or a missing value that means the first program;
 - a kind held in an attribute of an object, read from the database or put together from parts that are not constants;
 - a lookup by a call (`CREDENTIAL_KINDS.get(family)`), one in a table made of keywords or pairs (`dict(first=...)`) and one in a table of the web (`KINDS['claude']`);
+- in the web a comparison through a local variable that holds the name of a provider, and a question to a set or a position (`NAMES.has(family)`, `NAMES.indexOf(family)`); `NAMES.includes(family)` is found;
 - a constant made by a call (`FIRST_KINDS = tuple(CREDENTIAL.values())`): the check finds its declaration and not its uses;
 - a constant that names every kind and still treats them differently (`OWN_RECORD` asks one kind alone for `is_primary`): the check finds the parts in its declaration and not its uses;
 - a query without a condition on the kind that serves one kind only through its joins, and what applied migrations left in the database;

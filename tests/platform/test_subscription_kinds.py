@@ -494,6 +494,31 @@ export const text = { key: 'second_program_full', de: 'Das zweite Agentenprogram
     )
 
 
+def test_the_expressions_of_a_template_are_read_like_code(tmp_path: Path) -> None:
+    names = "export const ONE = 'claude_subscription';\nexport const FAMILY = 'openai';\n"
+    code = r"""import { FAMILY, ONE } from './names';
+export const PATH = `/v1/${ONE}`;
+export const path = () => PATH;
+export const plain = (kind: string) => `\`\${ONE} ${kind} {ONE} $`;
+export const nested = (on: boolean) => `a${on ? `b${[{ one: '}' }, ONE]}` : 'c'}d`;
+export const asked = (family: string) => `${family === FAMILY ? 'x' : `${{ a: { b: family } }}`}${family ?? 'claude'}`;
+export const after = (kind: string) => `${kind}` || kind === ONE;
+"""
+    assert sorted(script(tmp_path, code, names=names)) == sorted(
+        [
+            "PATH | alias | ONE",
+            "path | alias | PATH",
+            "nested | alias | ONE",
+            "asked | provider | openai",
+            "asked | value | claude",
+            "after | alias | ONE",
+        ]
+    )
+    # a template or an expression that never ends, and an empty one
+    assert script(tmp_path, "const x = 'claude'; const y = `a${b") == []
+    assert script(tmp_path, "const x = 'claude'; const y = `a${}`; const z = `\\") == []
+
+
 def test_a_provider_as_a_key_a_type_a_field_or_a_default_of_a_script_is_found(tmp_path: Path) -> None:
     code = """import { FIRST, SOME } from './names';
 const WHOLE = { claude: { name: 'Claude' }, openai: { name: 'OpenAI' } };
@@ -757,7 +782,7 @@ def test_a_place_the_branch_adds_fails(tmp_path: Path, capsys: pytest.CaptureFix
 
 
 def grown(what: str) -> str:
-    return f"{TOOL.ALLOW_LIST}: {what} at the base: a new place is repaired and never listed\n"
+    return f"{TOOL.ALLOW_LIST}: {what} at the base: {TOOL.GROWN}\n"
 
 
 def test_a_place_the_branch_adds_and_lists_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -777,6 +802,11 @@ def test_a_place_the_branch_adds_and_lists_fails(tmp_path: Path, capsys: pytest.
     other = path.with_name(TOOL.entry_name(new))
     TOOL.write_entry(other, {"source": new, "why": "new", "found": {"kind": 1}})
     assert check(tmp_path, capsys) == (1, grown("all files: kind 2, 1"))
+    # a place moved from one listed file to another listed one: the entry of the second one would have to rise
+    assert TOOL.growth(
+        {"a": {"source": "a", "found": {"kind": 2}}, "b": {"source": "b", "found": {"kind": 1}}},
+        {"a": {"source": "a", "found": {"kind": 1}}, "b": {"source": "b", "found": {"kind": 2}}},
+    ) == ["b: kind 2, 1 at the base"]
     # a renamed file keeps the places the entry of the old one gives up
     (tmp_path / RULE).unlink()
     path.unlink()
