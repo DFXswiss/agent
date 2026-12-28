@@ -8,15 +8,14 @@
 //   code, or `unchecked` while a log it needs is missing. No token leaves this module. The landing page reads the
 //   first ones alone (`first`, `orgFirst`): at most ten, what waits for a person first, with the hub's numbers of all.
 //   One whose card has an open form (`open`) and which they no longer name is read again by its ID and stands last.
-// - Two logins of the second provider with one account share one quota, which the hub cannot see (`sameAccount`): the
-//   later row names the earlier one (`owned.sameAs`), among the rows that were read. A login learns its account only
-//   at the provider, so once it ended `refuseSameAccount` compares it and takes a second login of one account back
-//   (ADR-1882, "One account, one record"); the records that do not open here were not compared, and it names them
-//   (`NotCompared`).
+// - Two logins of one provider with one account share one quota, which the hub cannot see (`sameAccount`): the later row
+//   names the earlier one (`owned.sameAs`), among the rows that were read. A login learns its account only at the
+//   provider, so once it ended `refuseSameAccount` compares it and takes a second login of one account back (ADR-1882,
+//   "One account, one record"); it names the records it was not compared with (`NotCompared`).
 // - A subscription whose first measurement has no outcome yet (ADR-1892 section 6d) and one without an address (section
 //   6e, `entryFrom`) is in no list.
-// - `renameManaged`, `noteManaged` and `logoutManaged` change an own subscription and an organization's of either
-//   provider alike (`changeSubscription` of `credentials/subscriptions.ts`).
+// - `renameManaged`, `noteManaged`, `mailboxManaged` and `logoutManaged` change an own subscription and an organization's
+//   of either provider alike (`changeSubscription` of `credentials/subscriptions.ts`).
 import { orgKeys } from '../credentials/orgkeys';
 import {
   beyondList,
@@ -28,6 +27,7 @@ import {
   listedProvider,
   loggedOut,
   logoutSubscription,
+  type Mailbox,
   type Meta,
   NO_FORMS,
   noteSubscription,
@@ -38,6 +38,7 @@ import {
   removeSubscription,
   renameSubscription,
   REVOKE_URL,
+  setSubscriptionMailbox,
   type Subscription,
 } from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
@@ -145,19 +146,21 @@ export async function loadOrgManaged(
     page !== null && live() ? beyondList(shown?.items ?? [], [...rows, ...again], open)[0] : undefined;
   const keys = rows.length === 0 && next() === undefined ? [] : await orgKeys(context, org);
   const incomplete = logsIncomplete(context.store.getState().orgs, [org]);
-  const accounts: { readonly title: string; readonly account: ProgramAccount }[] = [];
+  const accounts: { readonly provider: Program; readonly title: string; readonly account: ProgramAccount }[] = [];
   const items: Subscription[] = [];
   const add = (found: Awaited<ReturnType<typeof entryFrom>>) => {
     if (found === null) return;
     const { item, body: opened } = found;
     let sameAs: string | null = null;
     // one that holds no login shares no quota
-    if (item.provider !== null && namesAccount(item.provider) && opened !== null && opened.token !== undefined) {
+    if (item.provider !== null && opened !== null && opened.token !== undefined) {
+      const { provider } = item;
       // two logins are compared by what each login itself names, as the tool does
-      const account = accountOf(opened, item.provider);
-      sameAs = accounts.find((known) => sameAccount(known.account, account))?.title ?? null;
-      const own = emailOf('openai', opened);
-      if (own !== null) accounts.push({ title: accountTitle(own, item.name), account });
+      const account = accountOf(opened, provider);
+      const others = accounts.filter((known) => known.provider === provider);
+      sameAs = others.find((known) => sameAccount(known.account, account))?.title ?? null;
+      const own = emailOf(provider, opened);
+      if (own !== null) accounts.push({ provider, title: accountTitle(own, item.name), account });
     }
     items.push({ ...item, owned: { org, sameAs } });
   };
@@ -188,12 +191,20 @@ export const renameManaged = (context: RequestsContext, item: Managed, name: str
 export const noteManaged = (context: RequestsContext, item: Managed, note: string): Promise<void> =>
   noteSubscription(context, item.id, note, item.owned?.org);
 
+/** Sets the own mailbox, or removes it (`null`). */
+export function mailboxManaged(context: RequestsContext, item: Managed, mailbox: Mailbox | null): Promise<void> {
+  return setSubscriptionMailbox(context, item.id, mailbox, item.owned?.org);
+}
+
 /** Drops the login and keeps the record. */
 export const logoutManaged = (context: RequestsContext, item: Managed): Promise<void> =>
   logoutSubscription(context, item.id, item.owned?.org);
 
+/** Why two opened logins were not compared: one of them names no address, so its account is unknown. */
+export const NO_ADDRESS = 'no_address';
+
 /** A subscription of the organization that was not compared, and why: its record does not open here, or one of the two
- *  logins names no address (`no_address`, a move only). It may be of the compared account. */
+ *  logins names no address (`NO_ADDRESS`). It may be of the compared account. */
 export interface NotCompared {
   readonly id: string;
   /** The provider of the compared login, known without opening the record. */
@@ -211,24 +222,23 @@ export interface AccountCheck {
   readonly notCompared: readonly NotCompared[];
 }
 
-/** The check after a login of the organization's subscription `id` of the second provider ended (null: its primary one;
- *  the twin of `refuse_same_account` of the agent tool): when another logged-in one is of the same account and was
- *  written before this one (the time in its header), this login is taken back - the record it created is removed, one
- *  that existed is logged out like any other (`loggedOut`: it keeps its name and note and names this account until its
- *  next login). A renewal or a new name signs that time again: when the other one was written since, both stay and the
- *  list marks them. A login whose own record does not open is compared with none, so the check fails with its code. One
- *  whose record the list does not name yet is compared with none either (`listed` false): the caller asks again. A
- *  record that holds no login any more has no account to compare, so nothing is named. */
+/** The check after a login of the organization's subscription `id` of `provider` ended (null: its primary one; the
+ *  twin of `refuse_same_account` of the agent tool): when another logged-in one of its provider is of the same account
+ *  and was written before this one (the time in its header), this login is taken back - the record it created is
+ *  removed, one that existed is logged out like any other (`loggedOut`: it keeps what its owner set and names this
+ *  account until its next login). A renewal or a new name signs that time again: when the other one was written since,
+ *  both stay and the list marks them. A login whose own record does not open is compared with none, so the check fails
+ *  with its code. One whose record the list does not name yet is compared with none either (`listed` false): the caller
+ *  asks again. A record that holds no login any more has no account to compare, so nothing is named. */
 export async function refuseSameAccount(
   context: RequestsContext,
   org: string,
   id: string | null,
+  provider: Program,
 ): Promise<AccountCheck> {
   const body = await orgList(context, org);
   if (!isRecord(body) || !Array.isArray(body.subscriptions)) throw new HubError('unavailable', 200);
-  const rows = orgRows(body).flatMap(({ provider, ...row }) =>
-    provider !== null && namesAccount(provider) ? [{ ...row, provider }] : [],
-  );
+  const rows = orgRows(body).filter((row) => row.provider === provider);
   const own = rows.find((row) => (id === null ? row.primary : row.id === id));
   if (own === undefined) return { listed: false, refused: null, notCompared: [] };
   const keys = await orgKeys(context, org);
@@ -240,19 +250,22 @@ export async function refuseSameAccount(
       opened = await openSubscription(context, row.id, { owner_id: org, record: row.record }, keys, org);
     } catch (error) {
       if (row === own) throw error;
-      notCompared.push({ id: row.id, provider: row.provider, code: requestErrorCode(error) });
+      notCompared.push({ id: row.id, provider, code: requestErrorCode(error) });
       continue;
     }
     // one that holds no login has no account to compare
     if (opened.body.token === undefined) continue;
-    const account = accountOf(opened.body, row.provider);
+    const account = accountOf(opened.body, provider);
     const { version, ts } = opened.header as { version: number; ts: string };
-    const email = emailOf(row.provider, opened.body);
+    const email = emailOf(provider, opened.body);
     const title = email === null ? null : accountTitle(email, textOr(opened.body.name));
     logins.push({ row, version, ts, account, title });
   }
   const mine = logins.find(({ row }) => row === own);
   if (mine === undefined) return { listed: true, refused: null, notCompared: [] };
+  for (const { row, account } of logins)
+    if (row !== own && (mine.account.email === null || account.email === null))
+      notCompared.push({ id: row.id, provider, code: NO_ADDRESS });
   const other = logins.find((item) => item.ts < mine.ts && sameAccount(mine.account, item.account));
   if (other === undefined) return { listed: true, refused: null, notCompared };
   if (mine.version === 1) await removeSubscription(context, mine.row.id);

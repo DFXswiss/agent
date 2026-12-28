@@ -87,6 +87,10 @@
       "minItems": 1,
       "maxItems": 64,
       "description": "ADR-1027: every allowed combination (the hub's one table); only while the feature multi_agent is on, absent otherwise and from an older hub"
+    },
+    "agent_program_choice": {
+      "type": "boolean",
+      "description": "ADR-1027 section 5: this hub chooses the agent program of a task that names no combination among the first and the second one, and takes a model of either for it, which then decides the program; only while the feature multi_agent is on, absent otherwise and from an older hub, which refuses such a model"
     }
   },
   "required": [

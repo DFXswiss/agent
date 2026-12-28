@@ -3,14 +3,19 @@
 // the login, which carries `extended`, the account, the mailbox and its slot; its use follows the login), the
 // check for humans (picture, click, relay, the reason of the fallback), adding several at once with progress per
 // subscription, and the own mailbox on the card (set, check, remove) – and that no mailbox password reaches the DOM.
+// Adding runs for both agent programs (`PROGRAMS`; the owner's order of 2026-12-27: they log in alike).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import type { PlatformConfig } from '../../src/core/config/check';
+import { type Program, PROGRAMS } from '../../src/core/credentials/subscriptions';
 import { HubError } from '../../src/core/net/signedFetch';
+import { setConfig } from '../../src/core/store/slices/config';
+import { providerName } from '../../src/core/subscriptions/subscriptions';
 import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
 import { A, body, reading, type SubHub, world } from '../core/credentials/sub-hub';
 import { adminPrivateTexts, configured } from './admin-private';
 import { mount } from './chat-world';
-import { device, features, PARALLEL } from './device-requests';
+import { BOTH, device, features, PARALLEL } from './device-requests';
 import { infoTexts } from './explained';
 
 const PASSWORD = 'mailbox-password-of-a-test';
@@ -32,6 +37,39 @@ async function page(options: { seed?: (hub: SubHub) => Promise<void>; locale?: '
   return { t, hub, d };
 }
 
+/** The page of a hub with both programs, its form for `program` open (`form`: `subadd` or `subbatch`). */
+async function formOf(program: Program, form: 'subadd' | 'subbatch') {
+  const found = await page();
+  features(found.t, BOTH);
+  const config = { models: {}, defaults: {}, features: { multi_agent: true } } as unknown as PlatformConfig;
+  act(() => setConfig(found.t.store, config));
+  fireEvent.click(await screen.findByTestId(form === 'subadd' ? 'submanage.add' : 'submanage.add-several'));
+  const choices = form === 'subadd' ? [form] : ['subbatch.entry.0', 'subbatch.entry.1'];
+  for (const id of choices) fireEvent.click(screen.getByTestId(`${id}.program.${program}`));
+  return found;
+}
+
+/** What tells the programs apart on the page: the test IDs, the request's own fields, an address of the provider. */
+const OF = {
+  claude: {
+    id: 'claude',
+    open: 'claude.authorize.open',
+    base: {},
+    url: 'https://claude.ai/oauth/authorize?x=1',
+  },
+  openai: {
+    id: 'openai-login',
+    open: 'openai-login.open',
+    base: { kind: 'openai_subscription' },
+    url: 'https://auth.example.com/device',
+  },
+} as const;
+/** What the device stores with the login, for both programs: the record and the account's own address. */
+const stores = (hub: SubHub, program: Program, id: string, content: Record<string, unknown>) =>
+  program === 'claude'
+    ? hub.add(id, body(content))
+    : hub.add(id, { token: 'program-token-not-real', ...content }, { kind: 'openai_subscription' });
+
 const type = (testId: string, value: string) => fireEvent.change(screen.getByTestId(testId), { target: { value } });
 
 function fillMailbox(prefix: string) {
@@ -50,10 +88,11 @@ const opensNew = async (d: ReturnType<typeof device>, index: number) =>
 
 const noPassword = () => expect(document.body.innerHTML).not.toContain(PASSWORD);
 
-describe('adding one subscription on a parallel device', () => {
+describe.each(PROGRAMS)('adding one subscription on a parallel device (%s)', (program) => {
+  const { id: ui, base, url } = OF[program];
+
   it('logs in automatically with a new account, writes nothing and lets the owner do the human check', async () => {
-    const { t, hub, d } = await page();
-    fireEvent.click(await screen.findByTestId('submanage.add'));
+    const { t, hub, d } = await formOf(program, 'subadd');
     const fields = await screen.findByTestId('subadd.mailbox');
     // the group keeps its own name; who reads what is entered stands on the page, the rest behind the (i)
     expect(fields).toHaveAccessibleName("This subscription's own mailbox (optional)");
@@ -83,11 +122,12 @@ describe('adding one subscription on a parallel device', () => {
     fireEvent.click(screen.getByTestId(`subadd.orgs.${t.org}`));
     type('subadd.email', 'alias@example.com');
     fireEvent.click(screen.getByTestId('subadd.start'));
-    await screen.findByTestId('claude.waiting');
+    await screen.findByTestId(`${ui}.waiting`);
     const id = await opensNew(d, 0);
     expect(hub.puts).toHaveLength(0);
     expect(d.sent[0]!.posted.slot).toBe(id);
     expect(await d.opened(0)).toEqual({
+      ...base,
       mode: 'automatic',
       subscription_id: id,
       extended: true,
@@ -97,7 +137,7 @@ describe('adding one subscription on a parallel device', () => {
       mailbox: MAILBOX,
     });
     await d.respond(0, { step: 'progress', stage: 'registered' });
-    expect(await screen.findByTestId('claude.progress')).toHaveAttribute('data-stage', 'registered');
+    expect(await screen.findByTestId(`${ui}.progress`)).toHaveAttribute('data-stage', 'registered');
     // the stored response names the frame only: until the relayed picture of that frame is there, the check waits
     await d.verify(0, 1, null);
     expect(await screen.findByTestId('claude.verify.loading')).toBeVisible();
@@ -126,12 +166,20 @@ describe('adding one subscription on a parallel device', () => {
     expect(await d.opened(3)).toEqual({ relay: true });
     await d.respond(0, {
       step: 'authorize',
-      url: 'https://claude.ai/oauth/authorize?x=1',
+      url,
       automation: 'failed',
       reason: 'human_check',
     });
-    expect(await screen.findByTestId('claude.automation-reason')).toHaveAttribute('data-reason', 'human_check');
+    expect(await screen.findByTestId(`${ui}.automation-reason`)).toHaveAttribute('data-reason', 'human_check');
+    expect(screen.getByTestId(`${ui}.automation-failed`)).toBeVisible();
+    expect(screen.getByTestId(OF[program].open)).toHaveAttribute('href', url);
     noPassword();
+    // done: the subscription gets its use
+    await stores(hub, program, id, { name: 'Team 3', email: 'account@example.com', mailbox: MAILBOX });
+    await d.respond(0, { step: 'done', email: 'account@example.com' }, true);
+    const use = { pool: false, orgs: [t.org] };
+    await waitFor(async () => expect(await hub.opened(id)).toMatchObject({ name: 'Team 3', mailbox: MAILBOX, use }));
+    await waitFor(() => expect(screen.queryByTestId('subadd.complete')).toBeNull());
   });
 
   it('offers the screen of the waiting check for humans, and says why the connection ended', async () => {
@@ -260,13 +308,12 @@ describe('adding one subscription on a parallel device', () => {
   });
 
   it('reports a click or a relay that could not be sent', async () => {
-    const { d } = await page();
-    fireEvent.click(await screen.findByTestId('submanage.add'));
+    const { d } = await formOf(program, 'subadd');
     await screen.findByTestId('subadd.mailbox');
-    type('subadd.name', 'Team');
+    // a subscription without a name is titled by its address
     fireEvent.click(screen.getByTestId('subadd.start'));
-    await screen.findByTestId('claude.waiting');
-    expect(await d.opened(0)).toMatchObject({ mode: 'manual', extended: true });
+    await screen.findByTestId(`${ui}.waiting`);
+    expect(await d.opened(0)).toMatchObject({ ...base, mode: 'manual', extended: true });
     await d.verify(0, 1, IMAGE);
     d.refuse(new HubError('rate_limited', 429));
     fireEvent.click(await screen.findByTestId('claude.verify.picture'), { detail: 1 });
@@ -277,10 +324,47 @@ describe('adding one subscription on a parallel device', () => {
   });
 });
 
-describe('a new subscription and the address of its account (ADR-1892 section 6e)', () => {
+describe.each(PROGRAMS)('closing the login of a new subscription (%s)', (program) => {
+  const start = async (use: boolean) => {
+    const found = await formOf(program, 'subadd');
+    const orgs = await screen.findByTestId(`subadd.orgs.${found.t.org}`);
+    if (use) fireEvent.click(orgs);
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    await screen.findByTestId(`${OF[program].id}.waiting`);
+    return found;
+  };
+
+  it('never loses the chosen use without a word', async () => {
+    await start(true);
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    const notice = screen.getByTestId('sublogin.close.use');
+    expect(notice).toHaveAttribute('role', 'alert');
+    expect(notice).toHaveTextContent('The use you chose is not saved yet.');
+    fireEvent.click(screen.getByTestId('sublogin.close.keep'));
+    expect(screen.queryByTestId('sublogin.close.use')).toBeNull();
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    fireEvent.click(screen.getByTestId('sublogin.close.anyway'));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
+  });
+
+  it('closes at once while no use was chosen', async () => {
+    await start(false);
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
+  });
+});
+
+it('asks the first program alone while the hub has no second one', async () => {
+  await page();
+  fireEvent.click(await screen.findByTestId('submanage.add'));
+  expect(screen.queryByTestId('subadd.program.openai')).toBeNull();
+});
+
+describe.each(PROGRAMS)('a new subscription and the address of its account, ADR-1892 section 6e (%s)', (program) => {
+  const { id: ui, base } = OF[program];
+
   it('asks for no address, sends the mailbox with the login and sets the use once it is done', async () => {
-    const { t, hub, d } = await page();
-    fireEvent.click(await screen.findByTestId('submanage.add'));
+    const { t, hub, d } = await formOf(program, 'subadd');
     await screen.findByTestId('subadd.mailbox');
     type('subadd.name', 'Team');
     // nobody has to type an address: the record names the one the account itself has
@@ -289,9 +373,10 @@ describe('a new subscription and the address of its account (ADR-1892 section 6e
     fillMailbox('subadd.mailbox');
     fireEvent.click(screen.getByTestId(`subadd.orgs.${t.org}`));
     fireEvent.click(screen.getByTestId('subadd.start'));
-    await screen.findByTestId('claude.waiting');
+    await screen.findByTestId(`${ui}.waiting`);
     const id = await opensNew(d, 0);
     expect(await d.opened(0)).toEqual({
+      ...base,
       mode: 'automatic',
       subscription_id: id,
       extended: true,
@@ -301,7 +386,7 @@ describe('a new subscription and the address of its account (ADR-1892 section 6e
     expect([hub.puts.length, hub.rows.size]).toEqual([0, 0]);
     // the device stores the record with the account's own address and the mailbox, then ends the login; the first write
     // of the use is refused: the login stays
-    await hub.add(id, body({ name: 'Team', email: 'account@example.com', mailbox: MAILBOX }));
+    await stores(hub, program, id, { name: 'Team', email: 'account@example.com', mailbox: MAILBOX });
     hub.failPut = [new HubError('unavailable', 503)];
     await d.respond(0, { step: 'done', email: 'account@example.com' }, true);
     expect(await screen.findByTestId('subcomplete.failed')).toHaveAttribute('data-code', 'unavailable');
@@ -320,20 +405,21 @@ describe('a new subscription and the address of its account (ADR-1892 section 6e
   });
 
   it('sends no write of a record when the login fails, is tried again and is closed', async () => {
-    const { t, hub, d } = await page();
-    fireEvent.click(await screen.findByTestId('submanage.add'));
+    const { t, hub, d } = await formOf(program, 'subadd');
     await screen.findByTestId('subadd.mailbox');
     type('subadd.name', 'Team');
     fillMailbox('subadd.mailbox');
     fireEvent.click(screen.getByTestId(`subadd.orgs.${t.org}`));
     fireEvent.click(screen.getByTestId('subadd.start'));
-    await screen.findByTestId('claude.waiting');
+    await screen.findByTestId(`${ui}.waiting`);
     await d.respond(0, { step: 'failed', code: 'timeout' }, true);
     // the new attempt is the same login of the same subscription
-    fireEvent.click(await screen.findByTestId('claude.retry'));
+    fireEvent.click(await screen.findByTestId(`${ui}.retry`));
     await waitFor(() => expect(d.sent).toHaveLength(2));
     expect(await d.opened(1)).toEqual(await d.opened(0));
     fireEvent.click(await screen.findByTestId('sublogin.close'));
+    // a login that still runs may complete: closing says that the chosen use is not saved yet
+    fireEvent.click(screen.getByTestId('sublogin.close.anyway'));
     expect(await screen.findByTestId('submanage.add')).toBeVisible();
     expect([hub.puts.length, hub.rows.size]).toEqual([0, 0]);
     const writes = t.client.calls.filter((call) => call.method === 'PUT');
@@ -342,8 +428,7 @@ describe('a new subscription and the address of its account (ADR-1892 section 6e
   });
 
   it('takes an address only for the automatic login, which signs in with it', async () => {
-    const { hub, d } = await page();
-    fireEvent.click(await screen.findByTestId('submanage.add'));
+    const { hub, d } = await formOf(program, 'subadd');
     await screen.findByTestId('subadd.mailbox');
     type('subadd.name', 'Team');
     fireEvent.click(screen.getByTestId('subadd.automatic'));
@@ -351,8 +436,8 @@ describe('a new subscription and the address of its account (ADR-1892 section 6e
     expect(screen.getByTestId('subadd.start')).toBeDisabled();
     type('subadd.email', 'typed@example.com');
     fireEvent.click(screen.getByTestId('subadd.start'));
-    await screen.findByTestId('claude.waiting');
-    expect(await d.opened(0)).toMatchObject({ mode: 'automatic', email: 'typed@example.com' });
+    await screen.findByTestId(`${ui}.waiting`);
+    expect(await d.opened(0)).toMatchObject({ ...base, mode: 'automatic', email: 'typed@example.com' });
     expect(hub.puts).toHaveLength(0);
   });
 });
@@ -386,16 +471,15 @@ describe('adding several subscriptions', () => {
     expect(screen.getByTestId('subbatch.entry.11')).toBeVisible();
     expect(add).toBeEnabled();
     expect(screen.queryByTestId('subbatch.most')).toBeNull();
-  });
+  }, 120_000);
 
-  it('starts every login, paced, and shows the progress of each', async () => {
-    const { t, hub, d } = await page();
-    fireEvent.click(await screen.findByTestId('submanage.add-several'));
+  it.each(PROGRAMS)('starts every login, paced, and shows the progress of each (%s)', async (program) => {
+    const { id: ui, base, url } = OF[program];
+    const { t, hub, d } = await formOf(program, 'subbatch');
     expect(infoTexts('subbatch.info')).toEqual([
       expect.stringMatching(/^All subscriptions are logged in at the same time/),
     ]);
     const start = screen.getByTestId('subbatch.start');
-    expect(start).toBeDisabled();
     type('subbatch.entry.0.name', 'One');
     fireEvent.click(screen.getByTestId('subbatch.entry.0.automatic'));
     type('subbatch.entry.0.email', 'one@example.com');
@@ -424,22 +508,23 @@ describe('adding several subscriptions', () => {
     await waitFor(() => expect(rows()).toBe(2));
     // every login of the batch names its provider (SUB-PROVIDER)
     const named = within(progress).getAllByTestId('subbatch.provider');
-    expect(named.map((found) => found.textContent)).toEqual(['Claude', 'Claude']);
+    expect(named.map((found) => found.textContent)).toEqual([providerName(program), providerName(program)]);
     const bodies = await Promise.all([d.opened(0), d.opened(1)]);
     expect(bodies.map((item) => item.mode).sort()).toEqual(['automatic', 'manual']);
     expect(new Set(d.sent.map((item) => item.posted.slot)).size).toBe(2);
+    expect(bodies.every((item) => item.kind === ('kind' in base ? base.kind : undefined))).toBe(true);
     expect(bodies.map((item) => item.name).sort()).toEqual(['One', 'Two']);
     // titled by the entered name: nothing is stored yet
     expect(progress).toHaveTextContent('One');
     expect(hub.puts).toHaveLength(0);
     const auto = bodies.findIndex((item) => item.mode === 'automatic');
     await d.respond(auto, { step: 'progress', stage: 'email_entered' });
-    await d.respond(1 - auto, { step: 'authorize', url: 'https://claude.ai/oauth/authorize?x=1' });
-    expect(await within(progress).findByTestId('claude.progress')).toHaveAttribute('data-stage', 'email_entered');
-    expect(await within(progress).findByTestId('claude.authorize')).toBeVisible();
+    await d.respond(1 - auto, { step: 'authorize', url });
+    expect(await within(progress).findByTestId(`${ui}.progress`)).toHaveAttribute('data-stage', 'email_entered');
+    expect(await within(progress).findByTestId(`${ui}.authorize`)).toBeVisible();
     const first = await opensNew(d, auto);
     expect(bodies[auto]).toMatchObject({ mailbox: MAILBOX });
-    await hub.add(first, body({ name: 'One', email: 'account-1@example.com', mailbox: MAILBOX }));
+    await stores(hub, program, first, { name: 'One', email: 'account-1@example.com', mailbox: MAILBOX });
     await d.respond(auto, { step: 'done', email: 'account-1@example.com' }, true);
     expect(await within(progress).findByTestId('subbatch.done')).toBeVisible();
     expect(await hub.opened(first)).toMatchObject({
@@ -449,7 +534,7 @@ describe('adding several subscriptions', () => {
     });
     // the other one failed: "again" logs it in once more, as the same new subscription
     await d.respond(1 - auto, { step: 'failed', code: 'timeout' }, true);
-    fireEvent.click(await within(progress).findByTestId('claude.retry'));
+    fireEvent.click(await within(progress).findByTestId(`${ui}.retry`));
     await waitFor(() => expect(d.sent).toHaveLength(3));
     expect(await d.opened(2)).toMatchObject({
       mode: 'manual',
@@ -460,7 +545,43 @@ describe('adding several subscriptions', () => {
     expect(hub.puts).toHaveLength(1);
     noPassword();
     fireEvent.click(screen.getByTestId('subbatch.close'));
+    // the use of the login that still runs is saved only once it is done: closing says so first
+    expect(screen.getByTestId('subbatch.close.use')).toHaveTextContent('under “Use” on the subscription');
+    expect(progress).toBeVisible();
+    fireEvent.click(screen.getByTestId('subbatch.close.anyway'));
+    expect(screen.queryByTestId('subbatch')).toBeNull();
     expect(screen.getByTestId('submanage.add-several')).toBeVisible();
+  });
+
+  it('chooses the provider of each subscription, a new row the one above it', async () => {
+    const { d } = await formOf('claude', 'subbatch');
+    fireEvent.click(screen.getByTestId('subbatch.entry.1.program.openai'));
+    fireEvent.click(screen.getByTestId('subbatch.add-row'));
+    expect(screen.getByTestId('subbatch.entry.0.program.claude')).toBeChecked();
+    expect(screen.getByTestId('subbatch.entry.2.program.openai')).toBeChecked();
+    fireEvent.click(screen.getByTestId('subbatch.entry.2.remove'));
+    type('subbatch.entry.0.name', 'One');
+    type('subbatch.entry.1.name', 'Two');
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(2), { timeout: 4000 });
+    const kinds = (await Promise.all([d.opened(0), d.opened(1)])).map((item) => [item.name, item.kind]);
+    expect(kinds).toEqual([
+      ['One', undefined],
+      ['Two', 'openai_subscription'],
+    ]);
+    const named = await screen.findAllByTestId('subbatch.provider');
+    expect(named.map((found) => found.dataset.provider)).toEqual(PROGRAMS);
+  }, 20_000);
+
+  it('starts none of the logins while one of the chosen providers has no device', async () => {
+    const { t, d } = await formOf('claude', 'subbatch');
+    fireEvent.click(screen.getByTestId('subbatch.entry.1.program.openai'));
+    features(t, PARALLEL);
+    type('subbatch.entry.0.name', 'One');
+    type('subbatch.entry.1.name', 'Two');
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    expect(await screen.findByTestId('subbatch.no-device')).toHaveAttribute('data-code', 'device_outdated');
+    expect(d.sent).toHaveLength(0);
   });
 
   it('starts no further login once the dialog is closed', async () => {

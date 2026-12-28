@@ -209,6 +209,7 @@
     "subscription-login.batch.done": "state",
     "subscription-login.batch.most": "state",
     "subscription-login.batch.no-device": "error",
+    "subscription-login.close.use": "warning",
     "subscription-login.complete.failed": "error",
     "subscription-login.first.order": "state",
     "subscription-login.login-cli-missing": "error",

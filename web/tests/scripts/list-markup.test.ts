@@ -50,14 +50,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'what holds one release pull request: a line per kind of the hub (closed), and in it its counts or the items of the ' +
       'gate (a handful)',
   },
-  'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
     reason: 'the rows and the progress of one batch of subscriptions (a form, `MAX_BATCH`)',
   },
   'src/ui/subscriptions/fields.tsx': {
-    count: 1,
-    reason: 'the three consents of a new account (closed list)',
+    count: 2,
+    reason: 'the two agent programs and the three consents of a new account (closed lists)',
   },
   'src/ui/settings/SettingsScreen.tsx': {
     count: 2,

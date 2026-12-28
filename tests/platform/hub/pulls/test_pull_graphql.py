@@ -549,13 +549,29 @@ def test_what_makes_a_listed_pull_request_differ() -> None:
     assert not differs(stored(counted=False, head="develop", base="main", pull_class="release"), listed(), "main")
 
 
-def test_the_hub_s_own_entry_of_the_light_checks_is_no_difference() -> None:
-    """ADR-2915: GitHub's rollup counts the entry and the stored CI does not, so it alone causes no read."""
+def test_the_hub_s_own_statuses_are_no_difference() -> None:
+    """ADR-2915, ADR-1661: GitHub's rollup counts them and the stored CI does not, so they alone cause no read."""
     base = "develop"
     for light, rollup in (("pending", "PENDING"), ("failure", "FAILURE"), ("success", "SUCCESS")):
-        assert not reader._differs(stored(light=light), listed(rollup=rollup), base, no_model)
-    assert reader._differs(stored(light=None), listed(rollup="PENDING"), base, no_model)
-    assert reader._differs(stored(light="success"), listed(rollup="FAILURE"), base, no_model)
+        for own in ((light,), (light, "success")):
+            assert not reader._differs(stored(own=own), listed(rollup=rollup), base, no_model)
+    assert reader._differs(stored(own=()), listed(rollup="PENDING"), base, no_model)
+    assert reader._differs(stored(own=("success", "success")), listed(rollup="FAILURE"), base, no_model)
+
+
+@pytest.mark.parametrize("name", ["agent/hub", "agent/light-checks"])
+def test_a_head_with_the_hub_s_own_status_alone_settles(name: str) -> None:
+    """Review 2 of #3240: such a head has no CI, while GitHub's rollup says `SUCCESS` for good. The reconciliation
+    reads a row an older hub counted from the status once and the row that read writes never again."""
+    base = "develop"
+    old = stored(own=("success",), miscounted=True)
+    assert reader._differs(old, listed(), base, no_model)
+    ci, counts = store._ci([Check("status", name, "", "completed", "success", 7, None, None)])
+    assert (ci, counts) == ("none", {})
+    written = replace(old, ci=ci, miscounted=False, pull_class="waiting", merge_ready=False)
+    assert not reader._differs(written, listed(), base, no_model)
+    # a real check that begins is news as ever
+    assert reader._differs(written, listed(rollup="PENDING"), base, no_model)
 
 
 def test_a_stored_class_or_merge_ready_the_facts_no_longer_give_differs() -> None:

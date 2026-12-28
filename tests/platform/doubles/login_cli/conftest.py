@@ -27,6 +27,7 @@ import pytest
 
 from agent_cli.account_login import Mailbox, newest_magic_link
 from agent_doubles.common.client import DoubleClient
+from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
 from agent_doubles.mail.double import MailDouble
 from agent_doubles.mail.testca import DoubleCA
@@ -140,12 +141,14 @@ class Login:
         pattern = re.compile(re.escape(self.auth.page_url) + r"/magic-link#[A-Za-z0-9_-]+")
         return newest_magic_link(box, since, pattern=pattern, mail_from="auth.double.test")
 
+    def stored_mail(self) -> bytes:
+        """The newest stored mail, empty without one."""
+        messages = [m for f in self.mail.store.account(USER).folders.values() for m in f.messages]  # type: ignore[union-attr]
+        return bytes(messages[-1].raw) if messages else b""
+
     def stored_link(self) -> str | None:
         """The magic link of the newest stored mail, read from the mail double directly."""
-        messages = [m for f in self.mail.store.account(USER).folders.values() for m in f.messages]  # type: ignore[union-attr]
-        if not messages:
-            return None
-        found = re.search(rb"https?://[^\s\"<>]+/magic-link#[A-Za-z0-9_-]+", messages[-1].raw)
+        found = re.search(rb"https?://[^\s\"<>]+/magic-link#[A-Za-z0-9_-]+", self.stored_mail())
         return None if found is None else found.group(0).decode()
 
     def code_for(self, authorize_url: str, browser: Browser | None = None) -> str:
@@ -165,6 +168,27 @@ class Login:
         assert page.kind == "code", page.text
         assert page.forms.code is not None
         return page.forms.code
+
+    def device_code_page(self, browser: Browser) -> Page:
+        """Sign in to the second provider with the code of its mail; the page that takes the program's code."""
+        page = browser.open(self.auth.page_url + codes.DEVICE_PATH)
+        assert page.kind == "email", page.text
+        page = browser.open(self.auth.page_url + "/login", {"email": USER, **page.forms.fields})
+        if page.kind == "password":  # the button that has a code sent instead
+            page = browser.open(self.auth.page_url + "/login", page.forms.fields)
+        assert page.kind == "check-email", page.text
+        found = re.search(rb"login code is (\d{6})", self.stored_mail())
+        assert found is not None
+        return browser.open(self.auth.page_url + "/login/code", {"code": found.group(1).decode()})
+
+    def confirm(self, user_code: str, browser: Browser | None = None) -> Page:
+        """Confirm the second program's one-time code as its account; the last page."""
+        browser = browser or self.browser()
+        page = self.device_code_page(browser)
+        assert page.kind == "device-code", page.text
+        page = browser.open(self.auth.page_url + codes.DEVICE_PATH, {"code": user_code})
+        assert page.kind == "authorize", page.text
+        return browser.open(self.auth.page_url + codes.CONSENT_PATH, page.forms.fields)
 
 
 @pytest.fixture

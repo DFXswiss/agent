@@ -31,7 +31,7 @@ import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
 import { AddSeveral } from './AddSeveral';
 import { AddSubscription } from './AddSubscription';
-import { useParallel } from './fields';
+import { useAnyParallel, useProgram } from './fields';
 import {
   AddedNote,
   compactRow,
@@ -85,7 +85,8 @@ export function SubscriptionManager() {
   const forms = useOpenForms();
   const { state, reload, ended } = useManaged(true, forms.now);
   const [adding, setAdding] = useState<'none' | 'one' | 'several'>('none');
-  const parallel = useParallel();
+  // a device that runs logins of either program side by side takes several at once
+  const several = useAnyParallel(useProgram().offered);
   const own = state.found;
   const items = own?.items;
   // a read that failed keeps what the hub said before it, which knows nothing of a login since
@@ -134,7 +135,7 @@ export function SubscriptionManager() {
           <button type="button" className={PRIMARY} onClick={() => setAdding('one')} data-testid="submanage.add">
             {t('subscription-login.add')}
           </button>
-          {(parallel === true || parallel === null) && (
+          {several && (
             <button
               type="button"
               className={BUTTON}

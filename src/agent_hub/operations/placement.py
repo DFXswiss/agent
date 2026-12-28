@@ -86,7 +86,9 @@ registration answer, which names the child's agent program only to a device that
 runner starts the first program whatever the child runs. So a child of another program than the first one - its task's,
 or its own that the hub chose (`own`, `agent_hub.agents.choice.for_child`) - stays with its parent only on a device that
 announced the feature, by the one order; otherwise the parent's device is no candidate, and a bound child or one of a
-parent without `capacity.move` is refused. A child whose own program is the first one stays with any parent.
+parent without `capacity.move` is refused. A child whose own program is the first one stays with any parent, except in a
+test workgroup (`_one_vm`): its task's one VM holds the sessions of one program (ADR-3028), so a child of another
+program than the task's - a reviewer of the first program beside a task of the second - is refused there.
 
 **A reviewer with its own program** (a review subagent of the second program, ADR-1882 decision 4, and its amendment
 "the reviewer never starts on its parent's device" of 2026-12-21): never the parent's device - not in the order, not
@@ -275,8 +277,19 @@ def _bound(connection: Connection, task: TaskRow) -> bool:
     """The child stays with its parent: a test workgroup (ADR-112, its VM is the task's) or a task that holds a
     dedicated Mac (a succeeded `mac.request` without a later succeeded `mac.release`, ADR-325: the Mac is steered by
     its parent's device)."""
+    return any(_bound_facts(connection, task))
+
+
+def _one_vm(connection: Connection, task: TaskRow) -> bool:
+    """Every session of the task shares its one VM (a test workgroup, ADR-112), which holds the sessions of one program
+    (ADR-3028): a child of another program than the task's starts nowhere."""
+    return bool(_bound_facts(connection, task)[0])
+
+
+def _bound_facts(connection: Connection, task: TaskRow) -> tuple[Any, ...]:
+    """The facts of `_bound_row`, read once per registration."""
     row = kept.once_registered(connection, ("placement.bound", task.id), lambda: _bound_row(connection, task))
-    return bool(row is not None and (row[0] or row[1]))
+    return cast(tuple[Any, ...], row)  # a SELECT without FROM always answers one row
 
 
 def _inputs(
@@ -346,9 +359,12 @@ def parent_starts(
     program"). It starts a child it keeps from the registration answer, before any device state lists it: that answer
     names the program only to a device that announced `child.program`, and without a name the runner starts the first
     program. A child whose program the hub chose (`own`) also needs what any device of its program needs (`runtime`,
-    `needs`); the task's own program runs on the parent's device already. Never for a reviewer with its own combination
-    (`runtime` without `own`: ADR-1882, amendment "the reviewer never starts on its parent's device" of 2026-12-21)."""
+    `needs`), and never starts in a test workgroup (`_one_vm`); the task's own program runs on the parent's device
+    already. Never for a reviewer with its own combination (`runtime` without `own`: ADR-1882, amendment "the reviewer
+    never starts on its parent's device" of 2026-12-21)."""
     if own:
+        if _one_vm(connection, task):
+            return False
         asked = [item for item in (runtime, needs) if item is not None]
     elif runtime is not None:
         return False

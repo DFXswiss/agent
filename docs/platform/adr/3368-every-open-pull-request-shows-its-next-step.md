@@ -25,6 +25,9 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
 2. `agent_hub.coordinator.nextstep` derives it and decides nothing.
    Every bound is a constant of `agent_hub.coordinator.machine`, and a session or an operation counts for the pull request the machine itself ties it to (`store.Touches`).
    The rule exists once: which work the hub counts for a pull request is `store.attributed` and `store.work_on`, and when a job nobody works on is ordered again is `machine.again_at`, for a review job `machine.review_again_at`; the coordinator and the field call the same functions.
+   Where the hub does not lead the workgroup ([ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md)), the coordinator does not tell the pull requests of a task apart: a delivered review or fix job waits for all work of the task, and the field shows the same (amended on 2026-12-28, DFXswiss/agent#3748).
+   A review that runs already holds the first review job; the field then names that subagent and never an operation (`machine._review_running`, amended on that day, DFXswiss/agent#3769).
+   The first job of Review 2 can be held in the step of Review 1, so the kept state names the held run (`held_run` in the JSON of `hub.task_mode.driver_state`, a number, written only while it is held; no table and no column changes).
 3. The first that holds is shown:
    1. the hub's merge runs or is queued;
    2. only the owner's merge is missing;
@@ -47,6 +50,7 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
    The request reads the stored row and computes nothing of it.
    `work` is null until the job stored the first answer of a new pull request.
    A pull request whose answer cannot be worked out keeps its last one and holds back no other.
+   So does a page of 50 the database refused, for example for a deadlock; only a lost connection ends the pass.
    Nothing is asked of GitHub.
 
 There is no feature switch.

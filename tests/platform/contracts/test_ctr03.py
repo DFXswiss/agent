@@ -499,6 +499,7 @@ def test_credential_and_request_bodies(contracts: Contracts) -> None:
         "requests/objects.json",
         # the relayed picture of a check for humans, no response (ADR-100 amendment of 2026-12-12)
         "requests/claude.login.picture.json",
+        "requests/program.login.picture.json",
     }
     client_only = [row["code"] for row in enum_file("error-codes.json")["codes"] if row["origin"] != "hub"]
     assert not set(defs(contracts, "requests/objects.json")["failure_code"]["enum"]) & set(client_only)

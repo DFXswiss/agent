@@ -163,8 +163,8 @@ describe('a login that the first rows of the list never name', () => {
     await w.put(id, programBody({ email: 'new@example.com' }), { program: true });
     w.unlisted.add(id);
     await d.respond(0, { step: 'done' }, true);
-    await screen.findByTestId('orgprogram.checking');
-    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    await screen.findByTestId('sublogin.checking');
+    fireEvent.click(screen.getByTestId('sublogin.close'));
     expect(await screen.findByTestId('orgmanage.reading')).toHaveTextContent(READING);
     await pause(100);
     expect(screen.getByTestId('orgmanage.reading')).toBeVisible();
@@ -174,7 +174,22 @@ describe('a login that the first rows of the list never name', () => {
   });
 });
 
-describe("an organization's login of the second provider", () => {
+const FIRST = {
+  program: 'claude',
+  login: (extra: Record<string, unknown>) => body(extra),
+  place: {},
+  primary: {},
+  retry: 'claude.retry',
+};
+const SECOND = {
+  program: 'openai',
+  login: programBody,
+  place: { program: true },
+  primary: { program: true, primary: true },
+  retry: 'openai-login.retry',
+};
+
+describe.each([FIRST, SECOND])("an organization's login ($program)", ({ program, login, place, primary, retry }) => {
   async function page(seed: (w: Awaited<ReturnType<typeof manageWorld>>) => Promise<void>) {
     const w = await manageWorld();
     await seed(w);
@@ -185,23 +200,23 @@ describe("an organization's login of the second provider", () => {
   }
   const start = async () => {
     fireEvent.click(await screen.findByTestId('orgmanage.add'));
-    fireEvent.click(screen.getByTestId('orgadd.program.openai'));
+    fireEvent.click(screen.getByTestId(`orgadd.program.${program}`));
     fireEvent.click(screen.getByTestId('orgadd.start'));
   };
 
   it('leaves nothing behind when it fails, is tried again and is closed', async () => {
     const w = await page(async () => undefined);
     fireEvent.click(await screen.findByTestId('orgmanage.add'));
-    fireEvent.click(screen.getByTestId('orgadd.program.openai'));
+    fireEvent.click(screen.getByTestId(`orgadd.program.${program}`));
     type('orgadd.name', 'Docs');
     fireEvent.click(screen.getByTestId('orgadd.start'));
     await waitFor(() => expect(w.d.sent).toHaveLength(1));
     await w.d.respond(0, { step: 'failed', code: 'timeout' }, true);
-    fireEvent.click(await screen.findByTestId('openai-login.retry'));
+    fireEvent.click(await screen.findByTestId(retry));
     await waitFor(() => expect(w.d.sent).toHaveLength(2));
     // the same subscription again
     expect(await w.d.opened(1)).toEqual(await w.d.opened(0));
-    fireEvent.click(await screen.findByTestId('orgprogram.close'));
+    fireEvent.click(await screen.findByTestId('sublogin.close'));
     await screen.findByTestId('orgmanage.add');
     expect(w.hub.rows.size).toBe(0);
     const writes = w.t.client.calls.filter((call) => call.method === 'PUT');
@@ -210,24 +225,24 @@ describe("an organization's login of the second provider", () => {
 
   it('is compared with the others once it is listed, and taken back when its account is there already', async () => {
     const w = await page(async (world) => {
-      await world.put(P1, programBody({ email: 'first@example.com' }), { program: true, primary: true, ts: EARLIER });
+      await world.put(P1, login({ email: 'first@example.com' }), { ...primary, ts: EARLIER });
     });
     await start();
     await waitFor(() => expect(w.d.sent).toHaveLength(1));
     const { subscription_id: id } = (await w.d.opened(0)) as { subscription_id: string };
-    await w.put(id, programBody({ email: 'first@example.com' }), { program: true });
+    await w.put(id, login({ email: 'first@example.com' }), place);
     w.unlisted.add(id);
     await w.d.respond(0, { step: 'done' }, true);
-    expect(await screen.findByTestId('orgprogram.checking')).toHaveTextContent('The platform reads it now');
+    expect(await screen.findByTestId('sublogin.checking')).toHaveTextContent('The platform reads it now');
     // not listed yet: the check goes on, the login is neither kept in silence nor refused
     await pause(100);
-    expect(screen.getByTestId('orgprogram.checking')).toBeVisible();
+    expect(screen.getByTestId('sublogin.checking')).toBeVisible();
     expect(w.hub.rows.has(id)).toBe(true);
     w.unlisted.clear();
-    expect(await screen.findByTestId('orgprogram.refused')).toHaveTextContent('this account: first@example.com.');
+    expect(await screen.findByTestId('sublogin.refused')).toHaveTextContent('this account: first@example.com.');
     expect(w.hub.rows.has(id)).toBe(false);
     // one that was taken back is not waited for
-    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    fireEvent.click(screen.getByTestId('sublogin.close'));
     await screen.findByTestId('orgmanage.add');
     expect(screen.queryByTestId('orgmanage.reading')).toBeNull();
   });
@@ -237,11 +252,11 @@ describe("an organization's login of the second provider", () => {
     await start();
     await waitFor(() => expect(w.d.sent).toHaveLength(1));
     const { subscription_id: id } = (await w.d.opened(0)) as { subscription_id: string };
-    await w.put(id, programBody({ email: 'first@example.com' }), { program: true });
+    await w.put(id, login({ email: 'first@example.com' }), place);
     w.unlisted.add(id);
     await w.d.respond(0, { step: 'done' }, true);
-    await screen.findByTestId('orgprogram.checking');
-    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    await screen.findByTestId('sublogin.checking');
+    fireEvent.click(screen.getByTestId('sublogin.close'));
     expect(await screen.findByTestId('orgmanage.reading')).toHaveTextContent(READING);
     expect(screen.queryByTestId('orgmanage.empty')).toBeNull();
     await start();
@@ -249,7 +264,7 @@ describe("an organization's login of the second provider", () => {
     const second = (await w.d.opened(1)) as { subscription_id: string };
     expect(second.subscription_id).toMatch(/^[0-9a-f-]{36}$/);
     expect(second.subscription_id).not.toBe(id);
-    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    fireEvent.click(screen.getByTestId('sublogin.close'));
     w.unlisted.clear();
     expect(await screen.findByTestId(`subcard.${id}`)).toBeVisible();
     await waitFor(() => expect(screen.queryByTestId('orgmanage.reading')).toBeNull());

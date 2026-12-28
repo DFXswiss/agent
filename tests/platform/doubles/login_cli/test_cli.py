@@ -22,7 +22,7 @@ from agent_doubles.login_cli import cli, codes
 from agent_doubles.login_cli.cli import PROMPT, authorize_url, exchange, main, open_browser, read_line
 from agent_runner.login.screen import Screen
 
-from .conftest import Login, Terminal
+from .conftest import USER, Login, Terminal
 
 LOCAL_REDIRECT = "http://localhost:45454/callback"
 
@@ -261,12 +261,65 @@ def test_a_spinner_turns_while_the_browser_opens(login: Login) -> None:
 def test_usage_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert _run([])[0] == 2
     assert _run(["login", "--auth-url", "https://127.0.0.1:1"])[0] == 2
+    assert _run(["setup-token", "--device-auth", "--auth-url", "https://127.0.0.1:1"])[0] == 2
     for url in ("ftp://127.0.0.1:1", "https://127.0.0.1:1/path", "https://127.0.0.1:1?x=1", "https://"):
         assert _run(["--auth-url", url])[0] == 2
         assert "--auth-url must be a base URL" in capsys.readouterr().err
     assert _run(["--auth-url", "https://127.0.0.1:1", "--ca-file", str(tmp_path / "missing.pem")])[0] == 2
     assert main(["--help"]) == 0
     assert _run(["--auth-url", "https://127.0.0.1:1/"], b"x\n")[0] == 1
+
+
+# --- the second program's device-code login ---------------------------------------------------------------------------
+
+
+def _device(login: Login, *extra: str, home: Path | None = None, **kwargs: Any) -> tuple[int, str]:
+    """Run ``login --device-auth`` in process; the exit code and what it printed."""
+    assert login.ca is not None
+    argv = ["login", "--device-auth", "--auth-url", login.auth.page_url, "--ca-file", str(login.ca.ca_file), *extra]
+    out = io.StringIO()
+    environ = {} if home is None else {"CODEX_HOME": str(home)}
+    code = main([*argv, "--prompt-delay", "0"], stdin_fd=-1, out=out, environ=environ, **kwargs)
+    return code, out.getvalue()
+
+
+@pytest.mark.parametrize(("variant", "account"), [((), USER), (("--variant", "other-account"), cli.OTHER_ACCOUNT)])
+def test_the_device_login_shows_its_code_and_stores_the_login(
+    login: Login, tmp_path: Path, variant: tuple[str, ...], account: str
+) -> None:
+    shown: list[str] = []
+
+    def confirm(_seconds: float) -> None:
+        if not shown:  # the program asked once and waits: the person confirms now
+            shown.append(login.confirm(codes.device_code(codes.DEFAULT_SEED, 1)).kind or "")
+
+    code, printed = _device(login, *variant, home=tmp_path, sleep=confirm)
+    assert (code, shown) == (0, ["signed-in"])
+    assert f"{cli.DEVICE_LINK}\n   {login.auth.page_url}{codes.DEVICE_PATH}\n" in printed
+    assert f"{cli.DEVICE_CODE}\n   {codes.device_code(codes.DEFAULT_SEED, 1)}\n" in printed
+    stored = tmp_path / "auth.json"
+    assert stored.stat().st_mode & 0o777 == 0o600
+    tokens = json.loads(stored.read_text())["tokens"]
+    assert tokens["account_id"] == codes.account_uuid(codes.DEFAULT_SEED, USER)
+    assert tokens["access_token"] == codes.device_token(codes.DEFAULT_SEED, 0 if variant else 1, account)
+    assert tokens["access_token"] not in printed
+
+
+def test_a_device_login_nobody_confirms_times_out(login: Login) -> None:
+    ticks = iter([0.0, 0.5, 2.0])
+    code, printed = _device(login, "--code-timeout", "1", clock=lambda: next(ticks), sleep=lambda _s: None)
+    assert (code, printed.splitlines()[-1]) == (1, "Error: device auth timed out")
+    naps: list[float] = []
+    code, printed = _device(login, "--variant", "no-url", "--code-timeout", "1", sleep=naps.append)
+    assert (code, naps, "https://" in printed) == (1, [1.0], False)
+
+
+def test_a_device_login_without_its_provider_fails(login: Login) -> None:
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise urllib.error.URLError("refused")
+
+    code, printed = _device(login, urlopen=broken)
+    assert (code, printed.splitlines()[-1]) == (1, "Error: device auth failed (URLError)")
 
 
 # --- drawing -------------------------------------------------------------------------------------------------------
