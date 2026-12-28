@@ -12,7 +12,8 @@ files in `<runner home>/run-files` (`resultfiles.directory`), one of each kind p
   was never known) and says whether the kept workspace is another one (`anew`);
 - `begun`: what the next runner needs to go on with the run whose job is about to start (`testrun.TestRuns._begin`): the
   job in its VM with its start and time limit, the VM's lifetime as it was fixed, the hash of the duplicate key and the
-  result files the run names and got; of a placed run the ticket at the hub instead of the job;
+  result files the run names and got; before that VM goes, the end of the run (`ended`), so a runner cut off before the
+  `result` leaves it to the next one; of a placed run the ticket at the hub instead of the job;
 - `tail`: the end of the output of the run that goes on, its length and the job's time by then, renewed while the output
   grows and when the runner stops: the last lines of a run whose VM did not outlive the restart;
 - `result`: the result of a run that ended, with its tail, written before its row says so. The row keeps no output

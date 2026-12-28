@@ -2037,6 +2037,7 @@ def _judged(
             req.cpus,
             now - counted_from,
             reason,
+            source=source.capacity,
             bound="the controller of its CI check" if req.kind == "ci" else "the device of its session",
             elsewhere=elsewhere,
         )
@@ -2130,6 +2131,12 @@ def source_max(db: room.Connection, device: UUID) -> int | None:
     return None if row is None or row[0] is None else int(row[0])
 
 
+def source_capacity(db: room.Connection, device: UUID) -> Capacity:
+    """The capacity the device reported last, for a refusal whose judgement did not read it."""
+    row = db.execute("SELECT capacity FROM hub.device WHERE id=%s", (device,)).fetchone()
+    return Capacity.of(None if row is None else row[0])
+
+
 def impossible(max_mib: int | None, need: int, cpus: int) -> dict[str, Any]:
     """The answer `impossible` with the reason `disk` (module docstring): the disk the size needs and the most the
     session's device gives one VM, and a message that says what the requester can do; it says VM, since the start may be
@@ -2152,15 +2159,22 @@ def waited(
     age: timedelta,
     reason: str | None,
     *,
+    source: Capacity | None = None,
     bound: str | None = None,
     elsewhere: bool | None = None,
 ) -> dict[str, Any]:
     """The answer `impossible` with the reason `wait` (module docstring, `BACKSTOP`): the ticket waited for the disk
     or for the move of its task longer than the backstop allows; the message names what it waited for and what the
-    requester can do (fewer cores only above one). `bound`: the one device a start that waited for the disk could start
-    on, in words; the message then names that binding instead of every device the session may use, and with `elsewhere`
-    (the ticket's last judgement, module docstring "Room elsewhere") that another device had room."""
-    fewer = "ask for fewer cores, " if cpus > 1 else ""
+    requester can do. For the disk it names what the start was weighed with on the session's device of the capacity
+    `source` (`disk.weighed_mib`, as `held.held_back` while it waited; None for a start judged over several devices:
+    `disk.start_mib`), not the whole disk of the size (`need_mib`). It advises fewer cores only above one core and
+    where they help: for another wait, and on a device that weighs that whole disk; the charge of a start is nearly the
+    same for every size. `bound`: the one device a start that waited for the disk could start on, in words; the message
+    then names that binding instead of every device the session may use, and with `elsewhere` (the ticket's last
+    judgement, module docstring "Room elsewhere") that another device had room."""
+    weighed = disk.start_mib(need) if source is None else disk.weighed_mib(source, need)
+    whole = disk.start_mib(need) < need == weighed
+    fewer = "ask for fewer cores, " if cpus > 1 and (whole or reason in (MOVING, INELIGIBLE)) else ""
     advice = f"{fewer}end work VMs you no longer need, or ask again later."
     advice = advice[0].upper() + advice[1:]
     what = (
@@ -2168,7 +2182,7 @@ def waited(
         if reason == MOVING
         else "a device that may take a placed test run (an updated platform device or own device of the organization)"
         if reason == INELIGIBLE
-        else f"{need // 1024} GiB of disk"
+        else f"{weighed // 1024} GiB of disk"
     )
     outcome = " and no device this session may use came free."
     if bound is not None and reason == DISK:

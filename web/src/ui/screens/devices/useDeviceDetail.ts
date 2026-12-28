@@ -14,49 +14,50 @@ import { useAppEnv } from '../../shell/context';
 import { sessionsKey } from '../monitoring/tree';
 import { POLL_MS, type TreeData, useTreeData } from '../monitoring/view';
 
-export interface DeviceDetailData extends TreeData {
+/** What the reads of opened VMs report to. */
+export interface OpenVmReads {
   /** The VMs whose sessions are open: each has its own read (`useVmSessions`). */
   readonly openVms: readonly string[];
   /** Raised for every further read. */
   readonly turn: number;
-  /** Why the newest read failed, null after one that did not. */
-  readonly code: string | null;
   /** Takes the sessions read of a VM. */
   readonly onSessions: (vm: string, read: Entities) => void;
-  readonly onFailed: (error: unknown) => void;
+  readonly onFailed: (vm: string, error: unknown) => void;
+}
+
+export interface DeviceDetailData extends TreeData, OpenVmReads {
+  /** Why the newest read of the device failed, or that of an open VM; null while all of them succeeded. */
+  readonly code: string | null;
 }
 
 const NO_SESSIONS: ReadonlyMap<string, Entities> = new Map();
+const NO_CODES: ReadonlyMap<string, string> = new Map();
 const NO_VMS: readonly string[] = [];
 
-export function useDeviceDetail(org: string, device: string): DeviceDetailData {
-  const { app } = useAppEnv();
-  const [turn, setTurn] = useState(0);
-  const [read, setRead] = useState<Entities | null>(null);
+/** The sessions read of the opened VMs, and per VM why its newest read failed: the answer of one VM says nothing about
+ *  the failure of another. */
+export function useOpenSessions() {
   const [sessions, setSessions] = useState(NO_SESSIONS);
-  const [code, setCode] = useState<string | null>(null);
-  const onFailed = useCallback((error: unknown) => setCode(sendErrorCode(error)), []);
+  const [codes, setCodes] = useState(NO_CODES);
   const onSessions = useCallback((vm: string, found: Entities) => {
     setSessions((before) => new Map(before).set(vm, found));
-    setCode(null);
+    setCodes((before) => (before.has(vm) ? new Map([...before].filter(([other]) => other !== vm)) : before));
   }, []);
+  const onFailed = useCallback(
+    (vm: string, error: unknown) => setCodes((before) => new Map(before).set(vm, sendErrorCode(error))),
+    [],
+  );
+  return { sessions, codes, onSessions, onFailed };
+}
+
+/** The first failure among the open VMs. */
+export const openCode = (openVms: readonly string[], codes: ReadonlyMap<string, string>): string | null =>
+  openVms.map((vm) => codes.get(vm)).find((code) => code !== undefined) ?? null;
+
+/** The tree of the entities a page read, kept live by the `metrics` frames while it stands, with its opened VMs. */
+export function useShownTree(org: string, entities: Entities | null): TreeData & Pick<OpenVmReads, 'openVms'> {
+  const { app } = useAppEnv();
   useEffect(() => app.watchMonitoring(org), [app, org]);
-  useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
-  useEffect(() => {
-    let current = true;
-    loadDevice(app.tasks, org, device, OVERVIEW_LIMIT).then(
-      (found) => {
-        if (!current) return;
-        setRead(found);
-        setCode(null);
-      },
-      (error: unknown) => current && onFailed(error),
-    );
-    return () => {
-      current = false;
-    };
-  }, [app, org, device, turn, onFailed]);
-  const entities = useMemo(() => (read === null ? null : withSessions(read, sessions)), [read, sessions]);
   useEffect(() => showEntities(app.store, org, entities), [app, org, entities]);
   useEffect(() => () => showEntities(app.store, org, null), [app, org]);
   const shown = useStore((state) => state.monitoring.shown, app.store);
@@ -66,26 +67,58 @@ export function useDeviceDetail(org: string, device: string): DeviceDetailData {
     () =>
       input === null
         ? NO_VMS
-        : input.tree.devices
-            .flatMap((node) => node.vms.map((found) => found.vm.vm_id))
+        : [...input.tree.devices.flatMap((node) => node.vms), ...input.tree.vms]
+            .map((found) => found.vm.vm_id)
             .filter((vm) => input.opened.has(sessionsKey(vm))),
     [input],
   );
-  return { ...data, openVms, turn, code, onSessions, onFailed };
+  return { ...data, openVms };
 }
 
-/** Reads the first sessions of an opened VM, again with every `turn` of the detail. */
-export function useVmSessions(org: string, vm: string, data: DeviceDetailData): void {
+export function useDeviceDetail(org: string, device: string): DeviceDetailData {
+  const { app } = useAppEnv();
+  const [turn, setTurn] = useState(0);
+  const [read, setRead] = useState<Entities | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const { sessions, codes, onSessions, onFailed } = useOpenSessions();
+  useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
+  useEffect(() => {
+    let current = true;
+    loadDevice(app.tasks, org, device, OVERVIEW_LIMIT).then(
+      (found) => {
+        if (!current) return;
+        setRead(found);
+        setFailure(null);
+      },
+      (error: unknown) => current && setFailure(sendErrorCode(error)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [app, org, device, turn]);
+  const entities = useMemo(() => (read === null ? null : withSessions(read, sessions)), [read, sessions]);
+  const data = useShownTree(org, entities);
+  return { ...data, turn, code: failure ?? openCode(data.openVms, codes), onSessions, onFailed };
+}
+
+/** Reads the first sessions of an opened VM, again with every `turn` of the page. */
+export function useVmSessions(org: string, vm: string, data: OpenVmReads): void {
   const { app } = useAppEnv();
   const { turn, onSessions, onFailed } = data;
   useEffect(() => {
     let current = true;
     loadVmSessions(app.tasks, org, vm, OVERVIEW_LIMIT).then(
       (found) => current && onSessions(vm, found),
-      (error: unknown) => current && onFailed(error),
+      (error: unknown) => current && onFailed(vm, error),
     );
     return () => {
       current = false;
     };
   }, [app, org, vm, turn, onSessions, onFailed]);
+}
+
+/** The read of an opened VM's sessions: nothing to see of its own. */
+export function OpenVm(props: { readonly org: string; readonly vm: string; readonly data: OpenVmReads }) {
+  useVmSessions(props.org, props.vm, props.data);
+  return null;
 }

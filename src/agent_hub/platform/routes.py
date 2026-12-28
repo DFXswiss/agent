@@ -394,7 +394,7 @@ async def get_fleet(
     (`fleet_store.Copies`).
 
     With `limit` or `part` a part of the same stored answer (`fleet_pages`); `part=queue` reads the device's own report
-    instead, with the same right."""
+    instead, with the same right, and `part=orgs` the memberships of a device the stored answer lists."""
     user = user_of(principal)
     asked = fleet_pages.asked(
         part=part,
@@ -424,6 +424,10 @@ async def get_fleet(
     if outdated and builds.logged != stored.built_at:
         builds.logged = stored.built_at
         LOG.warning("fleet: the stored answer is outdated, it was built for %s", format_time(stored.built_at))
+    if asked is not None and asked.page.part == fleet_pages.ORGS:
+        own = {"built_at": format_time(stored.built_at), "outdated": outdated}
+        orgs = await asyncio.to_thread(fleet_pages.orgs_page, context.pool, stored.view, asked, own)
+        return Response(_json(orgs), media_type="application/json")
     body = await asyncio.to_thread(_fleet_body, stored, asked, now, outdated)
     return Response(body, media_type="application/json")
 

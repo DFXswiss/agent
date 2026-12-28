@@ -93,9 +93,10 @@ BY_HAND: Mapping[str, tuple[str, ...]] = MappingProxyType({"dfxswiss/agent": ("d
 branch as well (`slots.take`)."""
 
 
-def denied(file: str) -> bool:
-    """Whether the hard deny (`DENY`) holds the workflow, whatever the list says."""
-    return DENY.search(file) is not None
+def denied(name: str) -> bool:
+    """Whether the hard deny (`DENY`) holds the workflow file `name`, whatever the list says; a session's re-run asks it
+    of the branch too (`agent_hub.operations.rerun`)."""
+    return DENY.search(name) is not None
 
 
 def of_repo(repo: str, listed: Mapping[str, tuple[Workflow, ...]] = WORKFLOWS) -> tuple[Workflow, ...]:

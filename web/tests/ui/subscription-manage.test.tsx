@@ -12,6 +12,7 @@ import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscr
 import { STATUS_TONE } from '../../src/ui/subscriptions/SubscriptionCard';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { setPhase } from '../../src/core/store/slices/session';
+import { programBody } from '../core/credentials/manage-hub';
 import { body, ORG, reading, type SubHub, world } from '../core/credentials/sub-hub';
 import { mount } from './chat-world';
 
@@ -148,6 +149,22 @@ describe('Manage subscriptions: the landing page', () => {
     expect(screen.queryByTestId('submanage.overview.show-all')).toBeNull();
     expect(screen.queryByTestId('submanage.order')).toBeNull();
     expect(within(figure('waiting')).getByText('0')).toHaveAttribute('data-tone', 'neutral');
+  });
+
+  it('keeps the way to a valid subscription behind ten that no one can name', async () => {
+    await page('/subscriptions/manage', async (hub) => {
+      await hub.add(id(0), body({ name: 'Valid' }));
+      for (let index = 1; index <= 10; index += 1)
+        await hub.add(id(index), { email: null, kind: 'setup_token', name: `Nameless ${index}` });
+      const list = hub.list.bind(hub);
+      // the hub says that it holds no address of any of them
+      hub.list = () => ({ ...list(), own_addresses: [] });
+    });
+    const all = await screen.findByTestId('submanage.overview.show-all');
+    await waitFor(() => expect(all).toHaveTextContent('Show all 11'));
+    expect(screen.queryByTestId('submanage.empty')).toBeNull();
+    fireEvent.click(all);
+    expect(await screen.findByTestId(`subcard.${id(0)}`)).toBeVisible();
   });
 
   it('gives every state its tone', () => {
@@ -312,7 +329,7 @@ describe.each([
     expect(screen.getByTestId('submanage.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getByTestId(`subcard.${id(0)}`)).toBeVisible();
     hub.failGet.clear();
-    t.client.on('GET /v1/me/subscriptions', () => hub.list());
+    t.client.on(OWN_LIST, () => ({ ...hub.list(), total: 2 }));
     fireEvent.click(screen.getByTestId('submanage.retry'));
     await counted(2);
     await waitFor(() => expect(screen.queryByTestId('submanage.failed')).toBeNull());
@@ -399,7 +416,7 @@ describe('Manage subscriptions: while the list is read', () => {
     await screen.findByTestId('submanage.list');
     await counted(2);
     const { until, release } = late();
-    if (slow === null) t.client.on(OWN_LIST, () => until.then(() => hub.list()));
+    if (slow === null) t.client.on(OWN_LIST, () => until.then(() => ({ ...hub.list(), total: 2 })));
     else hub.heldGet.set(id(slow), until);
     fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
     await waitFor(() => expect(figure('all')).toHaveTextContent(/^Subscriptions–$/));
@@ -465,7 +482,7 @@ describe('Manage subscriptions: while the list is read', () => {
     const { t, hub } = await page(view.path, fill, watched);
     await waitFor(() => expect(number()).toMatch(/2/));
     const { until, release } = late();
-    t.client.on(OWN_LIST, () => until.then(() => hub.list()));
+    t.client.on(OWN_LIST, () => until.then(() => ({ ...hub.list(), total: 2 })));
     const retry = await screen.findByTestId('submanage.retry');
     seen = [];
     fireEvent.click(retry);
@@ -568,6 +585,30 @@ describe('Manage subscriptions: while the list is read', () => {
     const use = { pool: false, orgs: [t.org] };
     expect(hub.puts.map((put) => put.body.use)).toEqual([use]);
     expect(await hub.opened(id(0))).toEqual({ ...login, use });
+  });
+
+  it.each(PROVIDERS)('shows a use for the own sessions as that, never as an organization ($provider)', async (one) => {
+    const { t, hub } = await page('/subscriptions/manage', (hub) => {
+      const own = { email: 'open@example.com', use: { pool: false, orgs: [hub.t.me.id] } };
+      const login = one.provider === 'claude' ? body(own) : programBody(own);
+      return hub.add(id(0), login, { kind: `${one.provider}_subscription` });
+    });
+    await counted(1);
+    const card = choose(0, 'use');
+    expect(card.getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
+    expect(card.getByTestId('subuse.own-sessions')).toBeChecked();
+    expect(card.getByLabelText('Your own sessions')).toBe(card.getByTestId('subuse.own-sessions'));
+    expect(card.queryByTestId(`subuse.org.${t.me.id}`)).toBeNull();
+    // another choice leaves them as they are
+    fireEvent.click(card.getByTestId(`subuse.org.${t.org}`));
+    fireEvent.click(card.getByTestId('subuse.save'));
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
+    expect(await useOf(hub)).toEqual({ pool: false, orgs: [t.me.id, t.org].sort() });
+    expect(card.getByTestId('subuse.own-sessions')).toBeChecked();
+    // and only the person takes them away
+    fireEvent.click(card.getByTestId('subuse.own-sessions'));
+    fireEvent.click(card.getByTestId('subuse.save'));
+    await waitFor(async () => expect(await useOf(hub)).toEqual({ pool: false, orgs: [t.org] }));
   });
 
   it.each(PROVIDERS)('says on the card that a use was not saved, its form closed ($provider)', async ({ provider }) => {

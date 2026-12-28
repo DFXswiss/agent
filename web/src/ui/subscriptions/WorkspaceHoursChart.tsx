@@ -57,7 +57,8 @@ interface Read {
 export function useWorkspaceHours(org: string | null, range: HistoryRange) {
   const { app } = useAppEnv();
   const [found, setFound] = useState<Read | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // the failure belongs to its organization and range as the hours do: another one never shows it
+  const [failed, setFailed] = useState<{ readonly key: string; readonly code: string } | null>(null);
   const [round, setRound] = useState(0);
   const key = `${org ?? ''} ${range.id}`;
   useEffect(() => {
@@ -67,16 +68,20 @@ export function useWorkspaceHours(org: string | null, range: HistoryRange) {
       REFRESH_MS,
       (hours) => {
         setFound({ key, hours });
-        setError(null);
+        setFailed(null);
       },
-      (failure) => setError(requestErrorCode(failure)),
+      (failure) => setFailed({ key, code: requestErrorCode(failure) }),
     );
   }, [app, org, range, key, round]);
   const reload = useCallback(() => {
-    setError(null);
+    setFailed(null);
     setRound((value) => value + 1);
   }, []);
-  return { read: found !== null && found.key === key ? found.hours : null, error, reload };
+  return {
+    read: found !== null && found.key === key ? found.hours : null,
+    error: failed !== null && failed.key === key ? failed.code : null,
+    reload,
+  };
 }
 
 export type WorkspaceHoursState = ReturnType<typeof useWorkspaceHours>;

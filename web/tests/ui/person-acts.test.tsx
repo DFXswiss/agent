@@ -47,6 +47,8 @@ async function shown(
     locale = 'en' as 'en' | 'de',
     onPlaces = undefined as ((places: unknown) => void) | undefined,
     account = 'device_flow' as string | null,
+    /** What the page asks for at once, set up before it is opened: it asks for it once per visit. */
+    before = undefined as ((t: TaskWorld) => unknown) | undefined,
   } = {},
 ) {
   const t = await taskWorld();
@@ -62,6 +64,7 @@ async function shown(
   if (unopened) t.client.on('GET /v1/me/credentials/github', () => ({ record: null }));
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET ${actsRoute(t)}`, typeof answer === 'function' ? (answer as () => unknown) : () => answer);
+  await before?.(t);
   mount(t, [{ path: '/', element: <PersonActs pull={PULL} {...(onPlaces && { onPlaces })} /> }], '/', locale);
   return t;
 }
@@ -303,10 +306,13 @@ describe('a pull request whose repository the hub does not keep', () => {
     const start = async (valid: boolean) => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       let page = { ...unreadPage(), right: unproven };
-      const t = await shown(() => page);
-      const { device } = await withExecutor(t);
-      const taken = withProof(t, device, valid);
-      t.client.on(pullsRoute(t), () => page);
+      let taken: string[] = [];
+      const before = async (world: TaskWorld) => {
+        const { device } = await withExecutor(world);
+        taken = withProof(world, device, valid);
+        world.client.on(pullsRoute(world), () => page);
+      };
+      const t = await shown(() => page, { before });
       return { t, taken, turn: (next: typeof page) => (page = next) };
     };
 
@@ -416,6 +422,51 @@ describe('an act', () => {
     expect(orders(t).map((body) => (body.passed_over as unknown[]).length)).toEqual([2, 3]);
   });
 
+  it('shows ten conditions at a time and waits until the person opened every page', async () => {
+    const names = (count: number) => Array.from({ length: count }, (_, place) => `failed: platform / job-${place}`);
+    const conditions = names(12);
+    const t = await shown(actsPage({ acts: [{ act: 'merge', refusal: null, conditions }] }));
+    await withExecutor(t);
+    const open = names(21);
+    t.client.on(`POST ${actsRoute(t)}`, () => {
+      throw new HubError('conflict', 409, { reason: 'conditions_changed', open_conditions: open });
+    });
+    fireEvent.click(await screen.findByTestId('acts.do.merge'));
+    const confirm = await screen.findByTestId('acts.dialog.confirm');
+    const codes = () => screen.getAllByTestId('acts.dialog.conditions.item').map((item) => item.dataset.code);
+    const range = () => screen.getByTestId('acts.dialog.conditions.range').textContent;
+    const next = () => screen.getByTestId('acts.dialog.conditions.next');
+    expect(codes()).toEqual(conditions.slice(0, 10));
+    expect(range()).toBe('1–10 of 12');
+    expect(confirm).toBeDisabled();
+    expect(screen.getByTestId('acts.dialog.conditions.unseen')).toHaveTextContent('Look at every condition first');
+    expect(screen.getByTestId('acts.dialog.conditions.back')).toBeDisabled();
+    fireEvent.click(next());
+    expect(codes()).toEqual(conditions.slice(10));
+    expect(range()).toBe('11–12 of 12');
+    expect(next()).toBeDisabled();
+    expect(confirm).toBeEnabled();
+    expect(screen.queryByTestId('acts.dialog.conditions.unseen')).toBeNull();
+    // back on the first page everything was seen still
+    fireEvent.click(screen.getByTestId('acts.dialog.conditions.back'));
+    expect(codes()).toHaveLength(10);
+    expect(confirm).toBeEnabled();
+    // a longer list starts anew: every page of it is opened before it is confirmed
+    fireEvent.click(confirm);
+    expect(await screen.findByTestId('acts.dialog.error')).toHaveTextContent('More is open than the list showed');
+    expect(range()).toBe('1–10 of 21');
+    expect(confirm).toBeDisabled();
+    fireEvent.click(next());
+    expect(confirm).toBeDisabled();
+    fireEvent.click(next());
+    expect(codes()).toEqual(open.slice(20));
+    expect(confirm).toBeEnabled();
+    t.client.on(`POST ${actsRoute(t)}`, () => ({ act: actRow(t.me.id, { passed_over: open }) }));
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByTestId('acts.dialog')).toBeNull());
+    expect(orders(t).map((body) => (body.passed_over as unknown[]).length)).toEqual([12, 21]);
+  });
+
   it('says every other refusal in words: no executor, a reason of the hub, a code alone', async () => {
     const t = await shown(actsPage());
     const refused = async (words: string) => {
@@ -455,7 +506,9 @@ describe('an act', () => {
   it('offers the methods the repository allows, and the ones a refusal names', async () => {
     const merge = { act: 'merge', refusal: null, conditions: [] };
     const read = outside({ methods: ['merge', 'rebase'], method: 'merge' });
-    const t = await shown(actsPage({ acts: [merge], outside: read }));
+    const page = actsPage({ acts: [merge], outside: read });
+    // the last read of the hub is over, so the page asks for a new one
+    const t = await shown(page, { before: (world) => world.client.on(pullsRoute(world), () => page) });
     await withExecutor(t);
     const options = () =>
       within(screen.getByTestId('acts.dialog.method'))
