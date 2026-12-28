@@ -5569,6 +5569,7 @@ Pipeline for every `request_operation`:
    (`agent-runner operations drain`, §1.2, ADR-618): the marker is checked in the transaction that would set
    `executing`, under the drain's shared advisory lock, and a held operation stays `accepted` (`drain_held` in the log,
    once) until the drain ends.
+   A `test.run` is never held by a drain (`drain.UNHELD`): a restart does not end it.
    An operation found `executing` after a restart ends `timeout`, but one of `drain.RESUMABLE` (`test.run`, `subagent.request`, `subagent.instruct`) is taken up again on the attempt it was in ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
    `duplicate` → load
    the original's `operation.result` (if the original is not final yet: wait within the MCP wait time, else return
