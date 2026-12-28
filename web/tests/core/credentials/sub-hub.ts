@@ -181,7 +181,9 @@ export class SubHub {
     );
     const address = sent.address ?? row?.address ?? null;
     const version = header.version as number;
-    this.rows.set(id, { primary: false, record: body.record, version, reading: null, address, uses: use });
+    // whatever it was before, a record written with its use is one like any other (ADR-1882, 2026-12-28)
+    const kept = row?.kind !== undefined && { kind: row.kind };
+    this.rows.set(id, { primary: false, record: body.record, version, reading: null, address, uses: use, ...kept });
     return { version: header.version };
   }
 
