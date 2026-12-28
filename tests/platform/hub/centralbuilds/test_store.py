@@ -155,8 +155,10 @@ def test_an_order_whose_fixed_task_has_no_main_session_or_is_gone_is_left_out(ex
         assert store.with_owners(connection, []) == []
 
 
-def _decide(desk: Desk, connection: psycopg.Connection[Any], heads: dict[str, store.Read]) -> store.Changes:
-    return store.decide(connection, root_public(), heads, desk.hub.clock(), ONLINE_SECONDS)
+def _decide(
+    desk: Desk, connection: psycopg.Connection[Any], heads: dict[str, store.Read], *, ordering: bool = True
+) -> store.Changes:
+    return store.decide(connection, root_public(), heads, desk.hub.clock(), ONLINE_SECONDS, ordering=ordering)
 
 
 def _rows(connection: psycopg.Connection[Any]) -> list[tuple[str, str | None, int]]:
@@ -447,6 +449,72 @@ def test_a_placed_build_whose_fixed_task_lost_its_main_sessions_ends_no_owner(
         _decide(desk, connection, {})
         assert _rows(connection)[-1][:2] == ("error", store.NO_OWNER)
         assert _last_audit(connection)["reason"] == "no_owner"
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_a_waiting_build_is_started_only_while_the_hub_orders(
+    external: bool, desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    """The switch `central_builds` off (`ordering` false): the waiting build of a branch rule or an external one keeps
+    its row, without a further reason, though an executor could take it; on again, the next pass starts it."""
+    if external:
+        wired[0] = {**item(), "rule": EXTERNAL_RULE}
+    with records(executor, *(() if external else BOTH)) as connection:
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)}, ordering=False)
+        assert _rows(connection) == [("waiting", None, 1)]  # an external one names no missing socket either
+        record_features(connection, executor.id, [store.FEATURE, store.SOCKET_FEATURE])
+        changes = _decide(desk, connection, {}, ordering=False)
+        assert (changes.rows, changes.told) == (0, set())
+        assert store.executor_orders(connection, UUID(executor.id)) == []
+        assert _decide(desk, connection, {}).told == {executor.id}
+        assert _rows(connection) == [("waiting", None, 1), ("judge", None, 2)]
+
+
+def test_a_waiting_build_of_a_removed_rule_ends_while_the_hub_orders_nothing(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    with records(executor, *BOTH) as connection:
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)}, ordering=False)
+        wired[0] = item(2, removed=True)
+        _decide(desk, connection, {}, ordering=False)
+        assert _rows(connection)[-1][:2] == ("superseded", store.RULE_REMOVED)
+
+
+def test_a_running_build_is_finished_while_the_hub_orders_nothing(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The switch goes off while the build is judged: its step is ordered again after `unreachable`, it is placed, built
+    and published, and nothing follows it."""
+    _room(monkeypatch, runner)
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        now, me = desk.hub.clock(), UUID(executor.id)
+        [first] = store.executor_orders(connection, me)
+        build = str(first["build_id"])
+        # from here on the switch is off
+        store.step_report(connection, me, build, step="judge", outcome="unreachable", reason=None, now=now)
+        _decide(desk, connection, {}, ordering=False)
+        [again] = store.executor_orders(connection, me)
+        assert (again["build_id"], again["step"], again["attempt"]) == (build, "judge", 1)
+        store.step_report(connection, me, build, step="judge", outcome="build", reason=None, now=now)
+        store.step_report(connection, me, build, step="fetch", outcome="fetched", reason=None, now=now)
+        assert _decide(desk, connection, {}, ordering=False).told >= {runner.id}
+        assert [order["build_id"] for order in store.device_orders(connection, UUID(runner.id))] == [build]
+        built = {"outcome": "built", "size": 9, "sha256": "c" * 64}
+        assert store.device_report(connection, UUID(runner.id), build, built, now) == {"state": "upload"}
+        _decide(desk, connection, {}, ordering=False)
+        store.step_report(connection, me, build, step="publish", outcome="received", reason=None, now=now)
+        store.step_report(connection, me, build, step="publish", outcome="published", reason=None, now=now)
+        assert _rows(connection)[-1][0] == "published"
+        assert _decide(desk, connection, {}, ordering=False).rows == 0
+        assert store.executor_orders(connection, me) == []
 
 
 @pytest.mark.parametrize("digest", [False, True])

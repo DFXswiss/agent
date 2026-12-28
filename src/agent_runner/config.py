@@ -113,11 +113,13 @@ TOKEN_FILE_NAMES = ("OPERATOR_SUBSCRIPTION_DIR", "OPERATOR_SUBSCRIPTION_ORGS")
 files: a further subscription with `use: pool`. The runner reads and deletes no file there."""
 TOKEN_FILES_REPLACED = "replaced_by_further_subscription_use_pool"
 """What the line at the start and `doctor` name in the place of a token file."""
-RETIRED_NAMES = ("POOL_SIZE", "VM_DISK_GIB", *TOKEN_FILE_NAMES)
+RETIRED_NAMES = ("POOL_SIZE", "VM_DISK_GIB", "CENTRAL_BUILDS", *TOKEN_FILE_NAMES)
 """Former settings that are no longer read: a set one is accepted (no `config_invalid`, so an old `runner.env` or plist
 still starts), listed in `Config.ignored` and reported once at the daemon's start. `VM_DISK_GIB`: the disk of every VM
 is 15 GiB per core (`agent_runner.vm_size`, ADR-1085 D3), the golden's the disk of one package. `POOL_SIZE`: the warm
-pools are the hub's decision (`pool`, ADR-820). `TOKEN_FILE_NAMES`: the operator's token files."""
+pools are the hub's decision (`pool`, ADR-820). `CENTRAL_BUILDS`: whether image builds are ordered is the hub's decision
+(its feature switch `central_builds`), and a central executor takes them with its archive channel
+(`agent_runner.central.buildrun.configured`). `TOKEN_FILE_NAMES`: the operator's token files."""
 OPERATOR_ROOT_VALUES: Mapping[str, bool] = {"on": True, "off": False}
 """The explicit values of the former `GUEST_OPERATOR_ROOT` (`Config.moved_operator_root`)."""
 MOVED_TO_HUB = (
@@ -202,8 +204,6 @@ NAMES = (
     # The archive channel's own TLS front (D-538-6, ADR-538 section 4c point 4)
     "ARCHIVE_LISTEN",
     "ARCHIVE_TLS",
-    # The image builds of a central executor (ADR-538 section 4c)
-    "CENTRAL_BUILDS",
     # The secrets socket of the executor's own device: the credentials of the external image rules (amendment of #1632)
     "BUILD_CREDENTIALS_SOCKET",
     # DFX model access on own hardware (ADR-081 section 7)
@@ -334,9 +334,6 @@ class Config:
     archive_tls: Path | None = None
     """`ARCHIVE_TLS`: the directory with the certificate chain `cert.pem` and the private key `key.pem` of the archive
     channel's TLS front for the name of `ARCHIVE_URL` (`agent_runner.central.archive.tls_context`)."""
-    central_builds: bool = False
-    """`CENTRAL_BUILDS=on`: this central executor carries out the image builds the hub orders (ADR-538 section 4c,
-    `agent_runner.central.buildrun`); it announces `central.builds` only while its archive channel is set up too."""
     build_credentials_socket: Path | None = None
     """`BUILD_CREDENTIALS_SOCKET`: the secrets socket of this central executor's own device, where an external image
     rule's credentials are read at each step (`agent_runner.central.credsocket`; DFX's per-device age and YubiKey
@@ -719,7 +716,6 @@ def load_config(
         **_relay(raw, device_kind, test_mode),
         archive_url=_archive_url(raw("ARCHIVE_URL"), device_kind),
         **_archive_channel(raw, device_kind),
-        central_builds=_central_builds(raw, device_kind),
         build_credentials_socket=_credentials_socket(raw, device_kind),
     )
 
@@ -775,15 +771,6 @@ def _archive_channel(raw: Callable[[str], str], device_kind: str | None) -> _Arc
     if not host or not port.isdigit() or not 1 <= int(port) <= 65535:
         raise RunnerError("config_invalid", "ARCHIVE_LISTEN")
     return {"archive_listen": (host, int(port)), "archive_tls": _absolute(tls, "ARCHIVE_TLS")}
-
-
-def _central_builds(raw: Callable[[str], str], device_kind: str | None) -> bool:
-    """`CENTRAL_BUILDS`: `on` or unset, never on a device of an organization (the central executor is a platform
-    device, ADR-538 section 4c)."""
-    value = raw("CENTRAL_BUILDS")
-    if value not in ("", "on") or (value == "on" and device_kind == "org"):
-        raise RunnerError("config_invalid", "CENTRAL_BUILDS")
-    return value == "on"
 
 
 def _credentials_socket(raw: Callable[[str], str], device_kind: str | None) -> Path | None:
@@ -887,7 +874,6 @@ def environment(config: Config) -> dict[str, str]:
         if config.archive_listen is None
         else f"{config.archive_listen[0]}:{config.archive_listen[1]}",
         "ARCHIVE_TLS": None if config.archive_tls is None else str(config.archive_tls),
-        "CENTRAL_BUILDS": "on" if config.central_builds else None,
         "BUILD_CREDENTIALS_SOCKET": None
         if config.build_credentials_socket is None
         else str(config.build_credentials_socket),

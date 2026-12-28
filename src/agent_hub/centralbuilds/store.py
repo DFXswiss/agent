@@ -48,6 +48,13 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
 A waiting or placing build of a rule that was removed ends `superseded` with the reason `rule_removed`; a build that
 runs at the executor or the device runs on, and the executor refuses an order of a removed rule (`rule_stale`).
 
+**The switch** `central_builds` (`agent_hub.features.CENTRAL_BUILDS`; `ordering` of `decide`). While it is off the hub
+orders no new build, of a branch rule or an external one: the job hands the pass no head, so point 2 makes no build, and
+point 3 starts no waiting one. A waiting build keeps its row, without a further reason, until the switch is on again or
+its rule is removed. A build that runs (`loop.RUNNING`) is finished as with the switch on, as a newer head never stops
+it either: points 1, 4 and 5 and its reports go on, and a build that ends then is not judged again before the switch is
+on.
+
 **Orders.** The executor reads its running builds in `central.builds` of its desired state (`executor_orders`): the
 build, the rule's item of the build's version as the root signed it, the head, the state and the step it orders with
 the attempt (the retries so far), and while a device works on it the device and the placement. Next to them it reads
@@ -113,7 +120,7 @@ from agent_hub.scheduler import diskroom
 
 Connection = psycopg.Connection[Any]
 FEATURE = "central.builds"
-"""Announced by a central executor whose setting of the builds is set and whose archive channel is set up."""
+"""Announced by a central executor whose archive channel is set up (`agent_runner.central.buildrun.configured`)."""
 SOCKET_FEATURE = "central.builds.socket"
 """Announced next to `FEATURE` by an executor whose secrets socket for the external rules is set up
 (`agent_runner.central.buildrun.socket_ready`): the one signal by which an external rule gets its executor."""
@@ -736,24 +743,37 @@ def _losses(
 
 
 def decide(
-    connection: Connection, root_key: bytes, heads: Mapping[str, Read], now: datetime, online_seconds: int
+    connection: Connection,
+    root_key: bytes,
+    heads: Mapping[str, Read],
+    now: datetime,
+    online_seconds: int,
+    *,
+    ordering: bool = True,
 ) -> Changes:
     """One pass of the loop over what the job read (module docstring). Its audit rows are kept and appended together
     last (`agent_hub.audit.chain.held`), so the pass takes the audit lock only at its end (module docstring,
     **Locks**). While another pass runs (a second hub process) it writes nothing and leaves the builds to that pass and
-    the job's next one: both decide from the same rows, so it never waits for it."""
+    the job's next one: both decide from the same rows, so it never waits for it. `ordering` false (module docstring,
+    **The switch**): no waiting build is started, and the job hands no `heads`."""
     if not lock(connection):
         LOG.info("centralbuilds.loop pass left to the pass that runs")
         return Changes()
     with audit_kept(connection):
-        changes = _pass(connection, root_key, heads, now, online_seconds)
+        changes = _pass(connection, root_key, heads, now, online_seconds, ordering=ordering)
     if not changes.rows:
         recorder.unchanged()
     return changes
 
 
 def _pass(
-    connection: Connection, root_key: bytes, heads: Mapping[str, Read], now: datetime, online_seconds: int
+    connection: Connection,
+    root_key: bytes,
+    heads: Mapping[str, Read],
+    now: datetime,
+    online_seconds: int,
+    *,
+    ordering: bool,
 ) -> Changes:
     rules = views(connection)
     found_builds = _newest(connection, rules)
@@ -778,7 +798,7 @@ def _pass(
         last = current if current is not None and current.state in loop.ENDED else None
         for row in loop.on_head(rule.loop_rule(), found.head, active, last, str(uuid7())):
             changes.put(builds, rule.id, row)  # a report that holds or changed the active build: the next pass judges
-    own = _advance(connection, rules, builds, executors, changes=changes)
+    own = _advance(connection, rules, builds, executors, changes=changes, ordering=ordering)
     for rule_id, build in sorted(builds.items()):
         again = loop.retry(build)
         if again is not None:  # step 5: the step reported `unreachable` is ordered again now, not at the report
@@ -807,10 +827,12 @@ def _advance(
     executors: list[UUID],
     *,
     changes: Changes,
+    ordering: bool,
 ) -> dict[str, RuleView | None]:
-    """Step 3 of the module docstring and the ends before step 4: a waiting build to its executor, a build of a removed
-    rule or of a task without owners ended - kept (`Changes.put`), without a lock. Answers the own rule version of every
-    placing and placed build, which the placements at the pass's end use (`_place`)."""
+    """Step 3 of the module docstring and the ends before step 4: a waiting build to its executor (only while the hub is
+    `ordering`), a build of a removed rule or of a task without owners ended - kept (`Changes.put`), without a lock.
+    Answers the own rule version of every placing and placed build, which the placements at the pass's end use
+    (`_place`)."""
     own = _versions_of(  # the build's own rule version, as its device order names it (`device_orders`), not the newest
         connection,
         rules,
@@ -835,7 +857,7 @@ def _advance(
         elif build.state == loop.PLACING:
             if owned[rule_id] not in held:  # nobody would bear its VM: never placed (`with_owners`)
                 changes.put(builds, rule_id, loop.ended(build, loop.ERROR, NO_OWNER))
-        else:
+        elif ordering:
             # a build the pass read running counts too, as the pass may keep none of its rows (`Changes.commit`)
             others = [other for key, other in (*builds.items(), *changes.first.items()) if key != rule_id]
             started = _started(connection, build, view, executors, others)

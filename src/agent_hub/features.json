@@ -672,6 +672,14 @@
         "prd": true,
         "local": true
       }
+    },
+    "central_builds": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

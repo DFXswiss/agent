@@ -498,6 +498,10 @@
         "org_kas": {
           "type": "boolean",
           "description": "ADR-418 and ADR-1892 as amended on 2026-12-23: the KAS login of the mail provider belongs to the organization - every active admin stores, reads, reveals and removes the organization's one kas record and moves an own kas record from before to it (GET, PUT and DELETE /v1/orgs/{org}/kas, POST /v1/orgs/{org}/kas/reveal and /kas/move), and a user's PUT /v1/me/credentials/kas is 403 forbidden with reason org_owned; off, nothing new is stored, moved or shown - the routes do not exist and a user stores a kas record as before - while an organization's kas record stored while it was on stays stored, listed in program_records, sealed again by every rotation and kept from sessions; absent from a hub older than the feature, which a client reads as off"
+        },
+        "central_builds": {
+          "type": "boolean",
+          "description": "ADR-538 section 4c (contracts/changes/CENTRAL-BUILDS-SWITCH.md): the hub orders the central image builds of the build rules, of branch rules and external rules alike; off, it reads no branch head for them, makes no build and starts no waiting one, while a build that runs already is finished; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

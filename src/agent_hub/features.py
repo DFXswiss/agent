@@ -638,6 +638,15 @@ went stale. All twelve request paths that count the occupancy have their own tim
 `tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes are
 marked `timing` and run in the heavy test runs of their directories (`tests/platform/heavy-suites.json`), whose last
 results docs/platform/test-results.csv holds; figures of some of them stand in docs/platform/hub-call-inventory."""
+CENTRAL_BUILDS = "central_builds"
+"""The hub orders the central image builds of the build rules (ADR-538 section 4c, `agent_hub.centralbuilds`), of branch
+rules and external rules alike: the job `centralbuilds.loop` reads the head of each rule's branch, makes builds of new
+heads and starts the waiting ones on a central executor. Off, it reads no head, makes no build and starts no waiting
+one, which stays `waiting`; a build that runs already (`loop.RUNNING`, from `judge` to `publish`) is finished, its
+placement, its retries and its reports included, and the rules, the builds and the published images stay stored and
+listed. Switched on again, the next pass judges the current heads. An executor also needs its archive channel
+(`agent_runner.central.buildrun.configured`), whatever this switch says. The images of the VMs have a switch of their
+own (`CENTRAL_IMAGES`). No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -723,6 +732,7 @@ FEATURES = (
     CENTRAL_IMAGES,
     ORG_KAS,
     ORG_PROGRAM_SUBSCRIPTIONS,
+    CENTRAL_BUILDS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

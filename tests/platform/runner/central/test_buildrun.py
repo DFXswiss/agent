@@ -1,5 +1,6 @@
-"""The central executor's pass of the image builds (ADR-538 section 4c; `agent_runner.central.buildrun`): the setting
-and the feature, the GitHub reads with the narrowed installation token, the registry of a rule and the reports."""
+"""The central executor's pass of the image builds (ADR-538 section 4c; `agent_runner.central.buildrun`): the archive
+channel and the feature, the GitHub reads with the narrowed installation token, the registry of a rule and the
+reports."""
 
 from __future__ import annotations
 
@@ -230,27 +231,20 @@ def test_an_external_rule_takes_its_credentials_from_the_socket_only(
         buildrun.socket_access(SimpleNamespace(config=SimpleNamespace()), EXTERNAL_RULE)
 
 
-def test_the_setting() -> None:
-    def raw(value: str) -> Any:
-        return lambda name: value if name == "CENTRAL_BUILDS" else ""
-
-    assert config._central_builds(raw(""), "platform") is False
-    assert config._central_builds(raw("on"), "platform") is True
-    assert config._central_builds(raw("on"), None) is True  # before enrollment the kind is not known yet
-    for value, kind in (("yes", "platform"), ("on", "org")):
-        with pytest.raises(RunnerError, match="CENTRAL_BUILDS"):
-            config._central_builds(raw(value), kind)
-
-
-def test_the_feature_needs_the_setting_and_the_channel(monkeypatch: pytest.MonkeyPatch) -> None:
-    context = SimpleNamespace(config=SimpleNamespace(central_builds=True))
-    assert not buildrun.configured(context)
-    monkeypatch.setattr(buildseams, "channel_ready", lambda context: True)
+def test_the_feature_needs_the_archive_channel_alone(tmp_path: Path) -> None:
+    """Fail closed: `central.builds` is announced only while the archive channel is set up and its TLS material loads;
+    no setting of the builds is needed beside it."""
+    channel = {"archive_url": "https://archive.example", "archive_listen": ("127.0.0.1", 0), "archive_tls": tmp_path}
+    context = SimpleNamespace(config=SimpleNamespace(**channel))
+    for without in (SimpleNamespace(config=None), context):  # no channel at all, and one without its TLS material
+        assert not buildrun.configured(without)
+        assert builds.FEATURE not in ws.features(without)
+    tls_material(tmp_path)
     assert buildrun.configured(context)
-    assert not buildrun.configured(SimpleNamespace(config=SimpleNamespace(central_builds=False)))
-    monkeypatch.setattr(buildrun, "configured", lambda context: True)
-    assert builds.FEATURE in ws.features(SimpleNamespace(config=None))
-    assert builds.SOCKET_FEATURE not in ws.features(SimpleNamespace(config=None))  # no socket set
+    assert builds.FEATURE in ws.features(context)
+    assert builds.SOCKET_FEATURE not in ws.features(context)  # no socket set
+    for missing in ("archive_url", "archive_listen"):
+        assert builds.FEATURE not in ws.features(SimpleNamespace(config=SimpleNamespace(**{**channel, missing: None})))
 
 
 def test_the_socket_feature_needs_the_builds_and_a_safe_socket(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -375,8 +369,8 @@ class Hub:
 
 
 def _context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub) -> Any:
-    context = SimpleNamespace(config=SimpleNamespace(central_builds=True, home=tmp_path))
-    monkeypatch.setattr(buildrun, "configured", lambda found: True)
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
+    monkeypatch.setattr(buildseams, "channel_ready", lambda found: True)
     monkeypatch.setattr(role, "acting", lambda found, desired: True)
     monkeypatch.setattr(cache, "_sync", lambda found: SimpleNamespace(client=hub))
     return context
@@ -436,10 +430,14 @@ def test_the_report_of_an_external_image_names_its_digest_and_tag(
 
 
 def test_the_pass_serves_the_channel_with_its_orders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-
+    """The listener starts with the archive channel alone (the real `buildseams.channel_ready`), without any setting of
+    the builds."""
+    ready = buildseams.channel_ready
     tls_material(tmp_path / "tls")
     hub = Hub()
     context = _context(tmp_path, monkeypatch, hub)
+    monkeypatch.setattr(buildseams, "channel_ready", ready)
+    context.config.archive_url = "https://archive.example"
     context.config.archive_listen, context.config.archive_tls = ("127.0.0.1", 0), tmp_path / "tls"
     context.config.platform_root_key = _root_context().config.platform_root_key
     device = SimpleNamespace(device_id="01a27e33-0000-7000-8000-0000000000e1")
@@ -466,14 +464,23 @@ def test_the_pass_serves_the_channel_with_its_orders(tmp_path: Path, monkeypatch
         kept.server.stop()
 
 
-def test_the_pass_needs_a_desired_state_the_setting_and_the_role(
+def test_the_pass_needs_a_desired_state_the_channel_and_the_role(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hub = Hub()
-    context = SimpleNamespace(config=SimpleNamespace(central_builds=False, home=tmp_path))
+    served: list[Any] = []
+    context = _context(tmp_path, monkeypatch, Hub())
+    monkeypatch.setattr(buildrun, "serve", lambda found, kept, orders: served.append(orders))
+    desired: dict[str, Any] = {"central": {"builds": []}}
     _step(context, None)
-    _step(context, {"central": {}})
-    assert hub.posted == []
+    monkeypatch.setattr(buildseams, "channel_ready", lambda found: False)
+    _step(context, desired)
+    monkeypatch.setattr(buildseams, "channel_ready", lambda found: True)
+    monkeypatch.setattr(role, "acting", lambda found, wanted: False)
+    _step(context, desired)
+    assert served == []
+    monkeypatch.setattr(role, "acting", lambda found, wanted: True)
+    _step(context, desired)
+    assert served == [[]]
 
 
 def test_the_pass_serves_and_keeps_the_spool_off_the_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -603,4 +610,4 @@ def test_a_device_with_a_ci_area_builds_central_images(tmp_path: Path, monkeypat
     found = ws.features(context)
     assert ws.CI_CHECKS in found
     assert ws.CENTRAL_BUILD in found
-    assert builds.FEATURE not in found  # the executor's feature needs the setting and the channel
+    assert builds.FEATURE not in found  # the executor's feature needs its archive channel

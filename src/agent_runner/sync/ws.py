@@ -480,7 +480,7 @@ def features(context: Any) -> tuple[str, ...]:
     from agent_runner.central import buildrun, builds  # noqa: PLC0415 - the central area imports the sync area
 
     if buildrun.configured(context):
-        found.append(builds.FEATURE)  # ADR-538 section 4c point 9: the setting and the archive channel
+        found.append(builds.FEATURE)  # ADR-538 section 4c point 9: its archive channel is set up
     if buildrun.socket_ready(context):
         found.append(builds.SOCKET_FEATURE)  # section 4c point 11: the secrets socket of the external rules
     found.extend(CENTRAL_FEATURES)

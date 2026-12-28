@@ -117,6 +117,7 @@ ALL = frozenset(
         "central_images",
         "org_kas",
         "org_program_subscriptions",
+        "central_builds",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -251,6 +252,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "central_images",
         "org_kas",
         "org_program_subscriptions",
+        "central_builds",
     )
     assert features.HUB_SELF_MERGE == "hub_self_merge"
     assert features.HUB_SELF_MERGE not in features.KIND_FEATURES.values()
@@ -275,6 +277,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.ROUNDS_FROM_HUB not in features.KIND_FEATURES.values()
     assert features.CENTRAL_IMAGES == "central_images"
     assert features.CENTRAL_IMAGES not in features.KIND_FEATURES.values()
+    assert features.CENTRAL_BUILDS == "central_builds"
+    assert features.CENTRAL_BUILDS not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ANYWHERE == "work_vm_anywhere"
     assert features.WORK_VM_ANYWHERE not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -500,8 +504,8 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, central_images,"
-            " child_anywhere,"
+            "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, central_builds,"
+            " central_images, child_anywhere,"
             " ci_check_anywhere, ci_start_action, coordinator_base_merge, coordinator_check_triage,"
             " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry,"
             " cost_monitoring,"
@@ -742,6 +746,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "central_images",
                 "org_kas",
                 "org_program_subscriptions",
+                "central_builds",
             }
         ),
     )

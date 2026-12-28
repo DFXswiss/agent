@@ -30,7 +30,7 @@ from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.binding import Binding, head_read_bound, org_bound
 from agent_hub.dfx_app.identity import load
 from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppProvider
-from agent_hub.features import HEAD_READ_INSTALLATION, Switches
+from agent_hub.features import CENTRAL_BUILDS, HEAD_READ_INSTALLATION, Switches
 from agent_hub.scheduler import settings as scheduler_settings
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.dfx_app.support import INSTALLATION, PRD
@@ -207,7 +207,8 @@ def _pass(context: Any, rule: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     the rule's task and the decision after the reads are the test's (they are tested with the central builds)."""
     seen: dict[str, Any] = {}
 
-    def decide(_connection: Any, _root: bytes, heads: Any, _now: Any, _online: int) -> Any:
+    def decide(_connection: Any, _root: bytes, heads: Any, _now: Any, _online: int, *, ordering: bool) -> Any:
+        assert ordering
         seen.update(heads)
         return SimpleNamespace(told=set(), rows=0)
 
@@ -251,7 +252,7 @@ def test_a_pass_reads_the_recipe_only_while_the_current_setting_and_authorizatio
     )
     made.verify()
     assert made.verify_head_read() is not None
-    on = Switches("local", frozenset({HEAD_READ_INSTALLATION}))
+    on = Switches("local", frozenset({CENTRAL_BUILDS, HEAD_READ_INSTALLATION}))
     config = SimpleNamespace(
         platform_root_key=b"\x01" * 32,
         features=on,
@@ -277,7 +278,7 @@ def test_a_pass_reads_the_recipe_only_while_the_current_setting_and_authorizatio
         assert _pass(context, rule, monkeypatch).code == "not_found"
         assert _authorize(studio, record_id, SECOND).status_code == 200
         assert _pass(context, rule, monkeypatch).head == RECIPE_HEAD
-        config.features = Switches("local")  # the switch off: no client of it at all
+        config.features = Switches("local", frozenset({CENTRAL_BUILDS}))  # its switch off: no client of it at all
         assert _pass(context, rule, monkeypatch).code == "not_found"
     finally:
         heads = builds._state["heads"]

@@ -1028,12 +1028,15 @@ Until then they stay with the CI controller on the pool device, which takes no b
 
 - Release order: the hub first, then the runner devices (they announce `ci.central_build`), then the central executor.
 - Once the central path has published the first image of each rule, a registry token still held by a pool device is revoked at the registry and its file deleted (the strip check of [ci-controller.md](../runbooks/ci-controller.md)).
-- The executor announces `central.builds` only while its own setting of the builds is set and its archive channel is set up; the hub orders no build step without such an executor.
+- The executor announces `central.builds` only while its archive channel is set up; the hub orders no build step without such an executor.
+- *Amended 2026-12-28 (pull request #4027):* the builds are switched by the hub's feature switch `central_builds` (`src/agent_hub/features.json`), set by pull request.
+  The executor's own setting of the builds (`CENTRAL_BUILDS`) is not read any more.
+  With the switch off the hub makes no build of any rule and starts no waiting one; a build that runs already is finished, as a newer head never stops it either (point 2).
 - The hub's read App must be installed on the repository of every rule; a rule whose head it cannot read is shown with GitHub's error and builds nothing.
 - Nothing is built before the root signed a build rule; the records are the operator's steps, one per command, each with its way back.
 - Way back of a rule: `agent-hub platform build-rule --remove`; the hub starts no build of it any more, and the channel tag stays on the last image pushed.
 - Way back of the token or the key: a new version with `--remove`, and the token or the key revoked at the registry or at GitHub.
-- Way back of the whole step: the executor's setting of the builds removed; it stops announcing `central.builds`, the hub orders no step and no build VM any more, and the archive channel of section 4b stays as it is.
+- Way back of the whole step: the switch `central_builds` off; the hub orders no new build any more, and the archive channel of section 4b stays as it is.
 - This step needs the archive channel of section 4b point 3 and the report `central_channel`; until both are built, no build is ordered.
 
 **10. The archive channel of the image builds (amendment of 2026-12-18, pull request #1632).**

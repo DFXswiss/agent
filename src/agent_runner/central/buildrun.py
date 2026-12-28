@@ -1,11 +1,12 @@
 """The central executor's pass of the image builds (ADR-538 section 4c points 2 and 9; the steps:
 `agent_runner.central.builds`).
 
-- **The setting** `CENTRAL_BUILDS` (`RunnerConfig.central_builds`) and the archive channel (`seams.channel_ready`,
-  ADR-538 section 4b point 3): the executor announces `central.builds` only while both are there (`configured`,
-  `agent_runner.sync.ws.features`), so the hub orders no step of an executor that cannot carry it out. The channel is
-  there only with `ARCHIVE_URL`, `ARCHIVE_LISTEN` and `ARCHIVE_TLS` set and its TLS material loading. Way back: the
-  setting removed; the executor stops announcing it and the hub orders nothing any more.
+- **The archive channel** (`seams.channel_ready`, ADR-538 section 4b point 3) alone decides whether this executor takes
+  builds: it announces `central.builds` only while the channel is there (`configured`, `agent_runner.sync.ws.features`),
+  so the hub orders no step of an executor that cannot carry it out. The channel is there only with `ARCHIVE_URL`,
+  `ARCHIVE_LISTEN` and `ARCHIVE_TLS` set and its TLS material loading. Whether builds are ordered at all is the hub's
+  decision, its feature switch `central_builds`; the former setting `CENTRAL_BUILDS` is not read any more
+  (`agent_runner.config.RETIRED_NAMES`).
 - **The channel** (`serve`, `agent_runner.central.archive`): the pass starts the channel's server on `ARCHIVE_LISTEN`
   once per daemon with the executor's own keys and hands it the orders of every newer desired state, so it serves the
   head archive only to the device of a build's current placement and takes the image archive only from it.
@@ -84,9 +85,8 @@ def live_of(context: Any) -> dict[str, float]:
 
 
 def configured(context: Any) -> bool:
-    """The setting and the archive channel are there (module docstring)."""
-    config = getattr(context, "config", None)
-    return bool(getattr(config, "central_builds", False)) and buildseams.channel_ready(context)
+    """This executor can take builds: its archive channel is there (module docstring)."""
+    return buildseams.channel_ready(context)
 
 
 def socket_ready(context: Any) -> bool:

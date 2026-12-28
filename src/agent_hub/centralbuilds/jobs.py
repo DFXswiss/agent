@@ -10,6 +10,9 @@ gives `not_configured`; a read GitHub refused or that did not reach it gives Git
 status (`agent_hub.pulls.github_app.GitHubAppError`) with the tightest live window of the
 installation's quotas (`RateGuard.tightest`), a branch that does not exist `not_found` - each recorded for the rule and
 shown, never a silent wait (ADR-1316 section 4). Nothing is read while no rule is in force.
+
+While the switch `central_builds` (`agent_hub.features.CENTRAL_BUILDS`) is off, a pass reads no head and asks GitHub
+nothing; it only finishes the builds that run already (`store.decide` with `ordering` false).
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from agent_hub import github_access
 from agent_hub.centralbuilds import store
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.binding import HEAD_READ_BOUND, head_read_of
+from agent_hub.features import CENTRAL_BUILDS
 from agent_hub.jobs import Job
 from agent_hub.pulls import etag_figures, overview
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named
@@ -157,12 +161,8 @@ def head_allowed(connection: Any, org_id: str, app_id: int, verified: tuple[int,
     return frozenset(name.lower() for name in overview.setting(connection, org_id))
 
 
-def run(context: Any) -> int:
-    """One pass (module docstring); the number of rows written."""
-    root = context.config.platform_root_key
-    if root is None:
-        return 0
-    settings.bind(context.config)  # the refusal hold of this pass is the configured one (`store.refusal_hold`)
+def _heads(context: Any) -> dict[str, store.Read] | None:
+    """The head of the branch of every rule in force, by rule ID (`Heads.read`); None while no rule is in force."""
     reads = heads_of(context)
     if reads.scope is not None:
         reads.scope.refresh_installed()  # GitHub's word on the installation, outside the transaction (ADR-1778)
@@ -181,11 +181,27 @@ def run(context: Any) -> int:
                     reads.head_app.provider.identity.app_id,
                     reads.head_app.installation(),
                 )
-    if not rules:
+    return reads.read(rules, orgs) if rules else None
+
+
+def run(context: Any) -> int:
+    """One pass (module docstring); the number of rows written."""
+    root = context.config.platform_root_key
+    if root is None:
         return 0
-    heads = reads.read(rules, orgs)
+    settings.bind(context.config)  # the refusal hold of this pass is the configured one (`store.refusal_hold`)
+    ordering = context.config.features.enabled(CENTRAL_BUILDS)
+    if ordering:
+        heads = _heads(context)
+    else:  # the switch is off: no head is read, so no build is made (module docstring)
+        with transaction(context.pool) as connection:
+            heads = {} if store.to_read(connection) else None
+    if heads is None:
+        return 0
     with transaction(context.pool) as connection:
-        changes = store.decide(connection, root, heads, context.clock(), context.config.device_online_seconds)
+        changes = store.decide(
+            connection, root, heads, context.clock(), context.config.device_online_seconds, ordering=ordering
+        )
     for who in sorted(changes.told):
         hint(UUID(who), "reconcile")
     if changes.rows:

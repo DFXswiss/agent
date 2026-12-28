@@ -597,13 +597,14 @@ def test_the_start_names_every_left_over_setting_with_its_reason() -> None:
     (ADR-538), every other retired setting as decided by the hub, and a moved one once each - a unit of the step the
     daemon's start runs, which the start test above shows for `POOL_SIZE` alone."""
     lines: list[tuple[str, dict[str, str | int]]] = []
-    ignored = ("VM_DISK_GIB", "POOL_SIZE", "OPERATOR_SUBSCRIPTION_DIR", "OPERATOR_SUBSCRIPTION_ORGS")
+    ignored = ("VM_DISK_GIB", "POOL_SIZE", "CENTRAL_BUILDS", "OPERATOR_SUBSCRIPTION_DIR", "OPERATOR_SUBSCRIPTION_ORGS")
     config: Any = SimpleNamespace(ignored=ignored, moved=("SESSION_IDLE_SECONDS",))
     replaced = "replaced_by_further_subscription_use_pool"
     lifecycle._announce(config, lambda line, fields: lines.append((line, fields)))
     assert lines == [
         ("config_ignored", {"name": "VM_DISK_GIB", "disk_gib_per_core": 15}),
         ("config_ignored", {"name": "POOL_SIZE", "reason": "decided_by_hub"}),
+        ("config_ignored", {"name": "CENTRAL_BUILDS", "reason": "decided_by_hub"}),
         ("config_ignored", {"name": "OPERATOR_SUBSCRIPTION_DIR", "reason": replaced}),
         ("config_ignored", {"name": "OPERATOR_SUBSCRIPTION_ORGS", "reason": replaced}),
         ("config_moved", {"name": "SESSION_IDLE_SECONDS", "reason": "decided_by_hub"}),

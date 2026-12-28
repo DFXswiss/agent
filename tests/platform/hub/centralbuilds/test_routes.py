@@ -3,19 +3,34 @@ device's reports, the job of the loop and the fields of the desired state, throu
 
 from __future__ import annotations
 
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_hub import features as features_of_hub
 from agent_hub.centralbuilds import jobs, loop, seams, store
 from agent_hub.pulls.github_app import GitHubAppError, RateGuard, RestAnswer
+from tests.platform.feature_switches import without
 from tests.platform.hub.central.test_central import central_state, certificate, features, post
 from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
 
-from .test_store import CHANNEL, HEAD, RULE_ID, SESSION_ID, _fixed_task, item
+from .test_store import (
+    CHANNEL,
+    EXTERNAL_RULE,
+    HEAD,
+    RULE,
+    RULE_ID,
+    SESSION_ID,
+    _builder,
+    _fixed_task,
+    _room,
+    item,
+)
 
 STEPS, REPORTS = "/v1/device/central-builds/steps", "/v1/device/central-builds/reports"
 
@@ -180,10 +195,10 @@ def test_the_job_runs_one_pass(desk: Desk, executor: Actor, monkeypatch: pytest.
     assert told == []  # nobody's orders changed
     # a pass that changed an executor's orders tells it to read its desired state
     changed = store.Changes(rows=2, told={executor.id})
-    monkeypatch.setattr(store, "decide", lambda connection, root, heads, now, seconds: changed)
+    monkeypatch.setattr(store, "decide", lambda connection, root, heads, now, seconds, *, ordering: changed)
     assert jobs.run(Context()) == 2
     assert told == [UUID(executor.id)]
-    monkeypatch.setattr(store, "decide", lambda connection, root, heads, now, seconds: store.Changes())
+    monkeypatch.setattr(store, "decide", lambda connection, root, heads, now, seconds, *, ordering: store.Changes())
     assert jobs.run(Context()) == 0  # nothing written, nobody told
     assert told == [UUID(executor.id)]
     monkeypatch.setattr(seams, "rules", lambda connection: [])
@@ -208,6 +223,59 @@ def test_the_jobs_pass_ends_a_build_without_an_owner_instead_of_placing_it(
     with desk.hub.pool.connection() as connection:
         ended = store.newest(connection, [RULE_ID])[RULE_ID]
     assert (ended.id, ended.state, ended.reason, ended.device) == (build, loop.ERROR, store.NO_OWNER, None)
+
+
+def _switched(desk: Desk, *off: str) -> Any:
+    """The context of the job with the switches `off` off and every other one on."""
+    return SimpleNamespace(
+        pool=desk.hub.pool, config=replace(desk.hub.config, features=without(*off)), clock=desk.hub.clock
+    )
+
+
+@pytest.mark.parametrize("rule", [RULE, EXTERNAL_RULE], ids=["branch", "external"])
+def test_the_job_orders_no_build_while_the_switch_is_off(
+    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch, rule: dict[str, Any]
+) -> None:
+    """The switch `central_builds` off: GitHub is not asked, no read is recorded and no build is made, of a branch rule
+    and an external one; the switch `central_images` changes nothing here; on again, the next pass orders as before."""
+    monkeypatch.setattr(jobs, "hint", lambda device, kind: None)
+    monkeypatch.setattr(seams, "rules", lambda connection: [{**item(), "rule": rule}])
+    app = App({"commit": {"sha": HEAD}})
+    monkeypatch.setitem(jobs._state, "heads", jobs.Heads(app))  # type: ignore[arg-type]
+    off = _switched(desk, features_of_hub.CENTRAL_BUILDS)
+    assert [jobs.run(off), jobs.run(off)] == [0, 0]
+    assert app.paths == []
+    with desk.hub.pool.connection() as connection:
+        assert store.newest(connection, [RULE_ID]) == {}
+        assert connection.execute("SELECT count(*) FROM hub.central_build_read").fetchone() == (0,)
+    assert jobs.run(_switched(desk, features_of_hub.CENTRAL_IMAGES)) > 0
+    assert app.paths == ["/repos/example-org/api/branches/develop"]
+    with desk.hub.pool.connection() as connection:
+        assert store.newest(connection, [RULE_ID])[RULE_ID].head == HEAD
+    monkeypatch.setattr(seams, "rules", lambda connection: [])
+    assert jobs.run(off) == 0  # no rule in force
+
+
+def test_the_job_carries_a_running_build_on_while_the_switch_is_off(
+    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build that runs when the switch goes off is finished: a fetched one is still placed on a runner device, which
+    is told, and no head is read for it."""
+    told: list[UUID] = []
+    monkeypatch.setattr(jobs, "hint", lambda device, kind: told.append(device))
+    app = App()
+    monkeypatch.setitem(jobs._state, "heads", jobs.Heads(app))  # type: ignore[arg-type]
+    runner = _builder(desk)
+    _room(monkeypatch, runner)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        _fixed_task(connection)
+    build = _waiting(desk, executor, state=loop.PLACING)
+    assert jobs.run(_switched(desk, features_of_hub.CENTRAL_BUILDS)) == 1
+    with desk.hub.pool.connection() as connection:
+        placed = store.newest(connection, [RULE_ID])[RULE_ID]
+    assert (placed.id, placed.state, placed.device) == (build, loop.BUILDING, runner.id)
+    assert UUID(runner.id) in told
+    assert app.paths == []
 
 
 def test_no_root_key_runs_nothing(desk: Desk) -> None:
