@@ -1,14 +1,15 @@
-// The open deploy requests of the user as a calm overview (ADR-849 section 7, `ui/screens/home/DeployApprovals.tsx`,
-// REVIEW.md "Calm pages"): at most the first ten rows, each with its times as `TimeLabel`s and the link to its approval
-// page, and "Show all {n}" to the one sub-page of the full list; nothing while no request waits.
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+// The first tile of the start page (ADR-849 section 7, ADR-3861, `ui/screens/home/DeployApprovals.tsx`): the hub's
+// number of the open deploy requests that wait for the person, read with the smallest page, as the link to their list;
+// a dash until the first answer, 0 while none waits, and a failed read said with "Reload". The rows of the list are
+// tested with its page (`deploys-screen.test.tsx`).
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { createStore } from '../../src/core/store';
 import { putPage } from '../../src/core/store/slices/notifications';
 import { I18nProvider } from '../../src/ui/i18n';
-import { DeployApprovalList } from '../../src/ui/screens/home/DeployApprovals';
+import { DeployTile } from '../../src/ui/screens/home/DeployApprovals';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { notification } from '../core/notifications/rows';
 import { appStandIn } from './app-stand-in';
@@ -16,92 +17,110 @@ import { appStandIn } from './app-stand-in';
 afterEach(() => cleanup());
 
 const ORG = '0190f000-0000-7000-8000-00000000000a';
-const WG = '0190f000-0000-7000-8000-0000000000ab';
 
-const target = (index: number) => `0190f000-0000-7000-8000-${index.toString(16).padStart(12, '0')}`;
-const item = (index: number) => {
-  const request = index.toString(16).padStart(2, '0').repeat(32);
-  return {
-    target: target(index + 1),
-    request,
-    wg: WG,
-    category: 'needs_decision',
-    reason: 'approval',
-    ref: `deploy:${target(index + 1)}:${request}`,
-    link: `/deploy/${target(index + 1)}/${request}`,
-    since: '2026-12-21T09:00:00.000Z',
-    not_after: '2026-12-22T09:00:00.000Z',
-  };
+const REQUEST = 'ab'.repeat(32);
+const TARGET = '0190f000-0000-7000-8000-000000000001';
+const ITEM = {
+  target: TARGET,
+  request: REQUEST,
+  wg: '0190f000-0000-7000-8000-0000000000ab',
+  category: 'needs_decision',
+  reason: 'approval',
+  ref: `deploy:${TARGET}:${REQUEST}`,
+  link: `/deploy/${TARGET}/${REQUEST}`,
+  since: '2026-12-21T09:00:00.000Z',
+  not_after: '2026-12-22T09:00:00.000Z',
 };
+/** The hub's answer to a page of one request while `total` of them wait. */
+const page = (total: number) => ({
+  items: total === 0 ? [] : [ITEM],
+  next_before: total > 1 ? 'c1' : null,
+  total,
+});
 
-const asked: string[] = [];
-
-/** The list of a hub with `count` requests, which answers as many as it is asked for. */
-function show(count: number, answer?: () => Promise<unknown>) {
-  asked.length = 0;
-  const hub = (_method: string, target: string) => {
-    asked.push(target);
-    const limit = Number(new URLSearchParams(target.split('?')[1]).get('limit'));
-    const items = Array.from({ length: Math.min(count, limit) }, (_, index) => item(index));
-    return Promise.resolve({ items, next_before: count > limit ? 'c1' : null, total: count });
+/** The tile over a hub that answers `answer`, with the requests it was asked for. */
+function show(answer: () => unknown, locale: 'en' | 'de' = 'en') {
+  const asked: string[] = [];
+  const client = {
+    request: async (_method: string, target: string) => {
+      asked.push(target);
+      return answer();
+    },
   };
-  const client = { request: answer ?? hub };
   const store = createStore();
-  // a notice of a deploy request among other notices: the list reads its requests again on each new one
-  putPage(store, [notification('n1'), notification('n2', { kind: 'deploy.attention' })], null);
   const app = appStandIn({ store, tasks: { store, client, now: () => 0 }, userId: 'me', config: {} });
-  return render(
+  const view = render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
-      <I18nProvider value={createI18n('en')}>
+      <I18nProvider value={createI18n(locale)}>
         <MemoryRouter>
-          <DeployApprovalList org={ORG} wgName={() => 'Ops'} />
+          <DeployTile org={ORG} />
         </MemoryRouter>
       </I18nProvider>
     </AppEnvProvider>,
   );
+  return { ...view, asked, store };
 }
 
-describe('the open deploy requests of the user', () => {
-  it('shows at most ten rows with their times and the way to all of them', async () => {
-    show(12);
-    await waitFor(() => expect(screen.getAllByTestId('home.deploys.list.item')).toHaveLength(10));
-    expect(screen.getAllByTestId('home.deploys.since')).toHaveLength(10);
-    expect(screen.getAllByTestId('home.deploys.until')).toHaveLength(10);
-    expect(screen.getAllByTestId('home.deploys.open')[0]).toHaveAttribute('href', item(0).link);
-    const all = screen.getByTestId('home.deploys.show-all');
-    expect(all).toHaveAttribute('href', `/o/${ORG}/deploys`);
-    expect(all).toHaveAttribute('data-total', '12');
-    // ten are shown, so ten are read
-    expect(asked).toEqual([`/v1/orgs/${ORG}/deploy-attention?limit=10`]);
+const tile = () => screen.getByTestId('home.deploys');
+
+describe('the tile of the open deploy requests of the user', () => {
+  it("shows the hub's number of them and leads to their list, reading no more than one", async () => {
+    const { asked } = show(() => page(12), 'de');
+    // before the first answer the number is unknown, not zero
+    expect(tile()).toHaveTextContent(/^Produktions-Deploys, die auf deine Freigabe warten –$/);
+    expect(tile()).toHaveAttribute('data-count', '');
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '12'));
+    expect(tile()).toHaveTextContent(/^Produktions-Deploys, die auf deine Freigabe warten 12$/);
+    expect(tile()).toHaveAttribute('href', `/o/${ORG}/deploys`);
+    expect(asked).toEqual([`/v1/orgs/${ORG}/deploy-attention?limit=1`]);
+    // no request itself: the tile is the only link
+    expect(screen.getAllByRole('link')).toEqual([tile()]);
   });
 
-  it('needs no way to all of them while they fit', async () => {
-    show(3);
-    await waitFor(() => expect(screen.getAllByTestId('home.deploys.list.item')).toHaveLength(3));
-    expect(screen.queryByTestId('home.deploys.show-all')).toBeNull();
+  it('keeps its place with 0 while no request waits', async () => {
+    show(() => page(0));
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '0'));
+    expect(tile()).toHaveTextContent(/ 0$/);
+    expect(screen.queryByTestId('home.deploys.failed')).toBeNull();
   });
 
-  it('shows nothing when the read fails, and keeps nothing of an answer after it is gone', async () => {
-    let failed = false;
-    const { container } = show(0, () => {
-      failed = true;
-      return Promise.reject(new Error('offline'));
+  it('says that there are more than the hub counts', async () => {
+    show(() => page(10_001));
+    await waitFor(() => expect(tile()).toHaveTextContent(/ more than 10,000$/));
+  });
+
+  it('says that a read failed, never that none waits, and reads again on "Reload" and on a new notice', async () => {
+    let fail = true;
+    const { store, asked } = show(() => {
+      if (fail) throw new Error('offline');
+      return page(3);
     });
-    await waitFor(() => expect(failed).toBe(true));
-    expect(container).toBeEmptyDOMElement();
-    cleanup();
-    let answer: (value: unknown) => void = () => undefined;
-    const { unmount } = show(0, () => new Promise((resolve) => (answer = resolve)));
-    unmount();
-    answer({ items: [item(0)], next_before: null, total: 1 });
-    let late: (value: unknown) => void = () => undefined;
-    const second = show(0, () => new Promise((_resolve, reject) => (late = reject)));
-    second.unmount();
-    late(new Error('late'));
+    expect(await screen.findByTestId('home.deploys.failed')).toHaveTextContent(
+      /^The deploy requests could not be read: \S/,
+    );
+    expect(tile()).toHaveTextContent(/–$/);
+    fail = false;
+    fireEvent.click(screen.getByTestId('home.deploys.reload'));
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '3'));
+    expect(screen.queryByTestId('home.deploys.failed')).toBeNull();
+    // a later failed read keeps the last number and says that it is not the newest
+    fail = true;
+    act(() => putPage(store, [notification('n1'), notification('n2', { kind: 'deploy.attention' })], null));
+    expect(await screen.findByTestId('home.deploys.failed')).toBeInTheDocument();
+    expect(tile()).toHaveAttribute('data-count', '3');
+    expect(asked).toHaveLength(3);
   });
 
-  it('shows nothing while no request waits', async () => {
-    const { container } = show(0);
-    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  it('keeps nothing of an answer after it is gone', async () => {
+    const waiting: { resolve: (value: unknown) => void; reject: (reason: unknown) => void }[] = [];
+    for (const settle of [0, 1]) {
+      const { unmount, container } = show(() => new Promise((resolve, reject) => waiting.push({ resolve, reject })));
+      await waitFor(() => expect(waiting).toHaveLength(settle + 1));
+      unmount();
+      if (settle === 0) waiting[0]!.resolve(page(1));
+      else waiting[1]!.reject(new Error('late'));
+      await act(async () => undefined);
+      expect(container).toBeEmptyDOMElement();
+    }
   });
 });

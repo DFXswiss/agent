@@ -148,7 +148,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A first poll that cannot even write its ticket leaves none, and only the runner's next poll opens it: a start given up meanwhile is never placed.
   The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
   A start that no device the session may use can ever hold ends at once with `impossible` and a message that names the disk; a wait for the disk or for a move ends after 300 s with `impossible` and the reason `wait` (`starts.BACKSTOP`).
-  Those 300 s count from when that wait began: the time before it, in which the start waited for memory or its turn, does not count (`starts.anew`), and the message names the time counted.
+  Those 300 s count from the first judgement that named the disk or a move: the time before it, in which the start waited for memory or its turn or was not judged at all, does not count (`starts.counted`), and the message names the time counted.
   The time a release request holds the caller's device closed does not count for that bound nor for the runner's own queue deadline (`starts._rollout`, at most 60 minutes of the pause, [ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
   While neither ML-19 (`placed_test_runs`) nor ML-18 (`work_vm_anywhere`, for a device that announced `work.placed`) is on, a test VM is bound to the device of its session: the message of a disk wait names that device and says when another device had room (`starts.waited`).
   A waiting start of the kind `work` ends once the task of its session is closed.
@@ -1289,6 +1289,7 @@ machine-id at first boot (cloud-init new instance-id).
     While such a start waits, the answer `starting` of `workvm_exec` and `workvm_browse` gives the hub's sentence of
     `held_back` in place of "Waiting for central VM assignment" (a hub before ML-16 names none); the hub's first answer
     that is no wait (a move, a grant, an end) drops that sentence, whose figures were those of the wait.
+    A wait the queue deadline ends (`timeout`) names that sentence in its error, also for a `test.run`.
     A failed start logs
     `start_failed` as before and is not counted.
 - Slow start (owner, 2026-12-03): a request (new or stopped VM) that waited longer than 60 s in the queue logs

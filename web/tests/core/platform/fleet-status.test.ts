@@ -194,7 +194,7 @@ describe('the devices per state', () => {
       { free_pct: 7, binding: 'memory', measured_at: '2026-12-01T21:21:55.000Z', fresh: true },
     ]);
     expect(fleet.summary.states).toEqual({ online: 0, paused: 0, restricted: 1, offline: 1 });
-    // restricted by its low capacity alone: it still takes new work
+    // restricted by its low capacity alone: still usable
     expect(fleet.summary.usable).toBe(1);
     expect(fleet.free).toEqual({ pct: 7, ts: '2026-12-01T21:15:00.000Z', devices: 1, measured: 1 });
   });
