@@ -551,7 +551,7 @@ def test_a_result_of_this_daemon_is_never_taken_for_one_of_the_daemon_before(tmp
                 raise OSError("away")
             return [(placement, b"", "", "passed", False) for placement in (OWN, PLACEMENT)]
 
-        async def offers(placement: str, *_args: Any) -> None:
+        async def offers(placement: str, sealed: bytes, sig: str, outcome: str) -> None:
             offered.append(placement)
 
         made._kept_results, made._resumed = results, offers  # type: ignore[method-assign]
