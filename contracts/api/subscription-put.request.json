@@ -18,7 +18,7 @@
     },
     "use": {
       "type": "object",
-      "description": "the plaintext mirror of the use sealed in the record (ADR-090 section 3): the one rule of the list and the placement (ADR-788, agent_hub.subscriptions.shared.released_in) reads it - an organization named here counts only while the owner is an active member of it, the pool only while the owner holds the platform role operator and the platform log grants it -; the hub lists the subscription to the devices serving such organizations (or, with pool, to platform devices) with the organizations it is released for, and the runner uses it only for those and only while the sealed use allows them as well. Absent: the mirror stays as it is; a new openai_subscription record of an organization then serves that organization, a new claude_subscription record is measured only.",
+      "description": "the plaintext mirror of the use sealed in the record (ADR-090 section 3): the one rule of the list and the placement (ADR-788, agent_hub.subscriptions.shared.released_in) reads it - an organization named here counts only while the owner is an active member of it, the pool only while the owner holds the platform role operator and the platform log grants it -; the hub lists the subscription to the devices serving such organizations (or, with pool, to platform devices) with the organizations it is released for, and the runner uses it only for those and only while the sealed use allows them as well. The owner's own ID in orgs is the use for the own sessions of a person: every session of that person, in whatever organization, and nobody else's. Absent: the mirror stays as it is; a new openai_subscription record of an organization then serves that organization, a new claude_subscription record is measured only.",
       "properties": {
         "pool": {
           "type": "boolean"
@@ -30,6 +30,10 @@
           },
           "minItems": 0,
           "maxItems": 50
+        },
+        "own": {
+          "type": "boolean",
+          "description": "true: this write makes the record one of its owner's own sessions (ADR-1882, section Built: the own sessions as a use): orgs names the owner itself, a person, beside the organizations, and the sealed use does as well. A client says it on the write that adds the own sessions, and on no other one; a hub from before refuses the field (request_invalid), so it stores no use it cannot serve. true without the owner in orgs, or for a record of an organization: 400 request_invalid at /use/own. The field is no part of the mirror and is never answered."
         }
       },
       "required": [

@@ -43,7 +43,12 @@ the platform log, without a restart. Towards the hub and the web client the acce
   when the device lost the owner's key eligibility, ADR-788 section 2 h -, or the sealed use no longer allows it)
   loses its access at once (`model.gateways`, ADR-788 section 4) - it never keeps the token of a subscription the
   list no longer shows; what it runs on next is the hub's order. The entry's identity is its record version. A pool
-  exists once the desired state lists a shared subscription (`ensure`). The device's copy of a record is not trusted
+  exists once the desired state lists a shared subscription (`ensure`).
+  **The own sessions** (ADR-1882, "Built: the own sessions as a use"): a use that names the record's owner itself serves
+  every session of that person, in whatever organization, and nobody else's (`own`). The hub's row then names the owner
+  among `orgs`, and the session is served for `own:<its owner>` besides its organizations (`hosted.served_for`), so the
+  same two checks hold: the list names the person, and the sealed use of a record of exactly that person does.
+  The device's copy of a record is not trusted
   beyond its token (HOT-26): when the token's `expires_at` passed, the record is fetched from the hub before the entry
   is used again (at most every `FETCH_RETRY_S`) - a renewal of the measuring device whose `credentials` hint this
   device missed would else hand a session the expired token ("401 OAuth access token has expired"). While the hub has
@@ -86,6 +91,9 @@ FETCH_RETRY_S = 60.0
 """A shared subscription's record is fetched from the hub at most once in this time (a failed fetch, a stale token)."""
 EXPIRY_MARGIN_S = 60.0
 """A shared token this close to its `expires_at` counts as expired (a request takes a while)."""
+OWN_PREFIX = "own:"
+"""What a session is served for as one of its owner's own (`own`): never an organization, so no check of an
+organization ever takes a person's ID for one."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -97,6 +105,8 @@ class Use:
     pool: bool
     orgs: frozenset[str]
     version: int
+    stated: bool = field(default=True, compare=False)
+    """The record has a sealed use; without one it serves its owner only when that is an organization (`_use`)."""
 
 
 @dataclass(frozen=True)
@@ -184,8 +194,9 @@ class Pool:
         return name in self.unknown and use is not None and self._sealed(use, org_id)
 
     def lists(self, name: str, org_id: str | None) -> bool:
-        """The hub's list releases the shared entry for the organization (ADR-788)."""
-        return self.released is not None and org_id in self.released.get(name, frozenset())
+        """The hub's list releases the shared entry for the organization (ADR-788), or names the person of the own
+        sessions (`own`)."""
+        return self.released is not None and listed_as(org_id) in self.released.get(name, frozenset())
 
     def seals(self, name: str, org_id: str | None) -> bool:
         """The sealed use of the shared entry allows the organization (`_sealed`); never an entry without a use."""
@@ -229,7 +240,7 @@ class Pool:
         `model.gateways._origin_ended`); never a guess."""
         if self.released is None or self.partial or self.unknown:
             return False
-        return not any(org_id in orgs for orgs in self.released.values())
+        return not any(listed_as(org_id) in orgs for orgs in self.released.values())
 
     def allows(self, org_id: str | None) -> bool:
         """The organization may use the operator's pool by the verified platform log (`pool_allows`)."""
@@ -261,6 +272,18 @@ class Pool:
         return entry.token, entry.identity
 
 
+def own(owner_id: str) -> str:
+    """What a session of `owner_id` is served for besides its organizations: its owner's own sessions (module
+    docstring)."""
+    return OWN_PREFIX + owner_id
+
+
+def listed_as(served: str | None) -> str | None:
+    """How a row of `subscriptions.shared` names `served` in `orgs`: an organization by its ID, the own sessions of a
+    person (`own`) by that person's."""
+    return None if served is None else served.removeprefix(OWN_PREFIX)
+
+
 def platform_of(context: Any) -> Callable[[], PlatformState | None]:
     """The verified platform state of the daemon's book (`orgs.book`); always None for a context without identity."""
     if getattr(context, "identity", None) is None:
@@ -278,8 +301,11 @@ def sealed_allows(state: PlatformState | None, use: Use, org_id: str | None) -> 
     """The sealed use of a further subscription allows the organization (ADR-090 section 3): it names it, or its `pool`
     is set, its owner holds the role `operator` in the verified platform log and the organization may use the pool
     (`pool_allows`). Which organizations the pool may serve at all is the hub's: its row names only organizations the
-    platform log grants (`Pool.lists`, ADR-788 section 2 c). The rule of `Pool.seals`, of the relay and of the second
-    program's records (`sealed_use_allows`)."""
+    platform log grants (`Pool.lists`, ADR-788 section 2 c). The own sessions of a person (`own`) only a record of that
+    person whose sealed use names it. The rule of `Pool.seals`, of the relay and of the second program's records
+    (`sealed_use_allows`)."""
+    if org_id is not None and org_id.startswith(OWN_PREFIX):
+        return use.stated and use.owner in use.orgs and org_id == own(use.owner)
     if org_id in use.orgs:
         return True
     if not use.pool or state is None or not state.has_role(use.owner, OPERATOR_ROLE):
@@ -476,7 +502,7 @@ def _use(owner: str, version: int, value: object) -> Use | None:
     that organization, as the hub's default mirror says (ADR-1882, amendment of 2026-12-27), and a person's serves
     nobody, since no organization has a person's ID; one out of form is None."""
     if value is None:
-        return Use(owner=owner, pool=False, orgs=frozenset({owner}), version=version)
+        return Use(owner=owner, pool=False, orgs=frozenset({owner}), version=version, stated=False)
     if not isinstance(value, Mapping) or not isinstance(value.get("pool"), bool):
         return None
     orgs = _org_ids(value.get("orgs"))

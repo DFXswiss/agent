@@ -25,13 +25,13 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.credentials import eligibility
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.models import limits
 from agent_hub.scheduler import health, load, reach, settings
 from agent_hub.scheduler.core import NO_SUBSCRIPTION, Capacity, NoPlacement, Placement, choose
 from agent_hub.sessions import child_retry, recovery
-from agent_hub.subscriptions import accounts
+from agent_hub.subscriptions import accounts, summary, verdict
 from agent_hub.workgroups.read import device_window, org_devices
 from agent_runner.model import orders
 from tests.platform.hub.device.support import org_device_scene
@@ -703,6 +703,49 @@ def test_an_own_subscription_that_serves_no_session_bars_nothing(two: Desk, walk
     assert lacking(two, found) == set()
     refuse(two, record, other_device, version=1)
     assert lacking(two, found) == {other_device}
+
+
+@WALKS
+def test_a_further_record_of_the_own_sessions_is_an_own_access_where_the_runner_opens_it(
+    two: Desk, walk: reach.Walk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882, "Built: the own sessions as a use": on a device whose runner knows the use the record serves and bars
+    the organization's until the session may cross; on the other one the organization's serves as before. One its
+    provider refused is no access."""
+
+    def verified(_connection: Any, records: Any, _platform: Any, **_kinds: Any) -> dict[UUID, str]:
+        return {record: summary.VERIFIED for record, _owner in records}
+
+    monkeypatch.setattr(verdict, "of_records", verified)  # the records here hold no signed contents
+    writer, device, other_device = two.scene.writer.id, two.scene.device.id, two.scene.other_device.id
+    own = released(two, writer, walk.own_kind)
+    assert offered_to(two, walk) == replace(own_of(walk, writer), own=None)  # no runner knows the use
+    features(two, OWN_RECORDS, device)
+    found = offered_to(two, walk)
+    assert (found.released, found.own) == (((own, writer),), None)
+    assert lacking(two, found) == {other_device}
+    record = offered_everywhere(two, walk)
+    found = offered_to(two, walk)
+    assert found.served == {device: frozenset({own}), other_device: frozenset({record})}
+    assert lacking(two, found) == set()
+    refuse(two, own, device, version=1)
+    assert lacking(two, offered_to(two, walk)) == {device}
+    crossing(two)
+    crossed = offered_to(two, walk)
+    assert crossed.served == {device: frozenset({own, record}), other_device: frozenset({record})}
+    assert lacking(two, crossed) == set()
+    limited(two, own, limits.BLOCKED)
+    assert [item for item, _owner in offered_to(two, walk).released] == [record]
+
+
+def offered_everywhere(desk: Desk, walk: reach.Walk) -> str:
+    """A record of the organization of the walk's program that both devices open (`of_organization`), beside others."""
+    devices = [desk.scene.device.id, desk.scene.other_device.id]
+    if walk.program is None:
+        return released(desk, desk.org)
+    holds_key(desk, desk.org, *devices)
+    features(desk, PROGRAM_RECORDS, *devices)
+    return program_record(desk, desk.org, "org")
 
 
 @WALKS
