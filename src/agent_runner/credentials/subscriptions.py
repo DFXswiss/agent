@@ -31,10 +31,11 @@ are created by this device's logins (`store_login`) and by the owner's clients.
   the new body is sealed under the newest `CK` epoch this device holds (author this device) and stored with `PUT
   /v1/device/subscriptions/{id}` while answering `request_id` (none: the platform's own login on the device that
   measures the owner, `login.unattended`); a concurrent write (`version_conflict`) is retried up to
-  `cache.PUT_ATTEMPTS` times. A new record of an organization names it as its use (`new_fields`). The primary record is
-  never written here (`refused primary`): it keeps the form of the endpoints from before. A login is only written with
-  its account's address (ADR-1892 section 6e, `addresses`): in the body's `email`, and in `address` and `addresses` of
-  the same request; without one nothing is written.
+  `cache.PUT_ATTEMPTS` times, but never by the platform's own login: that one is written only over the version it
+  began with (`check_started`). A new record of an organization names it as its use (`new_fields`). The primary record
+  is never written here (`refused primary`): it keeps the form of the endpoints from before. A login is only written
+  with its account's address (ADR-1892 section 6e, `addresses`): in the body's `email`, and in `address` and
+  `addresses` of the same request; without one nothing is written.
 - `reseal(context, found)`: a further subscription under an older epoch than the newest one this device holds is
   sealed again under it (same body, version + 1, without a request; ADR-090 section 1); a concurrent write leaves it
   for the next round.
@@ -97,6 +98,8 @@ STATE_TARGET = "/v1/device/state"
 NOT_HELD = ("forbidden", "not_found")
 """The codes of a refused write that may mean that the hub does not hold the record (`held_at_hub` decides)."""
 STORED = "stored"
+FURTHER = "further"
+"""The hub holds the record, no longer as the primary one: its owner chose its use (ADR-1882)."""
 UNPROVEN = "unproven"
 KEPT = ("name", "note", "use", "mailbox")
 """Body fields a new login keeps from the record it replaces, alike for both kinds (`kept_fields`)."""
@@ -365,13 +368,19 @@ def shared_rows(desired: Mapping[str, Any] | None, kind: str | None) -> list[Any
     return [row for row in rows if not isinstance(row, Mapping) or row.get("kind", KIND) == wanted]
 
 
-async def held_at_hub(context: Any, owner: str, record_id: str, kind: str = KIND) -> str | None:
+async def held_at_hub(
+    context: Any, owner: str, record_id: str, kind: str = KIND, *, primary: bool = False
+) -> str | None:
     """None when the hub provably holds no record `record_id` of `owner` any more (module docstring); else why a pending
-    renewal of it stays: `STORED`, the list names it, or `UNPROVEN`, no list was read."""
+    renewal of it stays: `STORED`, the list names it, or `UNPROVEN`, no list was read. `FURTHER` for a renewal made of
+    the owner's `primary` record that the list names as a further one."""
     found = await sync_listed(context, owner, kind, proof=True)
     if found is None:
         return UNPROVEN
-    return STORED if record_id in found[0] else None
+    listed, marked = found
+    if record_id not in listed:
+        return None
+    return FURTHER if primary and record_id not in marked else STORED
 
 
 async def sync_listed(
@@ -546,6 +555,13 @@ async def new_fields(context: Any, owner: str, kind: str) -> dict[str, object]:
     return {"use": {"pool": False, "orgs": [owner]}} if owner in book.acting_orgs() else {}
 
 
+def check_started(started: int | None, version: int) -> None:
+    """Refuse a login that began with the version `started` when the record is no longer that version (0: gone): its
+    owner logged it out, deleted it or changed it meanwhile. None: a login a person asked for, which replaces it."""
+    if started is not None and started != version:
+        raise CredentialUnavailable("refused", "version_conflict")
+
+
 async def store_login(
     context: Any,
     owner: str,
@@ -555,21 +571,24 @@ async def store_login(
     *,
     kind: str = KIND,
     same_account: bool = False,
+    started: int | None = None,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
     """Write the login of a further subscription (module docstring); the stored version. Without `request_id` the
     platform's own login of the measuring device (`login.unattended`). With `same_account` never one of another account
-    than the record holds or held at the time of the write (`check_account`). `fields` without a token are no login:
+    than the record holds or held at the time of the write (`check_account`). With `started`, the version the login
+    began with, only while the record still is that version (`check_started`). `fields` without a token are no login:
     they change a stored record and create none (0)."""
     login = "token" in fields
     for _attempt in range(cache.PUT_ATTEMPTS):
         current = await cache._transient(context, lambda: fetch(context, record_id, kind), delays, sleep, "read")
         kept: dict[str, object] = {}
         version = 0
+        if current is not None and (current.primary or current.owner != owner):
+            raise CredentialUnavailable("refused", "primary" if current.primary else "owner")
+        check_started(started, 0 if current is None else current.version)
         if current is not None:
-            if current.primary or current.owner != owner:
-                raise CredentialUnavailable("refused", "primary" if current.primary else "owner")
             async with opened(context, current) as previous:
                 if same_account:
                     check_account(previous, fields)

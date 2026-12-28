@@ -239,11 +239,11 @@ class Scene:
         named = json.dumps({"after_pulls": [number for number, _ in enumerate(ended, 8)]})
         self.owner.execute("UPDATE hub.core_pull_facts SET facts = facts || %s::jsonb WHERE number = 7", (named,))
 
-    def linked(self) -> None:
+    def linked(self, number: int = 7) -> None:
         self.owner.execute(
             "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
-            " VALUES (%s, %s, %s, 7, %s, %s, 'created', 'operation', %s)",
-            (uuid7(), self.org, self.repo, self.task, uuid7(), AT - timedelta(days=3)),
+            " VALUES (%s, %s, %s, %s, %s, %s, 'created', 'operation', %s)",
+            (uuid7(), self.org, self.repo, number, self.task, uuid7(), AT - timedelta(days=3)),
         )
         self.owner.execute("UPDATE hub.core_pull SET responsible_task = %s", (self.task,))
 
@@ -662,6 +662,28 @@ EXPLAINED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
             lambda s: s.run(1, _at(-20), _at(-10), "failure", event="pull_request", numbers="{7,8}"),
         ),
         {("ci_rerun", "explained", "run_shared")},
+    ),
+    "ordered_before": (
+        AGENT,
+        _steps(
+            lambda s: s.seen("light_pending"),
+            lambda s: s.review(1, YESTERDAY),
+            lambda s: s.run(1, _at(-40), _at(-5), event="pull_request"),
+            lambda s: s.job("review_2", _at(-13)),
+            lambda s: s.job(None, _at(-11), step="review_2"),  # a session got it
+            lambda s: s.job(None, _at(-10.9), step="review_2", reason="turn_open"),
+            lambda s: s.job(None, _at(-5.5), step="review_2", reason="review_running"),
+            lambda s: s.intent("review_2"),
+            lambda s: s.request("merge_order", _at(0.2)),
+            lambda s: s.merge(_at(0.2)),
+            lambda s: s.job(None, _at(1), step="review_2", reason="turn_open"),
+            lambda s: s.closed(_at(2.7)),
+        ),
+        {
+            ("review_2", "explained", "ordered_before"),
+            ("review_2", "explained", "light_not_green"),
+            ("merge_request", "explained", "person_merge"),
+        },
     ),
     "review_carried": (
         OWN,
@@ -2116,6 +2138,10 @@ EVERY = {
     **{f"own outcome: {name}": found for name, found in OWN_OUTCOME.items()},
     **{f"proven: {name}": found for name, found in PROVEN.items()},
 }
+AT_ANOTHER_HEAD = {
+    ("proven: a Review 1 while the one of the head before stood", "review_1", "nothing_followed"): B,
+}
+"""The differences of a scenario that are not of the head `A`, each with its head."""
 
 
 @pytest.mark.parametrize("name", EVERY)
@@ -2138,9 +2164,11 @@ def test_a_day_is_compared_and_its_result_reads_in_the_default_workgroup(
     assert last["no_data"] is (last["compared"] == 0)
     pulls = found.owner.execute("SELECT count(*) FROM hub.core_pull").fetchone()[0]
     assert (last["pulls"], last["unread"], last["day"], last["repository"]) == (pulls, 0, "2026-11-20", repo)
-    listed = {(d["kind"], d["cause"]) for d in details if d["event"] == "difference"}
-    assert listed == {(kind, cause) for kind, result, cause in expected if result == "unexplained"}
-    assert all(d["number"] == 7 and d["head"] == A for d in details if d["event"] == "difference")
+    listed = {(d["number"], d["head"], d["kind"], d["cause"]) for d in details if d["event"] == "difference"}
+    differences = {(kind, cause) for kind, result, cause in expected if result == "unexplained"}
+    assert listed == {(7, AT_ANOTHER_HEAD.get((name, *about), A), *about) for about in differences}
+    lost = [(d["cause"] == "write_failed", "outcome" in d) for d in details if d["event"] == "difference"]
+    assert all(failed is named for failed, named in lost)
 
 
 def test_the_mirror_says_itself_which_heads_it_does_not_prove() -> None:
@@ -2152,7 +2180,11 @@ def test_the_mirror_says_itself_which_heads_it_does_not_prove() -> None:
 
 def test_every_entry_of_the_two_lists_has_a_scenario_and_names_its_rule() -> None:
     assert set(EXPLAINED) == set(parity.EXPLAINED)
-    assert set(NOT_JUDGED) | {"jobs_cut"} == set(parity.NOT_JUDGED)
+    # one pass over whole rows gives neither: `test_a_cut_history_of_the_coordinator_excuses_no_missing_order` and
+    # `test_a_day_is_compared_again_by_new_rules_after_every_new_day` hold them
+    apart = {"jobs_cut", "seen_later"}
+    assert not apart & set(NOT_JUDGED)
+    assert set(NOT_JUDGED) | apart == set(parity.NOT_JUDGED)
     assert all(record.startswith("ADR-") and text.endswith(".") for record, text in parity.EXPLAINED.values())
     judged = {kind for _, _, cases in AGREEMENTS.values() for kind, _, _ in cases}
     assert judged == set(parity.KINDS) - set(parity.NO_FACT)
@@ -2504,6 +2536,79 @@ def test_a_cut_history_of_the_coordinator_excuses_no_missing_order(  # noqa: PLR
     assert _cases(found.details()) == {("fix_checks", *result)}
 
 
+@pytest.mark.parametrize(
+    ("other", "moved", "ours"),
+    [
+        *((6, moved, True) for moved in (None, (A, B), (B, A))),
+        *((8, moved, False) for moved in (None, (A, B))),
+        (8, (B, A), True),  # Review 2 of #3766: it came to the head only after the job
+    ],
+)
+def test_the_job_of_a_head_two_pull_requests_of_the_task_had_answers_one_of_them(  # noqa: PLR0917 - as above
+    other: int,
+    ours: bool,
+    moved: tuple[str, str] | None,
+    scene: Callable[[str], Scene],
+    hub_pool: Pool,
+    clock: FixedClock,
+) -> None:
+    """The coordinator names the head alone, so its job is the one of the task's newest pull request that had it then;
+    `moved`: the change of the other one's head after the job."""
+    found = scene(OWN)
+    found.pull()
+    found.pull(other, head=moved[1] if moved else A)
+    if moved:
+        found.owner.execute(
+            "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+            " VALUES (%s, %s, %s, %s, %s, 'head', %s, %s, 'reconcile')",
+            (uuid7(), found.org, found.repo, other, _at(90), *moved),
+        )
+    found.linked()
+    found.linked(other)
+    found.intent("review_1")
+    found.job("review_1", _at(5))
+    _pass(hub_pool, clock())
+    assert (("review_1", "agree", "matched") in _cases(found.details())) is ours
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [
+        (6, ("agree", "matched")),
+        (7, ("not_judged", "jobs_cut")),
+        (8, ("not_judged", "no_coordinator")),
+    ],
+    ids=["lower", "same number", "higher"],
+)
+def test_a_pull_request_of_the_task_in_another_repository_can_be_the_one_a_job_was_for(
+    other: int, expected: tuple[str, str], scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock
+) -> None:
+    """Review 2 of #3766: a row of the coordinator names no repository, and both hold the same commit."""
+    found = scene(OWN)
+    found.pull()
+    found.linked()
+    found.intent("review_1")
+    own, found.repo = found.repo, UUID(str(uuid7()))
+    found.owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at, reader, reconcile_seconds,"
+        " private) VALUES (%s, %s, 'invented-org/invented-other', 71, now(), 'ok', 60, false)",
+        (found.repo, found.org),
+    )
+    found.owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, %s, %s, 'draft', true, false, false,"
+        " %s, 'reconcile')",
+        (uuid7(), found.org, found.repo, other, A, AT - timedelta(days=3), AT, AT),
+    )
+    found.linked(other)
+    found.repo = own
+    found.job("review_1", _at(5))
+    _pass(hub_pool, clock())
+    rows = [row for row in found.details() if row["repository"] == OWN]
+    assert _cases(rows) == {("review_1", *expected)}
+
+
 def test_the_rows_of_the_day_are_read_however_many_came_later(
     scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2618,13 +2723,14 @@ def test_the_starts_of_the_hub_its_reasons_and_the_setting_say_when_it_led(
     assert set(asked) == {(first, crashed, (_at(312), _at(400)), (_at(502), None))}
     # the day began at -600 and ended at 840
     assert found.details()[-1]["led_seconds"] == 60 * (610 + 88 + 88 + 338)
-    other = UUID(str(uuid7()))
-    found.setting(clock(), True, other)
-    with hub_pool.connection() as connection:
-        leading = parity_led.Leading(found.org, found.wg, _at(-600), clock())
-        # the switch was every workgroup's, the setting is each one's own
-        assert leading.of(connection, found.org, other)[:2] == (first, crashed)
-        assert leading.of(connection, found.org, other)[2:] == ((clock() + parity_waits.PASS, None),)
+    # the switch was every workgroup's, the setting is each one's own; on for one pass or less it proves nothing yet
+    now, second = clock(), timedelta(seconds=1)
+    for on, led in ((parity_waits.PASS, ()), (parity_waits.PASS + second, ((now - second, None),))):
+        other = UUID(str(uuid7()))
+        found.setting(now - on, True, other)
+        with hub_pool.connection() as connection:
+            leading = parity_led.Leading(found.org, found.wg, _at(-600), now)
+            assert leading.of(connection, found.org, other) == (first, crashed, *led)
 
 
 def test_a_day_is_compared_again_by_new_rules_after_every_new_day(

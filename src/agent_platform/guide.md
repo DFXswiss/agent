@@ -108,8 +108,13 @@ agent-platform task create --help           # the options of one command, its pu
 Commands whose output grows (lists, `task show`, `task follow`, `audit`, `notifications list`)
 take `--limit N` (at most N items; for a chat the newest) and `--fields a,b` (only these keys of each
 item); a cut list is named with its full length under `limited`, and `task follow` then points `next_after` behind
-the last event it returned (a cut page of `audit`, `notifications list` or `task operations` has no `next_before`:
+the last event it returned (a cut page of `notifications list` or `task operations` has no `next_before`:
 page on without `--limit`).
+`audit --limit N` reads only N rows (at most 100) and names `next_before` for the next ones; while `next_before` is
+set, more may follow, even after a page with fewer rows or none.
+A command that fails with `hub_timeout` reached the hub, which did not answer in time: run a read again, and check
+whether a write took effect before you repeat it.
+`hub_unreachable` means there was no connection, or it broke.
 A mistyped command answers with its `usage` and `did_you_mean`; `search` with an error
 code (`search no_device`) also gives that error's next step.
 
@@ -1904,7 +1909,8 @@ agent-platform claude service remove                             # stop the back
 agent-platform claude login --email me@example.com               # Claude login through a device; then
 printf '%s' "<code>" | agent-platform subscriptions login --request <request_id> --code
 agent-platform program login           # your ChatGPT subscription on a device (multi_agent on): your
-                                       # user opens the address and enters the code; the device stores the login
+                                       # user opens the address and enters the code; the device stores the login;
+                                       # --mode automatic [--email <address>] signs in through the mailbox
 agent-platform program login --org <org_id>  # admins: the organization's ChatGPT subscription, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally
@@ -2766,8 +2772,10 @@ since when, which operator or production release and why it is closed for new se
 platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 Each device has one `status` (ADR-3035): its `state` is `offline`, `paused`, `restricted` or `online`, in that precedence, and `reasons` names every reason that applies; `summary.states` counts the devices per state and always adds up to `summary.devices`.
-Each device's `load_use` is its one load figure: `pct` is 100 less the hub's free figure of its newest measurement, with the resource that binds it (`binding`), or null while the device reports no disk figures.
-`platform fleet-series --range` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`) gives per step the platform's load weighted by CPU cores, the devices measured and the CPU core-hours of the sessions and work VMs; with `--device` one device's CPU, memory and disk use and its load figure.
+Each device's `load_use` is its one load figure: `pct` is 100 less the hub's free figure of its newest measurement, with the resource that binds it (`binding`), or null while the device reports no disk figures; `free_pct` beside it is what is free, 100 less `pct`, and `free_shares` the free parts 0 to 1 of its CPU, memory and disk.
+`free` is the free capacity of the whole platform now (`pct`, the newest 300-second step of its series; null without a current measurement), and `summary.usable` counts the devices usable by their state alone: online, or restricted by low capacity alone, also one whose starts keep failing.
+`platform fleet-series --range` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`) gives per step the platform's load weighted by CPU cores and what it leaves free (`load_pct`, `free_pct`), the devices measured and the CPU core-hours of the sessions and work VMs.
+With `--device` it gives one device's CPU, memory and disk use and its load figure, each with its free counterpart (`free_cpu_pct`, `free_memory_pct`, `free_disk_pct`, `free_pct`).
 A step the hub's background pass has not computed, also one before the oldest measurement where its back-fill stops, says `computed: false`.
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
 
@@ -2861,6 +2869,10 @@ makes the checks right after the answer, so list again to see whether one of the
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+More than 200 of them move in several jobs one after another: `transfers` names every job, and `--job` and
+`--back --job` take one each.
+When one of them stops, `transfer_id` names it and `transfers` the ones before it: go on with `--job`, then run the same
+command again for the rest.
 It compares each of them, for both agent programs, with the organization's subscriptions and with each other before it
 starts: one of an account that is there already stays yours (`same_account_as`), and so does one whose renewal is due
 (`renewal_due`, move it after `retry_after`); the others move.
@@ -2873,6 +2885,8 @@ organization's in `same_account_as`), for both agent programs and with `--progra
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
 (`renewal_due_job`: go on with `--job <transfer_id>`), and `--back --job` brings it back to you.
+Of several ChatGPT subscriptions `--program` moves the primary one, else the first of `subscriptions list`; name another
+one with `--id <subscription>`.
 Every refusal after the job's start names its `transfer_id` (a lost answer to the start: `transfer_unconfirmed`, look
 it up with `--job`); a new transfer while an earlier job's item is pending is
 `transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the

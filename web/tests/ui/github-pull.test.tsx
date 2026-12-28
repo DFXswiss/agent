@@ -28,7 +28,7 @@ import { afterSignIn, loginTarget, needsUnlock } from '../../src/ui/shell/guard'
 import { limited, releaseOverview } from '../core/deploy/targets-hub';
 import { idOf } from '../core/log/world';
 import { metPoints, treeAnswer } from '../core/merges/tree-answers';
-import { actsPage, actsRoute, right } from '../core/personacts/acts-hub';
+import { actsPage, actsRoute, connectAccount, right } from '../core/personacts/acts-hub';
 import { pullAnswer } from '../core/records/fixtures';
 import { answer } from '../core/release/reviews-hub';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -276,6 +276,7 @@ describe('the reviews of a release', () => {
 
   it('bring the release to a person without a grant whom GitHub lets merge it', async () => {
     const t = await taskWorld();
+    await connectAccount(t);
     profile(t);
     base(t, [t.wg]);
     act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
@@ -286,7 +287,7 @@ describe('the reviews of a release', () => {
     const none = { grants: [], cut: false, can_manage: false };
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => none);
     t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg }));
-    const own = { act: 'merge', refusal: null, conditions: ['checks_unread'], right: right() };
+    const own = { act: 'merge', refusal: null, conditions: ['checks_unread'], right: right(), node_id: null };
     t.client.on(`GET /v1/workgroups/${t.wg}/release-overview`, (_body, target) =>
       limited(
         releaseOverview({ pull: EXAMPLE.number, own }),

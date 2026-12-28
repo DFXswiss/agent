@@ -11,6 +11,8 @@ The release automation opens the pull request after a push to `staging`, and the
 - No "Ready for review": the automation opens the pull request ready, not as a draft.
 - No approval of a held workflow run: GitHub holds the first `pull_request` run of the gate, but the automation starts the gate itself on `staging`.
   Approving the held run later is not needed: it judges by the same rules, or ends as superseded when it is the older run.
+- No GitHub account: the approval is the passkey alone.
+  The platform's GitHub App gives the review GitHub asks for and merges, both in the name of the person who approved.
 - No reading by hand: the hub reads the head's checks by itself.
   "The hub has not read the checks of this commit yet" is a state of seconds after a new commit.
 
@@ -45,8 +47,9 @@ Each point holds for exactly the newest commit of `staging`; a further merge int
 
 An administrator of the organization on the platform may release although checks did not pass, in place of points 1 to 5 ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
 
-- "Check the open checks" leads to a page that names every check that failed, is missing or still runs, `release gate` among them, with one button "Release anyway".
-  The administrator reads the names, presses the button and approves on the page it leads back to; the names and the decision are logged.
+- The button "Release anyway (1 check open)", with the number of open checks, stands in place of the approval; above it the page of the approval names every check that failed, is missing or still runs, `release gate` among them.
+  The administrator reads the names and presses the button, and the gesture follows; the names and the decision are logged.
+  With more than ten open checks the button leads to the page that lists all of them, where they are confirmed first.
 - It needs no further step: neither the reviews nor their comments nor a re-run of the gate.
   The exception then covers that the reviews are missing, so it is a decision, not a shortcut for every release.
 - It covers checks only.
@@ -57,10 +60,11 @@ An administrator of the organization on the platform may release although checks
 
 ## 3a. The release through the person's own GitHub account
 
-A person whose GitHub account may merge into `main` releases with any open condition, without a release grant and without section 3 ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
+A person whose GitHub account may merge into `main` releases with any open condition, without a release grant ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
 
+- No release needs this: the page offers it only to a person who connected a GitHub account of their own, and only where sections 3 and 4 are closed to them.
 - It needs the right to write in the workgroup of the target, a GitHub account connected in the settings, a role on `DFXswiss/agent` that may write, and a passkey on the device's allowlist.
-  What GitHub's own rules hold needs the role `admin` there.
+  What GitHub's own rules hold is an open condition too; GitHub refuses the merge of an account that may not pass them.
 - The page names every open condition, for example a failed check, a missing review or the merge freeze.
   The person reads them, confirms them and approves with the passkey as in section 4.
 - The central executor merges with the person's account, and the rollout follows by itself.
@@ -84,8 +88,8 @@ Its limits:
 
 1. Open the page of the pull request and read the section "Release to production": the commit, its pull requests, its checks, its migrations and its switches.
 2. Press "Check the release request and approve", read every line of the release request on the page it opens, press "Approve with your passkey" there and confirm with the passkey you sign in with; the operator must have allowlisted that key once ([release-gate-trust.md](release-gate-trust.md)).
-3. The approval also gives your review at GitHub, the hub merges, and the target deploys exactly that merge.
-   The page shows each step until production runs the commit.
+3. The platform's App gives the review at GitHub in your name, the hub merges, and the target deploys exactly that merge.
+   The page follows the merge by itself, and the section "Release to production" of the pull request's page shows the rollout until production runs the commit; nothing is left to press.
 
 ## 5. When the page does not offer the approval
 
@@ -108,6 +112,14 @@ For a person whose GitHub account may merge into `main`, each of these reasons b
 - "The hub has no fresh reading of which checks GitHub requires on main": no exception is possible until the hub read the rules again, which it does by itself; when it lasts, an operator looks at the hub's reader.
 - "The pull request is still a draft": a person made it one; press "Ready for review" at GitHub.
 - "The pull request has a conflict with main": the branches diverged; the run of `auto-release-pr` names the commit (`CONTRIBUTING.md` of this repository).
+
+After the approval the page names why the merge did not come; the same request is then approved again while it is valid:
+
+- "The platform's central executor cannot use the organization's GitHub App": an operator releases the organization's credentials to the central executor once ([central-executor.md](central-executor.md) section 13).
+  If they are released already, the App's record names no installation for the account DFXswiss, or the App is no longer installed on the repository: install it there and store the App's record anew.
+- "GitHub does not let the platform's GitHub App write an approval": the installation of `dfx-agent` on the repository lacks `pull_requests: write` or `contents: write`; an administrator of the organization grants it at GitHub.
+- "A rule of GitHub blocks the merge" after the page said "GitHub approval: given": GitHub does not count the App's review.
+  Then only a bypass entry for the App helps: ruleset of `main` (21100936), rule "Require a pull request before merging", bypass actor of the type "Integration" with the App `dfx-agent`; the owner decides it, nobody else ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 7).
 
 The state of `release gate` says what is left:
 

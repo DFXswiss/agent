@@ -74,7 +74,12 @@ Every wait for the disk or for a move has an end (`BACKSTOP`): a ticket that wai
 `impossible` and the reason `wait`, also while another device could hold it later or while its task's release is
 answered `busy` again and again; after a `busy` the hub asks no new release for `BUSY_HOLD`. The answer is final for
 the ticket only: the session decides whether it asks again, for the same or a smaller size. Its message names the one
-device a start of this path may use, and whether another device had room (`waited`).
+device a start of this path may use, and whether another device had room (`waited`). The time counts from the first
+judgement that named the disk or a move, not from the ticket's first poll nor from the judgement before (`_rollout`,
+`counted`), so a start that waited for memory or its turn is not ended by the first short lack of disk (production
+2026-12-28: a test VM ended 320 s after its request "for lack of disk"; its device lacked memory), also when nothing
+judged it for longer than the backstop. A ticket whose reasons alternate still ends by the runner's deadline for the
+whole wait.
 
 During a rollout (PR 3021): while a release request holds the caller's device closed (`hub.device`
 `placement_paused_release`, at most `ROLLOUT_MAX`), no room comes free by a move, because the devices take no session,
@@ -126,7 +131,8 @@ records true (its target passed the same tests). `hub.work_start.room_elsewhere`
 (migration `20261222190010_work_start_room_elsewhere`): it is the measure of the binding that ML-18 ends - a ticket of
 the kind `work` that waited more than 60 s, or got no grant, while it was true waited only because the start is bound
 to its session's device. That binding is not a rule (D-2020-14) and ends with the second part of ML-18
-(`agent_hub.workplace.store`): while the switch `work_vm_anywhere` is on and the caller announced `work.placed`, a start
+(`agent_hub.workplace.store`): while the switch `work_vm_anywhere` is on, the caller announced `work.placed` and its
+runner is of version 141 or newer (`agent_hub.device.runner_version.KEPT_DISK_VERSION`), a start
 of the kind `work` - a main session's and a subagent's alike - is placed on the first eligible device with room by the
 order of ADR-1452, the caller's own device one candidate among the others, without `stay()`, `stays` or a move of its
 task (`rebalance.consider` is not called), and a judgement without a placement records `room_elsewhere` false (no
@@ -134,7 +140,7 @@ other device had room, or it would have been placed there). Otherwise the caller
 a work VM starts on, a subagent's and a CI check's included (`pinned`), and a main session reaches another device only
 by the move of its task (`_move`). The kind `ci` stays on its controller until ML-20.
 The switch gates only new placements. A ticket the hub placed while it was on and that comes back on this path (the
-switch went off, or its caller no longer announces `work.placed`) is never answered as the caller's own grant: a grant
+switch went off, or its caller lacks `work.placed` or version 141) is never answered as the caller's own grant: a grant
 on another device than its caller, a live placement or a size of another class (`_foreign`) makes it judged anew under
 the placement lock in the caller's class, its unstarted placement withdrawn (`work.withdraw`: the target deletes the
 VM); a close ends that placement too (`_close`), and a closed ticket whose VM started on a placement answers it. The
@@ -212,8 +218,8 @@ hold the size."""
 MODEL = "model"
 """The reason of the answer `impossible` of a run whose model access the hub refuses (`_model_refused`, ADR-2970)."""
 BACKSTOP = timedelta(seconds=300)
-"""The longest a ticket waits for the disk or for the move of its task (`BOUNDED`) from its first poll: then the hub
-ends it with `impossible` and the reason `wait`, whatever another device might give later or however often a move is
+"""The longest a ticket waits without a break for the disk or for the move of its task (`BOUNDED`, `counted`): then the
+hub ends it with `impossible` and the reason `wait`, whatever another device might give later or however often a move is
 answered `busy` - a wait without an end is a bug (owner, 2026-12-03). It ends the ticket well before the runner's own
 deadline (`decisions.queue.workvm_s`, 900 s), so the session learns why at once and asks for less or again on its own
 decision, never by a silent repetition. The time a rollout holds the caller's device closed does not count
@@ -434,11 +440,12 @@ def _admit(
 
     if pinned:
         # Today's state, not a rule (module docstring, "Room elsewhere"): a CI check runs on its controller and, while
-        # the switch `work_vm_anywhere` is off or the caller lacks `work.placed`, a subagent's work VM starts on its
-        # session's device, so only the caller's device is judged for the grant - and a disk it can never hold ends the
-        # start. With the switch on and the feature a work start never reaches here (`agent_hub.workplace.store`, where
-        # nothing is pinned but the kind `ci`). Without a grant the other devices are judged for the record (their
-        # reservations read then, the caller's not again).
+        # the switch `work_vm_anywhere` is off, the caller lacks `work.placed` or its runner is below version 141 or
+        # unknown (`runner_version.KEPT_DISK_VERSION`), a subagent's work VM starts on its session's device, so only
+        # the caller's device is judged for the grant - and a disk it can never hold ends the start. With the switch
+        # on, the feature and the version a work start never reaches here (`agent_hub.workplace.store`, where nothing
+        # is pinned but the kind `ci`). Without a grant the other devices are judged for the record (their reservations
+        # read then, the caller's not again).
         local = local_disk()
         return judged((IMPOSSIBLE, DISK) if local == disk.NEVER else stay(local))
     if cooling or _answered_busy(db, req.session_id, now):
@@ -941,8 +948,11 @@ def _dispatch_run(  # noqa: PLR0911, PLR0912 - closed, duplicate, placed, waitin
         return _end(db, seq, reason, impossible(None, disk_need, req.cpus), now)
     rollout, counted_from = _rollout(db, seq, waiting_since, now)
     if reason in BOUNDED and now - counted_from >= BACKSTOP:
-        return _end(db, seq, reason, waited(None, disk_need, req.cpus, now - waiting_since, reason), now)
-    db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, reason, seq))
+        return _end(db, seq, reason, waited(None, disk_need, req.cpus, now - counted_from, reason), now)
+    db.execute(
+        f"UPDATE hub.work_start SET retry_at=%s,reason=%s,{COUNTED_SQL} WHERE seq=%s",
+        (now + RETRY, reason, counted(reason, counted_from, now), seq),
+    )
     return {"state": "unplaced", "reason": reason, **rollout}
 
 
@@ -1671,9 +1681,12 @@ def _held_move(
     backstop ends it. The caller holds the ticket's row."""
     rollout, counted_from = _rollout(db, seq, created, now)
     if now - counted_from >= BACKSTOP:
-        answer = waited(source_max(db, device), disk_need, req.cpus, now - created, MOVING)
+        answer = waited(source_max(db, device), disk_need, req.cpus, now - counted_from, MOVING)
         return _end(db, seq, MOVING, answer, now)
-    db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
+    db.execute(
+        f"UPDATE hub.work_start SET retry_at=%s,reason=%s,{COUNTED_SQL} WHERE seq=%s",
+        (now + RETRY, MOVING, counted_from, seq),
+    )
     return {"state": "moving", **rollout}
 
 
@@ -1780,7 +1793,7 @@ def dispatch(
         raise HubError("request_invalid")
     task_id, vm_class = _owner(db, device, req)
     key = (req.session_id, req.ticket, device, req.kind)
-    # ML-18 (module docstring, "Room elsewhere"): behind `work_vm_anywhere` a work start of a caller that announced
+    # ML-18 (module docstring, "Room elsewhere"): behind `work_vm_anywhere` a work start of a caller (version 141+) with
     # `work.placed` is placed on any eligible device (`agent_hub.workplace.store`); one statement, only while it is on.
     # The switch gates only new placements: a ticket placed while it was on is settled on the path of today's answers
     # once it is off (`_unjudged`, `_foreign`, `_close`), and its placement's reports and cancel are served as before
@@ -2016,7 +2029,7 @@ def _judged(
             source_max(db, device),
             disk_need,
             req.cpus,
-            now - created,
+            now - counted_from,
             reason,
             bound="the controller of its CI check" if req.kind == "ci" else "the device of its session",
             elsewhere=elsewhere,
@@ -2028,7 +2041,7 @@ def _judged(
     reserve = disk.clone_mib(source.capacity, disk_need) if granted else disk_need
     db.execute(
         "UPDATE hub.work_start SET target=%s,granted_at=%s,retry_at=%s,reason=%s,yield_pool=%s,disk_mib=%s,"
-        f"{ELSEWHERE_SQL} WHERE seq=%s",
+        f"{COUNTED_SQL},{ELSEWHERE_SQL} WHERE seq=%s",
         (
             device if granted else None,
             now if granted else None,
@@ -2036,6 +2049,7 @@ def _judged(
             reason,
             result == GRANT_YIELD,
             reserve,
+            counted(reason, counted_from, now),
             elsewhere,
             elsewhere,
             seq,
@@ -2045,25 +2059,39 @@ def _judged(
 
 
 ROLLOUT_SQL = (
-    "SELECT d.placement_paused_release IS NOT NULL AND d.placement_paused_at > %s, w.rollout_at"
+    "SELECT d.placement_paused_release IS NOT NULL AND d.placement_paused_at > %s, w.rollout_at, w.reason"
     " FROM hub.work_start w JOIN hub.device d ON d.id = w.caller WHERE w.seq = %s"
 )
 """Whether a release request holds the ticket's device closed (`agent_hub.release.rollout`), not longer than
-`ROLLOUT_MAX`, and when the ticket was last marked so: two reads by primary key."""
+`ROLLOUT_MAX`, from when the backstop counts the ticket's wait (`COUNTED_SQL`), and the reason of its last judgement:
+two reads by primary key."""
+COUNTED_SQL = "rollout_at=%s"
+"""The part of a judgement's update that keeps the time the backstop counts from (`counted`): it costs no statement of
+its own."""
+
+
+def counted(reason: str | None, counted_from: datetime, now: datetime) -> datetime:
+    """The parameter of `COUNTED_SQL`: a judgement with a reason the backstop bounds (`BOUNDED`) keeps the time that
+    wait began (`counted_from` of `_rollout`); one with a grant (`reason` None) or another reason marks the ticket
+    with its own time."""
+    return counted_from if reason in BOUNDED else now
 
 
 def _rollout(db: room.Connection, seq: int, since: datetime, now: datetime) -> tuple[dict[str, Any], datetime]:
     """The added field `rollout` of a waiting answer and the time the backstop counts from (module docstring, "During a
     rollout") for a ticket without a grant that waits since `since`. While a rollout holds the caller's device closed
     the ticket is marked with this answer and counts from now; afterwards it counts from its last mark, so a start
-    that waited through a rollout has the whole backstop once the devices are open. The caller holds the ticket's
-    row."""
+    that waited through a rollout has the whole backstop once the devices are open. A ticket whose last judgement gave
+    a grant or a placement (no reason) or named a reason the backstop does not bound (`BOUNDED`) counts from now: only
+    this judgement can find the disk short, however long ago the last one was. The caller holds the ticket's row."""
     row = db.execute(ROLLOUT_SQL, (now - ROLLOUT_MAX, seq)).fetchone()
     assert row is not None  # the caller holds the ticket's row, and a device row stays
-    closed, last = row
+    closed, last, reason = row
     if closed:
         db.execute("UPDATE hub.work_start SET rollout_at=%s WHERE seq=%s", (now, seq))
         return {"rollout": True}, now
+    if reason not in BOUNDED:
+        return {}, now
     return {}, since if last is None else max(since, last)
 
 

@@ -49,6 +49,8 @@ PYTEST = """<?xml version="1.0" encoding="utf-8"?>
 <testcase classname="tests.test_old" name="test_fails" time="2"><failure message="no"/></testcase>
 <testcase classname="hub.test_a" name="test_skips" time="0"><skipped message="no"/></testcase>
 <testcase classname="hub.test_a" name="test_expected" time="1"><skipped type="pytest.xfail" message="why"/></testcase>
+<testcase classname="hub.test_a" name="test_never" time="0"><skipped type="pytest.xfail" message="[NOTRUN] a"/>
+</testcase>
 <testcase classname="hub.test_a" name="test_torn" time="1"><failure message="no"/></testcase>
 <testcase classname="hub.test_a" name="test_torn" time="0"><skipped message="no"/></testcase>
 <testcase classname="hub.test_a" name="test_late" time="1"/>
@@ -158,6 +160,7 @@ def test_pytest_names_are_functions_of_the_repository_and_their_parameters(root:
         ("tests/test_old.py::test_fails", ""): Run(AT, "2.000", "4", "fail"),
         ("tests/platform/hub/test_a.py::test_skips", ""): Run(AT, "0.000", "4", ""),
         ("tests/platform/hub/test_a.py::test_expected", ""): Run(AT, "1.000", "4", "pass"),
+        ("tests/platform/hub/test_a.py::test_never", ""): Run(AT, "0.000", "4", ""),
         ("tests/platform/hub/test_a.py::test_torn", ""): Run(AT, "1.000", "4", "fail"),
         ("tests/platform/hub/test_a.py::test_late", ""): Run(AT, "4.000", "4", "fail"),
     }
@@ -629,7 +632,8 @@ def test_a_timing_test_its_run_skips_holds_and_another_skip_is_no_result(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A test marked `timing` that a test run skips because no test run judges a time (docs/a38.md, ADR-3753) is no
-    missing result: the run passes with it, and fails when another test fails. Another skip is still no result."""
+    missing result: the run passes by its other tests, and fails when one of them fails. Another skip is still no
+    result."""
     (root / "tests/test_old.py").write_text("def test_c(): ...\ndef test_d(): ...\n", encoding="utf-8")
     timed = case("test_d", f'<skipped type="pytest.skip" message="{results.TIME_BOUND_SKIP}"/>')
     assert enter(root, case(), timed) == 0
@@ -644,6 +648,27 @@ def test_a_timing_test_its_run_skips_holds_and_another_skip_is_no_result(
     assert results.skip_result(None) is None
     longer = ET.fromstring(f'<skipped message="{results.TIME_BOUND_SKIP} and more"/>')
     assert results.skip_result(longer) == ""
+
+
+def test_a_run_that_executes_no_test_never_passes(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A run whose every test skipped as a time bound tested nothing: it is no result, its row stays as it is with its
+    `ignored_until`, and the call names one of its tests. A case that ran beside a skipped one decides its test."""
+    ignored = OLDER._replace(result="fail", ignored_until="2026-12-26T08:00:00Z")
+    held(root, {OLD: ignored})
+    skipped = f'<skipped type="pytest.skip" message="{results.TIME_BOUND_SKIP}"/>'
+    assert enter(root, case(inside=skipped)) == 0
+    assert capsys.readouterr().out == f"{OLD}: no result, tests/test_old.py::test_c is missing or skipped\n"
+    assert held(root) == {OLD: ignored}
+    # the same for one with cases, until one of them ran
+    assert enter(root, LISTED, case("test_c[1]", skipped), case("test_c[2]", skipped)) == 0
+    assert held(root) == {OLD: ignored}
+    # another skip beside it is a missing result as before
+    assert enter(root, LISTED, case("test_c[1]", skipped), case("test_c[2]", "<skipped/>")) == 0
+    assert held(root) == {OLD: ignored}
+    capsys.readouterr()
+    assert enter(root, LISTED, case("test_c[1]", skipped), case("test_c[2]")) == 0
+    assert capsys.readouterr().out == f"{OLD}: pass\n"
+    assert held(root) == {OLD: Run(AT, "2.000", "4", "pass")}
 
 
 def test_the_reason_of_a_skipped_timing_test_is_the_one_of_the_guard() -> None:

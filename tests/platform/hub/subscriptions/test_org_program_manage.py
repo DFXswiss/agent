@@ -268,8 +268,8 @@ def test_nobody_but_an_admin_of_the_organization_manages_a_record(desk: Any, mak
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])
 def test_a_persons_own_records_are_managed_by_id(desk: Any, kind: str) -> None:
     """The routes by ID know a person's own records of both programs by one rule (owner order of 2026-12-27): the
-    primary one is read and removed there and written through its own route alone, a new one is stored as a further one
-    with its use, and nobody else reads it."""
+    primary one is read and removed there and, without a use, written through its own route alone, a new one is stored
+    as a further one with its use, and nobody else reads it."""
     studio = _studio(desk)
     admin, writer = studio.scene.admin, studio.scene.writer
     login = PROGRAM_LOGIN if kind == KIND else first_program._body()
@@ -328,6 +328,7 @@ def test_the_store_creates_no_record_with_create_off(desk: Any) -> None:
                 root_key=studio.hub.config.platform_root_key,
                 kind=KIND,
                 org_subscriptions=True,
+                given=Given(address=(1, SEALED)),
                 **options,
             )
 
@@ -841,7 +842,7 @@ def test_a_transfer_counts_the_program_it_moves_alone(desk: Any, monkeypatch: py
     mine = [_mine(studio) for _ in range(3)]
     job, started = _start(studio, mine[0])
     assert started.status_code == 200, started.text
-    # a pending item of the second program that becomes a further record of the organization (`orgowned.Moved.further`)
+    # a pending item of the second program, marked with it as every start marks its items
     studio.execute(
         "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
         " updated_at, further, further_kind) VALUES (%s, %s, %s, %s, 'pending', now(), true, %s)",
@@ -1137,6 +1138,37 @@ def test_a_moved_login_counts_against_the_limit_of_its_program(desk: Any, monkey
     _full(_item(studio, admin, job, _sealed(studio, admin, mine, 2), 1), "second")
     assert _mark(studio, mine) == [(admin.id, "user", True, 1)]
     assert _counts(studio) == (3, 3)
+
+
+@pytest.mark.parametrize("program", ["first", "second"])
+def test_two_jobs_never_reserve_the_last_place_together(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, program: str
+) -> None:
+    """Review 2 of #3378: one place of the limit (3 here) is left and the organization holds no primary record. The
+    first job reserves it, of the second program for the login that becomes the primary record; the second job is
+    refused at its start, so an accepted one always finishes."""
+    _small(monkeypatch)
+    studio = _studio(desk)
+    admin, other = studio.scene.admin, studio.promote(studio.scene.writer)
+    first = program == "first"
+    kind = first_program.KIND if first else KIND
+    _fill(studio, kind, 2)
+    if first:
+        mine = _mine(studio)
+        job, started = _start(studio, mine)
+        late = _start(studio, _mine(studio))[1]
+    else:
+        mine = _own(studio, admin)
+        job, started = _transfer(studio, admin, "to_org", mine)
+        late = _transfer(studio, other, "to_org", _own(studio, other))[1]
+    assert started.status_code == 200, started.text
+    _full(late, program)
+    marked = "SELECT further, further_kind FROM hub.subscription_transfer_item WHERE transfer_id = %s"
+    assert studio.rows(marked, job) == [(True, kind)]
+    moved = _moved(studio, job, mine) if first else _item(studio, admin, job, _sealed(studio, admin, mine, 2), 1)
+    assert moved.json() == {"state": "done", "version": 2}, moved.text
+    assert _mark(studio, mine) == [(studio.org, "org", not first, 2)]
+    assert _counts(studio) == ((3, 0) if first else (0, 3))
 
 
 def test_a_pending_login_becomes_primary_when_the_primary_record_is_gone(desk: Any) -> None:

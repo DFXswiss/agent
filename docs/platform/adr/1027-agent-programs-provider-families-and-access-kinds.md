@@ -208,13 +208,14 @@ The accesses of the first and of the second agent program are treated the same: 
 - **The API key**: an own key of either program counts alike; of two the one with fewer live sessions wins.
 - **A tie favours no program**: it goes to the access with the fewest placements, then to the smallest ID of the record.
 - **Only what can run takes part**: an access counts only while a device of the workgroup runs its program and opens its record - an online one, or any while none is online.
+  One and the same device has to do all of it, also admit the accesses of the organization an admin's private one is served by ([ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md)): two devices that each do a part of it run no session.
   This holds for own and shared accesses of both programs alike.
   An own subscription no device opens keeps the organization's subscriptions away without the crossing, by the rule of the access decision's walk.
   One its provider refused or that needs a login does not, whether a device opens it or not: that is asked before the device is, as in the walk ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)).
   For a window of the agent tool a device runs the second program only when it announced `program.sessions` as well, because an older one has no terminal of that program.
   While the workgroup has no device at all, the own accesses of both programs count, each judged by its own limits and its reading.
   A subscription of the organization counts only when the hub's verdict verifies its record, for both programs and for the access kind alike, because the access decision places no session on another one.
-  The choice reads exactly the records the walk of that decision reads: one an organization owns serves it only while its use names it, for both programs, and a login of the second program a person released is not among them while the walk does not take it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Not built yet").
+  The choice reads exactly the records the walk of that decision reads: one an organization owns serves it only while its use names it, for both programs, and one a person released counts for both, of the second program while a device opens it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-27, point 7).
   Without any access that takes part the task runs the first program.
 - **Tasks created before the first placement**: a task the hub chose a program for keeps the access that won (`hub.task_combination.access_key`).
   Until its first session is placed it counts as one placement on that access; from then on its placement counts, so neither a retry nor a placement that ended counts twice.
@@ -227,7 +228,8 @@ The accesses of the first and of the second agent program are treated the same: 
 - **What a client offers**: `agent_program_choice` of `GET /v1/workgroups/{wg}` says that the hub makes this choice.
   Only then a client offers the models of both programs for a task without a combination, also while the stored default names the third program.
 - **Subagents**: a subagent that names no model, of a task with `by_hub`, takes part in the same choice with the access kind of its task, at every depth.
-  It runs the other program only when that one's access wins this choice - for a task on a subscription the better free subscription, for a task on an API key the key with fewer live sessions - and a device can take the child now; otherwise it runs its task's program.
+  It runs the other program only when that one's access wins this choice - for a task on a subscription the better free subscription, for a task on an API key the key with fewer live sessions - and a device that can use that access can take the child now; otherwise it runs its task's program.
+  A device whose runner refused that access, or that does not open it, never takes the child, its parent's device included.
   Neither program is a default there: without a free access of the other program the subagent stays with its task's.
   Its combination is stored in `hub.session_combination` and is read before the task's at every place.
   A subagent that names a model of its task's family runs that model, in either program.
@@ -736,13 +738,14 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    check, login and renewal take the first program's paths (`credential.check`, the subscription login as `claude.login`
    runs it, the renewal of the subscription token), never a path of their own.
    The quota of the subscription login is read on the first program's path (`quota.program_quota`, 05-runner.md §10.6): one election names the device that measures and renews every subscription of an owner, and one rule takes its reports (`agent_hub.usage.polling.polls_for`).
-   One login is excepted from the renewal: a person's primary full login of `claude_subscription` is renewed only by a central executor ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Built: the need of every login"; 05-runner.md §10.6).
+   It renews every one of them, a person's primary login of either program included ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) as amended on 2026-12-28; 05-runner.md §10.6).
    With an eligible central executor only central executors are candidates ([KONZEPT E-95](../KONZEPT.md#e-95)); without one the owner's online devices that already hold the owner's key are, for both programs alike.
    That second case is the open gap of [KONZEPT part D](../KONZEPT.md#d-offen), which both programs share and leave together; no device gets a key or a right for it that it does not hold for the first program.
    Among those devices the hub elects the one with the newest runner, among equals the one with the smallest ID.
    A runner from before this reading reads the first program alone and has a lower version, so the second program is unread at most until one runner of the owner is updated.
    A device that repeatedly could not open a record of the owner comes after every candidate that opens them all (added by #3714, `hub.quota_unopened`): a failure counts for one hour and only for the version that did not open.
    It moves the duty among the candidates and changes none: with an eligible central executor only central executors are asked, and an owner whose candidates all fail keeps the order of before.
+   Every failure of a round counts, also the ones reported after the first one moved the duty: the hub takes the report from every eligible device, because a device can only speak against itself, and compares complete counts.
    *Amended 2026-12-27:* this replaces the rule of 2026-12-22 that only a central executor reads the second program's quota.
    Reason: both programs are treated the same everywhere, and condition 4 of decision A below bounds what a runner device does beyond the first program's path, which this reading does not leave.
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):

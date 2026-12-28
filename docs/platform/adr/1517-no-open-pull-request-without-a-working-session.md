@@ -134,8 +134,18 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 ### 9. Amendment of 2026-12-28: a refused row is told at once
 
 - While the hub refuses a row of the test runs a pull request ignores ([ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)), nothing merges its head and no check on GitHub is red for it, so the session waited for a merge that never came.
-- The first notice of such a head goes to a main session whose turn has ended without the ten minutes of section 2; every other rule of section 2 holds, and the later notices follow section 6.
-- Each notice names the refused rows with their reasons, as the kept facts of exactly this head have them when it is handed, and how to repair them.
+- A row the task was not told of goes to a main session whose turn has ended without the ten minutes of section 2 and without the hour of section 6.
+  A task that is closed or whose session ended gets its new session for such a row without that hour.
+  The ten minutes hold there, because the hub's other restarts come first and a person who closed the task may still close the pull request.
+  The supervision's skip of section 5 does not hold for it, since the supervision tells no row; every other rule of section 2 holds.
+- Each order keeps a mark of every row that was refused when it was made (`hub.core_pull_order.refused`, #3801).
+  So a row refused only after a notice of the head, or then for another reason, is told at once as well, and the same row is told again only by section 6.
+  While an order of the head still waits for its session, no second one follows: its text is made when it is handed and names the new row too.
+  The `covers` of the notice carry the marks of the rows its text names or counts, and the device's report of the hand-over gives them back, so the order keeps exactly the rows its session got (#3872).
+  A row refused after the hand-over is told also when that report was lost first.
+  A notice whose session ended before it was handed told nobody, so its rows count as not told.
+- With its first notice or start for a head the supervision woke a session for, the guard leads that head (section 6), because the supervision takes no case for a head the guard ordered for (#3852).
+- Each notice names at most ten refused rows with their reasons and the number of the rest, as the kept facts of exactly this head have them when it is handed, and how to repair them.
 - An entry the hub could not read yet is not told: the hub reads it again.
 - The notice keeps the kind `pull`, so no runner version is raised for it.
 

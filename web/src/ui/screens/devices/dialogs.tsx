@@ -1,13 +1,14 @@
 // The device dialogs (06-web.md section 7.3): assign a platform device (a workgroup or the whole organization, then the
-// candidates the verified platform log certifies – for the organization those of the default workgroup –, page by page
-// with "Load more", in a searchable picker that renders a bounded number of them; others are shown as not certified
-// and cannot be chosen), assign an org device to a further workgroup (every writable workgroup, ADR-058: key holders
-// deliver what the admin does not hold) or the whole organization, assign a listed device to the whole organization
+// candidates the verified platform log certifies – for the organization those of the default workgroup –, in a
+// searchable picker whose text the hub searches: it reads the ten first matches, never the whole list; others are shown
+// as not certified and cannot be chosen), assign an org device to a further workgroup (every writable workgroup,
+// ADR-058: key holders deliver what the admin does not hold) or the whole organization, assign a listed device to the
+// whole organization
 // (ADR-075 section 5, with the plain statement of what the device receives), and rename. Each runs through the
 // confirmation dialog with the batch progress of the member screen.
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/lists';
-import { useCallback, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import type { OrgState } from '../../../core/log/state';
 import { keyRing } from '../../../core/org/batch';
 import {
@@ -19,6 +20,7 @@ import {
   type DeviceRow,
   loadCandidates,
   renameDevice,
+  SEARCH_MAX,
   WHOLE_ORG,
 } from '../../../core/org/devices';
 import type { Directory } from '../../../core/tasks/directory';
@@ -27,7 +29,7 @@ import { Picker } from '../../lists/Picker';
 import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
-import { ActionDialog, BUTTON } from '../members/ActionDialog';
+import { ActionDialog } from '../members/ActionDialog';
 import { usePagedList } from '../members/usePagedList';
 import { wholeGib } from './Capacity';
 import { useCapacityText } from './CapacityBadge';
@@ -92,7 +94,7 @@ interface CandidateChoice {
   /** What the line of the chosen one calls it: a device has no name here, so its ID beside the words. */
   readonly name: string;
   readonly chosen: boolean;
-  readonly onChoose: (device: string) => void;
+  readonly onChoose: (row: CandidateRow) => void;
 }
 
 const choiceKey = (choice: CandidateChoice) => choice.row.device_id;
@@ -116,7 +118,7 @@ function CandidateRowView({ item }: RowProps<CandidateChoice>) {
         name="candidate"
         disabled={!row.verified}
         checked={item.chosen}
-        onChange={() => item.onChoose(row.device_id)}
+        onChange={() => item.onChoose(row)}
       />
       <NoName t={t} text={t('names.device.unknown')} id={row.device_id} showId />
       <span>{row.online ? t('devices.online') : t('devices.offline')}</span>
@@ -133,21 +135,43 @@ function CandidateRowView({ item }: RowProps<CandidateChoice>) {
   );
 }
 
+/** How long a search text stands before the hub is asked for it: a request per pause, not per key. */
+const SEARCH_REST_MS = 250;
+
+/** `text` as the hub is asked for it: once it stood for `SEARCH_REST_MS`, trimmed and at most as long as it takes. */
+function useSearchText(text: string): string {
+  const [asked, setAsked] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setAsked(text.trim().slice(0, SEARCH_MAX)), SEARCH_REST_MS);
+    return () => clearTimeout(timer);
+  }, [text]);
+  return asked;
+}
+
 /**
- * The loaded candidates (pages of 100, "Load more" below them) as a radio group in a searchable picker: however many
- * pages are loaded, a bounded number of rows is rendered; the search matches the device ID.
+ * The candidates as a radio group in a searchable picker: the hub's first matches (`rows`, null while they are read:
+ * the ones read before stay until then), and the chosen one, which the search may hide.
  */
 function Candidates(props: {
-  readonly rows: readonly CandidateRow[];
-  readonly chosen: string;
-  readonly onChoose: (device: string) => void;
+  readonly rows: readonly CandidateRow[] | null;
+  /** The hub has more matches than these. */
+  readonly more: boolean;
+  /** The answer to the present search is on its way (else it failed or is shown). */
+  readonly reading: boolean;
+  readonly chosen: CandidateRow | null;
+  readonly onChoose: (row: CandidateRow) => void;
+  readonly onQuery: (query: string) => void;
 }) {
   const { t } = useI18n();
-  const items = props.rows.map((row): CandidateChoice => ({
+  const { rows, chosen, onChoose } = props;
+  const [read, setRead] = useState<readonly CandidateRow[]>([]);
+  if (rows !== null && rows !== read) setRead(rows);
+  const shown = chosen === null || read.some((row) => row.device_id === chosen.device_id) ? read : [...read, chosen];
+  const items = shown.map((row): CandidateChoice => ({
     row,
     name: `${t('names.device.unknown')} · ${t('names.id.value', { id: row.device_id })}`,
-    chosen: props.chosen === row.device_id,
-    onChoose: props.onChoose,
+    chosen: chosen?.device_id === row.device_id,
+    onChoose,
   }));
   return (
     <fieldset className="flex flex-col gap-2">
@@ -160,7 +184,14 @@ function Candidates(props: {
         testId="devices.assign.candidates"
         label={t('devices.assign.candidates.search')}
         chosen={choiceChosen}
+        partial={props.more || rows === null}
+        onQuery={props.onQuery}
       />
+      {props.reading && (
+        <p role="status" className="text-sm text-gray-700" data-testid="devices.assign.reading">
+          {t('lists.loading')}
+        </p>
+      )}
     </fieldset>
   );
 }
@@ -182,22 +213,30 @@ export function AssignPlatformDialog(props: {
   const [wg, setWg] = useState(choices[0]!);
   // the whole organization takes the platform candidates of the default workgroup
   const source = wg === WHOLE_ORG ? state.defaultWg : wg;
-  // the candidates of the chosen workgroup, page by page (a change of the workgroup shows "loading" until its own)
-  const [chosen, setChosen] = useState('');
-  const read = useCallback(
-    (before: string | null) => loadCandidates(app.tasks, org, source, before),
-    [app, org, source],
-  );
+  // the candidates of the chosen workgroup that match the search, the first ones only (a change of the workgroup shows
+  // "loading" until its own)
+  const [chosen, setChosen] = useState<CandidateRow | null>(null);
+  const [query, setQuery] = useState('');
+  const search = useSearchText(query);
+  const read = useCallback(() => loadCandidates(app.tasks, org, source, search), [app, org, source, search]);
+  const chooseWg = (next: string) => {
+    setWg(next);
+    setChosen(null);
+    setQuery('');
+  };
   const list = usePagedList(read, candidateKey, source);
   const rows = list.rows;
   const code = list.code;
-  const candidate = rows?.find((row) => row.device_id === chosen && row.verified);
+  // the answer shown now before the one it was chosen from
+  const candidate = rows?.find((row) => row.device_id === chosen?.device_id) ?? chosen;
+  // once the hub was searched the picker stays, also while the next answer is read or nothing matches
+  const searched = query !== '' || search !== '';
   return (
     <ActionDialog
       title={t('devices.assign.title')}
       testId="devices.assign"
       confirmLabel={t('devices.assign.confirm')}
-      ready={candidate !== undefined}
+      ready={candidate?.verified === true}
       run={(progress) =>
         assignDevice(
           app.tasks,
@@ -214,7 +253,7 @@ export function AssignPlatformDialog(props: {
         <WorkgroupSelect
           choices={choices}
           value={wg}
-          onChange={setWg}
+          onChange={chooseWg}
           directory={directory}
           testId="devices.assign.scope"
           labelTestId="devices.assign.wg"
@@ -226,25 +265,27 @@ export function AssignPlatformDialog(props: {
             {error(code).title}
           </p>
         )}
-        {rows === null && code === null && <p data-testid="devices.assign.loading">{t('devices.assign.loading')}</p>}
-        {rows !== null && rows.length === 0 && <p data-testid="devices.assign.none">{t('devices.assign.none')}</p>}
-        {rows !== null && rows.length > 0 && <Candidates rows={rows} chosen={chosen} onChoose={setChosen} />}
+        {rows === null && code === null && !searched && (
+          <p data-testid="devices.assign.loading">{t('devices.assign.loading')}</p>
+        )}
+        {rows !== null && rows.length === 0 && !list.more && !searched && (
+          <p data-testid="devices.assign.none">{t('devices.assign.none')}</p>
+        )}
+        {(searched || (rows !== null && (rows.length > 0 || list.more))) && (
+          <Candidates
+            key={source}
+            rows={rows}
+            more={list.more}
+            reading={rows === null && code === null}
+            chosen={chosen}
+            onChoose={setChosen}
+            onQuery={setQuery}
+          />
+        )}
         {list.truncated && (
           <p className="rounded bg-gray-100 p-4 text-gray-800" role="note" data-testid="devices.assign.truncated">
             {t('devices.assign.truncated')}
           </p>
-        )}
-        {list.more && (
-          <button
-            type="button"
-            className={`${BUTTON} self-start`}
-            disabled={list.paging.loading}
-            aria-busy={list.paging.loading}
-            onClick={list.paging.loadMore}
-            data-testid="devices.assign.load-more"
-          >
-            {t(list.paging.loading ? 'lists.loading' : 'lists.load-more')}
-          </button>
         )}
       </div>
     </ActionDialog>

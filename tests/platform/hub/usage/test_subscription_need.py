@@ -159,6 +159,21 @@ def test_a_read_notification_is_sent_again_for_the_next_occasion(meter: Meter) -
     assert len(_notices(writer)) == 2
 
 
+def elect_for_the_organization(meter: Meter) -> str:
+    """The device `low` holds the organization's credential key, so the hub elects it for the organization (ADR-1892);
+    the organization's ID."""
+    owner, now = str(meter.desk.org), meter.hub.clock()
+    meter.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)", owner, now
+    )
+    meter.execute(
+        "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+        " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s)",
+        owner, meter.low.id, b"wrap", meter.low.id, bytes(64), now,
+    )  # fmt: skip
+    return owner
+
+
 @pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
 @pytest.mark.parametrize("holder", ["person", "organization"])
 def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, kind: str) -> None:
@@ -169,20 +184,10 @@ def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, k
     admin."""
     now = meter.hub.clock()
     if holder == "organization":
-        owner, told_to, owner_kind = str(meter.desk.org), meter.scene.admin, "org"
-        # the device holds the organization's credential key, so the hub elects it for the organization (ADR-1892)
-        meter.execute(
-            "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)", owner, now
-        )
-        meter.execute(
-            "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
-            " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s)",
-            owner, meter.low.id, b"wrap", meter.low.id, bytes(64), now,
-        )  # fmt: skip
+        owner, told_to, owner_kind = elect_for_the_organization(meter), meter.scene.admin, "org"
     else:
         owner, told_to, owner_kind = meter.scene.writer.id, meter.scene.writer, "user"
-    # a person's record of the second program is measured as the primary one alone
-    records = [new_id()] if (holder, kind) == ("person", "openai_subscription") else [new_id(), new_id()]
+    records = [new_id(), new_id()]
     # an organization's records of the first program are all further ones (migration 20261221110000)
     first = None if (holder, kind) == ("organization", "claude_subscription") else records[0]
     for record in records:

@@ -281,7 +281,7 @@ refuses such a write without it, so it offers a login only to a device that anno
 (`agent_hub.requests.purposes.can`)."""
 RELEASE_REVIEW = "github.release_review"
 """The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
-the approving person's GitHub review of exactly the released commit through that person's own connected account, as a
+the GitHub review of exactly the released commit through the platform's GitHub App in the approving person's name, as a
 central executor only. Every runner of the release announces it; the hub offers the purpose `release_review` only to a
 central executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device,
 `409 peer_outdated` for an executor without it)."""
@@ -344,7 +344,8 @@ docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote
 `placed` of `POST /v1/device/work-start` and sends the session's calls over the placement's stream, as the target it
 carries out `work_placements` of its desired state. While the switch `work_vm_anywhere` is on the hub places a work
 start of such a caller on any eligible device that announced it as well (`agent_hub.workplace.store`), and every other
-runner keeps today's answers: the parser of an older runner refuses the state `placed`."""
+runner keeps today's answers: the parser of an older runner refuses the state `placed`. Both runners must also be at
+least `agent_hub.device.runner_version.KEPT_DISK_VERSION`."""
 CENTRAL_HOST = "host.central_executor"
 """The device is the central executor's Linux host (`agent_runner.sync.ws.CENTRAL_HOST`, ADR-538 sections 1 and 2): a
 VM on the hub host, never a runner device, so the platform's device list (`agent_hub.platform.fleet`) and the free

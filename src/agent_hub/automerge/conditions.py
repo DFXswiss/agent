@@ -91,7 +91,9 @@ its checks passed (`ready_wanted`), since nothing but them is left to wait for.
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
 failed but the verdicts on A38 (`red_checks` exactly `False`: the gate's `agent/approval` and the guard's status, which
 `checks` includes, stay red while a required check is missing), and a workflow the repository requires has no run on
-the head at all (`light_missing` exactly `True`). `ready_wanted` judges red checks the same way.
+the head but skipped ones (`light_missing` exactly `True`; for a repository whose light checks the platform runs itself
+also the missing aggregate status `agent/ci`, while a control check the hub judges stands in for its workflow's run,
+ADR-3826). `ready_wanted` judges red checks the same way.
 """
 
 from __future__ import annotations
@@ -218,7 +220,7 @@ class Facts:
     merge_methods: tuple[str, ...] | None = None
     """The merge methods GitHub allows on the base: the repository's settings and every ruleset of the base."""
     light_missing: bool | None = None
-    """A workflow the repository requires has no run at all on the head or GitHub's merge commit."""
+    """A workflow the repository requires has no run on the head or GitHub's merge commit but skipped ones."""
     red_checks: bool | None = None
     """A check failed other than the verdicts on A38 (the gate's `agent/approval`, the guard's status), which stay red
     while the light checks are missing; None from a device that does not report it, which counts as a red check."""
@@ -509,7 +511,7 @@ def dispatch_wanted(facts: Facts, missing: str | None) -> bool:
     """The light checks of the head should be started (module docstring); `missing` is its first missing condition
     besides `not_admin` (`beside_author`): every condition before `DISPATCH_AFTER`
     holds, Review 1 of the head is clean (ADR-902 starts no CI before it), no check failed but the verdicts on A38
-    (`red_checks`), and a required workflow has no run at all."""
+    (`red_checks`), and a required workflow has no run but skipped ones."""
     if missing not in DISPATCH_AFTER or facts.review1 != "clean":
         return False
     return facts.red_checks is False and facts.light_missing is True

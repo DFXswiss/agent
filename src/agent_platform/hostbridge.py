@@ -61,7 +61,7 @@ from typing import IO, Any, cast
 from agent_platform import eventio, hostchrome, hostgate
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.errors import PlatformError
+from agent_platform.errors import PlatformError, unanswered
 from agent_platform.hub import AgentClient
 from agent_platform.state import Home
 from agent_runner.crypto.encoding import b64u_decode, parse_json
@@ -787,10 +787,10 @@ def _answer(account: Account, request: Mapping[str, Any], body: Mapping[str, Any
 
 
 def unreachable(error: PlatformError) -> bool:
-    """The hub could not be asked: no connection or no answer in time (`hub_unreachable`, `agent_platform.hub`), a
-    server error (5xx) or the key's rate limit (429, the hub's own pacing). Every other failure is an answer: a refusal
-    (401/403, a revoked agent, a key the hub does not know, a denied device) or an answer that does not verify."""
-    if error.code == "hub_unreachable":
+    """The hub could not be asked: no connection or no answer in time (`errors.unanswered`), a server error (5xx)
+    or the key's rate limit (429, the hub's own pacing). Every other failure is an answer: a refusal (401/403,
+    a revoked agent, a key the hub does not know, a denied device) or an answer that does not verify."""
+    if unanswered(error):
         return True
     status = error.fields.get("status")
     limited = error.fields.get("hub_error") == "rate_limited"

@@ -43,7 +43,8 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
   the CPUs, null without both or above 100 %), `group_counts` (its listed VMs per group) and `active` (the work its
   listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent VMs, and `vms`, its active
-  agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work) and `work_starts` (the
+  agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work), `name_number` (its number
+  among the devices of the same name, `name_numbers`) and `work_starts` (the
   central work starts that wait for it now with the age of the oldest and their reasons,
   `agent_hub.capacity.starts.waiting`; null when none waits - they never count in `capacity.vms_queued`, the device's
   own queue, which such a start never joins).
@@ -94,11 +95,20 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   the ready warm pool VMs the online devices with a fresh newest sample report (`capacity.pool_ready`; an offline or
   stale device adds nothing). Never a share or a percentage.
 
-Every device also carries `disk_free_bytes` (`disk_free`): the free space of the volume its VMs write to, from its
-newest sample, null exactly when the sample's `disk_share` is null. The hub serves it, the physical RAM of the sample
-and the disk sums whatever the switch `fleet_device_hardware` says (its values: `agent_hub/features.json`), from the
-rows the read already has; nothing reads the switch any more, the fleet page of the web included (06-web.md section
-7.6).
+- `free` (`agent_hub.platform.fleet_series.newest_free`, contracts/changes/FLEET-FREE-CAPACITY.md): the platform's free
+  capacity now, the newest computed 300-s step of `GET /v1/platform/fleet/series` - `pct`, 100 less the platform's load
+  of that step (null while no device was measured in it), its start `ts`, the `devices` that reported, those `measured`
+  and their `cores` -, null while no current step is computed. Beside it `summary.usable` counts the devices usable by
+  their state alone, `online` or `restricted` by `capacity_low` alone, also one whose starts keep failing
+  (`agent_hub.platform.fleet_state.usable`); an answer laid over with an operator's change has it no more until the next
+  build (`figures_after`).
+
+Every device also carries `free_shares` (`free_shares`): the free part of its CPU, memory and disk of its newest sample,
+1 less the shares of the use the row carries. Every device also carries `disk_free_bytes` (`disk_free`): the free space
+of the volume its VMs write to, from its newest sample, null exactly when the sample's `disk_share` is null. The hub
+serves it, the physical RAM of the sample and the disk sums whatever the switch `fleet_device_hardware` says (its
+values: `agent_hub/features.json`), from the rows the read already has; nothing reads the switch any more, the fleet
+page of the web included (06-web.md section 7.6).
 
 **Assignments** (contracts/changes/FLEET-ASSIGNMENT.md). Every work, CI and test VM names the task of its session
 (`task_id`, an ID only) and its `assignment` (`assignment_json`): the role its runner reported and its work image (an
@@ -130,7 +140,8 @@ from __future__ import annotations
 
 import json
 import secrets
-from collections.abc import Callable, Iterable
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from itertools import accumulate
 from typing import Any
@@ -160,7 +171,7 @@ from agent_hub.monitoring.read import (
     share,
 )
 from agent_hub.monitoring.rollup import cores
-from agent_hub.platform import fleet_state
+from agent_hub.platform import fleet_series, fleet_state
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity, Load
 from agent_hub.scheduler.load import (
@@ -653,6 +664,7 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
                 "disk_free_bytes": disk_free(view(sample)),
             }
         )
+        devices[-1]["free_shares"] = free_shares(devices[-1])
         with_state(devices[-1], stored_load(*row[_DEVICE_LOAD : _DEVICE_LOAD + LOAD_WIDTH]), now)
     return devices
 
@@ -682,6 +694,24 @@ def cpu_share(sample: dict[str, Any] | None, capacity: Capacity) -> float | None
     """The CPU in use as a share of the device's CPUs (`cpu_ratio` 1.0 = one core); None without both or above
     100 % (`agent_hub.monitoring.read.share`)."""
     return share(None if sample is None else sample["cpu_ratio"], capacity.optional.get("cpus"))
+
+
+def free_shares(device: dict[str, Any]) -> dict[str, float | None]:
+    """`free_shares` of a device row (contracts/changes/FLEET-FREE-CAPACITY.md): the free part 0 to 1 of its `cpu`,
+    `memory` and `disk`, each 1 less the share of the use the row carries (`cpu_share`, and `mem_share` and `disk_share`
+    of the newest sample, by the same `agent_hub.monitoring.read.share`) and null with it. While the newest sample
+    measured no CPU, `cpu` is 1 less the CPU use of the newest load measurement (`load.cpu_pct`), the value the page of
+    the device shows then with its own time."""
+    sample, load = view(device["latest"]) or {}, device["load"]
+    cpu = device["cpu_share"]
+    if sample.get("cpu_ratio") is None and load is not None and load["cpu_pct"] is not None:
+        cpu = load["cpu_pct"] / 100
+    used = {
+        "cpu": cpu,
+        "memory": share(sample.get("mem_used_bytes"), sample.get("mem_limit_bytes")),
+        "disk": share(sample.get("disk_used_bytes"), sample.get("disk_limit_bytes")),
+    }
+    return {name: None if value is None else round(1 - value, 4) for name, value in used.items()}
 
 
 def disk_free(sample: dict[str, Any] | None) -> int | None:
@@ -727,6 +757,22 @@ def is_active(vm: dict[str, Any]) -> bool:
     return bool(vm["group"] in WORKVM_KINDS and vm["state"] == RUNNING)
 
 
+def name_numbers(devices: Sequence[Mapping[str, Any]]) -> list[int | None]:
+    """`name_number` of the listed devices, which come the newest enrolment first: the number of a device among those of
+    the same name the hub knows (the host name, else the hardware name, without regard to case), the oldest first, so a
+    page that lists a few devices tells two of one name apart as the whole list does. Null while its name is its own; a
+    device without a name is numbered among those without one. A label is sealed: the client that opens it knows better.
+    """
+    names = [str(device.get("host_name") or device.get("name_hint") or "").strip().casefold() for device in devices]
+    held = Counter(names)
+    left = dict(held)
+    numbers: list[int | None] = []
+    for name in names:
+        numbers.append(left[name] if name == "" or held[name] > 1 else None)
+        left[name] -= 1
+    return numbers
+
+
 def active_of(vms: Iterable[dict[str, Any]]) -> dict[str, int]:
     """`active` of a device (module docstring) over its listed VMs, each with its `group`: the occupying sessions of
     its active agent VMs, its active agent and ordinary work VMs (`vms`) and, apart, its active test VMs (`tests`,
@@ -752,7 +798,7 @@ NO_KEY = "00000000-0000-0000-0000-000000000000"
 
 def unlisted_states(
     connection: Connection, now: datetime, online_seconds: int, hidden: list[str], listed: list[str]
-) -> tuple[dict[str, int], int]:
+) -> tuple[dict[str, int], int, int]:
     """`summary.states` of the devices an answer that cut its device list does not list (`_summary`, FLEET-STATE), by
     the same classification as the listed ones: their device rows from the data the hub stores (`device_rows`: the
     capacity, the runner version, the device state, the pause, the presence and the newest sample; never the start
@@ -760,9 +806,10 @@ def unlisted_states(
     parts of `device_rows`, so every statement stays as bounded as the device read of the answer. Each device counts
     in exactly one state, so with the listed devices' states the four add up to `summary.devices`. Read from the same
     rows, the second value counts the devices the hub flags as low on capacity (`summary.capacity_low`,
-    `fleet_state.capacity_low_of`)."""
+    `fleet_state.capacity_low_of`), the third those usable by their state (`summary.usable`,
+    `fleet_state.usable_of`)."""
     found = dict.fromkeys(fleet_state.STATES, 0)
-    low = 0
+    low = usable = 0
     after = NO_KEY
     while True:
         keys = [
@@ -775,8 +822,9 @@ def unlisted_states(
         for name, value in fleet_state.counts_of(rows).items():
             found[name] += value
         low += fleet_state.capacity_low_of(rows)
+        usable += fleet_state.usable_of(rows)
         if len(keys) < DEVICES_MAX:
-            return found, low
+            return found, low, usable
         after = keys[-1]
 
 
@@ -800,7 +848,7 @@ def _summary(
         " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))",
         (online_after(now, online_seconds), hidden),
     ).fetchone()
-    unlisted, unlisted_low = unlisted_states(
+    unlisted, unlisted_low, unlisted_usable = unlisted_states(
         connection, now, online_seconds, hidden, [device["device_id"] for device in listed]
     )
     counted_listed = fleet_state.counts_of(listed)
@@ -859,6 +907,8 @@ def _summary(
         "states": states,
         # FLEET-SUMMARY-TOTALS: the devices the hub flags as low on capacity, whatever their state
         "capacity_low": low,
+        # FLEET-FREE-CAPACITY: the devices usable by their state
+        "usable": fleet_state.usable_of(listed) + unlisted_usable,
         "vms": int(counted[0]),
         "memory_alarms": int(counted[1]),
         "active_vms": int(counted[2]),
@@ -873,10 +923,11 @@ def _summary(
     }
 
 
-def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict[str, Any]:
+def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]], *, usable: bool = True) -> dict[str, Any]:
     """`summary` counted from the lists of an answer that cut none of them: they hold every device and VM of the
     platform then, so each figure is the database's count by the same rules (`_summary`; `memory_alarmed` is its
-    fresh alarm, `active_of` its active work, `group_of` its group) without reading them a second time."""
+    fresh alarm, `active_of` its active work, `group_of` its group) without reading them a second time. Without
+    `usable` the usable devices are neither counted nor named: only a build counts them (`figures_after`)."""
     groups = dict.fromkeys(GROUPS, 0)
     tests = dict.fromkeys(TEST_KINDS, 0)
     active_tests = dict.fromkeys(TEST_KINDS, 0)
@@ -892,6 +943,7 @@ def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict
         # FLEET-STATE: each device in exactly one state, so the four add up to `devices`
         "states": fleet_state.counts_of(devices),
         "capacity_low": fleet_state.capacity_low_of(devices),
+        **({"usable": fleet_state.usable_of(devices)} if usable else {}),
         "vms": len(vms),
         "memory_alarms": memory_alarmed(vms),
         "active_vms": sum(device["active"]["vms"] for device in devices),
@@ -1269,10 +1321,13 @@ def figures_after(
     counted them, less those of the `devices` and `vms` that left it (a retired device leaves with its VMs), and with
     each `changed` device (its row before and now) counted as it stands now. Each figure is a sum over devices or VMs,
     so what is left is what the lists count then (`summary_of`, `hardware_total`, `work_state_of`); a changed `Marks`
-    moves only the `summary`, its `paused` and its `states`."""
+    moves only the `summary`, its `paused` and its `states`. `usable` is served only as a build stored it, never
+    counted in a request (KONZEPT E-101): after a change the stored count may be the one from before it, so the summary
+    leaves it out until the build this very read asked for has stored the new one."""
     before = [*devices, *(row for row, _ in changed)]
     now = [row for _, row in changed]
-    summary = _less(figures["summary"], _less(summary_of(before, vms), summary_of(now, [])))
+    stored = {name: value for name, value in figures["summary"].items() if name != "usable"}
+    summary = _less(stored, _less(summary_of(before, vms, usable=False), summary_of(now, [], usable=False)))
     hardware = _less(figures["hardware_total"], hardware_total(devices))
     for name, count in _COUNTED_BY.items():
         hardware[name] = hardware[name] if hardware[count] else None
@@ -1505,7 +1560,7 @@ def overview(connection: Connection, now: datetime, online_seconds: int, work_ca
     devices, devices_cut = _devices(connection, now, online_seconds, hidden)
     ids = [device["device_id"] for device in devices]
     found, vms_cut = _vms(connection, ids, now)
-    return assemble(
+    answer = assemble(
         lambda work: work(connection),
         now,
         online_seconds,
@@ -1517,6 +1572,7 @@ def overview(connection: Connection, now: datetime, online_seconds: int, work_ca
         hidden=hidden,
         work_cap=work_cap,
     )
+    return {**answer, "free": fleet_series.newest_free(connection, now)}
 
 
 def devices_of(
@@ -1572,8 +1628,9 @@ def assemble(
             "active": active_of(mine[device["device_id"]]),
             "work_starts": waits.get(device["device_id"]),
             "vm_queue": queues.get(device["device_id"]),
+            "name_number": number,
         }
-        for device in devices
+        for device, number in zip(devices, name_numbers(devices), strict=True)
     ]
     named = named_orgs(
         org for device in devices for org in (device["owner_org"], *device["org_ids"], *named_by[device["device_id"]])

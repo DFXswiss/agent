@@ -14,6 +14,9 @@ One run measures one endpoint and depends on no other run:
   the database like production's; then the others.
 - The first test in which the hub answers the endpoint with success decides. The value is the hub's own figure of its
   newest such answer (`scripts/response_times_recorder.py`).
+- A row of measured work (`WORK <name>`, `measured-work.csv` beside the file) is measured by the one test that file
+  names for it. That test may measure the work several times, each figure a line `hub.measured`; the slowest one is the
+  value, because the bound holds for each.
 - It changes only the row of this endpoint. Two runs may go at the same time, also in one checkout: writing the file
   waits for a lock (`scripts/response_times.py`).
 - Its last line of standard output is the hub's own line of the measurement. A test VM keeps no file, so the checkout
@@ -31,13 +34,16 @@ measures at a volume like production's (ADR-1191 section 6, ADR-3753): it runs t
 without a path) as one measuring run (`-m volume`, the recorder loaded) on a PostgreSQL server of its own, and enters
 every route they answered with success with the slowest of its requests, never the newest alone (`response_times.py`,
 `update`). Like `--keep-production`, a row of a production value over the bound stays unless the scene was slower.
-Being a measuring run, a scene fails for every statement over 100 ms, of a request or of a job
-(`tests/platform/hub/statement_budget.py`, `JUDGES`), and for every request, statement, step of a job or lock hold
-that its own report names over its bound (`tests/platform/hub/volume/overrun.py`); the run then ends with 1 and names
-each of them, after the rows were entered. Standard output ends with the line of each route's slowest request, which
-`python3 scripts/response_times.py --keep-production` enters in a checkout that keeps no file of the run. A scene builds
-millions of rows: run it only where the repository's rules let a run have the machine alone (CONTRIBUTING.md, the test
-marked `volume`).
+Each value over the bound goes into `volume-values.csv` beside the list, and each route measured within it leaves
+that file, so the small database of a later single measurement never replaces a slow row of the scenes
+(`--keep-production`, `update` with `volume`). Being a measuring run, a scene fails for every statement over 100 ms,
+of a request or of a job (`tests/platform/hub/statement_budget.py`, `JUDGES`), and for every request, statement, step
+of a job or lock hold that its own report names over its bound (`tests/platform/hub/volume/overrun.py`); the run then
+ends with 1 and names each of them, after the rows were entered. Standard output ends with the line of each route's
+slowest request, with the time of its newest request in front and the mark `scene=volume` behind (`slowest`), which
+`python3 scripts/response_times.py --keep-production` enters in a checkout that keeps no file of the run as the same
+row and the same value of `volume-values.csv`, as the run's own checkout does. A scene builds millions of rows:
+run it only where the repository's rules let a run have the machine alone (CONTRIBUTING.md, the test marked `volume`).
 """
 
 from __future__ import annotations
@@ -55,6 +61,7 @@ import sys
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = Path("tests", "platform", "hub")
@@ -66,6 +73,8 @@ VOLUME_OPTIONS = ("-m", "volume", "-n", "0")
 """What a measuring run of the scenes adds: the tests marked `volume`, one after the other (`make platform-volume`)."""
 POSTGRES = "AGENT_HUB_TEST_POSTGRES"
 RECORDER = "response_times_recorder"
+WORK = "docs/platform/measurements/measured-work.csv"
+"""Where the measured work is named, beside the response-time file (`scripts/response_times.py`, `WORK_FILE`)."""
 BOUND_MS = 100.0
 SEGMENT = "x"
 """What stands for a value a test puts into a path."""
@@ -251,6 +260,21 @@ def run_test(test: str | Sequence[str], postgres: str, log: Path, options: Seque
     return subprocess.run(command, cwd=ROOT, env=env, check=False, stdout=sys.stderr).returncode
 
 
+def chosen(endpoint: str, lines: Sequence[str]) -> str | None:
+    """The line of `lines` that measures `endpoint`, None without one: the newest answer of a route, and the slowest
+    figure of measured work, whose test may measure it several times."""
+    if not endpoint.startswith(f"{times.WORK} "):
+        found, _ = times.newest(lines)
+        row = found.get(endpoint)
+        return None if row is None else next(line for line in lines if times.measurement(line) == row)
+    figures = [
+        (row, line) for line in lines if (row := times.measurement(line)) is not None and row.endpoint == endpoint
+    ]
+    if not figures:
+        return None
+    return str(max(figures, key=lambda figure: float(figure[0].duration_ms))[1])
+
+
 def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
     """Run the tests until the hub answered the endpoint in one, and enter that measurement; 0, or 1 when one of the
     tests that ran failed."""
@@ -265,11 +289,10 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
                 if test.startswith(CALLS):  # an answer of its preparation is none of the call
                     raise Unmeasured(f"the call of its line in {LINES} was not answered as the line says")
             lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-            found, _ = times.newest(lines)
-            if endpoint not in found:
+            line = chosen(endpoint, lines)
+            if line is None:
                 continue
-            row = found[endpoint]
-            line = next(line for line in lines if times.measurement(line) == row)
+            row = times.measurement(line)
             # that line alone: a test may first measure what it compares the endpoint with, which is no call of it
             replaced, added, *_ = times.update(file, [line], [endpoint])
             if not replaced + added:
@@ -278,17 +301,32 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
             print(f"{endpoint}: {row.duration_ms} ms{over}, measured {times.written(row.measured_at)} in {test}")
             print(line)
             return failed
+    if endpoint.startswith(f"{times.WORK} "):
+        raise Unmeasured(f"its test wrote no line `hub.measured work={endpoint.partition(' ')[2]}`")
     raise Unmeasured(f"no successful answer in the {len(tests)} tests that name it: add a line to {LINES}")
 
 
 def slowest(lines: Sequence[str]) -> list[str]:
-    """The line of the slowest request of every endpoint in `lines`, sorted by endpoint; of two as slow the first."""
+    """The line of the slowest request of every endpoint in `lines`, sorted by endpoint; of two as slow the first. It
+    carries the timestamp of the endpoint's newest request, the end of the window the run judged, as the row the run
+    entered does (`response_times.py`, `fed`): fed again, the line gives that row, never an older one. It ends with
+    `VOLUME_MARK`, so the checkout it is fed into also gives `volume-values.csv` the run's value (`update`)."""
     found: dict[str, tuple[float, str]] = {}
+    last: dict[str, tuple[Any, str]] = {}
     for line in lines:
-        row = times.measurement(line)
-        if row is not None and (row.endpoint not in found or float(row.duration_ms) > found[row.endpoint][0]):
-            found[row.endpoint] = (float(row.duration_ms), line)
-    return [found[name][1] for name in sorted(found)]
+        row, parts = times.measurement(line), times.LINE.match(line) or times.WORK_LINE.match(line)
+        if row is None or parts is None:
+            continue
+        name, at, rest = row.endpoint, parts.group("at"), line[parts.end("at") :]
+        if name not in found or float(row.duration_ms) > found[name][0]:
+            found[name] = (float(row.duration_ms), rest)
+        if name not in last or times.newer(row, last[name][0]):
+            last[name] = (row, at)
+    marked = (
+        (last[name][1] + rest).rstrip() + ("" if times.VOLUME_LINE.search(rest) else times.VOLUME_MARK)
+        for name, (_, rest) in sorted(found.items())
+    )
+    return list(marked)
 
 
 def measure_volume(scenes: Sequence[str], file: Path) -> int:
@@ -300,7 +338,7 @@ def measure_volume(scenes: Sequence[str], file: Path) -> int:
         lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     if not lines:
         raise Unmeasured(f"the scenes answered no request with success (pytest ended with {code})")
-    replaced, added, skipped, foreign, over = times.update(file, lines, times.endpoints(), keep=True)
+    replaced, added, skipped, foreign, over = times.update(file, lines, times.endpoints(), keep=True, volume=True)
     print(f"{file}: {replaced} rows replaced, {added} added, {skipped} hub.request lines skipped", file=sys.stderr)
     for name in foreign:
         print(f"left out, no route of the hub: {name}", file=sys.stderr)
@@ -326,9 +364,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.volume is not None:
         return volume(args.volume or [str(VOLUME)], args.file, args.dry_run)
     try:
-        if args.endpoint not in times.endpoints():
-            raise Unmeasured("no endpoint of the hub (docs/platform/hub-call-inventory/routes/)")
-        tests = candidates(args.endpoint)
+        work = times.work_of(args.file)
+        if args.endpoint not in set(times.endpoints()) | set(work):
+            raise Unmeasured(f"no endpoint of the hub (docs/platform/hub-call-inventory/routes/) and no work of {WORK}")
+        tests = [work[args.endpoint]] if args.endpoint in work else candidates(args.endpoint)
         if not tests:
             raise Unmeasured(f"no test of {TESTS} calls it: add a line to {LINES}")
         if args.dry_run:

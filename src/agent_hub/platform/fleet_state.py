@@ -106,6 +106,20 @@ def capacity_low_of(devices: Iterable[Mapping[str, Any]]) -> int:
     return sum(1 for device in devices if device.get("capacity_low"))
 
 
+def usable(status: Mapping[str, Any]) -> bool:
+    """Whether a device with this `status` is usable, by its state alone: it is `online`, or `restricted` by
+    `CAPACITY_LOW` and nothing else, which is a warning. A device that is offline, paused, below the minimum version,
+    not active or not reachable is not usable. A device whose starts keep failing still is: failed starts are no reason
+    of a state (module docstring), though the scheduler passes it over while another device can take the work."""
+    return all(item["code"] == CAPACITY_LOW for item in status["reasons"])
+
+
+def usable_of(devices: Iterable[Mapping[str, Any]]) -> int:
+    """`summary.usable` over device rows: the devices usable by their state (`usable`), each judged from its `status`
+    and a row without one from its fields, as `counts_of` does."""
+    return sum(1 for device in devices if usable(device.get("status") or status_of(device)))
+
+
 def counts_of(devices: Iterable[Mapping[str, Any]]) -> dict[str, int]:
     """`summary.states` over device rows: each device in exactly one state, so the counts add up to the devices. A row
     without `status` (an answer a hub before FLEET-STATE stored) is judged from its fields (`status_of`)."""

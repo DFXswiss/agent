@@ -16,13 +16,15 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto import context
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.whole import WholeCursor
 from agent_hub.http import timing
 from agent_hub.models import access
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
 from agent_hub.scheduler import signals as scheduler_signals
-from agent_hub.sessions import prompts, recovery
+from agent_hub.sessions import model_kinds, prompts, recovery
+from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.conftest import contracts_registry
@@ -32,6 +34,7 @@ from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.kept import history
 from tests.platform.hub.scheduler import access_cases
+from tests.platform.hub.scheduler.test_after_answer import MODEL_KIND, model_record
 from tests.platform.hub.scheduler_hold import held
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -481,7 +484,7 @@ def test_a_further_subscription_starts_a_session_only_when_it_serves_the_task(
     settings.bind(desk.hub.config)
     owner = str(desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
     access_cases.further(desk, case, owner, desk.hub.clock(), release)
-    serves = access_cases.walked(case, release)
+    serves = access_cases.walked(release)
     expected = answer("started" if serves else "waits")
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [expected]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1 + serves,)]
@@ -639,6 +642,71 @@ def test_refused_tasks_ahead_take_no_place_of_the_bound(checkpoints: Checkpoints
         [entry[0] for entry in linked],
     )
     assert sorted(counted) == sorted([(entry[0], 1) for entry in refused] + [(task, 2)])
+
+
+def test_a_task_the_platform_gave_up_on_is_refused_by_the_one_read_of_the_report(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2431 decision 7 (`_startable`): `REFUSED_AHEAD` tasks HOT-51 gave up on - their session failed for want of
+    model access as its own attempt `recovery.MAX_ATTEMPTS`, though the owner holds a model credential, so HOT-51's
+    decision is taken in full - take no place of the bound: the startable task behind them starts in the same report
+    and is placed, their notices are kept. The count of attempts is part of the report's one read of its candidates
+    (`start_facts`), never a statement per task (`recovery.attempt_number`)."""
+    desk = checkpoints.outbox.desk
+    checkpoints_wg[0] = str(desk.wg)
+    # stored before any session failed, so the write continues no task
+    path = f"/v1/me/credentials/{MODEL_KIND}"
+    credential = {"record": model_record(desk, uuid7(), 1), "expected_version": 0}
+    stored = desk.scene.writer.browser.put(path, json=credential)
+    assert stored.status_code == 200, stored.text
+    key = context.pr_link_key(WK)
+    linked = []
+    for number in range(700, 701 + REFUSED_AHEAD):
+        task, session = checkpoints.outbox.session()
+        tag = context.pr_link_tag(key, "example-org/example-repo", number)
+        assert device_link(checkpoints, session, tag=tag, sealed=sealed(task, f"device:{session}", tag=tag))[0] == 200
+        linked.append((task, session, tag))
+    refused, (task, session, tag) = linked[:-1], linked[-1]
+    state(checkpoints, session, "stopped")
+    for _task, given_up, _tag in refused:
+        failed(checkpoints, given_up, model_kinds.REASONS[0])
+        # the session as HOT-51 creates its last attempt (`recovery.start`): the scene's sessions have no transition yet
+        desk.execute("UPDATE hub.session SET recovery_attempt = %s WHERE id = %s", recovery.MAX_ATTEMPTS, given_up)
+        desk.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
+            " VALUES (%s, 1, 'requested', %s, %s, %s)",
+            given_up,
+            recovery.REASON,
+            desk.hub.clock(),
+            desk.hub.clock(),
+        )
+    # each refusal is HOT-51's own decision: the failure applies, and the next attempt would be past the limit
+    with desk.hub.pool.connection() as connection:
+        for refused_task, given_up, _tag in refused:
+            [row] = connection.execute(
+                "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (refused_task,)
+            ).fetchall()
+            assert recovery._applies(connection, TaskRow(*row), UUID(given_up), model_kinds.REASONS[0])
+            assert recovery.attempt_number(connection, row[0]) == recovery.MAX_ATTEMPTS + 1
+    counted: list[UUID] = []
+    real = recovery.attempt_number
+
+    def attempt_number(connection: Any, task_id: UUID) -> int:
+        counted.append(task_id)
+        return real(connection, task_id)
+
+    monkeypatch.setattr(recovery, "attempt_number", attempt_number)
+    waiting = [answer("waits", tag=entry[2]) for entry in refused]
+    found = report(checkpoints, *(item(tag=entry[2], notice=NOTICE) for entry in linked))
+    assert found == (200, {"items": [*waiting, answer("started", tag=tag)]})
+    assert counted == []
+    live = desk.rows(
+        "SELECT task_id::text, device_id IS NOT NULL FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND depth = 0"
+        " AND state NOT IN ('stopped', 'failed')",
+        [entry[0] for entry in linked],
+    )
+    assert live == [(task, True)]
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(len(linked),)]
 
 
 def test_told_conflicts_and_held_task_rows_ahead_take_no_place_of_the_bound(checkpoints: Checkpoints) -> None:

@@ -7,8 +7,8 @@ coordinator (`store`), the flow of a pull request (`agent_hub.prflow`) and auto-
 as a hub that leads. Off - the default, without a row - every decision is the one of before the addendum; a mode the hub
 switched on already stays on until a person switches it off.
 
-- `answer`, `GET /v1/workgroups/{wg}/hub-leads` (`wg:read`): `{enabled, set_by, set_at}`, without a row false, null
-  and null.
+- `read`/`answer`, `GET /v1/workgroups/{wg}/hub-leads` (`wg:read`): `{enabled, set_by, set_at}`, without a row false,
+  null and null; the right and the row from one `REPEATABLE READ` snapshot.
 - `put`, `PUT /v1/workgroups/{wg}/hub-leads` (an admin of the organization, never on an archived workgroup, never an
   agent that acts as a session: `403 mode_needs_instruction`, `agent_hub.coordinator.routes`): a new value is written
   and audited `workgroup.hub_leads {enabled}` with the workgroup as its target; the same value again writes nothing
@@ -26,12 +26,14 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg_pool import ConnectionPool
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import snapshot
 from agent_hub.errors import HubError
-from agent_hub.orgs import logs, rights
+from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
 AUDIT = "workgroup.hub_leads"
@@ -49,13 +51,11 @@ ANY_ON = "EXISTS (SELECT 1 FROM hub.wg_hub_leads WHERE enabled)"
 statement (`enrol._WANTED`), through the partial index `wg_hub_leads_on`."""
 _ROW = "SELECT enabled, set_by, set_at FROM hub.wg_hub_leads WHERE wg_id = %s"
 _WRITE = (
-    "INSERT INTO hub.wg_hub_leads AS hl (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, %s, %s, %s)"
+    "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, %s, %s, %s)"
     " ON CONFLICT (wg_id) DO UPDATE SET enabled = EXCLUDED.enabled, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at"
-    " WHERE hl.enabled IS DISTINCT FROM EXCLUDED.enabled RETURNING hl.wg_id"
 )
-"""The new value, written only where the stored one differs: a row that another change wrote with the same value since
-the read is left as it is, and the statement returns no row (`put`). The conflicting row is locked either way, so a
-change that waited for it reads the value that won."""
+"""The new value. `put` writes it only under the audit lock, after it read the stored value again there, so of two
+changes at once the second reads the first one's value and writes nothing."""
 
 
 def _answer(row: tuple[Any, ...] | None) -> dict[str, Any]:
@@ -66,40 +66,84 @@ def _answer(row: tuple[Any, ...] | None) -> dict[str, Any]:
 
 
 def answer(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
-    """`GET /v1/workgroups/{wg}/hub-leads`: the setting as it is (module docstring)."""
+    """`GET /v1/workgroups/{wg}/hub-leads`: the setting as it is (module docstring), in the caller's `REPEATABLE READ`
+    transaction (`read`). The stored row and the right (`rights.require`, with the support release of ADR-096 and its
+    first-access record) come from that one snapshot, so the answer is a state that existed while the reader held the
+    right: a removal, a grant or a change of the setting committed after the snapshot is in neither. Both reads lock
+    nothing, and the read audit of the route waits for no holder of the audit lock (`agent_hub.audit.readwait`)."""
+    row = connection.execute(_ROW, (wg,)).fetchone()
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
-    return _answer(connection.execute(_ROW, (wg,)).fetchone())
+    return _answer(row)
+
+
+def read(pool: ConnectionPool[Connection], user: UUID, wg: UUID) -> dict[str, Any]:
+    """`answer` in one `REPEATABLE READ` transaction (`agent_hub.db.snapshot.read`): when two first accesses of a
+    support person meet, the record of the later snapshot is refused as not serializable and the request reads once
+    more."""
+    return snapshot.read(pool, lambda connection: answer(connection, user, wg))
+
+
+_STATE = (
+    "SELECT w.org_id, m.role, w.archived_seq IS NOT NULL, hl.enabled, hl.set_by, hl.set_at FROM hub.wg w"
+    " LEFT JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = %s AND m.removed_seq IS NULL"
+    " LEFT JOIN hub.wg_hub_leads hl ON hl.wg_id = w.id WHERE w.id = %s"
+)
+"""Everything a change checks and reads, in one statement and so from one snapshot also in READ COMMITTED: the
+workgroup's organization, the caller's active role in it (as `rights.org_role`), whether the workgroup is archived (as
+`rights.wg_archived`) and the stored row (as `_ROW`); no row for an unknown workgroup."""
+
+
+def _checked(connection: Connection, user: UUID, wg: UUID, *, session: bool) -> tuple[UUID, tuple[Any, ...] | None]:
+    """The organization and the stored row of a change, after its checks: the codes and their order of `rights.wg_org`,
+    `rights.require(org:admin, write)`, the session and `rights.wg_archived` - `not_found` for an unknown workgroup,
+    `forbidden` without the admin role, `mode_needs_instruction` for a session, `forbidden` when archived. They all
+    come from one statement (`_STATE`), so the row returned existed together with the role and the archived state the
+    checks passed on: no removal, promotion, archiving or change of the setting falls between them."""
+    found = connection.execute(_STATE, (user, wg)).fetchone()
+    if found is None:
+        raise HubError("not_found")
+    org, role, archived, enabled, set_by, set_at = found
+    if role != "admin":
+        raise HubError("forbidden")
+    if session:
+        raise HubError("mode_needs_instruction")  # a session reads the setting and never changes it
+    if archived:
+        raise HubError("forbidden")
+    return UUID(str(org)), None if enabled is None else (enabled, set_by, set_at)
 
 
 def put(
     connection: Connection, user: UUID, wg: UUID, *, enabled: bool, now: datetime, session: bool = False
 ) -> dict[str, Any]:
-    """`PUT /v1/workgroups/{wg}/hub-leads` in the caller's transaction (module docstring). The organization's row is
-    held `FOR SHARE` before the admin right and the archived state are read (`orgs.logs.org_row`, the lock of a writer
-    of data that depends on the organization's log): a demotion or an archiving is an append to that log, so one that
-    commits while this change runs waits for it, and one that committed before is seen by the checks. The lock comes
-    before the audit lock that `append_audit` takes, the order of every append to the log. The write is conditional
-    (`_WRITE`): of two changes at once only one writes and is audited, and the other finds the value it wanted already
-    stored, writes nothing and answers the stored row (`unchanged`). `session`: the caller is an agent that acts as a
-    session (`modes.choice.session_agent`), refused once the right is checked, as `PUT /v1/orgs/{org}/merge-rules`
-    does."""
-    org = rights.wg_org(connection, wg)
-    if org is None:
-        raise HubError("not_found")
-    logs.org_row(connection, org, share=True)
-    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
-    if session:
-        raise HubError("mode_needs_instruction")  # a session reads the setting and never changes it
-    if rights.wg_archived(connection, wg):
-        raise HubError("forbidden")
-    current = connection.execute(_ROW, (wg,)).fetchone()
+    """`PUT /v1/workgroups/{wg}/hub-leads` in the caller's transaction (module docstring), which runs in READ COMMITTED
+    as every append to the audit chain does; its checks and the stored row come from one statement (`_checked`), one
+    snapshot. It never waits for the organization's row, which an append to the organization's log holds from its first
+    check to its commit: it locks no row. A refusal or the same value found by the first `_checked` takes no lock. A new
+    value takes the global audit lock, which such an append also holds for its audit rows, so it may wait for that
+    append; a refusal or `unchanged` answer of the second `_checked` comes after that wait. The write log of the request
+    (`agent_hub.http.writelog.settle`) waits for the same lock.
+
+    A change takes the global audit lock (`agent_hub.audit.chain.wait_audit_lock`, the lock `append_audit` takes in this
+    transaction anyway, so it is taken once) and runs `_checked` again under it. The setting is written only here, under
+    that lock; an append to the log writes its projection - a demotion, a removal, an archiving
+    (`agent_hub.orgs.projection.project_entry`) - and appends its audit rows in the same transaction
+    (`agent_hub.orgs.append.persist_range`), so it holds the audit lock at its commit: one that committed before is seen
+    by the second statement, and one still running commits after this change and stands after it in the audit chain. Of
+    two changes at once the second reads the first one's value under the lock, writes nothing and answers it. No row is
+    locked before the audit lock, so the lock order of the audit chain holds. `session`: the caller is an agent that
+    acts as a session (`modes.choice.session_agent`), refused once the right is checked, as
+    `PUT /v1/orgs/{org}/merge-rules` does."""
+    org, current = _checked(connection, user, wg, session=session)
     if (current is not None and bool(current[0])) == enabled:  # without a row: off
         unchanged()
         return _answer(current)
-    if connection.execute(_WRITE, (wg, org, enabled, user, now)).fetchone() is None:
-        # another change of the same value committed since the read: it is the one written and audited
+    wait_audit_lock(connection)
+    org, current = _checked(connection, user, wg, session=session)
+    if (current is not None and bool(current[0])) == enabled:
+        # another change to the same value committed before this one got the lock: it is the one written and audited
         unchanged()
-        return _answer(connection.execute(_ROW, (wg,)).fetchone())
+        return _answer(current)
+    connection.execute(_WRITE, (wg, org, enabled, user, now))
     append_audit(
         connection,
         AuditRow(

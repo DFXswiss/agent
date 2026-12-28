@@ -14,10 +14,11 @@ import {
   ACTS,
   loadActs,
   loadRuns,
-  nameAccount,
+  nameAccountId,
   openConditions,
   type Order,
   orderAct,
+  readAccount,
   PERSON_ACT,
   ROLES,
   sealAct,
@@ -33,6 +34,7 @@ import {
   actsPage,
   actsRoute,
   HEAD,
+  NODE,
   PULL,
   right,
   run,
@@ -51,6 +53,7 @@ const NONE = {
   run_id: null,
   workflow: null,
   branch: null,
+  node_id: null,
   approval: null,
 };
 const APPROVAL = { text: 'dfx-agent-release-v1\n', signature: 'sig', key: 'A'.repeat(87) };
@@ -75,7 +78,8 @@ describe('the bodies of github.person_act', () => {
   it('take exactly the fields of each act', () => {
     expect(takes(merge)).toBe(true);
     expect(takes({ ...merge, approval: APPROVAL })).toBe(true);
-    for (const act of ['ready', 'approve', 'close', 'reopen']) expect(takes({ ...pull, act })).toBe(true);
+    for (const act of ['approve', 'close', 'reopen']) expect(takes({ ...pull, act })).toBe(true);
+    for (const body of [merge, { ...pull, act: 'ready' }]) expect(takes({ ...body, node_id: NODE })).toBe(true);
     const repo = 'dfxswiss/agent';
     expect(takes({ ...NONE, act: 'rerun', repo, run_id: 7 })).toBe(true);
     expect(takes({ ...NONE, act: 'dispatch', repo, workflow: 'ci.yml', branch: 'develop' })).toBe(true);
@@ -92,7 +96,10 @@ describe('the bodies of github.person_act', () => {
       { ...merge, approval: { ...APPROVAL, key: 'x' } },
       { ...merge, approval: { text: 'a' } },
       { ...merge, approval: 'yes' },
-      { ...pull, act: 'ready', approval: APPROVAL },
+      { ...pull, act: 'ready', node_id: NODE, approval: APPROVAL },
+      { ...pull, act: 'ready' },
+      { ...pull, act: 'close', node_id: NODE },
+      { ...merge, node_id: 'PR node' },
       { ...NONE, act: 'dispatch', repo, workflow: 'ci', branch: 'develop' },
     ])
       expect(takes(bad)).toBe(false);
@@ -113,17 +120,27 @@ describe('an order', () => {
     const t = await taskWorld();
     const { device } = await withExecutor(t);
     t.client.on(`POST ${actsRoute(t)}`, () => ({ act: actRow(t.me.id, { passed_over: ['checks_red'] }) }));
-    const made = await orderAct(t.context, t.org, MERGE, ['checks_red']);
+    const made = await orderAct(t.context, t.org, MERGE, ['checks_red'], { node: NODE, account: 42 });
     expect(made).toMatchObject({ act: 'merge', state: 'waiting', passed_over: ['checks_red'] });
     expect(t.client.calls.map(({ method, target }) => `${method} ${target}`)).toEqual([
       `GET /v1/me/devices?purpose=person_act&org=${t.org}`,
       `POST ${actsRoute(t)}`,
     ]);
     const { request, ...body } = t.client.of(`POST ${actsRoute(t)}`)[0]!.body as { request: Envelope };
-    expect(body).toEqual({ ...MERGE, passed_over: ['checks_red'] });
+    expect(body).toEqual({ ...MERGE, passed_over: ['checks_red'], account_id: 42 });
     expect(request.header).toMatchObject({ kind: PERSON_ACT, device: device.id });
     const plain = await openRequest(device.identity.kem, request, t.me.identity.sigPublic());
-    expect(JSON.parse(fromUtf8(plain))).toEqual({ ...NONE, ...MERGE, repo: 'dfxswiss/agent' });
+    // the hub gets the act without its node ID, which only the sealed body names
+    expect(JSON.parse(fromUtf8(plain))).toEqual({ ...NONE, ...MERGE, repo: 'dfxswiss/agent', node_id: NODE });
+  });
+
+  it('names no node beside an act that marks nothing ready', async () => {
+    const t = await taskWorld();
+    const { device } = await withExecutor(t);
+    const order: Order = { act: 'close', ...PULL, base: 'develop', head_sha: HEAD };
+    const envelope = await sealAct(t.context, { org: t.org }, order, { node: NODE });
+    const plain = await openRequest(device.identity.kem, envelope!, t.me.identity.sigPublic());
+    expect(JSON.parse(fromUtf8(plain))).toMatchObject({ act: 'close', node_id: null });
   });
 
   it('goes to nobody without an online central executor whose keys the log confirms', async () => {
@@ -197,6 +214,7 @@ describe('the page of a pull request', () => {
     ['no base', { base: '' }],
     ['no head branch', { head: undefined }],
     ['no head commit', { head_sha: 'x' }],
+    ['a node ID out of form', { node_id: 'PR node' }],
     ['an unknown role', { right: right({ role: 'owner' }) }],
     ['an account of no number', { right: right({ account_id: 'x' }) }],
     ['an unknown reason of the right', { right: right({ reason: 'odd' }) }],
@@ -244,21 +262,28 @@ describe('the account', () => {
   it('is named from the sealed record of the person, by its number alone', async () => {
     const t = await taskWorld();
     await connectAccount(t);
-    expect(await nameAccount(t.context)).toBe(true);
+    expect(await readAccount(t.context)).toEqual({ id: 42, login: 'octo-cat' });
+    expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(0);
+    await nameAccountId(t.context, 42);
     expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]);
     expect(JSON.stringify(t.client.calls)).not.toContain('gho_');
   });
 
-  it('is none without a connection, and an unreadable record names nothing', async () => {
+  it('is none of the person where an operator installed it', async () => {
     const t = await taskWorld();
-    expect(await nameAccount(t.context)).toBe(false);
+    await connectAccount(t, 'operator');
+    expect(await readAccount(t.context)).toBeNull();
+  });
+
+  it('is none without a connection, and an unreadable record is an error', async () => {
+    const t = await taskWorld();
+    expect(await readAccount(t.context)).toBeNull();
     t.client.on(ROUTE, () => {
       throw new HubError('unavailable', 503);
     });
-    await expect(nameAccount(t.context)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(readAccount(t.context)).rejects.toMatchObject({ code: 'unavailable' });
     t.client.on(ROUTE, () => 'junk');
-    await expect(nameAccount(t.context)).rejects.toBeDefined();
-    expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(0);
+    await expect(readAccount(t.context)).rejects.toBeDefined();
   });
 });
 
@@ -270,7 +295,7 @@ describe('the merge of a release', () => {
       proposal: { request: { text: APPROVAL.text, pull: PULL.number, head: HEAD } },
       key: { point: POINT },
       signature: APPROVAL.signature,
-      ...(act !== null && { own: { act, conditions: [] } }),
+      ...(act !== null && { own: { act, conditions: [], node_id: NODE } }),
     }) as unknown as Signed;
 
   it('carries the approval, pins the head of the text and is a merge commit into main', async () => {
@@ -286,6 +311,7 @@ describe('the merge of a release', () => {
       base: 'main',
       head_sha: HEAD,
       method: 'merge',
+      node_id: NODE,
       approval: { ...APPROVAL, key: b64uEncode(POINT) },
     });
     expect(t.client.calls[0]!.target).toBe(`/v1/me/devices?purpose=person_act&wg=${t.wg}`);

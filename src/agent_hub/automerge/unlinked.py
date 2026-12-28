@@ -75,8 +75,8 @@ TOLD: dict[tuple[str, int, str], str] = {}
 _TOLD_LOCK = threading.Lock()
 
 LASTING: LiteralString = (
-    "('github_refused', 'stale_head', 'base_mismatch', 'not_open', 'branch_protected', 'checks_not_green',"
-    " 'approvals_missing')"
+    "('github_refused', 'workflows_permission_missing', 'stale_head', 'base_mismatch', 'not_open', 'branch_protected',"
+    " 'checks_not_green', 'approvals_missing')"
 )
 """The ends of a request that refuse exactly the head (`store.HEAD_REFUSALS`, the same set as SQL): after one of them,
 or a person's cancel, this path asks nothing more for the head. Every other end passes (`policy_changed`,
@@ -318,6 +318,14 @@ def _leave(pull: tuple[UUID, int], built: datetime, now: datetime) -> None:
         if len(LEFT) >= LEFT_MAX and pull not in LEFT:
             LEFT.clear()
         LEFT[pull] = (built, now + timedelta(seconds=LEFT_SECONDS))
+
+
+def forget(repo: UUID | None = None) -> None:
+    """No pull request of `repo` (every one without it) is left alone any longer (`LEFT`): called by
+    `hubdecide.again` after a write that may let one pass without a new build of its facts."""
+    with _LEFT_LOCK:
+        for pull in [pull for pull in LEFT if repo is None or pull[0] == repo]:
+            del LEFT[pull]
 
 
 def left_alone(now: datetime | None) -> dict[str, list[Any]]:

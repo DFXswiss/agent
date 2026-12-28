@@ -64,8 +64,10 @@ A run is entered from the reports of one call, so the reports of all of its part
 when one of its tests failed, and `pass` only when every test the source holds for it ran with every case and passed; a
 test the definition lists under `skipped` need not run. A pytest test that failed as its `xfail` expects passed: the
 platform suite's marks are strict (`xfail_strict`), so one that passes against its mark has failed. A run of which a
-test is missing or skipped, and none failed, is no result: its row stays as it is, and the call names it. The start is
-the one of its first test, so the row is as old as its oldest part.
+test is missing or skipped, and none failed, is no result: its row stays as it is, and the call names it. A test marked
+`timing`, which every test run skips (ADR-3753), holds no run up, but it is no pass either: a run that skipped all of
+its tests for that reason tested nothing and is no result. The start is the one of its first test, so the row is as old
+as its oldest part.
 
 A test passes only when the given reports hold every case the list names, so a report with cases needs its list. A case
 that failed in any report of a call has failed, whatever the others say; else its last run counts. A run that starts in
@@ -113,6 +115,8 @@ PYTEST_ROOTS = ("", "tests/platform/")
 """Where the paths of a pytest report start: the repository (legacy suite) or the rootdir of the platform suite."""
 EXPECTED_FAILURE = "pytest.xfail"
 """The type of the `<skipped>` pytest writes for a test that failed as expected."""
+NEVER_STARTED = "[NOTRUN]"
+"""How the message of such a `<skipped>` begins when the mark says `run=False`: pytest did not start the test."""
 PLAYWRIGHT_ROOTS = ("web/e2e", "e2e/platform")
 """The test directories of the Playwright configurations of the repository."""
 TIME = "%Y-%m-%dT%H:%M:%SZ"
@@ -226,16 +230,18 @@ TIME_BOUND_SKIP = (
     "a time bound is judged by the measurement of the response times, never by a test run (docs/a38.md, ADR-3753)"
 )
 """The reason a test marked `timing` is skipped in every test run (`tests/platform/timing_guard.py` `SKIPPED`, the same
-text): the run judges no time, so such a case is no missing result of its run but one that holds (`skip_result`)."""
+text): the run judges no time, so such a case is no missing result of its run, and no pass either (`skip_result`)."""
+UNJUDGED = "unjudged"
+"""The result of such a case. It never stands in the list: a run of nothing else has no result (`runs_of`)."""
 
 
 def skip_result(skipped: ET.Element | None) -> str | None:
-    """The result of a skipped JUnit case: `pass` for a test marked `timing` that its run skipped because a test run
-    judges no time (its message is exactly `TIME_BOUND_SKIP`), since nothing of the software failed and nothing of it
-    was left out; `""` (no result) for every other skip; None for a case that was not skipped."""
+    """The result of a skipped JUnit case: `UNJUDGED` for a test marked `timing` that its run skipped because a test run
+    judges no time (its message is exactly `TIME_BOUND_SKIP`); `""` (no result) for every other skip; None for a case
+    that was not skipped."""
     if skipped is None:
         return None
-    return "pass" if skipped.get("message", "") == TIME_BOUND_SKIP else ""
+    return UNJUDGED if skipped.get("message", "") == TIME_BOUND_SKIP else ""
 
 
 def junit(text: str, cores: str, root: Path) -> Cases:
@@ -245,7 +251,9 @@ def junit(text: str, cores: str, root: Path) -> Cases:
             bad = case.find("failure") is not None or case.find("error") is not None
             left_out = case.find("skipped")
             # a test that failed as its `xfail` says ran, and pytest writes it as a skip of this type
-            did_run = left_out is None or left_out.get("type") == EXPECTED_FAILURE
+            did_run = left_out is None or (
+                left_out.get("type") == EXPECTED_FAILURE and not left_out.get("message", "").startswith(NEVER_STARTED)
+            )
             result = "fail" if bad else "pass" if did_run else skip_result(left_out) or ""
             seconds = float(case.get("time", "0"))
             classname, name = case.get("classname", ""), case.get("name", "")
@@ -535,12 +543,14 @@ def of_both(first: Run, second: Run) -> Run:
 
 
 def folded(cases: Sequence[Run]) -> Run:
-    """The row of these cases, as old as its oldest one; a case that did not run is `NEVER`, whose result is no pass."""
+    """The row of these cases, as old as its oldest one; a case that did not run is `NEVER`, whose result is no pass.
+    One that is `UNJUDGED` changes nothing beside another one, and a test of nothing else is `UNJUDGED` itself."""
     runs = [run for run in cases if run != NEVER]
     if not runs:
         return NEVER
     results = {run.result for run in cases}
-    result = "fail" if "fail" in results else "pass" if results == {"pass"} else ""
+    judged = results - {UNJUDGED} or {UNJUDGED}
+    result = "fail" if "fail" in judged else judged.pop() if len(judged) == 1 else ""
     seconds = sum(float(run.seconds) for run in runs)
     return Run(min(run.last_run for run in runs), f"{seconds:.3f}", max(runs).cores, result)
 
@@ -576,10 +586,12 @@ def by_test(rows: Iterable[str], inventory: Any) -> tuple[dict[str, list[str]], 
 
 
 def runs_of(rows: Rows, definition: Any, inventory: Any) -> tuple[Rows, dict[str, str]]:
-    """The heavy runs the rows of the tests give, and of each run that is no result a test that is missing."""
+    """The heavy runs the rows of the tests give, and of each run that is no result a test that is missing or
+    skipped. A run whose every test is `UNJUDGED` executed none, so it is no result."""
     owned, left = by_test(rows, inventory)
     ran_tests: dict[str, list[Run]] = {}
     missing: dict[str, str] = {}
+    unjudged: dict[str, str] = {}
     for test, own in [*owned.items(), *((row, [row]) for row in left)]:
         name = definition.run_of(test)
         if name in (None, heavy_tests.LIGHT, heavy_tests.OUTSIDE):
@@ -588,6 +600,8 @@ def runs_of(rows: Rows, definition: Any, inventory: Any) -> tuple[Rows, dict[str
         ran_tests.setdefault(name, []).extend(runs)
         if test not in definition.skipped and (not own or any(rows[row].result == "" for row in own)):
             missing.setdefault(name, test)
+        if any(run.result == UNJUDGED for run in runs):
+            unjudged.setdefault(name, test)
     unread = {definition.run_of(file): file for file in inventory.unreadable}
     for run in definition.runs:  # a run may have a part of the file
         for file in map(heavy_tests.file_of, run.paths):
@@ -596,11 +610,11 @@ def runs_of(rows: Rows, definition: Any, inventory: Any) -> tuple[Rows, dict[str
     found: Rows = {}
     held_back: dict[str, str] = {}
     for name, runs in ran_tests.items():
-        why = missing.get(name) or unread.get(name)
-        results = {run.result for run in runs}
+        results = {run.result for run in runs} - {"", UNJUDGED}
+        why = missing.get(name) or unread.get(name) or (None if results else unjudged.get(name))
         if runs and why and "fail" not in results:
             held_back[name] = why
-        elif results - {""}:
+        elif results:
             result = "fail" if "fail" in results else "pass"
             seconds = sum(float(run.seconds) for run in runs)
             found[name] = Run(min(run.last_run for run in runs), f"{seconds:.3f}", max(runs).cores, result)

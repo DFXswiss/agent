@@ -13,7 +13,11 @@ section 7). On a one-core work VM, four runs (pull request #1930), for 5, 100, 1
 before, every call compiled (estimate 846,803, inlining and optimization), the first call 115-146, 117-122, 119-130 and
 132-165 ms, the fastest of 20 82-97, 84, 88 and 101-102 ms (three runs); after, no JIT, the first call 5.1-5.4,
 5.8-6.0, 10.3-11.0 and 24.3-25.3 ms, the slowest of 20 5.1-5.4, 5.8-6.0, 10.3-11.0 and 24.3-26.9 ms. The volume is an
-estimate, not a reading of production."""
+estimate, not a reading of production.
+
+The bound is judged only by a measuring run (ADR-3753). That the rule reads its releases with one statement and without
+JIT (`_released`) is judged in every test run as well, over a few records
+(`test_the_rule_reads_its_releases_with_one_statement_without_jit`)."""
 
 from __future__ import annotations
 
@@ -111,19 +115,50 @@ def _plan(connection: psycopg.Connection[Any], params: dict[str, Any]) -> str:
 
 class _Explaining:
     """A connection for `shared.released_in` that explains `RELEASED` right before it runs, in the same transaction
-    and under the same settings (`plans`); every other call goes to the connection unchanged."""
+    and under the same settings (`plans`), and notes whether the server may compile it then (`jit`); every other call
+    goes to the connection unchanged."""
 
     def __init__(self, connection: psycopg.Connection[Any]) -> None:
         self.connection = connection
         self.plans: list[str] = []
+        self.jit: list[str] = []
 
     def execute(self, query: str, params: Any = None) -> Any:
         if query == shared.RELEASED:
             self.plans.append(_plan(self.connection, params))
+            [(jit,)] = self.connection.execute("SELECT current_setting('jit')").fetchall()
+            self.jit.append(jit)
         return self.connection.execute(query, params)
 
     def transaction(self) -> Any:
         return self.connection.transaction()
+
+
+def _released(connection: psycopg.Connection[Any], orgs: list[str], kinds: tuple[str, ...], count: int) -> None:
+    """The rule finds the `count` released records of each of `kinds` with one statement, which runs without JIT."""
+    explaining = _Explaining(connection)
+    found = shared.released_in(cast(Any, explaining), orgs, None, kinds=kinds)
+    scene = f"{len(orgs)} organizations, {' and '.join(kinds)}"
+    assert Counter(release.kind for release in found) == dict.fromkeys(kinds, count)
+    assert len(explaining.plans) == 1, explaining.plans
+    assert "JIT" not in explaining.plans[0], (scene, explaining.plans[0])
+    assert explaining.jit == ["off"], scene
+
+
+def test_the_rule_reads_its_releases_with_one_statement_without_jit(keys: Keys, migrated_db: HubDatabase) -> None:
+    """`_released` in every test run: on a connection on which the server compiles every statement, however cheap, the
+    rule still switches that off for its own."""
+    writer = keys.bill.scene.writer.id
+    orgs = [keys.org, _org(keys, writer)]
+    for org, kind, used in itertools.product(orgs, shared.KINDS, (10.0, 20.0)):
+        _further(keys, writer, used, orgs=[org], kind=kind)
+    with _fresh(migrated_db) as connection:
+        connection.execute("SET jit = on")
+        connection.execute("SET jit_above_cost = 0")
+        connection.commit()
+        for kinds in ((FIRST,), (SECOND,), shared.KINDS):
+            _released(connection, orgs, kinds, len(orgs) * 2)
+            connection.commit()  # and with it the setting of the rule: the next call starts with JIT on again
 
 
 @pytest.fixture
@@ -184,11 +219,7 @@ def test_the_release_statement_answers_within_100_ms_at_a_thousand_records(
         figures[f"released_in, {scene}, first call"] = times[0]
         figures[f"released_in, {scene}, slowest of {TRIES}"] = max(times)
         with _fresh(migrated_db) as connection:
-            explaining = _Explaining(connection)
-            found = shared.released_in(cast(Any, explaining), names, None, kinds=kinds)
-        assert Counter(release.kind for release in found) == dict.fromkeys(kinds, ORGS * RELEASED)
-        assert len(explaining.plans) == 1, explaining.plans
-        assert "JIT" not in explaining.plans[0], (scene, explaining.plans[0])
+            _released(connection, names, kinds, ORGS * RELEASED)
     orgs = asked[ORGS]
     writer = UUID(keys.bill.scene.writer.id)
     with keys.hub.pool.connection() as connection:

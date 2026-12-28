@@ -50,6 +50,7 @@ from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform.hub import installation
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.installation import ORG_A, ORG_B
+from tests.platform.hub.measured import measured
 from tests.platform.hub.pulls.github_double import FakeBranch, FakePull, FakeRepo, GitHub
 
 HOST = "github-double.test"
@@ -454,6 +455,93 @@ def test_the_writer_keeps_only_exactly_the_asked_token(case: str) -> None:
     tokens.close()
 
 
+@pytest.mark.parametrize(
+    ("status", "headers", "content", "code"),
+    [
+        (422, {}, b'{"message": "The permissions requested are not granted to this installation."}', "not_granted"),
+        (500, {}, b'{"message": "Server Error"}', "scope_refused"),
+        (502, {}, b"<html>bad gateway</html>", "scope_refused"),
+        (429, {"retry-after": "60"}, b'{"message": "too many"}', "scope_refused"),
+        (403, {"x-ratelimit-remaining": "0"}, b'{"message": "API rate limit exceeded"}', "scope_refused"),
+        (201, {}, b"not json", "unreachable"),  # a malformed answer: no lasting refusal either
+    ],
+)
+def test_only_github_s_422_to_the_exchange_is_a_lasting_refusal_of_the_writer_token(
+    status: int, headers: dict[str, str], content: bytes, code: str
+) -> None:
+    """ADR-1759 section 3: the writer ends a merge for the missing permission `workflows` only on a lasting refusal of
+    the token (`github_writer.WORKFLOWS_TOKEN_REFUSALS`); of the organization's own installation that is GitHub's `422`
+    alone (`not_granted`), every other answer stays a refusal the executor asks again."""
+    found = github_access.installation_of(installation.config(github_api_url=API, github_writer=True))
+    assert found is not None
+    scope = github_access.Scope(ORG_A)
+    scope.set_installed(frozenset({"synthetic-org/alpha"}))
+    scope._listed = frozenset({"synthetic-org/alpha"})
+
+    def github(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, headers=headers, content=content)
+
+    tokens = github_access.InstallationTokens(
+        found, scope, transport=httpx.MockTransport(github), clock=lambda: NOW_EPOCH
+    )
+    with pytest.raises(TokenUnavailable) as refused:
+        tokens.token("synthetic-org/alpha", {**WRITE, "workflows": "write"}, org=ORG_A)
+    assert refused.value.code == code
+    assert tokens._tokens == {}
+    tokens.close()
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "content", "ended"),
+    [
+        (422, {}, b'{"message": "The permissions requested are not granted to this installation."}', True),
+        (500, {}, b'{"message": "Server Error"}', False),
+        (429, {"retry-after": "60"}, b'{"message": "too many"}', False),
+        (403, {"x-ratelimit-remaining": "0"}, b'{"message": "API rate limit exceeded"}', False),
+        (201, {}, b"not json", False),
+    ],
+)
+def test_the_writer_on_the_organization_s_own_installation_ends_a_workflow_merge_only_on_github_s_422(
+    status: int, headers: dict[str, str], content: bytes, ended: bool
+) -> None:
+    """The review finding of #3831: the exchange of `merge.workflows` answers as named, the one of `merge` is given.
+    Only GitHub's `422` ends a merge of a head that changes a workflow file (`workflows_permission_missing`); a `5xx`,
+    a `429`, a rate-limit `403` and a malformed answer raise `WriterError` before anything is written, so the executor
+    puts the request back and asks again, as before."""
+    from agent_hub.merging.github_writer import AppWriter, WriterError  # noqa: PLC0415
+    from agent_hub.merging.policy import WORKFLOWS_REFUSED, Pinned  # noqa: PLC0415
+
+    found = github_access.installation_of(installation.config(github_api_url=API, github_writer=True))
+    assert found is not None
+    scope = github_access.Scope(ORG_A)
+    scope.set_installed(frozenset({"synthetic-org/alpha"}))
+    scope._listed = frozenset({"synthetic-org/alpha"})
+    sent: list[str] = []
+
+    def github(request: httpx.Request) -> httpx.Response:
+        if not request.url.path.endswith("/access_tokens"):
+            sent.append(request.url.path)
+            return httpx.Response(200, json={"sha": "c" * 40})
+        body = json.loads(request.content)
+        if "workflows" in body["permissions"]:
+            return httpx.Response(status, headers=headers, content=content)
+        return httpx.Response(201, json=_exchange("exact", body))
+
+    tokens = github_access.InstallationTokens(
+        found, scope, transport=httpx.MockTransport(github), clock=lambda: NOW_EPOCH
+    )
+    writer = AppWriter(tokens, access=lambda _org, _repo: True, transport=httpx.MockTransport(github))
+    request = Pinned("r", "synthetic-org/alpha", 1, "develop", "b" * 40, "v", 0, org=ORG_A, workflows=True)
+    if ended:
+        written = writer.merge(request, "squash")
+        assert (written.outcome, written.code) == ("refused", WORKFLOWS_REFUSED)
+    else:
+        with pytest.raises(WriterError):
+            writer.merge(request, "squash")
+    assert sent == []  # nothing written either way
+    writer.close()
+
+
 # --- scenario 2 and 3: outside the scope and another organization's repository look alike ---------------------------
 
 
@@ -789,7 +877,7 @@ def test_the_scope_is_one_keyed_statement(writer: psycopg.Connection[Any]) -> No
             found = scope.refresh(writer)
         worst = max(worst, time.perf_counter() - started)
         assert len(found) == 300
-    print(f"the scope's statement took {worst * 1000:.1f} ms at most")
+    measured("github_access.scope", worst, "the slowest of 20 refreshes")  # the row `WORK github_access.scope`
     plan = writer.execute("EXPLAIN " + github_access.AUTHORIZED, (ORG_A,)).fetchall()
     assert any("core_repo" in str(row[0]) and "Index" in str(row[0]) for row in plan), plan
     assert scope.permits(ORG_A, "Synthetic-Org/Repo-007")

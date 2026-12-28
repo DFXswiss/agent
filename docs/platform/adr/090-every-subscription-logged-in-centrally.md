@@ -9,6 +9,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): �
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: both programs alike for a person"): §1 and §3 hold for `openai_subscription` records as well.
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: one login for both programs"): §2 holds for them and `program.login` as well.
 Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): §3 and §5 - the pool consists of shared subscriptions only; the token files ended and are no subscriptions any more.
+Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-28, section "Built: every subscription of a person takes a use (2026-12-28)"): §1 - the owner chooses the use of the primary record like that of every other one, and the record loses its mark with that choice.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -49,15 +50,15 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   the old form (`token`, `email`, `kind`, `expires_at`), because the deployed web client opens it, refuses any other
   form and would then block a rotation of the user's `CK`.
   It serves the owner's **own sessions** exactly as before
-  (05-runner §10.1); its use is not switchable and it has no name or note (the overview shows it as "own sessions"
+  (05-runner §10.1) until its owner chooses a use for it, which ends its mark (amended on 2026-12-28); it has no name or note (the overview shows it as "own sessions"
   with its address).
 - **Further subscriptions** are created **without** the mark (`PUT /v1/subscriptions/{id}` by the owner, or a device
-  answering `claude.login` with `subscription_id`) and never become primary: there is no endpoint that moves the mark
-  (a hub-held mark could otherwise let the hub make a subscription serve sessions its owner did not choose).
+  answering `claude.login` with `subscription_id`) and never become primary: there is no endpoint that gives a
+  record the mark (a hub-held mark could otherwise let the hub make a subscription serve sessions its owner did not choose).
   They serve
   no session until the owner switches them on (§3): the default is "measure only".
   The new endpoints refuse the
-  primary record for writes (`forbidden`: it is written through the endpoints from before); reading and deleting it
+  primary record for writes without a `use` (`forbidden`: it is written through the endpoints from before); reading and deleting it
   there is allowed.
 - **Body** of a further subscription (`contracts/credentials/claude_subscription.json`, additive): `name` (≤ 64
   characters, the owner's label), `note` (≤ 500, what it is for) and `use` (§3).

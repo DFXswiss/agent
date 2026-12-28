@@ -22,7 +22,8 @@ Per person also `by_session` (ADR-103 section 5), only when the request asks for
 answer then holds that entry alone, with `people` over it) or with the filter `session` or `task`: the sessions of every
 person on every subscription together do not fit into 100 ms (ADR-1191), and no client shows them at once. They are the
 sessions that used the subscription in the span, the latest use
-first (then the session ID), at most `BY_SESSION_MAX` (`by_session_truncated: true` when more were cut): the session
+first (then the session ID), at most `BY_SESSION_MAX`, or fewer with the parameter `by_session` (LISTS-SUBSCRIPTIONS;
+`by_session_truncated: true` when more were cut): the session
 and task IDs, `readable` (the caller reads the session's workgroup, so its client may open the task's title) with
 that workgroup's `wg_id` and `org_id` (null when not readable), the
 first and the last use (the start of the first and the end of the last five-minute slot) and the person's requests and
@@ -67,6 +68,13 @@ ID. `people_total`: `people` (how many), the sums of the counts, `sessions` (dis
 entries as the filter leaves them: a person left out of one entry and kept in another has only the sums, sessions and
 `quota_percent` of the entries the person is kept in (each figure of an entry stays one of the whole span), and
 `quota_share`, `token_share` and `people_total` are over the people kept.
+
+With the parameter `people` (1 to `PEOPLE_MAX`, never with `subscription`, `session` or `task`; LISTS-ADMIN) the answer
+is what a page of the first people shows: `people` only that many, each with at most `PERSON_SUBSCRIPTIONS` of its
+`subscriptions` and `subscriptions_total`, the number of all; `subscriptions` empty, with `subscriptions_total`, the
+entries the whole answer has, and `subscriptions_unused`, those nobody used. Every figure stays the one of the whole.
+As no entry is there, a person's subscription of another owner carries the sealed `address` of its entry itself, so
+the page titles it by its address and never by its ID (ADR-1892 section 6e).
 
 `shared_rows(connection, caller, now, platform)` (ADR-703): `shared` of `GET /v1/me/subscriptions` - per subscription
 of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`) its ID, `provider` (the
@@ -202,6 +210,9 @@ USED = (
 looked up, not all of them."""
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
+PEOPLE_MAX = 100
+PERSON_SUBSCRIPTIONS = 10
+"""The most people an answer to `people` lists, and the most subscriptions of each (`first_people`)."""
 FOREIGN = (
     "SELECT u.credential_id, c.owner_id, c.is_primary AND c.owner_kind = 'user', c.kind,"
     " array_agg(DISTINCT u.org_id::text)"
@@ -275,6 +286,10 @@ class Narrow:
     session: UUID | None = None
     task: UUID | None = None
     subscription: UUID | None = None
+    most: int | None = None
+    """The most sessions listed per person (`by_session`), None: `BY_SESSION_MAX`."""
+    first: int | None = None
+    """Only the first people and no entry of a subscription (`people`), None: the whole answer."""
 
     @property
     def on(self) -> bool:
@@ -287,15 +302,37 @@ class Narrow:
         return self.on or self.subscription is not None
 
 
-def narrowed(session: str | None, task: str | None, subscription: str | None = None) -> Narrow:
-    """The filter of a request (`400 request_invalid` with the pointer of a value that is no UUID in canonical form)."""
+def _number(name: str, text: str, most: int, *, fits: bool) -> int:
+    """The number `text` of the parameter `name`, 1 to `most` (three digits); `400 request_invalid` for any other text
+    and where the parameter does not fit the request."""
+    digits = text.isascii() and text.isdecimal() and not text.startswith("0")
+    if not fits or not digits or len(text) > 3 or int(text) > most:
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    return int(text)
+
+
+def narrowed(
+    session: str | None,
+    task: str | None,
+    subscription: str | None = None,
+    by_session: str | None = None,
+    people: str | None = None,
+) -> Narrow:
+    """The filter of a request (`400 request_invalid` with the pointer of a value that is no UUID in canonical form, of
+    a `by_session` outside 1 to `BY_SESSION_MAX` or in a request that lists no session, and of a `people` outside 1 to
+    `PEOPLE_MAX` or in one that does)."""
     found: dict[str, UUID | None] = {}
     for name, value in (("session", session), ("task", task), ("subscription", subscription)):
         try:
             found[name] = parse_uuid(value)
         except ValueError:
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
-    return Narrow(**found)
+    narrow = Narrow(session=found["session"], task=found["task"], subscription=found["subscription"])
+    if by_session is not None:
+        narrow = replace(narrow, most=_number("by_session", by_session, BY_SESSION_MAX, fits=narrow.lists))
+    if people is not None:
+        narrow = replace(narrow, first=_number("people", people, PEOPLE_MAX, fits=not narrow.lists))
+    return narrow
 
 
 @dataclass(frozen=True)
@@ -467,13 +504,14 @@ def subscription_usage(
     caller sees, for `people_of`."""
     listed: list[dict[str, list[tuple[Any, ...]]]] = [{} for _ in wanted]
     readable: set[UUID] = set()
+    most = BY_SESSION_MAX if narrow.most is None else narrow.most
     if narrow.lists:
         listed = _sessions(connection, wanted, spans, caller, narrow)
         if narrow.on:
             # a subscription without such a session is left out: its use is not read
             kept = [at for at, people in enumerate(listed) if people]
             wanted, spans, listed = [wanted[at] for at in kept], [spans[at] for at in kept], [listed[at] for at in kept]
-        named = {row[4] for people in listed for rows in people.values() for row in rows if row[4] is not None}
+        named = {row[4] for people in listed for rows in people.values() for row in rows[:most] if row[4] is not None}
         readable = _opened(connection, caller, named) if named else set()
     uses = _uses(connection, wanted, spans, caller)
     # many sessions share their slots: each time is written once
@@ -506,8 +544,8 @@ def subscription_usage(
         if narrow.lists:
             for person in people:
                 rows = rows_of.get(person["user_id"], [])
-                person["by_session"] = _by_session(rows[:BY_SESSION_MAX], readable, text)
-                if len(rows) > BY_SESSION_MAX:
+                person["by_session"] = _by_session(rows[:most], readable, text)
+                if len(rows) > most:
                     person["by_session_truncated"] = True
         if pairs is not None:
             # only the people this entry keeps: their sessions go with the figures of the same rows
@@ -609,6 +647,8 @@ def answer(
         LOG.warning("subscriptions_usage_over_answer user=%s count=%d bound=%d", caller, len(found), MAX_ANSWER)
     people, people_total = people_of(found, pairs)
     result: dict[str, Any] = {"period": name, "subscriptions": found, "people": people, "people_total": people_total}
+    if narrow.first is not None:
+        result.update(first_people(found, people, narrow.first))
     if fixed is not None:
         result.update(since=format_time(fixed.since), until=format_time(fixed.until))
     return result
@@ -681,6 +721,27 @@ def people_of(
         "quota_percent": all_quota,
     }
     return people, total
+
+
+def first_people(entries: list[dict[str, Any]], people: list[dict[str, Any]], first: int) -> dict[str, Any]:
+    """The lists of an answer to `people` (module docstring) from the entries and the people of the whole one."""
+    carried = {entry["subscription_id"]: {"address": entry["address"]} for entry in entries if "address" in entry}
+    return {
+        "subscriptions": [],
+        "subscriptions_total": len(entries),
+        "subscriptions_unused": sum(not entry["people"] for entry in entries),
+        "people": [
+            {
+                **person,
+                "subscriptions": [
+                    {**use, **carried.get(use["subscription_id"], {})}
+                    for use in person["subscriptions"][:PERSON_SUBSCRIPTIONS]
+                ],
+                "subscriptions_total": len(person["subscriptions"]),
+            }
+            for person in people[:first]
+        ],
+    }
 
 
 def _span_values(ids: Sequence[UUID], spans: Sequence[Span], caller: UUID) -> dict[str, Any]:
@@ -880,8 +941,9 @@ def _shared_rows(
         return []
     # the limits the hub keeps centrally (ADR-818 section 6) are part of the state every reader sees
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
-    readings = readings_of(connection, [shared.id for shared in usable])
+    # the failures before the readings, as in `store.rows_for`: no row has neither
     failed = outcomes.failures(connection, [shared.id for shared in usable])
+    readings = readings_of(connection, [shared.id for shared in usable])
     needs = need.of_records(connection, [shared.id for shared in usable])
     # the address sealed for one of the caller's organizations through which the caller sees the row; a login that ended
     # it since `usable_by` read it takes the row out as well (ADR-1892 section 6e), here and in the reads below

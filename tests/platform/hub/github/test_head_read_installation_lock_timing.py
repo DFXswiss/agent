@@ -20,16 +20,23 @@ more, and the authorization is the last one written. Synthetic data only.
 The hold is the one of the overview's lock test of #1889 (500 ms, 20 ms apart), so both routes are measured alike.
 The route's rows take the route-specific way of `agent_hub.audit.readwait` (`ORDERED` and `ROUTES`, migration
 `20261221113000_audit_wait_head_read`); without it the route waits for the hold and this test fails, as measured for
-`docs/platform/hub-call-inventory.md` V59."""
+`docs/platform/hub-call-inventory.md` V59.
+
+The timed test runs only in a measuring run of the response times (ADR-3753). That the route and the background reads
+wait for no holder of the lock is judged in every test run by
+`test_the_head_read_route_answers_while_another_transaction_holds_the_audit_lock`: another transaction holds the lock
+until every answer is there, so a request that waited for it would never answer."""
 
 from __future__ import annotations
 
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
 import psycopg
 import pytest
 
@@ -39,6 +46,7 @@ from agent_hub.centralbuilds.jobs import head_allowed
 from agent_hub.dfx_app.binding import Binding, head_read_bound
 from agent_hub.http import limits, timing
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.core.test_read_log_wait import audit_lock_held
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.github.test_installation_timing import APP, _record
 
@@ -92,6 +100,10 @@ _HELD = (
     " AND classid = %s::bigint::oid AND objid = %s::bigint::oid)"
 )
 """Whether another transaction holds the global audit lock now (a one-key advisory lock: its high and low halves)."""
+
+
+_WAITING = "SELECT count(*) FROM hub.audit_read_wait WHERE action = %s AND chained_seq IS NULL"
+"""The audit rows of an action that wait for their place in the chain."""
 
 
 def _while_held(connection: Any) -> None:
@@ -182,20 +194,51 @@ def _scene(studio: Studio) -> tuple[str, int]:
 
 
 def _requests(
-    studio: Studio, probe: Any, path: str, kind: tuple[str, Body, int], written: list[dict[str, Any]]
+    studio: Studio,
+    put: Callable[[dict[str, Any]], httpx.Response],
+    kind: tuple[str, Body, int],
+    written: list[dict[str, Any]],
+    calls: int = CALLS,
 ) -> None:
-    """`CALLS` requests of one kind, each sent into a hold; the authorizations they wrote are added to `written`."""
+    """`calls` requests of one kind, each sent by `put` into a hold; the authorizations they wrote are added to
+    `written`."""
     _name, body, status = kind
     previous = written[-1] if written else None
-    for index in range(CALLS):
+    for index in range(calls):
         sent = body(index)
         studio.hub.clock.advance(1)
-        _while_held(probe)
-        response = studio.scene.admin.browser.put(path, json=sent)
+        response = put(sent)
         assert response.status_code == status, response.text
         if status == 200 and sent != previous:
             written.append(sent)
             previous = sent
+
+
+def test_the_head_read_route_answers_while_another_transaction_holds_the_audit_lock(studio: Studio) -> None:
+    """Requests of every kind, and the background reads of the authorization, answer while one other transaction holds
+    the global audit lock the whole time: each change stores its audit row to wait instead of waiting itself.
+    Afterwards the read log's passes append the rows in the order of the writes (`_caught_up`)."""
+    path, start = _scene(studio)
+    pool, browser = studio.hub.pool, studio.scene.admin.browser
+    written: list[dict[str, Any]] = []
+
+    def background() -> Binding | None:
+        with pool.connection() as connection:
+            head_allowed(connection, studio.org, APP["app_id"], (7373, 3003))
+        return head_read_bound(pool)(studio.org, APP["app_id"])
+
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(pool):
+
+        def put(sent: dict[str, Any]) -> httpx.Response:
+            return worker.submit(browser.put, path, json=sent).result(timeout=10)  # a regression waits here
+
+        for kind in KINDS:
+            _requests(studio, put, kind, written, calls=2)
+            assert worker.submit(background).result(timeout=10) == _bound(written[-1])
+        with pool.connection() as connection:
+            waiting = connection.execute(_WAITING, ("github.head_read_installation",)).fetchone()
+        assert waiting == (len(written),)  # every change's row waits for its place, none is in the chain yet
+    _caught_up(studio, start, written)
 
 
 @pytest.mark.timing
@@ -210,6 +253,11 @@ def test_the_head_read_route_waits_for_no_audit_lock_of_another_transaction(
     background = Background(studio)
     holder = Holder(migrated_db, AUDIT_LOCK)
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as probe, holder:
+
+        def put(sent: dict[str, Any]) -> httpx.Response:
+            _while_held(probe)
+            return studio.scene.admin.browser.put(path, json=sent)
+
         for entry in KINDS:
             kind, _body, status = entry
             found = timing.Timings()
@@ -218,16 +266,13 @@ def test_the_head_read_route_waits_for_no_audit_lock_of_another_transaction(
             background.done.clear()
             worker.start()
             try:
-                _requests(studio, probe, path, entry, written)
+                _requests(studio, put, entry, written)
             finally:
                 background.done.set()
                 worker.join(60)
             kind_over, kind_slowest = _figures(found, kind, status, lines)
             over, slowest = over + kind_over, max(slowest, kind_slowest)
-        row = probe.execute(
-            "SELECT count(*) FROM hub.audit_read_wait WHERE action = %s AND chained_seq IS NULL",
-            ("github.head_read_installation",),
-        ).fetchone()
+        row = probe.execute(_WAITING, ("github.head_read_installation",)).fetchone()
     waited = 0 if row is None else int(row[0])
     lines.append(f"rows of the route that waited for their place: {waited}")
     lines.append(f"audit lock: {holder.holds} holds of {HOLD_SECONDS * 1000:.0f} ms; background: {background.passes}")
@@ -242,11 +287,17 @@ def test_the_head_read_route_waits_for_no_audit_lock_of_another_transaction(
     _caught_up(studio, start, written)
 
 
+def _bound(body: dict[str, Any]) -> Binding | None:
+    """The authorization a request with `body` leaves."""
+    return None if body["installation_id"] is None else Binding(body["installation_id"], body["account_id"])
+
+
 def _caught_up(studio: Studio, start: int, written: list[dict[str, Any]]) -> None:
     """Without a holder the read log's passes append every waiting row: the route's audit rows are in the chain in
     the order of the writes with their details, the chain verifies, nothing waits, and the authorization is the last
-    one written."""
-    readwait.chain_all(studio.hub.pool)
+    one written. The passes run through the hub's own read log, which first lets a sweep that runs at this moment end:
+    beside it a pass would find the lock held and leave the rows waiting."""
+    studio.hub.flush_read_log()
     with studio.hub.pool.connection() as connection:
         assert readwait.status(connection)["waiting"] == 0
         assert verify_chain(connection, from_seq=start + 1).ok
@@ -255,6 +306,4 @@ def _caught_up(studio: Studio, start: int, written: list[dict[str, Any]]) -> Non
             (start, "github.head_read_installation"),
         ).fetchall()
     assert [row[0] for row in rows] == [{"app_id": APP["app_id"], **body} for body in written]
-    last = written[-1]
-    expected = None if last["installation_id"] is None else Binding(last["installation_id"], last["account_id"])
-    assert head_read_bound(studio.hub.pool)(studio.org, APP["app_id"]) == expected
+    assert head_read_bound(studio.hub.pool)(studio.org, APP["app_id"]) == _bound(written[-1])

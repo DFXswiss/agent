@@ -13,7 +13,8 @@ All changes are additive; this part is the hub's, the runner's is [ML-18-STOPPED
 - `work_placements` lists a stopped placement with `kept_until`: the target ends the VM and keeps the disk.
   A `placed` or `accepted` placement with `kept_until` is a resume: the target starts the kept disk and never makes a new one.
 - A resume that is refused, whose target falls silent before the VM runs (`device_lost`) or whose VM does not run within 5 minutes (`start_timeout`) is `stopped` again with the reason and the first `kept_until`.
-  A target that is not online is answered at once with `stopped` and the reason `device_offline`; one whose runner is below the minimum version or no longer announces `work.placed` with `device_outdated`.
+  A target that is not online is answered at once with `stopped` and the reason `device_offline`; one whose runner is below version 141 or unknown, or no longer announces `work.placed`, with `device_outdated`.
+  A resume whose target's runner falls below that version, or is unknown, before the VM runs is `stopped` again with `device_outdated` and the first `kept_until`, and `work_placements` lists it `stopped` at once.
 - `resumed_at` names the attempt: absent or null for the first start, then the time of the newest resume, which never repeats.
   `work_placements` and the answers of a stop and a resume carry it, and the report, the stop and the resume take it as an optional field.
   A report of an older attempt changes nothing and answers `stopped` until the placement ended; a stop or a resume of an older attempt changes nothing and answers the placement as it is.

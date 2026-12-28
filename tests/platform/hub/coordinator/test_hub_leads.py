@@ -10,11 +10,14 @@ import secrets
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import ANY
 from uuid import UUID
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.coordinator import enrol, hubleads, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -25,6 +28,7 @@ from agent_hub.modes import store as mode_store
 from agent_hub.modes.catalog import Mode
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.sessions.effects import Effects
+from agent_hub.support import store as support_store
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.coordinator.support import lead
@@ -33,6 +37,8 @@ from tests.platform.hub.kept import history
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.support.conftest import Roots
+from tests.platform.hub.support.test_support import release
 from tests.platform.hub.tasks.support import audit_rows
 
 DEFAULT = {"enabled": False, "set_by": None, "set_at": None}
@@ -157,25 +163,39 @@ def _change(ops: Ops, user: str, *, enabled: bool = True) -> dict[str, Any]:
         return hubleads.put(connection, UUID(user), UUID(ops.desk.wg), enabled=enabled, now=now)
 
 
+QUICK = 10
+"""The seconds a change that waits for nothing may take before the test gives up on it: far above its few
+milliseconds, and the test fails, not hangs, when it does wait."""
+
+
+def _demote_or_archive(ops: Ops, appender: Any, change: str) -> None:
+    """The projection of an append to the organization's log that demotes the admin or archives the workgroup
+    (`orgs.projection.project_entry`), written under the organization's row as `orgs.append.append_batch` writes it."""
+    appender.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (UUID(ops.desk.org),))
+    if change == "demoted":
+        appender.execute(
+            "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s",
+            (UUID(ops.desk.org), UUID(ops.scene.admin.id)),
+        )
+    else:
+        appender.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", (UUID(ops.desk.wg),))
+
+
 @pytest.mark.parametrize("change", ["demoted", "archived"])
-def test_a_demotion_or_an_archiving_that_commits_meanwhile_refuses_the_change(ops: Ops, change: str) -> None:
-    """`hubleads.put` holds the organization's row `FOR SHARE` before it reads the admin right and the archived state:
-    an append to the organization's log, which holds that row `FOR UPDATE` (`orgs.append`), and demotes the admin or
-    archives the workgroup is waited for, and the change is refused."""
+def test_a_demotion_or_an_archiving_that_commits_before_the_change_gets_the_audit_lock_refuses_it(
+    ops: Ops, change: str
+) -> None:
+    """An append that demotes the admin or archives the workgroup appends its audit rows in its own transaction
+    (`orgs.append.persist_range`), so it holds the audit lock at its commit. The change's first reads do not see it
+    yet; the change waits for the audit lock, reads the right and the archived state again under it and is refused."""
     desk = ops.desk
     executor = ThreadPoolExecutor(1)
     try:
         with transaction(ops.hub.pool) as appender:
-            appender.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (UUID(desk.org),))
-            if change == "demoted":
-                appender.execute(
-                    "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s",
-                    (UUID(desk.org), UUID(ops.scene.admin.id)),
-                )
-            else:
-                appender.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", (UUID(desk.wg),))
+            _demote_or_archive(ops, appender, change)
+            appender.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # its audit rows' lock
             putting = executor.submit(_change, ops, ops.scene.admin.id)
-            until_waiting(ops.hub.pool, what="the change")  # it waits for the append; not a fixed sleep (`lock_waits`)
+            until_waiting(ops.hub.pool, what="the change")  # for the audit lock; not a fixed sleep (`lock_waits`)
             assert not putting.done()
         with pytest.raises(HubError) as refused:
             putting.result(timeout=30)
@@ -186,9 +206,46 @@ def test_a_demotion_or_an_archiving_that_commits_meanwhile_refuses_the_change(op
     assert audit_rows(desk, hubleads.AUDIT) == []
 
 
+def test_an_append_that_holds_the_organization_s_row_does_not_make_the_change_wait(ops: Ops) -> None:
+    """The blocker of the review of #3745: an append to the organization's log holds the organization's row from its
+    first check to its commit, and takes the audit lock only for its audit rows. While it holds the row - its
+    demotion written, the audit lock not yet taken - the change does not wait for it: it takes the audit lock, writes
+    and commits first, and the append's audit rows stand after the change's in the chain."""
+    desk, scene = ops.desk, ops.scene
+    executor = ThreadPoolExecutor(1)
+    try:
+        with ops.hub.pool.connection() as appender, appender.transaction(force_rollback=True):
+            _demote_or_archive(ops, appender, "demoted")
+            changed = executor.submit(_change, ops, scene.admin.id).result(timeout=QUICK)
+    finally:
+        executor.shutdown(wait=True)
+    assert (changed["enabled"], changed["set_by"]) == (True, scene.admin.id)
+    assert _rows(ops) == [(desk.wg, desk.org, True, scene.admin.id)]
+    assert len(audit_rows(desk, hubleads.AUDIT)) == 1
+
+
+def test_a_refusal_and_the_same_value_again_wait_for_nothing_while_the_audit_lock_is_held(ops: Ops) -> None:
+    """`hubleads.put` takes the audit lock only for a new value: a refused change and the same value again answer from
+    their plain reads while another transaction holds the audit lock."""
+    scene = ops.scene
+    assert _put(ops, True)[0] == 200
+    executor = ThreadPoolExecutor(1)
+    try:
+        with transaction(ops.hub.pool) as holder:
+            holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            same = executor.submit(_change, ops, scene.admin.id).result(timeout=QUICK)
+            with pytest.raises(HubError) as refused:
+                executor.submit(_change, ops, scene.writer.id).result(timeout=QUICK)
+    finally:
+        executor.shutdown(wait=True)
+    assert (same["enabled"], same["set_by"]) == (True, scene.admin.id)
+    assert refused.value.code == "forbidden"
+    assert len(audit_rows(ops.desk, hubleads.AUDIT)) == 1
+
+
 def test_two_admins_who_switch_it_on_at_once_write_it_once(ops: Ops) -> None:
-    """Two first changes to on for a workgroup without a row: the second waits for the row the first inserts, writes
-    nothing and answers the first one's row - one audit row, no history, the winner's `set_by` (`hubleads._WRITE`)."""
+    """Two first changes to on for a workgroup without a row: the second waits for the audit lock the first holds, reads
+    the first one's row under it, writes nothing and answers it - one audit row, no history, the winner's `set_by`."""
     desk, scene = ops.desk, ops.scene
     desk.execute(
         "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s", desk.org, scene.writer.id
@@ -199,7 +256,7 @@ def test_two_admins_who_switch_it_on_at_once_write_it_once(ops: Ops) -> None:
             now = ops.hub.app.state.hub.clock()
             won = hubleads.put(first, UUID(scene.admin.id), UUID(desk.wg), enabled=True, now=now)
             second = executor.submit(_change, ops, scene.writer.id)
-            until_waiting(ops.hub.pool, what="the second change")  # for the row the first inserted (`lock_waits`)
+            until_waiting(ops.hub.pool, what="the second change")  # for the first one's audit lock (`lock_waits`)
             assert not second.done()
         lost = second.result(timeout=30)
     finally:
@@ -208,6 +265,212 @@ def test_two_admins_who_switch_it_on_at_once_write_it_once(ops: Ops) -> None:
     assert _rows(ops) == [(desk.wg, desk.org, True, scene.admin.id)]
     assert len(audit_rows(desk, hubleads.AUDIT)) == 1
     assert history(desk.hub.pool, "wg_hub_leads") == []
+
+
+# ------------------------------------------------------------------------------------------------- interleavings
+#
+# Review 2 of #3815 and of #3859: a removal, a grant, a promotion or an archiving and a foreign change of the setting
+# that commit between the reads of one request. `_between` runs them - committed by connections of their own - once,
+# right before or right after the first statement of the route's `hubleads` call that names `table`; deterministic,
+# without a thread or a sleep. With the right, the archived state and the row from one snapshot every request answers
+# a state as it was before the step or as it is after it; an order of separate reads answers a mixture for one of the
+# positions: the right first (develop) for a removal or an archiving, the row first (2287f151 of #3859) for a grant or
+# a promotion.
+
+ON_BY = "on, set by"
+"""A placeholder of the allowed answers: on, set by the member named beside it."""
+
+
+def _between(monkeypatch: pytest.MonkeyPatch, table: str, position: str, step: Any) -> list[bool]:
+    """Arm `step` for the statements of `hubleads.put` and `hubleads.answer` (`position`: `before` or `after` the first
+    statement that names `table`); the answer says whether it ran."""
+    real, done, armed = psycopg.Connection.execute, [False], [0]
+
+    def execute(self: Any, query: Any, *args: Any, **options: Any) -> Any:
+        hit = armed[0] > 0 and not done[0] and table in str(query)
+        if hit and position == "before":
+            done[0] = True
+            step()
+        cursor = real(self, query, *args, **options)
+        if hit and position == "after":
+            done[0] = True
+            step()
+        return cursor
+
+    def arming(function: Any) -> Any:
+        def call(*args: Any, **options: Any) -> Any:
+            armed[0] += 1
+            try:
+                return function(*args, **options)
+            finally:
+                armed[0] -= 1
+
+        return call
+
+    monkeypatch.setattr(psycopg.Connection, "execute", execute)
+    for name in ("put", "answer"):
+        monkeypatch.setattr(hubleads, name, arming(getattr(hubleads, name)))
+    return done
+
+
+def _remove(ops: Ops, member: str) -> None:
+    ops.desk.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+        ops.desk.org,
+        member,
+    )
+
+
+def _role(ops: Ops, member: str, role: str) -> None:
+    ops.desk.execute(
+        "UPDATE hub.org_member SET role = %s WHERE org_id = %s AND principal_id = %s", role, ops.desk.org, member
+    )
+
+
+def _judged(found: tuple[int, Any], allowed: list[tuple[int, Any]]) -> None:
+    """The answer is one of `allowed`: a status with its error, the default, or (`ON_BY`, member): on, set by them."""
+    status, body = found
+    shown = (status, (ON_BY, body["set_by"]) if status == 200 and body["enabled"] else body)
+    assert shown in allowed, (found, allowed)
+
+
+BOTH = pytest.mark.parametrize("position", ["before", "after"])
+
+
+@BOTH
+def test_a_change_never_answers_a_value_written_after_its_admin_was_removed(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, position: str
+) -> None:
+    """Admin A puts on; admin B switches it on and A is removed, around A's read of the right. Before the step A is
+    refused at once; after it A reads off with the admin role, takes the audit lock and is refused by the second
+    statement. The right first (develop) read B's value after the step and answered it `unchanged`."""
+    desk, scene = ops.desk, ops.scene
+    _role(ops, scene.writer.id, "admin")
+
+    def removed_then_switched_on() -> None:
+        _remove(ops, scene.admin.id)
+        assert _change(ops, scene.writer.id)["enabled"] is True
+
+    ran = _between(monkeypatch, "hub.org_member", position, removed_then_switched_on)
+    _judged(_put(ops, True), [(403, {"error": "forbidden"})])
+    assert ran == [True]
+    assert _rows(ops) == [(desk.wg, desk.org, True, scene.writer.id)]
+    assert [str(row[1]) for row in audit_rows(desk, hubleads.AUDIT)] == [scene.writer.id]
+
+
+@BOTH
+def test_a_change_never_answers_a_value_written_before_its_workgroup_was_archived(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, position: str
+) -> None:
+    """Admin A puts on; admin B switches it on and the workgroup is archived, around A's read of the archived state. A
+    is refused either way. The right first (develop) read B's value after the step and answered it `unchanged`."""
+    desk, scene = ops.desk, ops.scene
+    _role(ops, scene.writer.id, "admin")
+
+    def switched_on_then_archived() -> None:
+        assert _change(ops, scene.writer.id)["enabled"] is True
+        desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", desk.wg)
+
+    ran = _between(monkeypatch, "archived_seq", position, switched_on_then_archived)
+    _judged(_put(ops, True), [(403, {"error": "forbidden"})])
+    assert ran == [True]
+    assert _rows(ops) == [(desk.wg, desk.org, True, scene.writer.id)]
+    assert [str(row[1]) for row in audit_rows(desk, hubleads.AUDIT)] == [scene.writer.id]
+
+
+@BOTH
+def test_a_change_of_a_member_promoted_meanwhile_never_answers_an_older_value(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, position: str
+) -> None:
+    """Member W puts off; W is promoted to admin and admin C switches it on, around W's read of the stored row. With the
+    step before the statement W reads on as an admin and writes off; with it after, W is refused as no admin. The row
+    first (2287f151) read off before the step, found the right after it and answered off `unchanged`, though the
+    setting was on."""
+    scene = ops.scene
+    _role(ops, scene.writer.id, "member")
+
+    def promoted_then_switched_on() -> None:
+        _role(ops, scene.writer.id, "admin")
+        assert _change(ops, scene.admin.id)["enabled"] is True
+
+    ran = _between(monkeypatch, "hub.wg_hub_leads", position, promoted_then_switched_on)
+    found = _put(ops, False, actor=scene.writer)
+    if not ran[0]:
+        promoted_then_switched_on()  # an order that refused before it read the row
+    _judged(found, [(403, {"error": "forbidden"}), (200, DEFAULT | {"set_by": scene.writer.id, "set_at": ANY})])
+
+
+@BOTH
+def test_a_read_never_answers_a_value_written_after_its_reader_was_removed(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, position: str
+) -> None:
+    """The reader reads; the reader is removed and the admin switches it on, around the read of the right: the answer is
+    the default (before the step) or a refusal (after it). The right first (develop) answered the admin's value to a
+    reader removed before it was written."""
+    scene = ops.scene
+
+    def removed_then_switched_on() -> None:
+        _remove(ops, scene.reader.id)
+        assert _change(ops, scene.admin.id)["enabled"] is True
+
+    ran = _between(monkeypatch, "hub.org_member", position, removed_then_switched_on)
+    found = error(scene.reader.browser.get(_path(ops)))
+    if not ran[0]:
+        removed_then_switched_on()
+    _judged(found, [(200, DEFAULT), (404, {"error": "not_found"})])
+
+
+@BOTH
+def test_a_read_of_a_reader_admitted_meanwhile_never_answers_an_older_value(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, position: str
+) -> None:
+    """The removed reader reads; the reader is admitted again and the admin switches it on, around the read of the
+    stored row: the answer is the state before the step (a refusal) or after it (the admin's value). The row first
+    (2287f151) read the default before the step, found the right after it and answered the default, which never stood
+    while the reader had the right."""
+    scene = ops.scene
+    _remove(ops, scene.reader.id)
+
+    def admitted_then_switched_on() -> None:
+        ops.desk.execute(
+            "UPDATE hub.org_member SET removed_seq = NULL WHERE org_id = %s AND principal_id = %s",
+            ops.desk.org,
+            scene.reader.id,
+        )
+        assert _change(ops, scene.admin.id)["enabled"] is True
+
+    ran = _between(monkeypatch, "hub.wg_hub_leads", position, admitted_then_switched_on)
+    found = error(scene.reader.browser.get(_path(ops)))
+    if not ran[0]:
+        admitted_then_switched_on()
+    _judged(found, [(404, {"error": "not_found"}), (200, (ON_BY, scene.admin.id))])
+
+
+def test_two_first_reads_of_a_support_person_at_once_are_both_answered(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The `GET` checks the right in its `REPEATABLE READ` snapshot, and a support release writes the first access there
+    (`support.note_access`). Another request of the same person commits that record after this request's snapshot and
+    before its own: the record is refused as not serializable and the request reads once more
+    (`agent_hub.db.snapshot.read`), so it answers 200, not 500, and the access is recorded once."""
+    desk, scene = ops.desk, ops.scene
+    person = scene.world.user()
+    Roots(scene.world.hub).support(person, "Sam")
+    assert release(desk, scene.admin, "read", [person]).status_code == 200
+    original, calls = support_store.note_access, []
+
+    def overtaken(connection: Any, wgs: Any, user: Any) -> None:
+        calls.append(connection.execute("SHOW transaction_isolation").fetchall()[0][0])
+        if len(calls) == 1:
+            with desk.hub.pool.connection() as other, other.transaction():
+                original(other, wgs, user)
+        original(connection, wgs, user)
+
+    monkeypatch.setattr(support_store, "note_access", overtaken)
+    assert error(person.browser.get(_path(ops))) == (200, DEFAULT)
+    assert calls[0] == "repeatable read"
+    assert len(calls) == 2  # read once more
+    assert desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s", person.id) == [(UUID(desk.wg),)]
 
 
 def test_a_session_reads_it_and_only_the_hosted_orchestrator_sets_it(ops: Ops) -> None:

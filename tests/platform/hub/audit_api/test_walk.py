@@ -1,0 +1,757 @@
+"""U-HUB-audit (walk): the organization's audit in bounded steps (`agent_hub.audit.walk`, ADR-1191, V49.PR3723) - every
+filter and combination against a reading of the whole table in Python, as an admin and as members, with the bounds so
+small that nearly every page ends early; the same pages with and without rows the reader may not read; and the index and
+the number of entries of every statement."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime, timedelta
+from random import Random
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+from psycopg import sql
+
+from agent_hub.audit import query, walk
+from agent_hub.audit.query import (
+    COLUMNS,
+    HIDDEN,
+    SEQ_MAX,
+    TARGET_SCAN,
+    Window,
+    decode_before,
+    list_audit,
+)
+from agent_hub.events import ahead
+from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.orgs.support import new_id
+
+BASE = 1_000_000
+"""The `seq` before the first seeded row: far above the rows the scene writes itself."""
+ROWS = 900
+ACTIONS = ("operation.accepted", "operation.failed", "read.org.audit", "task.close", "task.rank", "org.merge_freeze")
+SEED = (
+    "INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id,"
+    " on_behalf_of, detail, prev_hash, hash) VALUES (%s, %s, %s, %s, %s, 'ok', %s, %s, %s, %s, %s, %s::jsonb,"
+    " repeat('a', 64), repeat('b', 64))"
+)
+READ = (
+    "SELECT seq, at, actor_id, action, org_id, wg_id, task_id, session_id, on_behalf_of, detail ->> 'cause'"
+    " FROM hub.audit ORDER BY seq DESC"
+)
+FOLD = "SELECT hub.audit_count_fold(2147483647)"
+"""Counts every row (`agent_hub.audit.counts`), so a member's window is looked up in the counts."""
+
+
+class Scene:
+    """The seeded rows, what each reader may read of them, and the filters to combine."""
+
+    def __init__(self, watch: Watch, owner: psycopg.Connection[Any]) -> None:
+        self.watch, self.random = watch, Random(3723)
+        shown, hidden = watch.mine.default_wg, watch.hidden
+        self.tasks = [watch.session(watch.own, shown), watch.session(watch.own, hidden), (new_id(), new_id())]
+        self.now = watch.now().replace(microsecond=0)
+        self.people = [watch.admin.id, watch.member.id, new_id()]
+        choice, rows = self.random.choice, []
+        for n in range(ROWS):
+            waited = self.random.randrange(ROWS) if n % 13 == 0 else 0  # a row that waited keeps its old `at`
+            action = choice(ACTIONS) if n % 97 else "session.skills"
+            task, session = choice(self.tasks) if n % 3 else (None, None)
+            agent = session is not None and n % 2 == 0
+            rows.append(
+                (
+                    BASE + n,
+                    self.now - timedelta(hours=ROWS - n + waited),
+                    session if agent else choice(self.people),
+                    "main_agent" if agent else "user",
+                    action,
+                    watch.mine.id if n % 7 else watch.other.id,
+                    choice((shown, shown, hidden, None)) if n % 7 else None,  # also a task's row without its workgroup
+                    task,
+                    session if n % 5 else None,
+                    choice(self.people) if agent else None,
+                    json.dumps({"cause": choice(("spread", "drag"))} if action == "task.rank" else {}),
+                )
+            )
+        with owner.cursor() as cursor:
+            cursor.executemany(SEED, rows)
+
+    def filters(self) -> dict[str, list[Any]]:
+        """The values each filter is asked with: dense, rare and absent ones."""
+        named = [UUID(task) for task, _ in self.tasks]
+        return {
+            "action": [*ACTIONS, "operation", "read", "org", "task", "session", "session.skills", "wg.archive", "nope"],
+            "actor": [UUID(person) for person in self.people] + [UUID(self.tasks[0][1]), UUID(new_id())],
+            "task": [*named, UUID(new_id())],
+            "session": [UUID(session) for _, session in self.tasks] + [UUID(new_id())],
+            "wg": [UUID(self.watch.mine.default_wg), UUID(self.watch.hidden), UUID(new_id())],
+            "on_behalf_of": [UUID(self.people[1]), UUID(new_id())],
+        }
+
+    def windows(self) -> list[Window]:
+        """None, one side open, a few hours of a day long ago, several days, and one before every row."""
+        old = self.now - timedelta(hours=ROWS // 2)
+        return [
+            Window(),
+            Window(since=old),
+            Window(before=old),
+            Window(old, old + timedelta(hours=5)),
+            Window(old, old + timedelta(days=4)),
+            Window(old - timedelta(days=9000), old - timedelta(days=8000)),
+        ]
+
+    def expected(
+        self, rows: list[tuple[Any, ...]], user: str | None, asked: dict[str, Any], window: Window
+    ) -> list[int]:
+        """The `seq` of the rows the list answers in all its pages, read off the whole table: `user` None for an
+        admin."""
+        found = []
+        for seq, at, actor, action, org, wg, task, session, person, cause in rows:
+            values = {"actor": actor, "task": task, "session": session, "wg": wg, "on_behalf_of": person}
+            if org != UUID(self.watch.mine.id) or (action == "task.rank" and cause == "spread"):
+                continue
+            if user is not None and actor != UUID(user) and wg != UUID(self.watch.mine.default_wg):
+                continue
+            if any(values[name] != value for name, value in asked.items() if name != "action"):
+                continue
+            if "action" in asked and action != asked["action"] and not action.startswith(asked["action"] + "."):
+                continue
+            if (window.since and at < window.since) or (window.before and at >= window.before):
+                continue
+            found.append(seq)
+        return found
+
+
+def walked(
+    scene: Scene,
+    user: str,
+    asked: dict[str, Any],
+    window: Window,
+    limit: int,
+    *,
+    totals: list[int | None] | None = None,
+) -> tuple[list[int], list[int]]:
+    """The rows of all pages and the cursors between them; with `totals` the first page is a task's with its `total`,
+    which is added there."""
+    found, cursors, before = list[int](), list[int](), None
+    with scene.watch.hub.pool.connection() as connection:
+        while True:
+            counted_task = totals is not None and before is None
+            with connection.transaction():
+                page = list_audit(
+                    connection,
+                    UUID(scene.watch.mine.id),
+                    UUID(user),
+                    filters=asked,
+                    before=before,
+                    limit=limit,
+                    window=window,
+                    counted_task=counted_task,
+                )
+            if totals is not None and counted_task:
+                totals.append(page.get("total"))
+            assert len(page["rows"]) <= limit
+            found += [row["seq"] for row in page["rows"]]
+            before = page["next_before"]
+            if before is None:
+                return found, cursors
+            cursors.append(decode_before(before))
+            assert len(cursors) < 2 or cursors[-1] < cursors[-2]  # every page gets further
+
+
+@pytest.fixture
+def narrow(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every bound small and no time for a second step, so nearly every page ends before it is full."""
+    bounds = {"PAGE_SECONDS": 0, "ENTRIES": 120, "ROWS": 40, "ROWS_MIN": 5, "RANGE_MIN": 3, "EDGE": 4}
+    for name, value in {**bounds, "PLACE": 10, "PLACES": 8, "DAYS": 3, "FINE": 1, "PARTS": 40}.items():
+        monkeypatch.setattr(walk, name, value)
+    for name, value in {"TARGET_SCAN": 40, "TASK_MAX": 20}.items():
+        monkeypatch.setattr(query, name, value)
+
+
+@pytest.mark.usefixtures("narrow")
+@pytest.mark.parametrize("counted", [False, True])
+def test_every_combination_answers_what_the_whole_table_holds(
+    watch: Watch, owner: psycopg.Connection[Any], counted: bool
+) -> None:
+    """Each filter value alone and in every window, and random combinations: the pages together hold exactly the rows,
+    each once and in order, a member's cursor names a row the member may read, and an admin's one of the organization
+    (the row itself or the place directly above it)."""
+    scene = Scene(watch, owner)
+    if counted:
+        owner.execute(FOLD)
+    filters, windows = scene.filters(), scene.windows()
+    cases: list[tuple[dict[str, Any], Window]] = [({}, window) for window in windows]
+    cases += [({name: value}, windows[0]) for name, values in filters.items() for value in values]
+    for _ in range(90):
+        names = scene.random.sample(sorted(filters), scene.random.choice((1, 2, 2, 3)))
+        cases.append(({name: scene.random.choice(filters[name]) for name in names}, scene.random.choice(windows)))
+    table = owner.execute(READ).fetchall()
+    short = 0
+    for asked, window in cases:
+        for user in (watch.admin.id, watch.member.id):
+            reader = None if user == watch.admin.id else user
+            limit = scene.random.choice((1, 7, 30))
+            found, cursors = walked(scene, user, asked, window, limit)
+            assert found == scene.expected(table, reader, asked, window), (asked, window, reader)
+            short += len(cursors) > len(found) // limit
+            if reader is None:
+                assert _of_the_organization(scene, table, cursors), (asked, window)
+            else:
+                readable = scene.expected(table, reader, {}, Window())
+                assert set(cursors) <= {*readable, *_spread(scene, table)}, (asked, window)
+    assert short > 50, short  # the bounds took hold
+
+
+@pytest.mark.usefixtures("narrow")
+def test_a_task_with_its_total_and_another_filter_answers_what_the_whole_table_holds(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """The first page with a `total` reads the newest rows of the task the reader may read, a member's own actions
+    outside of the readable workgroups among them, also where the other filter keeps none of these: the pages together
+    hold exactly the rows, and a total that is named is theirs."""
+    scene = Scene(watch, owner)
+    filters, window = scene.filters(), Window()
+    table = owner.execute(READ).fetchall()
+    full = 0
+    for task in filters["task"]:
+        others = [{name: value} for name in ("wg", "actor", "action", "on_behalf_of") for value in filters[name]]
+        for more in ({}, *others):
+            asked = {"task": task, **more}
+            for user in (watch.admin.id, watch.member.id):
+                reader = None if user == watch.admin.id else user
+                expected, totals = scene.expected(table, reader, asked, window), list[int | None]()
+                found, _cursors = walked(scene, user, asked, window, 7, totals=totals)
+                assert found == expected, (asked, reader)
+                assert totals[0] in (None, min(len(expected), query.TASK_MAX + 1)), (asked, reader, totals)
+                full += totals[0] is None
+    assert full > 20, full  # the task has more rows than its first page looks at
+
+
+@pytest.mark.usefixtures("narrow")
+def test_a_page_takes_steps_until_its_time_has_passed(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With time left a page goes on from step to step to its end; without it the same list takes several pages."""
+    scene = Scene(watch, owner)
+    asked, window = {"on_behalf_of": UUID(watch.member.id)}, Window()
+    expected = scene.expected(owner.execute(READ).fetchall(), None, asked, window)
+    assert walk.ROWS < len(expected) < 200  # more than one step reads, less than a page holds
+    found, cursors = walked(scene, watch.admin.id, asked, window, 200)
+    assert found == expected
+    assert cursors
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
+    assert walked(scene, watch.admin.id, asked, window, 200) == (expected, [])
+
+
+def test_the_first_step_is_small_and_a_task_is_searched_before_the_days(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The entries double from step to step up to their bound. A window is looked for by its days first, but with a
+    task or a session only after a step of theirs without a row."""
+    scene = Scene(watch, owner)
+    for name, value in {"FIRST_ENTRIES": 50, "ENTRIES": 200, "PAGE_SECONDS": 60}.items():
+        monkeypatch.setattr(walk, name, value)
+    steps, scan, days = list[int | str](), walk.scan_statement, walk.days_statement
+
+    def scanned(
+        asked: walk.Asked, runs: list[walk.Run], at: int, entries: int, **more: Any
+    ) -> tuple[str, dict[str, Any]]:
+        steps.append(entries)
+        return scan(asked, runs, at, entries, **more)
+
+    def looked(asked: walk.Asked) -> tuple[str, dict[str, Any]]:
+        steps.append("days")
+        return days(asked)
+
+    monkeypatch.setattr(walk, "scan_statement", scanned)
+    monkeypatch.setattr(walk, "days_statement", looked)
+    everything, *_others, before_all = scene.windows()
+
+    def taken(asked: dict[str, Any], window: Window) -> list[int | str]:
+        steps.clear()
+        walked(scene, watch.admin.id, asked, window, 200)
+        return steps.copy()
+
+    assert taken({"actor": UUID(watch.admin.id)}, everything)[:3] == [50, 100, 200]
+    task, session = scene.tasks[0]
+    assert taken({"task": UUID(task)}, before_all) == [50, "days"]
+    assert taken({"session": UUID(session)}, before_all) == [50, "days"]
+    assert taken({"actor": UUID(watch.admin.id)}, before_all) == ["days"]
+
+
+def test_a_step_reads_rows_of_a_few_places_of_the_table() -> None:
+    near, far = list(range(5000, 0, -1)), [n * walk.PLACE for n in range(400, 0, -1)]
+    assert [walk._reads(found, 201) for found in (near, near[:7], far, [])] == [201, 7, walk.PLACES, 0]
+    whole = [(0, 1000, 400, far[-1], far)]
+    assert walk._merged(whole, 201) == (far[walk.PLACES - 1], far[: walk.PLACES])
+
+
+def _spread(scene: Scene, table: list[tuple[Any, ...]]) -> set[int]:
+    """The spread rows of moves in the workgroup the member reads and of the member's own: no list answers them
+    (`HIDDEN`), and that one exists tells nothing, since every move writes one."""
+    mine, shown, member = (UUID(name) for name in (scene.watch.mine.id, scene.watch.mine.default_wg, scene.people[1]))
+    spread = [row for row in table if row[3] == "task.rank" and row[9] == "spread" and row[4] == mine]
+    return {row[0] for row in spread if row[5] == shown or row[2] == member}
+
+
+def _of_the_organization(scene: Scene, table: list[tuple[Any, ...]], cursors: list[int]) -> bool:
+    """Whether each cursor is a row of the organization or the place directly above one."""
+    own = {row[0] for row in table if row[4] == UUID(scene.watch.mine.id)}
+    return all(cursor in own or cursor - 1 in own for cursor in cursors)
+
+
+@pytest.mark.usefixtures("narrow")
+def test_rows_of_another_organization_show_in_no_cursor_of_an_admin(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """A workgroup, a task, a session, an actor and a person of another organization with many rows there answer page by
+    page as an unknown one, with an action and without. A member of both organizations has rows in both: the cursors
+    name the asking organization's alone."""
+    scene = Scene(watch, owner)
+    task, session = watch.session(watch.own, watch.other.default_wg, watch.other)
+    actor, person = new_id(), new_id()
+    where = (watch.other.id, watch.other.default_wg, task, session, person, "{}")
+    rows = [
+        (BASE + 2000 + 3 * n, scene.now, watch.member.id if n % 2 else actor, "user", "task.close", *where)
+        for n in range(600)
+    ]
+    with owner.cursor() as cursor:
+        cursor.executemany(SEED, rows)
+    table = owner.execute(READ).fetchall()
+    foreign = {
+        "wg": watch.other.default_wg,
+        "task": task,
+        "session": session,
+        "actor": actor,
+        "on_behalf_of": person,
+    }
+    for name, value in foreign.items():
+        for more in ({}, {"action": "task.close"}):
+            found = walked(scene, watch.admin.id, {name: UUID(value), **more}, Window(), 30)
+            assert found[0] == []
+            assert found == walked(scene, watch.admin.id, {name: UUID(new_id()), **more}, Window(), 30), (name, more)
+            assert _of_the_organization(scene, table, found[1]), (name, more)
+    asked = {"actor": UUID(watch.member.id)}
+    seqs, cursors = walked(scene, watch.admin.id, asked, Window(), 30)
+    assert seqs == scene.expected(table, None, asked, Window())
+    assert cursors
+    assert _of_the_organization(scene, table, cursors)
+
+
+@pytest.mark.usefixtures("narrow")
+def test_rows_of_a_task_a_member_cannot_read_show_in_no_cursor(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """Refused requests of somebody else named a task the member reads, without its workgroup, more often than a step
+    reads: the member's page holds the readable rows of the task and is at its end."""
+    task, _session = watch.session(watch.own, watch.mine.default_wg)
+    values = {"org": watch.mine.id, "task": task, "shown": watch.mine.default_wg}
+    owner.execute(
+        "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, detail, prev_hash, hash)"
+        f" SELECT {BASE} + n, date_trunc('milliseconds', now()), 'user', 'task.close', 'ok', %(org)s::uuid,"
+        "  CASE WHEN n <= 60 THEN %(shown)s::uuid END, CASE WHEN n <= 3 OR n > 60 THEN %(task)s::uuid END, '{}',"
+        "  repeat('a', 64), repeat('b', 64) FROM generate_series(1, 400) n",
+        values,
+    )
+    with watch.hub.pool.connection() as connection:
+        page = list_audit(
+            connection,
+            UUID(watch.mine.id),
+            UUID(watch.member.id),
+            filters={"task": UUID(task)},
+            before=None,
+            limit=10,
+            window=Window(),
+        )
+    assert [row["seq"] for row in page["rows"]] == [BASE + 3, BASE + 2, BASE + 1]
+    assert page["next_before"] is None
+
+
+class Mixed:
+    """Rows the admin and the member may both read, with gaps between them, and the rows to put there and above them:
+    `foreign`, of another organization or of none, and `hidden`, which the admin reads and the member does not. They
+    name the same workgroup, tasks, sessions, actors and person with the same actions at the same times."""
+
+    COUNT, GAP = 130, 10
+
+    def __init__(self, watch: Watch, owner: psycopg.Connection[Any]) -> None:
+        self.watch, self.owner, self.random = watch, owner, Random(3857)
+        self.org, self.shown, self.secret = watch.mine.id, watch.mine.default_wg, watch.hidden
+        self.task, self.session = watch.session(watch.own, self.shown)
+        self.closed, self.closed_session = watch.session(watch.own, self.secret)
+        self.somebody, self.unknown, self.now = new_id(), new_id(), watch.now().replace(microsecond=0)
+        rows = []
+        for n in range(self.COUNT):
+            own = n % 4 == 0  # an action of the member, also where the member reads nothing else
+            wg = self.random.choice((self.shown, self.secret, None)) if own else self.shown
+            rows.append(self._row(n, 0, self.org, wg, watch.member.id if own else self._actor()))
+        self._add(rows)
+
+    def _actor(self) -> str:
+        return self.random.choice((self.watch.admin.id, self.somebody, self.session))
+
+    def _row(self, n: int, more: int, org: str | None, wg: str | None, actor: str) -> tuple[Any, ...]:
+        works = ((self.task, self.session), (self.closed, self.closed_session), (None, None))
+        task, session = self.random.choice(works)
+        kind = "main_agent" if actor == self.session else "user"
+        action = self.random.choice(ACTIONS)
+        waited = self.random.randrange(self.COUNT) if n % 17 == 3 else 0
+        at = self.now - timedelta(hours=self.COUNT - n + waited)
+        person = self.random.choice((self.somebody, self.watch.member.id, None))
+        return (BASE + self.GAP * n + more, at, actor, kind, action, org, wg, task, session, person, "{}")
+
+    def _add(self, rows: list[tuple[Any, ...]]) -> None:
+        with self.owner.cursor() as cursor:
+            cursor.executemany(SEED, rows)
+
+    def add_foreign(self) -> None:
+        places = [(n, more) for n in range(self.COUNT) for more in (1, 2, 3)]
+        places += [(self.COUNT + 5, n) for n in range(90)]
+        everybody = (self.watch.member.id, self.watch.admin.id, self.somebody, self.session)
+        choice = self.random.choice
+        self._add(
+            [
+                self._row(n, more, choice((self.watch.other.id, None)), choice((self.shown, None)), choice(everybody))
+                for n, more in places
+            ]
+        )
+
+    def add_hidden(self) -> None:
+        places = [(n, more) for n in range(self.COUNT) for more in (5, 6, 7)]
+        places += [(self.COUNT + 15, n) for n in range(90)]
+        choice = self.random.choice
+        self._add([self._row(n, more, self.org, choice((self.secret, None)), self._actor()) for n, more in places])
+
+    def count(self, *, every: bool) -> None:
+        """Counts every row there is, or takes every count away."""
+        self.owner.execute("DELETE FROM hub.audit_prefix_count")
+        self.owner.execute("UPDATE hub.audit_count_cursor SET seq = 0")
+        if every:
+            self.owner.execute(FOLD)
+
+    def cases(self) -> list[tuple[dict[str, Any], Window]]:
+        """Each filter, some pairs of them and none, with and without an action, in the windows."""
+        member, admin = self.watch.member.id, self.watch.admin.id
+        single = [
+            {},
+            *({"actor": UUID(actor)} for actor in (member, admin, self.somebody, self.session)),
+            *({"task": UUID(task)} for task in (self.task, self.closed, self.unknown)),
+            *({"session": UUID(session)} for session in (self.session, self.closed_session)),
+            *({"wg": UUID(wg)} for wg in (self.shown, self.secret)),
+            {"on_behalf_of": UUID(self.somebody)},
+            {"task": UUID(self.closed), "actor": UUID(member)},
+            {"task": UUID(self.task), "wg": UUID(self.secret)},
+        ]
+        old = self.now - timedelta(hours=self.COUNT // 2)
+        windows = [
+            Window(),
+            Window(old, old + timedelta(hours=7)),
+            Window(self.now - timedelta(days=4000), old),
+        ]
+        actions: tuple[dict[str, Any], ...] = ({}, {"action": "operation"}, {"action": "org.merge_freeze"})
+        return [({**asked, **action}, window) for asked in single for action in actions for window in windows]
+
+    def answers(self, user: str) -> list[Any]:
+        """Every page of every case, with the total of a task's first page."""
+        found: list[Any] = []
+        for asked, window in self.cases():
+            found.append(self._pages(user, asked, window))
+        return found
+
+    def _pages(self, user: str, asked: dict[str, Any], window: Window) -> list[tuple[Any, ...]]:
+        pages, before = list[tuple[Any, ...]](), None
+        with self.watch.hub.pool.connection() as connection:
+            while not pages or before is not None:
+                with connection.transaction():
+                    page = list_audit(
+                        connection,
+                        UUID(self.org),
+                        UUID(user),
+                        filters=asked,
+                        before=before,
+                        limit=20,
+                        window=window,
+                        counted_task=before is None and "task" in asked,
+                    )
+                before = page["next_before"]
+                pages.append(([row["seq"] for row in page["rows"]], before, page.get("total")))
+        return pages
+
+
+@pytest.mark.usefixtures("narrow")
+@pytest.mark.parametrize("seconds", [0, 60])
+def test_rows_a_reader_may_not_read_change_no_page(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, seconds: int
+) -> None:
+    """Rows, cursors and totals of every page are the same before and after rows are added that the reader may not read:
+    between the readable ones, above them, counted and not. An admin reads no row of another organization or of none, a
+    member further none of a workgroup the member does not read. `seconds`: every page ends after one step, or goes on
+    to its end, so the time decides nothing."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", seconds)
+    mixed = Mixed(watch, owner)
+    readers = {"admin": watch.admin.id, "member": watch.member.id}
+    expected = {}
+    for every in (False, True):
+        mixed.count(every=every)
+        expected.update({(name, every): mixed.answers(user) for name, user in readers.items()})
+    cursors = [page[1] for case in expected["member", True] for page in case if page[1] is not None]
+    assert len(cursors) > 20  # the lists have pages whose end could tell something
+    for add, told in ((mixed.add_foreign, ("admin", "member")), (mixed.add_hidden, ("member",))):
+        add()  # the counts stand where they were: the rows above are not counted
+        for name in told:
+            assert mixed.answers(readers[name]) == expected[name, True], (add, name)
+        for every in (False, True):
+            mixed.count(every=every)
+            for name in told:
+                assert mixed.answers(readers[name]) == expected[name, every], (add, name, every)
+
+
+def test_a_window_is_probed_only_between_the_rows_of_the_organization(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However long the window: no day for an organization without rows, and at most `DAYS` in one statement."""
+    asked, now = {"action": "task.close"}, watch.now().replace(microsecond=0)
+    whole = Window(datetime(1, 1, 2, tzinfo=UTC), datetime(9999, 12, 30, tzinfo=UTC))
+    probed, jump = list[int](), walk.jump_statement
+
+    def jumped(asked: walk.Asked, first: date, last: date, at: int) -> tuple[str, dict[str, Any]]:
+        probed.append((last - first).days + 1)
+        return jump(asked, first, last, at)
+
+    monkeypatch.setattr(walk, "jump_statement", jumped)
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
+
+    def listed(org: UUID) -> list[int]:
+        nothing = walk.Asked(org, asked, whole.since, whole.before, ["org_id = %s", "action = %s"], [org, "task.close"])
+        probed.clear()
+        with watch.hub.pool.connection() as connection:
+            page = walk.page(connection, nothing, at=SEQ_MAX, limit=10, columns=COLUMNS)
+        assert page.reached is None
+        return [record[0] for record in page.records]
+
+    assert (listed(UUID(new_id())), probed) == ([], [])
+    org = new_id()
+    with owner.cursor() as cursor:
+        for n, days in enumerate((400, 350, 0)):
+            at = now - timedelta(days=days)
+            cursor.execute(SEED, (BASE + n, at, None, "user", "task.close", org, None, None, None, None, "{}"))
+    assert listed(UUID(org)) == [BASE + 2, BASE + 1, BASE]
+    assert probed
+    assert max(probed) <= walk.DAYS
+    assert sum(probed) == 401
+
+
+def test_a_group_of_an_action_is_found_by_its_ranges_unless_it_has_too_many() -> None:
+    asked = walk.Asked(UUID(int=1), {"action": "read"}, None, None, [], [])
+    few = [(None, f"read.a{n}") for n in range(walk.RANGES)]
+    assert [len(run) for run in walk.runs_of(asked, few)] == [1, walk.RANGES]
+    assert [len(run) for run in walk.runs_of(asked, [*few, (None, "read.b")])] == [1]
+    assert walk.runs_of(asked, []) == [((walk.ORG, ()),), ()]
+
+
+def test_the_occurring_actions_come_from_the_rows(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """Also one the hub no longer writes; an action that only begins alike or lies under another key is none, and
+    neither is a row of another organization that names the same workgroup."""
+    org, other, wg = UUID(watch.mine.id), UUID(watch.other.id), UUID(watch.hidden)
+    rows = [(org, "gone"), (org, "gone.a"), (org, "gone.b"), (org, "gone.b"), (org, "gone_c"), (other, "gone.d")]
+    now = watch.now().replace(microsecond=0)
+    with owner.cursor() as cursor:
+        for n, (where, action) in enumerate(rows):
+            values = (BASE + n, now, None, "user", action, where, wg if n in (1, 5) else None, None, None, None, "{}")
+            cursor.execute(SEED, values)
+
+    def occurring(wgs: list[UUID] | None, action: str) -> list[tuple[Any, ...]]:
+        with watch.hub.pool.connection() as connection:
+            rows: list[tuple[Any, ...]] = connection.execute(*walk.occurring_statement(org, wgs, action)).fetchall()
+            return rows
+
+    found = [(None, "gone"), (None, "gone.a"), (None, "gone.b")]
+    assert occurring(None, "gone") == found
+    assert occurring(None, "gone.b") == found[2:]
+    assert occurring(None, "gon") == []
+    assert occurring([UUID(watch.mine.default_wg), wg], "gone") == [(wg, "gone.a")]
+    assert occurring([], "gone") == []
+
+
+def test_the_workgroups_of_a_task_come_from_its_rows(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """Of the organization alone; a task whose rows name more workgroups than a run has ranges is found otherwise."""
+    org, task, now = UUID(watch.mine.id), UUID(new_id()), watch.now().replace(microsecond=0)
+    wgs = sorted(UUID(new_id()) for _ in range(walk.RANGES + 1))
+    places = [(org, wg) for wg in wgs[:-1]] + [(org, None), (UUID(watch.other.id), wgs[-1])]
+
+    def add(first: int, places: list[tuple[UUID, UUID | None]]) -> None:
+        with owner.cursor() as cursor:
+            rows = [
+                (BASE + first + n, now, None, "user", "task.close", where, wg, task, None, None, "{}")
+                for n, (where, wg) in enumerate(places)
+            ]
+            cursor.executemany(SEED, rows)
+
+    asked = walk.Asked(org, {"task": task}, None, None, ["org_id = %s", "task_id = %s"], [org, task])
+    add(0, places)
+    with watch.hub.pool.connection() as connection:
+        assert walk.task_run(connection, asked) == tuple((walk.TASK, (task, wg)) for wg in [*wgs[:-1], None])
+        add(1000, [(org, wgs[-1])])
+        assert walk.task_run(connection, asked) is None
+        with connection.transaction():
+            page = list_audit(
+                connection,
+                org,
+                UUID(watch.admin.id),
+                filters={"task": task},
+                before=None,
+                limit=5,
+                window=Window(),
+                counted_task=True,
+            )
+    seqs = [BASE + 1000, *(BASE + n for n in range(walk.RANGES, walk.RANGES - 4, -1))]
+    assert ([row["seq"] for row in page["rows"]], page["total"]) == (seqs, walk.RANGES + 2)
+
+
+VOLUME = """
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, on_behalf_of,
+  detail, prev_hash, hash)
+SELECT 1000000 + n, %(now)s - (60000 - n) * interval '1 minute', CASE WHEN n %% 3 = 0 THEN %(user)s ELSE %(else)s END,
+  'user', CASE WHEN n %% 20000 = 5 THEN 'session.skills' ELSE 'operation.accepted' END, 'ok',
+  CASE WHEN n > 50000 THEN %(other)s ELSE %(org)s END, CASE WHEN n %% 2 = 0 THEN %(wg)s END,
+  CASE WHEN n %% 4 = 0 THEN %(task)s END, CASE WHEN n %% 4 = 0 THEN %(session)s END,
+  CASE WHEN n %% 5 = 0 THEN %(user)s END, '{}'::jsonb, repeat('a', 64), repeat('b', 64)
+FROM generate_series(1, 60000) n
+"""
+"""60,000 rows of 42 days, the newest 10,000 of another organization."""
+
+
+def scans(found: dict[str, Any]) -> list[tuple[str, int]]:
+    """Per scan of `hub.audit` below a plan its index and the entries or rows it read, the filtered ones included."""
+    own = []
+    if found.get("Relation Name") == "audit":
+        removed = found.get("Rows Removed by Filter", 0)
+        index = found.get("Index Name", found["Node Type"])
+        own = [(index, round((found["Actual Rows"] + removed) * found["Actual Loops"]))]
+    return own + [scan for part in found.get("Plans", ()) for scan in scans(part)]
+
+
+def explain(watch: Watch, prepare: str, statement: tuple[str, Any], mode: str) -> list[tuple[str, int]]:
+    """The scans of a statement run behind `prepare`, with a plan for its values or one for all (`mode`)."""
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(prepare)
+        connection.execute(sql.SQL("SET LOCAL plan_cache_mode = {}").format(sql.Identifier(mode)))
+        line = connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {statement[0]}", statement[1], prepare=True)
+        plan = line.fetchall()[0][0]
+    return scans(plan[0]["Plan"])
+
+
+def every_run(watch: Watch, ask: walk.Asked) -> list[walk.Run]:
+    """The runs of a page, its action filter with three actions there could be."""
+    wgs = list[UUID | None](ask.workgroups or ()) or [None]
+    kinds = [(wg, action) for wg in wgs for action in ("session", "session.idle", "session.skills")]
+    with watch.hub.pool.connection() as connection:
+        narrow = [walk.narrow_run(connection, ask, name) for name in ("task", "session") if name in ask.filters]
+    return [*(run for run in narrow if run is not None), *walk.runs_of(ask, kinds)]
+
+
+def test_every_statement_reads_its_index_and_no_more_than_its_bound(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """Before the table has statistics and after, with a plan for the values and with one for all values; also for an
+    organization without rows."""
+    org, now = UUID(watch.mine.id), watch.now()
+    ids = {name: UUID(new_id()) for name in ("user", "else", "other", "wg", "task", "session")}
+    owner.execute("ALTER TABLE hub.audit SET (autovacuum_enabled = false)")
+    owner.execute(VOLUME, {**ids, "org": org, "now": now})
+    owner.execute(FOLD)
+    old = now - timedelta(days=30)
+    everything = {"task": ids["task"], "session": ids["session"], "actor": ids["user"], "on_behalf_of": ids["user"]}
+    member = (ids["user"], frozenset({ids["wg"], UUID(new_id())}))
+
+    def asks(
+        filters: dict[str, Any],
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        reader: tuple[UUID, frozenset[UUID]] | None = None,
+        where: UUID = org,
+    ) -> walk.Asked:
+        return walk.Asked(where, filters, since, until, ["org_id = %s", HIDDEN], [where], reader)
+
+    asked = {
+        "admin": asks({**everything, "action": "session"}, since=old, until=old + timedelta(hours=9)),
+        "workgroup": asks({"wg": ids["wg"], "action": "session"}),
+        "member": asks({"task": ids["task"], "session": ids["session"], "action": "session"}, reader=member),
+        "empty": asks({**everything, "action": "session"}, where=UUID(new_id())),
+    }
+    indexes = {
+        "admin": {
+            "audit_org",
+            "audit_org_action",
+            "audit_org_task",
+            "audit_org_session",
+            "audit_actor",
+            "audit_on_behalf_of",
+        },
+        "workgroup": {"audit_wg", "audit_wg_action"},
+        "member": {
+            "audit_wg",
+            "audit_wg_action",
+            "audit_actor",
+            "audit_org_task",
+            "audit_org_session",
+            "audit_own_task",
+            "audit_own_session",
+        },
+    }
+    indexes["empty"] = indexes["admin"]
+
+    for analyzed in (False, True):
+        if analyzed:
+            owner.execute("ANALYZE hub.audit")
+        for mode in ("force_custom_plan", "force_generic_plan"):
+            context = (analyzed, mode)
+            for name, ask in asked.items():
+                named, runs = set[str](), every_run(watch, ask)
+                occurring = walk.occurring_statement(ask.org, ask.workgroups, "session")
+                found = explain(watch, walk.PINNED, occurring, mode)
+                index = "audit_org_action" if ask.workgroups is None else "audit_wg_action"
+                assert {used for used, _read in found} == {index}, (context, name, found)
+                assert sum(read for _index, read in found) <= 3, (context, name, found)
+                for at in (SEQ_MAX, BASE + 20_000):
+                    found = explain(watch, walk.PINNED, walk.scan_statement(ask, runs, at, walk.ENTRIES), mode)
+                    named |= {used for used, _read in found}
+                    assert sum(read for _index, read in found) <= walk.ENTRIES * len(runs), (context, name, found)
+                assert named == indexes[name], (context, name)
+                days = explain(watch, walk.PINNED, walk.days_statement(ask), mode)
+                assert {used for used, _read in days} == {"audit_org_day"}, (context, name, days)
+                assert sum(read for _index, read in days) <= 2, (context, name, days)
+            for kind, value in ((walk.TASK, ids["task"]), (walk.SESSION, ids["session"]), (walk.TASK, UUID(new_id()))):
+                places = explain(watch, walk.PINNED, walk.places_statement(org, kind, value), mode)
+                assert {used for used, _read in places} == {kind.index}, (context, places)
+                assert sum(read for _index, read in places) <= 2, (context, places)
+            admin = asked["admin"]
+            jump = walk.jump_statement(admin, old.date(), (old + timedelta(days=walk.DAYS - 1)).date(), SEQ_MAX)
+            jumped = explain(watch, walk.PINNED, jump, mode)
+            assert {used for used, _read in jumped} == {"audit_org_day"}, (context, jumped)
+            assert sum(read for _index, read in jumped) <= 2 * walk.EDGE + walk.DAYS, (context, jumped)
+            top = walk.top_statement(asked["member"], sorted(member[1]), SEQ_MAX)
+            looked = explain(watch, walk.PINNED, top, mode)
+            assert {used for used, _read in looked} == {"audit_wg"}, (context, looked)
+            assert sum(read for _index, read in looked) <= 2, (context, looked)
+            rows = walk.rows_statement(admin, COLUMNS, list(range(BASE + 1, BASE + 1 + walk.ROWS)))
+            read_rows = explain(watch, ahead.ON, rows, mode)
+            assert [read for _index, read in read_rows] == [walk.ROWS], (context, read_rows)
+    assert walk.ROWS == TARGET_SCAN
+
+
+def test_a_window_names_its_first_and_last_day() -> None:
+    """The days a window cuts, in UTC; an end at midnight does not touch the day it names."""
+
+    def cut(since: datetime | None, until: datetime | None) -> list[date]:
+        return [day for day in walk._cut(walk.Asked(UUID(int=1), {}, since, until, [], [])) if day is not None]
+
+    def day(number: int) -> datetime:
+        return datetime(2026, 12, number, tzinfo=UTC)
+
+    assert cut(day(1), day(3)) == [date(2026, 12, 1), date(2026, 12, 2)]
+    assert cut(day(1), None) == [date(2026, 12, 1)]
+    assert cut(None, day(3) + timedelta(microseconds=1)) == [date(2026, 12, 3)]

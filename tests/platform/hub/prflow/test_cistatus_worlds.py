@@ -235,7 +235,12 @@ class World:
         row += [False, 70, "invented-org"]
         newest = [start for start in self.starts if (start.number, start.head) == (number, sha)][-1:]
         row += [newest[0].at, newest[0].at, list(newest[0].outcomes)] if newest else [None, None, None]
-        return [*row, *self._entry(sha), bool(newest), False, None, "no_defect", True, None, None, None, None, None]
+        row += [*self._entry(sha), bool(newest), False, self._noted(sha), None]
+        return [*row, "no_defect", True, None, None, None, None, None]
+
+    def _noted(self, sha: str) -> bool:
+        """The kept row names a failure: here only a failed write leaves one."""
+        return bool(self._entry(sha)[4])
 
     def _behind(self, statement: str, params: Mapping[str, Any]) -> list[list[Any]]:
         opened = {pull.head for pull in self.pulls.values() if pull.closed_at is None}
@@ -262,7 +267,7 @@ class World:
             if sha not in opened:
                 *entry, tries, next_at = self._entry(sha)
                 row = [ORG, REPO_ID, number, REPO, sha, ["ci.yml"], 70, "invented-org", *entry]
-                rows.append([*row, tries, next_at, at, number])
+                rows.append([*row, tries, next_at, at, number, self._noted(sha)])
         return rows
 
     def _run(self, run: Made) -> tuple[Any, ...]:
@@ -302,6 +307,7 @@ def _stand_in(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(cistatus, "transaction", transaction)
     monkeypatch.setattr(cistatus, "_AFTER", {})
+    monkeypatch.setattr(cistatus, "_DUE", {})
     monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     monkeypatch.setattr(cistatus.LOG, "error", lambda *_: None)
     monkeypatch.setattr(cistatus.LOG, "info", lambda *_: None)
@@ -345,7 +351,7 @@ def _end(world: World) -> None:
         _pass(world)
     for sha in {pull.head for pull in world.pulls.values()}:
         shown, truth = world.shown.get(sha), world.truth(sha)
-        if sha in world.failed and truth is not None:
+        if sha in world.failed:  # with a run or without one
             assert shown is not None, f"nothing makes up for the failed write on {sha[0]}"
         if shown is None:
             continue

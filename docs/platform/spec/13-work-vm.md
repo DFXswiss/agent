@@ -148,6 +148,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A first poll that cannot even write its ticket leaves none, and only the runner's next poll opens it: a start given up meanwhile is never placed.
   The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
   A start that no device the session may use can ever hold ends at once with `impossible` and a message that names the disk; a wait for the disk or for a move ends after 300 s with `impossible` and the reason `wait` (`starts.BACKSTOP`).
+  Those 300 s count from the first judgement that named the disk or a move: the time before it, in which the start waited for memory or its turn or was not judged at all, does not count (`starts.counted`), and the message names the time counted.
   The time a release request holds the caller's device closed does not count for that bound nor for the runner's own queue deadline (`starts._rollout`, at most 60 minutes of the pause, [ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
   While neither ML-19 (`placed_test_runs`) nor ML-18 (`work_vm_anywhere`, for a device that announced `work.placed`) is on, a test VM is bound to the device of its session: the message of a disk wait names that device and says when another device had room (`starts.waited`).
   A waiting start of the kind `work` ends once the task of its session is closed.
@@ -385,6 +386,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   (rule E-62) until the central executor seals items to the VM's boot key (ADR-538 P7); on a device of an organization
   that device places it (ADR-538 section 6).
   In a VM on another device (§8) it places the item only when its own verified logs prove that device an own device of the same organization; else the call is `forbidden` before the hub is asked and nothing is opened (`WorkVms.credentials_allowed`, [ADR-101](../adr/101-agent-vault.md) section S1c).
+  That is asked before the task volume of the VM is opened and the workspace is sent, and again right before the use.
 - `ssh_keys` (ADR-904 decision 9, stage S1d, [ADR-101](../adr/101-agent-vault.md) section S1d): 1–4 distinct items of
   kind `ssh_key` under the same release (`agent-platform vault vm`).
   The command gets `SSH_AUTH_SOCK`, an agent socket
@@ -415,6 +417,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   The socket ends with the job on every path; its audit says `ended` when
   the job ended and `stopped` when the VM or the device went.
   As for `vault`, on a platform device the hub refuses the runner the item (rule E-62), and a VM on another device gets a key only when that device is a proven own device of the same organization.
+  While the agent connection is open, that is asked again each time before the hub is; it ends `refused` once it no longer holds.
 - Job object: `{job_id, command (first 256 characters), state: "running"|"exited"|"killed"|"timed_out", exit_code
   (integer or null), output, output_start, output_bytes, duration_ms, synced?}`.
   `output` is UTF-8 (invalid bytes and
@@ -1898,6 +1901,14 @@ Example, two parts and their combination:
 ### 12.2d A work VM the hub placed on a device (rule E-92, ML-18)
 - The hub lists the work VMs it placed on a device in `work_placements` of its desired state (03-api.md, `POST /v1/device/work-placements/report`), only to a device that announces `work.placed`, as every runner does since contracts/changes/ML-18-ANNOUNCED.md.
   While the switch `work_vm_anywhere` is off the hub places none and the list is empty, so nothing else of this section runs.
+- The hub gives a device whose runner is below version 141 or unknown no placed work VM, neither a new one nor a resumed one, because such a runner may delete a disk the hub still keeps (`agent_hub.device.runner_version.KEPT_DISK_VERSION`).
+  The sessions of such a device start their work VMs on it as with the switch off.
+  A device that falls below it keeps the running and the stopped placements it has: they stay in its list, since a disk the list does not name is deleted, and a stopped one is resumed after the update.
+  What has not started yet does not start on it any more, also when the device received or accepted it before.
+  A first start leaves its list, and the next request of the source or report of the device ends it `cancelled` with the reason `withdrawn`, so the hub judges the start anew for another device.
+  A resume is listed `stopped` with its first `kept_until`, and the same request or report puts it back to `stopped` with the reason `device_outdated`.
+  A report that comes later, also `started`, is answered with that state: the device deletes the VM of a first start, and stops the one of a resume and keeps its disk.
+  A device that is of the version again before such a request or report goes on with the start.
 - At the hint `work.call` the device joins the stream of the session's calls; when the hub refuses it `busy`, because the places of its socket are taken, it tries again every 2 s for as long as the session's end waits (60 s).
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
 - Every other failure of the device before it sent `started` is reported `refused` as well, so the hub leaves the device out for a while; when `started` got no answer the VM stops, its disk stays, and the next list decides.

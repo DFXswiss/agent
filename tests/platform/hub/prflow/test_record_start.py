@@ -559,6 +559,75 @@ def test_a_head_that_lost_its_starts_gets_the_next_one_without_a_person(
     assert len(dispatcher.writes) == 1
 
 
+def test_starts_that_ended_stale_use_up_nothing(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3780. Red before: after `TRIES` starts the hub had dropped itself the question `ci_lost` followed,
+    and the head got no start for ever."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    for number in range(TRIES + 1):
+        at = now + timedelta(hours=number)
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) SELECT gen_random_uuid(),"
+            " i.org_id, i.key, 'stale', %s FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.kind = 'ci_dispatch'"
+            " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)",
+            (at, scene.repo),
+        )
+        later = at + timedelta(minutes=31)
+        jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda at=later: at, config=SimpleNamespace(features=FLOW)))
+        assert _dispatches(owner) == number + 2
+    dispatcher = Dispatching(listed=LISTED)
+    last = now + timedelta(hours=TRIES, minutes=31)
+    assert list(_passes(hub_pool, last, monkeypatch, dispatcher, first=0, last=60)) == [scene.org]
+    assert "ci_lost" not in _asked(owner, scene)
+
+
+@pytest.mark.parametrize("case", ["ran", "missing", "unknown", "ran and not required", "running in older facts"])
+def test_a_start_leaves_out_the_workflow_that_already_ran(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    """Review 2 of #3780: one of two light workflows has its run, the other one none, and a row is refused. Red before:
+    the start sent both, so one ran twice, and after #3801 still when the lifecycle does not require it. `unknown`: the
+    facts name the workflow neither missing nor run, because GitHub only skipped it or a label required it after they
+    were built. Red before: the start left it out, so it never ran. `running in older facts` (Review 2 of #3852): facts
+    built before they named every run (`ran`) name it running. Red before: it was started a second time."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, WALLET)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    other = ".github/workflows/other.yml"
+    names = [*LIGHT, other]
+    required = LIGHT if case == "ran and not required" else names
+    both = {"enabled": True, "auto_ready": True, "required_workflows": required, "light_workflows": names}
+    missing = names if case == "missing" else LIGHT
+    ran, running = case.startswith("ran"), case.startswith("running")
+    _refused(owner, scene, *missing)
+    details = {"not_started": [], "helpers": [], "time_limit": [], "ignores": [["web", "ignore_own_task"]]}
+    more = {
+        inputs.KEY: {"config": {"lifecycle": both}},
+        "check_details": {**details, "light": {"red": False, "checks": "pending"}},
+        checks.LIFECYCLE_OPEN: {
+            "missing": [*missing, "check"],
+            "running": [other] if running else [],
+            "read": True,
+            **({"ran": [other]} if ran else {}),
+        },
+    }
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", (json.dumps(more), scene.repo)
+    )
+    dispatcher = Dispatching(listed=LISTED)
+    assert list(_passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=120)) == [scene.org]
+    assert [write.begun for write in dispatcher.writes] == [("other.yml",) if ran or running else ()]
+
+
 def test_a_head_that_moved_shortly_before_its_record_gets_its_own_start(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:

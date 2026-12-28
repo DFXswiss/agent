@@ -7,6 +7,13 @@ next one of the same pull request, and `Drive.of` puts them in order as what sto
 
 - A row names its pull request by its number, but for the task's newest one: that is the highest number the task was
   linked to by then and had not handed back (`coordinator.store._PULLS`), or the one whose head such a row names.
+  Several pull requests of the task may have had that head when the row was written (`_had`): one that got it later or
+  had left it before is none of them. Whose the row is then is decided once, the same for each of them and for a job as
+  for a wait (`_owner`): the newest one's where it had the head, and where no row says it, nobody knows it (`UNREAD`,
+  `Drive.unclear`).
+- A task may have pull requests of several repositories, and no row names the repository. So a pull request of another
+  one that had the head counts as well, and where two have the same number neither a number nor a missing one says which
+  of them a row is of: only a head that one of them alone had does.
 - A reason stands until the next step, job or reason. A job is its own reason until a session gets it, however often it
   is told (`ABOUT_JOB`), and from then on the reason of its step is (`DELIVERED`). An error beside a wait (`BESIDE`)
   ends nothing.
@@ -20,7 +27,8 @@ next one of the same pull request, and `Drive.of` puts them in order as what sto
   off or that was closed is not driven (`UNDRIVEN`): nobody orders anything of it until a later row drives it again.
 - A hand-back ends once the coordinator can drive the pull request (ADR-3398), and no row says so. The pull request
   counts as the task's again from the first row that can only come from that: one without a number that names its head,
-  or while the task has no other open one, or one that names the pull request in its place by its number. A hand-back
+  or while the task has no other open one, or one that names the pull request in its place by its number. Where the
+  task handed back several of which such a row can be, no row says which of them it took again. A hand-back
   without a number is of a place that names no pull request, so never of one the coordinator drove.
 - One task alone drives a pull request at a time (`coordinator.store.SOLE`), and the one that no longer does writes no
   row of that: of several that seem to, the one with the newest row does (`together`). From the link of another task
@@ -34,14 +42,15 @@ next one of the same pull request, and `Drive.of` puts them in order as what sto
 decision (`coordinator.machine`), never by what the rows of a day happened to show: a test asks the machine itself, and
 a reason this table does not know fails one. Where the same reason stands in two cases of which one lets the order pass
 and no row says which it was, the order is `unsure`: such a case is not judged. A reason that forbids nothing is no
-cause of a missing order. What a running fix holds beside its own kind depends on the state of the head
+cause of a missing order. What a running fix or re-run holds beside its own kind depends on the state of the head
 (`BESIDE_FIX`), which the comparison reads from its own rows (`Said`).
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import NamedTuple, Protocol
@@ -80,6 +89,8 @@ RERUN = machine.RERUN
 ALL = frozenset({"review_1", "review_2", "fix_review", "fix_checks", "conflict", RETRY})
 """The orders of the coordinator (`parity.ORDERS` and the re-run; a test keeps both equal)."""
 BUT_CONFLICT = ALL - {"conflict"}
+OF_CHECKS = ("review_2", "fix_checks", RETRY)
+"""The orders that need the light checks to be read, as green or as red."""
 
 
 class Held(NamedTuple):
@@ -144,15 +155,18 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
         },
     ),
     # a second start of a light run whose time limit ended it; in the step of the job `rerun` a red run ends the wait
-    machine.RERUN_PENDING: (_held("fix_checks"), {machine.RERUN: _held(unsure={"fix_checks"})}),
-    # in the step `checks`: the checks the coordinator read are not green, or it could not read them; the same while the
-    # fix of a red check stays the head's job and its checks are pending again (`_checking`)
+    machine.RERUN_PENDING: (_held("fix_checks"), {machine.RERUN: _held(OWN, unsure={"fix_checks"})}),
+    # in the step `checks`: the checks the coordinator read are not green; the same while the fix of a red check stays
+    # the head's job and its checks are pending again (`_checking`)
     **dict.fromkeys(
-        (
-            *(machine.CHECKS_HELD, machine.LIGHT_MISSING, machine.FORK_HEAD),
-            *("read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"),
-        ),
+        (machine.CHECKS_HELD, machine.LIGHT_MISSING, machine.FORK_HEAD),
         (_held("review_2"), {machine.FIXING: _held("review_2", OWN)}),
+    ),
+    # it has not read them: they count as pending to it whatever GitHub shows (`coordinator.store`, `wait_of`), and only
+    # a check it read as red is re-run or fixed (`_red`)
+    **dict.fromkeys(
+        ("read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"),
+        (_held(*OF_CHECKS), {machine.FIXING: _held(*OF_CHECKS, OWN)}),
     ),
     # this one also names a check run that goes hours after any fix was given (`_unpushed`)
     machine.CHECKS_PENDING: (_held("review_2"), {machine.FIXING: _held("review_2", OWN), machine.CONFLICT: EVERY}),
@@ -175,10 +189,12 @@ BESIDE_FIX: Mapping[tuple[str, str], str | None] = {
     (machine.FIX_REVIEW, "fix_checks"): REVIEW_2_FLAWED,
     (machine.FIX_REVIEW, RETRY): REVIEW_2_FLAWED,
     (machine.FIX_CHECKS, RETRY): None,  # the fix comes after the one re-run of the head (`_red`)
-    (machine.FIX_CHECKS, "review_1"): LIGHT_RED,  # a red check ends the wait for the reviews (`_ends_wait`)
+    # a red check ends the wait for the reviews (`_ends_wait`), and its re-run and its fix come before them
+    (machine.FIX_CHECKS, "review_1"): LIGHT_RED,
+    (machine.RERUN, "review_1"): LIGHT_RED,
 }
-"""The orders of another kind a delivered fix holds as it holds its own one, each only while the head shows that
-(None: always)."""
+"""The orders of another kind a delivered fix or re-run holds as it holds its own one, each only while the head shows
+that (None: always)."""
 UNDELIVERED: Mapping[str, Held] = {
     machine.CONFLICT: EVERY,  # its merge of the base brings a new head, which no other order would be for
     machine.ASK: Held(BUT_CONFLICT, frozenset({"conflict"})),
@@ -200,6 +216,7 @@ ADR-3486; a test keeps both equal), which the coordinator writes with its next p
 UNLED = frozenset(
     {
         (machine.FIX_CHECKS, "review_1"),
+        (machine.RERUN, "review_1"),
         *((machine.CONFLICT, kind) for kind in ("fix_review", "fix_checks", RETRY)),
     }
 )
@@ -218,6 +235,14 @@ class Said(Protocol):
 
 def _unsaid(fact: str, *, since: datetime, until: datetime | None) -> bool | None:
     return None
+
+
+Job = tuple[str, str, datetime]
+"""A job of the coordinator: its kind, its head and when it was given."""
+
+
+Time = tuple[datetime, datetime | None]
+"""A time a pull request had a head; None: it still has it."""
 
 
 class Row(NamedTuple):
@@ -284,6 +309,13 @@ class Standing(NamedTuple):
             unsure = unsure or shown is not False
         return None if unsure else False
 
+    def reviews(self, kind: str, head: str, at: datetime) -> bool:
+        """While this stands at `at`, a session has the coordinator's job of the review `kind` for `head`, and no row
+        leaves open when it was given or whether it still ran: the hub led, so an ended reason would have a row."""
+        runs = self.job is None and self.reason in (machine.REVIEW_RUNNING, machine.TURN_OPEN)
+        mine = (self.step, self.own, self.head) == (kind, kind, head) and self.given is not None
+        return runs and mine and any(begin <= at and (end is None or at < end) for begin, end in self.led)
+
     def _unled(self, kind: str, head: str, fact: Callable[[str], bool | None]) -> bool | None:
         """`held` while the hub does not lead (module docstring): a job no session got yet holds every order of its
         head, and a delivered one what it holds in the table but `UNLED`. No reason is asked, and nothing is free."""
@@ -301,6 +333,10 @@ class Drive:
     stood: tuple[Standing, ...] = ()
     whole: bool = True
     """Whether every row before the first of `stood` was read; if not, nobody knows what stood until then."""
+    jobs: tuple[Job, ...] = field(default=(), compare=False)
+    """The jobs the coordinator gave for the pull request, by the same rows as `stood`."""
+    unclear: tuple[Job, ...] = field(default=(), compare=False)
+    """Those of which no row says whether they are of this pull request or of another one of the task (`_owner`)."""
 
     @staticmethod
     def of(
@@ -311,21 +347,21 @@ class Drive:
         *,
         whole: bool = True,
         led: Led = ALWAYS,
+        beside: Mapping[str, Set[int]] | None = None,
+        times: Mapping[tuple[str, int | None], Sequence[Time]] | None = None,
     ) -> Drive:
         """The `rows` of the task in their order, read for the pull request `number` with its `heads`; `links`: the
         pull requests of the task, each with the time it was linked, and since when another task could drive it; `led`:
-        when the hub led its workgroup."""
-        own, linked = set(heads), list(links)
-        beside: set[int] = set()
-        """The pull requests of the task that are not its newest one, whatever their number: named by their number while
-        no other one was higher."""
-        handed: set[int] = set()
-        """Those the task handed back and does not drive again yet."""
-        named: dict[int, bool] = {}
+        when the hub led its workgroup; `beside`: the other pull requests of the task that had each of the `heads`.
+        `links` and `beside` name those of every repository by their number: one of another repository with the same
+        `number` is there as well. `times`: when each of `beside` had the head, and this one under None; without them
+        it always had it."""
+        whose = _Whose(number, set(heads), list(links), beside or {}, times or {})
+        jobs: list[Job] = []
+        unclear: list[Job] = []
         found: list[Standing] = []
         last: Standing | None = None
-        paused, closed = False, 0
-        mine: bool | None
+        paused = False
         for row in rows:
             if row.step == OFF:
                 last, paused = None, False
@@ -333,33 +369,24 @@ class Drive:
                 continue
             if row.step == machine.HANDED_BACK and row.number is None:
                 continue  # of a place that names no pull request
-            known = {n for n, at, _ in linked if at <= row.at} - beside
-            shared = {n for n, _, other in linked if other is not None and other <= row.at}
-            newest = max(known - handed, default=0)
-            if row.number is not None:
-                mine = row.number == number and (row.head is None or row.head in own)
-                _numbered(row.step, row.number, newest, beside, handed)
-            elif row.step == machine.START:
+            if row.number is None and row.step == machine.START:
                 paused = True
                 found.append(Standing(row.at, row.step))
                 continue
-            else:
-                ours = row.head in own and number in handed
-                if ours or (handed and row.step != machine.CLOSED and newest in (0, closed)):
-                    handed.clear()
-                    newest = max(known, default=0)
-                closed = newest if row.step == machine.CLOSED else 0
-                mine = _mine(row, _places(known - handed, shared), number, own, named)
+            mine = whose.says(row)
+            if row.number is None:
                 if paused and last is not None:
                     found.append(last._replace(at=row.at))
                 paused = False
+            if row.job is not None and row.head is not None and row.reason not in ABOUT_JOB and mine is not False:
+                (unclear if mine is None else jobs).append((row.job, row.head, row.at))
             if mine is None:
                 found.append(Standing(row.at, UNREAD))
             elif mine and row.reason not in BESIDE:
                 last = _next(last, row)
                 if not (paused and last.driven):
                     found.append(last)
-        return Drive(tuple(one._replace(led=led) for one in _latest(found)), whole)
+        return Drive(tuple(one._replace(led=led) for one in _latest(found)), whole, tuple(jobs), tuple(unclear))
 
     def at(self, at: datetime) -> Standing | None:
         """What stood at `at`; None before the first kept row."""
@@ -456,7 +483,106 @@ def gave(drives: Iterable[Drive], job: str, head: str, since: datetime, until: d
     if any(at is not None and (until is None or at < until) for at in times):
         return True
     unread = together(kept).periods(since, until, unread=True)
-    return None if unread or None in times else False
+    unclear = any(
+        (kind, of) == (job, head) and since <= at and (until is None or at < until)
+        for drive in kept
+        for kind, of, at in drive.unclear
+    )
+    return None if unread or unclear or None in times else False
+
+
+@dataclass
+class _Whose:
+    """Which of the rows of a task are of its pull request `number` with the heads `own`, asked in their order
+    (`Drive.of`)."""
+
+    number: int
+    own: Set[str]
+    linked: Sequence[tuple[int, datetime, datetime | None]]
+    beside: Mapping[str, Set[int]]
+    times: Mapping[tuple[str, int | None], Sequence[Time]]
+    lower: set[int] = field(default_factory=set)
+    """The pull requests of the task that are not its newest one, whatever their number: named by their number while no
+    other one was higher."""
+    handed: set[int] = field(default_factory=set)
+    """Those the task handed back and does not drive again yet."""
+    left: set[int] = field(default_factory=set)
+    """The numbers of which one of two pull requests was handed back, whichever it is."""
+    named: dict[int, bool | None] = field(default_factory=dict)
+    """Whether the rows of a place named a head of this pull request."""
+    closed: int = 0
+    """The pull request the row before closed."""
+
+    def says(self, row: Row) -> bool | None:
+        """The `row` is of this pull request; None where nobody knows it."""
+        since = Counter(n for n, at, _ in self.linked if at <= row.at)
+        known = {*since} - self.lower
+        twice = {n for n, count in since.items() if count > 1}
+        ours, others = self._had(row, since)
+        twin = self.number in twice and (row.head is None or self.number in others)  # whichever of the two it is
+        others -= {self.number}
+        newest = max(known - self.handed, default=0)
+        if row.number is not None:
+            if row.number not in twice:
+                _numbered(row.step, row.number, newest, self.lower, self.handed)
+            elif row.step == machine.HANDED_BACK:
+                self.left.add(row.number)
+            its = ours if row.number in twice else row.head in self.own  # a number that names one says it alone
+            mine = row.number == self.number and (row.head is None or its)
+            return None if mine and twin else mine
+        again: set[int] = set()  # several it may have taken again
+        alone = ours and self.number in self.handed and not others
+        if alone or (self.handed and row.step != machine.CLOSED and newest in (0, self.closed)):
+            again = self.handed & ({self.number, *others} if ours else self.handed if row.head is None else set())
+            again = again if len(again) > 1 else set()
+            self.handed.clear()
+            newest = max(known, default=0)
+        self.closed = newest if row.step == machine.CLOSED else 0
+        shared = {n for n, _, other in self.linked if other is not None and other <= row.at} | self.left
+        places = _places(known - self.handed, shared)
+        handed = self.handed | again
+        said = _mine(row, places, self.number, self.named, ours=ours, others=others, handed=handed, twin=twin)
+        self.handed = handed  # which one it was stays open
+        return said
+
+    def _had(self, row: Row, since: Iterable[int]) -> tuple[bool, Set[int]]:
+        """Whether this pull request had the head the `row` names then, and which of the others the task had been linked
+        to by it (`since`) did. Where the kept changes give it to none of them then, each that ever had it counts."""
+        head = row.head or ""
+        if head not in self.own:
+            return False, frozenset()
+        others = self.beside.get(head, frozenset()) & {*since}
+        then = {n for n in others if _had(self.times.get((head, n)), row)}
+        ours = _had(self.times.get((head, None)), row)
+        return (ours, then) if ours or then else (True, others)
+
+
+def _had(times: Sequence[Time] | None, row: Row) -> bool:
+    """A pull request had the head the `row` names when it was written, within a pass; None: at every time. A row that
+    tells of a job again may name a head from before (`ABOUT_JOB`)."""
+    again = row.reason in ABOUT_JOB
+    return times is None or any(
+        begin <= row.at + PASS and (again or end is None or row.at <= end + PASS) for begin, end in times
+    )
+
+
+def times_at(moves: Iterable[tuple[datetime | None, bool]]) -> list[Time]:
+    """When a pull request had a head, by the kept changes to it (True) and away from it (False); one without a time is
+    the head it has now. Where a change is missing, it had the head for as long as it can have."""
+    kept = list(moves)
+    dated = sorted((at, came) for at, came in kept if at is not None)
+    found: list[Time] = []
+    left = EVER
+    begin = None if dated and dated[0][1] else EVER
+    for at, came in dated:
+        if not came:
+            found.append((left if begin is None else begin, at))
+            left, begin = at, None
+        elif begin is None:
+            begin = at
+    if begin is not None or (None, True) in kept:
+        found.append((left if begin is None else begin, None))
+    return found
 
 
 def _places(known: Iterable[int], shared: Iterable[int]) -> list[int]:
@@ -470,25 +596,54 @@ def _places(known: Iterable[int], shared: Iterable[int]) -> list[int]:
     return found
 
 
-def _mine(row: Row, places: Sequence[int], number: int, own: Set[str], named: dict[int, bool]) -> bool | None:
-    """A `row` without a number is of the pull request `number` with the heads `own`; `places`: those it can be of,
-    `named`: whose head the rows of a place named. None where nobody knows it."""
-    if len(places) > 1:
-        return row.head in own if row.head is not None or number not in places else None
-    newest = max(places, default=0)
-    if row.head is not None:
-        named[newest] = row.head in own
-    return named.get(newest, newest == number)
+def _mine(
+    row: Row,
+    places: Sequence[int],
+    number: int,
+    named: dict[int, bool | None],
+    *,
+    ours: bool,
+    others: Set[int],
+    handed: Set[int],
+    twin: bool,
+) -> bool | None:
+    """A `row` without a number is of the pull request `number`; `places`: those it can be of, `named`: whose head the
+    rows of a place named, `ours`: this one had the head the row names then, `others`: the other pull requests of the
+    task that had it, `handed`: those handed back, `twin`: one of another repository with the same number can be meant
+    as well. None where nobody knows it."""
+    if row.head is None:
+        if len(places) > 1:
+            return None if number in places else False
+        newest = max(places, default=0)
+        if newest in handed:  # one of several the task took again
+            named[newest] = None if number in handed else False
+        said = named.get(newest, newest == number)
+        return None if said and twin else said
+    said = False
+    if ours:
+        owner = _owner({number, *others}, places, handed)
+        said = None if owner is None or (owner == number and twin) else owner == number
+    if len(places) <= 1:
+        named[max(places, default=0)] = said
+    return said
 
 
-def _numbered(step: str, number: int, newest: int, beside: set[int], handed: set[int]) -> None:
+def _owner(holders: Set[int], places: Sequence[int], handed: Set[int]) -> int | None:
+    """Of which of the `holders`, the pull requests of the task that had the head a row names, the row is, the same for
+    whichever of them is asked: of the one of `places`, else of the only one there is. None where no row says it: two
+    of `places` had the head, or one the task handed back did beside another one, which such a row may take back."""
+    found = holders & {*places} or holders
+    return next(iter(found)) if len(found) == 1 and (len(holders) == 1 or not holders & handed) else None
+
+
+def _numbered(step: str, number: int, newest: int, lower: set[int], handed: set[int]) -> None:
     """What a row of `step` that names its pull request by `number` says of the task's others (`Drive.of`)."""
     if step == machine.HANDED_BACK:
         handed.add(number)
     elif number == newest and max(handed, default=0) > newest:
         handed.difference_update([n for n in handed if n > newest])  # a higher one is the newest again
     elif number == newest or number in handed:
-        beside.add(number)
+        lower.add(number)
         handed.discard(number)
 
 

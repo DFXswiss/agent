@@ -1,0 +1,344 @@
+"""U-HUB-audit (list, timing; ADR-1191, V49.PR3723 of docs/platform/hub-call-inventory): every single request of
+`GET /v1/orgs/{org}/audit` without `target` and of the other reads of the commands `audit` and `org skills show`
+answers within 100 ms at the hub, and so does every statement the hub runs for them.
+
+**Volume** (`audit_rows`): `ROWS` audit rows, `PRODUCTION_ROWS` with `AGENT_HUB_AUDIT_TIMING_VOLUME=production`, in 75
+days. The newest 3 percent belong to one other organization, a tenth of the rest to 200 others and everything else to
+the measured one, so a read that walks the whole audit passes the others first. Its actions are dense (ten of them),
+rare (`session.skills`, three rows in 40,000 of the oldest third), old (`org.merge_freeze`, only among the oldest 2
+percent) or absent. Half of its rows are written by the sessions of `TASKS` tasks, one after the other, on behalf of 40
+people; a tenth is people's own actions on these tasks. One row in 5,000 waited for its place in the chain and keeps its
+old `at` (`agent_hub.audit.readwait`). The organization's scope holds `EVENTS` events, one in 5,000 of them a
+`settings.skills`; one task has a title.
+
+**Requests** (`CASES`): each case is read page by page until `limit` rows are held or the list ends, `RUNS` times and
+at most `PAGES` pages each: what the four commands ask for, each filter alone, combinations that match nothing, old and
+new time windows, as an admin, as a member with rows of its own and as a member of the default workgroup alone. The
+time is the hub's, from the request to the last byte of its answer (`HubTime`); the statements are the hub's own
+figures (`agent_hub.http.timing.TIMINGS`). Every one is judged, with no percentile and no second try.
+
+The indexes the list needs are built at the full volume by the statements of their migrations (`MIGRATIONS`), whose
+time is printed, and then every row is counted (`agent_hub.audit.counts`), as the hub's job has done; the other indexes
+of the audit are built after the seed as well, which is faster than keeping them during it.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import pytest
+
+import agent_hub
+from agent_hub.crypto.encoding import format_time
+from agent_hub.http import limits, timing
+from tests.platform.hub import statement_budget
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
+
+BOUND = 0.1
+"""ADR-1191 section 1: every request and every statement, each single one."""
+ROWS, PRODUCTION_ROWS = 2_000_000, 12_500_000
+PRODUCTION = os.environ.get("AGENT_HUB_AUDIT_TIMING_VOLUME") == "production"
+TASKS, EVENTS = 2_000, 200_000
+RUNS, PAGES = 5, 12
+FOLDED = 1_000_000
+"""The audit rows one statement counts after the seed."""
+COUNTS = ("hub.audit_count_open", "hub.audit_count_closed", "hub.audit_prefix_count", "hub.audit_count_cursor")
+"""The tables of the counts, filled after the seed as well: autovacuum is through with them before the first request."""
+SKILLS = "settings.skills"
+ENDLESS = {"from": "1970-01-01T00:00:00.000Z", "to": "2999-12-31T00:00:00.000Z"}
+"""A window far longer than the audit: only the days of the organization's rows are looked at."""
+MIGRATIONS = ("20261228123116_audit_org_reads", "20261228173254_audit_readable_ranges")
+"""The migrations that build the indexes of the list; the later one replaces what the earlier one built."""
+
+
+def _id(kind: str, number: str) -> str:
+    """The SQL of the ID of the thing `number` of a kind (four hex digits)."""
+    return f"('0193' || lpad(to_hex({number}), 4, '0') || '-{kind}-7000-8000-000000000000')::uuid"
+
+
+_TASK, _SESSION = _id("00dd", "(i / 700) %% %(tasks)s"), _id("00aa", "(i / 700) %% %(tasks)s")
+_OTHER = "CASE WHEN i > %(count)s * 0.97 THEN 999 WHEN i %% 10 = 9 THEN i %% 200 END"
+_AUDIT = f"""
+WITH head AS (SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1)
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, target_kind,
+  target_id, on_behalf_of, detail, prev_hash, hash)
+SELECT head.seq + i, date_trunc('milliseconds', %(now)s - (%(count)s - i
+    + CASE WHEN i %% 5000 = 3 THEN i::bigint * 7919 %% (%(count)s / 8) ELSE 0 END) * %(step)s * interval '1 second'),
+  CASE WHEN i %% 10 < 5 THEN {_SESSION} WHEN i %% 100 IN (65, 75, 85) THEN %(own)s::uuid
+    WHEN i %% 100 < 60 THEN %(admin)s::uuid ELSE {_id("0001", "i %% 40")} END,
+  CASE WHEN i %% 10 < 5 THEN 'main_agent' ELSE 'user' END,
+  CASE WHEN i < %(count)s / 3 AND i %% 40000 IN (5, 10001, 20065) THEN 'session.skills'
+    WHEN i < %(count)s / 50 AND i %% 1000 = 6 THEN 'org.merge_freeze'
+    ELSE (ARRAY['read.org.tasks', 'read.task', 'operation.accepted', 'operation.succeeded', 'read.org.audit',
+      'event.append', 'session.working', 'session.idle', 'read.scope.events', 'request.write'])[1 + (i / 3) %% 10] END,
+  'ok', coalesce({_id("0b0b", _OTHER)}, %(org)s::uuid),
+  CASE WHEN {_OTHER} IS NOT NULL OR i %% 10 = 8 THEN NULL WHEN i %% 10 < 5 AND i / 700 %% 2 = 0 OR i %% 10 = 7
+    THEN %(shown)s ELSE %(hidden)s END::uuid,
+  CASE WHEN i %% 10 < 6 THEN {_TASK} END, CASE WHEN i %% 10 < 5 THEN {_SESSION} END, 'task', 'x',
+  CASE WHEN i %% 10 < 5 THEN {_id("0001", "(i / 700) %% 40")} END, '{{"method": "GET", "route": "/v1/orgs"}}'::jsonb,
+  CASE WHEN i = 1 THEN head.hash ELSE encode(sha256(convert_to((head.seq + i - 1)::text, 'UTF8')), 'hex') END,
+  encode(sha256(convert_to((head.seq + i)::text, 'UTF8')), 'hex')
+FROM head, generate_series(1, %(count)s) i
+"""
+_WORK = f"""
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+SELECT {_id("00dd", "i")}, %(org)s, CASE WHEN i %% 2 = 0 THEN %(shown)s ELSE %(hidden)s END::uuid, %(admin)s, 'working',
+  %(now)s, %(now)s, %(now)s FROM generate_series(0, %(tasks)s - 1) i;
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)
+SELECT {_id("00aa", "i")}, {_id("00dd", "i")}, %(org)s, CASE WHEN i %% 2 = 0 THEN %(shown)s ELSE %(hidden)s END::uuid,
+  %(admin)s, %(device)s, 0, 'working', %(now)s FROM generate_series(0, %(tasks)s - 1) i
+"""
+_EVENTS = f"""
+WITH added AS (INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, author_id, author_kind,
+    kind, ref, epoch, ts, lh, header_text, ct, sig, size, received_at)
+  SELECT s.id, coalesce((SELECT seq FROM hub.scope_head WHERE scope_id = s.id), 0) + i, gen_random_uuid(), s.scope,
+    %(org)s, s.wg, s.task, %(admin)s, 'user', CASE WHEN i %% 5000 = 7 THEN s.rare ELSE 'member.profile' END, '', 1,
+    %(now)s, 0, '{{}}', decode(repeat(md5(i::text), 20), 'hex'), decode(repeat('00', 64), 'hex'), 320, %(now)s
+  FROM (VALUES ('org', %(org)s::uuid, NULL::uuid, NULL::uuid, '{SKILLS}'),
+      ('wg', %(shown)s::uuid, %(shown)s::uuid, %(task)s::uuid, 'task.meta')) AS s (scope, id, wg, task, rare),
+    generate_series(1, %(events)s) i RETURNING scope_id, scope, scope_seq)
+INSERT INTO hub.scope_head (scope_id, scope, seq) SELECT scope_id, scope, max(scope_seq) FROM added GROUP BY 1, 2
+ON CONFLICT (scope_id) DO UPDATE SET seq = excluded.seq
+"""
+
+
+def audit_rows() -> int:
+    """The audit rows of this run (module docstring)."""
+    return PRODUCTION_ROWS if PRODUCTION else ROWS
+
+
+class Volume:
+    """The seeded hub: `own` is a member of the default workgroup with 3 percent of the rows, `reader` one without."""
+
+    def __init__(self, watch: Watch, owner: psycopg.Connection[Any]) -> None:
+        self.watch, self.reader = watch, watch.member
+        self.own = watch.world.user()
+        watch.world.join(watch.mine, self.own)
+        self.task = "01930002-00dd-7000-8000-000000000000"
+        self.hidden_task = "01930003-00dd-7000-8000-000000000000"
+        count = audit_rows()
+        values = {
+            "now": watch.now(),
+            "count": count,
+            "step": 75 * 86400 / count,
+            "tasks": TASKS,
+            "events": EVENTS,
+            "org": watch.mine.id,
+            "shown": watch.mine.default_wg,
+            "hidden": watch.hidden,
+            "admin": watch.admin.id,
+            "own": self.own.id,
+            "device": watch.own.id,
+            "task": self.task,
+        }
+        began = time.perf_counter()
+        for statement in (*_WORK.split(";"), _EVENTS):
+            owner.execute(statement, values)
+        indexes = _dropped(owner)
+        owner.execute(_AUDIT, values)
+        print(f"\nseed: {count} audit rows in {time.perf_counter() - began:.0f} s")
+        built = _statements()
+        for name, definition in indexes.items():
+            if name not in built:
+                owner.execute(definition)
+        for name, statement in built.items():
+            began = time.perf_counter()
+            owner.execute(statement)
+            took = time.perf_counter() - began
+            size = owner.execute("SELECT pg_catalog.pg_relation_size(%s::regclass)", (f"hub.{name}",)).fetchone()
+            assert size is not None
+            print(f"index {name}: built in {took:.1f} s, {size[0] / 1024 / 1024:.0f} MiB")
+        began = time.perf_counter()
+        while owner.execute("SELECT hub.audit_count_fold(%s) = %s", (FOLDED, FOLDED)).fetchone() == (True,):
+            pass  # in parts as the hub's job: the sort of all rows at once needs gigabytes of the disk
+        print(f"counts: folded in {time.perf_counter() - began:.0f} s")
+
+
+def _dropped(owner: psycopg.Connection[Any]) -> dict[str, str]:
+    """Drops every index of the audit but its primary key; the statement that builds each again, by its name."""
+    found = owner.execute(
+        "SELECT indexname, indexdef FROM pg_catalog.pg_indexes"
+        " WHERE schemaname = 'hub' AND tablename = 'audit' AND indexname <> 'audit_pkey'"
+    ).fetchall()
+    for name, _definition in found:
+        owner.execute(f"DROP INDEX hub.{name}")
+    return {str(name): str(definition) for name, definition in found}
+
+
+def _statements() -> dict[str, str]:
+    """The `CREATE INDEX` statements of the migrations by the name of their index, of each the newest."""
+    built: dict[str, str] = {}
+    for migration in MIGRATIONS:
+        file = Path(agent_hub.__file__).parent / f"db/migrations/{migration}.sql"
+        text = "\n".join(line for line in file.read_text().splitlines() if not line.startswith("--"))
+        created = [part.strip() for part in text.split(";") if part.strip().startswith("CREATE INDEX")]
+        built.update({part.split()[3]: part for part in created})
+    return built
+
+
+@pytest.fixture
+def volume(watch: Watch, owner: psycopg.Connection[Any]) -> Volume:
+    """The volume; its bulk inserts are the test's own SQL (`tests/platform/hub/statement_budget.py`)."""
+    with statement_budget.fixture_setup("volume"):
+        return Volume(watch, owner)
+
+
+Case = tuple[Actor, dict[str, str]]
+
+
+def cases(volume: Volume) -> dict[str, Case]:
+    """The audit lists of the module docstring: who asks, and the parameters."""
+    watch = volume.watch
+    admin, own, reader, now = watch.admin, volume.own, volume.reader, watch.now()
+
+    def window(days: float, length: timedelta) -> dict[str, str]:
+        start = now - timedelta(days=days)
+        return {"from": format_time(start), "to": format_time(start + length)}
+
+    old, late = window(60, timedelta(days=1)), window(4, timedelta(hours=2))
+    wide = window(74, timedelta(days=60))
+    skills, freeze, absent = ({"action": name} for name in ("session.skills", "org.merge_freeze", "wg.archive"))
+    shown, hidden = {"wg": watch.mine.default_wg}, {"wg": watch.hidden}
+    behalf = {"on_behalf_of": "01930005-0001-7000-8000-000000000000"}
+    session = {"session": "01930002-00aa-7000-8000-000000000000"}
+    mine = {"actor": own.id}
+    return {
+        "audit --limit 1": (admin, {"limit": "1"}),
+        "audit --limit 100": (admin, {"limit": "100"}),
+        "audit --action session.skills --limit 8": (admin, {**skills, "limit": "8"}),
+        "audit --action session.skills --wg": (admin, {**skills, **shown, "limit": "100"}),
+        "audit --task": (admin, {"task": volume.task, "limit": "100"}),
+        "org skills show": (admin, {**skills, "limit": "20"}),
+        "org skills show --wg": (admin, {**skills, **shown, "limit": "20"}),
+        "an old action": (admin, {**freeze, "limit": "200"}),
+        "an absent action": (admin, {**absent, "limit": "50"}),
+        "a group": (admin, {"action": "session", "limit": "200"}),
+        "a group of many": (admin, {"action": "read", "limit": "200"}),
+        "a workgroup": (admin, {**hidden, "limit": "200"}),
+        "an unknown workgroup": (admin, {"wg": new_id(), "limit": "200"}),
+        "a session": (admin, {**session, "limit": "200"}),
+        "a session, an absent action": (admin, {**session, **absent, "limit": "50"}),
+        "a person": (admin, {**mine, "limit": "200"}),
+        "a person, an absent action": (admin, {**mine, **absent, "limit": "50"}),
+        "a person, an old action": (admin, {"actor": watch.admin.id, **freeze, "limit": "50"}),
+        "on behalf of": (admin, {**behalf, "limit": "200"}),
+        "on behalf of, an action without a row": (admin, {**behalf, "action": "event.append", "limit": "200"}),
+        "an old day": (admin, {**old, "limit": "200"}),
+        "an old day of an old action": (admin, {**old, **freeze, "limit": "200"}),
+        "an old day of a workgroup": (admin, {**old, **shown, "limit": "200"}),
+        "an old day of a person": (admin, {**old, **mine, "limit": "200"}),
+        "two old months of a task": (admin, {**wide, "task": volume.task, "limit": "200"}),
+        "two late hours": (admin, {**late, "limit": "200"}),
+        "two late hours of an old action": (admin, {**late, **freeze, "limit": "50"}),
+        "a task with its total": (admin, {"task": volume.task, "total": "true", "limit": "50"}),
+        "a task with its total, an absent action": (admin, {"task": volume.task, **absent, "total": "true"}),
+        "every year": (admin, {**ENDLESS, "limit": "200"}),
+        "every year of an old action": (admin, {**ENDLESS, **freeze, "limit": "50"}),
+        "a member": (own, {"limit": "200"}),
+        "a member, a rare action": (own, {**skills, "limit": "50"}),
+        "a member, an old action": (own, {**freeze, "limit": "50"}),
+        "a member, a workgroup the member cannot read": (own, {**hidden, "limit": "200"}),
+        "a member, a task": (own, {"task": volume.task, "limit": "200"}),
+        "a member, a task the member cannot read": (own, {"task": volume.hidden_task, "limit": "50"}),
+        "a member, a task with its total": (own, {"task": volume.task, "total": "true", "limit": "50"}),
+        "a member, that task with its total": (own, {"task": volume.hidden_task, "total": "true", "limit": "50"}),
+        "a member, an old day": (own, {**old, "limit": "200"}),
+        "a member, an old day of a workgroup": (own, {**old, **shown, "limit": "200"}),
+        "a member, two late hours of an old action": (own, {**late, **freeze, "limit": "50"}),
+        "a member, two old months of an absent action": (own, {**wide, **absent, "limit": "50"}),
+        "a member, own actions of an old day": (own, {**old, **mine, "limit": "200"}),
+        "a member, every year": (own, {**ENDLESS, "limit": "200"}),
+        "a member without rows, an old day": (reader, {**old, "limit": "200"}),
+        "a member without rows": (reader, {"limit": "200"}),
+        "a member without rows, a group": (reader, {"action": "session", "limit": "200"}),
+        "a member without rows, that task with its total": (reader, {"task": volume.hidden_task, "total": "true"}),
+    }
+
+
+class Bench:
+    """Asks and keeps the time of every request at the hub."""
+
+    def __init__(self, volume: Volume, monkeypatch: pytest.MonkeyPatch) -> None:
+        app = volume.watch.hub.app
+        assert app.middleware_stack is not None
+        self.hub_time = HubTime(app.middleware_stack)
+        monkeypatch.setattr(app, "middleware_stack", self.hub_time)
+        for kind in limits.PER_MINUTE:  # the requests are measured, not the rate limits of one client
+            monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+        self.over: dict[str, list[float]] = {}
+        self.spent: list[tuple[float, str]] = []
+        """The statements since the last request began, whose figures explain a slow one."""
+        counted = timing.TIMINGS.statement
+
+        def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+            self.spent.append((round(seconds * 1000, 1), f"{owner} {shape.text[:60]}"))
+            counted(owner, shape, seconds)
+
+        monkeypatch.setattr(timing.TIMINGS, "statement", statement)
+
+    def ask(self, name: str, actor: Actor, path: str, query: dict[str, str]) -> None:
+        """`RUNS` times the pages of a list until `limit` rows are held, the list ends or `PAGES` are read."""
+        events = path.endswith("/events")
+        rows, following, way = ("events", "next_after", "after") if events else ("rows", "next_before", "before")
+        first, held, pages = len(self.hub_time.seconds), 0, 0
+        slowest: tuple[float, list[tuple[float, str]]] = (0.0, [])
+        for _run in range(RUNS):
+            held, pages, asked = 0, 0, dict(query)
+            while pages < PAGES:
+                self.spent.clear()
+                response = actor.browser.get(path, params=asked, extensions={"contract": False})
+                assert response.status_code == 200, response.text
+                if self.hub_time.seconds[-1] > slowest[0]:
+                    slowest = self.hub_time.seconds[-1], sorted(self.spent, reverse=True)[:5]
+                body, pages = response.json(), pages + 1
+                held += len(body[rows])
+                if body[following] is None or held >= int(query.get("limit", "50")):
+                    break
+                asked[way] = str(body[following])
+                asked.pop("total", None)  # goes with the first page alone
+        took = self.hub_time.seconds[first:]
+        print(f"ms {name}: slowest {max(took) * 1000:.1f} of {len(took)} requests; {held} rows in {pages} pages")
+        if max(took) > BOUND / 2:
+            print(f"   {name}: {slowest[1]}")
+        if max(took) > BOUND:
+            self.over[name] = [round(seconds * 1000, 1) for seconds in took if seconds > BOUND]
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(4800 if PRODUCTION else 1200)
+def test_every_request_and_statement_of_the_audit_list_stays_within_100_ms(
+    volume: Volume, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quiet(migrated_db, "hub.audit", *COUNTS, "hub.event", "hub.task", "hub.session")
+    bench, watch = Bench(volume, monkeypatch), volume.watch
+    timing.TIMINGS.snapshot(interval=True)  # the figures of the statements count from here
+    timing.TIMINGS.written()
+    path = f"/v1/orgs/{watch.mine.id}/audit"
+    for name, (actor, query) in cases(volume).items():
+        bench.ask(name, actor, path, query)
+    empty = f"/v1/orgs/{watch.other.id}/audit"  # hardly a row, while the whole audit is full of others'
+    for name, window in {"every row": {}, "every year": ENDLESS}.items():
+        bench.ask(f"another organization, {name}", watch.other.founder, empty, {**window, "limit": "50"})
+    settings = {"kinds": SKILLS, "after": "0", "limit": "1000"}
+    scope = f"/v1/scopes/{watch.mine.id}/events"
+    bench.ask("org skills show, the events", watch.admin, scope, settings)
+    names = {"kinds": "task.meta,task.agent_name", "task": volume.task, "after": "0", "limit": "1000"}
+    scope = f"/v1/scopes/{watch.mine.default_wg}/events"
+    bench.ask("audit, the name of a main agent", watch.admin, scope, names)
+    routes = ("GET /v1/orgs/{org}/audit", "GET /v1/scopes/{scope_id}/events")
+    statements = [item for item in timing.TIMINGS.snapshot().statements if item.owner in routes]
+    assert {item.owner for item in statements} == set(routes)
+    for item in sorted(statements, key=lambda item: -item.largest)[:12]:
+        print(f"ms statement {item.owner} {item.shape.text[:70]!r} n {item.count} max {item.largest * 1000:.1f}")
+    assert bench.over == {}
+    slow = {item.shape.text[:200]: item.largest for item in statements if item.largest > BOUND}
+    assert slow == {}

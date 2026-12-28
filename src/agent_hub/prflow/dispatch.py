@@ -26,7 +26,8 @@ is lost.
 **A lost start is planned again.** A start that surely never left the hub - held until the window ended, `stale`, or
 refused before its first request (`refused:unsent_<code>`: the rate guard held it, its token could not be had, no
 connection was made, `ready_writer.refusal`) - is not carried out (`store.read_done`): the planner records the next one
-under a key of its own while the head still wants it (`plan.standing_key`). Before, it counted as carried out; the start
+under a key of its own while the head still wants it (`plan.standing_key`); one that ended `stale` uses up no attempt.
+Before, it counted as carried out; the start
 of #3218 of DFXswiss/agent on 2026-12-27, planned while the quota was used up, was so spent, and since that repository
 gets no recovery (`light.manual_retry`) the head stayed without light checks until a person started them.
 
@@ -72,6 +73,10 @@ last pending intent - after `LIMIT` outcomes or `PAGES` full pages - leaves its 
 which goes on after it; a pass that reads to the end lets the next one start with the oldest again. So starts held or
 failing at the front never use up the pages of every pass and hide the newer ones. A broken connection still ends the
 pass at its next page read.
+
+A start leaves out each workflow, required or not, that has a run of the head already by the kept facts of exactly it,
+as long as they name a required one that has none (`live._ran`): with one of two workflows green or running, only the
+other starts. A run that was only skipped is none.
 
 The light workflows of a repository are those `light.LIGHT` names (DFXswiss/agent and DFXswiss/app, as the gate and
 `prflow.live` dispatch them), else those of the `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,

@@ -291,12 +291,17 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("credential_ends_transfer_items",),
             # #3290, migration 20261227164500_credit_account_refilled: when a change by hand filled up used up credit
             ("credit_account_refilled",),
+            # how many people a deploy target asks (KONZEPT E-101, migration 20261228124942_deploy_target_ask_total)
+            ("deploy_target_ask_total",),
             ("device_presence_kept",),
             # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
             # 20261224012514_request_binding_kept)
             ("device_request_binding_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
+            # the free percentages of the fleet's stored steps (E-101, migration 20261228174450_fleet_step_free)
+            ("fleet_device_step_free",),
+            ("fleet_platform_step_free",),
             # the held requests and the newest hour of the GitHub identities (ADR-1914, migration
             # 20261227150750_github_quota_shares)
             ("github_quota_kept",),
@@ -744,6 +749,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "merge_obligation_open",  # migration 20261226171500_merge_obligation_open
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
         "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
+        "deploy_target_ask_total",  # migration 20261228124942_deploy_target_ask_total
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

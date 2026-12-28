@@ -11,11 +11,13 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.cistart import store
 from agent_hub.support import store as support
 from tests.platform.hub.cistart.support import (
+    DEVICE,
     ask,
     copies,
     device_end,
@@ -27,6 +29,7 @@ from tests.platform.hub.cistart.support import (
     reviewed,
     starts_path,
 )
+from tests.platform.hub.cistart.test_routes_timing import NUMBER, REPO, VOLUME, plans
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.merging.support import (
@@ -39,6 +42,7 @@ from tests.platform.hub.merging.support import (
     set_pull,
 )
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.tasks.support import audit_rows
 
 TAKEN = {"state": "taken", "automatic": False}
@@ -435,6 +439,44 @@ def test_a_page_of_the_starts_holds_the_named_limit_and_the_total(
     for value in ("0", "51", "x", "", "9" * 5000):
         status, body = listed(checkpoints, writer, 57, limit=value, checked=False)
         assert (status, body["detail"]["pointers"]) == (400, ["/limit"]), value[:9]
+
+
+def test_many_starts_are_read_by_their_indexes(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> None:
+    """The volume of the timing test in small numbers: no statement of the routes reads the starts whole. Of a pull
+    request with more starts than `SHOWN_MAX` each page is full. The device's page passes over the expired starts and
+    more older ones of pushed-over heads than one read looks at (`DEVICE_READ`)."""
+    scene, now = checkpoints.scene, checkpoints.outbox.hub.clock()
+    superseded, current = store.DEVICE_READ + 50, store.DEVICE_SHOWN + 10
+    values: dict[str, Any] = {"org": str(scene.org), "wg": str(scene.wg), "user": scene.writer.id, "now": now}
+    values |= {"repo": REPO, "number": NUMBER, "history": 5_000, "mine": 100, "others": 5_000}
+    values |= {"expired": 1_000, "superseded": superseded, "open": current, "pulls": superseded + 1}
+    repo_id(checkpoints, name=REPO)
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head,"
+        " head_sha, created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release,"
+        f" read_at, written_by) SELECT {V7}, org_id, id, n, 'Pull ' || n, 'dev-one', false, ARRAY['label'], 'open',"
+        " 'develop', 'feature-' || n, repeat('b', 40), %(now)s, %(now)s, 'clean', repeat('b', 40), 'success',"
+        " 'waiting', true, false, false, %(now)s, 'reconcile' FROM hub.core_repo, generate_series(1, %(pulls)s) n"
+        " WHERE org_id = %(org)s AND full_name = %(repo)s",
+        values,
+    )
+    for statement in VOLUME.split(";"):
+        owner.execute(statement, values)
+    owner.execute("ANALYZE hub.core_repo, hub.core_pull")
+    for name, plan in plans(owner, str(scene.org), str(scene.wg), now).items():
+        assert "seq scan on ci_start" not in plan.lower(), (name, plan)
+    query = {"repo": REPO, "limit": str(store.SHOWN_MAX)}
+    first = listed(checkpoints, scene.writer, NUMBER, checked=False, **query)[1]
+    anchor = first["starts"][-1]["id"]
+    second = listed(checkpoints, scene.writer, NUMBER, checked=False, before=anchor, **query)[1]
+    for page in (first, second):  # its 100 starts and every 1,000th of the history
+        assert (len(page["starts"]), page["cut"], page["total"]) == (store.SHOWN_MAX, True, 105)
+    assert not {item["id"] for item in first["starts"]} & {item["id"] for item in second["starts"]}
+    checkpoints.outbox.hub.clock.advance(1)
+    status, page = error(checkpoints.client().get(DEVICE, extensions=NOT_CONTRACT))
+    assert (status, page["cut"]) == (200, True), page
+    # the oldest of the current heads: pull request n was asked n seconds ago
+    assert [item["number"] for item in page["starts"]] == list(range(current, current - store.DEVICE_SHOWN, -1))
 
 
 def test_a_page_of_the_starts_and_its_total_are_one_snapshot(

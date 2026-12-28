@@ -805,6 +805,18 @@ describe('server paging', () => {
     expect(screen.getByTestId('list.status')).toHaveTextContent('Showing entries 1–6 of 500');
   });
 
+  it('tells a screen reader no number of a list the hub does not count', () => {
+    const items = newestFirst(10);
+    const view = mount({ items, uncounted: true });
+    expect(rows()[0]).toHaveAttribute('aria-setsize', '-1');
+    readOn('list');
+    expect(screen.getByTestId('list.status').textContent).toBe('Showing entries 1–6');
+    view.update({ items, uncounted: true, hasMore: true, onLoadMore: vi.fn() });
+    readOn('list');
+    expect(rows()[0]).toHaveAttribute('aria-setsize', '-1');
+    expect(screen.getByTestId('list.status').textContent).toBe('Showing entries 3–8');
+  });
+
   it('skips a jump when a custom window renders no keyed row at either newest edge', () => {
     for (const newest of ['start', 'end'] as const) {
       const scroll = vi.fn();
@@ -897,6 +909,62 @@ describe('reading position', () => {
       expect(measured).toBe(0);
       expect(scrollBy).not.toHaveBeenCalled();
     } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+  });
+
+  it('keeps the line below a first row that is partly in view when rows come in between the two', () => {
+    // rows 10 px high, scrolled by 5 px: the lower half of the first row is in view
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const top = [...this.parentElement!.children].indexOf(this) * 10 - 5;
+      return { top, bottom: top + 10 } as DOMRect;
+    };
+    const scrollBy = vi.fn();
+    window.scrollBy = scrollBy;
+    const height = window.innerHeight;
+    const between = [make(0, 1)[0]!, ...make(10, 2), ...make(1, 3)];
+    /** The rows that stand above the loaded ones. */
+    const standing = (...names: readonly string[]) => ({
+      rowAttributes: (item: Item) => (names.includes(item.text) ? { 'data-standing': true } : {}),
+    });
+    try {
+      const view = mount({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8, ...standing('t0') });
+      view.update({ items: between, newest: 'end', size: 8, maxRows: 8, ...standing('t0') });
+      expect(texts()).toEqual(['t0', 't10', 't11', 't1', 't2', 't3']);
+      // t1 moved from 5 to 25
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 20);
+      view.unmount();
+      scrollBy.mockClear();
+      // a row above both parts nothing: the first row stays in its place
+      const above = mount({ items: make(1, 3), newest: 'end', size: 8, maxRows: 8 });
+      above.update({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8 });
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 10);
+      above.unmount();
+      scrollBy.mockClear();
+      // rows come in below the first and below the third row, which stand above the loaded lines: t3 below them stays
+      const above3 = standing('t0', 't1', 't2');
+      const several = mount({ items: make(0, 5), newest: 'end', size: 9, maxRows: 9, ...above3 });
+      const inserted = [make(0, 1)[0]!, ...make(10, 1), ...make(1, 2), ...make(11, 2), ...make(3, 2)];
+      several.update({ items: inserted, newest: 'end', size: 9, maxRows: 9, ...above3 });
+      expect(texts()).toEqual(['t0', 't10', 't1', 't2', 't11', 't12', 't3', 't4']);
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 30);
+      several.unmount();
+      scrollBy.mockClear();
+      // rows that come in below a loaded row are no older ones: the first row in view stays, and with it the lines read
+      const newer = mount({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8 });
+      newer.update({ items: between, newest: 'end', size: 8, maxRows: 8 });
+      expect(texts()).toEqual(['t0', 't10', 't11', 't1', 't2', 't3']);
+      expect(scrollBy).not.toHaveBeenCalled();
+      newer.unmount();
+      // no line begins in view below the first row: nothing the reader sees is pushed away
+      window.innerHeight = 5;
+      const alone = mount({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8, ...standing('t0') });
+      alone.update({ items: between, newest: 'end', size: 8, maxRows: 8, ...standing('t0') });
+      expect(texts()).toHaveLength(6);
+      expect(scrollBy).not.toHaveBeenCalled();
+    } finally {
+      window.innerHeight = height;
       HTMLElement.prototype.getBoundingClientRect = original;
     }
   });

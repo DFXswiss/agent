@@ -29,6 +29,7 @@ A request without one of the new parameters gets exactly the answer of before.
 - The GitHub records and the mailboxes are ordered by their newest change, so a record that changes between two pages moves.
   In front of the cursor it is missing on the later pages until the list is read again, behind the cursor it comes a second time; so it is with a GitHub record that becomes or stops being a default or the primary one.
 - `GET /v1/me/push-subscriptions`: a user has at most 20 subscriptions, so the answer has no cursor.
+  With a parameter the rows come newest first, so a short answer holds the newest ones; without one they keep their order, oldest first.
   `own` is the row of the browser whose endpoint has the given SHA-256, also when it is not among the shown ones.
 - `GET /v1/vault/items` was always paged.
   Its figures are now counted in the statement of the page and stay exact for a collection of any size, because the web client shows them as they are.

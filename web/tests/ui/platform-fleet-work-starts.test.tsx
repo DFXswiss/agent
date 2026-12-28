@@ -20,7 +20,7 @@ import {
 } from '../../src/ui/screens/platform-fleet/PlatformFleetScreen';
 import { WORK_STARTS_MAX } from '../../src/ui/screens/platform-fleet/WorkStarts';
 import { orgWorld, type OrgWorld } from '../core/org/world';
-import { DEVICE, deviceJson, sample } from '../core/platform/fleet-fixtures';
+import { cutFleet, DEVICE, deviceJson, sample } from '../core/platform/fleet-fixtures';
 import { infoTexts } from './explained';
 import { mount } from './org-world';
 
@@ -70,12 +70,19 @@ const many = (count: number, starts = (index: number) => waits(1, 100 + index, {
     host(`01930014-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, starts(index), 0),
   );
 
-async function adminWorld(answer: () => unknown, locale: 'en' | 'de' = 'en', path = '/platform/fleet') {
+/** `older`: a hub that answers the whole overview, whatever part the page asks for. */
+async function adminWorld(
+  answer: () => unknown,
+  locale: 'en' | 'de' = 'en',
+  path = '/platform/fleet',
+  { older = false } = {},
+) {
   const w: OrgWorld = await orgWorld();
   const current = w.store.getState().orgs.platform!;
   const roles = new Map([[pairKey(w.me.id, 'operator'), 1]]);
   setPlatform(w.store, new VerifiedPlatformLog(current.entries, [...current.states, current.state.with({ roles })]));
   setProfile(w.store, { orgs: [{ org_id: w.org, default_wg: w.org, private: false }] });
+  if (!older) cutFleet(w.client);
   w.client.on(GET, answer);
   return mount(w, at, path, {}, locale);
 }
@@ -200,7 +207,7 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
   });
 
   it('says "not reported" for an older hub, never 0', async () => {
-    await adminWorld(() => body([host(DEVICE, undefined, 0)]));
+    await adminWorld(() => body([host(DEVICE, undefined, 0)]), 'en', '/platform/fleet', { older: true });
     await waitFor(() => expect(section()).toHaveAttribute('data-state', 'unreported'));
     expect(summary()).toHaveTextContent('Not reported: this hub does not report central work-start waits yet.');
     expect(toggle()).toHaveTextContent('–');
@@ -210,18 +217,16 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
     expect(screen.queryByTestId('platform-fleet.work-starts.partial')).toBeNull();
   });
 
-  it('says how many listed devices did not report', async () => {
-    await adminWorld(() => body([host(DEVICE, waits(1, 5, { disk: 1 })), host(OTHER, { waiting: 'x' })]));
-    await waitFor(() => expect(section()).toHaveAttribute('data-state', 'waiting'));
-    open();
-    expect(screen.getByTestId('platform-fleet.work-starts.partial')).toHaveTextContent(
+  it('says how many listed devices did not report on the sub-page, which reads them all', async () => {
+    const path = '/platform/fleet/work-starts';
+    const one = [host(DEVICE, waits(1, 5, { disk: 1 })), host(OTHER, { waiting: 'x' })];
+    await adminWorld(() => body(one), 'en', path);
+    expect(await screen.findByTestId('platform-fleet.work-starts.partial')).toHaveTextContent(
       "For 1 listed device the hub's report of central work starts is missing or unreadable; it is not counted.",
     );
     cleanup();
-    await adminWorld(() => body([...many(1), host(DEVICE, undefined), host(OTHER, { waiting: -1 })]));
-    await waitFor(() => expect(section()).toHaveAttribute('data-state', 'waiting'));
-    open();
-    expect(screen.getByTestId('platform-fleet.work-starts.partial')).toHaveTextContent(
+    await adminWorld(() => body([...many(1), host(DEVICE, undefined), host(OTHER, { waiting: -1 })]), 'en', path);
+    expect(await screen.findByTestId('platform-fleet.work-starts.partial')).toHaveTextContent(
       "For 2 listed devices the hub's report of central work starts is missing or unreadable; they are not counted.",
     );
   });

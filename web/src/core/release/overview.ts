@@ -14,11 +14,13 @@
 //   only where the hub says that this person may except them (`exception`: an admin of the organization, no check
 //   GitHub itself requires), and only to an exception that names every check the hub holds open for this head, none in a
 //   worse state than the person saw (`covers`); where the person may not, the hub's reason for that is the one shown.
-// - `ownOffer`: what the person may do with their own GitHub account past every lock that does not make the proposed
-//   text wrong (ADR-3726): merge the release as GitHub lets them, or roll out one that was merged on GitHub.
+// - `ownOffer`: what the person may do beside the approval (ADR-3726): merge the release with a GitHub account they
+//   connected themselves, as GitHub lets them, where the platform's own way is closed to them, or roll out one that was
+//   merged on GitHub. The approval with an exception goes first wherever it is possible (`liftable`): a release needs no
+//   GitHub account of a person.
 import { isPlainObject } from '../encoding/json';
 import { HubError } from '../net/signedFetch';
-import { type GithubRight, isOffer, isRight, type Offer } from '../personacts/acts';
+import { type GithubRight, isNodeOrNull, isOffer, isRight, type Offer } from '../personacts/acts';
 import type { RequestsContext } from '../requests/client';
 import { RELEASE_REPOSITORY } from './releaseText';
 
@@ -76,6 +78,7 @@ export interface Brings {
 /** What the person may do with their own GitHub account, with what they pass over (ADR-1821 section 16). */
 export interface OwnRelease extends Offer<'merge' | 'rollout'> {
   readonly right: GithubRight;
+  readonly node_id: string | null;
 }
 
 export interface ReleaseOverview {
@@ -196,7 +199,8 @@ const isOwn = isOffer(['merge', 'rollout']);
 
 function ownOf(value: unknown): OwnRelease | null {
   if (value === undefined) return null;
-  return isOwn(value) && isRight((value as Partial<OwnRelease>).right) ? (value as OwnRelease) : invalid();
+  const { right, node_id: node } = value as Partial<OwnRelease>;
+  return isOwn(value) && isRight(right) && isNodeOrNull(node) ? (value as OwnRelease) : invalid();
 }
 
 /** The strict form of the hub's answer for pull request `number`; `unavailable` for any other form. */
@@ -333,6 +337,14 @@ export interface Exception {
 export const openChecks = (overview: Pick<Checks, 'checks' | 'open'>): ExceptedCheck[] =>
   overview.checks.filter((check) => overview.open.includes(check.name)).map(({ name, state }) => ({ name, state }));
 
+/** The exception for exactly the open checks a page names, null where nobody may give one or the page names only some of
+ *  them: what a person confirms, they saw. */
+export function shownException(overview: ReleaseOverview & Partial<ShownOverview>): Exception | null {
+  const checks = openChecks(overview);
+  const exception = { head: overview.head, checks };
+  return covers(exception, overview) ? exception : null;
+}
+
 /** `now` is the check the person saw, in the same state or a better one (the order of `CHECK_STATES`). */
 const stillSeen = (now: ExceptedCheck, seen: readonly ExceptedCheck[]): boolean =>
   seen.some((item) => item.name === now.name && CHECK_STATES.indexOf(now.state) >= CHECK_STATES.indexOf(item.state));
@@ -377,9 +389,15 @@ export function lockOf(input: {
   return covers(input.exception, overview) ? null : (overview.exception?.reason ?? overview.lock);
 }
 
+/** Whether this person may approve the release now or after they confirm the open checks: nothing but those checks
+ *  holds it, and the hub lets the person except them. */
+export const liftable = (overview: ReleaseOverview | null, lock: string | null): boolean =>
+  overview?.exception?.reason === null && (lock === null || CHECK_LOCKS.includes(lock));
+
 /** The person's own act beside a proposal, null when none is offered (module comment): not for a text that expired or
- *  names another head or base. A merge is offered where a lock holds the approval, or to a person without a merge grant
- *  of the platform (`granted` false); a rollout once the release was merged on GitHub. */
+ *  names another head or base. A merge is offered to a person who connected a GitHub account of their own, where a lock
+ *  holds the approval that no exception of theirs lifts, or without a merge grant of the platform (`granted` false); a
+ *  rollout, which writes nothing on GitHub, once the release was merged there. */
 export function ownOffer(input: {
   readonly open: boolean;
   readonly expired: boolean;
@@ -388,11 +406,13 @@ export function ownOffer(input: {
   readonly overview: ReleaseOverview | null;
   readonly lock: string | null;
   readonly granted: boolean;
+  readonly connected: boolean;
 }): OwnRelease | null {
   const { overview, open, granted, lock } = input;
   const own = overview?.own ?? null;
   if (own === null || own.refusal !== null || input.expired || overview!.head !== input.head) return null;
   if (own.act === 'rollout') return open ? null : own;
   const moved = overview!.base !== null && overview!.base !== input.base;
-  return open && !moved && (lock !== null || !granted) ? own : null;
+  if (!open || moved || !input.connected) return null;
+  return !granted || (lock !== null && !liftable(overview, lock)) ? own : null;
 }

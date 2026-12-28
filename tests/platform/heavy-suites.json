@@ -377,14 +377,6 @@
       ]
     },
     {
-      "name": "hub/automerge: decided and handover reports",
-      "kind": "platform",
-      "paths": [
-        "tests/platform/hub/automerge/test_decided_report*",
-        "tests/platform/hub/automerge/test_handover_report*"
-      ]
-    },
-    {
       "name": "hub/automerge: decisions of the hub",
       "kind": "platform",
       "paths": [
@@ -584,28 +576,6 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/credentials/"
-      ]
-    },
-    {
-      "name": "hub/credentials: device login occupancy",
-      "kind": "platform",
-      "paths": [
-        "tests/platform/hub/credentials/test_occupancy_device*"
-      ]
-    },
-    {
-      "name": "hub/credentials: own login occupancy",
-      "kind": "platform",
-      "paths": [
-        "tests/platform/hub/credentials/test_occupancy_my*"
-      ]
-    },
-    {
-      "name": "hub/credentials: program login",
-      "kind": "platform",
-      "paths": [
-        "tests/platform/hub/credentials/test_program_login*",
-        "tests/platform/hub/credentials/test_own_login*"
       ]
     },
     {
@@ -1007,13 +977,6 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/scheduler/"
-      ]
-    },
-    {
-      "name": "hub/scheduler: occupancy",
-      "kind": "platform",
-      "paths": [
-        "tests/platform/hub/scheduler/test_occupancy*"
       ]
     },
     {
@@ -2469,7 +2432,6 @@
         "web/tests/ui/device*",
         "web/tests/ui/platform-*",
         "web/tests/ui/workvm*",
-        "web/tests/ui/vm-*",
         "web/tests/ui/mac*"
       ]
     },
@@ -2924,7 +2886,9 @@
       "tests/platform/runner/profiling/test_install.py"
     ],
     "src/agent_runner/supervisor.py": [
-      "tests/platform/runner/test_supervisor.py"
+      "tests/platform/runner/test_supervisor.py",
+      "tests/platform/hub/models/test_subscription_need_serving.py",
+      "tests/platform/runner/quota/test_passing_renewal_failures.py"
     ],
     "src/agent_runner/taskseal.py": [
       "tests/platform/runner/test_taskseal.py",
@@ -3037,7 +3001,8 @@
       "web/tests/ui/platform-fleet-charts.test.tsx"
     ],
     "web/src/core/platform/fleet-view.ts": [
-      "web/tests/core/platform/fleet-view.test.ts"
+      "web/tests/core/platform/fleet-view.test.ts",
+      "web/tests/ui/platform-fleet.test.tsx"
     ],
     "web/src/core/platform/fleet.ts": [
       "web/tests/core/platform/fleet.test.ts"
@@ -3047,12 +3012,7 @@
     ],
     "web/src/core/platform/invites.ts": [
       "web/tests/core/platform/invites.test.ts",
-      "web/tests/ui/platform-invites.test.tsx",
-      "web/tests/ui/org-lists.test.tsx"
-    ],
-    "web/src/core/platform/vm-queue.ts": [
-      "web/tests/core/platform/vm-queue.test.ts",
-      "web/tests/ui/vm-queue.test.tsx"
+      "web/tests/ui/platform-invites.test.tsx"
     ],
     "web/src/core/platform/work-starts.ts": [
       "web/tests/core/platform/work-starts.test.ts"

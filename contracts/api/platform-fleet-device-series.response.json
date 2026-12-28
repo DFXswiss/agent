@@ -74,6 +74,22 @@
           },
           "load_pct": {
             "$ref": "#/$defs/pct"
+          },
+          "free_pct": {
+            "$ref": "#/$defs/pct",
+            "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the free capacity of the device in the step, 100 less load_pct, read as stored with the step; null while load_pct is null; absent from an older hub, as the three below"
+          },
+          "free_cpu_pct": {
+            "$ref": "#/$defs/pct",
+            "description": "100 less cpu_pct"
+          },
+          "free_memory_pct": {
+            "$ref": "#/$defs/pct",
+            "description": "100 less memory_pct"
+          },
+          "free_disk_pct": {
+            "$ref": "#/$defs/pct",
+            "description": "100 less disk_pct"
           }
         },
         "required": [

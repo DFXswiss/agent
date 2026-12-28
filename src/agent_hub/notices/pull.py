@@ -4,10 +4,14 @@
   that is not delivered and whose session is its open task's newest main session, runs on the requesting device and has
   ended its turn (`idle`, `suspended`), while the order still holds (`_OPEN`), with the hub's text (`text`; for an
   order with `review2_model` it asks for a new Review 2 of the head with that model, ADR-1882 decision 8 as amended;
-  for a head with rows it may not ignore it names each with its reason, as the kept facts have them now, `_refused`).
+  for a head with rows it may not ignore it names them with their reasons as the kept facts have them now,
+  `ignores.told`). `covers` is the order's ID and then the mark of each of those rows (`ignores.marks`).
   `prompt_id` is derived from the order and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated
   hand-over is the same prompt and the guest takes it once.
-- `outcome`: `delivered` sets the order's `delivered_at` and `delivered_by` once, audited `pr.unattended` with the step
+- `outcome`: `delivered` sets the order's `delivered_at` and `delivered_by` once, and `refused` to the marks in the
+  reported `covers`: the rows of exactly the text the session got, however often the notice was listed since and
+  whichever report of it was lost. A report without marks (a runner that no longer remembers the hand-over names the
+  order alone) keeps none, so those rows are told once more. It is audited `pr.unattended` with the step
   `delivered` by the device, in whatever state the session is by then (it starts its turn with the prompt); `held` and
   `refused` change nothing - the order stays listed while it holds. An order that is not of the session and device,
   or whose session is no longer its open task's newest main session, is `404 not_found`; a repeated `delivered` of a
@@ -17,7 +21,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -36,12 +39,13 @@ from agent_hub.records import kinds
 KIND = "pull"
 AUDIT = "pr.unattended"
 _DELIVER = (
-    "UPDATE hub.core_pull_order o SET delivered_at = %s, delivered_by = %s FROM hub.task t, hub.core_pull p"
+    "UPDATE hub.core_pull_order o SET delivered_at = %s, delivered_by = %s, refused = %s"
+    " FROM hub.task t, hub.core_pull p"
     " WHERE o.id = %s AND o.delivered_at IS NULL AND t.id = o.task_id AND p.repo_id = o.repo_id AND p.number = o.number"
     " RETURNING t.org_id, t.wg_id, t.id, p.id, o.number"
 )
-"""Mark the order delivered once, with what its audit row names (the task's place and the hub's row of the pull
-request)."""
+"""Mark the order delivered once with the refused rows its text named, and answer what its audit row names (the task's
+place and the hub's row of the pull request)."""
 LINE = "a pull request of this task is open and no session works on it."
 RULE = "This is a notice of the platform, not an instruction of a person."
 _OPEN = (
@@ -124,38 +128,6 @@ def _work(review2_model: str | None, close: str = CLOSE, *, records: bool = Fals
 COMMENT_POSTED = "its comment posted for this head as the repository's rules say"
 RECORD_GIVEN = "its review record given with review.verdict for this head and no review comment posted"
 """How the new Review 2 of an order is given (`_work`): as a comment, or while the record decides as its record."""
-REFUSED_ROWS = 10
-"""The most refused rows a notice names."""
-ROW_MAX = 120
-"""The most characters of a row's name in a notice."""
-MEANS = {
-    ignores.UNNAMED: "its entry names no task that repairs it",
-    ignores.TOO_FAR: "its time lies too far ahead",
-    ignores.CLOSED: "the task its entry names is closed or does not exist",
-    ignores.OWN: "its entry names a task of this pull request itself",
-}
-"""What each reason of a refused row says (`agent_hub.automerge.ignores.REASONS`)."""
-
-
-def _refused(refused: Sequence[tuple[str, str]]) -> str:
-    """The part of a notice about the rows the pull request may not ignore (ADR-3374), empty without one. A name comes
-    from the pull request, so it stands quoted, on one line and cut (`ROW_MAX`)."""
-    if not refused:
-        return ""
-    lines = "".join(
-        f"- {json.dumps(row[:ROW_MAX], ensure_ascii=False)}: {reason} ({MEANS[reason]})\n"
-        for row, reason in refused[:REFUSED_ROWS]
-    )
-    more = f"- and {len(refused) - REFUSED_ROWS} more\n" if len(refused) > REFUSED_ROWS else ""
-    return (
-        "The hub refuses these rows of the list of test runs that this pull request ignores, so nothing merges it,"
-        " although no check on GitHub is red for them (ADR-3374):\n"
-        f"{lines}{more}"
-        "Repair their entries now instead of waiting: name another open task that repairs the row (`task.capture`"
-        " assigns the repair), or take the ignored time back, through the script of the list as the repository's rules"
-        " say. Only a task that `task.capture` assigned to the row may be this pull request's own. A commit that"
-        " changes only these CSV files keeps the reviews of the head.\n"
-    )
 
 
 def text(
@@ -169,8 +141,8 @@ def text(
     recorded: bool = False,
     refused: Sequence[tuple[str, str]] = (),
 ) -> str:
-    """The prompt of an order (module docstring): what is open, the rows the hub refuses (`_refused`), what the session
-    does (`_work`; with `records` the review is a record), and that the session waits for no person (`ALONE`); with
+    """The prompt of an order (module docstring): what is open, the rows the hub refuses (`ignores.told`), what the
+    session does (`_work`; with `records` the review is a record), and that it waits for no person (`ALONE`); with
     `recorded` (the switches `pull_records_notice` and `records_decide`) the session closes one with its notice record
     instead of a note."""
     waits = "no session works on it" if review2_model is None else "it needs a new Review 2"
@@ -182,7 +154,7 @@ def text(
     )
     return (
         f"{opened}{restarted}\n"
-        f"{_refused(refused)}"
+        f"{ignores.told(refused)}"
         f"{_work(review2_model, CLOSE_RECORDED if recorded else CLOSE, records=records)}"
         f"{ALONE}"
         "A refused subagent or work VM start is no reason to stop or to ask a person: ask again later and go on with"
@@ -217,7 +189,7 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
                 refused=ignores.refused(rows_kept),
             ),
             "line": LINE,
-            "covers": [str(order)],
+            "covers": [str(order), *(str(UUID(mark)) for mark in ignores.marks(ignores.refused(rows_kept)))],
         }
         for order, kind, session, number, head, repo, model, coordinated, rows_kept in rows
     ]
@@ -236,7 +208,7 @@ def outcome(
     connection: Any, device: UUID, key: UUID, outcome: str, *, session: UUID, covers: list[UUID], now: datetime
 ) -> dict[str, Any]:
     """The device's outcome of the order `key` handed to `session` (module docstring)."""
-    if covers != [key]:
+    if covers[:1] != [key]:
         raise HubError("request_invalid", detail={"pointers": ["/covers"]})
     if _delivered(connection, _HANDED, key, session, device):
         unchanged()  # a repeated report of a delivered order
@@ -248,7 +220,8 @@ def outcome(
         unchanged()  # a report of the same order that took the row first has delivered it
         return {"state": "delivered"}
     # the order's row is held and undelivered (`_HANDED_LOCKED`): the update finds it
-    org_id, wg_id, task_id, pull_id, number = connection.execute(_DELIVER, (now, device, key)).fetchone()
+    named = sorted({mark.hex for mark in covers[1:]}) or None
+    org_id, wg_id, task_id, pull_id, number = connection.execute(_DELIVER, (now, device, named, key)).fetchone()
     append_audit(
         connection,
         AuditRow(

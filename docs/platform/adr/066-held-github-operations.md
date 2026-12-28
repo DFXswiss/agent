@@ -1,6 +1,9 @@
 # ADR-066: A GitHub operation without a connection is held and the connection is requested in the chat
 
 Status: Accepted (2026-11-23)
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): an operation on a repository that is not assigned to the workgroup is no longer rejected at once.
+The hub holds it, asks the admins and lets it go on after the assignment, for up to 14 days instead of 15 minutes.
+A read tries the public content first, and a refusal or a lapse ends the operation, not the task.
 
 - [KONZEPT](../KONZEPT.md): [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no

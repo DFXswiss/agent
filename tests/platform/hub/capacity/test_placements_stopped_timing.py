@@ -1,7 +1,7 @@
 """U-HUB-capacity (timing, rule E-87, ADR-1191): the stop and the resume of a placed work VM (ML-18,
 `agent_hub.workplace.store.stop` and `resume`, the body `{placement_id, action}` of
-`POST /v1/device/work-placements/cancel`), the target's reports `stopped` and `ending` and the job `workplace.kept` at a
-volume like production's.
+`POST /v1/device/work-placements/cancel`), the target's reports `stopped` and `ending`, the same calls while the
+target's runner is below `KEPT_DISK_VERSION` (`OUTDATED`) and the job `workplace.kept` at a volume like production's.
 
 The estate is the one of `test_placements_held_timing.py` (`_volume`): 200,000 ended and 600 running placements, of
 which `OWN` belong to the caller; those get a live session and one target that is online and announces
@@ -26,6 +26,7 @@ from typing import Any
 import pytest
 
 from agent_hub.db.pool import transaction
+from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.scheduler import occupancy
 from agent_hub.workplace import jobs, store
@@ -58,13 +59,15 @@ _LIVE_PLACEMENTS = (
 )
 """The caller's running placements belong to a session that lives, on a target that is online."""
 _ANNOUNCED = (
-    "UPDATE hub.device SET features = array_append(array_remove(features, 'work.placed'), 'work.placed')"
-    " WHERE id = %(target)s"
+    "UPDATE hub.device SET features = array_append(array_remove(features, 'work.placed'), 'work.placed'),"
+    f" runner_version = {KEPT_DISK_VERSION} WHERE id = %(target)s"
 )
+_RUNNER = "UPDATE hub.device SET runner_version = %(version)s WHERE id = %(target)s"
 _RUNS = (
     "UPDATE hub.work_placement SET state = 'running', kept_until = NULL, ended_at = NULL, reason = NULL,"
     " expires_at = %(lease)s WHERE id = %(id)s"
 )
+_REASON = "SELECT state, reason FROM hub.work_placement WHERE id = %s"
 _ALL_STOPPED = (
     "UPDATE hub.work_placement SET state = 'stopped', kept_until = %(now)s WHERE state IN ('placed', 'running')"
 )
@@ -81,7 +84,14 @@ BY_TARGET = "stopped by the target"
 END_ASKED = "ended for the target"
 """The target's report `ending` of a running placement (`store.report`)."""
 EVENTS = {BY_TARGET: "stopped", END_ASKED: "ending"}
-PATHS = ("stop", "stop again", "resume", "resume again", "stop of a resume", *EVENTS)
+REFUSED = "resume, target outdated"
+"""A resume while the target's runner is below `KEPT_DISK_VERSION` (`TARGET_OUTDATED`): nothing starts."""
+GIVEN_UP = "stop of a resume, target outdated"
+"""The stop of a resume whose target fell below the version meanwhile (`store.settle` stops it first)."""
+LATE = "report of a resume, target outdated"
+"""The target's report `accepted` of such a resume, which is stopped by it."""
+OUTDATED = (REFUSED, GIVEN_UP, LATE)
+PATHS = ("stop", "stop again", "resume", "resume again", "stop of a resume", *OUTDATED, *EVENTS)
 
 
 @pytest.fixture
@@ -109,7 +119,7 @@ def _estate(desk: Desk, migrated_db: HubDatabase) -> tuple[list[str], str]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_a_stop_and_a_resume_answer_within_100_ms_at_production_volume(
+def test_a_stop_and_a_resume_answer_within_100_ms_at_production_volume(  # noqa: PLR0915 - one path per line
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = Desk(org_device_scene(world))
@@ -125,6 +135,20 @@ def test_a_stop_and_a_resume_answer_within_100_ms_at_production_volume(
     answers: dict[str, list[str]] = {}
     attempts: dict[str, str | None] = {}
 
+    def runner(version: int) -> None:
+        """The target's runner is of `version` from now on: the test's own unmeasured step, off the hub's timed pool."""
+        with seeding(hub.pool) as connection:
+            connection.execute(_RUNNER, {"version": version, "target": desk.scene.other_device.id})
+
+    def fallen(placement: str) -> None:
+        """An unmeasured resume of the stopped placement, after which its target's runner falls below the version."""
+        runner(KEPT_DISK_VERSION)
+        body = {"placement_id": placement, "resumed_at": attempts[placement], "action": "resume"}
+        answer = source.post(CANCEL, json=body).json()
+        assert answer["state"] == "placed", answer
+        attempts[placement] = answer["resumed_at"]
+        runner(KEPT_DISK_VERSION - 1)
+
     def measured(name: str, action: str, placement: str, expected: str, *, locked: bool) -> None:
         requests = len(hub_time.seconds)
         with contextlib.ExitStack() as holding:
@@ -137,7 +161,7 @@ def test_a_stop_and_a_resume_answer_within_100_ms_at_production_volume(
             body = {"placement_id": placement, "resumed_at": attempts.get(placement)}
             response = (
                 target.post(REPORT, json={**body, "event": action, "reason": "restart"})
-                if name in EVENTS
+                if name in (*EVENTS, LATE)
                 else source.post(CANCEL, json={**body, "action": action})
             )
             seconds = time.perf_counter() - started
@@ -158,6 +182,14 @@ def test_a_stop_and_a_resume_answer_within_100_ms_at_production_volume(
         measured("resume", "resume", placement, "placed", locked=locked)
         measured("resume again", "resume", placement, "placed", locked=locked)
         measured("stop of a resume", "stop", placement, "stopped", locked=locked)
+        runner(KEPT_DISK_VERSION - 1)
+        measured(REFUSED, "resume", placement, "stopped", locked=locked)
+        fallen(placement)
+        measured(GIVEN_UP, "stop", placement, "stopped", locked=locked)
+        fallen(placement)
+        measured(LATE, "accepted", placement, "stopped", locked=locked)
+        assert desk.rows(_REASON, placement) == [("stopped", store.TARGET_OUTDATED)]
+        runner(KEPT_DISK_VERSION)
         for name in (*EVENTS, None):  # it runs again: for each report of the target, and for the next round
             with seeding(hub.pool) as connection:
                 connection.execute(_RUNS, {"id": placement, "lease": hub.clock() + store.ATTEMPT_LEASE})

@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["pull_id", "uuid"],
+    ["org_id", "uuid"],
+    ["state", "text"],
+    ["head_sha", "text"],
+    ["author_id", "bigint"],
+    ["acts", "jsonb"],
+    ["changed_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["pull_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "what a person may do on a pull request, worked out outside the request (ADR-3726, KONZEPT E-101, migration",
+      "20261228164000_person_offers)"
+    ]
+  }
+}

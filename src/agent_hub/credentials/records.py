@@ -46,7 +46,8 @@ of an organization is `403 forbidden` for the write).
 `put_identity` / `delete_identity` address one record of a kind in `MULTI_KINDS` by its ID (`make_primary` a `github`
 record) (`agent_hub.github`, `agent_hub.subscriptions`): a new user `github` record becomes primary only when the user
 has no primary record, a new subscription of either program never (ADR-090 section 1: measure only until its owner
-switches it on, and no endpoint moves its mark); the records of each program an owner holds, a person or an
+switches it on); no endpoint gives a subscription the mark, and a person's loses it when its owner chooses its use
+(`unmark`, ADR-1882 as amended on 2026-12-28); the records of each program an owner holds, a person or an
 organization, have a limit of their own (`held_subscriptions`, `program_full`); more than `MAX_RECORDS[kind]` records of
 one owner are `size_exceeded`. A user's first `mailbox` record becomes primary too (ADR-099 section 2). A
 `personal_rules` record of `put_identity` is the user's record for one workgroup (`wg`, ADR-478 section 3) and never
@@ -89,7 +90,7 @@ import psycopg.errors
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.credentials import notices
+from agent_hub.credentials import claims, notices
 from agent_hub.credentials.given import KINDS as ADDRESSED
 from agent_hub.credentials.given import NONE, Given
 from agent_hub.crypto import credential as credential_format
@@ -506,6 +507,14 @@ def _created_under(connection: Connection, kind: str, record_id: UUID, now: date
         addresses.clear(connection, record_id, now)
 
 
+def _first_of(connection: Connection, owner: UUID, kind: str) -> None:
+    """A new primary subscription starts without the reading and the refusal of the one before it
+    (`agent_hub.subscriptions.outcomes.forget`)."""
+    from agent_hub.subscriptions import outcomes  # noqa: PLC0415 - the subscriptions area imports this module
+
+    outcomes.forget(connection, owner=owner, kind=kind)
+
+
 def _update(
     connection: Connection,
     record_id: UUID,
@@ -679,6 +688,7 @@ def put_record(
             connection, owner=user, kind=kind, header=header, content=content, now=now, primary=True, address=address
         )
         _created_under(connection, kind, record_id, now)
+        _first_of(connection, owner, kind)
     elif str(stored.id) != header["id"]:
         raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
@@ -894,6 +904,7 @@ def put_identity(
     org_subscriptions: bool = False,
     create: bool = True,
     given: Given = NONE,
+    expected_sig: bytes | None = None,
 ) -> Change:
     """Store a version of the owner's record `record_id` of `kind` (module docstring): the checks of `put_record`, with
     the record addressed by its ID (a record of another owner or kind under the ID is `409 id_conflict`). A user's
@@ -913,7 +924,8 @@ def put_identity(
     `/owner`). A subscription of the second program is written by the same rules, a person's and an organization's
     (owner order of 2026-12-27). `create` False: only a stored record is written, a missing one is `403 forbidden` -
     judged under the owner's lock, so no deletion between the caller's check and the write creates a record the caller
-    may not create. `given`: the sealed addresses a subscription comes with (`agent_hub.credentials.given`)."""
+    may not create. `given`: the sealed addresses a subscription comes with (`agent_hub.credentials.given`).
+    `expected_sig`: the signature of the stored record the caller opened, compared like `expected_version`."""
     lock_owner(connection, owner.id, owner.kind)
     _check_key(owner, kind, key, org_subscriptions=org_subscriptions)
     epoch = key.epoch if key is not None else cred_epoch(connection, str(owner.id))
@@ -935,7 +947,8 @@ def put_identity(
     if row is None and not create:
         raise HubError("forbidden")
     current = 0 if row is None else row[2]
-    if expected_version != current:
+    other = expected_sig is not None and row is not None and bytes(row[5]) != expected_sig
+    if expected_version != current or other:
         raise HubError("version_conflict", detail={"expected": current})
     address = given.checked(kind, header["epoch"], new=row is None)
     recipients: frozenset[str] = frozenset()
@@ -974,6 +987,7 @@ def delete_identity(
     now: datetime,
     root_key: bytes,
     wg: UUID | None = None,
+    opened: tuple[int, bytes] | None = None,
 ) -> Change:
     """Hard-delete a record of a kind in `MULTI_KINDS`, an organization's or a person's own, the primary one of the
     second program included (PR-3381); what names it goes with it (foreign keys: defaults, readings, mirrors), no other
@@ -981,8 +995,17 @@ def delete_identity(
     the deletion for the owner `identity` names, read before this owner's lock: the record goes only while it still has
     that owner, else `404 not_found` - a transfer that moved it to another owner meanwhile
     (`subscriptions.orgowned.put_item`, which holds the owners' locks) is never undone by a deletion authorized for the
-    former one. Without `actor` the hub removes it itself (`agent_hub.subscriptions.unfinished`)."""
+    former one. `opened`, the version and the signature of the record the caller opened, removes exactly that one: a
+    newer version, and one created again under the ID, is `409 version_conflict` with the stored version (`expected`).
+    Without `actor` the hub removes it itself (`agent_hub.subscriptions.unfinished`)."""
     lock_owner(connection, identity.owner.id, identity.owner.kind)
+    if opened is not None:
+        stored = connection.execute(
+            "SELECT version, sig FROM hub.credential WHERE id = %s AND owner_id = %s AND owner_kind = %s FOR UPDATE",
+            (identity.id, identity.owner.id, identity.owner.kind),
+        ).fetchone()
+        if stored is not None and (stored[0], bytes(stored[1])) != opened:
+            raise HubError("version_conflict", detail={"expected": stored[0]})
     row = connection.execute(
         "DELETE FROM hub.credential WHERE id = %s AND owner_id = %s AND owner_kind = %s RETURNING version",
         (identity.id, identity.owner.id, identity.owner.kind),
@@ -1001,6 +1024,14 @@ def delete_identity(
     )
     devices = notices.note_change(connection, identity.owner.id, [identity.kind], now, root_key=root_key)
     return Change(version=row[0], devices=tuple(devices))
+
+
+def unmark(connection: Connection, identity: Identity, *, now: datetime, root_key: bytes) -> tuple[UUID, ...]:
+    """A person's subscription is no primary one any more (its owner chose its use, module docstring); no other record
+    gets the mark. The devices that are told, as after every change of a record. The caller holds the owner's lock
+    (`lock_owner`)."""
+    connection.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", (identity.id,))
+    return tuple(notices.note_change(connection, identity.owner.id, [identity.kind], now, root_key=root_key))
 
 
 def make_primary(
@@ -1120,6 +1151,7 @@ def rotate(
             " WHERE id = %s",
             values,
         )
+    claims.carry(connection, [values[-1] for values in updates])  # the same logins under a new key
     _audit(
         connection,
         "credential.rotate",

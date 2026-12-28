@@ -417,9 +417,10 @@ The review does not change files.
     The central executor writes each one with the person's own connected GitHub account, and GitHub judges that account's right at the write, so whoever GitHub refuses stays refused.
   - The page shows each open condition of the platform as a warning, for example a check that is not green, a missing review, a draft, a freeze, an opt-out, a protected path, a fork or the form of the text, and the person names every one they pass over.
     Such an act needs no merge grant.
-  - What GitHub's own rules hold, a head that is blocked or behind its base, needs the role `admin` of the account in that repository.
+  - What GitHub's own rules hold, a head that is blocked or behind its base, is named in the same way, and GitHub refuses the write of an account that may not pass them.
   - A merge conflict, the wrong state of the pull request and a right the account does not have stay a lock.
-  - The head is pinned, the act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
+  - The act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
+    GitHub pins the head of a merge and an approval only; Ready, a close and a reopening take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
   - Only the person in the browser gives such an act: no session, no subagent, no local agent, no hosted orchestrator, no command line and no automatic path.
   - The release of this repository into `main` goes with the approval of its release text (**Release flow** above).
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
@@ -430,7 +431,7 @@ The review does not change files.
   A release needs no heavy run on its head either, but the one into `main` needs fresh results of the heavy tests ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (manual start only)").
   `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
   The light checks are the ones the trusted `.github/pr-guard.json` of the default branch names in `lifecycle`: here `check` of `platform-pr-check` and `static` of `platform-static`, the light jobs the release gate judges, and each needs a run that passed on the head ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
-  The gate `ci after review 1` dispatches both for every pull request, whatever it changes.
+  The hub dispatches both for every ordinary pull request, whatever it changes (the CI start rule above).
   `tests/platform/test_develop_merge_gate.py` fails when the light jobs the develop merge gate requires and dispatches differ from those the release gate judges.
   Per workflow and check name the newest run on the head decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled or failed is.
   A skipped check run is no success; a skipped workflow run checked nothing, so an older run of that workflow on the head that did work decides, and a workflow whose only runs are skipped did not pass.
@@ -652,8 +653,12 @@ Where it does not today, that is a bug.
 Every page of agent.dfx.swiss loads within 100 ms.
 A page opened inside the app shows its content within 100 ms in the volume gate, and every request it waits for answers within 50 ms at the hub; the definition, the cold load and the measurement of the held pages are in `docs/platform/spec/06-web.md` section 12.2a.
 The volume gate measures and reports these times, and no test fails on them ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
+The list of the page times, [`docs/platform/measurements/page-times.csv`](docs/platform/measurements/page-times.csv), judges them for every page of `HELD`: the in-app visit at 100 ms on the desktop and 400 ms on the phone, and the slowest request of the visit at 50 ms at the hub.
+`python3 scripts/page_times.py` enters the lines `PAGE-TIME` that the one volume test of a page prints, `--pages` gives a page that enters `HELD` its rows, `--ignore` works as for the response times, and `python3 -I scripts/page_times.py --check` names every row that is due or over its bound.
 A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
+A pull request renews the rows of a page when it adds the page to `HELD` or changes what a held page shows or reads at its visit: it runs that page's one volume test for both projects and enters the lines with `python3 scripts/page_times.py`.
+The light check judges the list whenever a change touches `page-budget.ts` or `page-times.csv` (`python3 scripts/page_times.py --touched`, a guard of `scripts/light_consistency.py`): each row must then be measured within 72 hours and lie within its bound, or be ignored with `--ignore`.
 
 ## Every hub call within 100 ms
 
@@ -681,6 +686,8 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
   - `python scripts/measure_response_time.py "<endpoint>"` measures one endpoint with a PostgreSQL of its own (`apt-get install -y postgresql`) and prints the line that `python3 scripts/response_times.py` enters.
     An endpoint that no test gets a successful answer from has one line in [`tests/platform/hub/calls/lines.py`](tests/platform/hub/calls/lines.py) with its role, path values, query and body, and no test of its own.
     `python scripts/measure_response_time.py --volume` measures the routes of the volume scenes at a volume like production's, each by its slowest request, and keeps a production value over 100 ms as `--keep-production` does (the test marked `volume` below).
+    It writes each of its values over 100 ms into [`volume-values.csv`](docs/platform/measurements/volume-values.csv) and takes out each route it measured within the bound; `--keep-production` keeps such a row as it keeps a production value, so a small database never replaces it.
+  - A figure of the hub that no endpoint row gives, such as a statement of a job or routes at a backlog, has a row `WORK <name>` when [`measured-work.csv`](docs/platform/measurements/measured-work.csv) names it with the test that measures it; `python scripts/measure_response_time.py "WORK <name>"` runs that test and enters its slowest figure (`tests/platform/hub/measured.py`).
   - `python3 -I scripts/response_times_check.py` names every endpoint that is due; the release gate runs it for `staging` -> `main` as its item `response times`.
   - `python3 scripts/response_times.py --ignore "<endpoint>" <time>` ignores a row until then, `--unignore "<endpoint>"` takes that back.
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
@@ -690,7 +697,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
     An endpoint the pull request touches keeps to the rule: it is measured again, its newer row is entered, and that row stays in a conflict.
     The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
     Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.
-    `python3 scripts/response_times.py --keep-production` enters values of a test VM for endpoints no change touches: it leaves the row and the ignore of such a value as they are, unless the test VM was slower, and names it with both values.
+    `python3 scripts/response_times.py --keep-production` enters values of a test VM for endpoints no change touches: it leaves the row and the ignore of such a value, or of one of `volume-values.csv`, as they are, unless the test VM was slower, and names it with both values.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
@@ -747,7 +754,7 @@ So every test marked `timing` is skipped in every test run, legacy and platform,
 It runs only in a measuring run of the response times, which `python scripts/measure_response_time.py` starts with the plugin `response_times_recorder`, and there it is a tool of the measurement.
 A hub statement over 100 ms in a platform test is named with that test (the warning `SlowStatement`, the user property `slow_statement` and the run's closing list) and fails it only in such a measuring run (`JUDGES` of `tests/platform/hub/statement_budget.py`).
 The 100 ms rule is judged by the list of the response times alone (["Every hub call within 100 ms"](#every-hub-call-within-100-ms)).
-The jobs `timing` of `test.yml` and `platform-runner` and the second command of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json` still start these tests, which skip; `scripts/last_test_results.py` counts such a skip as holding, not as missing.
+The jobs `timing` of `test.yml` and `platform-runner` and the second command of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json` still start these tests, which skip; `scripts/last_test_results.py` counts such a skip neither as missing nor as a pass, and a run in which no test ran is no result.
 The rest of this paragraph says how these tests measure where they run.
 Coverage tracing slows the measured code, so they run without it.
 Their calls run without the tracer of `coverage run` (`tests/platform/conftest.py`).
@@ -866,7 +873,9 @@ If that run is red, the suite starts only when the fixes for its failures are in
 Otherwise the run does not start; the fixes go into the branch first.
 A run whose red result is known in advance proves nothing and holds runners that other pull requests wait for.
 
-The platform checks of `.agent/ci.json` follow the same rule: `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order.
+The platform checks of `.agent/ci.json` follow the same rule while the CI controller serves this repository.
+Then `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order.
+`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller starts none of these checks here, and [docs/ci-workflows.md](docs/ci-workflows.md) shows `—` for each of them.
 For this repository the CI controller starts no heavy check by itself, on a release pull request neither ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 Its code can do that for a repository whose controller entry names `release=staging>main` ([ADR-1929](docs/platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), so the live controller entry of this repository must not name it.
 The owner checks that setting on the controller's device; `tests/platform/runner/ci/test_start_rule.py` pins only the documented entry.
@@ -962,6 +971,9 @@ The limits, the sum of each event and the seconds of each of its automatic jobs,
 The figure of a job is its longest measured run: a longer measurement replaces it, and a shorter one lowers it only when the job itself changed in kind.
 A pull request that changes which automatic jobs an event starts, or a figure, changes `tests/platform/test_ci_budget.py` and that document together ([ADR-3413](docs/platform/adr/3413-every-a38-repository-states-its-ci-runner-budget.md)).
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above the budget, checks that it names exactly the automatic jobs the workflow files run for each event, and fails when the document is missing or says otherwise.
+What starts each workflow and platform check by itself on each long-lived branch, and its mean measured runtime, is in the table [docs/ci-workflows.md](docs/ci-workflows.md) alone.
+A pull request that adds, removes or renames a workflow or a platform check, or changes what starts one, changes `tests/platform/ci_workflows.py` and that table together ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md), rule 8 of the [pull request quality rules](docs/a38.md#pull-request-quality-rules)).
+`tests/platform/test_ci_workflows.py` fails when the table, the records of that module and the workflow files differ.
 The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 It sums the running time of the jobs of its run, the static checks included, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of a dispatch or of a push.
 Where the run of `platform-static` cannot be read, the figure of its job for that event counts; the merge queue, which is off and so unmeasured, takes the figure of a dispatch.

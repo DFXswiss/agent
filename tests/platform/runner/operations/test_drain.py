@@ -1,12 +1,12 @@
 """U-RUN-operations: the drain around a planned restart (`operations/drain.py`, `agent-runner operations drain|resume`,
 runbooks/platform-release.md, ADR-618).
 
-While the marker holds, the pipeline starts no executor: an accepted operation stays `accepted` until the release ends
-the drain; a marker older than `MAX_DRAIN_S` or without a time holds nothing. The check and the step to `executing`
-share one transaction and an advisory lock with the drain, so a drain that counts no executing operation has seen every
-executor that started before it. The command sets the marker and waits until no operation is `executing`, or says which
-still are. The store is a real PostgreSQL database; the pipeline runs over the RUN-07 kit, the command end to end
-through `run_cli`.
+While the marker holds, the pipeline starts no executor but that of a new test run: every other accepted operation stays
+`accepted` until the release ends the drain; a marker older than `MAX_DRAIN_S` or without a time holds nothing. The
+check and the step to `executing` share one transaction and an advisory lock with the drain, so a drain that counts no
+executing operation has seen every executor that started before it. The command sets the marker and waits until no
+operation is `executing`, or says which still are. The store is a real PostgreSQL database; the pipeline runs over the
+RUN-07 kit, the command end to end through `run_cli`.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ import pytest
 from agent_runner.cli import run_cli
 from agent_runner.operations import cli as operations_cli
 from agent_runner.operations import drain, records
-from agent_runner.operations.extensions import OperationContext
+from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.cluster import ClusterTools
 
 from ..reconcile.rig import Rig
@@ -66,6 +66,34 @@ def test_a_drain_holds_an_accepted_operation_until_it_ends(rig: Rig) -> None:
         assert (op.state, len(calls)) == ("succeeded", 1)
 
     run(rig, body)
+
+
+def test_a_drain_holds_no_new_test_run(rig: Rig) -> None:
+    """Red before: a `test.run` ordered during a release stayed `accepted` until the drain ended (up to 20 minutes),
+    although a test run survives the restart (ADR-3021)."""
+
+    async def body(env: Any) -> None:
+        calls: list[OperationContext] = []
+
+        async def test_run(ctx: OperationContext) -> dict[str, Any]:
+            calls.append(ctx)
+            raise OperationFailed("workvm_unavailable")
+
+        kit_ = await setup(env, executors={"test.run": test_run})
+        sid = await kit_.session()
+        async with env.pool.connection() as conn:
+            await conn.execute(SET_MARKER, (kit_.pipeline.now().strftime(drain.TIME_FORMAT),))
+        op_id = await kit_.request(sid, "test.run", {"kind": "unit", "command": "true"})
+        await kit_.pipeline.process(op_id)
+        assert len(calls) == 1  # its executor ran while the marker holds
+        assert (await kit_.op(op_id)).state == "failed"
+        assert drained(kit_.lines) == []
+
+    run(rig, body)
+
+
+def test_every_type_a_drain_does_not_hold_outlives_the_restart() -> None:
+    assert drain.UNHELD <= drain.RESUMABLE
 
 
 @pytest.mark.parametrize("value", ["expired", "not a time"])

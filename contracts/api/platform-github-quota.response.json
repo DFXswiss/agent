@@ -47,6 +47,17 @@
         }
       ]
     },
+    "free": {
+      "description": "What is left now of the live windows of all identities together, those of the other pages included, as of the last ten seconds; null while none has a live window or the hub no longer keeps the figure.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/free"
+        }
+      ]
+    },
     "times": {
       "description": "The start of every step in Unix seconds, oldest first.",
       "type": "array",
@@ -85,6 +96,7 @@
     "resource",
     "held",
     "scarcest",
+    "free",
     "times",
     "lines",
     "next_after"
@@ -95,6 +107,48 @@
       "type": "number",
       "minimum": 0,
       "maximum": 100
+    },
+    "free": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "description": "The limits of the live windows added up.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "remaining": {
+          "description": "What is left of them added up.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "percent": {
+          "description": "`remaining` by `limit`, with one decimal.",
+          "$ref": "#/$defs/percent"
+        },
+        "usable": {
+          "description": "The identities of `live` with something left that the platform holds no read back for.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "live": {
+          "description": "The identities with a live window.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "reset_at": {
+          "description": "The reset of the scarcest identity, when it is full again.",
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "limit",
+        "remaining",
+        "percent",
+        "usable",
+        "live",
+        "reset_at"
+      ],
+      "additionalProperties": false
     },
     "now": {
       "type": "object",

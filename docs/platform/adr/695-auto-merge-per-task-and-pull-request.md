@@ -13,6 +13,9 @@ Amended by ADR-1932 (#2104): a runner below 7 or of an unknown version gets no `
 Amended on 2026-12-22 by pull request #2083 (§10 point 9): the hub also decides a finished link itself, without a device's report.
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md), for sections 3 and 4: the conditions hold the hub's own merges and those a session asks for.
 What stays with a person, a protected path, a fork or a release, the person merges on the platform too, through their own GitHub account and past each open condition they name; an `off` of a link is one of them.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the switch and the merge account of auto-merge and the criteria it applies belong to the repository, no longer to the workgroup.
+Auto-merge takes only pull requests of repositories assigned to the link's workgroup.
+The setting per task stays, and a pull request has one setting in place of one per link, where "off" on any link today becomes "off" of the pull request.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
@@ -391,6 +394,17 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    The hub keeps the decision only when it handed an attempt to the executor and nothing is left for a device to carry out or say (no Ready, no start of the light checks, no notice); any other decision is rolled back and left to the next report.
    The Ready of a draft stays with the report until WP-29b ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), #1939) moves it to the hub.
    A report tries at most `store.HAND_OVERS_PER_REPORT` hand-overs; the hub's own pass has its own bound (`hubdecide.HAND_OVERS_PER_PASS`, with `SCAN_LIMIT` pull requests and links read, of each pull request its `ROWS_PER_PULL` newest task links, and `DECIDE_PER_PASS` decided per pass), and its audit rows name the actor `hub`.
+   Amended on 2026-12-28 by the owner's rule that the hub always merges at once: the hub decides a waiting link again as soon as its last condition turns true, without a device and without new facts.
+   It takes the end of an attempt its executor carried out (`_ENDED_ATTEMPT`: a link `merging` whose request ended) and keeps that decision when it carries nothing else for a device than the notice of the outcome (`_outcome_only`).
+   The notice of such an outcome (`merged`, `refused`, `stopped`) is kept with the link's state (`untold`, migration `20261228174507_auto_merge_untold`), and the link stays assigned until the device's next report hands it to the session, exactly once.
+   A report with an outcome, a Ready or a failed Ready of its own tells that first and hands the kept notice over at the report after it; a newer outcome of the hub replaces a kept notice of the same or a lower rank, and so does a newer outcome a report takes itself, so an old refusal is never told after a later merge.
+   A closed task is told nothing: its kept notice keeps no link assigned.
+   So a head refused because it was pushed over (`stale_head`) no longer holds the new finished head until a device reports.
+   A refusal of the same facts still orders nothing again, and `MAX_REFUSALS` of one head stop the link, which stays stopped until a person sets it again (section 7).
+   A link decided without an order is left alone on the same build only until a write lets it pass (`hubdecide.again`, the job is wakeable).
+   Such writes are the end of a freeze, a person's setting (also the end of a wait for a person), the workgroup switch, a merge order made or ended, a merge rule saved, and an earlier pull request of the repository closed.
+   `TRIED_SECONDS` stays the safety net for what no write announces.
+   Pull requests whose links the hub leaves alone on their build come after all others in the scan (`_TRIED_PULL`), so more than `SCAN_LIMIT` of them never hide a ready one.
 
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in
@@ -809,6 +823,7 @@ The hub's own pass (`automerge.hub_decide`) takes it with the same facts, condit
 A head is asked once: after a merge, a person's cancel or a refusal of exactly the head (`store.HEAD_REFUSALS`, the distinction a link's decision makes) the hub asks nothing more for it, and a link that appears later orders nothing for it either.
 A refusal whose reason passes (a new policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again with the key of the next attempt, at most three requests per head (`store.MAX_REFUSALS`), so nothing loops.
 A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `TRIED` for links), before their limit, so pull requests that wait hide no finished older one.
+A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`).
 That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.
 Each selection reads a window of at most 25 finished pull requests (`hubdecide.UNLINKED_ASKED_LIMIT`) after its cursor, in the order of their keys, through the partial index of its condition, with the facts of each read by its key.
 For each it asks first whether a link auto-merge would take is open, which ends the question for the usual pull request; each question is one probe by the keys of the pull request, and it runs without JIT compilation and with a plan of its own values on every call.

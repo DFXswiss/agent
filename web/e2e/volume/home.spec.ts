@@ -23,6 +23,8 @@ export const COVERS = [
   'list:home.people.agents',
   'list:home.situation.organizations',
   'list:home.deploys',
+  'route:/o/:org/github-quota',
+  'list:home.github-quota',
 ];
 
 test('route:/o/:org', async ({ volume }, info) => {
@@ -30,7 +32,7 @@ test('route:/o/:org', async ({ volume }, info) => {
     id: 'route:/o/:org',
     path: orgPath(volume.data),
     // the organization card with the hub's numbers of its task states (a tile shows "–" until they are read)
-    ready: (page) => page.getByTestId('home.org-card.tiles').locator('button:not([data-count=""])').first(),
+    ready: (page) => page.getByTestId('home.org-card.tiles').locator('a:not([data-count=""])').first(),
     // "New task with agent": the one control that opens the composer
     primary: (page) => page.getByTestId('home.new.toggle'),
   });
@@ -108,5 +110,16 @@ test('route:/o/:org/deploys', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('home.deploys.page'),
     primary: (page) => page.getByTestId('calm.filter.search'),
     also: ['list:home.deploys'],
+  });
+});
+
+test('route:/o/:org/github-quota', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/github-quota',
+    path: orgPath(volume.data, '/github-quota'),
+    // the volume user is a platform admin; no executor reports a quota to the volume hub, so the read list is empty
+    ready: (page) => page.getByTestId('home.github-quota.empty'),
+    primary: (page) => page.getByTestId('calm.filter.search'),
+    also: ['list:home.github-quota'],
   });
 });

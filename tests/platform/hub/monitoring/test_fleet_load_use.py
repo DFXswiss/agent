@@ -31,7 +31,13 @@ def measured(free: Free | None, age: float = 5.0) -> Load:
 )
 def test_the_figure_is_the_use_of_the_binding_resource(free: Free, pct: int, binding: str) -> None:
     found = load_use_json(measured(free), NOW)
-    assert found == {"pct": pct, "binding": binding, "measured_at": "2026-12-26T11:59:55.000Z", "fresh": True}
+    assert found == {
+        "pct": pct,
+        "free_pct": 100 - pct,  # FLEET-FREE-CAPACITY: what the pages show
+        "binding": binding,
+        "measured_at": "2026-12-26T11:59:55.000Z",
+        "fresh": True,
+    }
 
 
 @pytest.mark.parametrize(("milli", "pct"), [(1000, 0), (999, 1), (991, 1), (990, 1), (989, 2), (500, 50), (1, 100)])

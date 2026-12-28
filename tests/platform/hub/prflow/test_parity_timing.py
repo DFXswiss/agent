@@ -1,15 +1,15 @@
 """U-HUB-prflow parity (timing, ADR-1191): every statement of the job `prflow.parity` stays within 100 ms on each single
 call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
-Seeded: `ENDED` closed pull requests of which `RECENT` ended within the days a pass goes back, a page of the others
-with intents of their own, `OPEN` open ones, all of a task the coordinator drove, each with a wait for a person that
-ended and as many earlier pull requests as its text can name, and one pull request with nearly as many rows as a
-statement reads (`parity_store.ROWS`): intents of the hub with their runs beside its statuses, changes, reviews with
-their records, auto-fix orders, GitHub's events, and `HEADS` heads with their workflow runs; a task with more rows of
-the coordinator than are read at once, as many ends of its mode and a link to each of `parity_store.ROWS` pull requests,
-each of which `RIVALS` other tasks with the mode created as well, among `AUDIT` audit rows; a repository with a long
-record of comparisons; and more starts and stops of the hub, and changes of the workgroup's setting whether the hub
-leads, than are read at once.
+Seeded: `ENDED` closed pull requests of which `RECENT` ended within the days a pass goes back, with `CHANGED` kept
+changes, a page of the others with intents of their own, `OPEN` open ones, all of a task the coordinator drove, each
+with a wait for a person that ended and as many earlier pull requests as its text can name, and one pull request with
+nearly as many rows as a statement reads (`parity_store.ROWS`): intents of the hub with their runs beside its statuses,
+changes, reviews with their records, auto-fix orders, GitHub's events, and `HEADS` heads with their workflow runs; a
+task with more rows of the coordinator than are read at once, as many ends of its mode and a link to
+each of `parity_store.ROWS` pull requests, each of which `RIVALS` other tasks with the mode created as well, among
+`AUDIT` audit rows; a repository with a long record of comparisons; and more starts and stops of the hub,
+and changes of the workgroup's setting whether the hub leads, than are read at once.
 Measured: each of `parity_store.STATEMENTS`, the mirror's position and repository and the trusted workflows the job
 reads as well, and the insert of a day's rows with every list full - every call, never an average.
 """
@@ -40,6 +40,8 @@ CALLS = 20
 ENDED, RECENT, OPEN = 20_000, 1_000, 1_000
 ROWS = parity_store.ROWS - 100
 HEADS = 300
+CHANGED = 1_000_000
+"""The kept changes of the ended pull requests."""
 AUDIT = 100_000
 STOPPED = 100
 """How often the task was closed."""
@@ -171,6 +173,14 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
             f" CASE WHEN n %% 4 = 1 THEN {_sha('(n + 1) %% %s')} ELSE 'false' END, 'reconcile'"
             " FROM generate_series(1, %s::integer) n",
             (ORG, repo, NUMBER, now, HEADS, HEADS, 2 * ROWS),
+        )
+        # and the changes of the ended ones, each fifth of another head
+        run(
+            "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+            " SELECT gen_random_uuid(), %s, %s, 1 + n %% %s, %s::timestamptz - n * interval '1 second',"
+            f" CASE WHEN n %% 5 = 0 THEN 'head' ELSE 'ci' END, {_sha('n + 1000000')}, {_sha('n + 1000001')},"
+            " 'reconcile' FROM generate_series(1, %s::integer) n",
+            (ORG, repo, ENDED, now, CHANGED),
         )
         run(
             "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
@@ -318,6 +328,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
     light = [".github/workflows/platform-static.yml", ".github/workflows/platform-pr-check.yml"]
     every = [f"{number:040x}" for number in range(HEADS)]
     heads = every[: parity_store.HEADS]
+    held = (repo, [*range(1, parity_store.PLACES), NUMBER], every)
     pull_id = writer.execute(parity_store.PULL, pull).fetchall()[0][1]
     back = now - timedelta(days=parity_store.BACK + 1)
     page = parity_store.PAGE
@@ -350,7 +361,10 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("coordinator's rows", parity_store.JOBS, (-parity_store.MOST, jobs, TASK), jobs),
         ("coordinator's earlier rows", parity_store.JOBS, (further, jobs, TASK), jobs),
         ("ends of the coordinator's drive", parity_store.STOPS, (TASK, most, TASK), most + STOPPED),
-        ("pull requests of the task", parity_store.LINKS, (repo, TASK, most), ROWS),
+        ("pull requests of the task", parity_store.LINKS, (TASK, most), ROWS),
+        # the newest heads of all but one, and each fourth change of the pull request with the head before and after it:
+        # more than one read takes
+        ("holders of the heads", parity_store.HOLDERS, (*held, *held, most), most),
         ("auto-fix orders", parity_store.FIXES, (pull_id, most), ROWS),
         ("GitHub's events", parity_store.MIRRORED, (70, NUMBER, "dfxswiss", most), ROWS),
         ("heads with a reason", parity_store.UNSETTLED, (heads, 70, "dfxswiss", most), parity_store.HEADS),

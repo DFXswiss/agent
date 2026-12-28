@@ -169,12 +169,12 @@ CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "ebc3a1e670d23036aac8d3fd2ac62c08482dfc7bf181b28ce94dba8cf71c9da7",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
-    "scripts/last_test_results.py": "3b2fec41d8402052bc27188a093796dd283d05849c2c8e73930ed7ed66eec775",
+    "scripts/last_test_results.py": "1960f727b85decddc9b6ca15e6231726e023c9b79cc89ece9707462f398f86b4",
     "scripts/list_entries.py": "26512f3113b5ba3c7129e873885aa490c97a87647035d960338b4ebae027cddb",
-    "scripts/measure_response_time.py": "19c29f1628d15b6a08dc8e303087a8ca5b50d53ce56f8454b14821c3aa088c50",
-    "scripts/response_times.py": "3b4897eb36aab301520a073297257d6dc4a8c79c802e885c77405b74b53df01e",
-    "scripts/response_times_check.py": "61ae1e3c4d911c07d3118558f71c592c73cc4558bc0e4a9e0fbabe33c3b16593",
-    "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
+    "scripts/measure_response_time.py": "de7d203cfe4aa1ed92fa50e1a390f83b759f610051a46334fe27f73aa1651017",
+    "scripts/response_times.py": "f211a84dc75850ed8d08221719b86ddfb3f225b68f464f154e46c8343294e66f",
+    "scripts/response_times_check.py": "dc4a7fafe2035994f7161461bddf10dfe3c2096e09e6da5b35b703d575c5dde4",
+    "scripts/response_times_recorder.py": "ae0ff8daa49cbc85df47765c07333a8897f068419f136f21c622b6ed91acf246",
     "tests/platform/hub_call_inventory.py": "8d8ee7e8d92ad339f0bf4b65df84bed44cab756d20d14119bd1e8b241665190e",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
@@ -1029,23 +1029,29 @@ TESTING_SENTENCES = (
     "([ADR-957](../adr/957-fewer-ci-runs-per-head.md)).",
     "The heavy suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`, "
     "`platform-hub-volume`) run only on an explicit manual start",
-    "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
-    "repository into `develop` (inputs",
-    "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
-    "repository into `develop`, whatever it changes (ADR-1921;",
-    "then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches",
+    # the reviews of this repository are records: the hub dispatches on the record, the gate on a comment
+    "dispatch by the hub on the Review 1 record of the head, or by the gate `ci after review 1` on its Review 1 "
+    "comment, only for an open PR of this repository into `develop` (inputs",
+    "dispatch by the hub on the Review 1 record of the head, or by the gate `ci after review 1` on its Review 1 "
+    "comment, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921;",
+    "on that record the hub itself (its job `prflow.dispatch`) then dispatches `platform-pr-check` and "
+    "`platform-static` for that head, whatever the change touches, on a draft as well",
+    "The gate `ci after review 1` (`ci-after-review-1.yml`) starts on a new Review 1 comment or by a dispatch with the "
+    "pull request's number (`workflow_dispatch`). After either start its job itself checks that a defect-free Review 1 "
+    "comment names the current head, and only then dispatches the same two workflows, on a draft only with the label "
+    "`ci`.",
     "`check` of `platform-pr-check` and `static` of `platform-static`; the release gate judges every job of the runs "
     "of both light workflows (ADR-1921).",
-    "The gate dispatches both for every ordinary pull request, and a release pull request takes both from the push "
+    "The hub dispatches both for every ordinary pull request, and a release pull request takes both from the push "
     "run of its head on every commit.",
-    "A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the "
-    "defect-free Review 1 comment of its head, so its author marks it ready only after both (the flow: label "
-    "`ci`, defect-free Review 1 comment, light checks, Ready).",
+    "A draft gets no run of `platform-pr-check` until the hub dispatches it, which needs the defect-free Review 1 "
+    "record of its head and no label, so its author marks it ready only after both (the flow: defect-free Review 1 "
+    "record, light checks, Ready).",
     # ADR-871 phase 3: no guard or lifecycle runs here; auto-merge requires platform-pr-check
     "Since ADR-871 phase 3 no guard and no lifecycle run in this repository: Draft and Ready are the author's, and the "
     "approval gate's `agent/approval` judges A38.",
     "A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.",
-    "`platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it "
+    "`platform-static`, which the hub dispatches for every ordinary pull request (a release pull request takes it "
     "from the push run of its head on every commit), and `platform-pr-check`, two parts on runners of their own and "
     "the required job `check` after them, which runs no test and is green only when every part is green.",
     "Its part `platform tests` runs the fast consistency tests of `tests/platform/light-consistency.json`, and its "
@@ -1054,6 +1060,8 @@ TESTING_SENTENCES = (
 )
 """Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
 TESTING_WRONG = (
+    # the gate also starts by workflow_dispatch
+    "(`ci-after-review-1.yml`) starts only on a Review 1 comment",
     "(a newer head, or the label `ci`)",
     "The guard keeps at most one waiting run per pull request",
     "for its paths, `platform-static`",

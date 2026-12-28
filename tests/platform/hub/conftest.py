@@ -28,7 +28,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from typing import Any
-from urllib.parse import parse_qsl
 
 import httpx
 import psycopg
@@ -1017,7 +1016,8 @@ class SignedClient:
             return response
         until = time.monotonic() + ORDER_WAIT_SECONDS
         path, _mark, named = url.partition("?")
-        query = {**dict(parse_qsl(named, keep_blank_values=True)), **(kwargs.get("params") or {})}
+        # `params` in every form httpx takes, also a list of pairs with a repeated name (`pull` of the auto-fix read)
+        query = httpx.QueryParams(named).merge(kwargs.get("params"))
         # a page of the hours that names no order is told to repeat its read as well (PR-3672); every other `429` of
         # the ordered routes, the hub's limit of requests among them, is returned as it is
         page = ORDERED_PATHS.match(url) is not None and query.get("partial") == "true" and "order" not in query
@@ -1030,7 +1030,7 @@ class SignedClient:
             while response.status_code == 200 and "order" in response.json():
                 assert time.monotonic() < until, "the figures were not made in time"
                 time.sleep(0.005)
-                asked = {**query, "order": response.json()["order"]["id"]}
+                asked = query.set("order", response.json()["order"]["id"])
                 response = self.base.request(method, path, **{**kwargs, "params": asked})
         return response
 

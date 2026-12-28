@@ -7,7 +7,8 @@
 // - `NetFreeChart`: the course of net free over time (`FreeChart`, ADR-091 section 3c) and below it, at every width, the
 //   token use per hour on its time axis (`TokenUseChart`, ADR-896), under the one row with the range and the preview
 //   (`ChartControls`, section 3d, its state kept by the page); the start page sets its compact form (`compact`: no
-//   milestones, the controls "Data table" out of sight until focused), "My subscriptions" keeps the full one;
+//   milestones, the controls "Data table" out of sight until focused) without the range in the row, because its one
+//   period stands at the top of the page (ADR-3861), "My subscriptions" keeps the full one;
 // - `TokenUseSection`: the token use per hour alone, for a person whose page lists no subscription.
 import { type ReactNode, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -60,6 +61,8 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
     read,
     /** The newest reads of the list and of its figures did not fail: `page` is what the hub says now. */
     current: error === null && !read.failed,
+    /** The newest read of the list alone did not fail: `rows` is whole, whatever became of the figures. */
+    listCurrent: error === null,
     // the list and its figures: loading until both are there, a failure of either with "Reload"
     load: {
       rows: page === null ? null : rows,
@@ -92,7 +95,8 @@ export function NetFreeChart({
   readonly variant: Variant;
   readonly ready: boolean;
   readonly rangeId: string;
-  readonly onRange: (id: string) => void;
+  /** Absent, the row has no range switch: the page has one of its own for everything on it (the start page). */
+  readonly onRange?: ((id: string) => void) | undefined;
   /** The switch "Preview" (ADR-091 section 3d), kept by the page beside the range: it stays while a switched variant
    *  is read. */
   readonly foresee: boolean;
@@ -123,10 +127,10 @@ export function NetFreeChart({
         now={now}
         compact={compact}
       />
-      {/* the bars in the positions and colours of the course's lines (ADR-896) */}
+      {/* the bars in the positions and colours of the course's lines (ADR-896); no line while the course is read */}
       <TokenUseChart
         range={range}
-        course={variant.history?.series.map((series) => series.metric)}
+        course={variant.history?.series.map((series) => series.metric) ?? []}
         axis={course.axis}
         hours={use.hours}
         workspace={use.workspace}
@@ -138,7 +142,7 @@ export function NetFreeChart({
 }
 
 /** The token use per hour of a page that lists no subscription, so has no course: other people's subscriptions the
- *  person used, with the range switch of its own (SUB-HOURS). */
+ *  person used (SUB-HOURS), with the range switch of its own where the page has none (`onRange`). */
 export function TokenUseSection({
   rangeId,
   onRange,
@@ -147,7 +151,7 @@ export function TokenUseSection({
   compact = false,
 }: {
   readonly rangeId: string;
-  readonly onRange: (id: string) => void;
+  readonly onRange?: ((id: string) => void) | undefined;
   readonly use: TokenUse;
   readonly testId: string;
   /** As `NetFreeChart` takes it. */

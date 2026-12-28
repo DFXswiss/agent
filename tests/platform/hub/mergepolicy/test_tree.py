@@ -569,6 +569,26 @@ def test_a_test_run_the_change_ignores_and_may_not_is_an_open_check_with_its_rea
     assert checks["lint"]["state"] == tree.MET
 
 
+def test_a_control_check_the_hub_judged_is_an_open_check_with_its_reason() -> None:
+    """ADR-3826: no run of GitHub is behind the judged database change notice; its reason names what the text lacks."""
+    notice = (("Database change notice", "notice_missing"), ("Another notice", "a later reason"))
+    found = answer(
+        source(
+            rules=rules_of(tree.FEATURE, checks=("fail", "failure")),
+            checks=(check("lint"),),
+            details=tree.Details(notice=notice),
+        )
+    )
+    assert_shape(found)
+    checks = named(found)
+    assert {name: (checks[name]["state"], checks[name]["found"]["code"]) for name, _reason in notice} == {
+        "Database change notice": (tree.OPEN, "notice_missing"),
+        "Another notice": (tree.OPEN, "check_failed"),
+    }
+    assert checks["Database change notice"]["link"] == {"kind": "pull"}
+    assert checks["lint"]["state"] == tree.MET
+
+
 def test_a_matrix_job_that_never_started_is_named_without_the_placeholder_of_its_value() -> None:
     names = ("tests (${{ matrix.shard }})", "tests (${{ matrix.system }})")
     found = answer(

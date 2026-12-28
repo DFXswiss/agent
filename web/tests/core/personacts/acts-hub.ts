@@ -9,6 +9,7 @@ import type { TaskWorld } from '../tasks/world';
 
 export const PULL = { repo: 'DFXswiss/agent', number: 2274 };
 export const HEAD = '2'.repeat(40);
+export const NODE = 'PR_kwDOexample2274';
 export const AT = '2026-12-28T10:00:00.000Z';
 export const ACT_ID = '0193002d-0000-7000-8000-0000000000e1';
 
@@ -44,6 +45,7 @@ export const actsPage = (change: Record<string, unknown> = {}) => ({
   base: 'develop',
   head: 'feature',
   head_sha: HEAD,
+  node_id: NODE as string | null,
   right: right(),
   acts: [
     { act: 'merge', refusal: null, conditions: ['checks_running', 'failed: platform / unit'] },
@@ -89,8 +91,9 @@ export async function withExecutor(t: TaskWorld, { online = true, features = ['g
   return { device, row };
 }
 
-/** Connects the GitHub account 42 of the person with a record they sealed themselves; the hub takes its number. */
-export async function connectAccount(t: TaskWorld) {
+/** Connects the GitHub account 42 of the person with a record they sealed themselves; the hub takes its number. With
+ *  `source` "operator" it is the platform's account an operator installed for them. */
+export async function connectAccount(t: TaskWorld, source = 'device_flow') {
   t.client.on('GET /v1/wraps', () => ({ wraps: [t.credWrap] }));
   const header = newHeader({
     id: '0190f000-0000-7000-8000-0000000000c1',
@@ -101,7 +104,7 @@ export async function connectAccount(t: TaskWorld) {
     author: t.me.id,
     ts: '2026-11-21T12:00:00.000Z',
   });
-  const body = { token: 'gho_not_real', login: 'octo-cat', user_id: 42, scopes: [], created_at: header.ts };
+  const body = { token: 'gho_not_real', login: 'octo-cat', user_id: 42, scopes: [], created_at: header.ts, source };
   const record = await sealCredential(t.credKey, header, bodyJson(body), t.me.identity.sig.privateKey);
   t.client.on('GET /v1/me/credentials/github', () => ({ record }));
   t.client.on('PUT /v1/me/github-account', () => ({}));

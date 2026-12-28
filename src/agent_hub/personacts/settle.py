@@ -8,6 +8,8 @@ the person's account and reports a plain outcome. Whether GitHub merged, only th
 - `refused` with the executor's reason, when it reported that nothing was written. `act_unclear` - GitHub's answer was
   lost - waits `UNCLEAR` for the facts first.
 - `refused` `act_unanswered`, when no outcome came within `store.ANSWER_WITHIN` and the facts had `UNCLEAR` more.
+  Each pass first ends the acts without an outcome (`store.unanswered`, every kind of act) and marks the rights that
+  became too old (`rights.expire`), so the pages show both as they are stored (KONZEPT E-101).
 - `refused` `act_unconfirmed`, when the executor reported the merge and the facts did not show it within `CONFIRM`.
 
 After each refusal the same release text may be approved again (`release.review.RENEWABLE`).
@@ -23,7 +25,7 @@ import psycopg
 
 from agent_hub.db.pool import transaction
 from agent_hub.merging import requests
-from agent_hub.personacts import store
+from agent_hub.personacts import rights, store
 from agent_hub.personacts.outcomes import DONE, UNANSWERED, UNCONFIRMED
 
 Connection = psycopg.Connection[Any]
@@ -32,7 +34,7 @@ UNCLEAR = timedelta(minutes=10)
 CONFIRM = timedelta(minutes=30)
 PER_PASS = 50
 DUE = (
-    "SELECT m.id, a.created_at, a.outcome, a.outcome_at, CASE WHEN p.state = 'merged' AND p.head_sha = m.head_sha"
+    "SELECT m.id, a.outcome, a.outcome_at, CASE WHEN p.state = 'merged' AND p.head_sha = m.head_sha"
     " THEN g.merge_sha END FROM hub.merge_request m JOIN hub.person_act a ON a.id = m.person_act"
     " LEFT JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo AND r.unlisted_at IS NULL"
     " AND r.coordinated"
@@ -52,13 +54,13 @@ _REFUSED = (
 )
 
 
-def refusal(created: datetime, outcome: str | None, at: datetime | None, now: datetime) -> str | None:
+def refusal(outcome: str | None, at: datetime | None, now: datetime) -> str | None:
     """Why a merge the facts do not show ends refused now, None while it waits (module docstring)."""
     if outcome is None or at is None:
-        return UNANSWERED if created + store.ANSWER_WITHIN + UNCLEAR <= now else None
+        return None  # `store.unanswered` ends it first
     if outcome == DONE:
         return UNCONFIRMED if at + CONFIRM <= now else None
-    if outcome == "act_unclear":
+    if outcome in ("act_unclear", UNANSWERED):
         return outcome if at + UNCLEAR <= now else None
     return outcome
 
@@ -66,8 +68,8 @@ def refusal(created: datetime, outcome: str | None, at: datetime | None, now: da
 def settle(connection: Connection, now: datetime) -> int:
     """End every waiting request whose merge is known (module docstring); how many ended."""
     ended = 0
-    for ident, created, outcome, at, sha in connection.execute(DUE, (PER_PASS,)).fetchall():
-        reason = None if sha is not None else refusal(created, outcome, at, now)
+    for ident, outcome, at, sha in connection.execute(DUE, (PER_PASS,)).fetchall():
+        reason = None if sha is not None else refusal(outcome, at, now)
         if sha is not None:
             row = connection.execute(_MERGED, (sha, now, now, ident)).fetchone()
         elif reason is not None:
@@ -84,7 +86,10 @@ def settle(connection: Connection, now: datetime) -> int:
 def collect(context: Any) -> int:
     """The job `personacts.settle`: one pass in its own transaction."""
     with transaction(context.pool) as connection:
-        ended = settle(connection, context.clock())
+        now = context.clock()
+        rights.expire(connection, now)
+        store.unanswered(connection, now, PER_PASS)
+        ended = settle(connection, now)
     if ended:
         LOG.info("personacts.settle ended=%d", ended)
     return ended

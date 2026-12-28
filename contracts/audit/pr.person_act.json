@@ -107,7 +107,8 @@
             "act_refused",
             "act_stale",
             "act_invalid",
-            "act_unclear"
+            "act_unclear",
+            "act_unanswered"
           ]
         },
         {

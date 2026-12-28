@@ -14,20 +14,21 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 
 from agent_hub.errors import HubError
 from agent_hub.merging import executor
+from agent_hub.personacts import offers, settle, store
 from agent_hub.personacts import release as personal
-from agent_hub.personacts import settle, store
 from agent_hub.personacts.store import KIND
-from agent_hub.release import overview
+from agent_hub.release import gate, overview
 from agent_hub.release.text import parse
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.credentials.support import Desk as Sealer
 from tests.platform.hub.merging.support import Engine, Writer, freeze_path, grant, manage, repo_id
 from tests.platform.hub.model_credentials.test_store import executor as central_executor
-from tests.platform.hub.personacts.support import ACCOUNT, mirrored, named, reason, right
+from tests.platform.hub.personacts.support import ACCOUNT, mirrored, named, reason, right, worked_out
 from tests.platform.hub.release.support import (
     HEAD,
     NUMBER,
@@ -42,6 +43,7 @@ from tests.platform.hub.release.support import (
     release_pull,
     release_text,
     scene_release,
+    withdraw,
 )
 
 AGENT = "dfxswiss/agent"
@@ -72,9 +74,12 @@ class Release:
         self.key = enroll(checkpoints, self.writer.id)
         self.text = release_text(self.hub.clock())
         self.seq, self.signed = self.target.propose(self.text)
+        gate.relying(self.hub.config)
 
-    def own(self) -> dict[str, Any]:
-        """What the page offers the writer."""
+    def own(self, *, fresh: bool = True) -> dict[str, Any]:
+        """What the page offers the writer after the next pass of the jobs; without `fresh` as they left it."""
+        if fresh:
+            worked_out(self.hub)
         asked = {"repo": "DFXswiss/agent", "number": NUMBER}
         target = f"/v1/workgroups/{self.checkpoints.scene.wg}/release-overview"
         status, body = error(self.writer.browser.get(target, params=asked))
@@ -87,6 +92,7 @@ class Release:
     def approve(self, *over: str, rollout: bool = False, sealed: Any = None, **options: Any) -> tuple[int, Any]:
         """The approval with the person's act; `over` the conditions the person passes over."""
         act = {"passed_over": list(over), "request": None if rollout else sealed or self.sealed()}
+        act = options.pop("given", act)
         return approve(
             self.checkpoints,
             self.writer,
@@ -179,6 +185,7 @@ def test_every_lock_of_the_page_is_a_condition_the_person_passes(checkpoints: Ch
     lock(checkpoints)
     own = release.own()
     assert (own["act"], own["refusal"], own["right"]["role"]) == ("merge", None, "admin")
+    assert own["node_id"] == "PR_release"
     assert own["conditions"], "the page names what holds the release"
     assert reason(release.approve())[2] == "conditions_changed"
     _nothing_stored(release)
@@ -187,13 +194,40 @@ def test_every_lock_of_the_page_is_a_condition_the_person_passes(checkpoints: Ch
     assert (answer["state"], answer["act"]["head_sha"], answer["act"]["method"]) == ("write", HEAD, "merge")
 
 
+def test_every_release_gets_its_offer_however_many_are_live(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: each pass took the same first releases, and the ones behind the limit never got an offer."""
+    release = Release(checkpoints)
+    monkeypatch.setattr(offers, "RELEASES", 1)
+    for number, age in ((NUMBER + 1, timedelta()), (NUMBER + 2, timedelta(days=9)), (NUMBER + 3, timedelta(days=9))):
+        release.desk.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+            " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+            " SELECT %s, org_id, repo_id, %s, title, author, draft, 'closed', base, head, head_sha, created_at, %s,"
+            " class, counted, merge_ready, release, read_at, written_by FROM hub.core_pull WHERE number = %s",
+            uuid4(),
+            number,
+            release.hub.clock() - age,
+            NUMBER,
+        )
+    stored = "SELECT number FROM hub.release_own ORDER BY number"
+    worked_out(release.hub)
+    assert release.desk.rows(stored) == [(NUMBER,), (NUMBER + 1,), (NUMBER + 3,)]
+    worked_out(release.hub)
+    assert release.desk.rows(stored) == [(NUMBER,), (NUMBER + 1,), (NUMBER + 2,), (NUMBER + 3,)]
+
+
 def test_the_release_is_merged_by_the_person_and_the_merge_executor_never_writes(checkpoints: Checkpoints) -> None:
     release = Release(checkpoints)
     red_checks(checkpoints)
+    assert grant(checkpoints, release.writer.id, base="main", release=True)[0] == 200
     request = release.ordered(*release.own()["conditions"])
     writer = Writer()
     executor.run_pass(release.hub.pool, release.hub.clock, assessor=Engine(), writer=writer)
     assert writer.calls == []
+    # the hub code before this act refuses a request without a grant, also of a person who holds one
+    assert release.desk.rows("SELECT grant_id FROM hub.merge_request") == [(None,)]
     assert release.may(request)[1]["state"] == "write"
     release.answer(request, "done")
     assert release.settle()[0] == "queued"  # the executor's word merges nothing: the hub's facts do
@@ -221,14 +255,17 @@ def test_without_githubs_right_the_lock_stays(checkpoints: Checkpoints, role: st
     _nothing_stored(release)
 
 
-def test_a_check_github_requires_needs_an_administrator(checkpoints: Checkpoints) -> None:
-    release = Release(checkpoints, role="write")
+def test_a_check_github_requires_is_a_condition_github_judges(checkpoints: Checkpoints) -> None:
+    """A ruleset's bypass list names others than administrators, and the hub does not see it."""
+    release = Release(checkpoints, role="triage")
     red_checks(checkpoints)
     overview_row(checkpoints, required=("platform / unit", "unit"))
     assert release.own()["refusal"] == "right_missing"
     assert reason(release.approve(*release.own()["conditions"]))[2] == "right_missing"
-    right(checkpoints, "admin", name=AGENT)
-    assert release.own()["refusal"] is None
+    right(checkpoints, "write", name=AGENT)
+    own = release.own()
+    assert (own["refusal"], "failed: platform / unit" in own["conditions"]) == (None, True), own
+    assert release.may(release.ordered(*own["conditions"]))[1]["state"] == "write"
 
 
 @pytest.mark.parametrize(
@@ -266,6 +303,26 @@ def test_the_merge_of_a_draft_waits_for_its_node(checkpoints: Checkpoints) -> No
     release.desk.execute("UPDATE hub.core_pull SET node_id = NULL")
     assert release.own()["refusal"] == "facts_missing"
     assert reason(release.approve(*release.own()["conditions"])) == (409, "conflict", "facts_missing")
+    _nothing_stored(release)
+
+
+def test_a_draft_is_named_while_the_checks_are_unread(checkpoints: Checkpoints) -> None:
+    """The merge marks it ready, so the person confirms it, also when it became a draft after the order."""
+    release = Release(checkpoints)
+    _unread(checkpoints)
+    request = release.ordered(*release.own()["conditions"])
+    _draft(checkpoints)
+    _unread(checkpoints)
+    assert release.may(request)[1]["reason"] == "conditions_changed"
+    own = release.own()["conditions"]
+    assert {"draft", "checks_unread"} <= set(own)
+    assert reason(release.approve("checks_unread"))[2] == "conditions_changed"
+
+
+def test_the_approval_is_bound_to_the_account_the_page_named(checkpoints: Checkpoints) -> None:
+    release = Release(checkpoints)
+    given = {"passed_over": release.own()["conditions"], "request": release.sealed(), "account_id": 303}
+    assert reason(release.approve(given=given)) == (409, "conflict", "account_changed")
     _nothing_stored(release)
 
 
@@ -308,6 +365,36 @@ def test_checks_that_move_never_ask_the_person_again(checkpoints: Checkpoints) -
     assert release.may(request)[1]["state"] == "write"
 
 
+def test_an_unread_assessment_and_the_checks_do_not_cover_each_others_rest(checkpoints: Checkpoints) -> None:
+    """`checks_unread` stands for the reviews and the migrations too, so running checks do not cover it; and it covers
+    the checks, but no other condition that comes to light."""
+    release = Release(checkpoints)
+    _running(checkpoints)
+    running = release.own()["conditions"]
+    _unread(checkpoints)
+    assert reason(release.approve(*running))[2] == "conditions_changed"
+    unread = release.own()["conditions"]
+    assert unread == ["checks_unread"]
+    release.desk.execute("UPDATE hub.core_pull_facts SET checks_read = true")
+    _draft(checkpoints)
+    assert reason(release.approve(*unread))[2] == "conditions_changed"
+    _nothing_stored(release)
+
+
+def test_a_cancel_waits_for_the_write_it_would_race(checkpoints: Checkpoints) -> None:
+    """`held` keeps the merge request until the write is recorded, so no cancel ends it in between."""
+    release = Release(checkpoints)
+    release.ordered(*release.own()["conditions"])
+    [(act, merge)] = release.desk.rows("SELECT person_act, id FROM hub.merge_request")
+    scope = store.Scope(UUID(release.writer.id), UUID(str(release.desk.org)), release.hub.clock())
+    lock = "SELECT 1 FROM hub.merge_request WHERE id = %s FOR UPDATE NOWAIT"
+    with release.hub.pool.connection() as writing, release.hub.pool.connection() as cancelling:
+        assert personal.held(writing, act, scope) is None
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            cancelling.execute(lock, (merge,))
+        cancelling.rollback()
+
+
 def test_a_check_that_fails_after_the_order_does_not_stop_the_write(checkpoints: Checkpoints) -> None:
     release = Release(checkpoints)
     request = release.ordered(*release.own()["conditions"])
@@ -341,6 +428,33 @@ def test_a_release_that_moved_or_was_cancelled_is_not_written(
     request = release.ordered(*release.own()["conditions"])
     change(release)
     assert release.may(request)[1]["reason"] == wanted
+
+
+def _retired(release: Release) -> None:
+    release.desk.execute("UPDATE hub.deploy_target SET retired_at = now(), retired_by = created_by")
+
+
+def _reads_only(release: Release) -> None:
+    release.desk.execute("UPDATE hub.wg_access SET access = 'read' WHERE user_id = %s", release.writer.id)
+
+
+@pytest.mark.parametrize(
+    ("change", "wanted"),
+    [
+        (lambda r: withdraw(r.key), "release_unapproved"),
+        (_retired, "release_untrusted"),
+        (_reads_only, "rights_lost"),
+    ],
+)
+def test_the_write_asks_for_the_approval_the_target_and_the_workgroup_again(
+    checkpoints: Checkpoints, change: Any, wanted: str
+) -> None:
+    """What the merge executor checks before its own write holds here too: only the grant is not asked for."""
+    release = Release(checkpoints)
+    request = release.ordered(*release.own()["conditions"])
+    change(release)
+    assert release.may(request)[1]["reason"] == wanted
+    assert release.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
 
 
 def test_an_expired_text_is_not_written(checkpoints: Checkpoints) -> None:
@@ -387,7 +501,7 @@ def test_a_merge_the_facts_show_wins_over_a_lost_answer(checkpoints: Checkpoints
 
 def test_a_request_that_is_gone_counts_and_audits_nothing() -> None:
     now = datetime(2026, 12, 28, tzinfo=UTC)
-    found = SimpleNamespace(fetchall=lambda: [(uuid4(), now, "act_refused", now, None)], fetchone=lambda: None)
+    found = SimpleNamespace(fetchall=lambda: [(uuid4(), "act_refused", now, None)], fetchone=lambda: None)
     connection: Any = SimpleNamespace(execute=lambda _statement, _values: found)
     assert settle.settle(connection, now) == 0
 
@@ -408,8 +522,10 @@ def test_a_release_merged_on_github_is_rolled_out_by_the_approval(checkpoints: C
     assert body["merge_request"]["merge_sha"] == MERGED
     assert release.rows("device_request") == 0  # nothing is written on GitHub
     assert release.desk.rows("SELECT act, passed_over, outcome FROM hub.person_act") == [
-        ("rollout", ["merged_on_github"], None)
+        ("rollout", ["merged_on_github"], "done")
     ]
+    events = "SELECT detail->>'event', detail->>'outcome' FROM hub.audit WHERE action = 'pr.person_act' ORDER BY seq"
+    assert release.desk.rows(events) == [("ordered", None), ("ended", "done")]
     assert release.own()["refusal"] == "request_ordered"
 
 
@@ -527,6 +643,7 @@ def test_the_page_names_the_workgroup_the_release_is_approved_in(checkpoints: Ch
     scene = checkpoints.scene
 
     def place(person: Any) -> Any:
+        worked_out(release.hub)
         params = {"repo": "DFXswiss/agent", "number": NUMBER}
         status, body = error(person.browser.get(f"/v1/orgs/{scene.org}/person-acts", params=params))
         assert status == 200, body

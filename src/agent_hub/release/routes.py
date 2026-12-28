@@ -125,7 +125,7 @@ def _approve(context: HubContext, principal: Principal, wg: UUID, body: Approval
         signature=body.signature,
         exception=None if body.exception is None else exception.confirmed((c.name, c.state) for c in body.exception),
         review=body.review,
-        act=None if body.act is None else Given(tuple(body.act.passed_over), body.act.request),
+        act=None if body.act is None else Given(tuple(body.act.passed_over), body.act.request, body.act.account_id),
     )
     with context.pool.connection() as connection:
         with connection.transaction():

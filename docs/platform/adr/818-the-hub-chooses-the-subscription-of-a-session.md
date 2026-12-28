@@ -173,8 +173,12 @@ It supersedes every sentence above, and every sentence of another ADR, that give
 - A limit of a refused model counts for the model the hub sends to the session's device (`access.Facts.model`).
   For the second program that is the first model of its family among the session's request, its owner's setting for subagents and its own combination or, only without one, its task (`access.PROGRAM_MODELS`), else the family's default.
   It is never the owner's default model, which such a session does not run.
-- What still differs for the second program is this.
-  The rule of a duplicate account is not asked for it yet, although the hub keeps the accounts of both programs since #3378; the hub has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
+- An own subscription of an account that an organization of the owner already holds is skipped for both, by the accounts the hub knows of each program's records (`agent_hub.subscriptions.accounts.own_duplicate`, since the amendment of 2026-12-27 of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)).
+  A person's released record of the second program counts there only where the session's device opens it (`model.program_personal`).
+  Otherwise the owner's own login would be skipped for a record the hub gives to no session.
+  The placement asks the same rule before a device is chosen; there such a record counts while one of the candidates opens it (`agent_hub.scheduler.reach`).
+- What still differs follows from data the hub does not have for the second program.
+  It has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
 
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.
@@ -530,6 +534,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   A `429` of an own subscription names no record version, so it is judged by the time of the record's write as every observation without one.
   While the record was written within 60 s (`GRACE`) before the `429` or after it - so for every request made before the write as well - it is nothing (`none`): that request may still have carried the former login, and a late `429` of the former login never marks the new one.
   The windows of the former login (`hub.quota_snapshot`) and its observed limit (`hub.quota_limit`) still hold until the first reading of the new version, which the measuring device takes at once.
+  Changed on 2026-12-28: a new record, stored after the one before was removed, inherits neither the windows nor the refusal kept by the owner (`agent_hub.subscriptions.outcomes.forget`, ADR-1892 §6d).
   A readable one replaces them and decides again for the waiting sessions, as before; one the usage endpoint refuses (`unavailable`) drops the windows and releases the limit, and now decides again for the sessions that wait on the own subscription as well.
   A subscription of the organization and the removal of the record keep their rules; the blocks keep theirs, and the sessions with the row `renewed` are still only those whose refusal made a block.
 - **When the hub decides again.**

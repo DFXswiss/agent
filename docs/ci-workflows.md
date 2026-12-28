@@ -1,16 +1,16 @@
 | Workflow | main | staging | develop | Ø mm:ss |
 | --- | --- | --- | --- | --- |
-| [Auto release PR](../.github/workflows/auto-release-pr.yaml) | — | push | push | 00:06 |
-| [CI after Review 1](../.github/workflows/ci-after-review-1.yml) | — | — | PR after Review 1 | 00:07 |
-| [platform-static](../.github/workflows/platform-static.yml) | push | push | push + PR after Review 1 | 01:32 |
-| [platform-pr-check](../.github/workflows/platform-pr-check.yml) | push | push | push + PR after Review 1 | 04:28 |
-| [Release source branch](../.github/workflows/platform-release-source.yml) | PR | PR + CI dispatch | CI dispatch | 00:18 |
-| [Release gate](../.github/workflows/platform-release-gate.yml) | release PR | CI dispatch | — | 00:09 |
+| [Auto release PR](../.github/workflows/auto-release-pr.yaml) | — | push | push | — |
+| [CI after Review 1](../.github/workflows/ci-after-review-1.yml) | — | — | PR after Review 1 | — |
+| [platform-static](../.github/workflows/platform-static.yml) | push | push | push + PR after Review 1 | — |
+| [platform-pr-check](../.github/workflows/platform-pr-check.yml) | push | push | push + PR after Review 1 | — |
+| [Release source branch](../.github/workflows/platform-release-source.yml) | PR | PR + CI dispatch | CI dispatch | — |
+| [Release gate](../.github/workflows/platform-release-gate.yml) | release PR | CI dispatch | — | — |
 | [heavy results check](../.github/workflows/platform-heavy-results-check.yml) | — | — | — | — |
-| [test](../.github/workflows/test.yml) | — | — | — | 05:45 |
+| [test](../.github/workflows/test.yml) | — | — | — | — |
 | [platform-runner](../.github/workflows/platform-runner.yml) | — | — | — | — |
-| [platform-guest-linux](../.github/workflows/platform-guest-linux.yml) | — | — | — | 05:33 |
-| [platform-web](../.github/workflows/platform-web.yml) | — | — | — | 05:54 |
+| [platform-guest-linux](../.github/workflows/platform-guest-linux.yml) | — | — | — | — |
+| [platform-web](../.github/workflows/platform-web.yml) | — | — | — | — |
 | [platform-web-e2e](../.github/workflows/platform-web-e2e.yml) | — | — | — | — |
 | [platform-hub-volume](../.github/workflows/platform-hub-volume.yml) | — | — | — | — |
 | [heavy-results](../.github/workflows/heavy-results.yml) | — | — | — | — |

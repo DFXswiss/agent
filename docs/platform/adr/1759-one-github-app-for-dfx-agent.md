@@ -7,6 +7,9 @@ Decides [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) D-1 against its recomm
 Supersedes the separate merge App of [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7 and, once parity is verified (section 7), the separate read-only App of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 2.
 It weakens no condition of [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md), [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) or [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md).
 Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and [ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md), and ADR-1316 D-7 stays as it is.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the organization's scope is the outer bound of the provider; a token for a task or a workgroup is minted only for a repository assigned to that workgroup.
+The wide tokens of the hub's reader App are narrowed to the repository read, except for the list of repositories (package RA-11), and devices stop minting tokens of the App themselves (package RA-12, after the steps P4 to P6 of [ADR-538](538-a-runner-is-only-hardware.md)).
+The App stays the organization's, and the provider goes on serving one organization.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-62](../KONZEPT.md#e-62), [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -92,7 +95,19 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
     Issues at read serves the reconciliation's count of open issues (ADR-1137 section 3); GitHub refuses that count of a private repository without it, and the refusal nulls the whole repository of the answer.
     The reader App of ADR-1137 held it; the first catalogue of this operation left it out, so every private core repository read `forbidden` until #1820 restored it.
   - `merge.read` (writer, protected): metadata and pull requests at read, the merge writer's reads of a pull request and of the merge queue.
-  - `merge` and `merge.workflows` (writer, protected): contents and pull requests at write, and workflows at write only for a merge that changes `.github/workflows/`.
+  - `merge` and `merge.workflows` (writer, protected): contents and pull requests at write; `merge.workflows` adds workflows at write, which the writer asks for only in the three cases the amendment below names.
+    Amended on 2026-12-28 (task 01a2bd7f): until then the merge writer asked for `merge` alone, so GitHub would have refused it every merge that changes a workflow file; the hold `protected_path` had kept such merges from reaching it.
+    The facts build keeps `changes_workflows` from the file list it reads anyway: true when a path, also the old path of a rename or a removed file, lies below `.github/workflows/`, false otherwise, and null (not known) for a cut or unread list (`hubfacts.changes_workflows`).
+    Right before the merge the executor reads that fact of exactly the pinned head against exactly the pinned base, for a pull request of the core repositories and one outside them alike (`executor.scoped`); facts of another head or another base, of a repository read only for the overview (ADR-1516 section 2), none, or a build without the fact are not known.
+    The writer asks for `merge` when the fact is false, whatever the merge method, and for `merge.workflows` otherwise, for the merge call and its enqueue (`github_writer._chosen`); a dequeue changes no file and always takes `merge`; no GitHub read is added.
+    A merge commit or a rebase carries every commit of the head while the file list shows only their sum, so GitHub may refuse a write with `merge` whose fact is false.
+    Only when GitHub refuses it and names the missing permission `workflows`, in the merge call's refusal or the enqueue's error, does the writer write exactly once more, with `merge.workflows`, at the same pinned head (`github_writer._again`).
+    An unclear or timed-out first answer and a refusal for another reason never lead to that second write.
+    So the writer asks for `workflows` write in exactly three cases: a head whose fact says it changes `.github/workflows/`, a head whose fact is not known, and the one second write after GitHub named the missing permission `workflows`.
+    A head whose fact rules out such a change and that GitHub does not refuse for `workflows` never gets it.
+    Only a lasting refusal of `merge.workflows` decides, while `merge` is given: the shared provider's `permission_missing` or GitHub's `422` to the exchange (`not_granted`, also of an organization's own installation); a `5xx`, a rate limit or a malformed answer stays a refusal the executor asks again.
+    On such a refusal a head whose fact is true ends `refused` with `workflows_permission_missing`, never put back to ask again; a head not known is written with `merge`, so GitHub's own refusal decides.
+    A lasting refusal of the token of the second write, and a second refusal of GitHub naming `workflows`, end the request `refused` with `workflows_permission_missing` too.
   - `status.hub`, `actions.dispatch`, `actions.runs`, `pull.comment` and `pull.lifecycle` (coordinator): exactly the writes of ADR-1661 - the status `agent/hub`, the dispatch of light workflows, cancel, re-run and (since #2801) the approval of a workflow run, a comment, and ready or draft.
     Amended on 2026-12-26: `status.hub` also writes the status `agent/light-checks`, the state of the light checks ([ADR-2915](2915-the-state-of-the-light-checks-on-the-pull-page.md)).
     Since the owner's decision of 2026-12-21 (ADR-1316 D-1 as extended, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6) `pull.comment` also adds a label (`POST issues/{number}/labels`, never a replacement or a removal): the coordinator's comments and its label `ci`, written by `agent_hub.coordinator.writes`.

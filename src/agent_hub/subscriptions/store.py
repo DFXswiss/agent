@@ -2,8 +2,8 @@
 
 A subscription is a `claude_subscription` credential record (`agent_hub.credentials.records`, kind
 `SUBSCRIPTION`). The **primary** record is the one the endpoints from before address; it serves the owner's own
-sessions and is written only through them, so the endpoints of this area refuse to write it (`forbidden`) but read
-and delete it. Further records are created without the mark and never get it.
+sessions. The endpoints of this area read and delete it, and write it with the use its owner chose, which ends its
+mark (`carry`). Further records are created without the mark and never get it.
 
 An organization's records of the second program (`openai_subscription`, ADR-1882) are read by the same functions: their
 readings are kept with the record (`subscription_quota`), those of its primary one too.
@@ -305,9 +305,12 @@ def rows_for(
     Nothing is read for no record."""
     if identities is not None and not identities:
         return []
+    records = owner_records(connection, user) if identities is None else identities
+    # before the readings: a reading ends the failure in its transaction, so a record without a failure here has its
+    # reading below (ADR-1892 section 6d)
+    failed = outcomes.failures(connection, [identity.id for identity in records])
     readings = _further_readings(connection, "owner_id = %s", user)
     needs = need.of_owner(connection, user)
-    records = owner_records(connection, user) if identities is None else identities
     # one read per program the user holds a primary record of (a primary one alone is a duplicate, `accounts`)
     held_primary = sorted({identity.kind for identity in records if identity.primary})
     duplicate = {kind for kind in held_primary if duplicate_owners(connection, [user], kind)}
@@ -322,12 +325,12 @@ def rows_for(
     read = {i.id: own_reading if i.id in owned else readings.get(i.id) for i in records}
     # a record is listed only with an outcome of its measurement (ADR-1892 section 6d): its reading, its failure or both
     # and only as a finished one with an address (`outcomes.LISTED`, section 6e)
-    failed = outcomes.failures(connection, read)
     unlisted = outcomes.pending(connection, read)
     found = []
     for identity in records:
         reading = read[identity.id]
-        if identity.id in unlisted:
+        failure = outcomes.beside(failed.get(identity.id), reading)
+        if identity.id in unlisted or (reading is None and failure is None):
             continue
         its = [limit for key in keys[identity.id] for limit in active.get(key, [])]
         blocked = blocked_since(its)
@@ -343,7 +346,7 @@ def rows_for(
             fable = further_state(windows, now, limit, fable=True)
         state, fable = unread(state, reading), unread(fable, reading)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
-        row["failure"] = outcomes.beside(failed.get(identity.id), reading)
+        row["failure"] = failure
         wanted = need_of(needs.get(identity.id), reading, blocked)
         found.append({**row, "duplicate": identity.primary and identity.kind in duplicate, "need": wanted})
     return found
@@ -380,6 +383,23 @@ def store_reading(
             "device": device,
         },
     )
+
+
+def carry(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime) -> None:
+    """A person's record of `kind` is no primary one any more (`records.unmark`): what is kept by its owner is kept with
+    the record from now on, so its lists show the same figures and no session is placed on a used-up quota: the marks
+    that hold (`limits.carry`) and, where the owner keeps the reading (`by_owner`), the newest reading."""
+    limits.carry(connection, limits.own_key(owner, KIND_FAMILIES.get(kind)), record_id, now)
+    reading = _primary_reading(connection, owner) if by_owner(kind, True) else None
+    if reading is not None:
+        store_reading(
+            connection,
+            subscription=record_id,
+            owner=owner,
+            windows=None if reading["unreadable"] else reading["windows"],
+            fetched_at=datetime.fromisoformat(reading["fetched_at"]),
+            device=UUID(reading["device_id"]),
+        )
 
 
 _UPSERT_PROGRAM_READING = (

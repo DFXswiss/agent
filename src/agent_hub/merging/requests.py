@@ -119,9 +119,9 @@ REASON_TEXTS: dict[str, str] = {
     "checks_not_green": "Not every check of exactly this head is green.",
     "approvals_missing": "Fewer approving GitHub reviews of this head than the workgroup asks for.",
     "github_approval_pending": "The release waits for the GitHub approval of its commit.",
-    "review_not_connected": "The approving person has no own GitHub account connected; connect it, then approve again.",
-    "review_no_access": "The approving person's GitHub account has no write access; grant it, then approve again.",
-    "review_refused": "GitHub refused the approving review; another person with write access approves again.",
+    "review_not_connected": "The central executor cannot use the platform's GitHub App; an operator releases it once.",
+    "review_no_access": "The platform's GitHub App may not write reviews in this repository.",
+    "review_refused": "GitHub refused the approving review of the platform's GitHub App.",
     "review_stale": "The release pull request moved before its GitHub approval; approve the new release.",
     "review_invalid": "The device could not verify the release approval; approve this release again.",
     "review_unreachable": "GitHub did not answer the approving review; approve this release again.",
@@ -136,6 +136,9 @@ REASON_TEXTS: dict[str, str] = {
     "github_behind": "GitHub wants the head brought up to date with its base first.",
     "review_missing": "The approving GitHub review of this head is missing.",
     "github_refused": "GitHub refused the merge.",
+    "workflows_permission_missing": (
+        "The hub lacks the workflows permission for this merge, which changes or may change a workflow file."
+    ),
     "attempts_exhausted": "The merge did not go through after three attempts.",
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
     "act_not_connected": "The person has no own GitHub account connected; connect it, then approve again.",

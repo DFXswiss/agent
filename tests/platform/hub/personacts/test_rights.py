@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Coroutine
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -16,7 +17,7 @@ from agent_hub.personacts import jobs, rights
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import repo_id
-from tests.platform.hub.personacts.support import ACCOUNT, KEPT, named
+from tests.platform.hub.personacts.support import ACCOUNT, KEPT, named, right
 
 
 def run(awaited: Coroutine[Any, Any, Any]) -> Any:
@@ -51,10 +52,18 @@ def person(account: int, **permissions: bool) -> dict[str, Any]:
     return {"id": account, "login": "invented", "permissions": {"pull": True, **permissions}}
 
 
-def read(checkpoints: Checkpoints, github: GitHub, guard: Any = None, permitted: Any = lambda _repo: True) -> int:
+def read(
+    checkpoints: Checkpoints,
+    github: GitHub,
+    guard: Any = None,
+    permitted: Any = lambda _repo: True,
+    tried: dict[Any, Any] | None = None,
+) -> int:
     hub = checkpoints.outbox.hub
     org = UUID(str(checkpoints.outbox.desk.org))
-    return rights.run_pass(hub.pool, hub.clock, guard or Guard(), github, org, permitted=permitted, run=run)
+    return rights.run_pass(
+        hub.pool, hub.clock, guard or Guard(), github, org, permitted=permitted, run=run, tried=tried
+    )
 
 
 def kept(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
@@ -118,6 +127,23 @@ def test_the_repository_read_longest_ago_comes_first(two: Checkpoints) -> None:
     assert github.asked == ["dfxswiss/agent", KEPT]
 
 
+def test_a_repository_that_always_fails_or_a_former_account_keeps_no_other_from_its_turn(
+    two: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rights, "REPOS_PER_PASS", 1)
+    tried: dict[Any, Any] = {}
+    github = GitHub({"dfxswiss/agent": GitHubAppError("forbidden"), KEPT: []})
+    for _ in range(3):
+        read(two, github, tried=tried)
+        two.outbox.hub.clock.advance(5)
+    assert github.asked == ["dfxswiss/agent", KEPT, "dfxswiss/agent"]
+    # an account nobody names any more keeps its old row, which decides nothing
+    right(two, "admin", 999, name=KEPT, at=two.outbox.hub.clock() - timedelta(days=9))
+    github.asked.clear()
+    read(two, github, tried=tried)
+    assert github.asked == [KEPT]
+
+
 def test_without_a_named_account_nothing_is_read(checkpoints: Checkpoints) -> None:
     repo_id(checkpoints)
     github = GitHub({})
@@ -176,7 +202,7 @@ def test_the_job_reads_with_the_reader_app(two: Checkpoints, monkeypatch: pytest
 
 
 def test_the_jobs_are_registered() -> None:
-    assert [job.name for job in jobs.JOBS] == ["personacts.rights", "personacts.settle"]
+    assert [job.name for job in jobs.JOBS] == ["personacts.rights", "personacts.settle", "personacts.offers"]
 
 
 @pytest.mark.parametrize("item", [None, {}, {"id": "7", "permissions": {}}, {"id": 7, "permissions": []}])

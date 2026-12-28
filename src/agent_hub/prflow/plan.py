@@ -107,12 +107,14 @@ GitHub (`store.AGAIN`); `prflow.live` repeats it only where that can do no harm.
 A marked start (`hub_starts`) keeps its plain key, and only one that surely never left the hub - expired without a run,
 `stale` or unsent - gets another attempt, with the same waits and `TRIES`, whether or not `Done.live`: it was not
 carried out (`store.read_done`), so no `ci_recover` follows it, and the question `ci_lost` only once `TRIES` of them are
-used up. So does one GitHub answered with its rate limit before it accepted any request of it (`store.LIMITED`): no run
+used up. One that ended `stale` counts as unsent and uses up none, so a head never loses its start to checks before the
+claim that refused it; the first is followed at once, each further one in a row after the wait of the one before it. So
+does one GitHub answered with its rate limit before it accepted any request of it (`store.LIMITED`): no run
 began. Of one head, open cycle and reason at most `LIMITED_TRIES` such starts are repeated, dispatch and recovery
 together; the next is spent. That budget is its own: they use up none of `TRIES`. Any other start that may have reached
 GitHub is spent as before.
 So every sequence of lost starts ends: with a start, with the recovery after one that is spent, or, once `TRIES` starts
-or recoveries expired or were `stale`, with the question `ci_lost` at once.
+or recoveries expired, with the question `ci_lost` at once.
 
 A GitHub write (`WRITES`) beyond the pass's `budget` is not planned but deferred (`Plan.deferred`), so a rate-limited
 pass never half-applies a transition: cancellation and holds come first, the status last.
@@ -183,8 +185,8 @@ CARRIED: frozenset[IntentKind] = WRITES - RECORDED
 """The writes `prflow.live` carries out (`live.KINDS`)."""
 TRIES = 24
 """The most attempts of one write that expired or were `stale`: a day of attempts that expired. Those of `Done.lost`
-that never left the hub (`Done.unsent`) or that GitHub's rate limit refused (`Done.rate_refused`, `LIMITED_TRIES`) are
-not counted. Not for a `status` (module docstring)."""
+that never left the hub (`Done.unsent`, a marked start that was `stale` among them) or that GitHub's rate limit refused
+(`Done.rate_refused`, `LIMITED_TRIES`) are not counted. Not for a `status` (module docstring)."""
 RERUN_TRIES = 3
 """As `TRIES` for a re-run, after which the planner orders the fix instead."""
 AGAIN_TRIES = 3
@@ -205,6 +207,11 @@ RECORDS = "records"
 TIME_LIMIT = "time_limit"
 """The detail `reason`, and a component of the attempt, of the `ci_recover` that starts a light run once more which only
 its time limit ended (module docstring); it is no recovery of a lost start (`Done.recovered`)."""
+TRY = "try"
+"""The detail with the number of an attempt after the first (`_standing`), from which the next one counts on once the
+hub no longer reads the first (`Done.tried`)."""
+UNNUMBERED = 10
+"""How far, in multiples of the intents read, `_standing_try` looks for an attempt recorded without `TRY`."""
 RECORDS_WRITES: frozenset[IntentKind] = frozenset({"ci_dispatch", "ci_recover"})
 """The writes the hub carries out itself while the review records decide (`hub_starts`, `prflow.dispatch`); every
 other write stays behind `hub_pr_live` (`prflow.live`)."""
@@ -348,6 +355,10 @@ class Done:
     rate_refused: frozenset[str] = frozenset()
     """The keys of `lost` that GitHub's rate limit refused (`store.LIMITED`): `LIMITED_TRIES` bounds them, so they use
     up none of `TRIES` (`standing_key`)."""
+    tried: tuple[int, ...] = ()
+    """The numbers of the attempts after the first among `keys` (`TRY`), lowest first."""
+    cut: bool = False
+    """The head has more intents than `store.read_done` reads, so the first attempts may be missing in `keys`."""
     waits: Mapping[tuple[str, str], datetime] = field(default_factory=dict)
     """Until when the next attempt of a kind on a head waits, `(head, kind)`, after the last ones never left the hub or
     are repeated (`unsent_wait`)."""
@@ -394,15 +405,32 @@ def standing_key(
     None once `tries` attempts were, those that never left the hub (`Done.unsent`) and those of the rate limit's own
     budget (`Done.rate_refused`) not counted. `marked`: a start `prflow.dispatch` carries out (`hub_starts`), whose
     first attempt keeps the plain key whether or not the hub writes."""
+    found = _standing_try(view, head, kind, attempt, done, tries=tries, marked=marked)
+    return None if found is None else found[0]
+
+
+def _standing_try(
+    view: View, head: str, kind: IntentKind, attempt: str, done: Done, *, tries: int, marked: bool
+) -> tuple[str, int] | None:
+    """`standing_key` with the number of its attempt, 0 for the first. The count begins at the oldest attempt
+    `store.read_done` still reads (`Done.tried`), so a head with more intents than it reads never gets an old key. An
+    attempt recorded before `TRY` existed names no number: for such a head (`Done.cut`) its key itself tells it."""
     if not marked and (not done.live or kind not in CARRIED):
-        return intent_key(view.repo, view.number, head, kind, attempt)
+        return intent_key(view.repo, view.number, head, kind, attempt), 0
     start = "" if marked else "live:"
-    number = used = 0
-    while used < tries:
+
+    def key_of(number: int) -> str:
         again = f"try{number}" if number else ""
-        key = intent_key(view.repo, view.number, head, kind, f"{start}{attempt}{again}")
+        return intent_key(view.repo, view.number, head, kind, f"{start}{attempt}{again}")
+
+    number = used = 0
+    if key_of(0) not in done.keys:
+        unnumbered = range(1, UNNUMBERED * len(done.keys)) if done.cut else ()
+        number = next((tried for tried in (*done.tried, *unnumbered) if key_of(tried) in done.keys), 0)
+    while used < tries:
+        key = key_of(number)
         if key not in done.lost:
-            return key
+            return key, number
         number += 1
         used += key not in done.unsent and key not in done.rate_refused
     return None
@@ -495,13 +523,15 @@ def _standing(
     view: View, done: Done, now: datetime, kind: IntentKind, head: str, *, attempt: str, detail: Mapping[str, str]
 ) -> Intent | None:
     """The intent of a write as it stands (`standing_key`); None while it is recorded, waits (`Done.waits`) or had its
-    tries. A marked start is `prflow.dispatch`'s, also without `hub_pr_live`: only a lost one gets another key."""
+    tries. A marked start is `prflow.dispatch`'s, also without `hub_pr_live`: only a lost one gets another key. Every
+    attempt after the first keeps its number (`TRY`)."""
     marked = kind in RECORDS_WRITES and detail.get(RECORDS) == "true"
-    key = standing_key(view, head, kind, attempt, done, marked=marked)
+    found = _standing_try(view, head, kind, attempt, done, tries=TRIES, marked=marked)
     waits = done.waits.get((head, wait_name(kind, marked=marked)))
-    if key is None or key in done.keys or (waits is not None and now < waits):
+    if found is None or found[0] in done.keys or (waits is not None and now < waits):
         return None
-    return Intent(kind, key, head, detail)
+    key, number = found
+    return Intent(kind, key, head, {**detail, TRY: str(number)} if number else detail)
 
 
 def _status_wanted(explanation: str, done: Done) -> bool:

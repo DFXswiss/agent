@@ -7,7 +7,8 @@
 // drawing over the full width of the card below 861 px, the data table with one column per line and the exact values), the value axis in short numbers ("2B"); loading,
 // failure with reload and the empty state as the course shows them. Read when shown (or with the page that shows it,
 // `hours`), when the range changes and every `REFRESH_MS`. A person whose page lists no subscription sees no course, but may have used other people's: then the
-// chart stands alone with the range switch of its own.
+// chart stands alone, on "My subscriptions" with the range switch of its own; on the start page every chart follows the
+// one switch of the page (ADR-3861).
 import '../../core/i18n/lazy/monitoring';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatCompact, localTimeZone } from '../../core/i18n';
@@ -83,12 +84,12 @@ export function HoursUnprepared() {
   );
 }
 
-/** The chart. `onRange`: the page shows no course of "net free" (it lists no subscription), so the chart has the
- *  range switch itself; absent, it follows the switch of the course above it. */
+/** The chart. `onRange`: the chart has the range switch itself, on a page that shows no course of "net free" (it lists
+ *  no subscription); absent, it follows the switch above it, the one of the course or the one of the start page. */
 export function HoursChart({
   range,
   onRange,
-  course = NO_LINES,
+  course,
   axis,
   hours,
   compact = false,
@@ -99,7 +100,8 @@ export function HoursChart({
   readonly range: HistoryRange;
   readonly onRange?: ((id: string) => void) | undefined;
   /** The keys of the lines of the course of "net free" above it, in its order: the bars keep their positions and so
-   *  their colours (`hoursChart`); absent (no course), the hub's order. */
+   *  their colours (`hoursChart`); absent (no course: the page lists no subscription), the hub's order, and the (i)
+   *  says that these are the person's own hours. */
   readonly course?: readonly string[] | undefined;
   /** The time axis of the course above it; absent (no course), the one of the bars. */
   readonly axis?: ChartAxis | undefined;
@@ -114,7 +116,7 @@ export function HoursChart({
   const own = useHours(range, hours === undefined);
   const { read, error, reload } = hours ?? own;
   // the keys as one text: the course's list is a new array on every read of the summary, its lines rarely change
-  const lines = course.join('\n');
+  const lines = (course ?? NO_LINES).join('\n');
   const data = useMemo(
     () => (read === null ? null : hoursChart(read.hours, lines === '' ? [] : lines.split('\n'))),
     [read, lines],
@@ -159,7 +161,7 @@ export function HoursChart({
           info={
             <ChartInfo
               title={title}
-              text={t(onRange === undefined ? 'subscriptions.hours.note' : 'subscriptions.hours.note.own')}
+              text={t(course === undefined ? 'subscriptions.hours.note.own' : 'subscriptions.hours.note')}
               testId="subscriptions.hours.note"
             />
           }

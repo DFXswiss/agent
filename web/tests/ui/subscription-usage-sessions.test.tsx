@@ -1,8 +1,8 @@
 // U-WEB-subscriptions (ADR-103 section 5, the owner's bug of 2026-12-04; calm pages ADR-796): the page of one
 // subscription of "Who used how much" lists, on request, below every person the person's sessions on the subscription
 // - the task's title where the user reads its workgroup (else what the user may know of it), the last and the first
-// use, tokens and requests, the session's ID behind the copy control - in the shared windowed list, which shows the
-// rest by a control, and says when the hub cut the list; an older hub's answer without sessions and a malformed
+// use, tokens and requests, the session's ID behind the copy control -, the ten latest of them with the link to the list
+// page of all of them, which says when the hub cut the list; an older hub's answer without sessions and a malformed
 // session row show nothing of them.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { names as workNames, putSealed, setSwitch, TOPIC as WORK_TOPIC } from '../core/work/fixtures';
@@ -12,13 +12,15 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { setPhase } from '../../src/core/store/slices/session';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { parseUsage } from '../../src/core/subscriptions/usage';
-import { SubscriptionUsageDetailScreen } from '../../src/ui/screens/subscriptions/SubscriptionUsageScreen';
-import { SESSIONS_PAGE, titlesOf } from '../../src/ui/subscriptions/UsagePeople';
+import {
+  SubscriptionUsageDetailScreen,
+  SubscriptionUsageSessionsScreen,
+} from '../../src/ui/screens/subscriptions/SubscriptionUsageScreen';
+import { titlesOf } from '../../src/ui/subscriptions/UsagePeople';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { taskRow } from '../core/tasks/world';
 import { mount } from './chat-world';
-import { readOn } from './reach';
 
 const NOW = T0 + 10 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
@@ -49,7 +51,7 @@ const use = (session: string, task: string | null, wg: string | null, tokens: nu
   tokens,
 });
 
-function person(user: string, rows: unknown[] | undefined, cut = false): Record<string, unknown> {
+function person(user: string, rows: unknown[] | undefined, cut = false, sessions = 3): Record<string, unknown> {
   return {
     user_id: user,
     requests: 3,
@@ -58,7 +60,7 @@ function person(user: string, rows: unknown[] | undefined, cut = false): Record<
     cache_read_tokens: 0,
     cache_write_tokens: 0,
     tokens: 9_000,
-    sessions: 3,
+    sessions,
     token_share: 1,
     estimated_percent: null,
     ...(rows === undefined ? {} : { by_session: rows }),
@@ -78,13 +80,14 @@ const title = (t: CredWorld, task: string, text: string, seq: number): EventEntr
   body: { title: text },
 });
 
-async function world(people: (t: CredWorld) => unknown[]): Promise<CredWorld> {
+async function world(people: (t: CredWorld) => unknown[], at = `/subscriptions/usage/${SUB}`): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   const record = await storedRecord(t, 'claude_subscription', SUBSCRIPTION, { id: SUB });
   t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
-  const at = iso(NOW);
-  const own = { id: SUB, owner_id: t.me.id, primary: false, version: 1, epoch: 1, created_at: at, updated_at: at };
+  const stored = iso(NOW);
+  const times = { created_at: stored, updated_at: stored };
+  const own = { id: SUB, owner_id: t.me.id, primary: false, version: 1, epoch: 1, ...times };
   t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [{ ...own, reading: null }] }));
   const rows = [
     taskRow(t, { task_id: TASK, title_event_id: 'title-1' }) as TaskRow,
@@ -121,8 +124,11 @@ async function world(people: (t: CredWorld) => unknown[]): Promise<CredWorld> {
   }));
   mount(
     t,
-    [{ path: '/subscriptions/usage/:subscription', element: <SubscriptionUsageDetailScreen /> }],
-    `/subscriptions/usage/${SUB}`,
+    [
+      { path: '/subscriptions/usage/:subscription', element: <SubscriptionUsageDetailScreen /> },
+      { path: '/subscriptions/usage/:subscription/people/:person', element: <SubscriptionUsageSessionsScreen /> },
+    ],
+    at,
   );
   return t;
 }
@@ -153,26 +159,27 @@ describe('the sessions of every person', () => {
           use(S3, null, null, 500),
           use(S4, UNVERIFIED, w.wg, 500, w.org),
           use(S5, LOADING, w.wg, 500, w.org),
-          // more than the list shows at first
-          ...Array.from({ length: 7 }, (_, index) => use(`${S5.slice(0, -2)}b${index}`, null, null, 1)),
+          // as many as the page asks for, of twelve
+          ...Array.from({ length: 5 }, (_, index) => use(`${S5.slice(0, -2)}b${index}`, null, null, 1)),
         ],
         true,
+        12,
       ),
     ]);
     const [me] = await people();
-    // the page asks for its subscription alone: only then the hub lists the sessions (ADR-103 section 8)
+    // the page asks for its subscription alone: only then the hub lists the sessions (ADR-103 section 8), ten of each
     expect(t.client.of('GET /v1/me/subscriptions/usage')[0]!.target).toBe(
-      `/v1/me/subscriptions/usage?period=five_hour&subscription=${SUB}`,
+      `/v1/me/subscriptions/usage?period=five_hour&subscription=${SUB}&by_session=10`,
     );
     // closed until asked for: no session row, no title read
     expect(screen.queryByTestId('subusage.session')).toBeNull();
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(0);
     expect(within(me!).getByTestId('subusage.person.sessions.toggle')).toHaveTextContent('Sessions12');
     sessionsOf(me!);
-    expect(screen.getAllByTestId('subusage.session')).toHaveLength(SESSIONS_PAGE);
-    const list = screen.getByTestId('subusage.sessions.rows');
-    expect(list.closest('[data-list]')).toHaveAttribute('data-list', 'subscriptions.usage.sessions');
-    expect(list).toHaveAttribute('data-total', '12');
+    expect(screen.getAllByTestId('subusage.session')).toHaveLength(10);
+    const all = screen.getByTestId('subusage.sessions.first.show-all');
+    expect(all).toHaveAttribute('data-total', '12');
+    expect(all).toHaveAttribute('href', `/subscriptions/usage/${SUB}/people/${t.me.id}`);
     expect(row(S1)).toHaveAttribute('data-user', t.me.id);
     expect(within(row(S1)).getByTestId('subusage.session.task.text')).toHaveTextContent(/^Quota study$/);
     // the session's ID is behind the copy control, never on the page, which names the subscription by its
@@ -193,10 +200,8 @@ describe('the sessions of every person', () => {
     // a readable task the browser holds no title of yet: the titles are loaded once for the opened list
     expect(within(row(S5)).getByTestId('subusage.session.task.text')).toHaveTextContent('Loading the task…');
     await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.wg}/events`).length).toBeGreaterThan(0));
-    // the rest is shown by a control, not by a command
-    readOn('subusage.sessions.rows');
-    expect(screen.getAllByTestId('subusage.session')).toHaveLength(12);
-    expect(screen.getByTestId('subusage.session.cut')).toHaveTextContent('The hub lists the latest 500 sessions');
+    // the rest is a link away, not a command
+    expect(screen.queryByTestId('subusage.session.cut')).toBeNull();
     expect(screen.getByRole('main')).not.toHaveTextContent('agent-platform');
   });
 
@@ -219,8 +224,59 @@ describe('the sessions of every person', () => {
     sessionsOf(other!);
     expect(screen.getAllByTestId('subusage.session')).toHaveLength(2);
     expect(within(row(S5)).getByTestId('subusage.session.task.text')).toHaveTextContent('Loading the task…');
-    expect(screen.queryByTestId('subusage.session.cut')).toBeNull();
-    expect(screen.queryByTestId('subusage.sessions.rows.older')).toBeNull();
+    expect(screen.queryByTestId('subusage.sessions.first.show-all')).toBeNull();
+  });
+
+  it('shows ten of the longer list of a hub that does not know the number asked for', async () => {
+    await world((w) => [
+      person(
+        w.me.id,
+        Array.from({ length: 12 }, (_, index) => use(`${S5.slice(0, -2)}${20 + index}`, null, null, 1)),
+        false,
+        12,
+      ),
+    ]);
+    const [me] = await people();
+    sessionsOf(me!);
+    expect(screen.getAllByTestId('subusage.session')).toHaveLength(10);
+    expect(screen.getByTestId('subusage.sessions.first.show-all')).toHaveAttribute('data-total', '12');
+  });
+
+  it('has a list page with every session the hub lists, its search, order and the note of a cut', async () => {
+    const other = '0190f000-0000-7000-8000-0000000000a2';
+    const t = await world(
+      (w) => [
+        person(
+          other,
+          [
+            use(S1, TASK, w.wg, 6_000, w.org),
+            ...Array.from({ length: 11 }, (_, index) => use(`${S5.slice(0, -2)}${20 + index}`, null, null, index)),
+          ],
+          true,
+          612,
+        ),
+        person(w.me.id, [use(S2, null, null, 1)]),
+      ],
+      `/subscriptions/usage/${SUB}/people/${other}?period=week`,
+    );
+    await waitFor(() => expect(screen.queryAllByTestId('subusage.session')).toHaveLength(12));
+    // every session the hub lists: no number is asked for
+    expect(t.client.of('GET /v1/me/subscriptions/usage')[0]!.target).toBe(
+      `/v1/me/subscriptions/usage?period=week&subscription=${SUB}`,
+    );
+    expect(screen.getAllByTestId('subusage.session').every((node) => node.dataset.user === other)).toBe(true);
+    expect(within(row(S1)).getByTestId('subusage.session.task.text')).toHaveTextContent(/^Quota study$/);
+    expect(screen.getByTestId('subusage.session.cut')).toHaveTextContent('The hub lists the latest 500 sessions');
+    expect(screen.getByTestId('subusage.sessions.all.back')).toHaveAttribute(
+      'href',
+      `/subscriptions/usage/${SUB}?period=week`,
+    );
+  });
+
+  it('says so when the person used the subscription in no session of the period', async () => {
+    await world((w) => [person(w.me.id, [])], `/subscriptions/usage/${SUB}/people/${UNVERIFIED}`);
+    expect(await screen.findByTestId('subusage.sessions.none')).toBeInTheDocument();
+    expect(screen.queryByTestId('subusage.session')).toBeNull();
   });
 
   it("names a session's task by its key on a cold start, after a late switch (WM-06)", async () => {

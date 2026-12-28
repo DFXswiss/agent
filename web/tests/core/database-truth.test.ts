@@ -68,6 +68,48 @@ const MAP_RE =
 /** The methods of a list that call what they are given at once and keep nothing of it. */
 const AT_ONCE = /^(every|filter|find|findIndex|findLast|flatMap|forEach|map|reduce|some|sort|toSorted)$/;
 
+/** Those of them that also use nothing of what the callback gives but whether it is true. */
+const GIVES_NOTHING = /^(every|filter|find|findIndex|findLast|forEach|some)$/;
+
+/** Whether the value of `node` goes nowhere: it is a statement of its own, or what a callback of a list gives to a method
+ *  that keeps nothing of it. */
+function dropped(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isExpressionStatement(parent) || ts.isVoidExpression(parent)) return true;
+  if (ts.isParenthesizedExpression(parent)) return dropped(parent);
+  // `ready && all.add(row)`, `first ? all.add(row) : all.add(other)`
+  const chosen =
+    (ts.isBinaryExpression(parent) &&
+      parent.right === node &&
+      [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(
+        parent.operatorToken.kind,
+      )) ||
+    (ts.isConditionalExpression(parent) && parent.condition !== node);
+  if (chosen) return dropped(parent);
+  const callback = ts.isReturnStatement(parent) ? ts.findAncestor(parent, ts.isFunctionLike) : parent;
+  if (callback === undefined || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return false;
+  const call = callback.parent;
+  return (
+    ts.isCallExpression(call) &&
+    ts.isPropertyAccessExpression(call.expression) &&
+    GIVES_NOTHING.test(call.expression.name.text)
+  );
+}
+
+/** Whether `use`, a collection or what gives it again, only reads or fills it where it stands. */
+function usedUp(use: ts.Node): boolean {
+  const walked = (node: ts.Node) =>
+    (ts.isForOfStatement(node.parent) && node.parent.expression === node) || ts.isSpreadElement(node.parent);
+  const { parent } = use;
+  if (ts.isParenthesizedExpression(parent)) return usedUp(parent);
+  if (!ts.isPropertyAccessExpression(parent) || parent.expression !== use) return walked(use) || dropped(use);
+  // an iterator holds its collection
+  if (/^(entries|keys|values)$/.test(parent.name.text)) return walked(parent.parent);
+  if (!/^(add|set)$/.test(parent.name.text)) return true;
+  // `add` and `set` give the collection itself
+  return ts.isCallExpression(parent.parent) && parent.parent.expression === parent && usedUp(parent.parent);
+}
+
 /** Whether `use` of a collection only reads or fills it in place, in the function `inside` or in a callback that a
  *  method of a list calls at once; every other use may keep it. */
 function inPlace(use: ts.Identifier, inside: ts.Node): boolean {
@@ -77,12 +119,7 @@ function inPlace(use: ts.Identifier, inside: ts.Node): boolean {
     if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
     if (!AT_ONCE.test(call.expression.name.text)) return false;
   }
-  const walked = (node: ts.Node) =>
-    (ts.isForOfStatement(node.parent) && node.parent.expression === node) || ts.isSpreadElement(node.parent);
-  const { parent } = use;
-  if (!ts.isPropertyAccessExpression(parent)) return walked(use);
-  // an iterator holds its collection
-  return !/^(entries|keys|values)$/.test(parent.name.text) || walked(parent.parent);
+  return usedUp(use);
 }
 
 /** Whether `node`, the type or the value of a variable of a function, is a collection that ends with the function. */
@@ -268,6 +305,14 @@ describe('the frontend shows what the database holds', () => {
     'function list() { const all = new Set<Subscription>(); return all.values(); }',
     'function list() { const all = new Set<Subscription>(); return () => all.size; }',
     'let last: unknown;\nfunction list() { const all = new Set<Subscription>(); last = { all }; }',
+    // `add` and `set` give the collection they fill
+    'function list(row: Subscription) { const all = new Set<Subscription>(); return all.add(row); }',
+    'let last: unknown;\nfunction list(row: Subscription) { const all = new Map<string, Subscription>(); last = all.set(row.id, row); }',
+    'function list(row: Subscription) { const all = new Set<Subscription>(); const same = all.add(row); return same; }',
+    'function list(row: Subscription) { const all = new Set<Subscription>(); return all.add(row).add(row); }',
+    'function list(row: Subscription) { const all = new Set<Subscription>(); return all.add(row).values(); }',
+    'function list(rows: Subscription[]) { const all = new Set<Subscription>(); return rows.map((row) => all.add(row)); }',
+    'function list(row: Subscription) { const all = new Set<Subscription>(); return row.primary && all.add(row); }',
     'function Card() { const all = useRef(new Map<string, Subscription>()); return all; }',
   ])('finds an opened subscription that is held: %s', (text) => {
     expect(held(text)).toHaveLength(1);
@@ -282,6 +327,10 @@ describe('the frontend shows what the database holds', () => {
     'function count(all: ReadonlyMap<string, Subscription>) { return all.size; }',
     'function count(rows: Subscription[]) { const all = new Map<string, Subscription>(); for (const row of rows) all.set(row.id, row); return all.size; }',
     'function ids(rows: Subscription[]) { const all: Set<Subscription> = new Set(); rows.forEach((row) => all.add(row)); return [...all.values()].map(({ id }) => id); }',
+    'function count(row: Subscription) { const all = new Set<Subscription>(); return all.add(row).add(row).size; }',
+    'function count(row: Subscription) { const all = new Set<Subscription>(); all.add(row).add(row); return all.size; }',
+    'function count(row: Subscription) { const all = new Set<Subscription>(); row.primary && all.add(row); return all.size; }',
+    'function ids(row: Subscription) { const all = new Set<Subscription>(); return [...all.add(row)].map(({ id }) => id); }',
   ])('finds none where nothing is held: %s', (text) => {
     expect(held(text)).toEqual([]);
   });

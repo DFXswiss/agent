@@ -17,6 +17,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -616,6 +617,29 @@ def test_pull_requests_that_wait_hide_no_finished_older_one(
     assert owner_requests(checkpoints) == [("owner", unlinked.key_of(sha_of(HEAD), 1), "queued")]
 
 
+def test_a_write_that_lets_it_pass_decides_a_left_alone_one_again_at_once(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any]
+) -> None:
+    """`hubdecide.again` after such a write (a setting, a rule, the switch, a merge owner) frees the pull requests this
+    path left alone as well: of the repository it names, else every one. Red without `unlinked.forget`: they waited
+    `unlinked.LEFT_SECONDS`."""
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    copies(checkpoints, owner_role, WAITING)
+    assert hub_pass(checkpoints) == 0
+    repo, _number = pull_of(checkpoints)
+    hubdecide.again(repo=UUID(int=1))
+    assert len(unlinked.LEFT) == unlinked.PER_PASS  # another repository: nothing freed
+    hubdecide.again(repo=repo)
+    assert unlinked.LEFT == {}
+    hubdecide._UNLINKED_AFTER.clear()  # the same window as the first pass
+    assert hub_pass(checkpoints) == 0
+    assert len(unlinked.LEFT) == unlinked.PER_PASS  # the same ones decided again at once, on the same build
+    hubdecide.again(every=True)
+    assert unlinked.LEFT == {}
+
+
 def nobodys(checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], numbers: range) -> None:
     """A member's task pushed to the pull requests `numbers` of the scene's repository: they are nobody's."""
     repo, _number = pull_of(checkpoints)
@@ -740,6 +764,25 @@ def test_the_setting_is_read_by_a_member_and_changed_by_an_admin(checkpoints: Ch
     assert [tuple(row) for row in rows] == [("false", "true"), ("true", "false")]
     status, read = error(scene_.reader.browser.get(owners_path(checkpoints) + "?limit=1"))
     assert (status, read["total"], len(read["owners"])) == (200, 1, 1)
+
+
+def test_a_change_of_the_owners_decides_what_waited_again_at_once(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A person named or no longer named may let a waiting link or pull request pass: after the commit the links and
+    pull requests left alone are freed and the sweep is woken (`hubdecide.again`); a save that changes nothing wakes
+    nothing."""
+    woken: list[str] = []
+    monkeypatch.setattr(hubdecide, "wake", woken.append)
+    now = checkpoints.outbox.desk.hub.clock()
+    hubdecide._remember(("wg", 9, "left-alone"), now, now, (UUID(int=2), 9))
+    unlinked._leave((UUID(int=2), 9), now, now)
+    assert put(checkpoints, checkpoints.scene.admin.id, True)[0] == 200
+    assert (hubdecide.TRIED, unlinked.LEFT, woken) == ({}, {}, [hubdecide.JOB])
+    unlinked._leave((UUID(int=2), 9), now, now)
+    woken.clear()
+    assert put(checkpoints, checkpoints.scene.admin.id, True)[0] == 200  # unchanged: nothing written
+    assert (len(unlinked.LEFT), woken) == (1, [])
 
 
 def test_a_session_changes_no_owner(checkpoints: Checkpoints) -> None:

@@ -1,5 +1,6 @@
 """U-HUB-tasks (ADR-1191, contracts/changes/org-tasks-list.md): every request of `GET /v1/orgs/{org}/tasks` answers
-within 100 ms in the hub's process, on a real PostgreSQL.
+within 100 ms in the hub's process, on a real PostgreSQL (the test marked `timing`), and the list of one task state
+reads its attention records from their index alone (the test of every run, on `PLAN_TASKS` tasks, judging no time).
 
 Volume (synthetic, written as the superuser without the triggers): `TASKS` tasks of the measured organization in
 `WORKGROUPS` workgroups, half of them in one and none in the last, and as many tasks of another organization; each task
@@ -46,6 +47,8 @@ WARM = 2
 WORKGROUPS = 450
 READABLE = 400
 TASKS = 100_000
+PLAN_TASKS = 10_000
+"""Tasks of each organization in the test of every run: enough that the planner chooses the index as at `TASKS`."""
 _ID = "('0193{kind}-0000-7000-8000-' || lpad(to_hex({value}), 12, '0'))::uuid"
 WG, TASK, SESSION, EVENT, TOPIC, PERSON, LINK = (_ID.replace("{kind}", f"c00{index}") for index in range(7))
 VOLUME = f"""
@@ -150,6 +153,20 @@ def seed(database: HubDatabase, values: dict[str, Any]) -> None:
     with database.admin() as admin:
         for statement in VOLUME.split(";"):
             admin.execute(statement, values if "%" in statement else None)
+
+
+def volume_of(desk: Desk, tasks: int) -> dict[str, Any]:
+    """The values of `VOLUME` for the persons of `desk` with `tasks` tasks in each of the two organizations."""
+    return {
+        "org": desk.org,
+        "writer": desk.scene.writer.id,
+        "reader": desk.scene.reader.id,
+        "few": desk.scene.admin.id,
+        "now": desk.hub.clock(),
+        "workgroups": WORKGROUPS,
+        "readable": READABLE,
+        "tasks": tasks,
+    }
 
 
 def _filters(wg: str) -> dict[str, dict[str, Any]]:
@@ -259,6 +276,14 @@ def reads_the_records_from_the_index(database: HubDatabase, desk: Desk) -> None:
     assert "Index Only Scan using task_attention_org_reason" in planned.plans[0], planned.plans[0]
 
 
+def test_the_list_of_one_task_state_reads_the_attention_records_from_their_index_alone(
+    desk: Desk, migrated_db: HubDatabase
+) -> None:
+    seed(migrated_db, volume_of(desk, PLAN_TASKS))
+    quiet(migrated_db, *SEEDED)  # its VACUUM is what lets the index answer without the table
+    reads_the_records_from_the_index(migrated_db, desk)
+
+
 @pytest.mark.timing
 def test_every_page_of_the_organization_s_list_answers_within_100_ms(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
@@ -266,17 +291,7 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     writer, reader = desk.scene.writer, desk.scene.reader
-    values = {
-        "org": desk.org,
-        "writer": writer.id,
-        "reader": reader.id,
-        "few": desk.scene.admin.id,
-        "now": desk.hub.clock(),
-        "workgroups": WORKGROUPS,
-        "readable": READABLE,
-        "tasks": TASKS,
-    }
-    seed(migrated_db, values)
+    seed(migrated_db, volume_of(desk, TASKS))
     quiet(migrated_db, *SEEDED)
     path = f"/v1/orgs/{desk.org}/tasks"
     timer = Timer(desk.hub.app.middleware_stack)  # before the first request at this volume

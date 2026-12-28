@@ -19,8 +19,10 @@ from agent_hub.subscriptions.jobs import name_unaddressed
 from tests.platform.hub import subscription_addresses as scenes
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
-from tests.platform.hub.subscriptions.test_org_owned import _created, _first_key, _online
+from tests.platform.hub.subscriptions.test_org_owned import _online
 from tests.platform.hub.subscriptions.test_subscription_address import (
+    _keyed,
+    _org_created,
     _reasons,
     _record,
     _released,
@@ -29,6 +31,7 @@ from tests.platform.hub.subscriptions.test_subscription_address import (
     _sig,
     _wrote,
 )
+from tests.platform.kind_cases import each_kind
 
 
 @pytest.fixture(autouse=True)
@@ -43,12 +46,12 @@ def _cleared(studio: Studio, record: str) -> None:
         addresses.clear(connection, UUID(record), studio.hub.clock())
 
 
-def _measuring(desk: Any) -> tuple[Studio, str]:
-    """An organization's subscription no address of the organization is stored of, and its one online device, which the
-    hub elects to measure it."""
+def _measuring(desk: Any, kind: str) -> tuple[Studio, str]:
+    """An organization's subscription of `kind` no address of the organization is stored of, and its one online device,
+    which the hub elects to measure it."""
     studio = Studio(desk)
-    _first_key(studio)
-    ours = _created(studio)
+    _keyed(studio)
+    ours = _org_created(studio, kind)
     _cleared(studio, ours)
     _released(studio, ours, studio.org)
     _online(studio, studio.scene.device)
@@ -82,13 +85,14 @@ def _stored(
     return client.put(f"/v1/device/subscriptions/{record}/addresses", json=body)
 
 
-def test_the_measuring_device_stores_the_address_and_every_member_reads_it(desk: Any) -> None:
-    studio, ours = _measuring(desk)
+@each_kind()
+def test_the_measuring_device_stores_the_address_and_every_member_reads_it(desk: Any, subscription_kind: str) -> None:
+    studio, ours = _measuring(desk, subscription_kind)
     scene = studio.scene
     assert _shared(scene.reader, ours) is None
     entry = _entry(studio, ours)
     assert (entry["kind"], entry["version"], entry["sealed"], entry["due"]) == (
-        "claude_subscription",
+        subscription_kind,
         1,
         [],
         [studio.org],
@@ -107,8 +111,9 @@ def test_the_measuring_device_stores_the_address_and_every_member_reads_it(desk:
     assert _entry(studio, ours)["due"] == [studio.org]
 
 
-def test_only_the_device_that_measures_the_owner_reads_and_writes(desk: Any) -> None:
-    studio, ours = _measuring(desk)
+@each_kind()
+def test_only_the_device_that_measures_the_owner_reads_and_writes(desk: Any, subscription_kind: str) -> None:
+    studio, ours = _measuring(desk, subscription_kind)
     scene = studio.scene
     item = _sealed(studio, ours)
     assert _asked(studio, scene.other_device, studio.org).status_code == 404
@@ -127,10 +132,13 @@ def test_only_the_device_that_measures_the_owner_reads_and_writes(desk: Any) -> 
     assert _reasons(studio, ours) == [("written",), ("login",)]
 
 
-def test_the_measuring_device_stores_the_owners_address_of_a_record_from_before(desk: Any, owner: Any) -> None:
+@each_kind()
+def test_the_measuring_device_stores_the_owners_address_of_a_record_from_before(
+    desk: Any, owner: Any, subscription_kind: str
+) -> None:
     # a record stored before the rule carries the mark of the migration instead of its address: due for the device's
     # next round, named by the hourly job until then, and never without an address again afterwards
-    studio, ours = _measuring(desk)
+    studio, ours = _measuring(desk, subscription_kind)
     scenes.legacy(owner, ours)
     entry = _entry(studio, ours)
     assert (entry["address"], entry["owner_due"]) == (None, True)
@@ -161,12 +169,15 @@ class _Platform:
         return (user, role) == (self.operator, addresses.OPERATOR)
 
 
-def test_a_pooled_record_reaches_every_organization_the_pool_is_granted_to(desk: Any) -> None:
+@each_kind()
+def test_a_pooled_record_reaches_every_organization_the_pool_is_granted_to(desk: Any, subscription_kind: str) -> None:
     # the operator's pool in an organization the operator is no member of: before section 6d nobody could store its
     # address there
     studio = Studio(desk)
     operator = str(uuid7())
-    pooled, private = _record(studio, operator, "user"), _record(studio, operator, "user", "openai_subscription")
+    pooled = _record(studio, operator, "user", subscription_kind)
+    # the control: another record of the operator, which is not in the pool
+    private = _record(studio, operator, "user", subscription_kind)
     _released(studio, pooled, operator, pool=True, orgs=[])
     refused = str(uuid7())
     platform: Any = _Platform(operator, {studio.org: True, refused: False})

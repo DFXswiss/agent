@@ -82,6 +82,9 @@ GOING: tuple[tuple[dict[str, Any], timedelta], ...] = (
 )
 """What still goes a minute and hours after a fix was given."""
 AGAIN: dict[str, Any] = {"ci": "pending", "light_ran": True}
+CHECKED = ("review_2", "fix_checks", RETRY)
+UNSEEN = ("read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet")
+"""Why the coordinator has not read the checks of a head."""
 
 
 class Wait(NamedTuple):
@@ -132,10 +135,18 @@ WAITS: tuple[Wait, ...] = (
         Wait(delivered(_given("fix_checks")), {"ci": "failure", **more}, later, ("review_1", "fix_checks", RETRY))
         for more, later in GOING
     ),
-    # the checks of the head are pending again while the fix of a red one runs, or cannot be read
+    # and so does the re-run of a red check, which comes before the first Review 1 like its fix
+    Wait(delivered(_given(RETRY)), {"ci": "failure", "rerun": ((5, 1),)}, kinds=("review_1", RETRY)),
+    # the checks of the head are pending again while the fix of a red one runs
     *(
-        Wait(delivered(_given("fix_checks")), {**AGAIN, "wait": why}, MINUTE, ("review_2", "fix_checks", RETRY))
-        for why in (("checks_pending", None, ()), ("light_missing", None, ()), ("read_failed", "http_502", ()))
+        Wait(delivered(_given("fix_checks")), {**AGAIN, "wait": (why, None, ())}, MINUTE, CHECKED)
+        for why in ("checks_pending", "light_missing")
+    ),
+    # the coordinator has not read them, so they count as pending to it whatever GitHub shows
+    *(
+        Wait(state, {**AGAIN, "wait": (why, None, ())}, MINUTE, CHECKED)
+        for why in UNSEEN
+        for state in (State(), delivered(_given("fix_checks")))
     ),
     *(Wait(delivered(_given("conflict")), {"mergeable": "unknown", **more}, later) for more, later in GOING[1:]),
 )
@@ -190,8 +201,25 @@ def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_
                 assert held is not True, (at, reason, own, kind)
     named = {"no_change_yet", "change_unread", "turn_open", "work_running", "review_running", "auto_fix"}
     named |= {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "person_asked", "checks_pending"}
-    named |= {"light_missing", "read_failed"}
+    named |= {"light_missing", "rerun_pending", *UNSEEN}
     assert seen >= named
+
+
+@pytest.mark.parametrize("why", UNSEEN)
+@pytest.mark.parametrize("at", ["checks", "observe", "fixing"])
+def test_checks_the_coordinator_has_not_read_are_neither_red_nor_green_to_it(at: str, why: str) -> None:
+    """GitHub showed a red check for hours that no read of the coordinator had brought: it could order nothing of it."""
+    one = Standing(NOW, at, why)
+    assert [kind for kind in WANTS if one.held(kind, HEAD, lambda fact: True)] == ["review_2", "fix_checks", RETRY]
+
+
+def test_the_re_run_of_a_red_check_holds_the_first_review_as_long_as_it_is_red() -> None:
+    """The review comes once the check runs again, or is no longer red."""
+    one = Standing(NOW, "rerun", "rerun_pending", None, HEAD, machine.RERUN, NOW)
+    said = [one.held("review_1", HEAD, {LIGHT_RED: red}.get) for red in (True, False, None)]
+    assert said == [True, False, None]
+    assert one.held("review_1", HEAD, lambda fact: True, leads=False) is None
+    assert Standing(NOW, "rerun", "checks_pending", None, HEAD, machine.RERUN, NOW).held("review_1", HEAD) is False
 
 
 def test_while_the_hub_does_not_lead_only_a_job_holds_an_order_and_nothing_is_free() -> None:
@@ -347,6 +375,8 @@ def test_a_running_fix_holds_the_orders_the_state_of_the_head_says(reason: str) 
     """Of what no kept row says the case is not judged, and of work that may not be the fix's never explained."""
     sure = None if reason == "work_running" else True
     for (own, kind), fact in parity_waits.BESIDE_FIX.items():
+        if own == machine.RERUN:  # a step of its own, in the test above
+            continue
         one = Standing(NOW, "fixing", reason, None, HEAD, own)
         asked: list[str] = []
 
@@ -509,6 +539,57 @@ def test_a_row_without_a_number_is_of_the_newest_pull_request() -> None:
     assert _told(beside) == [(0, "observe", None)]
     # a job of a head the pull request never had is of another one with that number
     assert _told(_of((0, "review_1", {"job": "review_1", "head": OTHER, "number": 7}))) == []
+
+
+SHARED: dict[str, tuple[list[tuple[float, str, dict[str, Any]]], tuple[tuple[float, ...], ...], int | None]] = {
+    # rows, links, and whose the job of the last row is; None: nobody knows it
+    "the newest one had the head": ([(5, "review_1", JOB)], ((7, -90), (8, -80)), 8),
+    "the newer one was linked only later": ([(5, "review_1", JOB)], ((7, -90), (8, 6)), 7),
+    "another task could drive the newest one": ([(5, "review_1", JOB)], ((7, -90), (8, -80, -70)), None),
+    "the newest one was handed back": (
+        [(4, "handed_back", {"number": 8}), (5, "review_1", JOB)],
+        ((7, -90), (8, -80)),
+        None,
+    ),
+    # Review 2 of #3766: the task may have taken either of them again
+    "both were handed back": (
+        [(3, "handed_back", {"number": 7}), (4, "handed_back", {"number": 8}), (5, "review_1", JOB)],
+        ((7, -90), (8, -80)),
+        None,
+    ),
+    "both were handed back, and a number says it": (
+        [(3, "handed_back", {"number": 7}), (4, "handed_back", {"number": 8}), (5, "review_1", {**JOB, "number": 7})],
+        ((7, -90), (8, -80)),
+        7,
+    ),
+    "a number says it": ([(5, "review_1", {**JOB, "number": 7})], ((7, -90), (8, -80)), 7),
+    # the newest one of the task, which had another head: one of the two others had this one's
+    "neither is the newest one": ([(5, "review_1", JOB)], ((7, -90), (8, -80), (9, -70)), None),
+}
+
+
+@pytest.mark.parametrize("name", SHARED)
+def test_whose_a_row_is_that_names_a_shared_head_is_the_same_for_each_that_had_it(name: str) -> None:
+    """Before, each pull request with the head took the job and the wait after it for its own."""
+    rows, links, owner = SHARED[name]
+    kept = [Row(NOW + at * MINUTE, step, **more) for at, step, more in rows]
+    linked = [(int(n), NOW + at * MINUTE, NOW + o[0] * MINUTE if o else None) for n, at, *o in links]
+    job = ("review_1", HEAD, NOW + 5 * MINUTE)
+    for number, other in ((7, 8), (8, 7)):
+        drive = Drive.of(kept, number, (HEAD,), linked, beside={HEAD: {other}})
+        own = () if owner != number else (job,)
+        assert (drive.jobs, drive.unclear) == (own, (job,) if owner is None else ())
+        last = drive.at(NOW + 5 * MINUTE)
+        assert (last is not None and last.step == "review_1") is (owner == number)
+        assert (last is not None and last.step == UNREAD) is (owner is None)
+        gave = parity_waits.gave([drive], "review_1", HEAD, NOW, NOW + 9 * MINUTE)
+        assert gave is (None if owner is None else owner == number)
+
+
+def test_a_job_no_session_got_yet_is_told_once() -> None:
+    drive = _of((5, "review_1", JOB), (9, "review_1", {**JOB, "reason": "undelivered"}), (12, "review_1", JOB))
+    assert drive.jobs == tuple(("review_1", HEAD, NOW + at * MINUTE) for at in (5, 12))
+    assert drive.unclear == ()
 
 
 BACK: tuple[float, str, dict[str, Any]] = (10, "handed_back", {})

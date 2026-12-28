@@ -850,10 +850,8 @@ a few seconds after the job's end: the web reads a missing one again ("Reload", 
   in `hub.row_history`, rule E-66) and reads it with its time and `stale` like every sample (`agent_hub.monitoring.vm_queue`).
   A device that
   never reported one has no queue: the display says "not available", never "nobody waiting".
-- The display: the table "Queue" per device for platform admins (one row per kind: number waiting, enqueued from - to,
-  longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs
-  (`GET /v1/platform/fleet?part=queue`, `03-api.md` §4.11);
-  the web component is `web/src/ui/vm-queue/VmQueue.tsx`.
+- The display for platform admins: the numbers and reasons per kind on the page of a device of the platform overview (`06-web.md`, `/platform/fleet/:device`).
+  The single starts with task, size, reason and since are named by `GET /v1/platform/fleet?part=queue` (`03-api.md` §4.11); no page of the web client lists them.
 - The queue is display only: the scheduler no longer reads it (ADR-819 §4, `03-api.md` §4.6.2).
   A device whose work
   starts wait is not passed over; its load score is the only signal of the placement.
@@ -1295,16 +1293,23 @@ Per device the overview names the starts waiting on it for a VM with their reaso
 A report, sample or queue older than 60 s is shown as not known, never as idle or zero.
 The head and pull request of a CI check reach only a reader who is an active member of its organization (`ci_pulls`), from the hub's own record of that organization's pull requests (E-93); nothing is read from a device or GitHub within the request.
 
-**One state, one load figure, the charts** (ADR-3035, contracts/changes/FLEET-STATE.md).
+**One state, one figure of the free capacity, the charts** (ADR-3035, contracts/changes/FLEET-STATE.md, contracts/changes/FLEET-FREE-CAPACITY.md).
 Every device has exactly one state (`status.state`): `offline` before `paused` before `restricted` before `online`; `restricted` names an online, open device the hub limits (capacity warning, runner below the minimum version, a device state other than `active`, a newest sample that says it is not reachable).
 Failed starts are no reason of a state (§1.2, "VM lifecycle failures are no host health"): the hub's count of them (`start_failures`) is a detail of the scheduling, shown apart from the state, and changes neither `status` nor `summary.states`.
 `status.reasons` names every reason that applies, also what a state of higher precedence hides, and `summary.states` counts the devices per state, adding up to `summary.devices`.
 Every device has one load figure (`load_use.pct`): 100 less the free figure the hub stores with each load measurement, the smallest of the CPU, memory and disk shares (ADR-2020 D-2020-15), rounded up; null without a figure, never a fallback to the CPU and memory alone.
-The CPU, memory and disk figures of a device, its hardware sizes, the charts of its CPU, memory, disk and load and its VMs in their groups belong to its own page.
-The overview shows per device its state, its one load figure, its last contact, its active work and the count of its VMs per group, and above the devices the charts of the whole platform.
+The pages show what is free, never the use: `load_use.free_pct` = 100 less that figure per device, and `free` for the whole platform.
+`free` is the newest computed 300-s step of the platform's chart: per device the averaged figure of the resource it has least of left (CPU, memory or disk), weighted by its CPU cores, taken from 100.
+The free percentages of the platform and of each device lie in the stored steps as the pages show them (KONZEPT E-101): the database writes them with every step the job stores (hub migration `20261228174450_fleet_step_free`), and the head figure and both charts read them.
+The background build of the stored answer reads it (`agent_hub.platform.fleet_series.newest_free`); it is null while the newest step ended more than 15 minutes before, so a pass that stands still shows as no measurement, never as 0 % free or as an older value.
+`summary.usable` counts the devices usable by their state alone: the `online` ones and those `restricted` by `capacity_low` alone (`agent_hub.platform.fleet_state.usable`).
+A device whose starts keep failing still counts, since failed starts are no reason of a state.
+The CPU, memory and disk figures of a device, its hardware sizes, the charts of what is free of it and of its CPU, memory and disk and its VMs in their groups belong to its own page.
+The overview shows per device its state, its free capacity, its last contact, its active work and the count of its VMs per group, and above the devices the free capacity and the charts of the whole platform.
 The charts read only stored steps: the job `monitoring.fleet_steps` (every 300 s, `agent_hub.platform.fleet_steps`) sums each runner device's load measurements per step of 300, 1800, 7200 and 21600 s (`hub.fleet_device_step`) and the platform's per step (`hub.fleet_platform_step`).
 A platform step holds the load figure averaged per device and weighted by its CPU cores, how many devices were measured, and the CPU core-hours the sessions and work VMs measured (the runner usage's term, ADR-477).
 Each measurement's load figure is rounded up to a whole percent before it is added, as the device table rounds it (`agent_hub.scheduler.load.use_pct`), and the step averages those exactly, so table and chart agree.
+The averages of both charts show one decimal place, a half of the use rounded up (28.25 % in use reads 28.3, 71.7 % free), so use and free share add up to 100.
 Each pass recomputes the last hour, catches up at most six hours after a standstill and back-fills one 21600-s step backwards, down to the oldest measurement or the start of the rollups' 90 days; a step it has not computed is served as such, never as zero.
 Work a 5-minute rollup takes in later reaches its steps too.
 The rollup pass marks every 21600-s step but the current one whose rollups of sessions and work VMs it wrote (`hub.fleet_work_mark`), last in the transaction in which it writes them and prunes their raw samples, so the mark lasts when the samples are gone.
@@ -1314,6 +1319,7 @@ It recomputes the platform steps of each marked step it computed before that end
 It takes a mark in only up to the count of marks it read, right before it moves its cursor, so a mark set again while it computes stays open; no mark is deleted.
 The pass recomputes the current step with the last hour anyway; `hub.fleet_step_cursor.received_through` is no longer used.
 A step recomputed once more (`redo_before`, set by hub migration `20261227221157_fleet_step_late_and_redo` for the rounded figure) goes one 21600-s step per pass backwards and stays computed meanwhile.
+Hub migration `20261228174450_fleet_step_free` fills the free percentages of every stored step a range can show, while the hub is stopped, and sets it once more for the older steps, so the charts have no gap after the release.
 That redo recomputes the load alone, from the measurements, which are kept without a bound; a stored step keeps its work and, at every length, exactly the cores it was computed with, also none.
 No pass replaces the work of a step that starts less than 300 s after the start of the rollups' 90 days: its rollups may be pruned completely or in part.
 The central executors' hosts count for neither, also one removed since.

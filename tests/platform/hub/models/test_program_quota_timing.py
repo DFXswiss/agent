@@ -193,7 +193,7 @@ def _org_holds_the_record(keys: Keys) -> None:
     from tests.platform.hub.models.test_org_program_records import _further  # noqa: PLC0415
     from tests.platform.hub.models.test_review_child_org import _pinned_main  # noqa: PLC0415
 
-    _pinned_main(keys)
+    _pinned_main(keys, crossing=True)  # the writer has a login of the family as well
     _further(keys)  # a second one, whose readings name it by its ID
     keys.online(keys.device)
 
@@ -202,13 +202,14 @@ def _org_holds_the_record(keys: Keys) -> None:
 def readers(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
     """The volume of `_estate` around the writer's own login and a session pinned to it, and - not on the base - the
     organization's record with a session on it, loaded as the fixture's setup (`statement_budget.fixture_setup`): its
-    bulk loads are test data, never a call of the hub."""
+    bulk loads are test data, never a call of the hub. The session on the organization's record is placed before the
+    writer has a login of their own, which would serve it first."""
     with statement_budget.fixture_setup("readers"):
         keys.bill.meter.subscribe(keys.bill.scene.writer)
-        _record(keys, "subscription")
-        _estate(keys, owner, _pinned(keys, "subscription"))
         if not BEFORE:
             _org_holds_the_record(keys)
+        _record(keys, "subscription")
+        _estate(keys, owner, _pinned(keys, "subscription"))
         quiet(migrated_db, *SEEDED)
 
 

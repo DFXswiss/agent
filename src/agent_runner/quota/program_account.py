@@ -9,6 +9,8 @@ account to the hub only as `account_ref`, and the hub compares it with records o
   person who signed in. Both parts are needed: the members of a team share one account ID, and each member has a quota
   of its own. None for a record that names no account or no address, which is then never compared. Nothing is asked of
   the provider: both parts are in the record.
+- `account_of(body)`: that account ID alone, which the clients that open two records compare as well
+  (`agent_platform.orgsubs`).
 - `address_of(body)`: that address: the one the access token names (`token_address`), else the `email` the record keeps
   (a token that names none, a logged-out login).
 - `token_address(token)`: the address in the payload of the token, a JWT that is only read - the record holding it was
@@ -96,7 +98,8 @@ def plan_of(body: Mapping[str, object]) -> str | None:
     return plan if isinstance(plan, str) and PLAN.fullmatch(plan) else None
 
 
-def _account(body: Mapping[str, object]) -> str | None:
+def account_of(body: Mapping[str, object]) -> str | None:
+    """The account ID of an opened login (module docstring), None for one that names none."""
     account = body.get("account_id")
     if account is None:  # a token pasted by its owner: the record names no account
         account = _named(body, "chatgpt_account_id")
@@ -110,7 +113,7 @@ def was_logged_in(body: Mapping[str, object]) -> bool:
 
 def other_account(previous: Mapping[str, object], fields: Mapping[str, object]) -> bool:
     """The login `fields` is of another account than the one the record `previous` held (module docstring)."""
-    address, account, new = address_of(previous), _account(previous), _account(fields)
+    address, account, new = address_of(previous), account_of(previous), account_of(fields)
     if address is not None and address.casefold() != (address_of(fields) or "").casefold():
         return True
     return account is not None and new is not None and account != new
@@ -118,7 +121,7 @@ def other_account(previous: Mapping[str, object], fields: Mapping[str, object]) 
 
 def ref_of(body: Mapping[str, object]) -> str | None:
     """The account's reference of an opened login (module docstring), None without an account or an address."""
-    account, address = _account(body), address_of(body)
+    account, address = account_of(body), address_of(body)
     if account is None or address is None:
         return None
     return hashlib.sha256(f"{PREFIX}{account}:{address.lower()}".encode()).hexdigest()

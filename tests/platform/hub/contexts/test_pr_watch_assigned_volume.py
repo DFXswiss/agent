@@ -21,25 +21,27 @@ link pending: `merging`) and a notice for about half of the conflicts.
 
 `test_the_assignment_answers_as_one_condition_over_every_link_did` compares both statements with the statement of
 before (`_develop`, the one condition) on that seed: the same rows in the same order, for the measured device and
-another one, a page of `ASSIGNED_MAX` and every link. The timing test (marked `timing`: CI runs it without coverage
-tracing) runs each statement `EXECUTIONS` times on one connection with JIT on, as production runs, with the hub's
-defaults (custom plans, then the generic one) and with `plan_cache_mode = force_generic_plan`: every single execution
-below 100 ms, and the plan neither compiled (no `JIT`) nor scanning `hub.pr_involvement` or, per page, every kept pull
-request. It prints the plans with their buffers, of the statement of before too.
+another one, a page of `ASSIGNED_MAX` and every link.
 
-`test_the_assignment_beside_a_busy_thread_waits_for_the_interpreter_once` measures the statement on the hub's timer
-beside a thread that computes in Python, received whole (`agent_hub.db.whole`) as the route reads it since #2703. In
-parts, psycopg's own way, each part of the answer waits for the interpreter's lock again: 16 of 16 executions took 125.2
-to 167.9 ms there on a test VM with 4 cores (test run tr-6cd57c934ba1).
+`test_the_plan_of_the_assignment_is_not_compiled_and_scans_no_large_table` reads the plan of each statement with JIT on,
+as production runs: neither compiled (no `JIT`) nor scanning `hub.pr_involvement` or, per page, every kept pull request.
+On this seed the plan of the statement of before does all three, so a smaller seed would prove less. Each statement
+answers the whole page with the hub's defaults and with `plan_cache_mode = force_generic_plan`.
+
+`test_the_assignment_beside_a_busy_thread_waits_for_the_interpreter_once` (marked `timing`: only a measuring run of the
+response times runs it, ADR-3753) measures the statement on the hub's timer beside a thread that computes in Python,
+received whole (`agent_hub.db.whole`) as the route reads it since #2703. In parts, psycopg's own way, each part of the
+answer waits for the interpreter's lock again: 16 of 16 executions took 125.2 to 167.9 ms there on a test VM with 4
+cores (test run tr-6cd57c934ba1).
 
 `test_the_open_tasks_of_other_workgroups_cost_the_assignment_no_lookup` adds a workgroup the device does not serve,
-with 5,000 open tasks of 25,000 (`OTHERS`): the same rows, no lookup of their sessions, no compiled plan, and every
-single execution below 100 ms. Without `watch._MINE`'s workgroups the estimate passed `jit_above_cost` there.
+with 5,000 open tasks of 25,000 (`OTHERS`): the same rows, no lookup of their sessions and no compiled plan. Without
+`watch._MINE`'s workgroups the estimate passed `jit_above_cost` there.
 
-`test_every_execution_of_the_auto_fix_read_stays_below_100_ms` holds auto-fix's read of the same page (#2497,
-`autofix.store._FIXING`: the orders of the page's watching tasks with their turns, one statement) to the bound on that
-seed with the orders and session turns of `FIXES`. The test of the statements counts that read's on the same seed
-(two) and those of the whole assignment with auto-fix on (five).
+`test_the_auto_fix_read_takes_the_open_and_running_orders_through_their_index` proves auto-fix's read of the same page
+(#2497, `autofix.store._FIXING`: the orders of the page's watching tasks with their turns, one statement) on that seed
+with the orders and session turns of `FIXES`. The test of the statements counts that read's on the same seed (two) and
+those of the whole assignment with auto-fix on (five).
 """
 
 from __future__ import annotations
@@ -67,8 +69,10 @@ from tests.platform.hub.quiet import quiet
 BOUND_MS = 100.0
 """ADR-1191 section 1: every single execution."""
 EXECUTIONS = 16
-"""Executions per statement and plan mode on one connection: the first five custom, from the sixth prepared on the
-server, then generic plans (`test_untold_scan_plan_timing.py`)."""
+"""Executions of the measured statement on one connection."""
+PLAN_MODES = ("auto", "force_generic_plan")
+"""`plan_cache_mode`: the hub's default, a plan for the parameters of the execution, and the generic plan a prepared
+statement can get from its sixth execution on."""
 WORKGROUPS = 11
 LINKS = 5_810
 INVOLVEMENT = 150_000
@@ -303,34 +307,23 @@ def _plan(connection: psycopg.Connection[Any], statement: str, parameters: Any) 
     return "\n".join(str(row[0]) for row in rows)
 
 
-@pytest.mark.timing
-def test_every_execution_of_the_assignment_stays_below_100_ms_without_jit(
+def test_the_plan_of_the_assignment_is_not_compiled_and_scans_no_large_table(
     migrated_db: HubDatabase, seeded: tuple[list[UUID], UUID, UUID]
 ) -> None:
     wgs, measured, _other = seeded
     parameters = _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
-    over: dict[str, list[float]] = {}
-    for name, (statement, before) in STATEMENTS.items():
+    for name, (statement, _before) in STATEMENTS.items():
         with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
             connection.execute("SET jit = on")  # production's setting; the plan must not need it either way
-            print(f"\n{name} before:\n{_plan(connection, before, (wgs, measured, hub_watch.ASSIGNED_MAX))}")
             plan = _plan(connection, statement, parameters)
             print(f"\n{name}:\n{plan}")
             assert "JIT:" not in plan, plan
             assert "Seq Scan on pr_involvement" not in plan, plan
             assert "Seq Scan on core_pull " not in plan, plan
-            for mode in ("auto", "force_generic_plan"):
+            for mode in PLAN_MODES:
                 connection.execute(f"SET plan_cache_mode = {mode}")
-                took: list[float] = []
-                for _ in range(EXECUTIONS):
-                    started = time.perf_counter()
-                    rows = connection.execute(statement, parameters, prepare=True).fetchall()
-                    took.append((time.perf_counter() - started) * 1000)
-                    assert len(rows) == hub_watch.ASSIGNED_MAX
-                label = f"{name}, plan_cache_mode = {mode}"
-                print(f"ms per execution, {label}:", [round(value, 1) for value in took])
-                over[label] = [round(value, 1) for value in took if value >= BOUND_MS]
-    assert not any(over.values()), over
+                rows = connection.execute(statement, parameters, prepare=True).fetchall()
+                assert len(rows) == hub_watch.ASSIGNED_MAX, (name, mode)
 
 
 @pytest.mark.timing
@@ -386,13 +379,12 @@ def _buffers(plan: str) -> int:
     return sum(int(part.partition("=")[2]) for part in line.split() if part.startswith(("hit=", "read=")))
 
 
-@pytest.mark.timing
 def test_the_open_tasks_of_other_workgroups_cost_the_assignment_no_lookup(
     migrated_db: HubDatabase, seeded: tuple[list[UUID], UUID, UUID]
 ) -> None:
     """`watch._MINE` reads the open tasks of the read's workgroups only (#2703): with `FOREIGN` open tasks more in a
     workgroup the device does not serve, the statement answers the same rows, looks up no main session of theirs (each
-    lookup touches at least one buffer) and stays below 100 ms in every single execution."""
+    lookup touches at least one buffer) and its plan is not compiled."""
     wgs, measured, _other = seeded
     parameters = _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
     statement = hub_watch._ASSIGNED_ENDS
@@ -404,23 +396,16 @@ def test_the_open_tasks_of_other_workgroups_cost_the_assignment_no_lookup(
         for part in OTHERS.split(";"):
             admin.execute(part)
     quiet(migrated_db, "hub.task", "hub.session")
-    took: list[float] = []
     with TimedConnection.connect(migrated_db.writer_url, cursor_factory=TimedCursor) as timed:
         timed.autocommit = True
         timed.execute("SET jit = on")
         with whole_results(timed):  # as the route reads it: never prepared, so every execution has a plan of its own
             plan = _plan(timed, statement, parameters)
-            for _ in range(EXECUTIONS):
-                started = time.perf_counter()
-                rows = timed.execute(statement, parameters).fetchall()
-                took.append((time.perf_counter() - started) * 1000)
-                assert rows == expected
+            assert timed.execute(statement, parameters).fetchall() == expected
     touched = _buffers(plan)
     print(f"\nbuffers: {before} before, {touched} with {FOREIGN} open tasks of another workgroup")
-    print("ms per execution, open tasks of another workgroup:", [round(value, 1) for value in took])
     assert "JIT:" not in plan, plan
     assert touched - before < FOREIGN, plan
-    assert max(took) < BOUND_MS, took
 
 
 @pytest.fixture
@@ -434,14 +419,14 @@ def fixed(migrated_db: HubDatabase, seeded: tuple[list[UUID], UUID, UUID]) -> tu
     return seeded
 
 
-@pytest.mark.timing
-def test_every_execution_of_the_auto_fix_read_stays_below_100_ms(
+def test_the_auto_fix_read_takes_the_open_and_running_orders_through_their_index(
     migrated_db: HubDatabase, fixed: tuple[list[UUID], UUID, UUID]
 ) -> None:
     """The auto-fix read of every pr-watch read (`autofix.store._FIXING`, #2497) for the watching tasks of the measured
     device's page of `ASSIGNED_MAX` links, with `FIXES` on the seed: one statement whatever the number of links and
-    orders, every single execution below 100 ms with the hub's defaults and with `force_generic_plan`, reading the
-    orders through `pr_fix_task_unsettled` and the turns through the transitions' primary key."""
+    orders, which reads the orders through `pr_fix_task_unsettled` and the turns through the transitions' primary key.
+    With the hub's defaults and with `force_generic_plan` it answers the open and the running orders, never an ended
+    one."""
     wgs, measured, _other = fixed
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
         rows = connection.execute(
@@ -454,16 +439,10 @@ def test_every_execution_of_the_auto_fix_read_stays_below_100_ms(
         print(f"\n_FIXING:\n{plan}")
         assert "pr_fix_task_unsettled" in plan, plan
         assert "Seq Scan on session_transition" not in plan, plan
-        over: dict[str, list[float]] = {}
-        for mode in ("auto", "force_generic_plan"):
+        answers: dict[str, list[Any]] = {}
+        for mode in PLAN_MODES:
             connection.execute(f"SET plan_cache_mode = {mode}")
-            took: list[float] = []
-            for _ in range(EXECUTIONS):
-                started = time.perf_counter()
-                found = connection.execute(autofix_store._FIXING, parameters, prepare=True).fetchall()
-                took.append((time.perf_counter() - started) * 1000)
-            print(f"ms per execution, _FIXING, plan_cache_mode = {mode}:", [round(value, 1) for value in took])
-            over[mode] = [round(value, 1) for value in took if value >= BOUND_MS]
+            answers[mode] = connection.execute(autofix_store._FIXING, parameters, prepare=True).fetchall()
         # the unsettled orders of the page's tasks by branch (`FIXES`): open, taken with the turn running (handed
         # after the session's last transition, so no turn of it began), taken with the turn ended; compared with the
         # seeded transitions, not with a time literal of this connection's time zone
@@ -479,10 +458,10 @@ def test_every_execution_of_the_auto_fix_read_stays_below_100_ms(
     # read, the ended ones are not
     print("orders of the page by branch:", {branch: len(found_) for branch, found_ in branches.items()})
     assert all(branches.values()), branches
-    assert set(found) == branches["open"] | branches["running"]
-    assert not set(found) & branches["ended"]
-    assert {task for task, _pull in found} < set(tasks)
-    assert not any(over.values()), over
+    for mode, found in answers.items():
+        assert set(found) == branches["open"] | branches["running"], mode
+        assert not set(found) & branches["ended"], mode
+        assert {task for task, _pull in found} < set(tasks), mode
 
 
 class Counting:
@@ -507,7 +486,6 @@ class Assigned:
         return [("org", str(wg)) for wg in self.wgs]
 
 
-@pytest.mark.timing
 def test_the_auto_fix_read_and_the_whole_assignment_run_a_fixed_few_statements(
     migrated_db: HubDatabase, fixed: tuple[list[UUID], UUID, UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:

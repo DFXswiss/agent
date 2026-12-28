@@ -6,21 +6,26 @@ grant of the platform and passes its conditions over, each by its name, in the s
 
 - **Open** (`merge`): the person's own account merges the pull request with a merge commit, as the release text says
   (`METHOD`). Only what makes the text wrong refuses: not open, no fresh facts, no merge GitHub computed. The freeze,
-  the overview, the checks, the reviews and the workgroup's criteria are conditions. What GitHub's own rules hold - a
-  required check, a missing review, a rule, a head behind its base - needs the role `admin`.
+  the overview, the checks, the reviews and the workgroup's criteria are conditions, and so is what GitHub's own rules
+  hold - a required check, a missing review, a rule, a head behind its base: GitHub judges at the write whether the
+  account may pass them.
 - **Merged on GitHub** (`rollout`): the person merged there, and the approval orders the rollout of exactly that merge
   alone. The hub takes it when its own facts show the pull request merged at the text's head (`merged_as`); it writes
   nothing on GitHub. A person with a merge grant of `main` needs no named account for it, everybody else a *confirmed*
   one (`rights`): nothing on GitHub judges this act at a write. The device's gate checks the merge commit itself.
 
-`own` is what the release page offers the asking person, `admit` the same judgement for the approval route, `order`
-stores the act and its merge request (origin `release`, `merge_request.person_act`), `held` is asked before the write.
+`offer` is what the release page offers, stored for every kind of person by the job `personacts.offers` and selected by
+`offered`; `admit` is the same judgement for the approval route, made anew from the tables, `order`
+stores the act and its merge request (origin `release`, `merge_request.person_act`), `held` is asked before the write:
+the same check of the approval the merge executor makes before its own (`release.gate.check_merge`) and the person's
+write access to the workgroup, since only the merge grant is not asked for.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -28,9 +33,10 @@ import psycopg
 
 from agent_hub.errors import HubError
 from agent_hub.merging import freeze, grants, requests
+from agent_hub.orgs import rights as org_rights
 from agent_hub.personacts import rights, store
 from agent_hub.personacts.store import Judged, Scope
-from agent_hub.release import exception, facts, merge_word
+from agent_hub.release import exception, facts, gate, merge_word
 from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO, Release, parse
 from agent_hub.requests import store as device_requests
 
@@ -39,7 +45,17 @@ METHOD = "merge"
 ON_GITHUB = "merged_on_github"
 """The one condition of a rollout: the platform did not merge the release."""
 UNCONFIRMED = "account_unconfirmed"
-HELD_BY_GITHUB = frozenset({merge_word.REVIEW, merge_word.BLOCKED, merge_word.BEHIND})
+GRANTED = "granted"
+"""The kind of a person with a merge grant of `main`, who needs no account for a rollout (`offer`)."""
+NOBODY, NEVER = UUID(int=0), datetime.min.replace(tzinfo=UTC)
+"""The scope of a pull request read for no person."""
+_OFFER = (
+    "SELECT o.offer FROM hub.release_own o JOIN hub.core_repo r ON r.org_id = o.org_id AND r.full_name = %s"
+    " AND r.unlisted_at IS NULL AND r.coordinated"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = o.number AND p.head_sha = o.offer ->> 'head'"
+    " WHERE o.wg_id = %s AND o.number = %s"
+)
+"""The stored offer of a release, while it is one for the present head."""
 _MERGED = (
     "SELECT p.state, p.base, p.head, p.head_sha, g.merge_sha, f.head_sha, f.parent_base, f.tree"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
@@ -56,11 +72,13 @@ _ORDERED = (
 """The release of this head was ordered already, by whichever way."""
 _REFUSED = "SELECT 1 FROM hub.merge_request WHERE id = %s AND state IN ('refused', 'cancelled', 'failed')"
 _HELD = (
-    "SELECT q.text, q.wg_id, m.cancel_requested, a.passed_over FROM hub.person_act a"
+    "SELECT q.text, q.wg_id, m.cancel_requested, a.passed_over, m.id FROM hub.person_act a"
     " JOIN hub.release_request q ON q.id = a.release_id"
     " JOIN hub.merge_request m ON m.person_act = a.id AND m.state = 'queued' AND m.id = q.merge_request_id"
-    " WHERE a.id = %s"
+    " WHERE a.id = %s FOR UPDATE OF m"
 )
+"""Locked until the write is recorded: a cancel (`merging.requests`) comes before it, or finds it written."""
+_REQUEST = f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE id = %s"
 
 
 @dataclass(frozen=True)
@@ -70,6 +88,8 @@ class Given:
     passed_over: tuple[str, ...]
     request: dict[str, Any] | None
     """The sealed `github.person_act`; None for a rollout, which writes nothing on GitHub."""
+    account: int | None = None
+    """The GitHub account the page named (`store.ACCOUNT_CHANGED`), None from a client that names none."""
 
     @property
     def rollout(self) -> bool:
@@ -96,8 +116,11 @@ class Admitted:
     merged: str | None = None
 
 
-def conditions(connection: Connection, org: UUID, shown: Shown, found: exception.Found | None) -> Judged:
-    """What holds the person's own merge of the open release (module docstring), without the person's right."""
+def conditions(
+    connection: Connection, org: UUID, shown: Shown, found: exception.Found | None, *, draft: bool
+) -> Judged:
+    """What holds the person's own merge of the open release (module docstring), without the person's right. The `draft`
+    is named by the hub's own row, so also while the assessment of the head is unread: the merge marks it ready."""
     if not shown.open:
         return Judged("not_open")
     if not shown.fresh:
@@ -107,19 +130,22 @@ def conditions(connection: Connection, org: UUID, shown: Shown, found: exception
         return Judged(merge_word.CONFLICT if conflict else merge_word.UNCLEAR)
     codes = [
         code
-        for code, applies in (("frozen", freeze.frozen(connection, org)), ("overview_missing", not shown.current))
+        for code, applies in (
+            ("draft", draft),
+            ("frozen", freeze.frozen(connection, org)),
+            ("overview_missing", not shown.current),
+        )
         if applies
     ]
     if found is None or found.state == exception.UNREAD:
-        return Judged(None, (*codes, "checks_unread"))
+        return Judged(None, (*codes, store.UNREAD))
     codes += found.blockers
     if found.workgroup is not None:
         codes.append(found.workgroup)
     if found.state != exception.GREEN:
         codes.append(f"checks_{found.state}")
     codes += [f"{check.state}: {check.name}" for check in found.open]
-    held = bool(HELD_BY_GITHUB & set(found.blockers)) or bool(exception.needed(found.open, found.rules))
-    return Judged(None, tuple(dict.fromkeys(codes)), store.ADMIN if held else store.NEEDS[store.MERGE])
+    return Judged(None, tuple(dict.fromkeys(codes)), store.NEEDS[store.MERGE])
 
 
 def merged_as(connection: Connection, org: UUID, number: int, release: Release | None = None) -> tuple[str | None, str]:
@@ -139,11 +165,22 @@ def merged_as(connection: Connection, org: UUID, number: int, release: Release |
     return str(sha), ""
 
 
+def _granted(connection: Connection, scope: Scope, wg: UUID) -> bool:
+    """The person holds a live merge grant of `main`."""
+    return grants.covering(connection, wg, person=scope.person, repo=REPO, base=BRANCH, now=scope.now) is not None
+
+
 def _rollout_right(connection: Connection, scope: Scope, wg: UUID, right: rights.Right) -> str | None:
     """Why the person may not order the rollout of a merge made on GitHub, None when they may (module docstring)."""
-    if grants.covering(connection, wg, person=scope.person, repo=REPO, base=BRANCH, now=scope.now) is not None:
+    if _granted(connection, scope, wg):
         return None
     return right.refusal(store.NEEDS[store.MERGE]) or (None if right.confirmed else UNCONFIRMED)
+
+
+def drafted(connection: Connection, org: UUID, number: int) -> bool:
+    """The release pull request is a draft, as the hub keeps it."""
+    pull = store.pull(connection, Scope(NOBODY, org, NEVER), REPO, number)
+    return pull is not None and pull.draft
 
 
 def _unready(pull: store.Pull | None) -> bool:
@@ -151,28 +188,59 @@ def _unready(pull: store.Pull | None) -> bool:
     return pull is not None and pull.draft and pull.node_id is None
 
 
-def own(
-    connection: Connection, scope: Scope, number: int, shown: Shown, found: exception.Found | None, *, wg: UUID
+def offer(
+    connection: Connection, org: UUID, number: int, shown: Shown, found: exception.Found | None, *, wg: UUID
 ) -> dict[str, Any]:
-    """What the release page offers the asking person (`own` of the overview): the act, what refuses it, and what the
-    person passes over with it."""
-    right = rights.of(connection, scope.person, scope.org, REPO, scope.now)
+    """What the release page offers every kind of person (`rights.KINDS`): the act, what is passed over with it, and one
+    refusal per kind, also with a confirmed account (`rights.CONFIRMED`) and for a rollout with a merge grant of `main`
+    (`GRANTED`), for the head it names. The job `personacts.offers` stores it, and `offered` selects from it."""
+    pull = store.pull(connection, Scope(NOBODY, org, NEVER), REPO, number)
+    node, head = (None, None) if pull is None else (pull.node_id, pull.head_sha)
     if shown.open:
-        judged = conditions(connection, scope.org, shown, found)
-        unready = judged.refusal is None and _unready(store.pull(connection, scope, REPO, number))
-        refusal = judged.refusal or ("facts_missing" if unready else right.refusal(judged.needs))
-        return _offer(store.MERGE, refusal, judged.conditions, right)
-    sha, reason = merged_as(connection, scope.org, number)
+        judged = conditions(connection, org, shown, found, draft=pull is not None and pull.draft)
+        reason = judged.refusal or ("facts_missing" if _unready(pull) else None)
+        return _offer(store.MERGE, reason, judged.conditions, head=head, needs=judged.needs, node=node)
+    sha, unmerged = merged_as(connection, org, number)
     if sha is None:
-        return _offer(store.ROLLOUT, reason, (), right)
-    pull = store.pull(connection, scope, REPO, number)
+        return _offer(store.ROLLOUT, unmerged, (), head=head)
     ordered = pull is not None and connection.execute(_ORDERED, (wg, number, pull.head_sha)).fetchone() is not None
-    refusal = "request_ordered" if ordered else _rollout_right(connection, scope, wg, right)
-    return _offer(store.ROLLOUT, refusal, (ON_GITHUB,), right)
+    return _offer(store.ROLLOUT, "request_ordered" if ordered else None, (ON_GITHUB,), head=head)
 
 
-def _offer(act: str, refusal: str | None, held: Sequence[str], right: rights.Right) -> dict[str, Any]:
-    return {"act": act, "refusal": refusal, "conditions": list(held), "right": store.shown_right(right)}
+def _offer(
+    act: str,
+    reason: str | None,
+    held: Sequence[str],
+    *,
+    head: str | None,
+    needs: str = "write",
+    node: str | None = None,
+) -> dict[str, Any]:
+    refusals: dict[str, str | None] = {GRANTED: reason}
+    for right in rights.KINDS:
+        refusal = reason or right.refusal(needs)
+        refusals[right.kind + rights.CONFIRMED] = refusal
+        refusals[right.kind] = refusal or (UNCONFIRMED if act == store.ROLLOUT else None)
+    return {"act": act, "conditions": list(held), "refusals": refusals, "node_id": node, "head": head}
+
+
+def offered(connection: Connection, scope: Scope, number: int, *, wg: UUID) -> dict[str, Any]:
+    """`own` of the overview: the stored offer (`offer`, KONZEPT E-101) for the asking person's kind; `facts_missing`
+    until the first one of the present head is stored."""
+    right = rights.shown(connection, scope.person, scope.org, REPO)
+    row = connection.execute(_OFFER, (REPO.lower(), wg, number)).fetchone()
+    stored = {"act": store.MERGE, "conditions": [], "refusals": None, "node_id": None} if row is None else row[0]
+    refusals = stored["refusals"]
+    kind = right.kind + (rights.CONFIRMED if right.confirmed else "")
+    if stored["act"] == store.ROLLOUT and _granted(connection, scope, wg):
+        kind = GRANTED
+    return {
+        "act": stored["act"],
+        "refusal": "facts_missing" if refusals is None else refusals[kind],
+        "conditions": stored["conditions"],
+        "right": store.shown_right(right),
+        "node_id": stored["node_id"],
+    }
 
 
 def admit(
@@ -181,6 +249,7 @@ def admit(
     """The act of an approval, refused with the page's own reason: `403 forbidden` for the person's right, `409
     conflict` for the rest; a present condition the person did not name is `conditions_changed`."""
     right = rights.of(connection, scope.person, scope.org, REPO, scope.now)
+    store.same_account(right, given.account)
     if judged.refusal is not None:
         raise HubError("conflict", detail={"reason": judged.refusal})
     refusal = _rollout_right(connection, scope, wg, right) if given.rollout else right.refusal(judged.needs)
@@ -242,7 +311,11 @@ def order(
     act = store.insert(
         connection, scope, asked, admitted.right, admitted.conditions, request=request, node_id=node, release=slot
     )
-    grant = grants.covering(connection, wg, person=scope.person, repo=REPO, base=BRANCH, now=scope.now)
+    # an own merge pins no grant: hub code that knows no person's act refuses such a request (`grant_revoked`) and
+    # never writes it with the App
+    grant = None
+    if admitted.merged is not None:
+        grant = grants.covering(connection, wg, person=scope.person, repo=REPO, base=BRANCH, now=scope.now)
     merge = requests.insert_release(
         connection,
         org=scope.org,
@@ -258,6 +331,8 @@ def order(
         act=requests.Act(act[0], admitted.merged),
     )
     store.audit(connection, act, "ordered", scope.now)
+    if admitted.merged is not None:  # nothing is written on GitHub, so nobody answers it
+        store.audit(connection, store.finish(connection, act[0], scope.now), "ended", scope.now)
     return merge
 
 
@@ -267,21 +342,26 @@ SOUND = Shown(open=True, fresh=True, computed=True, current=True)
 
 def held(connection: Connection, act: UUID, scope: Scope) -> str | None:
     """Why the merge of the release is not written any more, None while it may be: another approval took its place or
-    it was cancelled, the text expired, the facts moved, or a condition came up the person did not pass over;
-    never for a check that moved (`store.uncovered`)."""
+    it was cancelled, the person lost the workgroup, the text expired, the facts moved, the approval, its key or its
+    target does not hold any more (`gate.check_merge`), or a condition came up the person did not pass over; never
+    for a check that moved (`store.uncovered`)."""
     row = connection.execute(_HELD, (act,)).fetchone()
     if row is None:
         return "replaced"
-    text, wg, cancelled, passed_over = row
+    text, wg, cancelled, passed_over, merge = row
     release = parse(text)
     if cancelled:
         return "cancelled"
+    if not org_rights.can(connection, scope.person, org_rights.WG_WRITE, wg_id=wg):
+        return store.RIGHTS_LOST
     if scope.now >= release.not_after:
         return "expired"
-    moved = facts.check(connection, scope.org, release, scope.now)
+    ordered = cast(tuple[Any, ...], connection.execute(_REQUEST, (merge,)).fetchone())
+    moved = facts.check(connection, scope.org, release, scope.now) or gate.check_merge(connection, ordered, scope.now)
     if moved is not None:
         return moved
     found = exception.read(connection, scope.org, release.pull, scope.now, wg)
-    judged = conditions(connection, scope.org, SOUND, found)
+    draft = drafted(connection, scope.org, release.pull)
+    judged = conditions(connection, scope.org, SOUND, found, draft=draft)
     new = store.uncovered(judged.conditions, passed_over, ordered=True)
     return judged.refusal or ("conditions_changed" if new else None)
