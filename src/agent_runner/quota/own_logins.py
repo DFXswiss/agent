@@ -6,6 +6,8 @@ alike for both agent programs: `further.FurtherPoller` (the first program's furt
 - `start`: a login in the background, one per record at a time, and none before `RETRY_S` of the blocker of the last
   one of the same record version ended;
 - `ended`: the outcome of a login that ended is taken once: renewed, or the blocker of the version it started for;
+- `restore`: the failure of the last login as the store keeps it (`runner.login_refusal`, `refusals`), read once per
+  record after a start of the daemon, so a restart brings no login forward;
 - `blocker`: the blocker of the last login of this record version;
 - `stop`: cancels every running login (daemon shutdown).
 """
@@ -19,6 +21,7 @@ from typing import Any
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
+from agent_runner.quota import refusals
 from agent_runner.quota.subscription import POLL_S
 
 RETRY_S = {unattended.HUMAN_CHECK: 6 * 3600.0, unattended.LOGIN_FAILED: 3600.0, unattended.MAILBOX_MISSING: 3600.0}
@@ -34,7 +37,10 @@ class OwnLogins:
     logins: dict[str, tuple[int, asyncio.Task[str]]]
     """Record ID -> (version, the platform's own login running for it)."""
     failed: dict[str, tuple[int, str, float]]
-    """Record ID -> (version, blocker of the platform's last own login, when it may be tried again)."""
+    """Record ID -> (version, blocker of the platform's last own login, when it may be tried again); kept through a
+    restart in `runner.login_refusal` (`refusals.Known.failed`)."""
+    restored: dict[str, bool]
+    """Record ID -> its kept failure was read since the start of the daemon."""
     login: Any
     """The platform's own login (`login.unattended.login`; tests replace it)."""
 
@@ -62,7 +68,16 @@ class OwnLogins:
         if known is None or known[0] != item.version or now >= known[2]:
             self.logins[item.id] = (item.version, asyncio.create_task(self.login(self.context, item)))
 
-    def ended(self, item: subscriptions.Subscription, now: float) -> bool:
+    async def restore(self, item: subscriptions.Subscription) -> None:
+        """The failure of the platform's last own login as the store keeps it, read once per record after a start."""
+        if item.id in self.restored:
+            return
+        known = await refusals.known(self.context, item.id)
+        self.restored[item.id] = True
+        if known.failed is not None:
+            self.failed.setdefault(item.id, known.failed)
+
+    async def ended(self, item: subscriptions.Subscription, now: float) -> bool:
         """Take the outcome of the record's own login; False while none ended (module docstring)."""
         running = self.logins.get(item.id)
         if running is None or not running[1].done():
@@ -72,8 +87,11 @@ class OwnLogins:
         outcome = unattended.LOGIN_FAILED if task.cancelled() or task.exception() is not None else task.result()
         if outcome == unattended.RENEWED:
             self.failed.pop(item.id, None)
+            await refusals.own_login_worked(self.context, item.id)
         else:
-            self.failed[item.id] = (version, outcome, now + RETRY_S.get(outcome, RETRY_S[unattended.LOGIN_FAILED]))
+            retry_at = now + RETRY_S.get(outcome, RETRY_S[unattended.LOGIN_FAILED])
+            self.failed[item.id] = (version, outcome, retry_at)
+            await refusals.own_login_failed(self.context, item.id, version, outcome, retry_at)
             self.line(f"own_login_failed id={item.id} blocker={outcome}")
         return True
 

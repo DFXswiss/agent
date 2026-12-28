@@ -204,6 +204,7 @@ FEATURES = (
     "start.confirmed",
     "subagent.beside",
     "log.capacity",
+    "work.placed",
     "login.program_options",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
@@ -303,7 +304,11 @@ back to its parent's device only when it announced it;
 option of the first program's (`mode`, `email`, `account`, `extended`, `vnc`, `mailbox`, the follow-ups `click` and
 `relay`; the owner's order of 2026-12-27, ADR-1027), its mailbox check reads the mailbox of such a record, and its
 `credential.check` takes the kind of that program's subscription, so the hub offers those logins, and the clients that
-check, only on a device that announced both (`agent_hub.device.features.PROGRAM_OPTIONS`)."""
+check, only on a device that announced both (`agent_hub.device.features.PROGRAM_OPTIONS`);
+`work.placed` - as a session's device it takes the answer `placed` of a work start and sends the VM's calls over the
+device sockets (`workvm.placed_source`), as the VM's device it carries out `work_placements` of its desired state
+(`workvm.placed_target`; ML-18, contracts/changes/ML-18-ANNOUNCED.md), so the hub places a work VM only from and to
+devices that announced it."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

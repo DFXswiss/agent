@@ -1,7 +1,7 @@
 // The GitHub quota over time (06-web.md section 4.0; the owner's order of 2026-12-27): `GET /v1/platform/github-quota`,
 // for platform admins only. Per GitHub identity the platform uses the lowest share of its hourly quota left in each
 // step of the period, its current figure and the requests held back for it. Every figure is the hub's; the browser
-// computes none and asks no other source.
+// only shows the lines of the hub's pages together, computes none and asks no other source.
 import type { ChartData } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -18,7 +18,8 @@ export interface QuotaLine {
   readonly app: string | null;
   /** The login of the GitHub account; null when the hub does not know it. */
   readonly account: string | null;
-  /** The live window: the share left in percent and its reset (Unix ms); null while no executor has one. */
+  /** The live window: the share left in percent and its reset (Unix ms); null while neither an executor nor
+   *  the hub's own clients have one. */
   readonly now: { readonly percent: number; readonly resetAt: number } | null;
   /** Percent; null in a step without a word of GitHub. */
   readonly values: readonly (number | null)[];
@@ -28,10 +29,18 @@ export interface GitHubQuota {
   /** The start of every step in Unix seconds. */
   readonly times: readonly number[];
   readonly lines: readonly QuotaLine[];
-  /** The requests held back for the quota in the period. */
+  /** The requests held back for the quota in the period, of all identities. */
   readonly held: number;
   /** The line with the smallest current share; null while none has a live window. */
   readonly scarcest: QuotaLine | null;
+}
+
+/** One page of the hub: `after` with `to` asks for the next one of the same window, null on the last. `held` and
+ *  `scarcest` (an identity, perhaps of another page) are the hub's figures of all identities. */
+export interface QuotaPage extends Omit<GitHubQuota, 'scarcest'> {
+  readonly scarcest: string | null;
+  readonly to: string;
+  readonly after: string | null;
 }
 
 const malformed = (): never => {
@@ -72,26 +81,61 @@ function lineOf(value: unknown, steps: number): QuotaLine {
   };
 }
 
-/** The hub's answer; a malformed one is `unavailable`. */
-export function parseGitHubQuota(body: unknown): GitHubQuota {
+/** One page of the hub's answer; a malformed one is `unavailable`. */
+export function parseGitHubQuota(body: unknown): QuotaPage {
   if (
     !isRecord(body) ||
+    typeof body.to !== 'string' ||
     !Array.isArray(body.times) ||
     !body.times.every(isCount) ||
     !Array.isArray(body.lines) ||
     !isCount(body.held) ||
-    !isName(body.scarcest)
+    !isName(body.scarcest) ||
+    !isName(body.next_after)
   )
     return malformed();
   const times = body.times as number[];
   const lines = body.lines.map((line: unknown) => lineOf(line, times.length));
-  return { times, lines, held: body.held, scarcest: lines.find((line) => line.identity === body.scarcest) ?? null };
+  return { times, lines, held: body.held, scarcest: body.scarcest, to: body.to, after: body.next_after };
 }
 
-/** The quota of the period `range` (an ID of `HISTORY_RANGES`, which the hub knows by the same names). */
+/** Installations, Apps, accounts, tokens, each by name: the order the hub gives the lines of a page. */
+function byName(a: QuotaLine, b: QuotaLine): number {
+  const key = (line: QuotaLine) => [
+    String(QUOTA_KINDS.indexOf(line.kind)),
+    line.account ?? '~',
+    line.app ?? '~',
+    line.identity,
+  ];
+  const [one, other] = [key(a), key(b)];
+  const at = one.findIndex((part, index) => part !== other[index]);
+  if (at < 0) return 0;
+  return one[at]! < other[at]! ? -1 : 1;
+}
+
+/** The pages as one answer, all of the window of the first one, whose figures of all identities it keeps. */
+function together(pages: readonly QuotaPage[]): GitHubQuota {
+  const { times, held, scarcest } = pages[0]!;
+  if (pages.some((page) => page.times.length !== times.length || page.times[0] !== times[0])) return malformed();
+  const lines = pages.flatMap((page) => page.lines).sort(byName);
+  return { times, lines, held, scarcest: lines.find((line) => line.identity === scarcest) ?? null };
+}
+
+/** The quota of the period `range` (an ID of `HISTORY_RANGES`, which the hub knows by the same names), every page. */
 export async function loadGitHubQuota(context: RequestsContext, range: string): Promise<GitHubQuota> {
   const target = `/v1/platform/github-quota?range=${encodeURIComponent(range)}`;
-  return parseGitHubQuota(await context.client.request('GET', target));
+  const pages: QuotaPage[] = [];
+  let next: string | null = target;
+  do {
+    const page: QuotaPage = parseGitHubQuota(await context.client.request('GET', next));
+    // a page that names the one before again would never end
+    if (page.after !== null && pages.some((before) => before.after === page.after)) return malformed();
+    pages.push(page);
+    const { to } = pages[0]!;
+    next =
+      page.after === null ? null : `${target}&after=${encodeURIComponent(page.after)}&to=${encodeURIComponent(to)}`;
+  } while (next !== null);
+  return together(pages);
 }
 
 /** The chart data: one series per identity, in the hub's order. */

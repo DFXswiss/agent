@@ -42,7 +42,8 @@ them:
 - `ci_recover`: the assessment still reports no light check run (`missing`) `CI_WAIT_SECONDS` after the dispatch was
   carried out: one dispatch more, also when a run of the head was seen before and is gone (cancelled or deleted). A
   second wait of `CI_WAIT_SECONDS` after the recovery was carried out asks a person (`ask`, `ci_lost`) instead of
-  dispatching again; a recovery that is recorded but not carried out yet is waited for, never asked about.
+  dispatching again; a recovery that is recorded but not carried out yet is waited for, never asked about. The same
+  question follows at once when every attempt of the dispatch or of the recovery was lost (`TRIES`).
   While the hub leads every pull request (`Done.leads`, switch `hub_leads_pulls`) and the records decide, a red head
   that only the time limit of its light jobs ended (`Assessment.light_timed_out`) gets one `ci_recover` of its own, with
   the detail `reason` = `TIME_LIMIT`, also in a repository whose other retries are a person's (`light.manual_retry`);
@@ -68,8 +69,9 @@ them:
   its jobs is red; the re-run is then carried out once the light runs have ended (`runs.going`).
   Review 2 waits for green light checks, as today. Once they are green and only the check of the rows of the heavy
   runs is not (`Assessment.heavy_rows_open`, ADR-3478), `fix_checks` with the attempt `HEAVY_ROWS` follows at once and
-  without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. An
-  unreadable light state asks a person (`ask`, `light_unreadable`).
+  without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. While
+  nobody judged those rows (`Assessment.heavy_rows_unjudged`), the light checks count as `pending`, so nothing follows.
+  An unreadable light state asks a person (`ask`, `light_unreadable`).
 - None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost` and `ci_rerun` for a repository whose light checks the
   platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own checks of
   `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, and a red check of
@@ -99,8 +101,12 @@ GitHub (`store.AGAIN`); `prflow.live` repeats it only where that can do no harm.
 
 A marked start (`hub_starts`) keeps its plain key, and only one that surely never left the hub - expired without a run,
 `stale` or unsent - gets another attempt, with the same waits and `TRIES`, whether or not `Done.live`: it was not
-carried out (`store.read_done`), so neither `ci_recover` nor the question of `ci_lost` follows it. What may have reached
-GitHub is spent as before.
+carried out (`store.read_done`), so neither `ci_recover` nor the question of `ci_lost` follows it. So does one GitHub
+answered with its rate limit before it accepted any request of it (`store.LIMITED`): no run began. Of one head, open
+cycle and reason at most `LIMITED_TRIES` such starts are repeated, dispatch and recovery together; the next is spent.
+That budget is its own: they use up none of `TRIES`. Any other start that may have reached GitHub is spent as before.
+So every sequence of lost starts ends: with a start, with the recovery after one that is spent, or, once `TRIES` starts
+or recoveries expired or were `stale`, with the question `ci_lost` at once.
 
 A GitHub write (`WRITES`) beyond the pass's `budget` is not planned but deferred (`Plan.deferred`), so a rate-limited
 pass never half-applies a transition: cancellation and holds come first, the status last.
@@ -170,6 +176,11 @@ RERUN_TRIES = 3
 AGAIN_TRIES = 3
 """The most further attempts in a row of one kind on a head after a write that may have reached GitHub and failed for a
 reason that passes by itself (`store.AGAIN`); the one after them is spent."""
+LIMITED_TRIES = 6
+"""The most starts of the light checks of one head, open cycle and reason that are repeated after GitHub's rate limit
+refused them (`store.LIMITED`); the one after them is spent. None of them uses up one of `TRIES`. The wait after each
+follows its number in this budget (`store._waits`), whatever starts lie between them, so the waits sum up to at least 61
+minutes, longer than GitHub's hourly quota lasts, also in a process that never learned the reset GitHub named."""
 UNSENT_WAIT = timedelta(minutes=1)
 UNSENT_WAIT_MAX = timedelta(minutes=30)
 """How long after an attempt that never left the hub, or that is repeated (`AGAIN_TRIES`), the next one of its kind and
@@ -218,8 +229,11 @@ class Assessment:
     light_red_after_rerun: bool = False
     """The red light state comes from an attempt newer than the hub's re-run of the head."""
     heavy_rows_open: bool = False
-    """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is on the head and not
-    green: a heavy run the change touches has no renewed row yet that passed or is ignored. No light check."""
+    """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is red: a heavy run the
+    change touches has no renewed row yet that passed or is ignored. No light check."""
+    heavy_rows_unjudged: bool = False
+    """That check has no result the hub could read (`automerge.heavyrows`): it asks for no job, `light` is not `passed`
+    meanwhile, and no Ready is set (`agent_hub.operations.readying.refusal_of`)."""
     light_timed_out: bool = False
     """The light state is `failed` only because the time limit of its jobs ended them (`facts.time_limited`)."""
     fork_approval_allowed: bool = False
@@ -301,9 +315,13 @@ class Done:
     lost: frozenset[str] = frozenset()
     """The keys of the writes that get another attempt while the hub writes (`live`): expired without a run, `stale`,
     provably not sent, or one of the few that failed for a reason that passes by itself (`store.read_done`). Those of
-    the marked starts (`hub_starts`) that never left the hub whether or not it writes."""
+    the marked starts (`hub_starts`) that never left the hub, or that GitHub's rate limit refused (`LIMITED_TRIES`),
+    whether or not it writes."""
     unsent: frozenset[str] = frozenset()
     """The keys of `lost` that provably never left the hub; they use up no attempt (`standing_key`)."""
+    rate_refused: frozenset[str] = frozenset()
+    """The keys of `lost` that GitHub's rate limit refused (`store.LIMITED`): `LIMITED_TRIES` bounds them, so they use
+    up none of `TRIES` (`standing_key`)."""
     waits: Mapping[tuple[str, str], datetime] = field(default_factory=dict)
     """Until when the next attempt of a kind on a head waits, `(head, kind)`, after the last ones never left the hub or
     are repeated (`unsent_wait`)."""
@@ -345,9 +363,9 @@ def standing_key(
 ) -> str | None:
     """The key of a write as it stands: the plain one while the hub does not write (`Done.live`) or for a kind
     `prflow.live` does not carry out; else a key of the live writes alone, of the first attempt that was not lost, or
-    None once `tries` attempts were, those that never left the hub (`Done.unsent`) not counted. `marked`: a start
-    `prflow.dispatch` carries out (`hub_starts`), whose first attempt keeps the plain key whether or not the hub
-    writes."""
+    None once `tries` attempts were, those that never left the hub (`Done.unsent`) and those of the rate limit's own
+    budget (`Done.rate_refused`) not counted. `marked`: a start `prflow.dispatch` carries out (`hub_starts`), whose
+    first attempt keeps the plain key whether or not the hub writes."""
     if not marked and (not done.live or kind not in CARRIED):
         return intent_key(view.repo, view.number, head, kind, attempt)
     start = "" if marked else "live:"
@@ -358,7 +376,7 @@ def standing_key(
         if key not in done.lost:
             return key
         number += 1
-        used += key not in done.unsent
+        used += key not in done.unsent and key not in done.rate_refused
     return None
 
 
@@ -584,13 +602,16 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
     # while the records decide, a key and a mark of their own (module docstring); off, exactly the intents before
     attempt = f"{cycle_attempt(view)}{RECORDS if done.records else ''}"
     marked = {RECORDS: "true"} if done.records else {}
-    if done.dispatched_at is None:
-        want("ci_dispatch", attempt=attempt, cycle=str(view.cycle), **marked)
-    elif now - done.dispatched_at >= timedelta(seconds=CI_WAIT_SECONDS):
-        if not done.recovered and not light.manual_retry(view.repo):
-            want("ci_recover", attempt=attempt, cycle=str(view.cycle), **marked)
-        else:
-            want("ask", attempt=f"ci_lost{attempt}", reason="ci_lost", cycle=str(view.cycle))
+    kind: IntentKind | None = "ci_dispatch"
+    if done.dispatched_at is not None:
+        if now - done.dispatched_at < timedelta(seconds=CI_WAIT_SECONDS):
+            return
+        kind = None if done.recovered or light.manual_retry(view.repo) else "ci_recover"
+    if kind is None or standing_key(view, view.head_sha, kind, attempt, done, marked=done.records) is None:
+        # nothing helped, or every attempt of the start or the recovery was lost (`TRIES`): no other one follows
+        want("ask", attempt=f"ci_lost{attempt}", reason="ci_lost", cycle=str(view.cycle))
+    else:
+        want(kind, attempt=attempt, cycle=str(view.cycle), **marked)
 
 
 def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:

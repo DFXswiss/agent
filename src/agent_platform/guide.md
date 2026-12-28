@@ -367,7 +367,7 @@ These names and that command are the tool's own: the page's sentence below the c
 every figure stays the page's.
 Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
-subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
+subscriptions count, the rule of the windows), so a figure of your own is wrong.
 
 ## 3. Set up the rest
 
@@ -1798,6 +1798,7 @@ In a chat program the tool `send_direct_message` does the same as
 ```sh
 agent-platform member list --org <org_id>                        # "inherited": an admin reads every workgroup
 agent-platform member access --org <org_id>                      # admins: passkeys, agent pairings, valid browser sessions per member; times only of your own account ("restricted")
+agent-platform member access --org <org_id> --user <user_id>     # every passkey, agent pairing and session of one member, each list with its number
 agent-platform member role --org <org_id> --user <user_id> --role admin
 agent-platform member remove --org <org_id> --user <user_id>     # changes the keys: the person reads nothing new
 agent-platform org show --org <org_id>                           # also the invitations with the hub's status: open, opened, registered, settled, accepted
@@ -2761,7 +2762,7 @@ member name in that organization).
 You cannot change them.
 Every entry names its `provider`: `claude` (Claude) or `openai` (ChatGPT).
 So do the plans of `subscriptions transfer --dry-run` and `subscriptions mailbox --from-kas`.
-So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `quotas --org`, of `decision` in `session show` and of `moved` and `items` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
+So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `decision` in `session show` and of `moved` and `items` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
 So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`, `owner_requests`), of `held` in `subscriptions history --preview`, and the results of `subscriptions addresses` and `subscriptions add-many`; null there means that neither the hub nor the kind of the record names one.
 `providers` counts the entries per provider, at the top for your user's own `subscriptions` and in each group of `shared` for that organization, so "how many ChatGPT subscriptions does the organization hold" is `providers.openai` of its group.
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
@@ -2775,6 +2776,7 @@ connect`) serves your user's own sessions.
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself), `unverifiable` or, only at a hub before the one list,
 `unchecked` (whether it needs a login could not be read, `code`: run the command again).
+`summary` is null then, and `summary_code` says why.
 `login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`).
 An own subscription the provider refuses is `login_needed` since the block (cause `provider_refused`), unless the
 measuring device stored a need of its own.
@@ -2826,6 +2828,7 @@ login to another organization - then a new transfer releases it.
 `not_compared` in the answer of a `transfer` to the organization or of a login of it names its subscriptions of the
 compared program that were not compared (`id`, `provider`, and why in `unverifiable`): their records do not open here,
 or one of the two logins names no address (`no_address`).
+One that is logged out holds no account to compare: it is not named, and it may lie beside a login of its address.
 Whether one of them is of the same account is unknown, so tell your user; the subscription moved or stayed logged in.
 `address_fallback` (`token_unreadable`) in an answer that names, stores or compares a login of that program: its
 token could not be decoded, so the address is the one its record keeps and may be of an earlier account; tell your user.

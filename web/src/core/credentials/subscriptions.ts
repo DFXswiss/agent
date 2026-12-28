@@ -87,7 +87,15 @@ import { logsIncomplete } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import { meOrgs } from '../account/session';
 import { PROGRAM_KIND, programEmail } from '../subscriptions/addresses';
-import { ownList, readById, removeById, writeSecond } from '../subscriptions/onelist';
+import {
+  NEED_LOADING,
+  type NeedFound,
+  needIn,
+  ownList,
+  readById,
+  removeById,
+  writeSecond,
+} from '../subscriptions/onelist';
 import { inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
 import { type LoginMode, startProgramLogin } from './login';
 
@@ -150,6 +158,9 @@ export interface Subscription {
   readonly status: SubscriptionStatus;
   /** The crypto or form code of an `unverifiable` record, or why an `unchecked` one has no verdict. */
   readonly code: string | null;
+  /** Why what a login needs is not known although its record opened: `NEED_LOADING` until an older hub's figures are
+   *  there, else their code. Only the verdict is missing (`unchecked`, `code` null); absent for every other one. */
+  readonly needCode?: string;
   readonly name: string | null;
   readonly note: string | null;
   readonly email: string | null;
@@ -405,18 +416,19 @@ export async function entryFrom(
   // whether a login is needed is the hub's `need` (a blocker asks the owner), never a guess from the reading (owner
   // rule 2026-12-10; the hub names the need of an unreadable reading itself, `store.need_of`)
   const found = listedNeed(meta.need);
-  // what an older hub says of it could not be read: no verdict, never "logged in"
+  // what an older hub says of it is not read (yet): no verdict, never "logged in"
   const unread = body.token !== undefined && typeof meta.need_code === 'string' ? meta.need_code : null;
-  let status: SubscriptionStatus = unread === null ? 'logged_in' : 'unchecked';
+  let status = statusOf(found);
   if (body.token === undefined) status = 'not_logged_in';
-  else if (found !== null && found.blocker !== null) status = 'login_needed';
+  else if (unread !== null) status = 'unchecked';
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   const item = {
     ...base,
     // the signed kind of an opened record names its provider
     provider: opened.provider,
     status,
-    code: unread,
+    code: null,
+    ...(unread !== null && { needCode: unread }),
     name: textOr(body.name),
     note: textOr(body.note),
     email: emailOf(opened.provider, body),
@@ -427,14 +439,31 @@ export async function entryFrom(
   return { item, body };
 }
 
+/** The status of a login by the hub's `need`: a blocker asks the owner. */
+const statusOf = (found: ReturnType<typeof listedNeed>): SubscriptionStatus =>
+  found !== null && found.blocker !== null ? 'login_needed' : 'logged_in';
+
+/** `item` with what an older hub's figures say it needs; one that waits for no need stays as it is. */
+function withNeed(item: Subscription, found: NeedFound): Subscription {
+  const { needCode, ...rest } = item;
+  if (needCode === undefined) return item;
+  return 'need_code' in found
+    ? { ...rest, needCode: found.need_code }
+    : { ...rest, status: statusOf(listedNeed(found.need)) };
+}
+
 /** Every own subscription (module comment), most room first, the records read side by side (at most `RECORD_READS` at
  *  once), so one that is slow holds back no other. `onPart` gets the rows read so far after each record, with the ones
  *  of `shown` (an earlier read) for the listed records that are still to come; one that cannot be read is a row of its
- *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. */
+ *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a login needs that an
+ *  older hub names in its figures alone (`needIn`) is read beside the records and holds back none: until it is there
+ *  that login is opened and without a verdict (`needCode`), and `all` says that every record is read and only such a
+ *  need was still to come. The figures are asked for only while `live`. */
 export async function loadSubscriptions(
   context: RequestsContext,
-  onPart: (rows: readonly Subscription[]) => void = () => undefined,
+  onPart: (rows: readonly Subscription[], all: boolean) => void = () => undefined,
   shown: readonly Subscription[] = [],
+  live: () => boolean = () => true,
 ): Promise<Subscription[]> {
   const listed = await listSubscriptions(context);
   const { userId, identity } = context.store.getState().me;
@@ -461,10 +490,28 @@ export async function loadSubscriptions(
     }
     return answer === null ? null : (await entryFrom(context, meta, answer, keys, incomplete)).item;
   };
-  await inTurn(listed, RECORD_READS, async (meta) => {
-    known.set(meta.id, await read(meta));
-    onPart(rows());
+  const waiting = listed.filter((meta) => meta.need_code === NEED_LOADING);
+  const needs = new Map<string, NeedFound>();
+  let left = listed.length;
+  /** Sets the row `id` with the need read for it so far. */
+  const keep = (id: string, item: Subscription | null) => {
+    const found = needs.get(id);
+    known.set(id, item !== null && found !== undefined ? withNeed(item, found) : item);
+    onPart(rows(), left === 0 && waiting.length > 0);
+  };
+  const records = inTurn(listed, RECORD_READS, async (meta) => {
+    const item = await read(meta);
+    left -= 1;
+    keep(meta.id, item);
   });
+  await Promise.all([
+    records,
+    ...waiting.map(async ({ id }) => {
+      needs.set(id, await needIn(context, id, live));
+      const item = known.get(id);
+      if (item !== undefined) keep(id, item);
+    }),
+  ]);
   return rows();
 }
 
@@ -824,9 +871,17 @@ export interface BatchOptions {
   readonly onStarted?: (started: BatchStarted) => void;
   /** Asked before each start: false starts no further login (the dialog was closed). */
   readonly active?: () => boolean;
-  /** The device can offer a login's screen (`LoginInput.screen`). */
-  readonly screen?: boolean;
 }
+
+/** The device that takes the logins of one provider in a batch; `screen`: it can offer a login's screen
+ *  (`LoginInput.screen`). */
+export interface BatchPlace {
+  readonly device: string;
+  readonly screen: boolean;
+}
+
+/** The provider of a batch entry. */
+export const programOf = (entry: BatchEntry): Program => entry.program ?? 'claude';
 
 /** One start of a batch: refused for the rate (`rate_limited`), it waits the refusal's `Retry-After` and tries again,
  *  `START_ATTEMPTS` times in all (the record is written once: a further attempt finds it, `createSubscription`). */
@@ -864,11 +919,12 @@ export function batchInput(subscriptionId: string, entry: BatchEntry, screen = f
   };
 }
 
-/** Starts one login per entry on a parallel device (module comment), one after another `START_SPACING_MS` apart; each
- *  entry has its own outcome, reported as it is known (`onStarted`); once `active` says false no further one starts. */
+/** Starts one login per entry on the parallel device of its provider (`places`; module comment), one after another
+ *  `START_SPACING_MS` apart; each entry has its own outcome, reported as it is known (`onStarted`); once `active` says
+ *  false no further one starts. */
 export async function addSubscriptions(
   context: RequestsContext,
-  device: string,
+  places: Readonly<Partial<Record<Program, BatchPlace>>>,
   entries: readonly BatchEntry[],
   options: BatchOptions = {},
 ): Promise<BatchStarted[]> {
@@ -877,8 +933,9 @@ export async function addSubscriptions(
   for (const [index, entry] of entries.entries()) {
     if (index > 0) await wait(START_SPACING_MS);
     if (options.active?.() === false) break;
-    const input = batchInput(newSubscriptionId(), entry, options.screen === true);
-    const started = await startOne(context, device, input, wait);
+    const place = places[programOf(entry)] ?? refuse('no_device_available');
+    const input = batchInput(newSubscriptionId(), entry, place.screen);
+    const started = await startOne(context, place.device, input, wait);
     found.push(started);
     options.onStarted?.(started);
   }

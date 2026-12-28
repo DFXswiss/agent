@@ -28,17 +28,15 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   pair stores nothing (`_same`, `unchanged` of the answer).
   A sealed item equals the current row only with the same sealed text; a new sealing of the same version and epoch
   (the repair of a stored text that does not open or names another address) is written.
-- **Limit 1** (`clear_for_login`): a person's login with a new account (`claude.login` with `request_id`) runs on a
-  platform device that holds no member key, so the device cannot seal the new address. The hub clears the current
-  addresses of the record in the same transaction (a row without `sealed`, `reason` `login`), and the owner's client -
-  for an organization's record an admin's client - writes new ones with its next visit of "All subscriptions" (an
-  admin's of `/subscriptions/orgs`), one request for every organization. Until then the row names the reason
-  (`admins_login`, `owner_login`).
-  Only a login that stored a new version clears; an idempotent repeat of stored bytes clears nothing.
-  The owner's own upload of the primary record (`PUT /v1/me/credentials/claude_subscription`) clears the same way when
-  it names another account or none.
-  The owner's upload of a new version of the second program's record (`PUT /v1/me/credentials/openai_subscription`),
-  which names no account, clears them every time.
+- **Limit 1** (`clear_for_login`): a person's login with a new account (`claude.login` or `program.login` with
+  `request_id`) runs on a platform device that holds no member key, so the device cannot seal the new address. The hub
+  clears the current addresses of the record in the same transaction (a row without `sealed`, `reason` `login`), and
+  the owner's client - for an organization's record an admin's client - writes new ones with its next visit of "All
+  subscriptions" (an admin's of `/subscriptions/orgs`), one request for every organization. Until then the row names the
+  reason (`admins_login`, `owner_login`). Only a login that stored a new version clears; an idempotent repeat of stored
+  bytes clears nothing. The owner's own upload of the primary record (`PUT /v1/me/credentials/claude_subscription`)
+  clears the same way when it names another account or none. The owner's upload of a new version of the second program's
+  record (`PUT /v1/me/credentials/openai_subscription`), which names no account, clears them every time.
 - **Limit 2**: the operator's pool reaches organizations the operator is no member of; no writer of such an
   organization exists, so its rows stay without an address and name the reason (`outside`).
 - **Reads** (`annotate`, `own_addresses`): one statement each for every row of an answer (`CURRENT`, `MEMBERS`,
@@ -258,24 +256,31 @@ def addresses_of(
     return found
 
 
-def _records(connection: Connection, owner: UUID) -> list[tuple[str, str, int]]:
+def _records(connection: Connection, owner: UUID, only: Iterable[str] | None = None) -> list[tuple[str, str, int]]:
+    """The owner's records; `only`: those of these IDs (the rows of a page)."""
     rows = connection.execute(OWN_RECORDS, {"owner": owner, "kinds": list(KINDS)}).fetchall()
-    return sorted((str(record), str(kind), int(version)) for record, kind, version in rows)
+    found = sorted((str(record), str(kind), int(version)) for record, kind, version in rows)
+    if only is None:
+        return found
+    kept = set(only)
+    return [record for record in found if record[0] in kept]
 
 
-def own_addresses(connection: Connection, user: UUID) -> list[dict[str, Any]]:
+def own_addresses(connection: Connection, user: UUID, only: Iterable[str] | None = None) -> list[dict[str, Any]]:
     """`own_addresses` of `GET /v1/me/subscriptions`: the caller's subscription records, also the primary one and the
-    login of a further program, in every organization the caller is an active member of (`addresses_of`)."""
+    login of a further program, in every organization the caller is an active member of (`addresses_of`); `only`: the
+    records of these IDs."""
     orgs = [str(org.id) for org in member_orgs(connection, user)]
     if not orgs:
         return []
-    return addresses_of(connection, _records(connection, user), orgs)
+    return addresses_of(connection, _records(connection, user, only), orgs)
 
 
-def org_addresses(connection: Connection, org: UUID) -> list[dict[str, Any]]:
+def org_addresses(connection: Connection, org: UUID, only: Iterable[str] | None = None) -> list[dict[str, Any]]:
     """`addresses` of `GET /v1/orgs/{org}/subscriptions?records=sealed`: the organization's records, also its login of
-    a further program (named by its `kind`), in the organization (`addresses_of`)."""
-    return addresses_of(connection, _records(connection, org), [str(org)])
+    a further program (named by its `kind`), in the organization (`addresses_of`); `only`: the records
+    of these IDs."""
+    return addresses_of(connection, _records(connection, org, only), [str(org)])
 
 
 def _targets(connection: Connection, row: tuple[Any, ...] | None, user: UUID) -> list[str]:

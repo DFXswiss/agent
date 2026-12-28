@@ -30,7 +30,7 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   before it (`_compare`, one account, one record): one of an account that is there already stays (`same_account_as`),
   and so does one whose access token is renewed soon (`renewal_due` with `retry_after`); the others move. The dry run
   names this in its entries, the answer in `left_out`, and both name in `not_compared` the organization's records that
-  do not open here or name no address.
+  do not open here or name no address. A record that holds no login, on either side, is compared with none.
 - `subscriptions transfer --org <org> --program [--dry-run]` (ADR-1882 amendment of 2026-12-23): the caller's own
   subscription login of the second agent program (`openai_subscription`, its one primary record) moves to the
   organization without a new login - as its primary record, or as a further one beside it (amendment of 2026-12-25) -,
@@ -271,6 +271,12 @@ def _account_of(body: dict[str, Any], kind: str = PROGRAM_KIND) -> Login:
     return None if email is None else email.lower(), body.get("account_id"), subaddresses.address_fallback(body)
 
 
+def _holds_login(body: dict[str, Any]) -> bool:
+    """Whether an opened record holds a login. One that was logged out, or never logged in, has no account to compare
+    and uses no quota, also when it keeps an address."""
+    return "token" in body
+
+
 def _same_account(one: Login, other: Login) -> bool:
     """Whether two logins are of one account, which has one quota (ADR-1882, "One account, one record"): the same
     address, and no two different accounts. The account alone says nothing: the members of a team share it, each with a
@@ -294,7 +300,10 @@ def _held_account(
     why a stored address decided that (`_decided_by`: of the match, or without one of any comparison that said no), and
     the ones that could not be compared (`_not_compared`): those that do not open here (all of them for a caller without
     the organization's key), and those where either login names no address (`NO_ADDRESS`; all of them when `body` names
-    none). The hub cannot tell the accounts apart, so the client that opens both compares (`_same_account`)."""
+    none). The hub cannot tell the accounts apart, so the client that opens both compares (`_same_account`).
+    Only logins are compared (`_holds_login`): a `body` without one is compared with none, and none is named."""
+    if not _holds_login(body):
+        return None, None, []
     ours = _account_of(body, kind)
     same: str | None = None
     fallback: str | None = None
@@ -303,9 +312,11 @@ def _held_account(
         if isinstance(opened, str):
             skipped.append(_not_compared(record_id, opened, kind))
             continue
-        theirs = _account_of(opened, kind)
+        theirs = _account_of(opened, kind) if _holds_login(opened) else None
         opened.pop("mailbox", {}).clear()
         opened.clear()
+        if theirs is None:
+            continue
         if None in (ours[0], theirs[0]):
             skipped.append(_not_compared(record_id, NO_ADDRESS, kind))
         elif same is None and _same_account(ours, theirs):
@@ -391,7 +402,7 @@ def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -
         if isinstance(opened, str):
             skipped.append(_not_compared(held, opened, kind))
             continue
-        if "token" in opened:
+        if _holds_login(opened):
             found[held] = (version, _account_of(opened, kind))
         elif held == record_id:
             ended = True
@@ -617,7 +628,7 @@ def _domain(value: str) -> str:
 def _matching(account: Account, domain: str) -> tuple[list[dict[str, Any]], dict[str, tuple[str, Login]]]:
     """The caller's own further subscriptions, of either provider, whose address ends in `@domain`, opened with its `CK`
     (provider, label and address only are kept), with `renewal_due` and `retry_after` for a login that may not move now
-    (`_renewal_due`); and the kind and `Login` of each by its ID, for `_compare`."""
+    (`_renewal_due`); and the kind and `Login` of each that holds one (`_holds_login`) by its ID, for `_compare`."""
     found: list[dict[str, Any]] = []
     logins: dict[str, tuple[str, Login]] = {}
     for meta in subscriptions.listed(account):
@@ -629,7 +640,8 @@ def _matching(account: Account, domain: str) -> tuple[list[dict[str, Any]], dict
         except subscriptions.Unverifiable as error:
             found.append({**shown, "unverifiable": error.code})
             continue
-        email, name, login = _address(kind, body), body.get("name"), _account_of(body, kind)
+        email, name = _address(kind, body), body.get("name")
+        login = _account_of(body, kind) if _holds_login(body) else None
         due = _renewal_due(body, datetime.now(UTC).timestamp()) if kind == PROGRAM_KIND else None
         body.pop("mailbox", {}).clear()
         body.clear()
@@ -638,7 +650,8 @@ def _matching(account: Account, domain: str) -> tuple[list[dict[str, Any]], dict
             if due is not None:
                 entry.update(renewal_due=True, retry_after=format_time(datetime.fromtimestamp(due, UTC)))
             found.append(entry)
-            logins[entry["id"]] = (kind, login)
+            if login is not None:
+                logins[entry["id"]] = (kind, login)
     return found, logins
 
 
@@ -649,7 +662,8 @@ def _compare(
     subscription of its provider that is of the same account (`same_account_as`, `_same_account`) - one the organization
     holds, else an earlier match, also one that does not move now -, with `address_fallback` when a stored address
     decided it (`_decided_by`). Returned are the organization's subscriptions that do not open here or name no address
-    (`_not_compared`); every match names one."""
+    (`_not_compared`); every match in `logins` names one. A record without a login, on either side, is compared with
+    none (`_holds_login`): a match without one moves and keeps no login of its account from moving."""
     if not logins:
         return []
     seen: list[tuple[str, str, Login]] = []
@@ -660,16 +674,18 @@ def _compare(
             if isinstance(opened, str):
                 skipped.append(_not_compared(record_id, opened, kind))
                 continue
-            theirs = _account_of(opened, kind)
+            theirs = _account_of(opened, kind) if _holds_login(opened) else None
             opened.pop("mailbox", {}).clear()
             opened.clear()
+            if theirs is None:
+                continue
             if theirs[0] is None:
                 skipped.append(_not_compared(record_id, NO_ADDRESS, kind))
             else:
                 seen.append((kind, record_id, theirs))
     for entry in matching:
         if entry["id"] not in logins:
-            continue  # it does not open, so it does not move
+            continue  # it does not open, so it does not move, or it holds no login to compare
         kind, ours = logins[entry["id"]]
         others = [(held, known) for of_kind, held, known in seen if of_kind == kind]
         same = next(((held, known) for held, known in others if _same_account(ours, known)), None)

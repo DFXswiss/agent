@@ -45,7 +45,8 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   single one), the device logs the record in again by itself (`own_logins`, `login.unattended`, in the background, one
   login per record at a time): at once for a record that is not measurable and has a need (a `403` alone starts none),
   `need.EXPIRING_S` before the end of a token without refresh token. A failed login is the blocker of the
-  record version (`human_check`, `login_failed`) and is tried again after `RETRY_S` of its blocker; meanwhile the
+  record version (`human_check`, `login_failed`) and is tried again after `RETRY_S` of its blocker, also when the daemon
+  restarts meanwhile (`own_logins`, `quota.refusals`); until then the
   record is measured again at once (or once the wait after a `429` ended), so the hub learns the blocker without
   waiting for the next poll. `need.Watch` keeps since when each record cannot be measured, for the monitoring
   (`agent_runner.metrics.textfile`).
@@ -124,6 +125,7 @@ class FurtherPoller(OwnLogins):
     """Record ID -> (version, the platform's own login running for it)."""
     failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
     """Record ID -> (version, blocker of the platform's last own login, when it may be tried again)."""
+    restored: dict[str, bool] = field(default_factory=dict)
     sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
     """Record ID -> (version, the need last reported for it without a token)."""
     polled: dict[str, int] = field(default_factory=dict)
@@ -229,6 +231,7 @@ class FurtherPoller(OwnLogins):
             self.mailboxes,
             self.logins,
             self.failed,
+            self.restored,
             self.sent,
             self.polled,
             self.limited,
@@ -254,11 +257,11 @@ class FurtherPoller(OwnLogins):
         self.facts[item.id] = (item.version, found)
         return found
 
-    def harvest(self, item: subscriptions.Subscription, now: float) -> None:
+    async def harvest(self, item: subscriptions.Subscription, now: float) -> None:
         """The outcome of the record's own login once it ended: renewed (measured with the new version) or the
         blocker of the version it started for; either way the record is measured again at once, or once the wait after
         its last `429` ended."""
-        if not self.ended(item, now):
+        if not await self.ended(item, now):
             return
         state = self.records.setdefault(item.id, OwnerState())
         if item.id not in self.failed:
@@ -277,7 +280,8 @@ class FurtherPoller(OwnLogins):
     async def attend(self, item: subscriptions.Subscription, now: float) -> None:
         """Start the platform's own login when it is due and possible, and report a record without token that must
         log in again (module docstring)."""
-        self.harvest(item, now)
+        await self.restore(item)
+        await self.harvest(item, now)
         state = self.records.setdefault(item.id, OwnerState())
         refused = state.refused_version == item.version  # a `401`; a `403` starts no own login
         found = await self.facts_of(item)
