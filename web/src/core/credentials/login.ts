@@ -7,7 +7,9 @@
 //   `claude_subscription` record itself (CK-encrypted) and answers `done` (with the subscription e-mail when the login
 //   program reports it) – the token never reaches the browser. In the automatic mode (mailbox automation) the device
 //   reports `progress` stages; when the automation fails it answers `authorize` with `automation: "failed"`, which the
-//   UI shows as `login_automation_failed` and continues as the relay.
+//   UI shows as `login_automation_failed` and continues as the relay. This login and a `startProgramLogin` without an ID
+//   name no record, and an older device writes the stored one anew, so the caller offers only devices that keep its
+//   fields while it holds any (`plainLoginDevices`, `plainProgramLoginDevices` in `subscriptions.ts`).
 // - KOR-73 (ADR-100 section 4): when the automation meets a check for humans the device answers `verify {frame}`; the
 //   sandbox's picture of that frame is no stored response but the hub's relayed `picture` of the original request
 //   (ADR-100 amendment of 2026-12-12: the hub stores no pictures; `image` null until it is there and verified); the
@@ -163,8 +165,8 @@ export function screenOffered(view: RequestView): boolean {
  * the code to confirm there, then stores the owner's `openai_subscription` record under `CK` itself and answers `done`
  * - the token never reaches the browser. No follow-up: the person confirms at the provider, not here. With `target` the
  * login of one subscription (ADR-1882 as amended), with `org` an organization's by an active admin, else the user's
- * own: without `subscriptionId` the owner's primary record, which every device takes; with it that record - a stored
- * one or a new further one -, named as the request's `slot` too, and only then with a label and a note. */
+ * own. Without `subscriptionId` the record such a form means, which every device takes; with it that record - a stored
+ * one or a new one -, named as the request's `slot` too, and only then with a label and a note. */
 export async function startProgramLogin(
   context: RequestsContext,
   device: string,
@@ -189,12 +191,14 @@ export async function startProgramLogin(
   return prepared;
 }
 
-/** The subscription a `program.login` fills (`startProgramLogin`); without `org` one of the user. */
+/** The subscription a `program.login` fills (`startProgramLogin`): an organization's, without `org` the user's own. */
 export interface ProgramLoginTarget {
   readonly org?: string;
   readonly subscriptionId?: string;
   readonly name?: string;
   readonly note?: string;
+  /** An older device logs it in without its ID (`startRecordLogin` of `subscriptions.ts`). */
+  readonly plain?: boolean;
 }
 
 export type ProgramLoginProgress =

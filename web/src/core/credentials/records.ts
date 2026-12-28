@@ -30,7 +30,7 @@
 import { meOrgs } from '../account/session';
 import { uuid7 } from '../encoding/ids';
 import { bodyJson, parseJson } from '../encoding/json';
-import { formatTime, parseTime } from '../encoding/time';
+import { formatTime } from '../encoding/time';
 import { CryptoError } from '../crypto/errors';
 import { KINDS, newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
@@ -49,6 +49,14 @@ import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
 import { programEmail } from '../subscriptions/addresses';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
+import {
+  HOST_RE,
+  IMAP_USER_RE,
+  isHeaderTime,
+  isSubscriptionRecord,
+  renewsItself,
+  type SubscriptionOrigin,
+} from './subscription-body';
 import { isTelegramBotBody } from './telegram-body';
 import { isContractUse, type SubscriptionUse } from './use';
 
@@ -68,6 +76,8 @@ export type CredentialKind =
   | 'orchestrator_repositories'
   | 'orchestrator_instructions'
   | 'orchestrator_state';
+/** The subscription kinds of the two agent programs. */
+export type SubscriptionKind = Extract<CredentialKind, 'claude_subscription' | 'openai_subscription'>;
 export const CREDENTIAL_KINDS = KINDS as readonly CredentialKind[];
 
 export const isCredentialKind = (value: unknown): value is CredentialKind =>
@@ -80,8 +90,6 @@ function refuse(code: string): never {
 // --- bodies (contracts/credentials/*.json) ---
 
 const PRINTABLE_RE = /^[!-~]{1,4096}$/;
-const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
-const IMAP_USER_RE = /^[ -~]{1,256}$/;
 const MAILBOX_KEYS = [
   'imap_host',
   'imap_port',
@@ -160,18 +168,6 @@ export interface MailboxBody {
   readonly smtp_saves_sent?: boolean;
 }
 
-/** `setup_token`: a long-lived token of `claude setup-token`; `login_token`: the access token of the local Claude Code
- *  login, transferred by the user's agent tool, with its expiry (ADR-056 section 7). */
-export const SUBSCRIPTION_ORIGINS = ['setup_token', 'login_token'] as const;
-export type SubscriptionOrigin = (typeof SUBSCRIPTION_ORIGINS)[number];
-
-export interface SubscriptionBody {
-  readonly token: string;
-  readonly email: string | null;
-  readonly kind: SubscriptionOrigin;
-  readonly expires_at?: string;
-}
-
 /** The user's personal harness rules (ADR-344): Markdown loaded into every new session of the user. */
 export interface PersonalRulesBody {
   readonly text: string;
@@ -233,16 +229,6 @@ export const isMailboxBody = (value: unknown): value is MailboxBody =>
   signsIn(value) &&
   isEmail(value.email);
 
-/** A time in the form of a signed header (`parseTime`), as the contracts' `common.json#/$defs/time` names it. */
-export const isHeaderTime = (value: unknown): boolean => {
-  try {
-    parseTime(value);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 /** The subscription login of the second agent program (`contracts/credentials/openai_subscription.json`), a record
  *  under `CK` like `claude_subscription` (the owner decision of 2026-12-14, ADR-1027): a token its owner pasted, with
  *  its expiry when the login names one, or the program's device-code login of a device (`kind: "oauth_login"` with
@@ -261,6 +247,8 @@ export interface ProgramSubscriptionBody {
   readonly email?: string;
   /** Whom the subscription also serves, as in the first program's body (ADR-1882 as amended on 2026-12-27). */
   readonly use?: SubscriptionUse;
+  /** Whether it serves its owner's own sessions, as in the first program's body; absent, a body without `use` does. */
+  readonly own_sessions?: boolean;
 }
 
 const PROGRAM_SUBSCRIPTION_KEYS = [
@@ -274,6 +262,7 @@ const PROGRAM_SUBSCRIPTION_KEYS = [
   'note',
   'email',
   'use',
+  'own_sessions',
 ];
 const LONG_TOKEN_RE = /^[!-~]{1,16384}$/;
 const ACCOUNT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -300,7 +289,8 @@ export const isProgramSubscriptionBody = (value: unknown): value is ProgramSubsc
   optional(value.name, isLabelText(64)) &&
   optional(value.note, isLabelText(500)) &&
   optional(value.email, isEmail) &&
-  optional(value.use, isContractUse);
+  optional(value.use, isContractUse) &&
+  optional(value.own_sessions, (found) => typeof found === 'boolean');
 
 /** The `openai_subscription` body of a form (the token trimmed, the expiry only when given), or null when the contract
  *  does not allow it. */
@@ -309,16 +299,6 @@ export function programSubscriptionBody(token: string, expiresAt: string): Progr
   const body = expiry === '' ? { token: token.trim() } : { token: token.trim(), expires_at: expiry };
   return isProgramSubscriptionBody(body) ? body : null;
 }
-
-export const isSubscriptionBody = (value: unknown): value is SubscriptionBody =>
-  isRecord(value) &&
-  (Object.hasOwn(value, 'expires_at')
-    ? keysAre(value, ['token', 'email', 'kind', 'expires_at']) && isHeaderTime(value.expires_at)
-    : keysAre(value, ['token', 'email', 'kind'])) &&
-  typeof value.token === 'string' &&
-  PRINTABLE_RE.test(value.token) &&
-  (value.email === null || isEmail(value.email)) &&
-  (SUBSCRIPTION_ORIGINS as readonly unknown[]).includes(value.kind);
 
 /** The DFX debug sign-in (ADR-110 section 2): wallet address, signature, API URL and the release to workgroups. */
 export interface DfxDebugBody {
@@ -448,7 +428,7 @@ export function mailboxBody(values: MailboxForm): MailboxBody | null {
 const BODY_CHECKS: Readonly<Record<CredentialKind, (value: unknown) => boolean>> = {
   github: (value) => isGithubBody(value) && Number.isFinite(Date.parse(value.created_at)),
   anthropic_api_key: isApiKeyBody,
-  claude_subscription: isSubscriptionBody,
+  claude_subscription: isSubscriptionRecord,
   mailbox: isMailboxBody,
   dfx_debug: isDfxDebugBody,
   personal_rules: isPersonalRulesBody,
@@ -476,7 +456,8 @@ export type Summary =
       readonly kind: 'claude_subscription';
       readonly email: string | null;
       readonly origin: SubscriptionOrigin;
-      /** Header time of the token's expiry, null when the record states none. */
+      /** Header time of the login's end: the token's expiry, null when the record states none or a device renews the
+       *  login by itself (`renewsItself`). */
       readonly expiresAt: string | null;
     }
   | { readonly kind: 'mailbox'; readonly email: string; readonly host: string }
@@ -510,7 +491,7 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
         kind,
         email: value.email as string | null,
         origin: value.kind as SubscriptionOrigin,
-        expiresAt: (value.expires_at as string | undefined) ?? null,
+        expiresAt: renewsItself(value) ? null : ((value.expires_at as string | undefined) ?? null),
       };
     case 'mailbox':
       return { kind, email: value.email as string, host: value.imap_host as string };
@@ -753,12 +734,45 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
   return entries;
 }
 
-/** What a new login keeps of the record it replaces, by kind: its owner's words, as on a device (`KEPT` in
- *  `agent_runner.credentials.subscriptions`). The account's address goes, because a pasted token names no account. */
-const KEPT: Partial<Record<CredentialKind, readonly string[]>> = { openai_subscription: ['name', 'note', 'use'] };
+/** Body fields a new login of a subscription keeps from the record it replaces, by kind (the twin of
+ *  `agent_runner.credentials.kept`): what the person set on it. */
+const KEPT: Readonly<Partial<Record<CredentialKind, readonly string[]>>> = {
+  claude_subscription: ['name', 'note', 'use', 'own_sessions', 'mailbox'],
+  openai_subscription: ['name', 'note', 'use', 'own_sessions'],
+};
 
-/** `body` with the words of the stored record it replaces (`KEPT`). A record that does not open is replaced, as a
- *  device's login does it, unless only a missing log keeps it closed: then nothing is stored, so no word is lost. */
+/** What a login with `body` keeps from the body it replaces: `KEPT`, and for the second program the account's address
+ *  while the login is of the same account (`kept_fields` of the twin). */
+function keptFields(kind: CredentialKind, previous: Fields, body: Fields): Fields {
+  const same = previous.account_id !== undefined && previous.account_id === body.account_id;
+  const kept = [...(KEPT[kind] ?? []), ...(kind === 'openai_subscription' && same ? ['email'] : [])];
+  return Object.fromEntries(Object.entries(previous).filter(([name]) => kept.includes(name)));
+}
+
+/** Whether a login without the record's ID on an older device, which writes the whole record anew, would lose something
+ *  of `body` that this version keeps: everything a login of the same account keeps. */
+export const losesWithoutId = (kind: SubscriptionKind, body: Fields): boolean =>
+  Object.keys(keptFields(kind, body, body)).length > 0;
+
+/** `losesWithoutId` of the user's stored record of `kind`, the one a login without an ID writes; false without a
+ *  record. One that does not open here loses something as far as anybody knows. */
+export async function loginLoses(context: RequestsContext, kind: SubscriptionKind): Promise<boolean> {
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) refuse('unauthorized');
+  const stored = await fetchRecord(context, kind);
+  if (stored === null) return false;
+  const { opening } = await listOwnKeys(context, userId, identity);
+  let body: Fields;
+  try {
+    body = (await openRecord(context, kind, stored, opening)).body as Fields;
+  } catch {
+    return true;
+  }
+  return losesWithoutId(kind, body);
+}
+
+/** `body` with what the `stored` record of a subscription keeps (`keptFields`). A record that does not open is not
+ *  written over (the error of `openRecord`): what the person set on it would be lost with nobody told. */
 async function withKept(
   context: RequestsContext,
   kind: CredentialKind,
@@ -766,19 +780,9 @@ async function withKept(
   stored: unknown,
   keys: readonly OwnKey[],
 ): Promise<unknown> {
-  const names = KEPT[kind];
-  if (names === undefined || stored === null) return body;
-  let previous: unknown;
-  try {
-    previous = (await openRecord(context, kind, stored, keys)).body;
-  } catch (error) {
-    const { me, orgs } = context.store.getState();
-    const ids = meOrgs(me.profile).map((item) => item.org_id);
-    if (openCode(error) === 'author_not_writer' && logsIncomplete(orgs, ids)) throw error;
-    return body;
-  }
-  const kept = Object.entries(previous as Record<string, unknown>).filter(([name]) => names.includes(name));
-  return { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) };
+  if (KEPT[kind] === undefined || stored === null || !isRecord(body)) return body;
+  const previous = (await openRecord(context, kind, stored, keys)).body as Fields;
+  return { ...keptFields(kind, previous, body), ...body };
 }
 
 async function putOnce(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
@@ -789,6 +793,7 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
   const storedId = isRecord(stored) && isRecord(stored.header) ? stored.header.id : undefined;
   const expected = stored === null ? 0 : listed!.version;
   const owned = await listOwnKeys(context, userId, identity);
+  const content = await withKept(context, kind, body, stored, owned.opening);
   const key = sealingKey(context.store, owned);
   const record = await sealRecord({
     id: typeof storedId === 'string' ? storedId : uuid7(context.now()),
@@ -799,7 +804,7 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
     author: userId,
     ts: formatTime(context.now()),
     key: key.key,
-    body: await withKept(context, kind, body, stored, owned.opening),
+    body: content,
     signer: identity.sig.privateKey,
   });
   const answer = await context.client.request('PUT', `/v1/me/credentials/${kind}`, {
@@ -809,7 +814,8 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
   return expected + 1;
 }
 
-/** Stores `body` as the user's `kind` credential (module comment); returns the new version. */
+/** Stores `body` as the user's `kind` credential (module comment), a login of a subscription with what its record keeps
+ *  (`withKept`); returns the new version. */
 export async function putCredential(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
   if (!validBody(kind, body)) refuse('params_invalid');
   try {

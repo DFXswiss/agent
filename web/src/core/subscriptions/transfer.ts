@@ -2,7 +2,7 @@
 // section 4, ADR-1882 as amended on 2026-12-25 and 2026-12-27; the twin of `agent-platform subscriptions transfer`, one
 // subscription at a time):
 //
-// - `moveToOrg`: a subscription of the user of either provider - of the first one a further one - moves
+// - `moveToOrg`: a subscription of the user of either provider moves
 //   to an organization the user is an active admin of. `moveBack`: one of the organization's subscriptions the user
 //   moved there moves back to the user (the hub refuses any other one, `not_moved_by_you`).
 // - The browser opens the record with its present owner's key before anything is sent - a record that does not open
@@ -185,18 +185,21 @@ function namesUse(error: HubError): boolean {
 }
 
 /** The body a moved record holds at its new owner (ADR-1882, amendment of 2026-12-27; `_seal_use` of
- *  `agent_platform.orgsubs`). At the organization a record of the first provider without a use names the organization,
- *  because a runner from before that change refuses one that names none; every runner opens an organization's record of
- *  the second provider without one. Back at the user a use that names this organization alone ends, for both:
- *  it is the organization's own, and a person's record serves others only by the person's choice. */
+ *  `agent_platform.orgsubs`). A move ends the use for the former owner's own sessions, so the sealed word on them
+ *  (`own_sessions`) goes: an organization's record has none, and one that comes back says no until its owner chooses it
+ *  again. At the organization a record of the first provider without a use names the organization, because without one it
+ *  is measured only; the second provider's serves it without one. Back at the user a use that names this organization
+ *  alone ends, for both: it is the organization's own, and a person's record serves others only by the person's
+ *  choice. */
 function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
+  const { own_sessions: _own, ...moved } = body;
   if (move.direction === 'to_org') {
-    if (move.provider !== 'claude' || body.use !== undefined) return body;
-    return { ...body, use: { pool: false, orgs: [move.org] } };
+    if (move.provider !== 'claude' || moved.use !== undefined) return moved;
+    return { ...moved, use: { pool: false, orgs: [move.org] } };
   }
-  const { use, ...rest } = body;
-  const own = isUse(use) && !use.pool && use.orgs.length === 1 && use.orgs[0] === move.org;
-  return own ? rest : body;
+  const { use, ...rest } = moved;
+  const orgs = isUse(use) && !use.pool && use.orgs.length === 1 && use.orgs[0] === move.org;
+  return { ...(orgs ? rest : moved), own_sessions: false };
 }
 
 /** Seals the opened record for its new owner and stores it as the job's item; false when a newer version is stored. */

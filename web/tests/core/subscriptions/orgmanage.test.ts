@@ -50,8 +50,8 @@ describe("the organization's subscriptions of both providers", () => {
     expect(w.t.client.of(list(w.t.org)).map((call) => call.target)).toEqual([
       `/v1/orgs/${w.t.org}/subscriptions?records=sealed&list=one`,
     ]);
-    expect(found).toMatchObject({ org: w.t.org, primaryHeld: true, rotationDue: false });
-    expect(found.items.map((item) => [item.id, item.provider, item.primary, item.name, item.email])).toEqual([
+    expect(found).toMatchObject({ org: w.t.org, programHeld: true, rotationDue: false });
+    expect(found.items.map((item) => [item.id, item.provider, item.plainLogin, item.name, item.email])).toEqual([
       [P3, 'openai', false, null, 'First@example.com'],
       [P2, 'openai', false, 'Second', 'second@example.com'],
       [P1, 'openai', true, null, 'first@example.com'],
@@ -63,6 +63,7 @@ describe("the organization's subscriptions of both providers", () => {
       ['logged_in', null, null, null],
       ['logged_in', null, null, null],
     ]);
+    expect(found.items.some((item) => item.ownSessions)).toBe(false);
     // two logins are of one account: both share one quota, which the later row says
     expect(found.items.map((item) => item.owned!.sameAs)).toEqual([null, null, 'First@example.com', null]);
     for (const secret of [PROGRAM_TOKEN, TOKEN]) expect(JSON.stringify(found)).not.toContain(secret);
@@ -77,7 +78,7 @@ describe("the organization's subscriptions of both providers", () => {
       // in the same order, so the same row is marked as the later login of one account
       listed.push({
         items: found.items.map(({ owned, ...item }) => ({ ...item, sameAs: owned!.sameAs })),
-        primaryHeld: found.primaryHeld,
+        programHeld: found.programHeld,
       });
     }
     expect(listed[1]).toEqual(listed[0]);
@@ -158,7 +159,7 @@ describe("the organization's subscriptions of both providers", () => {
       records: [{ id: P1, record }],
     });
     const found = await loadOrgManaged(w.t.context, w.t.org);
-    expect([found.items.map((item) => [item.id, item.primary]), found.primaryHeld, found.rotationDue]).toEqual([
+    expect([found.items.map((item) => [item.id, item.plainLogin]), found.programHeld, found.rotationDue]).toEqual([
       [[P1, true]],
       true,
       true,
@@ -166,7 +167,7 @@ describe("the organization's subscriptions of both providers", () => {
     // nothing to open: no key is read
     on({ subscriptions: [], rotation_due: true });
     const wraps = w.t.client.of('GET /v1/wraps').length;
-    expect(await loadOrgManaged(w.t.context, w.t.org)).toMatchObject({ items: [], primaryHeld: false });
+    expect(await loadOrgManaged(w.t.context, w.t.org)).toMatchObject({ items: [], programHeld: false });
     expect(w.t.client.of('GET /v1/wraps')).toHaveLength(wraps);
     for (const wrong of [null, { subscriptions: 'x', rotation_due: true }, { subscriptions: [] }]) {
       on(wrong);
@@ -224,7 +225,7 @@ describe('changing a managed subscription', () => {
       [P3, use],
       [B, use],
     ]);
-    // the primary one is managed alike; one that names no address keeps none
+    // the one the forms without an ID mean is managed alike; one that names no address keeps none
     await w.put(P1, programBody(), { program: true, primary: true });
     await logoutManaged(w.t.context, { id: P1, owned });
     expect(await w.opened(P1)).toEqual({ relogin: 'logged_out' });
@@ -264,8 +265,8 @@ describe('changing a managed subscription', () => {
     expect(writes).toEqual(id === SEAT ? [] : [...changed, ...changed, ...changed, [path, undefined]]);
     expect(await w.opened(id)).toEqual(
       id === SEAT
-        ? { email: 'seat@example.com', kind: 'setup_token', name: 'Mine' }
-        : { email: 'mine@example.com', relogin: 'logged_out', name: 'Mine' },
+        ? { email: 'seat@example.com', kind: 'setup_token', name: 'Mine', own_sessions: false }
+        : { email: 'mine@example.com', relogin: 'logged_out', name: 'Mine', own_sessions: true },
     );
     expect(w.owner(id)).toBe('me');
     const removal = removeSubscription(w.t.context, id, id === MINE);
@@ -282,34 +283,34 @@ describe('changing a managed subscription', () => {
     expect(w.hub.rows.size).toBe(others);
   });
 
-  it("changes the use of a person's further one of either provider, sealed and mirrored alike", async () => {
+  it("changes the use of every one of a person's, sealed and mirrored alike", async () => {
     const w = await manageWorld();
     await fill(w);
     const further = '0190f000-0000-7000-8000-0000000000fb';
     await w.put(further, programBody({ email: 'further@example.com' }), { program: true, own: true });
     const use = { pool: false, orgs: [w.t.org] };
-    for (const id of [SEAT, further]) {
+    const nobody = { pool: false, orgs: [] };
+    // the one the forms without an ID mean as every other one, by its ID
+    const every = [SEAT, further, MINE];
+    for (const id of every) {
       await setSubscriptionUse(w.t.context, id, use);
       expect((await w.opened(id)).use).toEqual(use);
       await setSubscriptionUse(w.t.context, id, null);
-      expect(await w.opened(id)).not.toHaveProperty('use');
+      expect((await w.opened(id)).use).toEqual(nobody);
     }
-    const nobody = { pool: false, orgs: [] };
-    expect(w.hub.puts.map((put) => [put.id, put.body.use])).toEqual([
-      [SEAT, use],
-      [SEAT, nobody],
-      [further, use],
-      [further, nobody],
+    const written = every.flatMap((id) => [
+      [id, use],
+      [id, nobody],
     ]);
+    expect(w.hub.puts.map((put) => [put.id, put.body.use])).toEqual(written);
   });
 
-  it("refuses a mailbox for the second provider's and a use for a person's primary one", async () => {
+  it("refuses a mailbox for the second provider's", async () => {
     const w = await manageWorld();
     await fill(w);
     for (const change of [
       () => setSubscriptionMailbox(w.t.context, P2, null, w.t.org),
       () => setSubscriptionMailbox(w.t.context, MINE, null),
-      () => setSubscriptionUse(w.t.context, MINE, { pool: true, orgs: [] }),
     ])
       await expect(change()).rejects.toMatchObject({ code: 'invalid_argument' });
     expect(w.hub.puts).toEqual([]);

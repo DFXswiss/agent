@@ -5,6 +5,7 @@
 // that is renewed within the next minutes, one whose account the organization already holds and one the hub refuses do
 // not move and say why; a move that ended half-way goes on with its job. Every address and token is invented.
 import { describe, expect, it } from 'vitest';
+import { setSubscriptionUse } from '../../../src/core/credentials/subscriptions';
 import type { Sealed } from '../../../src/core/crypto/signed';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setIdentity } from '../../../src/core/store/slices/me';
@@ -13,7 +14,7 @@ import { fill, type ManageWorld, manageWorld, MINE, P1, P2, P3, programBody, SEA
 import { A, body } from '../credentials/sub-hub';
 import { idOf } from '../log/world';
 
-/** The user's primary login of the second provider, and an own further one of either provider. */
+/** The user's login of the second provider the forms without an ID mean, and an own further one of either provider. */
 const PROGRAM = { id: MINE, provider: 'openai' } as const;
 const FURTHER = '0190f000-0000-7000-8000-0000000000fb';
 const ELSEWHERE = '0190f000-0000-7000-8000-0000000000fc';
@@ -27,7 +28,7 @@ async function filled(options: Parameters<typeof manageWorld>[0] = {}) {
 }
 
 describe('a move to an organization', () => {
-  it('moves a further subscription of the first provider with everything its record holds', async () => {
+  it('moves a subscription of the first provider with everything its record holds', async () => {
     const w = await filled();
     const before = await w.opened(SEAT);
     expect(await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT })).toEqual([]);
@@ -73,6 +74,23 @@ describe('a move to an organization', () => {
     expect(uses().slice(4)).toEqual([own, nobody]);
   });
 
+  it.each([
+    ['claude', body, false],
+    ['openai', programBody, true],
+  ] as const)('keeps one of %s that is set to measure only from serving the organization', async (...one) => {
+    const [provider, login, second] = one;
+    const w = await filled();
+    const nobody = { pool: false, orgs: [] };
+    await w.put(FURTHER, login({ email: 'further@example.com' }), { program: second, own: true });
+    await setSubscriptionUse(w.t.context, FURTHER, null);
+    await moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER });
+    expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['org', nobody]);
+    await moveBack(w.t.context, w.t.org, provider, FURTHER);
+    expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['me', nobody]);
+    // the change and both moves send it as the mirror
+    expect(writes(w).map((call) => (call.body as { use?: unknown }).use)).toEqual([nobody, nobody, nobody]);
+  });
+
   it('writes the item once more without the use for a hub that does not know it', async () => {
     const w = await filled();
     await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });
@@ -102,6 +120,26 @@ describe('a move to an organization', () => {
     }
   });
 
+  it.each([
+    ['claude', body, false],
+    ['openai', programBody, true],
+  ] as const)('ends the use of one of %s for the own sessions, both ways', async (provider, login, program) => {
+    const w = await manageWorld();
+    const use = provider === 'claude' ? { use: { pool: false, orgs: [w.t.org] } } : {};
+    for (const words of [{ name: 'Seat' }, {}]) {
+      for (const before of [words, { ...words, own_sessions: true }, { ...words, own_sessions: false }]) {
+        await w.put(SEAT, login(before), { program, own: true });
+        // an organization's record has no word on the sessions of a person
+        await moveToOrg(w.t.context, w.t.org, { provider, id: SEAT });
+        expect([w.owner(SEAT), await w.opened(SEAT)]).toEqual(['org', login({ ...words, ...use })]);
+        // back it says no until its owner chooses it again
+        await moveBack(w.t.context, w.t.org, provider, SEAT);
+        expect([w.owner(SEAT), await w.opened(SEAT)]).toEqual(['me', login({ ...words, own_sessions: false })]);
+        w.hub.rows.delete(SEAT);
+      }
+    }
+  });
+
   it.each([false, true])('moves the own login of the second provider, from an older hub too (%s)', async (older) => {
     const w = await filled({ older });
     const content = programBody({ email: 'mine@example.com', expires_at: w.at(RENEW_BEFORE_MS + MOVE_MARGIN_MS + 1) });
@@ -111,7 +149,7 @@ describe('a move to an organization', () => {
     expect(await moveToOrg(w.t.context, w.t.org, PROGRAM)).toEqual([
       { id: P3, provider: 'openai', code: 'decrypt_failed' },
     ]);
-    // a further one beside the organization's primary one
+    // beside the organization's others, of which the forms without an ID mean another one
     expect([w.owner(MINE), w.hub.rows.get(MINE)!.primary]).toEqual(['org', false]);
     expect(await w.opened(MINE)).toEqual(content);
     expect(starts(w)[0]!.body).toMatchObject({ filter: 'program=openai_subscription', subscriptions: [MINE] });
@@ -327,7 +365,7 @@ describe('a move back to the user', () => {
     await moveToOrg(w.t.context, w.t.org, PROGRAM);
     await moveBack(w.t.context, w.t.org, 'openai', MINE);
     expect([w.owner(MINE), w.hub.rows.get(MINE)!.primary]).toEqual(['me', true]);
-    expect(await w.opened(MINE)).toEqual(programBody({ email: 'mine@example.com' }));
+    expect(await w.opened(MINE)).toEqual(programBody({ email: 'mine@example.com', own_sessions: false }));
     expect(starts(w).map((call) => (call.body as { direction: string }).direction)).toEqual([
       'to_org',
       'to_user',

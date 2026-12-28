@@ -670,8 +670,6 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the login of a row, on the list itself (`loginPath`)
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
-    // `loginPath` as well; the card links only the subscription of the own sessions, whose place is "Model access"
-    'src/ui/subscriptions/SubscriptionCard.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -697,10 +695,6 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/subscriptions/access': [
     'src/ui/screens/home/Actions.tsx',
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
-    'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
-    'src/ui/subscriptions/ProviderList.tsx',
-    // the subscription of the own sessions of either provider on "Manage subscriptions"
-    'src/ui/subscriptions/SubscriptionCard.tsx',
     // the way back of the full list of the organizations' KAS logins
     'src/ui/settings/sections/credentials/OrgKas.tsx',
   ],
@@ -1172,7 +1166,6 @@ const code = (text: string): string =>
  *  to every path of a helper its body calls in turn. */
 const LINK_HELPERS: Readonly<Record<string, string>> = {
   loginPath: 'src/core/subscriptions/subscriptions.ts',
-  startLoginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
   conversationPath: 'src/ui/screens/messages/paths.ts',
   approvalPath: 'src/core/deploy/openRequest.ts',

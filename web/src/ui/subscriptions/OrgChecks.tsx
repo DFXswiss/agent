@@ -1,5 +1,5 @@
 // The organizations a subscription serves, as check boxes in the shared searchable picker: of a new subscription
-// (`OrgChoice`) and of the use of a further one (`UseEditor`).
+// (`OrgChoice`) and of the use of an own one (`UseEditor`).
 import '../../core/i18n/lazy/lists';
 import { useI18n } from '../i18n';
 import { CheckPicker } from '../lists/CheckPicker';

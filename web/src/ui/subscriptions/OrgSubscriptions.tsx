@@ -173,7 +173,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
       {running?.what === 'login' && row.provider === 'openai' && (
         <OrgProgramLogin
           key={`${row.key}:${running.round}`}
-          target={{ org: row.org, ...(row.byId && { subscriptionId: row.key }) }}
+          target={{ org: row.org, subscriptionId: row.key, plain: !row.byId }}
           onDone={done}
           onClose={toggleLogin}
         />

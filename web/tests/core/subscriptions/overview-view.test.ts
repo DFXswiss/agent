@@ -37,7 +37,8 @@ const row = (key: string, status: Status = 'measured', extra: Partial<Subscripti
   key,
   provider: 'claude',
   source: 'record',
-  primary: false,
+  ownSessions: false,
+  plainLogin: false,
   name: key,
   note: null,
   email: null,
@@ -64,7 +65,7 @@ function page() {
     row('renewing', 'renewing', { need: { ...NEED, blocker: null } }),
     row('windows'),
     row('new', 'logged_in'),
-    row('checked', 'check_needed', { need: { ...NEED, blocker: 'human_check' }, primary: true }),
+    row('checked', 'check_needed', { need: { ...NEED, blocker: 'human_check' }, ownSessions: true }),
     // the browser's row of a record carries no state (`recordRow` sets `state` null for every record); the hub's
     // blocked state of the list (`further_state`: not usable, no binding, no release) is the account's `exhausted`
     row('refused', 'login_needed', { need: { ...NEED, cause: 'provider_refused' } }),
@@ -211,9 +212,9 @@ describe('the rows of the overview', () => {
     expect(rowAction(row('a', 'login_needed'))).toBe('login');
     expect(rowAction(row('a', 'check_needed'))).toBe('check');
     expect(rowAction(row('a', 'not_logged_in'))).toBe('login');
-    // the own subscription without a token is logged in in its credentials: no button for "not logged in"
-    expect(rowAction(row('a', 'not_logged_in', { primary: true }))).toBeNull();
-    expect(rowAction(row('a', 'login_needed', { primary: true }))).toBe('login');
+    // one that serves the own sessions like every other
+    expect(rowAction(row('a', 'not_logged_in', { ownSessions: true }))).toBe('login');
+    expect(rowAction(row('a', 'login_needed', { ownSessions: true }))).toBe('login');
     expect(rowAction(row('a', 'renewing'))).toBeNull();
     expect(rowAction(row('a', 'measured'))).toBeNull();
     // a token file is replaced by the operator on the device; another owner's subscription offers no change

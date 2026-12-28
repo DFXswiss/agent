@@ -55,13 +55,13 @@ export function rowState({ row, account }: Entry): RowState {
   return account.figure.usable ? 'usable' : 'unusable';
 }
 
-/** The login a row offers: `check` or `login` for one that asks its owner (an own
- *  record: a token file is replaced by the operator on the device), `login` for a further subscription that holds no
+/** The login a row offers: `check` or `login` for one that asks its owner (an own record: a token file is replaced by
+ *  the operator on the device), `login` for a subscription that holds no
  *  token, else none. */
 export function rowAction(row: SubscriptionRow): 'login' | 'check' | null {
   if (row.source !== 'record') return null;
   if (asksOwner(row.status)) return row.status === 'check_needed' ? 'check' : 'login';
-  return row.status === 'not_logged_in' && !row.primary ? 'login' : null;
+  return row.status === 'not_logged_in' ? 'login' : null;
 }
 
 /** The hub's totals of "DFX Workspace" (the subscriptions sessions may use), null when the user has none. */
@@ -148,8 +148,8 @@ export function inOrder(
     ),
     reset: by((entry) => entry.account.figure?.at ?? last),
     state: (a, b) => label(a).localeCompare(label(b), locale) || byName(a.row, b.row),
-    // the user's own subscription stays first and one without a time last, as in the order they turn round
-    'name-desc': (a, b) => Number(b.row.primary) - Number(a.row.primary) || byName(b.row, a.row),
+    // the ones of the user's own sessions stay first and one without a time last, as in the order they turn round
+    'name-desc': (a, b) => Number(b.row.ownSessions) - Number(a.row.ownSessions) || byName(b.row, a.row),
     'reset-desc': by((entry) => -(entry.account.figure?.at ?? -last)),
     'state-desc': (a, b) => label(b).localeCompare(label(a), locale) || byName(a.row, b.row),
   };

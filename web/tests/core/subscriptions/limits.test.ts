@@ -67,7 +67,6 @@ describe('the limits of a subscription', () => {
 
   it('takes every limit as the hub names it', () => {
     expect(parseLimits(page([BLOCKED, REFUSED, MODEL], 'next'))).toEqual({
-      primary: false,
       nextCursor: 'next',
       limits: [
         {
@@ -110,7 +109,7 @@ describe('the limits of a subscription', () => {
         }),
       ],
     });
-    expect(parseLimits({ ...page([]), primary: true })).toEqual({ primary: true, limits: [], nextCursor: null });
+    expect(parseLimits({ ...page([]), primary: true })).toEqual({ limits: [], nextCursor: null });
   });
 
   it.each([

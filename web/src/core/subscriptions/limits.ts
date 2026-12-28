@@ -34,7 +34,7 @@ export interface Limit {
   readonly status: LimitStatus | null;
   readonly model: string | null;
   readonly reason: string | null;
-  /** The record version the limit was made for (null for the primary record's). */
+  /** The record version the limit was made for (null for one read before every record was read by its ID). */
   readonly identity: string | null;
   /** Unix ms, null without a known end. */
   readonly until: number | null;
@@ -49,7 +49,6 @@ export interface Limit {
 }
 
 export interface LimitsPage {
-  readonly primary: boolean;
   readonly limits: readonly Limit[];
   /** The cursor of the next, older page; null on the last one. */
   readonly nextCursor: string | null;
@@ -106,7 +105,7 @@ function limitOf(value: unknown): Limit {
 /** A page of the hub's answer, checked; a malformed answer is `unavailable`. */
 export function parseLimits(body: unknown): LimitsPage {
   if (!isRecord(body) || !Array.isArray(body.limits) || typeof body.primary !== 'boolean') throw invalid();
-  return { primary: body.primary, limits: body.limits.map(limitOf), nextCursor: textOrNull(body.next_cursor) };
+  return { limits: body.limits.map(limitOf), nextCursor: textOrNull(body.next_cursor) };
 }
 
 /** The target of the read of a page of the subscription `id` (after `cursor`, the first page without one). */

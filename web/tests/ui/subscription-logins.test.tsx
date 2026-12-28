@@ -13,6 +13,7 @@ import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/Subsc
 import { setPhase } from '../../src/core/store/slices/session';
 import { blockOrg } from '../../src/core/store/slices/orgs';
 import { actor } from '../core/log/world';
+import { programBody } from '../core/credentials/manage-hub';
 import type { CredWorld } from '../core/credentials/world';
 import { A, body, ORG, reading, SubHub, TOKEN, world } from '../core/credentials/sub-hub';
 import { mount } from './chat-world';
@@ -322,7 +323,7 @@ describe('SubscriptionCard', () => {
     expect(await screen.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.click(within(used).getByTestId('subuse.save'));
     await screen.findByTestId('subuse.saved');
-    expect('use' in (await hub.opened(A))).toBe(false);
+    expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [] });
     const measured = await screen.findByTestId(`subcard.${A}`);
     fireEvent.click(within(measured).getByTestId('subcard.use.close'));
     choose(measured, 'logout');
@@ -332,6 +333,36 @@ describe('SubscriptionCard', () => {
     const card2 = await screen.findByTestId(`subcard.${A}`);
     expect(await within(card2).findByText('Log in now')).toBe(within(card2).getByTestId('subcard.login'));
     noToken();
+  });
+
+  it.each([
+    { provider: 'claude', content: body, kind: 'claude_subscription' },
+    { provider: 'openai', content: programBody, kind: 'openai_subscription' },
+  ])('sets whether one of $provider serves the own sessions, beside what it is shared with', async (given) => {
+    const content = given.content({ name: 'Team', use: { pool: false, orgs: [ORG] } });
+    const { t, hub } = await withCard({ kind: given.kind }, content);
+    const kind = () => within(screen.getByTestId(`subcard.${A}`)).getByTestId('subcard.use-kind');
+    const none = { pool: false, orgs: [] };
+    choose(await screen.findByTestId(`subcard.${A}`), 'use');
+    expect(screen.getByTestId('subuse.own')).not.toBeChecked();
+    // a save without a change of it names no use for the own sessions: it stays as it is
+    fireEvent.click(screen.getByTestId('subuse.save'));
+    await waitFor(() => expect(hub.puts).toHaveLength(1));
+    expect(hub.puts[0]!.body.use).toEqual({ pool: false, orgs: [ORG] });
+    await screen.findByTestId('subuse.saved');
+    fireEvent.click(screen.getByTestId('subuse.own'));
+    fireEvent.click(screen.getByTestId('subuse.save'));
+    await waitFor(() => expect(kind()).toHaveTextContent(/^own sessions, shared with sessions$/));
+    expect(kind()).toHaveAttribute('data-use', 'own shared');
+    expect(hub.puts[1]!.body.use).toEqual({ pool: false, orgs: [ORG], own: true });
+    expect(await hub.opened(A)).toMatchObject({ own_sessions: true, use: { pool: false, orgs: [ORG] } });
+    // and back, without the sharing: only measured
+    fireEvent.click(screen.getByTestId('subuse.own'));
+    fireEvent.click(screen.getByTestId('subuse.measure'));
+    fireEvent.click(screen.getByTestId('subuse.save'));
+    await waitFor(() => expect(kind()).toHaveTextContent(/^only measured$/));
+    expect(hub.puts[2]!.body.use).toEqual({ ...none, own: false });
+    expect(t.client.of('POST /v1/device-requests')).toEqual([]);
   });
 
   it('edits what the record holds after a failed read was tried again, so a new name keeps the note', async () => {
@@ -376,7 +407,7 @@ describe('SubscriptionCard', () => {
     expect(await screen.findByTestId('submanage.empty')).toBeVisible();
   });
 
-  it('shows the primary and an unverifiable subscription without actions', async () => {
+  it('shows the one of the own sessions with every action, and an unverifiable one with "Remove" alone', async () => {
     const other = '0190f000-0000-7000-8000-0000000000c7';
     await page({
       seed: async (hub) => {
@@ -384,18 +415,18 @@ describe('SubscriptionCard', () => {
         await hub.add(other, body(), { owner: ORG });
       },
     });
-    const primary = await screen.findByTestId(`subcard.${A}`);
+    const own = await screen.findByTestId(`subcard.${A}`);
     // titled with the address of its account (owner order of 2026-12-23), "own sessions" its second line
-    expect(within(primary).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
-    expect(within(primary).getByTestId('subcard.detail')).toHaveTextContent(/^own sessions$/);
-    expect(within(primary).queryByTestId('subcard.login')).toBeNull();
-    expect(within(primary).queryByTestId('subcard.actions')).toBeNull();
-    // it is changed on "Model access", where the card leads
-    expect(within(primary).getByTestId('subcard.access')).toHaveAttribute(
-      'href',
-      '/subscriptions/access#settings-credentials',
-    );
-    expect(within(primary).getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
+    expect(within(own).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
+    expect(within(own).getByTestId('subcard.detail')).toHaveTextContent(/^own sessions$/);
+    expect(within(own).getByTestId('subcard.use-kind')).toHaveTextContent(/^own sessions$/);
+    openMenu(own);
+    expect(
+      within(own)
+        .getAllByRole('menuitem')
+        .map((entry) => entry.dataset.action),
+    ).toEqual(['login', 'edit', 'use', 'mailbox', 'logout', 'remove']);
+    fireEvent.keyDown(within(own).getByRole('menu'), { key: 'Escape' });
     // one that does not open says nothing of what it claims: the sentence with its ID and the repair, no placeholder
     const broken = screen.getByTestId(`subcard.${other}`);
     expect(within(broken).getByTestId('subcard.title')).toHaveTextContent(
@@ -426,9 +457,9 @@ describe('SubscriptionCard', () => {
     const other = '0190f000-0000-7000-8000-0000000000c9';
     await page({
       seed: async (hub) => {
-        // the primary of a setup token, whose account the provider never names, needing a new login
+        // the one of the own sessions with a setup token, whose account the provider never names, needing a new login
         await hub.add(A, body({ email: null }), { primary: true, reading: reading(null, true) });
-        // another of the user's records names an address: it is never shown for the primary
+        // another of the user's records names an address: it is never shown for the first
         await hub.add(other, body({ name: 'Spare' }));
       },
     });

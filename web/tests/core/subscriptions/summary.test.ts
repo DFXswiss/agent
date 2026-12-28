@@ -74,7 +74,8 @@ const row = (key: string, overrides: Partial<SubscriptionRow> = {}): Subscriptio
   key,
   provider: 'claude',
   source: 'record',
-  primary: false,
+  ownSessions: false,
+  plainLogin: false,
   name: null,
   note: null,
   email: null,
@@ -122,7 +123,7 @@ describe('the query', () => {
       // not loaded now: no verdict, and its name (none) is not sent
       row(id(3), { status: 'measured', code: 'forbidden' }),
       row(id(4), { status: 'unverifiable', code: 'header_invalid' }),
-      row(id(5), { name: 'KUNO', primary: true }),
+      row(id(5), { name: 'KUNO', ownSessions: true }),
       row('operator:kuno', { source: 'operator', name: 'kuno' }),
       // a token file is never the second provider's
       row(id(6), { name: 'Second', provider: 'openai' }),
@@ -840,7 +841,7 @@ describe('what the page shows', () => {
   const rows = [
     row(id(3), { name: 'Beta' }),
     row(id(1), { name: 'alpha' }),
-    row(id(2), { primary: true, name: 'Own' }),
+    row(id(2), { ownSessions: true, name: 'Own' }),
     // a row the summary does not name yet
     row(id(8), { name: 'New' }),
   ];

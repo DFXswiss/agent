@@ -37,7 +37,6 @@ import {
   loginPath,
   providerName,
   sharedOrg,
-  startLoginPath,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
@@ -117,7 +116,7 @@ export function NeedLine({
   if (need === null) return null;
   const action = row.status === 'check_needed' ? 'check' : 'login';
   const label = t(`subscriptions.action.${action}`);
-  // a token file is replaced by the operator on the device: no login here (an own record logs in, `startLoginPath`)
+  // a token file is replaced by the operator on the device: no login here (an own record logs in, `loginPath`)
   const asking = asksOwner(row.status) && row.source === 'record';
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
@@ -129,7 +128,7 @@ export function NeedLine({
           <>
             {' – '}
             {onLogin === undefined ? (
-              <Link to={startLoginPath(row)} className={ACTION} data-testid="subscriptions.need.action">
+              <Link to={loginPath(row)} className={ACTION} data-testid="subscriptions.need.action">
                 {label}
               </Link>
             ) : (
@@ -256,12 +255,13 @@ function AccountWindow({
 
 /** Who may use a subscription besides its owner: own sessions, the pool, organizations, or "measure only". */
 function sharing({ t, locale }: Pick<ReturnType<typeof useTexts>, 't' | 'locale'>, row: SubscriptionRow): string {
-  if (row.use === null) return '—';
-  if (row.use === 'own') return t('subscriptions.use.own');
+  if (unverifiable(row) || (row.use === null && !row.ownSessions)) return '—';
+  const { pool, orgs } = row.use ?? { pool: false, orgs: [] };
   const parts = [
-    ...(row.use.pool ? [t('subscriptions.use.pool')] : []),
-    ...(row.use.orgs.length === 1 ? [t('subscriptions.use.orgs.one')] : []),
-    ...(row.use.orgs.length > 1 ? [t('subscriptions.use.orgs', { n: formatNumber(row.use.orgs.length, locale) })] : []),
+    ...(row.ownSessions ? [t('subscriptions.use.own')] : []),
+    ...(pool ? [t('subscriptions.use.pool')] : []),
+    ...(orgs.length === 1 ? [t('subscriptions.use.orgs.one')] : []),
+    ...(orgs.length > 1 ? [t('subscriptions.use.orgs', { n: formatNumber(orgs.length, locale) })] : []),
   ];
   return parts.length === 0 ? t('subscriptions.use.measure') : parts.join(', ');
 }
@@ -420,8 +420,8 @@ export function Account({
                 )}
                 <NeedLine row={row} now={now} onLogin={onLogin} />
                 <UnverifiableLine row={row} />
-                {/* a further subscription without a token logs in again, also one that keeps its last measurement */}
-                {row.status === 'not_logged_in' && row.source === 'record' && !row.primary && (
+                {/* a subscription without a token logs in again, also one that keeps its last measurement */}
+                {row.status === 'not_logged_in' && row.source === 'record' && (
                   <button
                     type="button"
                     className="inline-flex min-h-11 items-center self-start font-semibold text-blue-800 underline"
@@ -491,13 +491,12 @@ export function Account({
             )}
             {row.source === 'record' && (
               <Link
-                // the one of the own sessions where its login lives (`loginPath`), a further one on the page "Manage
-                // subscriptions" of the category (ADR-642)
-                to={row.primary ? loginPath(row) : '/subscriptions/manage'}
+                // on the page "Manage subscriptions" of the category (ADR-642)
+                to="/subscriptions/manage"
                 className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
                 data-testid="subscriptions.account.manage"
               >
-                {t(row.primary ? 'subscriptions.manage.own' : 'subscriptions.manage')}
+                {t('subscriptions.manage')}
               </Link>
             )}
             {row.source === 'record' && row.byKind !== true && (

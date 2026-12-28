@@ -105,6 +105,7 @@
     "credentials.list.kas.resign-first-no-admin": "action",
     "credentials.list.kas.unopened": "error",
     "credentials.list.renew.why.login_token": "action",
+    "credentials.list.renew.why.oauth_login": "action",
     "credentials.list.renew.why.setup_token": "action",
     "credentials.list.unverifiable": "error",
     "credentials.model.intro": "consent",

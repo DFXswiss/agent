@@ -1,5 +1,6 @@
-// The use of a further subscription (KOR-69, ADR-090 section 3): "only measure" (the default) or "for sessions of"
-// the organizations of the user (and, for a user with the platform role `operator`, the operator's pool). Saved as the
+// The use of an own subscription (KOR-69, ADR-090 section 3): whether it serves the user's own sessions (several may,
+// ADR-1882, owner decision of 2026-12-27), and beside it "only measure" (the default) or "for sessions of" the
+// organizations of the user (and, for a user with the platform role `operator`, the operator's pool). Saved as the
 // sealed use of the record (`setSubscriptionUse`); nobody else's session uses the subscription otherwise.
 import { useState } from 'react';
 import { meOrgs } from '../../core/account/session';
@@ -85,10 +86,13 @@ function Choices({
 export function UseEditor({
   id,
   use,
+  own,
   onSaved,
 }: {
   readonly id: string;
   readonly use: SubscriptionUse;
+  /** It serves the user's own sessions now. */
+  readonly own: boolean;
   readonly onSaved: () => void;
 }) {
   const { app } = useAppEnv();
@@ -101,6 +105,7 @@ export function UseEditor({
   // an organization the user left, or the pool after losing the role, stays visible so it can be switched off
   const orgs = [...new Set([...meOrgs(profile).map((item) => item.org_id), ...use.orgs])];
   const showPool = operator || use.pool;
+  const [ownSessions, setOwnSessions] = useState(own);
   const [shared, setShared] = useState(use.pool || use.orgs.length > 0);
   const [pool, setPool] = useState(use.pool);
   const [chosen, setChosen] = useState<readonly string[]>(use.orgs);
@@ -112,7 +117,13 @@ export function UseEditor({
   const save = async () => {
     setState({ kind: 'saving' });
     try {
-      await setSubscriptionUse(app.tasks, id, shared ? { pool, orgs: chosen } : null);
+      // the own sessions are named only when they change, so a save of the sharing leaves them as they are
+      await setSubscriptionUse(
+        app.tasks,
+        id,
+        shared ? { pool, orgs: chosen } : null,
+        ownSessions === own ? undefined : ownSessions,
+      );
       setState({ kind: 'saved' });
       onSaved();
     } catch (error) {
@@ -122,6 +133,15 @@ export function UseEditor({
   return (
     <fieldset className="flex flex-col gap-1" data-testid="subuse">
       <legend>{t('subscription-login.use.label')}</legend>
+      <label className="flex min-h-11 items-center gap-2">
+        <input
+          type="checkbox"
+          checked={ownSessions}
+          onChange={() => setOwnSessions(!ownSessions)}
+          data-testid="subuse.own"
+        />
+        {t('subscription-login.use.own')}
+      </label>
       <label className="flex min-h-11 items-center gap-2">
         <input
           type="radio"

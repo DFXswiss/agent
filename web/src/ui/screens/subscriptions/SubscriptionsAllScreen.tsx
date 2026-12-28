@@ -14,13 +14,13 @@
 //   with their chips and "Reset" also while the page lists nothing.
 // - `?waiting=1`: the same list with exactly the ones that ask for a login or a check (the hub's `owner_requests`), the
 //   least free first without a choice. The overview's "Action needed" and the home page's "Needs a decision" lead here.
-// - `?login=<id>` (a notification, "Needs a decision") opens that login at once and is removed from the address; the own
-//   subscription's, of either provider, opens on "Model access".
+// - `?login=<id>` (a notification, "Needs a decision") opens that login at once, of either provider, and is removed from
+//   the address.
 //
 // Every figure is the hub's (`useSubscriptionsRead`); the rows add what only the owner can read - name, note, use. The
 // figures come first, the records are opened behind them (within 100 ms).
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { searchMatches } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { adminOrgIds } from '../../../core/subscriptions/orgs';
@@ -28,11 +28,9 @@ import { inOrder, LIST_ORDERS, type ListOrder, WAITING_ORDERS } from '../../../c
 import { CATEGORIES } from '../../../core/subscriptions/summary';
 import {
   LOGIN_PARAM,
-  onAccessPage,
   opening,
   ownerAsks,
   providerName,
-  startLoginPath,
 } from '../../../core/subscriptions/subscriptions';
 import '../../../core/i18n/lazy/subscription-login';
 import type { FilterDef } from '../../calm/FilterBar';
@@ -71,24 +69,15 @@ function useListPage() {
   // the list shows no chart: its figures are read without a course
   const { locked, rows, listed, now, page, current, load, reload, addresses } = useSubscriptionsRead(null, fable);
   const notes = useMemo(() => notesById(addresses), [addresses]);
-  const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   // the subscription whose login runs on this page (one at a time), by its key
   const [loginKey, setLoginKey] = useState<string | null>(null);
   // every click starts a new login (a new `claude.login`, so a new check for humans when the provider's one ran out)
   const [round, setRound] = useState(0);
-  const onLogin = useCallback<OnLogin>(
-    (row) => {
-      // the one of the own sessions logs in on "Model access" (`startLoginPath`: its login opens there at once)
-      if (onAccessPage(row)) {
-        void navigate(startLoginPath(row));
-      } else {
-        setLoginKey(row.key);
-        setRound((value) => value + 1);
-      }
-    },
-    [navigate],
-  );
+  const onLogin = useCallback<OnLogin>((row) => {
+    setLoginKey(row.key);
+    setRound((value) => value + 1);
+  }, []);
   // one click from "Needs your decision" or a notification: `?login=<id>` starts that login at once (state derived
   // during render, the link taken once); a new login also starts a new check for humans when the provider's one ran
   // out (2026-12-01)
@@ -105,14 +94,7 @@ function useListPage() {
     setSearch(next, { replace: true });
   }, [wanted, search, setSearch]);
   // a login starts once its record is opened (whether it holds its own mailbox decides how it runs)
-  const login =
-    rows?.find((row) => row.key === loginKey && row.source === 'record' && !onAccessPage(row) && !opening(row)) ?? null;
-  // one that logs in on "Model access": a link to it (the hub's notification names its ID) goes there and, for the own
-  // subscription of either provider, opens its login at once ("Log in again")
-  const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && onAccessPage(row)) ?? null;
-  useEffect(() => {
-    if (own !== null) void navigate(startLoginPath(own));
-  }, [own, navigate]);
+  const login = rows?.find((row) => row.key === loginKey && row.source === 'record' && !opening(row)) ?? null;
   return {
     locked,
     rows,
@@ -157,8 +139,12 @@ function LoginSection({ state }: { readonly state: ListState }) {
     >
       <h2 className="font-semibold [overflow-wrap:anywhere]">{fullName(login)}</h2>
       {login.provider === 'openai' && (
-        // by its ID: the plain login fills the user's primary record
-        <OrgProgramLogin key={key} target={{ subscriptionId: login.key }} onDone={done} onClose={state.closeLogin} />
+        <OrgProgramLogin
+          key={key}
+          target={{ subscriptionId: login.key, plain: login.plainLogin }}
+          onDone={done}
+          onClose={state.closeLogin}
+        />
       )}
       {login.provider === 'claude' && (
         <SubscriptionLogin
@@ -168,6 +154,7 @@ function LoginSection({ state }: { readonly state: ListState }) {
             subscriptionId: login.key,
             mode: login.mailbox ? 'automatic' : 'manual',
             ...(login.mailbox && { ownMailbox: true }),
+            plain: login.plainLogin,
           }}
           onDone={done}
           onClose={state.closeLogin}

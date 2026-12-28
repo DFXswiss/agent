@@ -78,7 +78,6 @@ const PAGES = [
   { path: '/subscriptions', element: <SubscriptionsScreen /> },
   { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
   { path: '/subscriptions/orgs', element: <OrgSubscriptionsScreen /> },
-  { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> },
 ];
 
 async function world(): Promise<CredWorld> {
@@ -1422,15 +1421,11 @@ describe('My subscriptions: a subscription of the second provider', () => {
       ...overrides,
     });
 
-  /** One own subscription of the first provider and, with `second`, one of the second: its row of the list (`listed`)
-   *  and of the summary. */
-  async function programWorld(
-    second: Record<string, unknown> | null,
-    listedAs: Record<string, unknown> = {},
-    asking: readonly string[] = [],
-  ) {
+  /** One own subscription of the first provider and, with `second`, one of the second: its row of the list and of the
+   *  summary. */
+  async function programWorld(second: Record<string, unknown> | null) {
     const t = await world();
-    const own = item(60, { provider: 'openai', primary: true, reading: read(), ...listedAs });
+    const own = item(60, { provider: 'openai', primary: true, reading: read() });
     t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: read() }), ...(second === null ? [] : [own])] }));
     await serve(t, 1, 'Seat');
     const body = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
@@ -1438,7 +1433,7 @@ describe('My subscriptions: a subscription of the second provider', () => {
     t.client.on(`GET /v1/subscriptions/${PROGRAM}`, () => ({ owner_id: t.me.id, primary: true, record }));
     const first = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(63, true, NOW + 2 * H) });
     const subs = second === null ? [first] : [first, program(second)];
-    t.client.on(SUMMARY, () => asked(NOW, asking, variant(NOW, subs)));
+    t.client.on(SUMMARY, () => asked(NOW, [], variant(NOW, subs)));
     await assertServedPair(t.client);
     return t;
   }
@@ -1455,76 +1450,30 @@ describe('My subscriptions: a subscription of the second provider', () => {
     expect(within(own).getByTestId('subscriptions.account.state')).toHaveTextContent(/^usable$/);
     expect(within(own).getByTestId('subscriptions.account.free')).toHaveTextContent('net 48% free');
     expect(within(own).getByTestId('subscriptions.account.when')).toHaveTextContent(/\(in 2 hr\)$/);
+    // it serves the own sessions and is changed where every other one is
+    fireEvent.click(within(own).getByTestId('subscriptions.account.toggle'));
+    expect(within(own).getByTestId('subscriptions.account.fact.use')).toHaveTextContent(/^own sessions$/);
+    const manage = within(own).getByTestId('subscriptions.account.manage');
+    expect(manage).toHaveAttribute('href', '/subscriptions/manage');
+    expect(manage).toHaveTextContent('Name, note, use, log out and remove: under “Manage subscriptions”');
     cleanup();
     mount(t, PAGES, '/subscriptions');
     expect(await screen.findByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 2 of 2');
   });
 
-  it('asks for its login like the own subscription and leads to "Model access"', async () => {
-    const t = await programWorld({ state: 'exhausted', figure: figure(0, false) }, { need: refused }, [PROGRAM]);
-    const { router } = mount(t, PAGES, '/subscriptions/all');
-    await listed();
-    const own = row(PROGRAM);
-    expect(own).toHaveTextContent(GPT);
-    expect(within(own).getByTestId('subscriptions.need.status')).toHaveTextContent(/^Login needed$/);
-    expect(within(own).getByTestId('subscriptions.need.why')).toHaveTextContent(
-      /^the provider refused the subscription · /,
-    );
-    openMenu(PROGRAM);
-    fireEvent.click(within(own).getByTestId('subscriptions.row.login'));
-    expect(await screen.findByTestId('settings')).toBeInTheDocument();
-    // the mark that opens this login there at once (`credentials.test.tsx`)
-    expect(address(router)).toBe('/subscriptions/access?renew=openai');
-  });
-
   it.each([
-    { provider: 'claude', key: id(1), renew: '1' },
-    { provider: 'openai', key: PROGRAM, renew: 'openai' },
+    { provider: 'claude', kind: KIND, flow: 'sublogin.flow', primary: false },
+    { provider: 'claude', kind: KIND, flow: 'sublogin.flow', primary: true },
+    { provider: 'openai', kind: 'openai_subscription' as const, flow: 'orgprogram', primary: false },
+    { provider: 'openai', kind: 'openai_subscription' as const, flow: 'orgprogram', primary: true },
   ])(
-    'opens the login of the own subscription of $provider on "Model access" from its notification',
-    async ({ key, renew }) => {
+    'logs one of $provider in on the list, from its row and from its notification (meant without an ID: $primary)',
+    async ({ provider, kind, flow, primary }) => {
       const t = await world();
-      t.client.on(LIST, () => ({
-        subscriptions: [
-          item(1, { primary: true, need: refused }),
-          item(60, { provider: 'openai', primary: true, need: refused, reading: read() }),
-        ],
-      }));
-      const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
-      const second = await storedRecord(t, 'openai_subscription', login, { id: PROGRAM });
-      t.client.on(`GET /v1/subscriptions/${PROGRAM}`, () => ({ owner_id: t.me.id, primary: true, record: second }));
-      const record = await storedRecord(t, KIND, SUBSCRIPTION, { id: id(1) });
-      t.client.on(`GET /v1/subscriptions/${id(1)}`, () => ({ owner_id: t.me.id, primary: true, record }));
-      const figures = program({ state: 'exhausted', figure: figure(0, false) });
-      t.client.on(SUMMARY, () => asked(NOW, [id(1), PROGRAM], variant(NOW, [sub(id(1)), figures])));
-      await assertServedPair(t.client);
-      const { router } = mount(
-        t,
-        PAGES,
-        notificationTarget({
-          kind: 'subscription.attention',
-          org_id: null,
-          target: { kind: 'subscriptions', subscription: key },
-        } as never),
-      );
-      expect(await screen.findByTestId('settings')).toBeInTheDocument();
-      // the mark that opens this login there at once (`credentials.test.tsx`)
-      expect(address(router)).toBe(`/subscriptions/access?renew=${renew}`);
-      expect(router.state.location.hash).toBe('#settings-credentials');
-    },
-  );
-
-  it.each([
-    { provider: 'claude', kind: KIND, flow: 'sublogin.flow' },
-    { provider: 'openai', kind: 'openai_subscription' as const, flow: 'orgprogram' },
-  ])(
-    'logs a further subscription of $provider in on the list, from its row and from its notification',
-    async ({ provider, kind, flow }) => {
-      const t = await world();
-      t.client.on(LIST, () => ({ subscriptions: [item(2, { provider, need: refused, reading: read() })] }));
+      t.client.on(LIST, () => ({ subscriptions: [item(2, { provider, primary, need: refused, reading: read() })] }));
       const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
       const record = await storedRecord(t, kind, login, { id: id(2) });
-      t.client.on(`GET /v1/subscriptions/${id(2)}`, () => ({ owner_id: t.me.id, primary: false, record }));
+      t.client.on(`GET /v1/subscriptions/${id(2)}`, () => ({ owner_id: t.me.id, primary, record }));
       const figures = sub(id(2), {
         provider,
         measured_at: iso(FRESH),
@@ -1538,7 +1487,6 @@ describe('My subscriptions: a subscription of the second provider', () => {
       fireEvent.click(await within(row(id(2))).findByTestId('subscriptions.need.action'));
       const running = async () => within(await screen.findByTestId('subscriptions.login')).getByTestId(flow);
       expect(await running()).toBeVisible();
-      // never "Model access", whose login fills the primary record
       expect(address(router)).toBe('/subscriptions/all');
       cleanup();
       const target = { kind: 'subscriptions', subscription: id(2) };

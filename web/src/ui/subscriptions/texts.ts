@@ -72,12 +72,12 @@ export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
     if (code !== null) return missingText('unverifiable', id, { code });
     return email ?? missingText('none', id);
   }
-  /** The second line of a row: an own record's own name (or "own sessions" for the one of the own sessions); null for
-   *  every other row. */
+  /** The second line of a row: an own record's own name (or "own sessions" for one without a name that serves them);
+   *  null for every other row. */
   const detail = (row: SubscriptionRow): string | null => {
     if (row.source !== 'record') return null;
     const name = opening(row) || unverifiable(row) || unloaded(row) ? null : row.name;
-    return name ?? (row.primary ? t('subscriptions.own') : null);
+    return name ?? (row.ownSessions ? t('subscriptions.own') : null);
   };
   /** The title with the second line in brackets, as running text names a subscription (the access of a session, the
    *  limits of a subscription, what a subscription needs, the login of a subscription). */
