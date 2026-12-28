@@ -4494,8 +4494,8 @@ all still shown, in these places:
   A sum no device reported is left out, and an older hub without `hardware_total` adds nothing.
   These sums stand there only: the i symbol of the full list names the source of the rows alone, and no row or tile holds them (one place per figure, rule E-61).
   "Show all {n}" leads to the full list, {n} the hub's number of devices (`summary.devices`), never the length of the list the hub may cut.
-  While a search, a state or a kind narrows the rows (an order alone changes no count), the link names the matches instead, "Show all {n} matches" / "Alle {n} Treffer anzeigen", where the page knows them exactly: it holds every device of the hub (no `devices_truncated`), or the state alone is chosen and {n} is the hub's count of that state (`summary.states`).
-  Otherwise it reads "Show all matches" / "Alle Treffer anzeigen" without a number.
+  While the state alone narrows the rows (an order alone changes no count), the link names the hub's count of that state, "Show all {n} matches" / "Alle {n} Treffer anzeigen" ({n} from `summary.states`), whether the hub cut the list or not.
+  With a search or a kind, or from an older hub without `summary.states`, it reads "Show all matches" / "Alle Treffer anzeigen" without a number: the page counts no rows of its own (CONTRIBUTING.md, the client computes no count).
   The card of the rows names no number beside its title: its rows are the loaded devices after the filters.
   The landing page shows the first five rows of the chosen order at every size (`LANDING_ROWS`, the shared table's `limit`, so no further row is rendered), as stacked cards below `md`, and "Show all {n}" appears once there are more than five rows or the hub has more devices (or matches) than the page holds, so every device stays reachable.
   Otherwise the same place holds "Open the full list" / "Vollständige Liste öffnen" (`platform-fleet.full-list`), so a small fleet keeps its way to the filter "needs attention" and the orders by hardware of the full list; it takes the chosen filters along in the same way.

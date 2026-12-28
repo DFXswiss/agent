@@ -352,6 +352,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row: how far the pass of the fleet's steps and its back-fill reached (20261226213000_fleet_steps)",
         ),
+        "fleet_work_mark": (
+            "latest",
+            "one row per 21600-s step whose work a rollup pass changed, its marks counted up and marked done, never"
+            " deleted: at most four rows a day (20261228004001_fleet_work_mark)",
+        ),
         "subscription_usage_hour_fill": (
             "latest",
             "one row: from which hour on the token use per hour is complete (20261225031248_subscription_usage_hour)",

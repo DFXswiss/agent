@@ -905,6 +905,11 @@ EXCLUDED: Mapping[str, str] = {
         " the migration seeds its row (`EXCLUDED_SEEDED`), so a restore target holds it at the start and the pass"
         " computes every step again"
     ),
+    "fleet_work_mark": (
+        "the longest steps of the fleet's charts whose work a rollup pass changed (migration"
+        " 20261228004001_fleet_work_mark): no org's data, derived; a restore starts without a mark, and the restored"
+        " hub's pass computes every step again from its seeded cursor"
+    ),
     "subscription_usage_hour_fill": (
         "the hub-wide mark of the back-fill of subscription_usage_hour (migration"
         " 20261225031248_subscription_usage_hour): no org's data; the job's first pass writes its row (no row: the"
