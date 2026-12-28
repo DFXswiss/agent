@@ -272,12 +272,12 @@ function joined(parts: readonly (readonly string[])[], separator: string, budget
 }
 
 /** Every value an expression may have in its file: a literal, an object or array literal, a constant of its scope
- *  (`constantOf`), both sides of a condition, the right of `&&`, either side of `||` and `??`, the property of an object
- *  literal or the element of an array literal it reads (`W.sm`, `W['sm']`, `W[1]`; each for another key such as
- *  `W[size]`), every text a template or a `+` may give, and of any other form (a call, a method, a function …) each part
- *  as a text and all parts joined by a space (the elements of `.join` of an array literal also by its separator, a comma
- *  without one); none for a name it cannot read (a prop, a `let`). With `classes` (a `className`) that name is a mark,
- *  and so are the left of `&&` and any property or element read. */
+ *  (`constantOf`), both sides of a condition, the right of `&&`, either side of `||` and `??`, the property of an
+ *  object literal or the element of an array literal it reads (`W.sm`, `W['sm']`, `W[1]`; each for another key such
+ *  as `W[size]`), every text a template or a `+` may give, and of any other form (a call, a method, a function) each
+ *  part as a text and all parts joined by a space (the elements of `.join` of an array literal also by its separator,
+ *  a comma without one); none for a name it cannot read (a prop, a `let`). With `classes` (a `className`) that name is
+ *  a mark, and so are the left of `&&` and any property or element read. */
 function values(node: ts.Expression, budget: Budget, classes = false, depth = 0): Value[] {
   const found = valuesOf(node, budget, classes, depth);
   return classes && found.length === 0 ? [MARK] : found;
@@ -305,7 +305,9 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
   if (ts.isPropertyAccessExpression(plain) || ts.isElementAccessExpression(plain)) {
     const index = ts.isElementAccessExpression(plain);
     const key = index ? literalText(unwrap(plain.argumentExpression)) : plain.name.text;
-    const held = literals(plain.expression, budget, depth + 1).filter((one) => index || ts.isObjectLiteralExpression(one));
+    const held = literals(plain.expression, budget, depth + 1).filter(
+      (one) => index || ts.isObjectLiteralExpression(one),
+    );
     const found = held.flatMap((one) =>
       ts.isObjectLiteralExpression(one) ? properties(one, key, budget, depth + 1) : items(one, key, budget, depth + 1),
     );
@@ -326,15 +328,16 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
       return either(next(plain.left), next(plain.right));
     if (operator === ts.SyntaxKind.PlusToken) return joined([plain.left, plain.right].map(read), '', budget);
   }
-  // every other form (a call, a method, a function, an array, an object with its keys, a spread, `await` …): each part on
-  // its own and all parts joined; of a property or element read only what it is read from
+  // every other form (a call, a method, a function, an array, an object with its keys, a spread, `await`): each part
+  // on its own and all parts joined; of a property or element read only what it is read from
   const parts: ts.Node[] = [];
   if (ts.isPropertyAccessExpression(plain) || ts.isElementAccessExpression(plain)) parts.push(plain.expression);
   else ts.forEachChild(plain, (part) => void parts.push(part));
   const each = parts.map(read);
   // `….join(separator)` of an array that is for certain one: also its elements joined by the separator, a comma without
   // one, a mark where it is no literal
-  const callee = ts.isCallExpression(plain) && ts.isPropertyAccessExpression(plain.expression) ? plain.expression : null;
+  const callee =
+    ts.isCallExpression(plain) && ts.isPropertyAccessExpression(plain.expression) ? plain.expression : null;
   const array = callee?.name.text === 'join' ? certainly(callee.expression) : null;
   const [first] = ts.isCallExpression(plain) ? plain.arguments : [];
   const separator = first === undefined ? ',' : (literalText(unwrap(first)) ?? MARK);
@@ -595,7 +598,9 @@ describe('every chart spans its card (ADR-3670)', () => {
     const path = 'ui/screens/x/Trend.tsx';
     // a balanced choice of 2^levels heights from 200 px, each another
     const choice = (levels: number, at = 0): string =>
-      levels === 0 ? String(200 + at) : `(c${levels} ? ${choice(levels - 1, 2 * at)} : ${choice(levels - 1, 2 * at + 1)})`;
+      levels === 0
+        ? String(200 + at)
+        : `(c${levels} ? ${choice(levels - 1, 2 * at)} : ${choice(levels - 1, 2 * at + 1)})`;
     // `count` objects, each spreading the one before `times` times, the last spread `times` times into a chart of 200 px
     const spreads = (count: number, times: number) =>
       [...Array(count).keys()]
