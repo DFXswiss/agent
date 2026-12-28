@@ -938,6 +938,14 @@ describe('reading position', () => {
       expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 10);
       above.unmount();
       scrollBy.mockClear();
+      // rows come in below the first and below the third row, which stand above the loaded lines: t3 below them stays
+      const several = mount({ items: make(0, 5), newest: 'end', size: 9, maxRows: 9 });
+      const inserted = [make(0, 1)[0]!, ...make(10, 1), ...make(1, 2), ...make(11, 2), ...make(3, 2)];
+      several.update({ items: inserted, newest: 'end', size: 9, maxRows: 9 });
+      expect(texts()).toEqual(['t0', 't10', 't1', 't2', 't11', 't12', 't3', 't4']);
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 30);
+      several.unmount();
+      scrollBy.mockClear();
       // no line begins in view below the first row: nothing the reader sees is pushed away
       window.innerHeight = 5;
       const alone = mount({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8 });

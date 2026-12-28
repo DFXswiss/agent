@@ -2839,8 +2839,8 @@ the look of Claude Code started locally.
   when the rows change (not the session's header above it, below which the older lines come in; KOR-35 point 3,
   changed by the same pull request), and `useFollowEnd` notes the first line that begins in view and its place on every
   scroll and scrolls it back when the content changes or changes its size.
-  While a part of the header is still in view, both hold the first line that begins below it as soon as older lines come
-  in between the two.
+  While a row above the loaded lines is still in view (the header of a main session, a stop or a failure of a session),
+  older lines can come in between two lines in view: then both hold the first line below the older ones.
   In full screen the status line says "esc to exit full screen" /
   "esc beendet Vollbild" instead of "esc to interrupt".
   It follows a new main session after a resume or failover and

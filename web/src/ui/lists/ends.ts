@@ -40,17 +40,40 @@ export function nearView(row: Element): boolean {
   return bottom > view.top - margin && top < view.bottom + margin;
 }
 
-/**
- * The position in `rows` of the first row below `rows[0]` that begins inside the visible part (`edge` to `bottom`), -1
- * without one. Older lines of a session come in right below its header, the first row: while the header is still partly
- * in view, this row and not the header is the one whose place the reader keeps.
- */
-export function lineBelowFirst(rows: readonly Element[], edge: number, bottom: number): number {
-  return rows.findIndex((row, index) => {
-    if (index === 0) return false;
-    const { top } = row.getBoundingClientRect();
-    return top > edge && top < bottom;
+/** A row that reaches into the visible part: its position among the rows and its distance from the top edge. */
+export interface RowInView {
+  readonly key: string;
+  readonly index: number;
+  readonly offset: number;
+}
+
+/** The rows of `rows` that reach into the visible part (`edge` to `bottom`), in their order. */
+export function rowsInView(rows: readonly HTMLElement[], edge: number, bottom: number): RowInView[] {
+  return rows.flatMap((row, index) => {
+    const box = row.getBoundingClientRect();
+    return box.bottom > edge && box.top < bottom ? [{ key: row.dataset.key!, index, offset: box.top - edge }] : [];
   });
+}
+
+/**
+ * The row of `view` whose place the reader keeps when rows came in between two rows in view: the first one below the
+ * last such place, undefined when none came in there. Older lines of a session come in below the rows that stand above
+ * the loaded lines whatever page is loaded (the header of each main session, a stop or a failure of a session): held at
+ * one of those, the lines being read would be pushed out of the view. `now` gives the position of a row after the change.
+ */
+export function rowBelowInserted(
+  view: readonly RowInView[],
+  now: (key: string) => number | undefined,
+): RowInView | undefined {
+  let found: RowInView | undefined;
+  let above: { readonly index: number; readonly at: number } | undefined;
+  for (const row of view) {
+    const at = now(row.key);
+    if (at === undefined) continue;
+    if (above !== undefined && at - above.at > row.index - above.index) found = row;
+    above = { index: row.index, at };
+  }
+  return found;
 }
 
 /** Watches the marks of the ends until the returned function is called. `onNear` says whether it did something: after
