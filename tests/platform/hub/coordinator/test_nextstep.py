@@ -979,6 +979,27 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             None,
             at + machine.LIGHT_WAIT,
         ),
+        "checks beside a carried review": (
+            replace(led, carriable=frozenset({1}), ci="pending", wait=("checks_pending", None, ())),
+            cases.observed(cases.judged(1)),
+            1 * minute,
+            "checks_pending",
+            at + machine.LIGHT_WAIT,
+        ),
+        "unread review beside a carried one and the head's own job": (
+            replace(led, carriable=frozenset({1}), review2_unread=True, helpers_read=True, helper_busy_since=at),
+            replace(cases.delivered(cases.step(led, State())), carry=(cases.judged(1),)),
+            1 * minute,
+            "review2_unread",
+            at + machine.REVIEW_WAIT,
+        ),
+        "earlier review beside a given conflict job without the hub's lead": (
+            replace(reviewed, leads=False, review1=cases.clean(1), mergeable="unknown", merge_last="conflict"),
+            cases.delivered(cases.step(cases.facts(mergeable="conflict"), State())),
+            1 * minute,
+            None,
+            at + machine.FIX_WAIT,
+        ),
         "earlier review after an open turn without the hub's lead": (
             replace(reviewed, leads=False, review1=cases.clean(1), ci="success"),
             cases.step(cases.facts(turn_ended=False), checks),
@@ -1001,8 +1022,9 @@ def test_the_end_of_a_wait_is_when_the_machine_acts(name: str) -> None:
     assert State.of(kept.json(at)) == kept
     assert cases.step(found, kept, seen) == kept  # no pass writes it anew
     for live in (None, Live(nextstep.OPERATION, OP, at)):
-        if live is None and not found.turn_ended:
-            continue  # without the turn it waits for nothing
+        if live is None and not found.turn_ended:  # without the turn it waits for nothing
+            assert derive(pull, kept.json(at), live, at).until is None
+            continue
         assert derive(pull, kept.json(at), live, at).until == end
     given = None if kept.order is None else kept.order.id
     for late, acts in ((timedelta(0), False), (timedelta(seconds=1), True)):
