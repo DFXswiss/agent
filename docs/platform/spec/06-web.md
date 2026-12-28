@@ -4463,8 +4463,8 @@ all still shown, in these places:
   Below `md` the table has no head row, so the i symbol beside the heading of the devices (`platform-fleet.devices.info`) says the same sentence there (`platform-fleet.devices.info.load`, hidden from `md`), on the landing page and the full list.
   A load whose measurement is not fresh (`load_use.fresh` false) or of a device that is not online is greyed with the words "(last report)", never shown as current; a device without `load_use` shows a dash.
   The rows show no CPU, RAM, disk, cores or installed sizes: these stand on the page of one device.
-  The switch `fleet_device_hardware` stays in the hub's `agent_hub/features.json`, on in every environment (dev, stg, prd, local), and `GET /v1/config` still names it.
-  The fleet page no longer reads it: the rows, the full list, the page of one device and the hardware sums in the i symbol show the hub's values whatever the switch.
+  The switch `fleet_device_hardware` (contracts/changes/FLEET-HARDWARE.md) stays in the hub's switches, and `GET /v1/config` still names it; its values stand in `src/agent_hub/features.json`.
+  Nothing reads it any more: the rows, the full list, the page of one device and the hardware sums in the i symbol show the hub's values whatever the switch.
   The hub serves the physical RAM of the sample, `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch as well (`agent_hub/platform/fleet.py`).
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped"; a device without VMs reads "0".

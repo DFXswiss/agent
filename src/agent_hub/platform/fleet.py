@@ -96,9 +96,9 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
 
 Every device also carries `disk_free_bytes` (`disk_free`): the free space of the volume its VMs write to, from its
 newest sample, null exactly when the sample's `disk_share` is null. The hub serves it, the physical RAM of the sample
-and the disk sums whatever the switch `fleet_device_hardware` (on in every environment: dev, stg, prd and local in
-`agent_hub/features.json`), from the rows the read already has; the fleet page of the web no longer reads the
-switch (06-web.md section 7.6).
+and the disk sums whatever the switch `fleet_device_hardware` says (its values: `agent_hub/features.json`), from the
+rows the read already has; nothing reads the switch any more, the fleet page of the web included (06-web.md section
+7.6).
 
 **Assignments** (contracts/changes/FLEET-ASSIGNMENT.md). Every work, CI and test VM names the task of its session
 (`task_id`, an ID only) and its `assignment` (`assignment_json`): the role its runner reported and its work image (an

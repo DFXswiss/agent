@@ -292,8 +292,7 @@ section); `features.json` holds the current values. Where it was never on, an or
 that volume cannot occur. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
 """Once the real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md).
-It is on in every environment (dev, stg, prd, local; `features.json`) and `GET /v1/config` still names it, but nothing
-reads it any more: the hub serves the physical RAM of the sample, `disk_free_bytes` and the disk sums of
+`GET /v1/config` still names it and `features.json` holds its values, but nothing reads it any more: the hub serves the physical RAM of the sample, `disk_free_bytes` and the disk sums of
 `hardware_total` whatever the switch, and the fleet page shows them whatever it (06-web.md section 7.6). No route is
 behind it."""
 HEAD_READ_INSTALLATION = "head_read_installation"
