@@ -18,6 +18,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import github_calls
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.db import migrate
 from agent_hub.dfx_app import identity as dfx_app
@@ -308,8 +309,10 @@ def test_a_minute_from_before_its_share_reads_as_before(watch: Watch) -> None:
     assert _line(_read(watch, "1h"))["values"][-1] == 80  # never more used than the word of its hour
 
 
-@pytest.mark.parametrize("then", [4900, 100])
-def test_a_minute_from_before_its_share_keeps_its_zero_when_a_new_word_reaches_it(watch: Watch, then: int) -> None:
+@pytest.mark.parametrize(("then", "limit"), [(4900, 5000), (100, 5000), (900, 6000)])
+def test_a_minute_from_before_its_share_keeps_its_zero_when_a_new_word_reaches_it(
+    watch: Watch, then: int, limit: int
+) -> None:
     """The hub before the migration wrote 0 of 5,000; a report after the reset in the same minute never lifts it, and an
     idle executor's word of an ended window after that changes nothing."""
     _at(watch, 20)
@@ -320,7 +323,7 @@ def test_a_minute_from_before_its_share_keeps_its_zero_when_a_new_word_reaches_i
     for range_id in STEPS:
         assert _line(_read(watch, range_id))["values"][-1] == 0
     watch.hub.clock.advance(30)
-    report(watch, watch.shared, {**item(watch, then), "limit": 5000})
+    report(watch, watch.shared, {**item(watch, then), "limit": limit})  # 900 of 6,000 left: more used than the zero
     report(watch, watch.shared, old)
     assert watch.desk.rows("SELECT count(*), bool_or(limit_live) FROM hub.github_budget_count") == [(1, None)]
     for range_id in STEPS:
@@ -356,16 +359,36 @@ def test_a_quota_used_up_reads_as_zero_when_the_limit_falls_in_the_hour(watch: W
 def test_an_idle_reporter_that_repeats_a_lower_share_keeps_no_more_reports(watch: Watch) -> None:
     """The kept reports grow with use, not with time (ADR-1914 section 2b)."""
     _at(watch, 20)
-    low = {**item(watch, 0), "limit": 5000}
+    low = {**item(watch, 100), "limit": 5000}
     report(watch, watch.shared, low, {**item(watch, 900), "limit": 6000})
     kept = "SELECT count(*) FROM hub.github_budget_report"
-    watch.hub.clock.advance(store.NEW_WORD_S + 10)
-    test_github_budgets.report(watch, watch.shared, low)
-    assert watch.desk.rows(kept) == [(0,)]
-    # a word GitHub gives now is kept, with its share after the nine figures the hub code before it reads
-    test_github_budgets.report(watch, watch.shared, {**low, "remaining": 50, "seen": int(watch.now().timestamp())})
+    for _ in range(2):
+        watch.hub.clock.advance(10)
+        test_github_budgets.report(watch, watch.shared, low)
+        assert watch.desk.rows(kept) == [(0,)]
+    # a lower one is kept, with its share after the nine figures the hub code before it reads
+    test_github_budgets.report(watch, watch.shared, {**low, "remaining": 50})
     figures = "SELECT budgets -> 0 -> 6 -> 9, budgets -> 0 -> 2 FROM hub.github_budget_report"
     assert watch.desk.rows(figures) == [(0.01, 6000)]
+
+
+@pytest.mark.parametrize("low_first", [True, False])
+def test_the_next_hour_keeps_the_zero_whichever_idle_reporter_tells_first(watch: Watch, low_first: bool) -> None:
+    """Two idle reporters of one device repeat words of one window that spans two hours, 0 of 5,000 and 900 of 6,000:
+    the first report of the new hour hides no lower share of the second (to-do of Review 2 of 15c18cbb)."""
+    _at(watch, 40)
+    words = [{**item(watch, 0, reset_in=2400), "limit": 5000}, {**item(watch, 900, reset_in=2400), "limit": 6000}]
+    report(watch, watch.shared, *words)
+    _at(watch, 5, hours=1)
+    kept = "SELECT rate_limit, remaining_min, share_min FROM hub.github_budget_hour ORDER BY hour"
+    for word in words if low_first else reversed(words):
+        report(watch, watch.shared, word)
+    assert watch.desk.rows(kept) == [(6000, 900, 0.0), (6000, 900, 0.0)]
+    for word in words:  # the hour has both: neither is kept again
+        test_github_budgets.report(watch, watch.shared, word)
+    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report") == [(0,)]
+    for range_id in STEPS:
+        assert _line(_read(watch, range_id))["values"][-1] == 0, range_id
 
 
 def test_the_lower_share_of_an_ended_window_is_not_carried(watch: Watch) -> None:
@@ -556,6 +579,45 @@ def test_a_zero_the_hub_saw_right_before_the_reset_is_kept(watch: Watch) -> None
     report(watch, watch.shared, {**old, "held": {**old["held"], "read": 2}})
     _hub(watch, 0, reset_in=-10)
     assert _line(_read(watch, "1h"))["values"][-11:] == [0] * 11
+
+
+def _meter(watch: Watch) -> hub_meter.Meter:
+    return hub_meter.Meter(github_calls.Calls(), wall=lambda: watch.now().timestamp())
+
+
+HUB_HOURS = "SELECT rate_limit, remaining_min, share_min, hub_share_min FROM hub.github_budget_hour ORDER BY hour"
+
+
+def test_a_zero_between_two_passes_of_the_meter_is_kept(watch: Watch) -> None:
+    """The hub reads 0 of 5,000 and then 900 of 6,000 before its meter writes: the word is the one with the most used,
+    the hour was at zero, also when the first write fails (to-do of Review 2 of 4207ff43)."""
+    _at(watch, 20)
+    meter, reset = _meter(watch), int(watch.now().timestamp()) + 1800
+    meter.reading("installation:31", "core", limit=5000, remaining=0, reset=reset)
+    meter.reading("installation:31", "core", limit=6000, remaining=900, reset=reset)
+    meter.restore(meter.drain())
+    assert jobs.flush_hub_meter(watch.hub, meter) == 1
+    assert watch.desk.rows(HUB_HOURS) == [(6000, 900, 0.0, 0.0)]
+    assert watch.desk.rows("SELECT rate_limit, remaining FROM hub.github_hub_word") == [(6000, 900)]
+    assert watch.desk.rows("SELECT rate_limit FROM hub.github_limit_change") == [(6000,)]
+    for range_id in STEPS:
+        found = _line(_read(watch, range_id))
+        assert (found["values"][-1], found["now"]["percent"]) == (0, 15), range_id
+    _at(watch, 5, hours=1)
+    meter.reading("installation:31", "core", limit=6000, remaining=3000, reset=reset + 3600)
+    jobs.flush_hub_meter(watch.hub, meter)
+    assert watch.desk.rows(HUB_HOURS)[1:] == [(6000, 3000, 0.5, 0.5)]  # written once, not carried on
+
+
+def test_a_zero_right_before_the_hour_ends_is_of_that_hour(watch: Watch) -> None:
+    """The window ends with the hour and the meter writes seconds after both."""
+    now = _at(watch, 59)
+    meter, reset = _meter(watch), int(now.timestamp()) + 55
+    meter.reading("installation:31", "core", limit=5000, remaining=0, reset=reset)
+    watch.hub.clock.advance(60)
+    meter.reading("installation:31", "core", limit=5000, remaining=5000, reset=reset + 3600)
+    jobs.flush_hub_meter(watch.hub, meter)
+    assert watch.desk.rows(HUB_HOURS) == [(5000, 0, 0.0, 0.0), (5000, 5000, 1.0, 1.0)]
 
 
 def test_the_hub_s_word_moves_as_github_s_word_does(watch: Watch) -> None:
