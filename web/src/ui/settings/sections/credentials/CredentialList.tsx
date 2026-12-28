@@ -101,7 +101,7 @@ function ProgramExpiry({
   );
 }
 
-/** Origin ("long-lived token" / "from the Claude Code login", ADR-056 section 7) and expiry of a subscription token;
+/** Origin ("long-lived token" / "from the Claude Code login", ADR-056 section 7 / "full login") and expiry of a subscription token;
  *  an expired token is highlighted, with why the platform cannot renew it (the section's one control of the login then
  *  reads "Log in again"). */
 function SubscriptionOrigin({

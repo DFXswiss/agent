@@ -42,6 +42,7 @@ import { setProfile, setSession } from '../../../src/core/store/slices/me';
 import { blockOrg, ensureOrg, setLog, setPlatform } from '../../../src/core/store/slices/orgs';
 import { actor, type Actor, idOf, seed as seedOf, T0, World } from '../log/world';
 import { ITEM as VAULT_ITEM, VaultHub } from '../vault/vault-hub';
+import { FULL_PROGRAM, FULL_SUBSCRIPTION, programWorld } from '../credentials/full-records';
 import {
   API_KEY,
   credWorld,
@@ -426,6 +427,23 @@ describe('rotateCredentialKey', () => {
     const key = await unwrapKey(t.me.identity.kem, slot, mine.wrap as string);
     const [record] = rotation!.records;
     expect(parseJson(await openCredential(key, record!, t.me.identity.sigPublic()))).toEqual(body);
+  });
+
+  it('re-encrypts the subscriptions of both programs with every field of their contracts', async () => {
+    const t = await programWorld();
+    await seed(t, 'claude_subscription', FULL_SUBSCRIPTION);
+    await seed(t, 'openai_subscription', FULL_PROGRAM);
+    await unassign(t);
+    t.clock.now = T0 + 3600_000;
+    expect(await rotateCredentialKey(t.context)).toMatchObject({ status: 'rotated', epoch: 2, records: 2 });
+    const [rotation] = t.hub.rotations;
+    const mine = rotation!.wraps.find((wrap) => wrap.recipient_id === t.me.id)!;
+    const slot = { scope: 'cred', scope_id: t.me.id, epoch: 2, recipient: t.me.id };
+    const key = await unwrapKey(t.me.identity.kem, slot, mine.wrap as string);
+    const bodies: Record<string, unknown> = {};
+    for (const record of rotation!.records)
+      bodies[record.header.kind as string] = parseJson(await openCredential(key, record, t.me.identity.sigPublic()));
+    expect(bodies).toEqual({ claude_subscription: FULL_SUBSCRIPTION, openai_subscription: FULL_PROGRAM });
   });
 
   it('is blocked by a record it cannot open: nothing is deleted or rotated, the notice comes once', async () => {

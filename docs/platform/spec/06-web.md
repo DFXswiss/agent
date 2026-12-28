@@ -4992,7 +4992,9 @@ No subscription is a primary one: every record has the same row, actions and pag
 A name, a note or a use added to a record that served the own sessions without saying so seals that choice with it (`keepOwn`), so no edit ends it unasked.
 A new subscription is given the use after it was added; the agent tool can do both in one command (`agent-parity.md`).
 A login is started with the record's ID.
-Only when the chosen device does not announce `model.own_records`, and the record is the one a form without an ID means and names neither name, note, use nor mailbox, it is started without an ID: such a device refuses the record by its ID.
+Only when the chosen device does not announce `model.own_records`, and the record is the one a form without an ID means and holds neither `name`, `note`, `use`, `own_sessions` nor `mailbox`, it is started without an ID: such a device refuses the record by its ID.
+"Connect" and "Connect again" of "Model access" name no record, and an older device writes the record anew.
+While the stored record of either program holds a field such a login keeps, or does not open, they offer only devices that announce `model.own_records`, and say that the device is too old when there is none (`plainLoginDevices`, `plainProgramLoginDevices`, `core/credentials/subscriptions.ts`).
 
 **The subscriptions of an organization ([ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md), [ADR-1882](../adr/1882-review-2-prefers-the-accepted-second-program-model.md) as amended on 2026-12-25).**
 Below the own subscriptions, "Manage subscriptions" shows an active admin the section "Subscriptions of the organization" while the hub has `org_subscriptions` on (`ui/subscriptions/OrgManager.tsx`, core `core/subscriptions/orgmanage.ts`).

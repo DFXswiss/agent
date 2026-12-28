@@ -18,6 +18,7 @@ import { newHeader, sealCredential } from '../crypto/credential';
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import { orgKeys } from '../credentials/orgkeys';
+import { losesWithoutId } from '../credentials/records';
 import {
   type Edit,
   fetchSubscription,
@@ -174,7 +175,7 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
           : 'logged_in';
     items.push({
       ...base,
-      plainLogin: row.unnamed && opened.name === undefined && opened.note === undefined,
+      plainLogin: row.unnamed && !losesWithoutId('openai_subscription', opened),
       status,
       code: null,
       name: textOr(opened.name),

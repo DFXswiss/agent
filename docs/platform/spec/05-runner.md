@@ -3929,7 +3929,8 @@ Otherwise the runner provisions the direct form:
   `runner.own_order` names per owner and kind the record a form without an ID means, as the hub named it.
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
   An own order that names no record means the one `own_order` names.
-  `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the record a form without an ID means.
+  `program.login` for an organization takes `subscription_id`, `name` and `note`; for a person it takes `subscription_id` alone, the person's own stored record, and any other ID ends `upstream_error` before the program starts.
+  Without `subscription_id` it writes the record a form without an ID means.
   The device lists the records of both programs on its change notice, and the elected device renews each with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.subscription_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
   Towards a hub below `subscriptions.api` 11 (`subscriptions.BY_ID_API`) the record a form without an ID means is renewed, measured and reported through the forms without an ID, because that hub refuses it by its ID; towards one below 9 an organization has that one record of the second program alone.
   The hub keeps one change notice per owner and kind, which the list and a read without an ID both clear.
@@ -4641,13 +4642,13 @@ The root body may add `subscription_id` (the subscription to
 fill; a new ID creates it), `name`, `note` and, for `automatic`, `email` (the address to sign in with instead of the
 mailbox's).
 With `subscription_id` step 5 reads the current record (`GET /v1/device/subscriptions/{id}`), keeps its
-`name`, `note`, `use` and `own_sessions` unless the request names them, and stores `{token, email, kind:"setup_token", …}` with `PUT
+`name`, `note`, `use`, `own_sessions` and `mailbox` unless the request names them, and stores `{token, email, kind:"setup_token", …}` with `PUT
 /v1/device/subscriptions/{id}` (`credentials/subscriptions.py`), whichever uses the record has.
 A login without `subscription_id` keeps the same fields and the `mailbox` of the record it writes (`credentials/kept.py`, `subscriptions.login_slot`), for both programs, a person and an organization.
 A current record that does not open is never replaced: the login ends `upstream_error` and the record stays as it is.
 Towards a hub below `subscriptions.api` 11, which refuses the record a form without an ID means, such a login is
 `upstream_error`; an older runner refuses it for that record as well, so a client sends its login without an ID to a
-device that does not announce `model.own_records`.
+device that does not announce `model.own_records`, and only while the record holds nothing that runner would drop (ADR-1882, "Mixed versions").
 A malformed field ends `upstream_error` before the program starts.
 The runner announces the
 feature `subscriptions`, so clients send these fields only to such a device - but only while its login program

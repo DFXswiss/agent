@@ -61,14 +61,18 @@
   the user's browser), the code the user receives goes back as a follow-up request (stdin), the device stores the
   subscription record itself. The device is one that can run the login (the purpose `subscription_login`, as the web
   chooses it; `devicereq.serving_device`): a device whose login program is missing is never chosen, and without
-  another one the answer is `no_device` with `login_cli_missing`.
+  another one the answer is `no_device` with `login_cli_missing`. The login names no record, and an older runner writes
+  the record anew: while the stored one holds a name, a note, a use or a mailbox, or does not open here, only a device
+  that announced `model.own_records` is chosen (`subscriptions.loses_unnamed`), else `no_device` with
+  `device_outdated`. The hub cannot check this, since it cannot read the record. `program login` does the same.
 - `program login [--org <org>]`: the second agent program's subscription login (`program.login {kind:
   "openai_subscription"}`, the owner decision of 2026-12-14), to a device that runs it (the purpose `program_login`:
   it announced `login.program`, as the web chooses it; without one `no_device`, with `device_outdated` when no device
   can): the device answers the address (opened in the user's browser) and, where the program shows one, the code to
   confirm there, and stores the `openai_subscription` record under `CK` itself; nothing goes back from the tool. With
   `--org` (an admin of it, ADR-1882 as amended on 2026-12-21) the organization's subscription: a central executor that
-  reads the organization's credential key (KONZEPT E-95) stores it under that key. Only on a hub with `multi_agent` on
+  reads the organization's credential key (KONZEPT E-95) stores it under that key, by the ID of the record while that
+  one holds a name, a note or an address of its own (`orgsubs.losing_record`). Only on a hub with `multi_agent` on
   (`features.multi_agent` of `GET /v1/config`), else `hub_refused` with `multi_agent_off` before anything is sent.
 """
 
@@ -105,6 +109,7 @@ from agent_platform.devicereq import (
     PROGRAM_LOGIN_PURPOSE,
     REQUEST,
     SUBSCRIPTION_LOGIN,
+    announces,
     choose_device,
     finish,
     org_serving_device,
@@ -118,7 +123,8 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.resign import Resigner
-from agent_platform.subscriptions import explain_login
+from agent_platform.subscriptions import KIND as SUBSCRIPTION_KIND
+from agent_platform.subscriptions import OWN_RECORDS, explain_login, loses_unnamed
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -614,7 +620,9 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
     if args.code:
         raise PlatformError("invalid_argument")
     # only a device whose login program is there (`subscription_login`, as the web chooses it), never any device
-    device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_LOGIN, assign=True)
+    # and only one that keeps the record's own fields while it holds any (`loses_unnamed`)
+    feature = OWN_RECORDS if loses_unnamed(account, SUBSCRIPTION_KIND) else None
+    device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_LOGIN, assign=True, feature=feature)
     prepared = submit(account, (device, keys), "claude.login", {"mode": args.mode})
     found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
     if found["step"] == "authorize":
@@ -686,19 +694,34 @@ def run_program_login(
     org: str | None = None,
     record_id: str | None = None,
     words: Mapping[str, str] | None = None,
+    lost: bool | None = None,
 ) -> dict[str, Any]:
     """Send a login of the second program and follow it for `seconds` (`program_login`). With `record_id` it names the
-    organization's subscription it is for (`subscription_id` and the plaintext `slot`), with `words` the name and note
-    of a new one (ADR-1882, amendment of 2026-12-24); the hub refuses a device whose runner keeps only one record.
-    Without `record_id` nothing but the kind and the owner is sent, which every device takes."""
+    subscription it is for (`subscription_id` and the plaintext `slot`), with `words` the name and note
+    of an organization's new one (ADR-1882, amendment of 2026-12-24); the hub refuses a device whose runner keeps only
+    one record. Without `record_id` nothing but the kind and the owner is sent, which every device takes.
+
+    An older runner writes the record of a login without an ID anew. `lost` says that this loses something of the record
+    (`subscriptions.loses`; None: it is read here). Then a user's own login goes only to a device that announced
+    `model.own_records` (else `no_device`, `device_outdated`), and an organization's names its record. An older
+    runner refuses the ID of an own record, so a login that loses nothing goes there without it."""
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     body: dict[str, Any] = {"kind": PROGRAM_KIND}
     if org is None:
+        if lost is None:
+            lost = loses_unnamed(account, PROGRAM_KIND)
         # only a device that runs this login (`program_login`: its runner announced `login.program`), as the web
         # chooses it
-        chosen, keys, _can = serving_device(account, device, PROGRAM_LOGIN_PURPOSE, assign=True)
+        feature = OWN_RECORDS if lost else None
+        chosen, keys, _can = serving_device(account, device, PROGRAM_LOGIN_PURPOSE, assign=True, feature=feature)
+        if record_id is not None and not lost and not announces(account, chosen, OWN_RECORDS):
+            record_id = None
     else:
+        if lost is None:
+            from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on modules that import this one
+
+            record_id = orgsubs.losing_record(account, org)
         chosen, keys, _can = org_serving_device(account, org, device, PROGRAM_LOGIN_PURPOSE)
         body["owner"] = org
     if record_id is not None:

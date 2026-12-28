@@ -16,8 +16,9 @@ follows the sandbox rule of `claude.login`: the first program's login command ru
 directory of its own (`login.relay.LoginSession`), and a login VM (`LOGIN_SANDBOX=vm`, `login.requests._sandbox`)
 only drives the browser of its mailbox automation - a device-code login has no browser part, so the program's command
 runs the same way, never with the device's own home or settings. The root body is `{kind:
-"openai_subscription"}`, for an organization optionally with the record it logs in (`subscription_id`) and that record's
-`name` and `note` (ADR-1882 as amended on 2026-12-24, `wanted`); any other body fails `upstream_error` before anything
+"openai_subscription"}`, optionally with the record it logs in (`subscription_id`): a person's own stored one, or one of
+the organization, then also with that record's `name` and `note` (ADR-1882 as amended on 2026-12-24 and 2026-12-27,
+`_asked`); any other body, and a person's ID that names no record of that person, fails `upstream_error` before anything
 starts. `program_login`:
 
 1. **Start.** `config.PROGRAM_LOGIN_ARGV` (fixed in the code, no device setting: `<payload>/host/bin/codex -c
@@ -62,8 +63,8 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner import config as runner_config
-from agent_runner.credentials import program_records
-from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.credentials import program_records, subscriptions
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.identity import ensure_private_dir
 from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.login.relay import URL_POLL, LoginFailed, login_env, options, resolve
@@ -272,14 +273,35 @@ async def _fail(flow: Flow, code: str) -> None:
     await flow.respond({"step": "failed", "code": code}, final=True)
 
 
+async def _asked(flow: Flow) -> tuple[str | None, dict[str, object]]:
+    """`wanted` of the root body once its record is the owner's: a person's request names only the person's own stored
+    record and no label; `Failed` for anything else, before the program starts. What an organization's request names
+    the hub checked, and the write checks its owner."""
+    try:
+        record_id, named = wanted(flow.body)
+    except ValueError:
+        raise Failed("upstream_error") from None
+    if (record_id is None and not named) or await program_records.is_org(flow.context, flow.user):
+        return record_id, named
+    if record_id is None or named:
+        raise Failed("upstream_error")
+    try:
+        found = await subscriptions.fetch(flow.context, record_id, KIND)
+    except HubTransportError:
+        raise Failed("upstream_unreachable") from None
+    except (RecordRefused, HubRefusal):
+        raise Failed("upstream_error") from None
+    if found is None or found.owner != flow.user:
+        raise Failed("upstream_error")
+    return record_id, named
+
+
 async def program_login(flow: Flow) -> None:
     """`program.login {kind: "openai_subscription"}` (module docstring)."""
     try:
-        record_id, named = wanted(flow.body)
-        if (record_id is not None or named) and not await program_records.is_org(flow.context, flow.user):
-            raise ValueError("owner")  # only an organization's request names a record: a person holds one
-    except ValueError:
-        await _fail(flow, "upstream_error")
+        record_id, named = await _asked(flow)
+    except Failed as failed:
+        await _fail(flow, failed.code)
         return
     context = flow.context
     config = context.config

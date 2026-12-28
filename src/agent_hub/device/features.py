@@ -151,8 +151,9 @@ stores a `program.login` that names one of them only for such a device; every ot
 record its requests without an ID mean and logs that one in, as before.
 
 `model.own_records` (ADR-1882, owner decision of 2026-12-27): the runner opens exactly the owner's own subscription an
-order names (`OWN_RECORDS`). The hub orders any of an owner's own subscriptions only to such a device; every other
-device gets the one its requests without an ID mean.
+order names, and logs in the own one of the second program a `program.login` names (`OWN_RECORDS`). The hub orders any
+of an owner's own subscriptions, and stores such a login, only for such a device; every other device gets the one its
+requests without an ID mean.
 
 `wait.self_pull` (ADR-1191): the runner asks for its own pull wherever it waits for one, so the hub leaves out the
 `events` hint of a kind no device consumes for a connection that announced it (`SELF_PULL`); a device without it gets
@@ -306,7 +307,9 @@ OWN_RECORDS = "model.own_records"
 """The runner opens the record an access order of the source `own` names (`subscription_id`, ADR-1882): several
 subscriptions of one owner may serve the owner's own sessions, none of them a primary one. A runner without it opens the
 one record a request that names only the owner means (`hub.subscription_unnamed`), so the hub decides a session's own
-access on its device for that record alone (`agent_hub.models.access.Facts.opens_own`)."""
+access on its device for that record alone (`agent_hub.models.access.Facts.opens_own`), and refuses a `program.login`
+that names a person's record, so the hub stores one only for a runner with it (`agent_hub.requests.store.
+_program_slot`)."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer

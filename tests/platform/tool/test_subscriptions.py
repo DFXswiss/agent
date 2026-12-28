@@ -1055,13 +1055,104 @@ def test_the_own_login_of_the_second_program_is_managed_by_its_id(tool: Tool, hu
     assert (account.id, PROGRAM_KIND) not in hub.credentials
 
 
-@pytest.mark.parametrize("named", [False, True])
-def test_the_own_login_of_the_second_program_starts_again_by_its_id(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, named: bool
+PROGRAM_PLAIN: Json = {name: value for name, value in PROGRAM_LOGIN.items() if name != "email"}
+"""A login of the second program that holds nothing a login without its ID would lose."""
+ORDINARY = {KIND: body(), PROGRAM_KIND: PROGRAM_PLAIN}
+LOSING = [
+    *((KIND, {name: value}) for name, value in (("name", "Mine"), ("note", "n"), ("own_sessions", False))),
+    (KIND, {"use": {"pool": True, "orgs": []}}),
+    *((PROGRAM_KIND, {name: value}) for name, value in (("name", "Mine"), ("note", "n"), ("email", "a@example.com"))),
+    (KIND, None),
+    (PROGRAM_KIND, None),
+]
+"""What a record of a kind holds that such a login would lose on an older device; None: the record does not open."""
+
+
+@pytest.mark.parametrize(("kind", "extra"), LOSING)
+def test_a_login_without_an_id_goes_only_to_a_device_that_keeps_the_record(
+    tool: Tool, hub: HubFake, account: User, kind: str, extra: Json | None
 ) -> None:
-    """Without words of its own it goes as `program login` does, which every device takes; else by its ID, which keeps
-    them."""
-    record_id = unnamed(hub, account, {**PROGRAM_LOGIN, **({"name": "Mine"} if named else {})}, PROGRAM_KIND)
+    """`claude login` and `program login`: an older device writes the record anew. Without a record, and with one that
+    holds nothing it would lose, the login goes there as before."""
+    hub.features = {"multi_agent": True}
+    _org, _wg, device = assign_device(tool, hub, account)
+    state = state_of(hub)
+    state.programs.add(device)
+    request, argv = ("claude.login", "claude") if kind == KIND else ("program.login", "program")
+    sent: Json = {"mode": "manual"} if kind == KIND else {"kind": PROGRAM_KIND}
+    relay(hub).script[request] = [[({"step": "done"}, True)] for _ in range(4)]
+
+    def logged_in() -> None:
+        code, done = tool.run(argv, "login", "--wait", "5")
+        assert (code, done["step"]) == (0, "done"), done
+        assert opened(hub, done["request_id"]) == sent
+
+    logged_in()
+    unnamed(hub, account, ORDINARY[kind], kind)
+    logged_in()
+    if extra is None:
+        record = _sealed_as(account.id, kind, ORDINARY[kind], b"w" * 32, account)
+        hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
+    else:
+        unnamed(hub, account, {**ORDINARY[kind], **extra}, kind)
+    seen = len(relay(hub).requests)
+    for options in ((), ("--device", device)):
+        code, refused = tool.run(argv, "login", "--wait", "5", *options)
+        assert (code, refused["error"], refused["reason"]) == (1, "no_device", "device_outdated"), options
+    assert len(relay(hub).requests) == seen  # nothing was sent to the device
+    state.own_records.add(device)
+    logged_in()
+
+
+def test_the_device_that_keeps_the_record_is_the_preferred_one_else_the_next_online() -> None:
+    def row(device: str, *features: str, online: bool = True) -> Json:
+        return {"device_id": device, "online": online, "can": ["subscription_login"], "features": list(features)}
+
+    own, purpose = subscriptions.OWN_RECORDS, "subscription_login"
+    rows = [row("a"), row("b", own, online=False), row("c", own), row("d", own)]
+    kept, chosen = devicereq._announcing(rows, "a", purpose, own)
+    assert (chosen, [item["can"] for item in kept]) == ("c", [[], [purpose], [purpose], [purpose]])
+    assert devicereq._announcing(rows, "d", purpose, own)[1] == "d"
+    assert rows[0]["can"] == [purpose]  # the hub's answer stays as it is
+    kept, chosen = devicereq._announcing(rows[:2], "a", purpose, own)
+    assert chosen is None
+    assert devicereq.serving_reason(kept, purpose, None, None, serves=False) == "device_offline"
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_the_own_login_of_the_second_program_names_its_record_to_a_device_that_takes_it(
+    tool: Tool, hub: HubFake, account: User, lost: bool
+) -> None:
+    """`subscriptions login --id`: an older device refuses the ID of a person's record, so it gets the login without it,
+    and only while nothing is lost."""
+    hub.features = {"multi_agent": True}
+    _org, _wg, device = assign_device(tool, hub, account)
+    state = state_of(hub)
+    state.programs.add(device)
+    relay(hub).script["program.login"] = [[({"step": "done"}, True)] for _ in range(2)]
+    record_id = unnamed(hub, account, {**PROGRAM_PLAIN, **({"name": "Mine"} if lost else {})}, PROGRAM_KIND)
+    code, older = tool.run("subscriptions", "login", "--id", record_id, "--wait", "5")
+    if lost:
+        assert (code, older["error"], older["reason"]) == (1, "no_device", "device_outdated")
+        assert not relay(hub).requests
+    else:
+        assert (code, older["subscription_id"]) == (0, record_id), older
+        assert opened(hub, older["request_id"]) == {"kind": PROGRAM_KIND}
+    state.own_records.add(device)
+    code, done = tool.run("subscriptions", "login", "--id", record_id, "--wait", "5")
+    assert (code, done["subscription_id"]) == (0, record_id), done
+    assert opened(hub, done["request_id"]) == {"kind": PROGRAM_KIND, "subscription_id": record_id}
+
+
+@pytest.mark.parametrize(
+    "case", [(PROGRAM_PLAIN, False), (PROGRAM_LOGIN, True), ({**PROGRAM_PLAIN, "name": "Mine"}, True)]
+)
+def test_the_own_login_of_the_second_program_starts_again_by_its_id(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, case: tuple[Json, bool]
+) -> None:
+    """It goes by its ID, and says whether a login without it would lose a name, a note or the account's address."""
+    content, lost = case
+    record_id = unnamed(hub, account, content, PROGRAM_KIND)
     asked: list[Json] = []
 
     def run(_account: Any, _context: Any, **options: Any) -> Json:
@@ -1072,7 +1163,7 @@ def test_the_own_login_of_the_second_program_starts_again_by_its_id(
     code, done = tool.run("subscriptions", "login", "--id", record_id)
     assert (code, done["subscription_id"], "org_id" in done) == (0, record_id, False), done
     [options] = asked
-    assert (options["org"], options["record_id"]) == (None, record_id if named else None)
+    assert (options["org"], options["record_id"], options["lost"]) == (None, record_id, lost)
 
 
 def test_malformed_and_refused_records_end_with_their_code(

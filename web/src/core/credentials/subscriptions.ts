@@ -16,7 +16,9 @@
 //   (a fresh organization gets a device first) the hub says can serve it (`can`), in its order, its preferred one
 //   preselected (E-58). `loginDevices`: the same with the cause when none can (`noDeviceCause`: `login_cli_missing`
 //   when a device announced that its login program is missing, `device_outdated` when no device can run it), for
-//   the login of the settings and the flows of "My subscriptions".
+//   the login of the settings and the flows of "My subscriptions". A login that names no record (the settings, both
+//   programs: `plainLoginDevices`, `plainProgramLoginDevices`) goes only to a device that keeps what the record holds
+//   (`OWN_RECORDS`) while an older one would drop something of it, the record written anew (`loginLoses`).
 // - `startSubscriptionLogin`: `claude.login` with `subscription_id` (a new UUIDv7 for `newSubscriptionId`), `name`,
 //   `note` and, automatic only, `email`; the rest of the flow is the relay of `login.ts` (`sendCode`, `loginProgress`).
 //   An own record is logged in by its ID like every other; only a device whose program is older (no
@@ -51,8 +53,18 @@ import { formatTime } from '../encoding/time';
 import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
-import { currentKey, isHeaderTime, listOwnKeys, type OwnKey, ownKeys, sealingKey } from './records';
+import {
+  currentKey,
+  listOwnKeys,
+  loginLoses,
+  losesWithoutId,
+  type OwnKey,
+  ownKeys,
+  sealingKey,
+  type SubscriptionKind,
+} from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
+import { HOST_RE, IMAP_USER_RE, isSubscriptionRecord, MAX_ORGS } from './subscription-body';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -81,20 +93,11 @@ export const LOGIN: Capability = 'subscription_login';
 export const PARALLEL: Capability = 'subscription_parallel';
 /** A device that can offer the screen of such a login while its check for humans waits (ADR-106 section 3a). */
 export const SCREEN: Capability = 'subscription_screen';
-export const MAX_ORGS = 50;
+export { isSubscriptionRecord, MAX_ORGS };
 /** Where the user revokes a token at the provider (the platform cannot). */
 export const REVOKE_URL = 'https://claude.ai/settings';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const UUID7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const TOKEN_RE = /^[!-~]{1,4096}$/;
-const MAILBOX_KEYS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'];
-const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
-const IMAP_USER_RE = /^[ -~]{1,256}$/;
-const KINDS = ['setup_token', 'login_token', 'oauth_login'];
-const PLAN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
-const SCOPE_RE = /^[a-z_:]{1,64}$/;
-const MAX_SCOPES = 32;
 
 export interface SubscriptionUse {
   readonly pool: boolean;
@@ -190,79 +193,6 @@ export const isUse = (value: unknown): value is SubscriptionUse =>
   value.orgs.every((org) => typeof org === 'string' && UUID_RE.test(org)) &&
   new Set(value.orgs).size === value.orgs.length;
 
-/** The length of a text as JSON Schema counts it (code points). */
-const chars = (value: string): number => [...value].length;
-const matches =
-  (pattern: RegExp) =>
-  (value: unknown): boolean =>
-    typeof value === 'string' && pattern.test(value);
-const isAddress = (value: unknown): boolean => typeof value === 'string' && value.length <= 254 && EMAIL_RE.test(value);
-const isText =
-  (least: number, most: number) =>
-  (value: unknown): boolean =>
-    typeof value === 'string' && chars(value) >= least && chars(value) <= most;
-const isContractLabel =
-  (most: number) =>
-  (value: unknown): boolean =>
-    // eslint-disable-next-line no-control-regex
-    isText(1, most)(value) && !/[\u0000-\u001f]/.test(value as string);
-
-/** `mailbox` of the contract (`$defs/mailbox`): exactly its five fields, each of its form. */
-const isContractMailbox = (value: unknown): boolean =>
-  isRecord(value) &&
-  Object.keys(value).length === MAILBOX_KEYS.length &&
-  MAILBOX_KEYS.every((key) => Object.hasOwn(value, key)) &&
-  matches(HOST_RE)(value.imap_host) &&
-  Number.isSafeInteger(value.imap_port) &&
-  (value.imap_port as number) >= 1 &&
-  (value.imap_port as number) <= 65535 &&
-  matches(IMAP_USER_RE)(value.imap_user) &&
-  isText(1, 1024)(value.imap_password) &&
-  isAddress(value.email);
-
-/** `use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7, each at most once:
- *  `uniqueItems`). */
-const isContractUse = (value: unknown): boolean =>
-  isRecord(value) &&
-  Object.keys(value).length === 2 &&
-  typeof value.pool === 'boolean' &&
-  Array.isArray(value.orgs) &&
-  value.orgs.length <= MAX_ORGS &&
-  value.orgs.every(matches(UUID7_RE)) &&
-  new Set(value.orgs).size === value.orgs.length;
-
-/** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
- *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */
-const CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
-  token: matches(TOKEN_RE),
-  email: (value) => value === null || isAddress(value),
-  kind: (value) => typeof value === 'string' && KINDS.includes(value),
-  expires_at: isHeaderTime,
-  refresh_token: matches(TOKEN_RE),
-  scopes: (value) => Array.isArray(value) && value.length <= MAX_SCOPES && value.every(matches(SCOPE_RE)),
-  subscription_type: matches(PLAN_RE),
-  rate_limit_tier: matches(PLAN_RE),
-  relogin: (value) => value === 'renewal_refused',
-  name: isContractLabel(64),
-  note: isContractLabel(500),
-  use: isContractUse,
-  own_sessions: (value) => typeof value === 'boolean',
-  mailbox: isContractMailbox,
-};
-const REQUIRED = ['email', 'kind'];
-
-/** A body of `contracts/credentials/claude_subscription.json`, every constraint of
- *  it: an object with the required fields, no field the contract does not name and each field as `CONTRACT` checks it
- *  (`expires_at` in the time form of a signed header, `isHeaderTime`). The one check of the contract in this client:
- *  the writers of the addresses admit only such a body. */
-export function isSubscriptionRecord(value: unknown): value is Record<string, unknown> {
-  return (
-    isRecord(value) &&
-    REQUIRED.every((key) => Object.hasOwn(value, key)) &&
-    Object.entries(value).every(([key, found]) => Object.hasOwn(CONTRACT, key) && CONTRACT[key]!(found))
-  );
-}
-
 // --- the list ---
 
 interface Meta {
@@ -286,13 +216,10 @@ const isMeta = (value: unknown): boolean =>
 export const servesOwn = (meta: { readonly own_use?: unknown; readonly primary?: unknown }): boolean =>
   typeof meta.own_use === 'boolean' ? meta.own_use : meta.primary === true;
 
-/** What a login without the record's ID would lose, since an older device program writes the record anew. */
-const PLAIN_KEYS = ['name', 'note', 'use', 'mailbox', 'own_sessions'];
-
 /** Whether an older device may log an own record in without its ID (module comment): the one the forms without an ID
- *  mean (`unnamed`, the hub's `primary`) while it holds none of `PLAIN_KEYS`. */
+ *  mean (`unnamed`, the hub's `primary`) while such a login loses nothing of it (`losesWithoutId`). */
 export const loginIsPlain = (unnamed: boolean, body: Readonly<Record<string, unknown>>): boolean =>
-  unnamed && !PLAIN_KEYS.some((key) => Object.hasOwn(body, key));
+  unnamed && !losesWithoutId(KIND, body);
 
 const numberOr = (value: unknown): number | null => (typeof value === 'number' ? value : null);
 const textOr = (value: unknown): string | null => (typeof value === 'string' ? value : null);
@@ -495,8 +422,8 @@ export async function noDeviceCause(context: RequestsContext, purpose: Capabilit
 }
 
 /** The devices that may run a login (`subscriptionDevices`: never a device whose login program is missing; the agent
- *  tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then). The login of
- *  "Connect Claude subscription" and the login of a subscription by its ID use it. */
+ *  tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then). The login of a
+ *  subscription by its ID uses it, and the one of "Connect Claude subscription" by `plainLoginDevices`. */
 export async function loginDevices(context: TasksContext): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
@@ -524,6 +451,43 @@ export async function programLoginDevices(context: TasksContext): Promise<{
   const devices = found.devices.filter((item) => item.can.includes(PROGRAM_LOGIN));
   const outdated = found.preselected === null && found.devices.length > 0 && devices.length === 0;
   return { devices, preselected: found.preselected, cause: outdated ? 'device_outdated' : null };
+}
+
+/** The devices of `loginDevices` for the login of "Connect Claude subscription", which names no record (`keepingOnly`). */
+export async function plainLoginDevices(context: TasksContext): Promise<Offer> {
+  return keepingOnly(context, KIND, LOGIN, await loginDevices(context));
+}
+
+/** The devices of `programLoginDevices` for the own login, which names no record (`keepingOnly`). */
+export async function plainProgramLoginDevices(context: TasksContext): Promise<Offer> {
+  return keepingOnly(context, 'openai_subscription', PROGRAM_LOGIN, await programLoginDevices(context));
+}
+
+/** Devices for a login, the preselected one and why there is none. */
+interface Offer {
+  readonly devices: readonly DeviceChoice[];
+  readonly preselected: string | null;
+  readonly cause: NoDeviceCause;
+}
+
+/** `found` as it is while a login without the record's ID loses nothing (`loginLoses`); else only its devices that keep
+ *  what the record holds (`OWN_RECORDS`), since an older one writes the whole record anew: the preselected one when it is
+ *  among them, else the first one online, and `device_outdated` when no device of the user that can run the login keeps
+ *  it. */
+async function keepingOnly(
+  context: RequestsContext,
+  kind: SubscriptionKind,
+  purpose: Capability,
+  found: Offer,
+): Promise<Offer> {
+  if (found.devices.length === 0 || !(await loginLoses(context, kind))) return found;
+  const listed = (await eligibleDevices(context)).filter(
+    (item) => item.can.includes(purpose) && item.features?.includes(OWN_RECORDS) === true,
+  );
+  const devices = found.devices.filter((item) => listed.some((able) => able.device_id === item.device));
+  const chosen = devices.find((item) => item.device === found.preselected) ?? devices.find((item) => item.online);
+  const cause = chosen === undefined && listed.length === 0 ? 'device_outdated' : null;
+  return { devices, preselected: chosen?.device ?? null, cause };
 }
 
 /** Whether an online eligible device runs logins side by side (KOR-73: the hub prefers one for that purpose), read

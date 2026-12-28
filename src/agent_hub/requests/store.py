@@ -114,8 +114,8 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device import runner_version
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_RECORDS, TELEGRAM, outdated_devices
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
-from agent_hub.device.features import PROGRAM_RECORDS, TELEGRAM, outdated_devices
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
@@ -645,9 +645,10 @@ def _program_slot(connection: Connection, device_id: UUID, owner: UUID, slot: UU
     while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid` (pointer `/slot`),
     also the one of a record an admin removed (`records.removed`): a login never brings it back;
     a new one beyond the program's `MAX_SUBSCRIPTIONS` is `size_exceeded` (`program_full`) before anybody signs in. The
-    device must keep the program's subscriptions by their ID (`model.program_records`): an older runner would write the
-    login into the record a form without an ID means, so it is `409 peer_outdated` with that device."""
-    outdated = outdated_devices(connection, [str(device_id)], PROGRAM_RECORDS)
+    device must take the ID: one of an organization with `model.program_records` (an older runner would write the login
+    into the record a form without an ID means), a person's own one with `model.own_records` (an older runner refuses
+    it); otherwise it is `409 peer_outdated` with that device."""
+    outdated = outdated_devices(connection, [str(device_id)], PROGRAM_RECORDS if org else OWN_RECORDS)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated})
     found = load_subscription(connection, slot)

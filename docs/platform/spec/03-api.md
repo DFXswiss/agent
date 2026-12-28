@@ -4117,7 +4117,8 @@ device_not_assigned` for any other device), which stores the login as the organi
 under that key (`PUT /v1/device/credentials/{org}/openai_subscription` with the `request_id`).
 The sealed body may name `subscription_id`, `name` and `note` (ADR-1882 as amended on 2026-12-24); `slot` is then that ID, and without it the login is that of the record a form without an ID means.
 The slot is a stored `openai_subscription` record of the owner or, for an organization while the switch `org_program_subscriptions` is on, the ID of a new one, never that of one an admin removed; any other is `400 request_invalid` (`/slot`), a new one beyond the 200 of its program `size_exceeded` (`second_program_full`).
-The hub stores such a login only for a device that announced `model.program_records` (`409 peer_outdated` with `detail.devices` otherwise), because an older runner would write it into the record the form without an ID means.
+A person's request names only `subscription_id`, the person's own stored record (ADR-1882 as amended on 2026-12-27).
+The hub stores such a login of an organization only for a device that announced `model.program_records`, because an older runner would write it into the record the form without an ID means, and one of a person only for a device that announced `model.own_records`, because an older runner refuses it (`409 peer_outdated` with `detail.devices` otherwise).
 The device stores a login that names its record with `PUT /v1/device/subscriptions/{id}`, one that names none as above; the request is bound to its record, so it creates one once; no login creates a removed record again.
 
 A `github.release_review {text, signature, key}` (ADR-1821 section 7) is the GitHub approval of a release of

@@ -284,6 +284,20 @@ def _org_program(account: Account, org: str, record_id: str) -> tuple[str, int, 
     return None
 
 
+def losing_record(account: Account, org: str) -> str | None:
+    """The organization's subscription of the second program a login without an ID means, when such a login would lose
+    something of it on an older device (`subscriptions.loses`) or it does not open here; None otherwise. The login then
+    names it, which only a device that keeps the records by their ID takes."""
+    rows = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
+    for record_id, _version, body in _org_programs(account, org, [row for row in rows if row.get("primary") is True]):
+        if isinstance(body, str):
+            return record_id if is_uuid7(record_id) else None
+        lost = subscriptions.loses(PROGRAM_KIND, body)
+        body.clear()
+        return record_id if lost else None
+    return None
+
+
 Login = tuple[str | None, object, str | None]
 """What tells two logins of the second program apart - the address in lower case and the account the login names - and
 why that address is the stored one (`subaddresses.address_fallback`)."""

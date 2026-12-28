@@ -78,7 +78,6 @@ MAX_PURPOSE = 500
 MAX_RELEASES = 50
 SEED_RE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 SSH_PUBLIC_RE = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{68}( [!-~]{1,64})?")
-ORIGINS = ("setup_token", "login_token")
 SOURCES = ("device_flow", "token", "operator")
 """How a GitHub connection was made: the GitHub App's device flow, an existing token (KOR-25) or the operator's token
 stored as an organization's account (KOR-47); records written before carry no `source` and came from the device
@@ -372,14 +371,10 @@ def valid_cloudflare_pages(body: dict[str, Any]) -> bool:
 
 
 def _subscription(body: dict[str, Any]) -> bool:
-    keys = {"token", "email", "kind", *(("expires_at",) if "expires_at" in body else ())}
-    return (
-        set(body) == keys
-        and ("expires_at" not in body or _time(body["expires_at"]))
-        and _text(body["token"], PRINTABLE_RE)
-        and (body["email"] is None or is_email(body["email"]))
-        and body["kind"] in ORIGINS
-    )
+    """A body of `contracts/credentials/claude_subscription.json`: the one check of `agent_platform.subscriptions`."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions imports this module
+
+    return subscriptions.contract_body(body)
 
 
 def valid_rules(value: object) -> bool:
@@ -479,6 +474,7 @@ def valid_program_subscription(body: dict[str, Any]) -> bool:
 
 BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "anthropic_api_key": _api_key,
+    "claude_subscription": _subscription,
     "openai_api_key": _api_key,
     "openai_subscription": valid_program_subscription,
     "github": valid_github,
@@ -493,14 +489,12 @@ BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "orchestrator_instructions": _instructions,
     "orchestrator_state": _words_body(STATE_MAX_CHARS),
 }
-"""The body check of each kind; every other kind is a subscription record."""
+"""The body check of each kind (`KINDS`)."""
 
 
 def valid_body(kind: str, body: object) -> bool:
     """Whether `body` is exactly what `contracts/credentials/<kind>.json` allows for a record of `kind`."""
-    if not isinstance(body, dict):
-        return False
-    return BODY_CHECKS.get(kind, _subscription)(body)
+    return isinstance(body, dict) and BODY_CHECKS[kind](body)
 
 
 # --- records ---

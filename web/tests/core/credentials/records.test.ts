@@ -13,6 +13,7 @@ import {
   isCredentialKind,
   listCredentials,
   loadCredentials,
+  loginLoses,
   openRecord,
   ownKeys,
   putCredential,
@@ -32,6 +33,7 @@ import {
 import { actor as vectorActor } from '../crypto/helpers';
 import { VECTOR_FILES } from '../crypto/vector-suite';
 import { actor, TS } from '../log/world';
+import { FULL_PROGRAM, FULL_SUBSCRIPTION, programWorld } from './full-records';
 import { API_KEY, credWorld, GITHUB, LOGIN_TOKEN, MAILBOX, seed, selfWrap, storedRecord, SUBSCRIPTION } from './world';
 
 const codeOf = async (run: () => Promise<unknown>): Promise<string> => {
@@ -425,7 +427,83 @@ describe('putCredential', () => {
   });
 });
 
-describe('deleteCredential', () => {
+describe('a subscription record with every field of its contract', () => {
+  it('opens, is sealed again without a loss and is no unverifiable one', async () => {
+    const t = await credWorld();
+    for (const [kind, body] of [
+      ['claude_subscription', FULL_SUBSCRIPTION],
+      ['openai_subscription', FULL_PROGRAM],
+    ] as const) {
+      expect(validBody(kind, body)).toBe(true);
+      const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+      const opened = await openRecord(t.context, kind, await storedRecord(t, kind, body, { author: t.device }), keys);
+      expect(opened.body).toEqual(body);
+      const again = await sealRecord({
+        id: '0190f000-0000-7000-8000-000000000001',
+        owner: t.me.id,
+        kind,
+        version: 2,
+        epoch: 1,
+        author: t.me.id,
+        ts: TS,
+        key: t.credKey,
+        body: opened.body,
+        signer: t.me.identity.sig.privateKey,
+      });
+      expect((await openRecord(t.context, kind, again, keys)).body).toEqual(body);
+    }
+    await seed(t, 'claude_subscription', FULL_SUBSCRIPTION, { author: t.device });
+    expect(await loadCredentials(t.context)).toEqual([
+      expect.objectContaining({
+        kind: 'claude_subscription',
+        status: 'verified',
+        // a device renews the login: the end of its access token is no end of it
+        summary: {
+          kind: 'claude_subscription',
+          email: 'claude@example.com',
+          origin: 'oauth_login',
+          expiresAt: null,
+        },
+      }),
+    ]);
+    expect(summarize('claude_subscription', { ...FULL_SUBSCRIPTION, relogin: 'renewal_refused' })).toMatchObject({
+      expiresAt: FULL_SUBSCRIPTION.expires_at,
+    });
+  });
+});
+
+describe('a login that names no record', () => {
+  it('loses what the stored record holds on a device that writes it anew', async () => {
+    const t = await programWorld();
+    for (const kind of ['claude_subscription', 'openai_subscription'] as const)
+      expect(await loginLoses(t.context, kind)).toBe(false);
+    const cases = [
+      ['claude_subscription', SUBSCRIPTION, false],
+      ['claude_subscription', { ...SUBSCRIPTION, name: 'Mine' }, true],
+      ['claude_subscription', { ...SUBSCRIPTION, note: 'Kept' }, true],
+      ['claude_subscription', { ...SUBSCRIPTION, use: { pool: false, orgs: [] } }, true],
+      ['claude_subscription', { ...SUBSCRIPTION, own_sessions: false }, true],
+      ['claude_subscription', { ...SUBSCRIPTION, mailbox: MAILBOX }, true],
+      ['openai_subscription', { token: 'double-program' }, false],
+      ['openai_subscription', { token: 'double-program', name: 'Mine' }, true],
+      ['openai_subscription', { token: 'double-program', note: 'Kept' }, true],
+      ['openai_subscription', { token: 'double-program', account_id: 'one', email: 'a@example.com' }, true],
+      // the address of a logged-out login names no account: no login keeps it
+      ['openai_subscription', { relogin: 'logged_out', email: 'a@example.com' }, false],
+    ] as const;
+    for (const [kind, body, loses] of cases) {
+      await seed(t, kind, body);
+      expect([body, await loginLoses(t.context, kind)]).toEqual([body, loses]);
+    }
+    // one that does not open here may hold any of them
+    await seed(t, 'claude_subscription', SUBSCRIPTION, { key: Secret.random() });
+    expect(await loginLoses(t.context, 'claude_subscription')).toBe(true);
+    const bare = { ...t.context, store: createStore() };
+    expect(await codeOf(() => loginLoses(bare, 'claude_subscription'))).toBe('unauthorized');
+  });
+});
+
+describe('a login that replaces a subscription', () => {
   it('keeps what the owner set on a subscription when a login replaces it', async () => {
     const t = await credWorld();
     const mailbox = { ...MAILBOX, imap_password: 'double-mailbox-password' };
@@ -450,7 +528,9 @@ describe('deleteCredential', () => {
     expect(await codeOf(() => putCredential(t.context, 'claude_subscription', SUBSCRIPTION))).toBeDefined();
     expect(t.hub.records.get('claude_subscription')!.record).toEqual(record);
   });
+});
 
+describe('deleteCredential', () => {
   it('deletes, treats a missing record as done and passes other failures on', async () => {
     const t = await credWorld();
     await seed(t, 'mailbox', MAILBOX);

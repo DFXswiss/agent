@@ -951,7 +951,15 @@ What the mark meant became one of three things: an explicit use, a rule for form
 
 - `subscriptions.api` 11 says that the hub takes every subscription by its ID; towards an older hub the runner uses the forms without an ID for the record they mean.
 - An older runner refuses a login by ID of that record.
-  So the tool and the web start it without an ID when the chosen device does not announce `model.own_records` and the record holds nothing a login without an ID would lose on an older device (name, note, use, mailbox, `own_sessions`); otherwise the refusal stays until the device is updated.
+  So the tool and the web start it without an ID when the chosen device does not announce `model.own_records` and the record holds nothing a login without an ID would lose on an older device: name, note, use, mailbox and `own_sessions` for the first program; name, note and, with an `account_id`, the address for the second.
+  Otherwise the login of the first program is refused there until the device is updated, and a person's login of the second program is not sent (`device_outdated`).
+- An older runner replaces the whole body with a login that names no record: `claude login` and `program login` of the tool, "Connect again" of the web.
+  While the stored record holds one of these fields, or does not open for the client, the tool and the web choose only a device that announces `model.own_records` for such a login, and say `device_outdated` when none does.
+  An organization's login of the second program names the record instead, which only a runner that keeps the records by ID gets.
+  Without a stored record, or with one that holds none of these fields, an older device takes the login as before.
+- The hub does not refuse such a login: it cannot read the sealed body, so it would also refuse the people whose record holds none of these fields.
+  The check therefore stands in both clients (`agent_platform.subscriptions.loses_unnamed`, `loginLoses` in `web/src/core/credentials/records.ts`), and a client from before this change does not make it: with an older device its login still loses the fields until client or device is updated.
+- A person's `program.login` may name the person's own record since this change; the hub stores one only for a device that announces `model.own_records` (`409 peer_outdated`), and the runner refuses the ID of another owner's record.
 - An older runner also refuses an own order for a body with a name, note or use, whatever `own_sessions` says.
 - A page or tool from before this change refuses a body with `own_sessions` as unknown and shows the record as not verifiable until it is reloaded or updated; it neither changes nor loses the record.
 - An older client sends `use` without `own`, which changes nothing about the own use.

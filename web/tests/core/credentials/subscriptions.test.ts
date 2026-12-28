@@ -16,6 +16,8 @@ import {
   noteSubscription,
   openSubscription,
   OWN_RECORDS,
+  plainLoginDevices,
+  plainProgramLoginDevices,
   readingOf,
   removeSubscription,
   renameSubscription,
@@ -26,10 +28,13 @@ import {
 } from '../../../src/core/credentials/subscriptions';
 import { isLabel, validRequestBody } from '../../../src/core/requests/bodies';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { blockOrg, logsIncomplete, type OrgsState } from '../../../src/core/store/slices/orgs';
+import { Secret } from '../../../src/core/crypto/secret';
+import { blockOrg, logsIncomplete, type OrgsState, setLog } from '../../../src/core/store/slices/orgs';
 import { actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
 import { A, B, body, C, ORG, reading, TOKEN, world } from './sub-hub';
+import { programWorld } from './full-records';
+import { seed, SUBSCRIPTION } from './world';
 
 describe('bodies', () => {
   it('accepts the bodies of further subscriptions and their uses', () => {
@@ -387,6 +392,52 @@ describe('the login', () => {
     expect(await login(true)).toEqual({ mode: 'manual' });
     features(['subscriptions', OWN_RECORDS], ORG);
     expect(await login(true)).toEqual({ mode: 'manual' });
+  });
+});
+
+describe('the devices of a login that names no record', () => {
+  const PROGRAMS = [
+    ['claude_subscription', plainLoginDevices, 'subscriptions', SUBSCRIPTION],
+    ['openai_subscription', plainProgramLoginDevices, 'login.program', { token: 'double-program' }],
+  ] as const;
+
+  it.each(PROGRAMS)('of a stored %s with a name are only the ones that keep it', async (kind, load, feature, plain) => {
+    const t = await programWorld();
+    const other = await actor('newer-device');
+    await t.world.admitDevice(t.me, other, [t.wg]);
+    setLog(t.store, t.org, t.world.log!);
+    const item = (device: string, features: string[], online = true) => ({
+      device_id: device,
+      kind: 'org',
+      org_id: t.org,
+      wg_ids: [t.wg],
+      online,
+      last_seen_at: null,
+      features,
+    });
+    const listed = (...devices: ReturnType<typeof item>[]) => t.client.on('GET /v1/me/devices', () => ({ devices }));
+    const found = async () => {
+      const { devices, preselected, cause } = await load(t.context);
+      return [devices.map((device) => device.device), preselected, cause];
+    };
+    const older = item(t.device.id, [feature]);
+    // no record, and one that holds nothing such a login would lose: an older device runs it
+    listed(older);
+    expect(await found()).toEqual([[t.device.id], t.device.id, null]);
+    await seed(t, kind, plain);
+    expect(await found()).toEqual([[t.device.id], t.device.id, null]);
+    // with a name only a device that keeps it, and none is an outdated one
+    await seed(t, kind, { ...plain, name: 'Mine' });
+    expect(await found()).toEqual([[], null, 'device_outdated']);
+    listed(older, item(other.id, [feature, OWN_RECORDS]));
+    expect(await found()).toEqual([[other.id], other.id, null]);
+    // the one that keeps it is offline: no device is outdated
+    listed(older, item(other.id, [feature, OWN_RECORDS], false));
+    expect(await found()).toEqual([[other.id], null, null]);
+    // a record that does not open here may hold a name
+    await seed(t, kind, plain, { key: Secret.random() });
+    listed(older);
+    expect(await found()).toEqual([[], null, 'device_outdated']);
   });
 });
 

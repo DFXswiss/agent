@@ -27,7 +27,7 @@ from agent_hub.credentials import records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.device.features import PROGRAM_RECORDS
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_RECORDS
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSCRIPTIONS, Switches
 from agent_hub.health import subscriptions as health_subscriptions
@@ -84,10 +84,8 @@ def _studio(desk: Any) -> Studio:
     return studio
 
 
-def _announce(studio: Studio, device: Any) -> None:
-    studio.execute(
-        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_RECORDS, device.id
-    )
+def _announce(studio: Studio, device: Any, feature: str = PROGRAM_RECORDS) -> None:
+    studio.execute("UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", feature, device.id)
 
 
 def _sealed(studio: Studio, author: Any, record_id: str, version: int = 1, **body: Any) -> Json:
@@ -1278,6 +1276,7 @@ def test_a_login_names_a_subscription_of_its_owner(desk: Any) -> None:
     replaces the first."""
     studio = _studio(desk)
     admin, device = studio.scene.admin, studio.scene.device
+    _announce(studio, device, OWN_RECORDS)
     unnamed, other_id, own = _unnamed(studio), _created(studio), _own(studio, admin)
     first = first_program._created(studio)
     for slot in (first, own):
@@ -1316,6 +1315,28 @@ def test_an_older_runner_gets_no_login_of_a_named_subscription(desk: Any) -> Non
     _refused(refused, 409, "peer_outdated")
     assert refused.json()["detail"] == {"devices": [device.id]}
     assert _ask(studio, studio.scene.admin, None)[1].status_code == 200
+
+
+def test_a_persons_login_by_id_needs_a_device_that_opens_own_records(desk: Any) -> None:
+    """An older runner refuses the ID of a person's record, so without `model.own_records` the login is `409
+    peer_outdated`; a device that announced it stores the login as that record, and as no other."""
+    studio = _studio(desk)
+    admin, device = studio.scene.admin, studio.scene.device
+    own = _own(studio, admin)
+    refused = _ask(studio, admin, own, org=False)[1]
+    _refused(refused, 409, "peer_outdated")
+    assert refused.json()["detail"] == {"devices": [device.id]}
+    assert _ask(studio, admin, None, org=False)[1].status_code == 200
+    _announce(studio, device, OWN_RECORDS)
+    request_id, answer = _ask(studio, admin, own, org=False)
+    assert answer.status_code == 200, answer.text
+    client, url = desk.client(device), f"/v1/device/credentials/{admin.id}/{KIND}"
+    other = desk.record(admin, KIND, author=device, version=2, record_id=str(uuid7()), body=PROGRAM_LOGIN)
+    body = {"record": other, "expected_version": 1, "request_id": request_id}
+    assert client.put(url, json=body).status_code != 200
+    named = desk.record(admin, KIND, author=device, version=2, record_id=own, body=PROGRAM_LOGIN)
+    written = client.put(url, json={**body, "record": named})
+    assert (written.status_code, written.json()) == (200, {"version": 2}), written.text
 
 
 def test_the_elected_device_renews_every_record_and_a_new_login_ends_its_address(desk: Any) -> None:

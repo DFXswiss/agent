@@ -76,8 +76,9 @@ nothing until a use is switched on (default: measure only). The token is created
   why there is no login (`relogin` `logged_out`). `use` and `mailbox` are the first program's (`first_program_only`).
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay). An own
   record is logged in by its ID like every other; only a device whose runner is older (no `model.own_records`) refuses
-  that for the record the forms without an ID mean, so there it is logged in without its ID while it holds none of
-  `PLAIN_WORDS` (`_login_form`).
+  that for the record the forms without an ID mean, so there it is logged in without its ID while such a login loses
+  nothing of it (`loses`, `_login_form`). An own record of the second program goes to such a device only then, too;
+  otherwise only to one that announces `model.own_records`, else `no_device` with `device_outdated`.
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
   the user's newest `CK` (version + 1, author the actor),
@@ -198,6 +199,7 @@ from agent_platform.orgs import find_org
 from agent_platform.reader import excluded
 from agent_platform.resign import Resigner, left
 from agent_platform.sessions import metas
+from agent_runner.credentials.kept import kept_fields
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
@@ -1227,15 +1229,24 @@ def _run_program_login(
     *,
     words: dict[str, str] | None = None,
     known: bool = False,
+    lost: bool = False,
 ) -> dict[str, Any]:
     """Send the second program's login of the subscription `record_id` of the organization (`org` None: of the user) -
     without an ID the login of `program login`, for the record the forms without an ID mean - and follow it up to
-    `--wait`; `known`: the record exists, so a failed login starts again for it."""
+    `--wait`; `known`: the record exists, so a failed login starts again for it; `lost`: a login without the ID would
+    lose something of it (`loses`)."""
     from agent_platform import creds  # noqa: PLC0415 - creds imports modules that build on this one
 
     try:
         found = creds.run_program_login(
-            account, context, device=args.device, seconds=args.wait, org=org, record_id=record_id, words=words
+            account,
+            context,
+            device=args.device,
+            seconds=args.wait,
+            org=org,
+            record_id=record_id,
+            words=words,
+            lost=lost,
         )
     except PlatformError as error:
         if known and error.code == "device_request_failed" and record_id is not None:
@@ -1252,21 +1263,24 @@ def _run_program_login(
 
 
 def _login_program(account: Account, args: Any, context: Context, record_id: str, answer: Any) -> dict[str, Any]:
-    """`subscriptions login --id` of a second-program subscription, the user's own or an organization's. The record the
-    forms without an ID mean (`primary` of the hub's answer) is logged in as `program login` does, which every device
-    takes, unless it holds a name or a note: only a device that keeps the records by their ID leaves those on it."""
+    """`subscriptions login --id` of a second-program subscription, the user's own or an organization's. The user's own
+    one goes by its ID like every other; an older device gets it without the ID only while that loses nothing
+    (`creds.run_program_login`). An organization's record the forms without an ID mean (`primary` of the hub's answer)
+    is logged in as `program login` does, which every device takes, unless that loses something (`loses`): only a
+    device that keeps the records by their ID leaves it on the record."""
     _program_options(args)
     org, keys = owner_keys(account, answer)
-    by_id = answer.get("primary") is not True
-    if not by_id:
+    lost = answer.get("primary") is not True
+    if not lost:
         try:
             _header, body = open_own(account, record_id, answer, keys, org=org, kind=PROGRAM_KIND)
         except Unverifiable:
-            by_id = True  # what it holds is unknown: only a login by its ID is certain to keep it
+            lost = True  # what it holds is unknown: only a login by its ID is certain to keep it
         else:
-            by_id = "name" in body or "note" in body
+            lost = loses(PROGRAM_KIND, body)
             body.clear()
-    found = _run_program_login(account, args, context, org, record_id if by_id else None, known=True)
+    named = record_id if org is None or lost else None
+    found = _run_program_login(account, args, context, org, named, known=True, lost=lost)
     return {"subscription_id": record_id, **found}
 
 
@@ -1294,14 +1308,41 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 OWN_RECORDS = "model.own_records"
 """What a runner announces that keeps every own subscription by its ID (`agent_hub.device.features.OWN_RECORDS`)."""
-PLAIN_WORDS = ("name", "note", "use", "mailbox", "own_sessions")
-"""What a login without the record's ID would lose, since an older device writes the record anew."""
+
+
+def loses(kind: str, body: dict[str, Any]) -> bool:
+    """Whether a login without the record's ID would lose something of `body` on an older device, which writes the
+    record anew: it holds a field a login keeps (`agent_runner.credentials.kept`)."""
+    return bool(kept_fields(kind, body, body))
+
+
+def loses_unnamed(account: Account, kind: str) -> bool:
+    """`loses` for the user's own record the forms without an ID mean, False without one. A record that does not open
+    here may hold such a field, so it counts as holding one."""
+    try:
+        answer = account.call("GET", f"/v1/me/credentials/{segment(kind)}")
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "not_found":
+            return False
+        raise
+    record = answer.get("record")
+    header = record.get("header") if isinstance(record, dict) else None
+    record_id = str(header.get("id")) if isinstance(header, dict) else ""
+    found = {"owner_id": account.user_id, "record": record}
+    try:
+        _header, body = open_own(account, record_id, found, account.cred_keys(), kind=kind)
+    except Unverifiable:
+        return True
+    lost = loses(kind, body)
+    body.pop("mailbox", {}).clear()
+    body.clear()
+    return lost
 
 
 def _login_form(account: Account, record_id: str) -> tuple[bool, bool]:
     """Whether the record holds its own mailbox (its login then needs a device that reads it, ADR-100 section 7), and
     whether an older device may log it in without its ID: the record the forms without an ID mean (`primary` of the
-    hub's answer) while it holds none of `PLAIN_WORDS`."""
+    hub's answer) while such a login loses nothing of it (`loses`)."""
     answer = fetch(account, record_id)
     if answer is None:
         raise PlatformError("not_found")
@@ -1311,7 +1352,7 @@ def _login_form(account: Account, record_id: str) -> tuple[bool, bool]:
     except Unverifiable as error:
         raise unverified(error.code) from None
     found = "mailbox" in body
-    plain = answer.get("primary") is True and not any(name in body for name in PLAIN_WORDS)
+    plain = answer.get("primary") is True and not loses(KIND, body)
     body.clear()
     return found, plain
 

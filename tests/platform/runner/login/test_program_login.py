@@ -20,8 +20,8 @@ from typing import Any
 
 import pytest
 
-from agent_runner.credentials import program_records
-from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.credentials import program_records, subscriptions
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.login import program_login
 from agent_runner.login.relay import LoginOptions
 from agent_runner.quota import after_login
@@ -374,7 +374,9 @@ def test_an_organizations_login_is_stored_as_the_named_record(
         {"kind": "openai_subscription", "name": "two\nlines"},
         {"kind": "openai_subscription", "note": "x" * 501},
         {"kind": "openai_subscription", "note": 5},
-        {"kind": "openai_subscription", "subscription_id": FURTHER},  # a person holds one record
+        # a person's login names only the record: its labels are changed on the record itself
+        {"kind": "openai_subscription", "name": "Mine"},
+        {"kind": "openai_subscription", "subscription_id": FURTHER, "note": "n"},
     ],
 )
 def test_any_other_body_fails_before_the_program_starts(
@@ -389,6 +391,57 @@ def test_any_other_body_fails_before_the_program_starts(
     assert flow.answers == [({"step": "failed", "code": "upstream_error"}, True)]
     assert stored == []
     assert not (tmp_path / "tmp").exists()  # the program never started
+
+
+def held_by(monkeypatch: pytest.MonkeyPatch, answer: str | Exception | None) -> None:
+    """A person's request, and what the hub says of the record it names: its owner, None (no such record) or a
+    failure."""
+
+    async def person(_context: Any, _owner: str) -> bool:
+        return False
+
+    async def fetch(_context: Any, record_id: str, kind: str) -> Any:
+        assert (record_id, kind) == (FURTHER, program_records.KIND)
+        if isinstance(answer, Exception):
+            raise answer
+        return None if answer is None else SimpleNamespace(owner=answer)
+
+    monkeypatch.setattr(program_records, "is_org", person)
+    monkeypatch.setattr(subscriptions, "fetch", fetch)
+
+
+def test_a_persons_login_is_stored_as_the_own_record_it_names(
+    tmp_path: Path, stored: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every subscription is an equal record with its own ID (ADR-1882, amendment of 2026-12-27), a person's too."""
+    held_by(monkeypatch, "user-1")
+    body = {"kind": "openai_subscription", "subscription_id": FURTHER}
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), body)
+    run(flow)
+    assert flow.answers[-1] == ({"step": "done"}, True)
+    assert (named, [item[0] for item in stored]) == ([FURTHER], ["user-1"])
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        ("user-2", "upstream_error"),
+        (None, "upstream_error"),
+        (RecordRefused("header_invalid"), "upstream_error"),
+        (HubRefusal(403, "forbidden"), "upstream_error"),
+        (HubTransportError("hub_unreachable"), "upstream_unreachable"),
+    ],
+)
+def test_a_persons_login_of_no_own_record_fails_before_the_program_starts(
+    tmp_path: Path, stored: list[Any], monkeypatch: pytest.MonkeyPatch, answer: str | Exception | None, code: str
+) -> None:
+    held_by(monkeypatch, answer)
+    body = {"kind": "openai_subscription", "subscription_id": FURTHER}
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), body)
+    run(flow)
+    assert flow.answers == [({"step": "failed", "code": code}, True)]
+    assert stored == []
+    assert not (tmp_path / "tmp").exists()
 
 
 def test_the_prompt_is_read_below_its_labels() -> None:

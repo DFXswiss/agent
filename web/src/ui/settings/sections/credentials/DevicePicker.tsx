@@ -2,7 +2,7 @@
 // GitHub connect (`connectDevices`: automatic assignment of a fresh org first, devices the verified logs confirm, the
 // online one of the default workgroup preselected, offline ones disabled), then `onPick` with the chosen device.
 // `children` adds controls to the choice (the login mode). `load` replaces that choice (the Claude login: only devices
-// that can run it, `loginDevices`); its `cause` names why there is none (`login_cli_missing`, `device_outdated`; none:
+// that can run it, `plainLoginDevices`); its `cause` names why there is none (`login_cli_missing`, `device_outdated`; none:
 // no device is online).
 import { type ReactNode, useEffect, useState } from 'react';
 import { connectDevices, type DeviceChoice } from '../../../../core/github/connection';

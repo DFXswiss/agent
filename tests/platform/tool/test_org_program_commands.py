@@ -448,6 +448,29 @@ def test_a_record_is_logged_in_again_by_its_id(routes: Routes, sent: list[tuple[
     assert _reason(found, "login", "--id", further, "--automatic") == ("invalid_argument", "program_options")
 
 
+def test_program_login_names_the_record_an_older_device_would_empty(
+    routes: Routes, sent: list[tuple[Json, str | None, str | None]]
+) -> None:
+    """`program login --org` names no record: a device that keeps one per organization writes it anew. So while the one
+    it means holds a name, a note or its account's address, or does not open here, the login names it."""
+    found = routes.account
+    plain: tuple[Json, str | None, str | None] = ({"kind": PROGRAM, "owner": found.org}, found.org, None)
+    args = cli.build_parser().parse_args(["program", "login", "--org", found.org])
+
+    def logged_in() -> tuple[Json, str | None, str | None]:
+        creds.program_login(found, args, CONTEXT)  # type: ignore[arg-type]
+        return sent.pop()
+
+    assert logged_in() == plain
+    routes.hold(_body("other@example.com", name="Other"))  # one the login does not mean
+    routes.hold(_body("first@example.com"), unnamed=True)
+    assert logged_in() == plain
+    holding = [routes.hold(content, unnamed=False) for content in (_body(None, note="n"), _kept("kept@example.com"))]
+    for rid in (*holding, _unreadable(routes)[0]):
+        routes.unnamed = rid
+        assert logged_in() == ({"kind": PROGRAM, "owner": found.org, "subscription_id": rid}, found.org, rid)
+
+
 @pytest.mark.parametrize(
     "refusal",
     [

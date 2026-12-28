@@ -296,7 +296,7 @@ back to its parent's device only when it announced it;
 (contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it;
 `model.own_records` - it opens exactly the owner's subscription an order of the source `own` names (`subscription_id`,
 `model.ordered`, ADR-1882), so the hub orders another one than the forms without a record ID mean only to such a
-device."""
+device; and it logs a person's subscription of the second agent program in by its ID (`login.program_login`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

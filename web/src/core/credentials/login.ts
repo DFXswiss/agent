@@ -7,7 +7,9 @@
 //   `claude_subscription` record itself (CK-encrypted) and answers `done` (with the subscription e-mail when the login
 //   program reports it) – the token never reaches the browser. In the automatic mode (mailbox automation) the device
 //   reports `progress` stages; when the automation fails it answers `authorize` with `automation: "failed"`, which the
-//   UI shows as `login_automation_failed` and continues as the relay.
+//   UI shows as `login_automation_failed` and continues as the relay. Neither this login nor `startProgramLogin` names a
+//   record, and an older device writes the stored one anew, so the caller offers only devices that keep its fields
+//   while it holds any (`plainLoginDevices`, `plainProgramLoginDevices` in `subscriptions.ts`).
 // - KOR-73 (ADR-100 section 4): when the automation meets a check for humans the device answers `verify {frame}`; the
 //   sandbox's picture of that frame is no stored response but the hub's relayed `picture` of the original request
 //   (ADR-100 amendment of 2026-12-12: the hub stores no pictures; `image` null until it is there and verified); the
