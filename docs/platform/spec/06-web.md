@@ -5035,9 +5035,13 @@ A write that got no answer but whose name, note or logout such a record holds is
 A name or note whose save got no answer is written again when it is typed back in the same form, or in one opened before a record says what the hub holds.
 What a save has to write is decided once, when it is sent, from what its form opened with and the own saves since.
 At its turn it leaves nothing out and reads no row, because the row it was sent from may be gone or show an older record than another one.
-An organization's primary subscription of the second provider logs in without its ID, which keeps nothing of its record, only when it surely has no name, no note and no mailbox: while a save of one of them runs, waits or got no answer, it logs in by its ID.
+An organization's primary subscription of the second provider logs in without its ID only when it surely has no name, no note and no mailbox: while a save of one of them runs, waits or got no answer, it logs in by its ID.
+Without the ID a device keeps the name, the note and the mailbox of the stored record when it can open it; an older device, and any device when the record does not open, keeps none of them.
 A save with nothing to write closes its form, sends nothing and leaves the messages of what failed before.
-A choice of the form "Use" whose save got no answer is written as the form shows it, so a release that was stored without an answer is withdrawn when the person takes it back; when several saves of the use got none, this holds for the choices of all of them.
+A choice of the form "Use" whose save got no answer is in doubt until a later read, and the form names it as long as the person did not change it there.
+Only a choice in doubt that the person changed in the open form is written as the form shows it, so a release that was stored without an answer is withdrawn when the person takes it back; "Only measure" withdraws every one.
+One the person left alone stays as the hub's record holds it: a release that was withdrawn is not given again, and one that was given is not withdrawn.
+When several saves of the use got no answer, this holds for the choices of all of them; a save that failed before anything was sent leaves none in doubt.
 A save that still waits when the browser is locked or unlocked with other keys is not sent.
 After a save that failed, the focus is where it was when the save was sent.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.

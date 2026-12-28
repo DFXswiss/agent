@@ -263,6 +263,9 @@ export class Writes {
   private useDoubt: Doubt = NO_DOUBT;
   /** When each write that failed ended, by its error. */
   private readonly ends = new WeakMap<object, number>();
+  /** The errors of the writes that failed with nothing sent that is still without an answer: the read before the write
+   *  failed, so the hub surely changed nothing. */
+  private readonly unsent = new WeakSet<object>();
   /** The writes that run or wait. */
   private pending = 0;
   private readonly listeners = new Set<() => void>();
@@ -355,12 +358,22 @@ export class Writes {
     const goOn = () => {
       if (signal.aborted || !this.unlocked.open()) throw unavailable();
     };
+    // whether a request that changes something was sent and has no answer yet
+    let asked = false;
     const client = {
       request: async (method: string, target: string, options?: RequestOptions) => {
         goOn();
-        const answer = await context.client.request(method, target, { ...options, signal });
-        goOn();
-        return answer;
+        const before = asked;
+        if (method !== 'GET') asked = true;
+        try {
+          const answer = await context.client.request(method, target, { ...options, signal });
+          goOn();
+          return answer;
+        } catch (error) {
+          // refused: this one changed nothing
+          if (!unanswered(failureCode(error))) asked = before;
+          throw error;
+        }
       },
     };
     const givenUp = new Promise<never>((_, reject) => {
@@ -373,7 +386,10 @@ export class Writes {
       return await Promise.race([write({ store: context.store, now: () => context.now(), client }), givenUp]);
     } catch (error) {
       // before the lists are read again (`track`)
-      if (error instanceof Error) this.ends.set(error, nextInOrder());
+      if (error instanceof Error) {
+        this.ends.set(error, nextInOrder());
+        if (!asked) this.unsent.add(error);
+      }
       throw error;
     } finally {
       clearTimeout(timer);
@@ -493,6 +509,11 @@ export class Writes {
     return { use: this.use.now(item, read), doubt: this.use.sure(item) ? NO_DOUBT : this.useDoubt };
   }
 
+  /** Whether nobody knows if the hub stored the use of the write that failed with `error`. */
+  leavesDoubt(error: unknown): boolean {
+    return unanswered(failureCode(error)) && !(error instanceof Error && this.unsent.has(error));
+  }
+
   /** Writes a use with `send`, which returns the one the record then holds; `sent` is what nobody knows of it when this
    *  write gets no answer, beside what the ones before it left in doubt by then. */
   chooseUse(
@@ -512,7 +533,7 @@ export class Writes {
         return use;
       } catch (error) {
         if (error instanceof UseChanged) store(error.use, this.endOf(error));
-        else if (this.unlocked.open() && unanswered(failureCode(error))) {
+        else if (this.unlocked.open() && this.leavesDoubt(error)) {
           const { pool, orgs } = this.useDoubt;
           this.useDoubt = { pool: pool || sent.pool, orgs: [...new Set([...orgs, ...sent.orgs])] };
           this.use.doubt(this.endOf(error));
