@@ -166,8 +166,11 @@ It supersedes every sentence above, and every sentence of another ADR, that give
   It asks the same verdict for the organization's records (`review_child._verified`): one that is not verified counts as not held.
 - A session of the second program that ran on an organization's record when this rule took effect keeps exactly that record while it stays eligible.
   The migration `20261227164741_session_access_crossed` marks these orders (`hub.session_access.crossed`), and an order for another subscription drops the mark.
+- An own subscription of an account that an organization of the owner already holds is skipped for both, by the accounts the hub knows of each program's records (`agent_hub.subscriptions.accounts.own_duplicate`, since the amendment of 2026-12-27 of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)).
+  While no session is ordered on a person's released record of the second program, only the records an organization holds itself count there.
+  Otherwise the owner's own login would be skipped for a record the hub gives to no session.
 - What still differs follows from data the hub does not have for the second program.
-  It knows no account of such a record, so the duplicate rule has nothing to compare; it has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
+  It has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
 
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.

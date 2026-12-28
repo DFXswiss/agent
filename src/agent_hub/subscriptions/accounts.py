@@ -28,6 +28,10 @@ selection (ADR-081 section 3) and spend the same quota twice.
   alone.
 - `duplicate_owners(connection, owners, kind)`: the owners among `owners` (all owners when None) whose primary record is
   a duplicate.
+- `own_duplicate(connection, owner, family)`: the same question as a session of the owner asks it (the walk of the
+  access decision, the model picker, the Review 2 reviewer): a duplicate gives way to the organization's subscription,
+  so only one a session can be given counts. While the walk orders no person's released record of a kind
+  (`shared.walk_kinds`), the records of that kind an organization holds itself are the only ones.
 - `same(connection, owner, ref, kind)`: an upload of the owner's primary record is a login of the account its current
   version was named with - the upload of that version named `ref` and no measurement of another account replaced
   the naming since; never for an upload that names no account, and never by a measured naming alone. A new version
@@ -47,6 +51,7 @@ import psycopg
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.errors import HubError
+from agent_hub.subscription_kinds import BY_FAMILY
 from agent_hub.subscriptions.shared import OWNER_IN_ORG, RELEASABLE, walk_kinds
 
 Connection = psycopg.Connection[Any]
@@ -60,7 +65,8 @@ _ORG_HOLDS = (
     "SELECT 1 FROM hub.subscription_account h"
     " JOIN hub.credential hc ON hc.id = h.credential_id AND hc.kind = %(kind)s AND "
     + RELEASABLE.format(c="hc")
-    + " JOIN hub.subscription_use u ON u.credential_id = h.credential_id"
+    + " AND (%(lent)s OR hc.owner_kind = 'org')"
+    " JOIN hub.subscription_use u ON u.credential_id = h.credential_id"
     " WHERE h.account_ref = {ref} AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(u.orgs) o(value) WHERE "
     + OWNER_IN_ORG.format(owner="{user}", org="o.value")
     + " AND "
@@ -90,7 +96,7 @@ that names another account replaces it, the newer time winning."""
 
 def org_holds(connection: Connection, user: UUID, ref: str, kind: str = FIRST) -> bool:
     """`ref` is an organization's subscription of `kind` for the user (module docstring)."""
-    row = connection.execute(HOLDS, {"ref": ref, "user": user, "kind": kind}).fetchone()
+    row = connection.execute(HOLDS, {"ref": ref, "user": user, "kind": kind, "lent": True}).fetchone()
     return bool(row is not None and row[0])
 
 
@@ -162,12 +168,20 @@ def same(connection: Connection, owner: UUID, ref: str | None, kind: str = FIRST
     return ref is not None and connection.execute(SAME, (kind, owner, ref)).fetchone() is not None
 
 
-def duplicates_read(owners: Iterable[UUID] | None = None, kind: str = FIRST) -> Read:
-    """The read of `duplicate_owners`."""
+def duplicates_read(owners: Iterable[UUID] | None = None, kind: str = FIRST, *, lent: bool = True) -> Read:
+    """The read of `duplicate_owners`; `lent`: a person's released record counts beside an organization's."""
     asked = None if owners is None else [str(owner) for owner in owners]
-    return Read(DUPLICATES, {"owners": asked, "kind": kind})
+    return Read(DUPLICATES, {"owners": asked, "kind": kind, "lent": lent})
 
 
 def duplicate_owners(connection: Connection, owners: Iterable[UUID] | None = None, kind: str = FIRST) -> list[UUID]:
     """The owners whose primary record of `kind` is a duplicate, sorted (module docstring)."""
     return [UUID(str(row[0])) for row in kept.rows(connection, duplicates_read(owners, kind))]
+
+
+def own_duplicate(connection: Connection, owner: UUID, family: str | None = None) -> bool:
+    """The owner's own subscription of the provider `family` (None: of the program a task without a pin runs) gives way
+    to an organization's of the same account (module docstring)."""
+    kind = FIRST if family is None else BY_FAMILY[family].kind
+    read = duplicates_read([owner], kind, lent=kind in walk_kinds())
+    return bool(kept.rows(connection, read))

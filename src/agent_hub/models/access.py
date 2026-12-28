@@ -133,9 +133,10 @@ program supplies only its records and limit keys (`_program`): the owner's recor
 `openai_api_key` under `CK` with the limits of the family's own keys (`own_step`, `limits.own_key` with the family), and
 the organizations' `openai_subscription` records (`_program_reads`, ADR-1882; the order `SHARED` with the record's ID,
 its limits kept under that ID; released by the one rule `released_owners`). What still differs has its reason where it
-stands: no DFX access exists for it (`family_of`), the hub compares no accounts of it
-(`_walked`), and its models are those of the family's table (`Reader.serves`). A session that ran on an organization's
-record before the crossing rules applied to its program keeps exactly that one while it stays eligible (`CROSSED_AT`).
+stands: no DFX access exists for it (`family_of`), and its models are those of the family's table (`Reader.serves`). An
+own subscription whose account an organization of the owner holds is skipped for both (`_walked`). A session that ran on
+an organization's record before the crossing rules applied to its program keeps exactly that one while it stays eligible
+(`CROSSED_AT`).
 The central relay is no condition of it: it serves such a session as it serves the first program's, only while a central
 executor serves it online (`agent_hub.central.relay`). A task pinned to the relayed family (`google`) walks no step at
 all: its access is the central relay of ADR-538 section 3 (`agent_hub.agents.relay`), never a record a runner could
@@ -256,7 +257,7 @@ from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.subscriptions.accounts import own_duplicate
 from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Release, Shared, released_in, walk_kinds
 from agent_hub.subscriptions.store import FAMILY_KINDS, family_reading, reading_of, readings_of
@@ -1549,7 +1550,7 @@ def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     keys = [str(unknown)]
     connection.execute(SESSION, (MODEL_ACCESS_ORDER, PROGRAM_RECORDS, unknown)).fetchone()
     shared_rule.admin_orgs(connection, unknown, unknown, on=True, device=unknown)
-    duplicate_owners(connection, [unknown])
+    own_duplicate(connection, unknown)
     listed = {"org": unknown, "org_text": str(unknown), "platform": False, "key_id": "-"}
     connection.execute(candidate_rows.READ, listed, binary=True).fetchall()
     needing_login(connection, [unknown])
@@ -2675,18 +2676,19 @@ def _walked(
     hosted: UUID | None,
     runs: Sequence[Any] | None,
 ) -> Order:
-    """The order the walk of the session's steps gives (module docstring), the same for both agent programs. The hub
-    compares accounts of the first program's records alone, so the rule of a duplicate account asks nothing for the
-    second. A hosted orchestrator whose family production logs bar goes through the walk, which leaves every step out
+    """The order the walk of the session's steps gives (module docstring), the same for both agent programs, the
+    rule of a duplicate account included: it is asked for the kind the walk reads (`accounts.own_duplicate`). A
+    hosted orchestrator whose family production logs bar goes through the walk, which leaves every step out
     (`Outcome.logs`)."""
     program = _program(facts)
     if hosted is not None and (program is None or not _logs_bar(facts)):
         out = pooled(reader.serves, reader.look)
     else:
         kept = {} if facts.verified is None or facts.verified.shared is None else facts.verified.shared
+        family = None if program is None else program.family
         # an owner's duplicate account is read once per pass of `decide_again` (no decision names an account)
-        duplicate = program is None and _kept(
-            kept, ("duplicate", facts.owner), lambda: facts.owner in duplicate_owners(connection, [facts.owner])
+        duplicate = _kept(
+            kept, ("duplicate", facts.owner, family), lambda: own_duplicate(connection, facts.owner, family)
         )
         out = _staying(reader, runs, duplicate) or walk(
             facts.preference,

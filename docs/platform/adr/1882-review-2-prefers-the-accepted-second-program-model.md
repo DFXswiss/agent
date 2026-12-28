@@ -593,6 +593,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The logins of different records run side by side.
    A new login keeps the record's `name` and `note` unless it names them, and its `email` while the account is the same one.
    A person's request that names one of the three fails: a person holds one record.
+   *Amended 2026-12-27 (section "Amendment of 2026-12-27: both programs alike for a person"): a person can hold several records, and the request may name one of them with its `name` and `note`.*
 8. **The report of a needed login.**
    The renewing device reports per record ID what the record needs (`quota.need` with `unavailable`), and reads no quota for it.
    It sends a report once per change, and a report without a need clears that record's need.
@@ -1054,6 +1055,8 @@ The order supersedes every older sentence that states a difference; this section
    For the second program it is the hex SHA-256 of `openai-account:`, the account ID, `:` and the lower-case address: the members of a team share the account ID, each with a quota of their own.
    Both stand in the login itself, so it costs no request at the provider.
    The comparison of the clients stays for the earlier message and for a login that names no account or address.
+   An own login of an account that an organization of its owner holds is skipped for both programs by the access decision, the model picker and the request of a Review 2 reviewer (`accounts.own_duplicate`).
+   For the second program a person's released record of the account does not count there while no session is ordered on it ("Not built yet"): the own login would be skipped for a record that serves nobody.
 6. **A move carries the use.**
    The item of a transfer names the mirror of the sealed use (`use`).
    An older client names none: the mirror moves with the record to an organization, and a record of either program that comes back to a person loses it, because the hub cannot tell whether the body still holds that use; the person names it again.

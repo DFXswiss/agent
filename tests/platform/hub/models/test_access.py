@@ -27,6 +27,7 @@ from agent_hub.models import access, choice, limits, quotas
 from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
+from agent_hub.subscription_kinds import BY_KIND
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.shared import usable_by
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
@@ -36,6 +37,7 @@ from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import REGISTERED, Actor, OrgDraft, new_id
 from tests.platform.hub.usage.support import window
+from tests.platform.kind_cases import each_kind, outcome
 
 CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
 DEEPSEEK = CATALOG["access"]["platform"]["allowed"][0]
@@ -452,20 +454,22 @@ def _further(
     orgs: list[str] | None = None,
     pool: bool = False,
     forged: bool = False,
+    kind: str = "claude_subscription",
 ) -> str:
-    """A further subscription of `owner` released for the organization (or `orgs`, or the pool) with a reading whose
-    five-hour window is `used` percent full (or with `windows`; without either: never read); its record ID. The record
-    is sealed under the owner's `CK` epoch 1 and signed by the owner's registered identity, so it verifies by the
-    hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key instead. The record is
-    written now, at the hub's time, as the credential routes write it (`agent_hub.models.limits` judges a refusal by
-    that time)."""
+    """A further subscription of `owner` of `kind` released for the organization (or `orgs`, or the pool) with a
+    reading whose five-hour window is `used` percent full (or with `windows`; without either: never read); its record
+    ID. The record is sealed under the owner's `CK` epoch 1 and signed by the owner's registered identity, so it
+    verifies by the hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key
+    instead. The record is written now, at the hub's time, as the credential routes write it
+    (`agent_hub.models.limits` judges a refusal by that time)."""
     record = uuid7()
-    header, ct, sig = _sealed(keys, record, owner, forged=forged)
+    header, ct, sig = _sealed(keys, record, owner, forged=forged, kind=kind)
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, 'user', %s, false)",
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'user', %s, false)",
         record,
         owner,
+        kind,
         header,
         ct,
         sig,
@@ -1249,23 +1253,87 @@ def test_the_order_between_the_kinds_with_the_owners_own_accesses(keys: Keys) ->
     assert _candidates(keys, session)[pooled]["reason"] == "not_eligible"
 
 
-def test_a_duplicate_own_subscription_serves_from_the_organizations(keys: Keys) -> None:
-    """HOT-39: the account of the owner's own subscription already is a subscription of one of the owner's
-    organizations, so the session takes that one without any crossing consent."""
-    writer = keys.bill.scene.writer.id
-    pooled = _further(keys, writer, 20)
-    _record(keys, writer, "claude_subscription")
-    session = _session(keys)
-    assert _decide(keys, session, T0) == Order("subscription", "own")
+def _account(keys: Keys, *records: str) -> None:
+    """The devices that measured the records named one account for all of them (`hub.subscription_account`)."""
     keys.execute(
         "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
-        " SELECT id, owner_id, %s, %s, 'measured' FROM hub.credential WHERE owner_id = %s"
-        " AND kind = 'claude_subscription'",
+        " SELECT id, owner_id, %s, %s, 'measured' FROM hub.credential WHERE id = ANY(%s::uuid[])",
         "ab" * 32,
         T0,
-        writer,
+        list(records),
     )
-    assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
+
+
+def _own_login(keys: Keys, kind: str) -> tuple[str, str]:
+    """The writer's own subscription of `kind` and a session pinned to its program, on a device that keeps an
+    organization's further records: `(session, record)`. The caller unbinds the settings."""
+    settings.bind(keys.hub.config)
+    writer, entry = keys.bill.scene.writer.id, BY_KIND[kind]
+    keys.execute(
+        "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s",
+        [PROGRAM_RECORDS],
+        keys.device.id,
+    )
+    _record(keys, writer, kind)
+    session = _session(keys)
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, %s, %s, 'subscription', %s FROM hub.session WHERE id = %s"
+        " ON CONFLICT (task_id) DO UPDATE SET agent_program = EXCLUDED.agent_program,"
+        " provider_family = EXCLUDED.provider_family, access_kind = EXCLUDED.access_kind",
+        entry.program,
+        entry.family,
+        T0,
+        session,
+    )
+    [(own,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, kind)
+    return session, own
+
+
+def _own_offered(keys: Keys, kind: str) -> set[bool]:
+    """Whether the writer's model picker offers the models of the kind's family on the own subscription."""
+    response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
+    assert response.status_code == 200, response.text
+    return {
+        entry["available"]
+        for model in response.json()["models"]
+        if model["provider_family"] == BY_KIND[kind].family
+        for entry in model["access"]
+        if entry["kind"] == "subscription"
+    }
+
+
+@each_kind()
+def test_a_duplicate_own_subscription_serves_from_the_organizations(keys: Keys, subscription_kind: str) -> None:
+    """HOT-39: the account of the owner's own subscription already is a subscription of one of the owner's
+    organizations, so the session takes that one without any crossing consent, and the model picker offers nothing on
+    the own one."""
+    try:
+        session, own = _own_login(keys, subscription_kind)
+        pooled = org_further(keys, keys.bill.scene.admin, 20, subscription_kind)
+        assert _decide(keys, session, T0) == Order("subscription", "own")
+        assert _own_offered(keys, subscription_kind) == {True}
+        _account(keys, own, pooled)
+        assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
+        assert _own_offered(keys, subscription_kind) == {False}
+    finally:
+        settings.unbind()
+
+
+@each_kind(works="claude_subscription", because="part A: no session is ordered on a person's released record")
+def test_a_duplicate_of_a_persons_released_subscription_serves_from_it(keys: Keys, subscription_kind: str) -> None:
+    """The same for a subscription a person released for the organization. While the walk orders a session on no such
+    record of a kind, the own login stays: skipped for a record that serves nobody, it would leave its owner's session
+    without any access."""
+    try:
+        session, own = _own_login(keys, subscription_kind)
+        lent = _further(keys, keys.bill.scene.reader.id, 20, kind=subscription_kind)
+        _account(keys, own, lent)
+        found = _decide(keys, session, T0), _own_offered(keys, subscription_kind)
+        wanted = Order("subscription", SHARED, lent), {False}
+        outcome(found, wanted, apart=(Order("subscription", "own"), {True}))
+    finally:
+        settings.unbind()
 
 
 def test_dfx_access_on_the_sessions_device(keys: Keys) -> None:

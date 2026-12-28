@@ -228,7 +228,8 @@ def _access(
     every session (`agent_hub.models.access.walk`), asked before the reviewer exists - the owner's own subscription of
     the family, else the organization's where the crossing rules allow it, else the owner's API key of the family, which
     is never used up. An own subscription its provider refused or that needs a login bars nothing
-    (`access.own_refusal`); one that is only used up leaves the organization's to an owner with the setting
+    (`access.own_refusal`), and one whose account an organization of the owner holds is skipped
+    (`accounts.own_duplicate`); one that is only used up leaves the organization's to an owner with the setting
     `fallback_own_to_dfx` or a task with the consent (`access.crosses`), as a session of the owner would wait for it
     otherwise. Which subscription serves, by the selection figure, the access decision says when the reviewer starts.
     `credential` when neither the organization nor the owner holds a record of the family that works, `quota` when one
@@ -247,7 +248,7 @@ def _access(
     writer left the organization or is no admin any more. The combination names the device feature (`needs`) when the
     one every runner opens is not usable, so the reviewer goes only to a device that opens the further one."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
-    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
+    from agent_hub.subscriptions import accounts, shared  # noqa: PLC0415 - their imports reach this package
 
     family = FAMILY_OF[program]
     subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
@@ -256,7 +257,7 @@ def _access(
     assert api_key is not None
     kind = subscription.credential_kind
     quota = barred = False
-    if access.has_record(connection, owner, kind):
+    if access.has_record(connection, owner, kind) and not accounts.own_duplicate(connection, owner, family):
         if now is None:
             return subscription, None
         own = limits.own_key(owner, family)

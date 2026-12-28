@@ -92,7 +92,7 @@ from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
 from agent_hub.subscriptions import shared as shared_rule
-from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.subscriptions.accounts import own_duplicate
 from agent_hub.subscriptions.shared import released_in, walk_kinds
 from agent_hub.subscriptions.store import FAMILY_KINDS, family_reading, reading_of
 from agent_hub.tasks.service import task_for_write
@@ -485,14 +485,14 @@ def _family_access(
 ) -> dict[str, Any]:
     """The accesses of a further program's family, in the form of the catalog models' (`org_models`): for a family that
     is not relayed (`openai`) the caller's own records of both kinds under `CK` (`access.has_record`; a refused own
-    subscription is no own access, `_own_refused`) and as the pool the organization's records (`_family_pool`). For the
-    relayed family (`google`) only the API key record sealed to a central executor
-    (`agent_hub.agents.relay.has_record`)."""
+    subscription is no own access, `_own_refused`, nor is a duplicate of an organization's, `own_duplicate`) and as
+    the pool the organization's records (`_family_pool`). For the relayed family (`google`) only the API key record
+    sealed to a central executor (`agent_hub.agents.relay.has_record`)."""
     rows = {row.kind: row for row in combinations.ALLOWED if row.family == family}
     api_key = rows[combinations.API_KEY]
     if api_key.relayed:
         return {combinations.API_KEY: relay.has_record(connection, user, api_key, root_key)}
-    held = access.has_record(connection, user, FAMILY_KINDS[family])
+    held = access.has_record(connection, user, FAMILY_KINDS[family]) and not own_duplicate(connection, user, family)
     refused = held and _own_refused(connection, user, now, family)
     return {
         "user": user,
@@ -619,9 +619,7 @@ def org_models(
     # caller's reading of the switch (`admin_on`) is off
     admin = shared_rule.admin_orgs(connection, org, user, on=admin_on)
     pool = shared_with(connection, org, platform, now, admin)
-    held = access.has_record(connection, user, "claude_subscription") and user not in duplicate_owners(
-        connection, [user]
-    )
+    held = access.has_record(connection, user, "claude_subscription") and not own_duplicate(connection, user)
     refused = held and _own_refused(connection, user, now)
     accesses = {
         "refused": refused,

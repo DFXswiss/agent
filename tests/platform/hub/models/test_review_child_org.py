@@ -27,16 +27,18 @@ import pytest
 
 from agent_hub.agents import combinations, relay, review_child
 from agent_hub.central import relay as central_relay
-from agent_hub.models import access
+from agent_hub.models import access, limits
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     T0,
+    _account,
     _candidates,
     _current,
     _decide,
     _further,
+    _limit,
     _log,
     _private_org,
     _session,
@@ -152,6 +154,27 @@ def test_the_organizations_subscription_serves_an_owner_with_an_own_record_only_
     assert _order(keys, child)[:3] == (
         ("subscription", "shared", record) if crossing else ("subscription", "own", None)
     )
+
+
+def test_an_own_login_of_the_organizations_account_leaves_the_reviewer_to_the_organizations_record(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOT-39 in the reviewer's request, as in the walk (`accounts.own_duplicate`): a used-up own login of an account
+    the organization holds is no own access, so it bars nothing without the consent and the reviewer runs on the
+    organization's record; of another account it falls back with `quota`."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, KIND)
+    record = _org_record(keys)
+    _holds_key(keys)
+    _limit(keys, limits.own_key(writer, "openai"), limits.EXHAUSTED, session, at=keys.hub.clock())
+    _review(ops, session, *_instructed())
+    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("quota",)]
+    [(own,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, KIND)
+    _account(keys, own, record)
+    child = _child(keys, ops, session)
+    assert _order(keys, child)[:3] == ("subscription", "shared", record)
 
 
 def test_without_a_relay_a_member_without_an_own_record_gets_the_reviewer_on_the_organizations_subscription(
@@ -450,8 +473,6 @@ def test_a_session_on_the_organizations_subscription_leaves_it_while_its_provide
 def _refuse(keys: Keys, session: str, device: str, reason: str) -> None:
     """The runner of `device` refused the session's current order (`outbox.access_refused` keeps it with the pushing
     device)."""
-    from agent_hub.models import limits  # noqa: PLC0415
-
     seq = _current(keys, session)[0]
     refused = limits.Refused(UUID(session), seq, UUID(_desk(keys).org), UUID(device), reason)
     with keys.hub.pool.connection() as connection, connection.transaction():
