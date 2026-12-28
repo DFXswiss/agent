@@ -104,6 +104,10 @@ def test_an_open_pass_places_an_ended_orchestrator_again(ops: Ops) -> None:
     now = _now(ops)
     session = _orchestrator(ops)
     task, owner = _task_of(ops, session), uuid.UUID(ops.scene.writer.id)
+    watched, _watched_session = ops.session()  # without a watched task there is no pass (ADR-2807)
+    ops.desk.execute(
+        "INSERT INTO hub.orchestrator_watch (user_id, task_id, since) VALUES (%s, %s, %s)", owner, watched, now
+    )
     ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     _sweep(ops, now)
     assert len(_main_sessions(ops, task)) == 1  # no pass is open
