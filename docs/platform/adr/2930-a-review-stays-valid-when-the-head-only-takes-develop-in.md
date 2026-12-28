@@ -6,14 +6,16 @@ It amends the rule of the [pull request records](../pull-request-records.md) tha
 It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md) for every pull request whose reviews are records: such a head needs no review of its own.
 Amended on 2026-12-27: a conflict in any CSV file keeps the reviews, not only one in the two lists (section "Amendment of 2026-12-27: every CSV file"); points 2 to 4 are to be read with it.
 [ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md) stays beside it for the working mode `coordinator`; a head this decision carried needs that carry no more.
+Amended by [ADR-3560](3560-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) (2026-12-27): a CSV file is no change, whatever its rows say and also in a commit of the branch's own, and a conflict in a Markdown file keeps the reviews.
+It replaces point 4 and points 19 to 21 and ends the judgement by rows; points 1, 3, 5 and 23 are to be read with it.
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): an entry of a list that the pull request and the base branch both removed is no change of the pull request.
-Its point 23 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): the rows of the heavy runs and the repair of a red run come after a clean Review 1 as well, and neither keeps the reviews.
+Its point 23 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): the rows of the heavy runs and the repair of a red run come after a clean Review 1 as well; the rows keep the reviews since ADR-3560, the repair does not.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: In every repository, Review 1 and Review 2 stay valid at a new head that only takes the base branch in and leaves the pull request's own change as it was reviewed.
   The hub proves that by a comparison outside every request, keeps the proof and carries the review record over.
-  Every other new head voids the reviews as before, and the light checks have to pass at every new head.
+  Every other new head voids the reviews as before, but for the CSV and Markdown files of ADR-3560, and the light checks have to pass at every new head.
   A measurement or test run of the branch still counts after the branch took the base branch in.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -35,6 +37,7 @@ Its point 23 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-t
      The hub's own merge of a conflict is such a commit.
    - The pull request changes the same files as at the reviewed head.
    - The change of each file against its merge base with the base branch is the same at both heads.
+     With several merges each one is judged by itself, against its own two parents and their merge base (ADR-3560), so the last two points hold between the first parent of each merge and the merge.
 2. The change of a file is the same when its patch is the same: every line, added, removed or around the change, in the same order.
    Only the line numbers may differ, and where the base branch changed the file as well, the unchanged and removed lines of each hunk have to stand exactly once in the file at the old and at the new merge base.
    The base branch has to have left the lines around them alone, on each side up to a line that stands only once in both texts or to the end of the file.
@@ -46,12 +49,9 @@ Its point 23 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-t
    The mode of every file has to be the same at both heads and at both merge bases as well, because no patch names it.
    What is no regular file, such as a symbolic link, is the same only when its content is, also under the path of a list.
 3. A conflict resolution therefore voids the review, because it changes the patch.
-   So does an edit of the base branch within the three lines around a change.
-4. One kind of generated file is the exception: the two lists of test runs and response times (`agent_hub.pulls.lists`), under the same paths in every repository.
-   Such a list is the same when each of its rows is the row the two sides give: the row of the side that changed it, or the newer one when both did.
-   A row of neither side, a lost row, an older row in place of a newer one or another header is a difference.
-   A conflict in any other file, a Markdown file included, voids the review.
-5. Anything else voids the review, and so does everything the hub cannot tell: an own commit, a merge of another branch, more than 20 merges, 300 files or more, a file whose content GitHub does not give, or a repeated refusal of GitHub.
+   So does an edit of the base branch within the three lines around a change, unless the file is the automatic merge of both sides (point 19).
+4. The exceptions are CSV files and the Markdown files that were in conflict ([ADR-3560](3560-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
+5. Anything else voids the review, and so does everything the hub cannot tell: an own commit that changes another file than CSV, a merge of another branch, more than 20 commits, 300 files or more, a file whose content GitHub does not give, or a repeated refusal of GitHub.
 6. This holds for Review 1 and Review 2, and only for a review record without an open merge blocker.
    While the newest record of either run names a merge blocker, neither run is carried, whichever was recorded first: taking the base branch in never clears a blocker.
    So a run is carried again only once the other one was repeated without a blocker.
@@ -95,56 +95,27 @@ Its point 23 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-t
 
 ## Amendment of 2026-12-27: every CSV file
 
-18. When a merge of the base branch conflicts in nothing but CSV files, Review 1 of the head before the merge stays valid after the conflict is resolved and is never repeated.
+18. When a merge of the base branch conflicts in nothing but Markdown and CSV files, Review 1 of the head before the merge stays valid after the conflict is resolved and is never repeated.
     The same holds for a clean Review 2.
     Only the checks of the new head have to be green.
 19. It is proved, never assumed.
     The new head has to be a merge of the reviewed head and the base branch, or a line of such merges (point 1).
     Every file that is no CSV file is the same change as in point 2, or its content is exactly the automatic merge of the reviewed file and the base branch's.
     A conflict has no automatic merge, so a resolution by hand is another change, and so is one line added to a clean merge.
+    For CSV and Markdown files ADR-3560 says what holds.
 20. A CSV file is every file whose name ends with `.csv`, in every repository and under every path; no list of paths names them.
-    It is judged by its rows (`agent_hub.pulls.own_change.rows_kept`).
-    A row the pull request did not change is that of the base branch, and one only the pull request changed is its own.
-    Of a row both sides changed, a list whose kind a script resolves holds what the script makes of it.
-    Two counts of requests of one time are the exception: the script asks the list of measurements beside them, so the row of either side stands there.
-    In every other CSV file the row of either side stands there.
-    A lost row, a row of neither side, or a changed first row is another change.
-21. The kinds the platform merges by itself stand in `agent_runner.github.merge_lists.FORMS` alone ([ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md)); a test holds the hub's rule to what that merge writes.
+    Until [ADR-3560](3560-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) it was judged by its rows; since then its rows decide nothing.
+21. The kinds the platform merges by itself stand in `agent_runner.github.merge_lists.FORMS` alone ([ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
 22. No place asks for a new Review 1 of such a head: Ready, the start of the checks, the coordinator's review jobs, the merge conditions, `agent/approval` and the page of the pull request all read the carried record.
     A test per place fails when one still does.
     The instruction "fix merge conflicts" says the same ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 9).
 23. After a clean Review 1 a session pushes nothing but a conflict resolution, the rows of the heavy runs, or the repair of a red run or a defect ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 24. The rule is defined in `docs/a38.md` (section "Review records") alone, for every repository; another repository only refers to it.
 
-What stays uncovered: a CSV file both sides added under the same path, one that was renamed or got another mode, and any file over 5 MiB whose text the comparison needs get a new review.
-Some correct resolutions the hub cannot prove get one as well:
-- a list of measurements in which only one side changed a row and set it back, or a list of requests whose script takes a count out: the hub expects the row of that side, or the count;
-- a list of runs in which only one side entered a run that did not fail and has a time in the future: Git keeps that row, but the hub expects the real run of the other side, as the script does;
-- a CSV file whose rows cannot be told apart, because one stands there twice: it keeps the reviews only when every changed row of both sides is there, and where both changed how often one row stands, either count may stand;
-- a CSV file, except a list of results, in which both sides took the same row out and put different ones in;
-- a CSV file, except a list of results, in which both sides added a row of the same name with other values: these may be one row or two;
-- a list of results in which both sides changed a row, be it only its `ignored_until`, and one of the two times has another form than its script writes: UTC with a `T` and a `Z`, whole seconds for a run and also milliseconds for a measurement; the same holds for a duration of a measurement that is no number;
-- a CSV file whose first row one side changed, added or moved: nobody can tell a header from a row; only a list of runs or measurements may get or lose its column `ignored_until`;
-- a file both sides changed with only blank or repeated lines between the two changes.
-
+What stays uncovered: a file both sides changed with only blank or repeated lines between the two changes, and any file over 5 MiB whose text the comparison needs, get a new review.
 A text file between 1 MB and 5 MiB is compared like a smaller one: GitHub's answer for its path holds no text, so the hub reads its blob and takes it only in its full size.
 Before that was added, 20 of the 268 heads compared on 2026-12-27 lost their reviews as `too_large`; the ones a clone could still show all changed `docs/platform/spec/03-api.md` (1.2 MB).
-
-What names a row and which script judges it is read from the two sides and their merge base, never from the new head.
-So a file that holds both rows of a conflict gets a new review.
-That includes a row one side changed beside the rows the other side put in when it took that row out: one of them may be the same row renamed.
-Without that changed row the reviews stay: of a row one side renamed and the other changed, as in a file whose first column holds the value, the renamed one may stand alone.
-Of a row one side took out without putting others in and the other changed, the changed row may stand or none, because no row says which side is right.
-A blank first line or a carriage return neither side has gets a new review as well.
-A list of runs or measurements keeps the column `ignored_until` while one side has it, as its script does, and a row may carry the time without the column.
-A script judges only a file whose whole header is one its lists have and whose rows all have its width on both sides, else the row of either side stands as in every other CSV file, and of a row both sides changed a time counts only in the form the script writes.
-In every other CSV file a value more or less makes another row.
-Two measurements of the same millisecond are of one time, as the script writes and compares them.
-Of a measurement both sides changed, the newer row stands, as the script keeps it.
-The platform's own merge of such a list keeps the row of the only side that measured instead, also an older one ([ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
-It merges a list as a whole or not at all, so such a row stands only in a list that is the platform's result in every row: every time has milliseconds, and no row was measured by both sides.
-The order of the other rows is not compared.
-The harm accepted with it: where code reads a CSV file as its data or configuration, a resolution can take the row of either side without a review; the checks at the new head are what covers it.
+The harm accepted with it: where code reads a CSV file as its data or configuration, a head can change its rows without a review; the checks at the new head are what covers it.
 
 ## Alternatives not taken
 
@@ -168,9 +139,10 @@ The harm accepted with it: where code reads a CSV file as its data or configurat
   One outside the core repositories whose head no session named within the last day, for example a head pushed past the platform, is reviewed again.
 - Outside the core repositories the hub marks Ready and merges by itself only with the switch `pull_records_outside_hub`.
   Without it a person does both, and the page of the pull request and the answers to a device show the carried reviews.
-- A comparison costs at most two reads per commit after the reviewed head, two of the changes, one per 50 files and one of the history of the base branch; outside the core repositories one of the pull request more.
+- A comparison costs at most two reads per commit after the reviewed head and one of the history of the base branch; outside the core repositories one of the pull request more.
   The two reads of a commit are its parents and, for a merge, whether the merged commit is on the base branch, or else the files it changed.
+  Each merge costs two more, of the changes of its two sides, and one per 50 files, and each commit of only CSV files one per 50 files for their modes (ADR-3560).
   Each file whose mode, content and patch alone do not prove the same change costs up to six more for its texts, twice as many where it is over 1 MB; no text of a CSV file is read.
-  Each Markdown file the base branch no longer has costs one more, the changes of the base branch.
+  Each Markdown file the base branch no longer has costs one more, the changes of the base branch, and a head without a merge one for its merge base.
 - The commands for the same comparison by hand are `python3 scripts/review_carry_proof.py --help`; the script loads the hub's own comparison.
   A clone does not hold the history of the base branch, so the script cannot name `retargeted`: look at the page of the pull request for it.

@@ -58,7 +58,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     comments_decide,
 )
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.pulls.test_review_carry import CONFLICTS, App, take_in
+from tests.platform.hub.pulls.test_review_carry import CONFLICTS, App, rows_pushed, take_in
 
 __all__ = ["comments_decide"]  # the fixture of the hub whose comments decide
 
@@ -265,17 +265,19 @@ def _asks(ops: Ops, repo: str) -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("conflict", [None, *CONFLICTS])
-def test_nothing_asks_for_a_review_of_a_head_that_only_resolved_a_conflict_in_a_csv_file(
+@pytest.mark.parametrize("conflict", [None, "rows", *CONFLICTS])
+def test_nothing_asks_for_a_review_of_a_head_that_changed_nothing_that_counts(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, conflict: str | None
 ) -> None:
-    """ADR-2930: develop was taken in and conflicted in nothing but a CSV file. Every reader takes both reviews of the
+    """ADR-2930 and ADR-3560: develop was taken in and conflicted in nothing but a CSV and a Markdown file, or (`rows`,
+    DFXswiss/agent#3406) one commit added a CSV file. Every reader takes both reviews of the
     head before as reviews of the new one - the page and the glance, the coordinator, the start of the checks, the
     guard, Ready, the merge and what a device decides on - and the hub orders no review. A file resolved or edited by
-    hand beside it, or a row of neither side, makes each of them ask for a new Review 1."""
+    hand beside it makes each of them ask for a new Review 1."""
     monkeypatch.setattr(pulls_store, "review2_model", lambda repo, base: None)
     task, session = _on(ops)
-    repo, old = _pull(ops, task, merge_ready=conflict is None), "e" * 40
+    kept = conflict not in CONFLICTS
+    repo, old = _pull(ops, task, merge_ready=kept), "e" * 40
     # a stored review reads again whether the pull request goes into the working branch
     ops.desk.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE id = %s", repo)
     author = ops.desk.rows("SELECT author FROM hub.core_pull WHERE repo_id = %s", repo)[0][0]
@@ -288,12 +290,15 @@ def test_nothing_asks_for_a_review_of_a_head_that_only_resolved_a_conflict_in_a_
         due = review_carry.due(connection, [UUID(repo)])
     assert [found.run for found in due] == [1, 2]
     app.repo = due[0].repo
-    take_in(app, old, HEAD, **({} if conflict is None else CONFLICTS[conflict]))
+    if conflict == "rows":
+        rows_pushed(app, reviewed=old, head=HEAD)
+    else:
+        take_in(app, old, HEAD, **CONFLICTS.get(conflict or "", {}))
     for found in due:
         judged = asyncio.run(review_carry.judge(app, found))
         with ops.hub.pool.connection() as connection, connection.transaction():
             review_carry.keep(connection, found, judged, switches=_switches(ops, True), now=_now(ops))
-    _set(ops, repo, merge_ready=conflict is None)
+    _set(ops, repo, merge_ready=kept)
     reads, asks = _reads(ops, task, repo, records=True), _asks(ops, repo)
     now = _now(ops)
     _session(ops, session, "working")
@@ -303,7 +308,7 @@ def test_nothing_asks_for_a_review_of_a_head_that_only_resolved_a_conflict_in_a_
         _sweep(ops, at)
     order = _state(ops, task).order
     kind = None if order is None else order.kind
-    if conflict is None:
+    if kept:
         assert {key: reads[key] for key in REVIEWED_READS} == REVIEWED_READS
         assert reads["words"] == ("clean", "clean")
         assert asks == {"ready": None, "merge": True, "device": ("ok", "clean"), "start": True, "approval": ()}

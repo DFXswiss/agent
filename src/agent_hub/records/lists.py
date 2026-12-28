@@ -38,8 +38,8 @@ DECIDING_OUTSIDE: Final[LiteralString] = DECIDING.replace(
 """`DECIDING` of a pull request outside the core repositories (`pull_record_outside_review`,
 `pull_record_outside_carried`)."""
 CARRY_PROOFS: Final = ("patch", "lists")
-"""`hub.pull_record.carried_proof` and `hub.pull_record_comparison.proof`: every file has the same patch, or a list of
-test runs or response times holds both sides as well."""
+"""`hub.pull_record.carried_proof` and `hub.pull_record_comparison.proof`: every file has the same change (`patch`), or
+all but CSV files and the Markdown files that were in conflict in the merge (`lists`, ADR-3560)."""
 CARRY_REASONS: Final = (
     "own_commit",
     "other_branch",

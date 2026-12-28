@@ -70,7 +70,8 @@ Each finding names its `class`, the `harm` of a merge blocker and, for a to-do i
 The optional `automerge_class` names the auto-merge class the run confirms (section "The declared class of auto-merge").
 The sealed half is the `summary` of the verdict: the text of the review, each finding with its file and line and what is wrong, the prompt of each lane and the evidence; it names no file content, patch or diff, and the hub never reads it.
 The hub counts the findings per class itself, and a record counts only for its head: a later head, also one that only changed Markdown, gets its own Review 1 and Review 2 records.
-The hub carries both records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in"); such a head gets no new review.
+The hub carries both records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in"); such a head gets no new review.
+A CSV file is no change, so the hub carries both records as well over to a head whose own commits change nothing but CSV files.
 Where the hub carried none over and the head only merged the base branch since the last clean record of a run, that run, Review 1 and Review 2 alike, reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
 Where that cannot be proved, the run judges the whole diff, never an interdiff.
 The one other head that keeps the records of the reviewed head changes nothing but screenshot baselines, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).

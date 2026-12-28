@@ -1,20 +1,22 @@
-"""`scripts/review_carry_proof.py` (ADR-2930): the hub's comparison of two heads, made in a clone. Each case is a
-history of its own: a pull request that renewed a row of a list, added a Markdown entry and changed a line of code, and
-a develop that renewed another row and changed other lines of the code, so a merge of it conflicts in the list."""
+"""`scripts/review_carry_proof.py` (ADR-2930, ADR-3560): the hub's comparison of two heads, made in a clone. Each case
+is a history of its own: a pull request that renewed a row of a list, added a Markdown entry and changed a line of code,
+and a develop that renewed another row and changed other lines of the code, so a merge of it conflicts in the list."""
 
 from __future__ import annotations
 
 import json
 import os
+import random
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_hub.pulls import review_carry
+from agent_hub.pulls import own_change, review_carry
 from tests.platform.conftest import REPO_ROOT
 
 SCRIPT = REPO_ROOT / "scripts" / "review_carry_proof.py"
@@ -95,15 +97,11 @@ def test_a_merge_that_keeps_both_sides_keeps_the_review(clone: Clone) -> None:
     head = clone.merge(MERGED)
     code, found = clone.judge(head)
     assert (code, found["valid"], found["proof"], found["kept"]) == (0, True, "lists", [LIST])
-    # a second take-in is compared with the reviewed head as well, and both sides may have renewed one row
+    # a second take-in is compared with the reviewed head as well, and any rows may stand in the list
     clone.git("switch", "-q", "develop")
     clone.commit({LIST: rows(20, 12), "new.py": "x\n"})
-    assert clone.judge(clone.merge({LIST: rows(20, 12)}, onto=head))[0] == 0
-    assert clone.judge(clone.merge({LIST: rows(10, 12)}, onto=head))[1]["kept"] == [LIST]
-    # so does a commit that changes only a CSV file, and none that changes another one beside it
-    clone.git("switch", "-q", "--detach", head)
-    assert clone.judge(clone.commit({LIST: rows(21, 12), "docs/new.csv": "a\n"}))[1]["proof"] == "lists"
-    assert clone.judge(clone.commit({LIST: rows(22, 12), "new.md": "a\n"}))[1]["reason"] == "own_commit"
+    for resolved in (rows(20, 12), rows(10, 12), "other\n"):
+        assert clone.judge(clone.merge({LIST: resolved}, onto=head))[0] == 0
 
 
 def test_a_merge_without_a_conflict_is_the_same_patch(clone: Clone) -> None:
@@ -127,14 +125,6 @@ def test_a_merge_without_a_conflict_is_the_same_patch(clone: Clone) -> None:
 def test_every_other_result_of_the_merge_voids_it(clone: Clone, files: dict[str, str], changed: str) -> None:
     code, found = clone.judge(clone.merge(MERGED | files))
     assert (code, found["reason"], found["files"]) == (1, "own_change", [changed])
-
-
-def test_a_markdown_conflict_keeps_the_review_however_it_was_resolved(clone: Clone) -> None:
-    clone.git("switch", "-q", "develop")
-    clone.commit({SPEC: spec("base")})
-    for text in (spec("base", "own"), spec("base"), spec("other")):
-        code, found = clone.judge(clone.merge(MERGED | {SPEC: text}))
-        assert (code, found["proof"], found["kept"]) == (0, "lists", [SPEC, LIST])
 
 
 def test_a_conflict_in_any_csv_file_keeps_the_review_whatever_its_rows_say(clone: Clone) -> None:
@@ -170,6 +160,186 @@ def test_an_entry_both_sides_removed_or_one_brought_back_keeps_the_review(clone:
     clone.git("rm", "-q", name)
     clone.commit({})
     assert clone.judge(clone.merge())[1]["valid"] is True
+
+
+def test_a_markdown_conflict_keeps_it_and_an_edit_beside_it_does_not(clone: Clone) -> None:
+    other = "docs/other.md"
+    clone.git("switch", "-q", "develop")
+    clone.commit({SPEC: spec("base"), other: "# Other\n"})
+    for text in (spec("base", "own"), spec("own"), spec("base"), "# Rewritten\n"):
+        code, found = clone.judge(clone.merge(MERGED | {SPEC: text}))
+        assert (code, found["proof"], found["kept"]) == (0, "lists", sorted([LIST, SPEC]))
+    found = clone.judge(clone.merge(MERGED | {SPEC: spec("base", "own"), other: "# Edited\n"}))[1]
+    assert (found["reason"], found["files"]) == ("own_change", [other])
+
+
+def test_a_markdown_file_one_side_removed_is_in_conflict_but_a_renamed_one_is_not(clone: Clone) -> None:
+    text = "".join(f"- entry {number}\n" for number in range(20))
+    clone.git("switch", "-q", "--detach", "pull~1")
+    fork = clone.commit({"docs/a.md": text})
+    clone.reviewed = clone.commit({"docs/a.md": text + "- own\n", "code.py": OWN})
+    for rename in (False, True):
+        clone.git("switch", "-q", "--detach", fork)
+        clone.git("switch", "-qC", "develop")
+        clone.git(*(("mv", "docs/a.md", "docs/b.md") if rename else ("rm", "-q", "docs/a.md")))
+        clone.commit({})
+        clone.git("switch", "-q", "--detach", clone.reviewed)
+        clone.git("merge", "-q", "--no-commit", "--no-ff", "develop", check=False)
+        if rename:  # Git put the change into the new name without a conflict; the merge drops it by hand
+            clone.git("checkout", "-q", "develop", "--", "docs/b.md")
+        else:
+            clone.git("rm", "-qf", "docs/a.md")
+        assert clone.judge(clone.commit({}))[1]["valid"] is not rename
+
+
+def test_a_program_moved_over_a_markdown_file_in_conflict_voids_it(clone: Clone) -> None:
+    """Develop removed the file the pull request changed, and the merge resolves that with a moved program (R100)."""
+    program = "".join(f"step {number}\n" for number in range(20))
+    clone.git("switch", "-q", "--detach", "pull~1")
+    fork = clone.commit({"x.md": "- a\n- b\n", "important.py": program})
+    clone.reviewed = clone.commit({"x.md": "- a\n- b own\n"})
+    clone.git("switch", "-q", "--detach", fork)
+    clone.git("switch", "-qC", "develop")
+    clone.git("rm", "-q", "x.md")
+    clone.commit({})
+    assert clone.judge(clone.merge({"x.md": "- resolved\n"}))[1]["kept"] == ["x.md"]
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    clone.git("merge", "-q", "--no-commit", "--no-ff", "develop", check=False)
+    clone.git("rm", "-qf", "x.md", check=False)
+    clone.git("mv", "important.py", "x.md")
+    head = clone.commit({})
+    assert clone.git("diff", "-M", "--name-status", "develop", head).startswith("R100")
+    found = clone.judge(head)[1]
+    assert (found["reason"], found["files"]) == ("own_change", ["important.py"])
+
+
+def test_a_conflict_of_one_merge_excuses_no_edit_in_another_one(clone: Clone) -> None:
+    clone.git("switch", "-q", "develop")
+    clone.commit({SPEC: spec("base")})
+    resolved = clone.merge(MERGED | {SPEC: spec("own", "base")})
+    clone.git("switch", "-q", "develop")
+    clone.commit({"new.py": "x\n"})
+    assert clone.judge(clone.merge(onto=resolved))[1]["kept"] == sorted([LIST, SPEC])
+    found = clone.judge(clone.merge({SPEC: spec("own", "base", "by hand")}, onto=resolved))[1]
+    assert (found["reason"], found["files"]) == ("own_change", [SPEC])
+    # a commit of only CSV files between the two merges changes nothing of it
+    clone.git("switch", "-q", "--detach", resolved)
+    pushed = clone.commit({ENTRY: "a\n"})
+    assert clone.judge(clone.merge(onto=pushed))[1]["valid"] is True
+    assert clone.judge(clone.merge({SPEC: spec("own", "by hand")}, onto=pushed))[1]["files"] == [SPEC]
+    # an edit of the first merge counts, also when the second one takes it back
+    edited = clone.merge(MERGED | {SPEC: spec("own", "base"), "code.py": MERGED["code.py"] + "by hand\n"})
+    clone.git("switch", "-q", "develop")
+    clone.commit({"new.py": "y\n"})
+    assert clone.judge(clone.merge({"code.py": MERGED["code.py"]}, onto=edited))[1]["files"] == ["code.py"]
+
+
+def test_a_file_is_in_conflict_where_git_says_so(tmp_path: Path) -> None:
+    """Random edits of both sides of a text: `conflicted` never claims a conflict Git does not have."""
+    rng, found = random.Random(3560), Counter[tuple[bool, bool]]()
+    for _ in range(150):
+        old = [f"line {number}\n" for number in range(12)]
+        sides = []
+        for side in ("own", "base"):
+            text = list(old)
+            for at in rng.sample(range(12), 2):
+                text[at] = rng.choice(["", f"{side} {at}\n", f"{text[at]}{side}\n"])
+            sides.append("".join(text))
+        for name, whole in (("own", sides[0]), ("old", "".join(old)), ("new", sides[1])):
+            (tmp_path / name).write_text(whole, encoding="utf-8")
+        merge = ["git", "merge-file", "-p", "own", "old", "new"]
+        done = subprocess.run(merge, cwd=tmp_path, capture_output=True, check=False)
+        found[done.returncode != 0, own_change.conflicted("".join(old), sides[0], sides[1])] += 1
+    assert found[False, True] == found[True, False] == 0
+    assert min(found[True, True], found[False, False]) > 20
+
+
+ENTRY = "docs/platform/measurements/response-times/20261227T222448Z-cc247cd9.csv"
+
+
+def test_a_commit_that_only_changes_csv_files_keeps_the_review(clone: Clone) -> None:
+    """The head of DFXswiss/agent#3406, then more rows, a take-in of develop and a list that is gone."""
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    head = clone.commit({ENTRY: "GET /v1/a,1.0,2026-12-27T22:24:48.000Z,\n"})
+    code, found = clone.judge(head)
+    assert (code, found["proof"], found["kept"]) == (0, "lists", [ENTRY])
+    assert clone.judge(clone.commit({LIST: rows(11, 1), ENTRY: "x\n"}))[1]["valid"] is True
+    merged = clone.merge(MERGED, onto=clone.git("rev-parse", "HEAD"))
+    assert clone.judge(merged)[1]["kept"] == sorted([ENTRY, LIST])
+    clone.git("rm", "-q", LIST)
+    clone.git("mv", ENTRY, "docs/moved.csv")
+    assert clone.judge(clone.commit({}))[1]["valid"] is True
+
+
+def to_csv(clone: Clone) -> None:
+    clone.git("mv", "code.py", "code.csv")
+
+
+def from_csv(clone: Clone) -> None:
+    clone.git("mv", LIST, "list.py")
+
+
+def beside(clone: Clone) -> None:
+    clone.commit({LIST: rows(11, 1), "new.py": "x\n"})
+
+
+def markdown(clone: Clone) -> None:
+    clone.commit({SPEC: spec("own", "more")})
+
+
+@pytest.mark.parametrize("change", [to_csv, from_csv, beside, markdown])
+def test_a_commit_that_changes_anything_else_voids_it(clone: Clone, change: Callable[[Clone], None]) -> None:
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    change(clone)
+    assert clone.judge(clone.commit({}))[1]["reason"] == "own_commit"
+
+
+@pytest.mark.parametrize("kind", ["program", "link", "submodule"])
+@pytest.mark.parametrize("name", [LIST, "docs/new.csv"])
+def test_a_csv_file_that_becomes_anything_but_a_plain_file_voids_it(clone: Clone, kind: str, name: str) -> None:
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    path = clone.root / name
+    text = path.read_text(encoding="utf-8") if path.exists() else "x\n"
+    if kind == "submodule":
+        clone.git("rm", "-q", "--cached", "--ignore-unmatch", name)
+        clone.git("update-index", "--add", "--cacheinfo", f"160000,{clone.reviewed},{name}")
+        clone.git("commit", "-q", "-m", "state")
+    else:
+        path.unlink(missing_ok=True)
+        if kind == "link":
+            path.symlink_to("../code.py")
+        else:
+            path.write_text(text, encoding="utf-8")
+            path.chmod(0o755)
+        clone.commit({})
+    changed = clone.git("rev-parse", "HEAD")
+    assert clone.judge(changed)[1]["reason"] == "own_commit"
+    # nor does it count less when the next commit takes it back
+    clone.git("rm", "-q", "--cached", name)
+    clone.git("checkout", "-q", clone.reviewed, "--", LIST)
+    if name != LIST:
+        path.unlink(missing_ok=True)
+    head = clone.commit({})
+    assert clone.git("diff", "--name-only", clone.reviewed, head) == ""
+    assert clone.judge(head)[1]["reason"] == "own_commit"
+
+
+def test_a_csv_file_that_is_a_program_is_no_data(clone: Clone) -> None:
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    (clone.root / LIST).chmod(0o755)
+    clone.reviewed = clone.commit({})
+    assert clone.judge(clone.commit({LIST: rows(11, 1)}))[1]["reason"] == "own_commit"
+
+
+def test_rows_of_test_runs_on_both_sides_are_no_change(clone: Clone) -> None:
+    folder = "docs/platform/test-results"
+    names = [f"{folder}/20261227T0{hour}0000Z-0011aabb.csv" for hour in (7, 8, 9)]
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    clone.reviewed = clone.commit({names[0]: "a\n", names[1]: "b\n"})
+    clone.git("switch", "-q", "develop")
+    clone.commit({names[1]: "b\n", names[2]: "c\n"})  # one of them came the same way into develop
+    code, found = clone.judge(clone.merge(MERGED))
+    assert (code, found["kept"]) == (0, [names[1], LIST] if names[1] < LIST else [LIST, names[1]])
 
 
 def test_a_change_with_two_places_voids_it(clone: Clone) -> None:

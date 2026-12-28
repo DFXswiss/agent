@@ -1,10 +1,13 @@
-"""Whether the own change of a pull request is the same at two of its heads (ADR-2930): the comparison behind the
-carry-over of a review to a head that only takes the base branch in or changes CSV files (ADR-3560).
+"""Whether one merge of the base branch leaves the own change of a pull request as it was (ADR-2930): the comparison
+behind the carry-over of a review to a head that only takes the base branch in or changes CSV files (ADR-3560).
 
-The own change of a head is its diff against its merge base with the base branch. This module compares two of them file
-by file and reads nothing itself: the hub hands it GitHub's comparisons (`agent_hub.pulls.review_carry`), a check by
-hand hands it the diffs of a clone (`scripts/review_carry_proof.py`), so both give the same answer. It imports only the
-standard library, so the script runs without an installed hub.
+The two heads compared are the first parent of the merge, called the reviewed head here, and the merge itself, called
+the new head. The own change of the first is its diff against the merge base of the two parents, called the old merge
+base; that of the second is its diff against the merged commit of the base branch, called the new merge base. So these
+are the four trees Git merged, and each merge between two heads is judged by its own. This module compares the two
+changes file by file and reads nothing itself: the hub hands it GitHub's comparisons (`agent_hub.pulls.review_carry`),
+a check by hand hands it the diffs of a clone (`scripts/review_carry_proof.py`), so both give the same answer. It
+imports only the standard library, so the script runs without an installed hub.
 
 - **Any file**: the same status, the same earlier name and the same patch - every hunk with its context, without its
   line numbers, whitespace included (`same_patch`) - and either the same content at both heads and at both merge bases
@@ -25,13 +28,15 @@ standard library, so the script runs without an installed hub.
   (`automatic`). A conflict has no such merge, so a resolution by hand is another change, and so is a line added to a
   clean one.
 - **A CSV file** (`is_list`, any path in every repository) is no change, whatever its rows say (ADR-3560): a commit that
-  adds, edits or removes one and a conflict in one keep the review. Only its rows are free: it has to stay a regular
-  file with the mode the two sides give it (`kept_mode`), and a rename from or to another kind of file is read as what
-  Git holds, one file removed and one added (`plain`), so the other file is judged as every file.
+  adds, edits or removes one and a conflict in one keep the review. Only a plain data file is free (`data`): one that is
+  a program, a link or a submodule at any of the commits is judged as every file.
+- **A rename** only one of the two changes names, and every one from or to a CSV file, is read as what Git holds, one
+  file removed and one added (`plain`), so neither path is out of sight: a program moved over a Markdown file that was
+  in conflict is a removed program.
 - **A Markdown file** (`is_markdown`) that is not the same by the rules above is no change while it was in conflict in
   the merge, however the conflict was resolved (ADR-3560): both sides changed it since the old merge base and their
-  changes have no merge without a decision (`conflicted`). One edited beside a merge that conflicts elsewhere, or not
-  in conflict at all, is another change.
+  changes have no merge without a decision (`conflicted`). It has to be a plain data file as well. One edited beside a
+  merge that conflicts elsewhere, or not in conflict in this very merge, is another change.
 - Everything else, a resolved conflict in any other file included, is another change.
 """
 
@@ -55,18 +60,21 @@ AUTOMATIC, CONFLICT = "automatic", "conflict"
 """What proves a file both sides changed (`resolved`)."""
 Entry = tuple[str, str]
 """The mode and the blob ID of a file at a commit."""
-Entries = tuple[Entry | None, Entry | None, Entry | None, Entry | None]
-"""A file at the old merge base, the reviewed head, the new merge base and the new head; None where it is absent."""
+Entries = tuple[Entry | None, ...]
+"""A file at the old merge base, the reviewed head, the new merge base and the new head, or at the parent of a commit
+and at the commit; None where it is absent."""
 
 
 @dataclass(frozen=True)
 class File:
-    """One changed file of an own change, as a comparison names it; `patch` None when it names none."""
+    """One changed file of an own change, as a comparison names it; `patch` None when it names none. `moved` marks the
+    earlier name of a renamed file (`plain`)."""
 
     name: str
     status: str
     previous: str | None = None
     patch: str | None = None
+    moved: bool = False
 
     @property
     def base_name(self) -> str:
@@ -190,14 +198,14 @@ def conflicted(old_base: str | None, reviewed: str | None, new_base: str | None)
     return all(_merge(old, (own, new), (one, two), frozenset(old)) is None for one in mine for two in theirs)
 
 
-def resolved(file: File, texts: Sequence[str | None]) -> str | None:
-    """What proves that a file both sides changed is no change of the pull request's own, from its four texts (as
-    `Entries`, under its earlier name at the merge bases): `AUTOMATIC`, the automatic merge of both, or `CONFLICT`, a
-    Markdown file that was in conflict; None when neither does."""
+def resolved(file: File, texts: Sequence[str | None], found: Entries) -> str | None:
+    """What proves that a file both sides changed is no change of the pull request's own, from its four texts and
+    entries (under its earlier name at the merge bases): `AUTOMATIC`, the automatic merge of both, or `CONFLICT`, a
+    Markdown file that is a plain data file and was in conflict; None when neither does."""
     old_base, reviewed, new_base, head = texts
     if file.previous is None and automatic(old_base or "", reviewed or "", new_base or "", head or ""):
         return AUTOMATIC
-    return CONFLICT if is_markdown(file) and conflicted(old_base, reviewed, new_base) else None
+    return CONFLICT if is_markdown(file) and data(found) and conflicted(old_base, reviewed, new_base) else None
 
 
 def _lines(text: str) -> list[str]:
@@ -322,17 +330,19 @@ def is_markdown(file: File) -> bool:
     return file.name.endswith(".md") and file.base_name.endswith(".md")
 
 
-def plain(files: Sequence[File]) -> tuple[File, ...]:
-    """An own change with each rename from or to a CSV file as the two files Git holds: the earlier name removed, the
-    new one added. Whether GitHub names a rename depends on how alike the two texts are, and a CSV file has no text
-    that counts."""
+def plain(files: Sequence[File], other: Sequence[File] = ()) -> tuple[File, ...]:
+    """A change with its renames as the two files Git holds, the earlier name removed and the new one added, but for a
+    rename the change `other` names in the same way and that touches no CSV file. Whether GitHub names a rename depends
+    on how alike the two texts are, and the earlier path of a rename only one change names would be judged nowhere."""
+    same = {(file.name, file.status, file.previous) for file in other}
     found: list[File] = []
     for file in files:
-        if file.previous is None or not (_csv(file.name) or _csv(file.previous)):
+        lists = _csv(file.name) or _csv(file.base_name)
+        if file.previous is None or ((file.name, file.status, file.previous) in same and not lists):
             found.append(file)
             continue
         if file.status == "renamed":
-            found.append(File(file.previous, "removed"))
+            found.append(File(file.previous, "removed", moved=True))
         found.append(File(file.name, "added"))
     return tuple(found)
 
@@ -362,10 +372,11 @@ def common(before: Sequence[File], after: Sequence[File]) -> tuple[File, ...]:
 
 
 def difference(before: Sequence[File], after: Sequence[File], entries: Mapping[str, Entries]) -> Difference:
-    """What two own changes, both `plain`, leave open, with the `entries` of the files they have in `common`; with
-    nothing in any part the own change is the same."""
+    """What two own changes, each `plain` beside the other, leave open, with the `entries` of the files they have in
+    `common`; with nothing in any part the own change is the same. A name one change holds twice proves nothing."""
     first = {file.name: file for file in before}
     second = {file.name: file for file in after}
+    twice = {name for files in (before, after) for name, count in Counter(f.name for f in files).items() if count > 1}
     asked = {file.name: file for file in common(before, after)}
     changed: list[str] = []
     rows: list[str] = []
@@ -374,26 +385,28 @@ def difference(before: Sequence[File], after: Sequence[File], entries: Mapping[s
     markdown: list[File] = []
     for name in sorted(first.keys() | second.keys()):
         file, found = asked.get(name), entries.get(name)
-        if file is None or found is None:
+        if file is None or found is None or name in twice:
             changed.append(name)
+            continue
+        if data(found) and is_list(file):
+            if not same_contents(found):
+                rows.append(name)
             continue
         lone = file.status == OPEN
         if not lone and same_modes(found) and same_contents(found):
             old, new = first[name], second[name]
             if same_patch(old, new) or None in (old.patch, new.patch):  # its contents alone say it
                 continue
-        if not regular(found) or not (kept_mode(found) if lone or is_list(file) else same_modes(found)):
-            changed.append(name)
-        elif is_list(file):
-            rows.append(name)
-        elif lone:
+        # the pull request renamed the file, so Git merged the base branch's change into its new name
+        gone = name in first and first[name].moved
+        if is_markdown(file) and data(found) and not gone and (lone or not same_patch(first[name], file)):
             markdown.append(file)
+        elif lone or not regular(found) or not same_modes(found):
+            changed.append(name)
         elif same_patch(first[name], file):
             moved.append(file)
         elif file.status == "modified" and None not in (first[name].patch, file.patch):
             merged.append(file)
-        elif is_markdown(file):
-            markdown.append(file)
         else:
             changed.append(name)
     return Difference(tuple(changed), tuple(rows), tuple(moved), tuple(merged), tuple(markdown))
@@ -405,13 +418,9 @@ def same_modes(found: Entries) -> bool:
     return reviewed == head and old_base == new_base
 
 
-def kept_mode(found: Entries) -> bool:
-    """Whether a file that may be absent anywhere has the mode the two sides give it at the new head: that of the side
-    that changed it, that of the only side that has the file, or `REGULAR` for a new one."""
-    old_base, reviewed, new_base, head = _modes(found)
-    if reviewed is None or new_base is None:
-        return head in (None, reviewed or new_base or REGULAR)
-    return head in (None, new_base if reviewed == old_base else reviewed)
+def data(found: Entries) -> bool:
+    """Whether a file is a plain data file wherever it is there: no program (`100755`), link or submodule."""
+    return all(entry is None or entry[0] == REGULAR for entry in found)
 
 
 def _modes(found: Entries) -> tuple[str | None, ...]:

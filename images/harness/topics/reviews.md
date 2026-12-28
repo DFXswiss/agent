@@ -17,7 +17,7 @@ branch brought over; answer a platform job that asks for one earlier with the st
 <!-- switch end -->
 <!-- switch: pull_records records_decide -->
 - In a core repository a review is a record: `review.verdict` with `record`, and no review comment.
-  A new head needs both again, but order none after a merge of the base or a CSV conflict: topic `reduced-review` first.
+  A new head needs both again, but order none after a merge of the base or a CSV change: topic `reduced-review` first.
 - When the verdict answers `review_record` `not_kept`, the platform has not read the pull request yet, and no comment
   counts either; once it has, a new review subagent gives the verdict.
 <!-- switch end -->

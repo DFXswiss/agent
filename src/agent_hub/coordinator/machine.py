@@ -148,7 +148,8 @@ gets its own Review 1 (`State.own_review1`). A review comment of the head always
 repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655).
 
 **A review that stays valid** (ADR-2930): while the review records decide, the hub carries the clean Review 1 and Review
-2 of an earlier head over to a head that only takes the base branch in (`agent_hub.pulls.review_carry`). The carried
+2 of an earlier head over to a head that only takes the base branch in or changes only CSV files (ADR-3560,
+`agent_hub.pulls.review_carry`). The carried
 record is a review of the head here (`Facts.review1`, `Facts.review2`), in a private repository as well, and its Review
 1 starts the light checks as the record of a review does. Until the comparison is done (`Facts.comparing`) a newly
 observed head waits at most `CARRY_WAIT` before the run's job is given.

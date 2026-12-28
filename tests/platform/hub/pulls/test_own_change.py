@@ -96,7 +96,8 @@ def test_where_the_base_changed_the_file_too_the_place_of_the_patch_is_left_to_j
     for name in ("src/a.py", "docs/a.md"):
         before = code("@@ -1,2 +1,3 @@\n - one\n+- own\n - end", name)
         after = code("@@ -1,3 +1,4 @@\n - one\n - theirs\n+- own\n - end", name)
-        assert difference([before], [after], NEW).merged == (after,)
+        found = difference([before], [after], NEW)
+        assert (*found.merged, *found.markdown) == (after,)  # its texts decide
         assert not own_change.automatic(
             "- one\n- end\n", "- one\n- own\n- end\n", "- one\n- theirs\n- end\n", "- one\n- theirs\n- own\n- end\n"
         )
@@ -249,13 +250,15 @@ FILE, PROGRAM, LINK, MODULE = "100644", "100755", "120000", "160000"
     ("modes", "kept"),
     [
         ((FILE, FILE, FILE, PROGRAM), False),
-        ((FILE, FILE, PROGRAM, PROGRAM), True),  # the base branch changed it
+        ((FILE, FILE, FILE, FILE), True),
+        ((FILE, FILE, PROGRAM, PROGRAM), False),  # a program is no data, whoever made it one
         ((FILE, FILE, PROGRAM, FILE), False),
-        ((FILE, PROGRAM, FILE, PROGRAM), True),  # the reviewed head did
+        ((FILE, PROGRAM, FILE, PROGRAM), False),
         ((FILE, PROGRAM, FILE, FILE), False),
+        ((PROGRAM, PROGRAM, PROGRAM, PROGRAM), False),
         ((None, None, None, FILE), True),
         ((None, None, None, PROGRAM), False),
-        ((None, None, PROGRAM, PROGRAM), True),
+        ((None, None, PROGRAM, PROGRAM), False),
         ((None, PROGRAM, None, FILE), False),
         ((FILE, FILE, FILE, None), True),
         ((None, None, None, LINK), False),
@@ -264,31 +267,65 @@ FILE, PROGRAM, LINK, MODULE = "100644", "100755", "120000", "160000"
         ((LINK, LINK, LINK, None), False),
     ],
 )
-def test_a_csv_file_keeps_its_mode_and_stays_a_regular_file(modes: tuple[str | None, ...], kept: bool) -> None:
+def test_a_csv_file_is_free_only_as_a_plain_data_file(modes: tuple[str | None, ...], kept: bool) -> None:
     one, two, three, four = (None if mode is None else (mode, str(at)) for at, mode in enumerate(modes))
     name = "docs/a.csv"
     found = difference([], [code(None, name)], (one, two, three, four))
     assert found == (Difference((), (name,), ()) if kept else Difference((name,), (), ()))
 
 
+def test_a_program_named_like_a_csv_file_is_judged_as_every_file() -> None:
+    name = "docs/a.csv"
+    same: Entries = ((PROGRAM, "1"), (PROGRAM, "2"), (PROGRAM, "1"), (PROGRAM, "2"))
+    assert difference([code(name=name)], [code(name=name)], same) == Difference((), (), ())
+    merged: Entries = ((PROGRAM, "1"), (PROGRAM, "2"), (PROGRAM, "3"), (PROGRAM, "4"))
+    other = code(CODE.replace("+c", "+e"), name)
+    assert difference([code(name=name)], [other], merged).merged == (other,)
+
+
+def test_a_rename_only_one_change_names_hides_no_path() -> None:
+    """`x.md` was in conflict and `important.py` was moved over it: the merge removed the program."""
+    before, after = [code(name="x.md")], [File("x.md", "renamed", "important.py")]
+    first, second = own_change.plain(before, after), own_change.plain(after, before)
+    assert second == (File("important.py", "removed", moved=True), File("x.md", "added"))
+    assert own_change.common(first, second) == (File("x.md", own_change.OPEN),)
+    assert difference(list(first), list(second), places("1", "2", None, "3")).changed == ("important.py",)
+    # the same rename in both is one file, another one is two
+    both = File("b.py", "renamed", "a.py", CODE)
+    assert own_change.plain([both], [both]) == (both,)
+    assert [file.name for file in own_change.plain([both], [File("b.py", "renamed", "c.py")])] == ["a.py", "b.py"]
+
+
+def test_the_earlier_name_of_a_file_the_pull_request_renamed_is_in_no_conflict() -> None:
+    first, second = own_change.plain([File("b.md", "renamed", "a.md")]), (code(name="a.md"),)
+    found = {"a.md": places("1", None, "2", "3"), "b.md": places(None, "1", None, "1")}
+    assert own_change.difference(first, second, found).changed == ("a.md",)
+    removed = (File("a.md", "removed"),)
+    assert own_change.difference(removed, second, found).markdown == (File("a.md", own_change.OPEN),)
+
+
+def test_a_name_that_stands_twice_proves_nothing() -> None:
+    assert difference([code()], [code(), code()]).changed == ("src/a.py",)
+
+
 def test_a_rename_from_or_to_a_csv_file_is_one_file_removed_and_one_added() -> None:
     def renamed(previous: str, name: str, status: str = "renamed") -> tuple[File, ...]:
         return own_change.plain([File(name, status, previous, CODE)])
 
-    assert renamed("x.py", "x.csv") == (File("x.py", "removed"), File("x.csv", "added"))
+    assert renamed("x.py", "x.csv") == (File("x.py", "removed", moved=True), File("x.csv", "added"))
     assert difference([], [*renamed("x.py", "x.csv")], places(None, None, None, "1")).changed == ("x.py",)
     assert difference([], [*renamed("x.csv", "x.py")], places("1", "1", "1", None)).changed == ("x.py",)
     assert difference([], [*renamed("a.csv", "b.csv")], places(None, None, None, "1")).lists == ("a.csv", "b.csv")
     assert renamed("x.py", "x.csv", "copied") == (File("x.csv", "added"),)
-    whole = File("b.py", "renamed", "a.py", CODE)
-    assert own_change.plain([whole]) == (whole,)
+    lists_moved = File("b.csv", "renamed", "a.csv", CODE)
+    assert len(own_change.plain([lists_moved], [lists_moved])) == 2  # also one both changes name
 
 
 def test_a_markdown_file_is_left_to_its_conflict() -> None:
     name = "docs/a.md"
     one, two = code(name=name), code(CODE.replace("+c", "+e"), name)
     asked = File(name, own_change.OPEN)
-    assert difference([one], [two], NEW) == Difference((), (), (), (two,))
+    assert difference([one], [two], NEW) == Difference((), (), (), (), (two,))
     assert difference([one], [], places("1", "2", "3", "3")).markdown == (asked,)
     assert difference([one], [code(None, name, "added")], places("1", "2", None, "2")).markdown == (asked,)
     added = code(name=name, status="added")
@@ -379,11 +416,13 @@ def test_a_file_is_in_conflict_only_where_both_sides_changed_the_same_place(
 
 def test_a_conflict_resolves_a_markdown_file_alone() -> None:
     texts = (BEFORE, MINE, BEFORE.replace("two", "two base"), "resolved in any way\n")
-    assert own_change.resolved(code(name="a.md"), texts) == own_change.CONFLICT
-    assert own_change.resolved(code(None, "b.md", "renamed", "a.md"), texts) == own_change.CONFLICT
-    assert own_change.resolved(code(), texts) is None
+    assert own_change.resolved(code(name="a.md"), texts, NEW) == own_change.CONFLICT
+    assert own_change.resolved(code(None, "b.md", "renamed", "a.md"), texts, NEW) == own_change.CONFLICT
+    assert own_change.resolved(code(), texts, NEW) is None
+    program: Entries = ((PROGRAM, "1"), (PROGRAM, "2"), (PROGRAM, "3"), (PROGRAM, "4"))
+    assert own_change.resolved(code(name="a.md"), texts, program) is None
     clean = (BEFORE, MINE, BEFORE.replace("four", "four base"), MINE.replace("four", "four base"))
     for name in ("a.md", "a.py"):
-        assert own_change.resolved(code(name=name), clean) == own_change.AUTOMATIC
-        assert own_change.resolved(code(name=name), (*clean[:3], clean[3] + "by hand\n")) is None
-    assert own_change.resolved(code(None, "b.py", "renamed", "a.py"), clean) is None
+        assert own_change.resolved(code(name=name), clean, NEW) == own_change.AUTOMATIC
+        assert own_change.resolved(code(name=name), (*clean[:3], clean[3] + "by hand\n"), NEW) is None
+    assert own_change.resolved(code(None, "b.py", "renamed", "a.py"), clean, NEW) is None
