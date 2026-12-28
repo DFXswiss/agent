@@ -1,0 +1,7 @@
+{
+  "source": "web/src/ui/task-tabs/chat/PromptQueue.tsx",
+  "why": "The queue of prompts depends on one provider.",
+  "found": {
+    "provider": 1
+  }
+}

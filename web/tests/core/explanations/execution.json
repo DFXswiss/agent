@@ -697,7 +697,6 @@
     "task.sessions.tmux.missing": "action",
     "task.sessions.tmux.title": "label",
     "task.terminal.offline": "state",
-    "task.terminal.start.delayed": "state",
     "testrun.memory.none": "state",
     "testrun.reason.device_failed": "error",
     "testrun.tail.not_stored": "state",

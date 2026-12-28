@@ -71,6 +71,8 @@ from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused
+from agent_runner.model import provision
+from agent_runner.model.gateways import PROGRAM_SQL
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as org_session
 from agent_runner.prompts import attachments, deliver
@@ -97,6 +99,8 @@ WAKE_SECONDS = 180.0
 POLL_SECONDS = 1.0
 GUEST = guest_features.Change("ADR-544")
 """The guest change that brings the helper and its sudo rule: an older golden has no terminal to offer."""
+PROGRAM_GUEST = guest_features.Change("SECOND-PROGRAM-TERMINAL")
+"""The guest change that gives a session of the second agent program its pane (ADR-544, "Both agent programs")."""
 HOST_KEY_SECONDS = 20.0
 END_WAIT = 5.0
 CLOSED = {"local_closed": "closed", "peer_closed": "closed", "socket_closed": "closed"}
@@ -127,7 +131,22 @@ async def locate(context: Any, session_id: str) -> tuple[str, str | None] | None
     row = None if local.vm_id is None else await vm_records.get(context.pool, local.vm_id)
     if row is None or not await guest_features.current_guest(context.pool, local.vm_id, GUEST):
         return local.state, None  # no VM, or a golden from before the helper: no terminal there
+    if not await _has_pane(context, session_id, row.id):
+        return local.state, None
     return local.state, row.lima_name
+
+
+async def _has_pane(context: Any, session_id: str, vm_id: str) -> bool:
+    """Whether the guest gives the session's agent program a pane: always for the first program, for the second one with
+    the guest change `PROGRAM_GUEST`, never for the third, which has no terminal frontend."""
+    async with context.pool.connection() as conn:
+        row = await (await conn.execute(PROGRAM_SQL, (session_id,))).fetchone()
+    program = provision.FIRST_PROGRAM if row is None or row[0] is None else str(row[0])
+    if program == provision.FIRST_PROGRAM:
+        return True
+    if program not in provision.PROGRAM_FAMILIES:
+        return False
+    return await guest_features.current_guest(context.pool, vm_id, PROGRAM_GUEST)
 
 
 async def readable(context: Any, session_id: str, user: str) -> bool:

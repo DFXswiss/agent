@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import vm_size
+from agent_hub.agents import session_decisions
 from agent_hub.config import parse_model_catalog
 from agent_hub.device import decisions
 from agent_hub.models import decisions as model_decisions
@@ -359,10 +360,11 @@ def test_the_registries_of_the_later_packages(fleet: Fleet) -> None:
         for point in (DECISION_FIELDS, SESSION_DECISION_FIELDS, OPERATION_DECISION_FIELDS):
             decisions.configure(point)
     # as discovered: the fields of WP-00, the first program's default models (decisions/CLI-355.md decision 9) and the
-    # guest changes of the models (its amendment of 2026-12-23), no session or operation field yet
+    # guest changes of the models (its amendment of 2026-12-23), the guest change of a window (ADR-544) as the one
+    # session field, and no operation field yet
     found = sorted(decisions.providers(DECISION_FIELDS))
     assert found == sorted([*decisions.FIELDS, model_decisions.FIELD, model_decisions.GUEST_CHANGES])
-    assert dict(decisions.providers(SESSION_DECISION_FIELDS)) == {}
+    assert dict(decisions.providers(SESSION_DECISION_FIELDS)) == session_decisions.FIELDS
     assert dict(decisions.providers(OPERATION_DECISION_FIELDS)) == {}
 
 

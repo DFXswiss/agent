@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/central_models/handlers.py",
+  "why": "The central login and check take only the subscriptions of one kind.",
+  "found": {
+    "alias": 2
+  }
+}

@@ -199,10 +199,10 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 - While the feature is off, a new task gets no pin and no default, and only the model its request names is checked against the catalog (`service.py:718`, `:732-733`).
 - While it is on:
   - a new task that names no combination and no model takes the default, and `pinning.for_new_task` refuses it with `400 request_invalid` at `/model_id` (`pinning.py:143-147`); no task is created;
-  - that holds for a new task of the web or the agent tool and for a captured task or an analysis while the default's program is the first or the second (`limited`);
-  - a window of the agent tool and a task handled by an orchestrator session (`window`, `first_only`) inherit only a default of the first program; for another program's default they take the creator's current access without a model (`pinning.py:134`, `defaults.py:136-140`);
+  - that holds for a new task of the web or the agent tool, and for a captured task, an analysis, a task handled by an orchestrator session (`limited`) and a window of the agent tool (`window`) while the default's program is the first or the second;
+  - for a default of the third program those take the creator's current access without a model (`defaults.within`);
   - a request that names its own `model_id` replaces the default's model (`pinning.py:145`); it passes only when that model is one of the default's combination (`pinning.py:146-147`) and passes the general check of a task's model.
-- The hosted orchestrator is never pinned and not affected (`pinning.py:130-133`).
+- The hosted orchestrator takes the default only when it is a subscription of the first or the second program (`pinning._hosted`), and is then refused in the same way; otherwise it is not affected.
 - The reset: an admin of the workgroup's organization who also writes in the workgroup sets the default again without the model.
 - By the route: `PUT /v1/workgroups/{wg}/agent-default` with the same `agent_program`, `provider_family` and `access_kind` and `model_id` null.
 - By the agent tool: `agent-platform wg agent-default set --wg <wg> --program <program> --family <family> --access <kind>` without `--model`.

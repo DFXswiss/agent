@@ -87,6 +87,10 @@ _GATED: LiteralString = (
     "SELECT base FROM hub.core_merge_rule WHERE org_id = %s AND repo = lower(%s) AND merge_after = 'release_gate'"
     " ORDER BY base LIMIT %s"
 )
+_REPAIRING: LiteralString = (
+    "SELECT base FROM hub.core_merge_rule WHERE org_id = %s AND repo = lower(%s) AND repair_ignores"
+    " ORDER BY base LIMIT %s"
+)
 _RULES: LiteralString = (
     "SELECT repo, base, merge_after, pulls, repair_ignores, set_by, set_at, count(*) OVER () FROM hub.core_merge_rule"
     " WHERE org_id = %s ORDER BY repo, base LIMIT %s"
@@ -166,6 +170,12 @@ def for_all(connection: Connection, org_id: UUID | str) -> list[tuple[str, str]]
 def gated(connection: Connection, org_id: UUID | str, repo: str) -> tuple[str, ...]:
     """The bases of the repository whose releases wait for the status `release gate` by the setting: `main` or none."""
     return tuple(str(base) for (base,) in connection.execute(_GATED, (org_id, repo, RULES_MAX)).fetchall())
+
+
+def repairing(connection: Connection, org_id: UUID | str, repo: str) -> tuple[str, ...]:
+    """The bases of the repository whose rule asks for the repair of an ignored test run (`repair_ignores`), for a build
+    that does not know its base yet."""
+    return tuple(str(base) for (base,) in connection.execute(_REPAIRING, (org_id, repo, RULES_MAX)).fetchall())
 
 
 def answer(connection: Connection, org_id: UUID, limit: int = RULES_MAX) -> dict[str, Any]:

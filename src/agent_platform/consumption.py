@@ -65,12 +65,13 @@ PARSERS: dict[str, Callable[[object], dict[str, Any] | None]] = {
 """The sealed events of a task's dedicated Macs, test runs and stored work VM jobs, each with the parser of its body."""
 
 
-def _bodies(account: Account, task: str) -> tuple[dict[str, list[tuple[str, dict[str, Any]]]], dict[str, int]]:
-    """Per kind of `PARSERS` the task's valid bodies with the time of their event (verified, in log order), and the
-    counts of what was left out."""
-    wg = str(task_row(account, task)["wg_id"])
+def _bodies(
+    account: Account, task: str, org: str, wg: str
+) -> tuple[dict[str, list[tuple[str, dict[str, Any]]]], dict[str, int]]:
+    """Per kind of `PARSERS` the valid bodies of the task of the workgroup `wg` with the time of their event (verified,
+    in log order), and the counts of what was left out."""
     items, _last = pull(account, wg, {"kinds": ",".join(PARSERS), "task": task})
-    events, skipped = open_all(account, find_org(account, wg), (WG, wg), items)
+    events, skipped = open_all(account, org, (WG, wg), items)
     found: dict[str, list[tuple[str, dict[str, Any]]]] = {kind: [] for kind in PARSERS}
     invalid = locked = 0
     for event in sorted(events, key=lambda item: int(item["seq"])):
@@ -104,11 +105,15 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
         or not isinstance(answer.get("sizes", {}), dict)
     ):
         raise unverified("response_invalid")
-    found, left_out = _bodies(account, task)
+    wg = str(task_row(account, task)["wg_id"])
+    org = find_org(account, wg)
+    found, left_out = _bodies(account, task, org, wg)
     macs = [body for _ts, body in found[mac.STATE_KIND]]
     now = workvm.now_ms()
     names = subscriptions.OwnNames(account)
-    shown = [{**row, "subscriptions": subscriptions.session_served(row.get("subscriptions"), names)} for row in rows]
+    shown = [
+        {**row, "subscriptions": subscriptions.session_served(row.get("subscriptions"), names, org)} for row in rows
+    ]
     return {
         **answer,
         "sessions": shown,

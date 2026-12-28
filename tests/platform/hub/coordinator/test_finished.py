@@ -285,6 +285,18 @@ def test_migrations_nobody_judged_are_no_defect_of_the_branch(ops: Ops, unread: 
     assert _state(ops, task).wait_reason == "merge_pending"
 
 
+def test_reviews_the_hub_could_not_read_are_no_request_for_changes(ops: Ops) -> None:
+    """Review 2 of #3371. Red before: the job `changes_requested` at once, though nobody had requested any."""
+    task, _session_id, repo = finished(ops, changes_requested=True, changes_unread=True)
+    assert _sweep(ops, _now(ops)) == 0
+    assert _state(ops, task).wait_reason == "merge_pending"
+    build(ops, repo, changes_requested=True, changes_by=[11])
+    assert _sweep(ops, _now(ops) + MINUTE) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.reason, order.requests) == ("changes_requested", (11,))
+
+
 def test_a_merge_order_of_a_person_makes_the_merge_the_hubs_own(ops: Ops) -> None:
     task, session, repo = finished(ops, admin=False)
     link(ops, task, session, repo)

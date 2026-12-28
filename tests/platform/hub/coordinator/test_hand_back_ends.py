@@ -104,6 +104,18 @@ def test_a_hand_back_nobody_works_on_is_ordered_again_without_an_end(ops: Ops, c
         _taken(ops, task, session, at)
 
 
+def test_a_hand_back_of_before_the_hub_led_leads_once_it_comes_again(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #3398. Red before: it kept the text of a hub that does not lead."""
+    core_org(ops.scene.org)
+    task, _session_id, at = _handed(ops, "not_core")
+    driver = _driver(ops, task)
+    driver[store.OTHERS][KEY]["order"].pop("leads", None)
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(driver), task)
+    _sweep(ops, at + 16 * MINUTE)
+    order = _order(ops, task)
+    assert (order["reoffered"], order["leads"]) == (1, True)
+
+
 def test_a_hand_back_somebody_works_on_is_not_ordered_again(ops: Ops, core_org: CoreOrg) -> None:
     """A test run of the task counts as work, but one that never ends holds the job no longer than `CHECKS_WAIT`."""
     core_org(ops.scene.org)

@@ -211,11 +211,13 @@ def session_show(account: Account, session: str) -> dict[str, Any]:
     from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions imports this module (`metas`)
 
     answer = session_row(account, session)
-    online = answer.get("device_online")
+    online, org = answer.get("device_online"), answer["session"].get("org_id")
     return {
         **{key: answer.get(key) for key in SHOWN},
         "binding": binding_of(answer["session"]),
-        "subscriptions": subscriptions.session_served(answer.get("subscriptions"), subscriptions.OwnNames(account)),
+        "subscriptions": subscriptions.session_served(
+            answer.get("subscriptions"), subscriptions.OwnNames(account), org if isinstance(org, str) else None
+        ),
         "runtime_s": runtime_seconds(answer["session"], time.time()),
         "device_reachable": online if isinstance(online, bool) else None,
     }
