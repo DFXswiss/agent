@@ -640,7 +640,7 @@ def test_a_relayed_family_the_logs_bar_is_asked_for_no_record_and_no_relay(
     # the columns of `access.SESSION` in their order
     row = (
         *(org, owner, device, 0, "auto", None, False, False, True, None, False, True, task, None, None, False, None),
-        *(logs, *pin, profile, False, "normal", False),
+        *(logs, *pin, profile, False, "normal", False, None),
     )
     connection: Any = SimpleNamespace(execute=lambda *_args: SimpleNamespace(fetchone=lambda: row))
     facts = access_module.facts_of(connection, session, T0, b"")
