@@ -21,7 +21,8 @@ moved - takes a row of its own on each call, prepared before the timer starts.
 The timed tests run only in a measuring run of the response times (ADR-3753). What the statements read is judged in
 every test run by `test_the_mirror_s_statements_read_by_their_indexes`, on the small volume `SMALL`: the same
 assertions about the plans and the figures (`_projector_plans`, `_store_plans`, `_compare_plans`, `_figures_plans`,
-`_rebuild_plans`), without a clock. Both only name `projector.LOCK`, `store.RECORD`, `compare.LOCK`, `compare.WRITE` and
+`_rebuild_plans`), with the planner's normal settings and without a clock, and the rows a page reads (`_page_rows`).
+Both only name `projector.LOCK`, `store.RECORD`, `compare.LOCK`, `compare.WRITE` and
 `rebuild.REQUEST` and look at no plan of them; the batches of the checks and the reviews are judged in their own files.
 """
 
@@ -103,8 +104,10 @@ class Volume:
 
 FULL = Volume(KNOWN_REPOS, PULLS, RAW, REASONS, REVIEWS_COMPARED)
 """The volume the timed tests measure at (module docstring)."""
-SMALL = Volume(known_repos=200, pulls=2_500, raw=2_000, reasons=6_000, reviews_compared=5_000)
-"""Enough rows of each table for statistics, so a plan is one of these tables and not of empty ones."""
+SMALL = Volume(known_repos=2_000, pulls=10_000, raw=20_000, reasons=200_000, reviews_compared=50_000)
+"""The volume of the test every run executes: enough rows that PostgreSQL chooses every index with its normal settings,
+and more of each table read in pages than a page holds (`_page_rows`). With 20,000 results of the comparison it reads
+them whole to find the 200 of a page, and with 10,000 open reasons it reads and sorts them all for a page of 5,000."""
 SHA = "lpad(to_hex(n), 40, '0')"
 DIGEST = "sha256(n::text::bytea)"
 
@@ -313,17 +316,46 @@ def test_the_mirror_s_statements_read_by_their_indexes(
     """The statements of the projector, the facts, the comparison, the figures, the totals and the rebuild, but the
     five the module docstring names, find their rows by the index named for them and enter it by its first column, an
     upsert decides its conflict by its key, and no plan reads a table whole but the bounded `hub.gh_total`; the figures
-    are read from the totals and equal what the rows hold. The projector's and the facts' plans are PostgreSQL's own
-    choice; for the pages of the others sequential scans and sorts are switched off, so a small table is read whole or
-    sorted only where no index serves the statement."""
+    are read from the totals and equal what the rows hold, and a page reads no row beyond its limit. Every plan is
+    PostgreSQL's own choice: no planner setting is changed."""
     _seed(owner, volume=SMALL)
     _projector_plans(writer)
     _store_plans(writer)
-    for setting in ("enable_seqscan", "enable_sort"):
-        writer.execute(f"SET {setting} = off")
     _compare_plans(writer)
     _figures_plans(writer, SMALL)
     _rebuild_plans(writer)
+    _page_rows(writer)
+
+
+def _rows_read(plan: dict[str, Any], table: str) -> int:
+    """The rows every scan of `hub.<table>` below `plan` read, also those a filter removed."""
+    read = 0
+    if plan.get("Relation Name") == table and plan["Node Type"] != "ModifyTable":
+        removed = plan.get("Rows Removed by Filter", 0) + plan.get("Rows Removed by Index Recheck", 0)
+        read = round((plan["Actual Rows"] + removed) * plan["Actual Loops"])
+    return read + sum(_rows_read(part, table) for part in plan.get("Plans", ()))
+
+
+def _page_rows(writer: psycopg.Connection[Any]) -> None:
+    """The first page of each table read in pages, run with `EXPLAIN (ANALYZE)`, reads exactly its limit of rows, and a
+    batch of the clearing twice its limit: the keys of the batch and the rows it deletes. A plan that reads a whole
+    index and sorts it enters the index as well (`_uses`), so only the rows tell the two apart."""
+    pages: list[tuple[str, Any, str, int]] = [
+        (compare.PULLS, (compare.FIRST, compare.PAGE), "core_pull", compare.PAGE),
+        (compare.REVIEWS, COMPARE_REVIEWS, "core_review", compare.PAGE),
+        (totals.COUNTS, (date(1, 1, 1), "", "", totals.PAGE), "gh_count", totals.PAGE),
+        (totals.COMPARED, (compare.FIRST, totals.PAGE), "gh_compare", totals.PAGE),
+        (totals.OPEN_REASONS, (UUID(int=0), totals.PAGE), "gh_sync_reason", totals.PAGE),
+    ]
+    pages += [
+        (statement, rebuild.clear_params(rebuild.START_KEY, rebuild.BATCH), table, 2 * rebuild.BATCH)
+        for table, statement in rebuild.CLEAR.items()
+        if table not in rebuild.CHECK_TABLES | rebuild.REVIEW_TABLES
+    ]
+    for statement, params, table, rows in pages:
+        with writer.transaction(force_rollback=True):
+            [(explained,)] = writer.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, params).fetchall()
+        assert _rows_read(explained[0]["Plan"], table) == rows, (table, explained)
 
 
 @pytest.mark.timing
