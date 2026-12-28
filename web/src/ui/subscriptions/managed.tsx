@@ -14,20 +14,15 @@ import { useRefusal } from './refusal';
 import { type OnOpen, SubscriptionCard } from './SubscriptionCard';
 import '../../core/i18n/lazy/subscription-login';
 
-const never = () => false;
-
 export type Loaded<T> =
   | { readonly kind: 'loading'; readonly found: T | null }
   | { readonly kind: 'ready'; readonly found: T }
   | { readonly kind: 'error'; readonly code: string };
 
 /** What `load` (a stable function) reads, when shown and again on `reload`; the found one stays while it is read again,
- *  and a part `load` hands on (`Reading`) is shown at once. `ended`: a read has ended before, or a part of one held
- *  every row (`whole`, a stable function), so what is shown is no longer the first read's beginning. */
-export function useLoaded<T>(
-  load: (reading: Reading<T>) => Promise<T>,
-  whole: (part: T) => boolean = never,
-): {
+ *  and a part `load` hands on (`Reading`) is shown at once. `ended`: a read has ended before, so what is shown is not
+ *  the first one's part. */
+export function useLoaded<T>(load: (reading: Reading<T>) => Promise<T>): {
   readonly state: Loaded<T>;
   readonly reload: () => void;
   readonly ended: boolean;
@@ -48,7 +43,7 @@ export function useLoaded<T>(
       if (!current) return;
       shown.current = foundOf(next);
       setState(next);
-      if (next.kind !== 'loading' || (next.found !== null && whole(next.found))) setEnded(true);
+      if (next.kind !== 'loading') setEnded(true);
     };
     load({
       shown: shown.current,
@@ -61,7 +56,7 @@ export function useLoaded<T>(
     return () => {
       current = false;
     };
-  }, [load, whole, round]);
+  }, [load, round]);
   return { state, reload, ended };
 }
 

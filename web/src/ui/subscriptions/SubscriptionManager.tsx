@@ -48,9 +48,8 @@ import { STATUS_TONE } from './SubscriptionCard';
 import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
-const isWhole = (part: OwnManaged): boolean => part.whole;
-
-/** The user's own subscriptions, each as soon as it is read. */
+/** The user's own subscriptions, each as soon as it is read. `ended`: a read has ended before or a part of one held
+ *  every row, so what is shown is no longer the first read's beginning. */
 function useManaged(): {
   readonly state: Loaded<OwnManaged>;
   readonly reload: () => void;
@@ -58,7 +57,10 @@ function useManaged(): {
 } {
   const { app } = useAppEnv();
   const load = useCallback((reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, reading), [app]);
-  return useLoaded<OwnManaged>(load, isWhole);
+  const { state, reload, ended } = useLoaded<OwnManaged>(load);
+  const [every, setEvery] = useState(false);
+  if (!every && foundOf(state)?.whole === true) setEvery(true); // state derived during render
+  return { state, reload, ended: ended || every };
 }
 
 /** The full list of an organization's subscriptions: the page of the own ones with the organization in its address. */
