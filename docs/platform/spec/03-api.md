@@ -1938,6 +1938,7 @@ A VM its device reports outdated (`vm.upgrade`) takes a session only where no ne
 The devices are compared in this order: a VM to join, a VM on its way, a stopped VM, a new VM; the devices that offer less than the best are left out (`running_vm_elsewhere`), before the strain of point (7).
 An avoided device, a failing one and one with a delayed runner (points 8 and 9) offer nothing to join while another device is there, and a chosen device goes before this order.
 In a test workgroup (ADR-112) only a child joins, and only its parent's VM.
+A child of another program than its parent (a reviewer of ADR-1882, or a child of one) never goes to its parent's device there; another device makes it a fresh VM.
 The hub writes the VM a session joins with its device (`session.join_vm_id`), under the global audit lock, so the next placement counts the session there; the device state names it as `vm_id_pref` (§6.1).
 The sessions placed without one reserve on their device, per workgroup and program, the new VMs that hold them (`sessionroom.vms_for`: a new VM of 4 cores and 8 GiB takes 7 sessions before any of them is measured).
 The former `AGENT_HUB_VMS_PER_WG` is ignored.

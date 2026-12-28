@@ -160,6 +160,7 @@ def child_device(
         runtime=runtime,
         needs=needs,
         own=own,
+        parent=parent.id,
     )
 
 

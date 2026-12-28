@@ -1793,14 +1793,14 @@ def _child_placement(
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
     would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`), and so is
-    a reviewer on the base's model for a task of the second program whose sessions share one VM (`_place`); one with
-    no usable eligible device with room that cannot wait for one (`placement.Waits`, not `routable`, only while the
-    hub switch `child_anywhere` is on: the parent's runner cannot follow a child elsewhere or no other device could
-    take it) is refused `CHILD_CAPACITY_REFUSAL` (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner
-    version), a routable one is accepted and waits without a device; every other decision unchanged, without a
-    device. A reviewer of the preferred Review 2 model takes the device `_review_fallback` found for it, one that runs
-    its program, or waits for one as any child; it fell back before the checks where no device could ever start it. A
-    subagent that names no model takes the program the hub chooses for it first (`_place_chosen`)."""
+    a reviewer on the base's model for a task of the second program whose sessions share one VM (`_place`) where no
+    other device takes it; one with no usable eligible device with room that cannot wait for one (`placement.Waits`, not
+    `routable`, only while the hub switch `child_anywhere` is on: the parent's runner cannot follow a child elsewhere or
+    no other device could take it) is refused `CHILD_CAPACITY_REFUSAL` (`CHILD_VERSION_REFUSAL` on a parent below the
+    minimum runner version), a routable one is accepted and waits without a device; every other decision unchanged,
+    without a device. A reviewer of the preferred Review 2 model takes the device `_review_fallback` found for it, one
+    that runs its program, or waits for one as any child; it fell back before the checks where no device could ever
+    start it. A subagent that names no model takes the program the hub chooses for it first (`_place_chosen`)."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
@@ -1842,11 +1842,8 @@ def _place(
     reviewer: combinations.Combination | None,
 ) -> UUID | placement.Waits | None:
     """The child's device (`children.child_device`) for the request's model, with the reviewer's own program; one of the
-    first program may stay beside its parent, whose runner starts it without a name (`placement.parent_starts`). None
-    for such a reviewer of a task whose sessions share one VM (`placement.one_vm`): that VM holds the sessions of the
-    task's program alone (ADR-3028)."""
-    if reviewer is not None and not reviewer.further and placement.one_vm(connection, task):
-        return None
+    first program may stay beside its parent, whose runner starts it without a name (`placement.parent_starts`), except
+    in the one VM of a test task (`placement.one_vm`), which holds the task's program alone (ADR-3028)."""
     return children.child_device(
         connection,
         task,

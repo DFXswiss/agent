@@ -113,7 +113,7 @@ None is implemented by this ADR.
   Such a runner starts the child from the request it already holds and follows it as a local one (`agent_runner.subagents.remote.BESIDE`).
   An older runner refuses a child it did not request in that moment (`subagent_not_requested`), so the hub leaves its device out until it is updated.
   Still open:
-  (b) A child of a test workgroup's task VM (ADR-112) is a second process in that one shared VM, not an independent VM, and is not split; a child of a task holding a dedicated Mac (ADR-325) stays with the device that steers the Mac (an ownership constraint of ADR-325 and ADR-1106).
+  (b) A child of a test workgroup's task VM (ADR-112) is a second process in that one shared VM, not an independent VM, and is not split, except a child of another program than its parent's, which goes to another device (ADR-1882); a child of a task holding a dedicated Mac (ADR-325) stays with the device that steers the Mac (an ownership constraint of ADR-325 and ADR-1106).
   (c) A parent whose runner has not announced `capacity.move` gets a child only on its own device while that device is eligible with room (protocol compatibility of ADR-1284 decision 6), else the request is denied.
   (d) A review subagent of its own program (ADR-1882 decision 4) never goes to its parent's device at its registration, also when the order would choose it, and is denied where only that device could take it: a deviation from section 1 points 2 and 3.
   One that waited, or the next attempt, is no longer concerned: it goes there by (a).

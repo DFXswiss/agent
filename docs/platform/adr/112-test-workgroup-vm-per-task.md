@@ -1,6 +1,7 @@
 # ADR-112: Tests run in a VM of their own
 
 Status: Accepted (2026-11-30)
+Amended 2026-12-28 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md): a reviewer of another program than its task's runs in a second fresh VM of the task, on another device.
 Amended 2026-12-26 by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol): the explanation of the checkbox (section 2) stands behind the i symbol.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)

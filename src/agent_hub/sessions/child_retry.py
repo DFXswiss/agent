@@ -190,14 +190,30 @@ def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> 
 
 def needed(connection: Connection, reviewer: Reviewer | None, now: datetime) -> str | None:
     """The device feature the access of a waiting attempt needs now besides its program's runtime, for the sweep
-    (`Combination.needs`: `model.program_records` while only a further subscription of the organization is usable). None
-    for every other child, for one on an API key, which needs no record of the organization, without a statement, and
-    for one no combination of which is usable any more: it goes to a device of its program, whose access decision then
-    judges it, as that of every session whose access ends while it waits."""
+    (`Combination.needs`: `model.program_records` while only a further subscription of the organization is usable,
+    `model.own_records` while only another own one than the first is). None for every other child; for a subagent the
+    hub chose the first program for, whose access decision takes what the device opens; for one on an API key, which
+    needs no record, without a statement; and for one no combination of which is usable any more: it goes to a device of
+    its program, whose access decision then judges it, as that of every session whose access ends while it waits."""
     if reviewer is None or reviewer.kind != combinations.SUBSCRIPTION:
         return None
     found, _reason = usable(connection, reviewer, now)
     return None if found is None else found.needs
+
+
+PARENT_APART_SQL = (
+    "COALESCE((SELECT vm.vm_per_task FROM hub.wg_vm_policy vm WHERE vm.wg_id = c.wg_id), false)"
+    " AND EXISTS (SELECT 1 FROM hub.session_combination o WHERE o.session_id = c.parent_session_id)"
+)
+"""The parent of the child `c` runs a program of its own in a test workgroup, so a child of the task's program never
+goes to its device either (`APART_SQL`)."""
+APART_SQL = (
+    "(COALESCE((SELECT vm.vm_per_task FROM hub.wg_vm_policy vm WHERE vm.wg_id = c.wg_id), false)"
+    f" AND sc.session_id IS NOT NULL OR {PARENT_APART_SQL})"
+)
+"""The child `c`, with its own combination `sc` or without one, never goes to its parent's device: in a test workgroup
+that device's runner starts every child of the task in its parent's VM (ADR-112), which holds the sessions of one
+program (ADR-3028, `agent_hub.operations.placement`, "In a test workgroup")."""
 
 
 @dataclass(frozen=True)
@@ -228,6 +244,10 @@ class Plan:
     another one while one has room (ADR-2928)."""
     unusable: str | None = None
     """Why no combination is usable now (`quota`, `credential`): the attempt falls back with this reason (`start`)."""
+    apart: bool = False
+    """It never goes to its parent's device (`APART_SQL`)."""
+    parent_apart: bool = False
+    """Nor does its attempt on the task's program, a fallback (`PARENT_APART_SQL`)."""
     reason: str = REASON
     """Why the child before it ended, the reason of the attempt's first transition: the refusal, or `stalled`."""
 
@@ -244,13 +264,14 @@ def planned(
     row = connection.execute(
         "SELECT c.first_working_at IS NULL, COALESCE(c.retry_of, c.id), p.device_id, p.state,"
         " c.subagent_setting_model IS NOT NULL, c.owner_id, sc.agent_program, sc.access_kind, sc.model_id,"
-        " c.device_id::text FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+        f" c.device_id::text, {APART_SQL}, {PARENT_APART_SQL}"
+        " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         " LEFT JOIN hub.session_combination sc ON sc.session_id = c.id WHERE c.id = %s",
         (session_id,),
     ).fetchone()
     if row is None:
         return None
-    fresh, first, parent_device, parent_state, setting, owner, program, kind, model, device = row
+    fresh, first, parent_device, parent_state, setting, owner, program, kind, model, device, *apart = row
     if not fresh or parent_state in ENDING:
         return None
     if not announced(connection, parent_device, SUBAGENT_RETRY):
@@ -277,6 +298,8 @@ def planned(
         access=found,
         unusable=unusable,
         avoid=device,
+        apart=bool(apart[0]),
+        parent_apart=bool(apart[1]),
         reason=reason,
     )
 
@@ -323,16 +346,17 @@ def device_for(
     runtime: str | None = None,
     needs: str | None = None,
     avoid: str | None = None,
+    apart: bool = False,
     read: list[Candidate] | None = None,
 ) -> UUID | None:
     """The device of a child's attempt (module docstring): the first eligible candidate with room for a child that
     takes one placed later (`taking`) - for a child that took the subagent setting (`setting`) only one that announced
     `model.access_order`, as `agent_hub.operations.placement.device_for`, and for a child of its own program
     (`runtime`, a review child of ADR-1882) only one that announced that program's runtime and what its access needs
-    (`needs`), as the child's own placement; `avoid` (`Plan.avoid`) only when no other one has room. `read`: the
-    candidates the caller read already in this transaction for the same `now` (`of_task`); absent: read here. Their
-    occupancy and disk reservations are read here in either case, after the placement lock (`load.refreshed`). None:
-    none now, the attempt waits."""
+    (`needs`), as the child's own placement; `avoid` (`Plan.avoid`) only when no other one has room; the parent's never
+    with `apart` (`Plan.apart`). `read`: the candidates the caller read already in this transaction for the same `now`
+    (`of_task`); absent: read here. Their occupancy and disk reservations are read here in either case, after the
+    placement lock (`load.refreshed`). None: none now, the attempt waits."""
     found = _decided(
         connection,
         task,
@@ -342,16 +366,25 @@ def device_for(
         runtime=runtime,
         needs=needs,
         avoid=avoid,
+        apart=apart,
         read=of_task(connection, task, now) if read is None else read,
     )
     return found if isinstance(found, UUID) else None
 
 
 def _running(
-    connection: Connection, found: list[Candidate], *, runtime: str | None, needs: str | None
+    connection: Connection,
+    found: list[Candidate],
+    *,
+    runtime: str | None,
+    needs: str | None,
+    without: UUID | str | None = None,
 ) -> list[Candidate]:
     """Those of `found` that run the child's own program and what its access needs (`device_for`): a child of its own
-    program goes only to the devices that run it (ADR-1882)."""
+    program goes only to the devices that run it (ADR-1882). `without`: the parent's device of a child that never goes
+    there (`APART_SQL`)."""
+    if without is not None:
+        found = [item for item in found if item.device_id != str(without)]
     return load.with_runtime(connection, load.with_runtime(connection, found, runtime), needs)
 
 
@@ -365,6 +398,7 @@ def _decided(
     runtime: str | None,
     needs: str | None,
     avoid: str | None,
+    apart: bool = False,
     read: list[Candidate],
 ) -> UUID | str:
     """`device_for` among the candidates `read` (`of_task`), or the scheduler's reason why the attempt waits
@@ -372,7 +406,8 @@ def _decided(
     # the one order of a child's candidates (`placement.order`, rule E-92): the least strained first (`room_key`,
     # ADR-1284), the scheduler's order among equals - the smallest occupancy of now once it takes the child, the lowest
     # load score, the turn of the round (ADR-1452; the caller holds the task row)
-    current = load.refreshed(connection, _running(connection, read, runtime=runtime, needs=needs))
+    without = parent_device if apart else None
+    current = load.refreshed(connection, _running(connection, read, runtime=runtime, needs=needs, without=without))
     own = str(parent_device)
     usable = fitting(connection, placement.order(current, now), own, now, setting=setting)
     if not usable:
@@ -389,7 +424,8 @@ def elsewhere(connection: Connection, task: TaskRow, plan: Plan, now: datetime) 
         return False
     needs = None if plan.access is None else plan.access.needs
     read = of_task(connection, task, now, own=plan.combined)
-    running = _running(connection, read, runtime=plan.runtime, needs=needs)
+    without = plan.parent_device if plan.apart else None
+    running = _running(connection, read, runtime=plan.runtime, needs=needs, without=without)
     # their occupancy and disk reservations, which `of_task` leaves out, without the placement lock
     found = placement.order(load.refreshed(connection, running, locked=False), now)
     usable = fitting(connection, found, str(plan.parent_device), now, setting=plan.setting)
@@ -486,9 +522,9 @@ def startable(connection: Connection, task: TaskRow, plan: Plan, needs: str | No
     (`agent_hub.scheduler.load.other_structural`) - closed for new sessions, offline or full now or not, as
     `agent_hub.operations.placement.other_mover` asks it for a first child. For a subagent whose program the hub chose
     also the parent's own device, once it takes a child placed later (`subagent.beside`, ADR-2928) and runs that
-    program: its entry of the device state names it."""
+    program: its entry of the device state names it; never in a test workgroup (`Plan.apart`)."""
     asked = [item for item in (SUBAGENT_RETRY, plan.runtime, needs) if item is not None]
-    chosen = plan.reviewer is not None and plan.reviewer.model is None
+    chosen = plan.reviewer is not None and plan.reviewer.model is None and not plan.apart
     if chosen and all(announced(connection, plan.parent_device, item) for item in (SUBAGENT_BESIDE, *asked)):
         return True
     return load.other_structural(connection, task.wg_id, plan.parent_device, asked)
@@ -526,6 +562,7 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
             runtime=plan.runtime,
             needs=needs,
             avoid=plan.avoid,
+            apart=plan.apart,
             read=read,
         )
     waiting_on = not isinstance(found, UUID)
@@ -544,6 +581,7 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
             runtime=load.runtime_of(connection, task.id),
             needs=None,
             avoid=plan.avoid,
+            apart=plan.parent_apart,
             read=read,
         )
     device = found if isinstance(found, UUID) else None
@@ -659,24 +697,25 @@ def candidates(
     parent = parent_device(connection, session_id)
     if parent is None:
         return None
-    setting, org, owner, program, kind, model = cast(
+    setting, org, owner, program, kind, model, apart = cast(
         tuple[Any, ...],
         connection.execute(
-            "SELECT s.subagent_setting_model IS NOT NULL, s.org_id, s.owner_id, sc.agent_program, sc.access_kind,"
-            " sc.model_id FROM hub.session s"
-            " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s",
+            "SELECT c.subagent_setting_model IS NOT NULL, c.org_id, c.owner_id, sc.agent_program, sc.access_kind,"
+            f" sc.model_id, {APART_SQL} FROM hub.session c"
+            " LEFT JOIN hub.session_combination sc ON sc.session_id = c.id WHERE c.id = %s",
             (session_id,),
         ).fetchone(),
     )
-    running = load.with_runtime(connection, found, None if program is None else RUNTIME_FEATURES.get(program))
+    runtime = None if program is None else RUNTIME_FEATURES.get(program)
     needs = needed(connection, _reviewer((program, kind, model), org, owner), now)
-    return fitting(connection, load.with_runtime(connection, running, needs), parent, now, setting=bool(setting))
+    running = _running(connection, found, runtime=runtime, needs=needs, without=parent if apart else None)
+    return fitting(connection, running, parent, now, setting=bool(setting))
 
 
 WAITING_SQL = (
     "SELECT p.device_id::text, c.retry_of IS NOT NULL, c.subagent_setting_model IS NOT NULL,"
     " o.state IN ('accepted', 'executing'), sc.agent_program, c.created_at, sc.access_kind, sc.model_id, c.org_id,"
-    " c.owner_id FROM hub.session c"
+    " c.owner_id, " + APART_SQL + " FROM hub.session c"
     " JOIN hub.session p ON p.id = c.parent_session_id JOIN hub.operation o ON o.id = c.origin_operation_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = c.id WHERE c.id = %s"
 )
@@ -740,6 +779,8 @@ class Waiting:
     """Its creation (`hub.session.created_at`), from which `overdue` counts its wait."""
     reviewer: Reviewer | None = None
     """What decides the device feature its access needs besides that runtime (`needed`)."""
+    apart: bool = False
+    """It never goes to its parent's device (`APART_SQL`)."""
 
     def overdue(self, now: datetime) -> bool:
         """A first child that has waited `OVERDUE` or longer at the hub time `now`: the pass that holds its rows ends it
@@ -768,7 +809,7 @@ def waiting(connection: Connection, session_id: UUID | str) -> Waiting | None:
         return None
     runtime = None if row[4] is None else RUNTIME_FEATURES.get(row[4])
     reviewer = _reviewer((row[4], row[6], row[7]), row[8], row[9])
-    return Waiting(str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]), runtime, row[5], reviewer)
+    return Waiting(str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]), runtime, row[5], reviewer, bool(row[10]))
 
 
 def waiting_candidates(
@@ -784,8 +825,9 @@ def waiting_candidates(
 
 
 def _own(connection: Connection, child: Waiting, found: list[Candidate], now: datetime) -> list[Candidate]:
-    own = load.with_runtime(connection, found, child.runtime)
-    return load.with_runtime(connection, own, needed(connection, child.reviewer, now))
+    needs = needed(connection, child.reviewer, now)
+    without = child.parent_device if child.apart else None
+    return _running(connection, found, runtime=child.runtime, needs=needs, without=without)
 
 
 def unplaced(connection: Connection, wg_id: UUID, child: Waiting, found: list[Candidate], now: datetime) -> str:

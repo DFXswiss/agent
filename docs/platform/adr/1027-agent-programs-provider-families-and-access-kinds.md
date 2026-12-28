@@ -196,6 +196,9 @@ The accesses of the first and of the second agent program are treated the same: 
   DFX access exists for the first program only.
 - **The subscription**: the free one with the highest selection figure wins, then the one with the fewest placements, then the smallest ID.
   Own subscriptions and the organization's take part under the same crossing rule for both programs.
+  Every subscription that serves the creator's own sessions takes part, of either program and in any number; none is a preferred one.
+  Its placements are those of its record, and a record that is also released to the organization counts once, as the own one.
+  Of several own subscriptions of a program, or several logins of an organization, a device whose runner does not open a record by its ID opens only the first of the rule ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), `model.own_records`, `model.program_records`).
   A used-up, deferred or refused subscription yields to a free one of the other program.
   While none is free, the one released first decides; one with an unknown release comes after every known one, then an own one that cannot serve now.
   The operator's subscriptions take part with the figure, state and release of the token files the workgroup's platform devices report.

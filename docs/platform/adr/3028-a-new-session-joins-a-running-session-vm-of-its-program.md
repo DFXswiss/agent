@@ -84,6 +84,7 @@ It amends [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) (sections 1 
     A crowded VM that has no room is refused by the room check, not by the order.
 12. **Test workgroups** (ADR-112): every task has a VM of its own.
     Only a child joins there, and only its parent's VM, whatever its room.
+    A child of another program than its parent joins none: it goes to another device and gets a VM of its own there ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-27 on a task of the second program).
 
 ## Limits
 

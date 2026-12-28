@@ -1078,9 +1078,11 @@ Since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) sect
   `no_device` cannot hold: the program runs where its task does.
 - The task's pin does not allow the base's model, so on a fallback, or when the reviewer asks for the base's `review2_model` itself, the child gets its own combination of the first program (`hub.session_combination`).
   Its access kind is the task's: an own API key only while the owner holds one, else a subscription under the crossing rule of the access decision; never DFX access.
-- In a test workgroup such a child is `denied` with `model_not_allowed`, and no fallback is recorded.
-  All sessions of the task share its one VM ([ADR-112](112-test-workgroup-vm-per-task.md)), and a VM holds the sessions of one program ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
-  A reviewer of the preferred model runs there as anywhere, because it runs the task's program.
+- In a test workgroup such a child goes to another device, which makes it a fresh VM for the task.
+  The task's VM ([ADR-112](112-test-workgroup-vm-per-task.md)) does not take it, because a VM holds the sessions of one program ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
+  The same holds for the reviewer of a first-program task that runs the second program, and for a child of either reviewer that runs the task's program.
+  Where no other device takes the child, the reviewer of a first-program task falls back with `no_device`; the reviewer of a task of the second program is `denied` with `model_not_allowed`, and no fallback is recorded.
+  A reviewer of the preferred model of a task of the second program stays in the task's VM, because it runs the task's program.
 - Every gate counts that Review 2 as for a first-program task, because the fallback is recorded for the task (decision 4 of the amendment of 2026-12-23).
 - The next attempt of a reviewer on the task's own combination is an ordinary attempt: its access is not judged again before it starts.
   When it gets none, it fails, and the parent's next request falls back with `start_failed`.
@@ -1098,6 +1100,7 @@ The parent's runner starts a child it keeps before any device state lists it, fr
 
 - A child with its own combination never goes to its parent's device (`agent_hub.operations.placement.device_for`): not in the one order of rule E-92 ([ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)).
   It also does not stay there for a task whose children otherwise stay with their parent - a test workgroup (ADR-112) or a task that holds a dedicated Mac (ADR-325) - or for a parent whose runner takes no remote child.
+  In a test workgroup it goes to another device as anywhere, since the amendment of 2026-12-27 on a task of the second program.
 - It goes only to another device that announces the program's runtime and `capacity.move`; that device's runner starts it from its device state entry, which names the program and the model.
 - Without another device that runs the program, and for a task or parent of the first point, the `subagent.request` is denied with `model_not_allowed`; with another device that runs it but none that can take it now (no `capacity.move` or no room) it is denied with `workvm_unavailable`, and such a child never waits without a device.
   Since the amendment of 2026-12-26 it waits for such a device.

@@ -298,29 +298,21 @@ def test_a_review_child_goes_only_to_a_device_that_runs_the_program(
     assert keys.rows("SELECT reason FROM hub.review2_fallback") == [("no_device",)]
 
 
-@pytest.mark.parametrize("case", ["moves", "no_move", "bound"])
+@pytest.mark.parametrize("case", ["moves", "no_move"])
 def test_a_review_child_never_stays_on_its_parents_device(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     """ADR-1882, amendment "the reviewer never starts on its parent's device" of 2026-12-21: the parent's runner would
     start a child kept with it from the registration answer, which names no program - the task's program on the
     reviewer's model, refused `model_not_served`. So while only the parent's device runs the second program (with room,
-    and also when it takes no remote child), and for a task whose children stay with their parent (a test workgroup,
-    ADR-112) even while another device runs it, no child of the second program exists: the reviewer runs the base's
-    model instead (ADR-1882 amendment of 2026-12-23, reason `no_device`)."""
+    and also when it takes no remote child), no child of the second program exists: the reviewer runs the base's model
+    instead (ADR-1882 amendment of 2026-12-23, reason `no_device`)."""
     _accepted(monkeypatch, accepted=True)
     _task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
-    if case != "bound":
-        _features(keys, keys.issuer, MODEL_ACCESS_ORDER, CAPACITY_MOVE)  # the other device runs no second program
+    _features(keys, keys.issuer, MODEL_ACCESS_ORDER, CAPACITY_MOVE)  # the other device runs no second program
     if case == "no_move":
         _obeying(keys, CODEX_RUNTIME)  # the parent's runner takes no remote child: it would keep it
-    if case == "bound":
-        keys.execute(
-            "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, now())",
-            _desk(keys).wg,
-            keys.bill.scene.admin.id,
-        )
     _desk(keys).set_capacity(keys.device, ROOM)
     operation, answer = _review(ops, session, ASTRA)
     assert ops.operation(operation)[:2] == ("accepted", None)
@@ -331,6 +323,33 @@ def test_a_review_child_never_stays_on_its_parents_device(
     # an ordinary child of the task is placed as before
     operation, _answer = _review(ops, session, FABLE)
     assert ops.operation(operation)[:2] == ("accepted", None)
+
+
+@pytest.mark.parametrize("elsewhere", [True, False])
+def test_a_review_child_of_a_test_workgroup_runs_on_another_device_or_falls_back(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, elsewhere: bool
+) -> None:
+    """ADR-112, ADR-3028: the task's VM holds the sessions of its program, so the reviewer of the second program gets a
+    fresh VM on another device that runs it; without one it runs the base's model in the task's VM (`no_device`)."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    keys.execute(
+        "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, now())",
+        _desk(keys).wg,
+        keys.bill.scene.admin.id,
+    )
+    if not elsewhere:
+        _features(keys, keys.issuer, MODEL_ACCESS_ORDER, CAPACITY_MOVE)
+    operation, answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    child = str(answer["child_session_id"])
+    placed = keys.rows("SELECT requested_model, device_id::text FROM hub.session WHERE id = %s", child)
+    assert placed == [(ASTRA, keys.issuer.id) if elsewhere else (FABLE, keys.device.id)]
+    if elsewhere:
+        entries = {item["session_id"]: item for item in keys.state(keys.issuer)["sessions"]}
+        assert (entries[child]["agent_program"], entries[child]["vm_dedicated"]) == (CODEX, True)
+    assert keys.rows("SELECT reason FROM hub.review2_fallback") == ([] if elsewhere else [("no_device",)])
 
 
 def _kept_with_parent(keys: Keys, child: str) -> None:

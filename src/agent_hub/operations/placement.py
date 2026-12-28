@@ -7,7 +7,8 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
 - a child of a test workgroup (ADR-112, `hub.wg_vm_policy.vm_per_task`) shares its parent's VM, made for their task
   alone, and always stays with its parent; so does a child of a task that holds a dedicated Mac (ADR-325: the Mac is
   in the stock of the parent's device and steered by its runner; the same condition as the release decision of
-  ADR-631 section 5 uses) - except a child with its own program, which is denied there (below);
+  ADR-631 section 5 uses) - except a reviewer with its own program, which goes to another device in a test workgroup
+  and is denied for such a Mac (below);
 - otherwise the candidates are the scheduler's for the task (`agent_hub.scheduler.load.inputs` with its owner; a
   device chosen for the task by hand binds no child to it, rule E-78 point 6) that are eligible as the scheduler
   judges them (`agent_hub.capacity.room.eligible`: online, at or above the minimum runner version, with the keys of
@@ -53,8 +54,9 @@ candidate among the others, judged and ordered like each of them, with no tie-br
 fallback: a child on one device with its parent and a child on another device follow the same order. What remains
 tied to the parent's device is protocol or ownership, never the order:
 
-- a child that shares its task's one VM (`_bound`, ADR-112: a second process in that VM, not an independent VM, never
-  split) or of a task whose dedicated Mac its parent's device steers (ADR-325) stays with its parent;
+- a child of its parent's program that shares its task's one VM (`_bound`, ADR-112: a second process in that VM, not an
+  independent VM, never split) or of a task whose dedicated Mac its parent's device steers (ADR-325) stays with its
+  parent;
 - a parent whose runner has not announced `capacity.move` can take its child only on its own device, and only when
   the order finds that device eligible with room;
 - a child placed later (`Waits` above, and the attempt after a refusal, `agent_hub.sessions.child_retry`) goes to its
@@ -90,14 +92,21 @@ parent without `capacity.move` is refused. A child whose own program is the firs
 
 **A reviewer with its own program** (a review subagent of the second program, ADR-1882 decision 4, and its amendment
 "the reviewer never starts on its parent's device" of 2026-12-21): never the parent's device - not in the order, not
-for a bound task (test workgroup, dedicated Mac) or a parent without `capacity.move`. Only another candidate that
-announced the program's runtime and `capacity.move`; without another candidate that runs it, and for a bound task or a
-parent without `capacity.move`, `device_for` answers None; with one that runs it but none usable with room now it
+for a task with a dedicated Mac or a parent without `capacity.move`. Only another candidate that announced the program's
+runtime and `capacity.move`; without another candidate that runs it, and for a task with a dedicated Mac or a parent
+without `capacity.move`, `device_for` answers None; with one that runs it but none usable with room now it
 answers `Waits`, which waits like that of any child (`other_mover`): closed for new sessions, offline and full are
 states of the moment and never decide the program or the model of a child. Only where no other device could ever start
 it (`startable`: None, or `Waits` that is neither `routable` nor `full`) the registration takes the reviewer's fallback
 model, or refuses it where the parent's device cannot start the fallback
 (`agent_hub.operations.register._review_fallback`).
+
+**In a test workgroup** (ADR-112, `one_vm`) a reviewer with its own program, of either program, never lives in its
+parent's VM, which holds the sessions of one program (ADR-3028): the parent's device is no candidate, because its runner
+starts every child of the task in the parent's VM, and another device gives the reviewer a fresh VM of the task's own
+there (`vm_dedicated`). The same holds for a child of such a reviewer that runs the task's program (`_apart`). Where no
+other device takes it the answer is None: a reviewer of the second program falls back to its task's program, every other
+such child is refused `model_not_allowed`.
 
 **Protocol compatibility** (ADR-1284 decision 6, no switch): a child goes elsewhere only when the parent's device and
 the child's both announced `capacity.move` (`agent_hub.device.features.CAPACITY_MOVE`): an older runner's parser refuses
@@ -271,19 +280,29 @@ def with_room(connection: Connection, items: list[Candidate], now: datetime) -> 
     ]
 
 
-def _bound(connection: Connection, task: TaskRow) -> bool:
-    """The child stays with its parent: a test workgroup (ADR-112, its VM is the task's) or a task that holds a
-    dedicated Mac (a succeeded `mac.request` without a later succeeded `mac.release`, ADR-325: the Mac is steered by
-    its parent's device)."""
+def _bound(connection: Connection, task: TaskRow, *, apart: bool = False) -> bool:
+    """The child stays with its parent: a test workgroup (ADR-112, its VM is the task's), except for a child that cannot
+    live in that VM (`apart`), or a task that holds a dedicated Mac (a succeeded `mac.request` without a later succeeded
+    `mac.release`, ADR-325: the Mac is steered by its parent's device)."""
     row = _bound_kept(connection, task)
-    return bool(row is not None and (row[0] or row[1]))
+    return bool(row is not None and ((row[0] and not apart) or row[1]))
 
 
 def one_vm(connection: Connection, task: TaskRow) -> bool:
-    """Every session of the task lives in the task's one VM (a test workgroup, ADR-112), which holds the sessions of one
-    program (ADR-3028). A dedicated Mac is no such case: the task's sessions keep their own VMs beside it."""
+    """A child on its parent's device lives in the VM of its parent, made for their task alone (a test workgroup,
+    ADR-112), and a VM holds the sessions of one program (ADR-3028). A dedicated Mac is no such case: the task's
+    sessions keep their own VMs beside it."""
     row = _bound_kept(connection, task)
     return bool(row is not None and row[0])
+
+
+def _apart(connection: Connection, task: TaskRow, parent: UUID | None, *, own: bool) -> bool:
+    """The child cannot live in its parent's VM of a test task (`one_vm`), because they run two programs: the child has
+    one of its own (`own`), or its parent has, while the child runs the task's."""
+    if not one_vm(connection, task):
+        return False
+    asked = "SELECT 1 FROM hub.session_combination WHERE session_id = %s"
+    return own or (parent is not None and connection.execute(asked, (parent,)).fetchone() is not None)
 
 
 def _bound_kept(connection: Connection, task: TaskRow) -> tuple[Any, ...] | None:
@@ -391,6 +410,7 @@ def device_for(
     runtime: str | None = None,
     needs: str | None = None,
     own: bool = False,
+    parent: UUID | None = None,
 ) -> UUID | Waits | None:
     """The device of the child of the locked task whose parent runs on `parent_device` (module docstring); `Waits`
     when no usable eligible device has room for it now (it waits without a device, or - `routable` False - the request
@@ -410,6 +430,7 @@ def device_for(
     `own`: the hub chose the child's program (`agent_hub.agents.choice.for_child`), whose runtime is `runtime` (None:
     the first program): the task's program is asked of no device, and the parent's device is a candidate like any
     other while its runner starts the child on that program (`parent_starts`).
+    `parent`: the parent's session, whose own program counts in a test workgroup (`_apart`).
     That is `_by_order` while the switch `child_anywhere` is on; off, the decision is `_beside_parent`'s, never `Waits`
     (module docstring)."""
     decide = _by_order if load.child_anywhere() else _beside_parent
@@ -423,6 +444,7 @@ def device_for(
         runtime=runtime,
         needs=needs,
         own=own,
+        parent=parent,
     )
 
 
@@ -437,6 +459,7 @@ def _by_order(
     runtime: str | None,
     needs: str | None,
     own: bool = False,
+    parent: UUID | None = None,
 ) -> UUID | Waits | None:
     """`device_for` while the switch `child_anywhere` is on (module docstring, rule E-92)."""
     outdated = outdated_parent(connection, task, parent_device)
@@ -445,9 +468,11 @@ def _by_order(
     # KONZEPT E-89: a parent device below the minimum runner version takes no child (it is no eligible candidate)
     old = below_minimum(connection, parent_device)
     # the parent's device only while its runner starts the child on the child's program (`parent_starts`); another
-    # device starts it from its entry of the device state, which names its program and model
-    parent_runs = parent_starts(connection, task, parent_device, runtime=runtime, needs=needs, own=own)
-    if _bound(connection, task):
+    # device starts it from its entry of the device state, which names its program and model; and never beside a parent
+    # of another program in the one VM of a test task (`_apart`)
+    apart = _apart(connection, task, parent, own=own or runtime is not None)
+    parent_runs = not apart and parent_starts(connection, task, parent_device, runtime=runtime, needs=needs, own=own)
+    if _bound(connection, task, apart=apart):
         # a child in its task's one shared VM, or of a task whose dedicated Mac the parent's device steers: no
         # independent VM placed by load (module docstring, ADR-1774 gap V5 (b), open); refused below the minimum
         # runner version and for a child whose program the parent's runner does not start (above)
@@ -486,7 +511,7 @@ def _by_order(
     # program that no other device could ever start falls back (`startable`); a child whose program the hub chose never
     # waits for it (`agent_hub.operations.register._place_chosen`)
     could = moving and (
-        (runtime is None and announced(connection, parent_device, SUBAGENT_BESIDE))
+        (runtime is None and not apart and announced(connection, parent_device, SUBAGENT_BESIDE))
         or other_mover(connection, task.wg_id, parent_device, None if own else task.id, runtime=runtime, needs=needs)
     )
     full = waiting_full(connection, task.id, parent_device) if could else None
@@ -669,6 +694,7 @@ def _beside_parent(
     runtime: str | None,
     needs: str | None,
     own: bool = False,
+    parent: UUID | None = None,
 ) -> UUID | None:
     """`device_for` while the switch `child_anywhere` is off: the decision before ML-17, unchanged, with the bookings of
     every eligible candidate read at once (`with_room`) instead of once per candidate.
@@ -688,9 +714,11 @@ def _beside_parent(
     # KONZEPT E-89: a parent device below the minimum runner version takes no child, also not as a fallback
     old = below_minimum(connection, parent_device)
     # the parent's device only while its runner starts the child on the child's program (`parent_starts`); another
-    # device starts it from its entry of the device state, which names its program and model
-    parent_runs = parent_starts(connection, task, parent_device, runtime=runtime, needs=needs, own=own)
-    if _bound(connection, task) or not announced(connection, parent_device, CAPACITY_MOVE):
+    # device starts it from its entry of the device state, which names its program and model; and never beside a parent
+    # of another program in the one VM of a test task (`_apart`)
+    apart = _apart(connection, task, parent, own=own or runtime is not None)
+    parent_runs = not apart and parent_starts(connection, task, parent_device, runtime=runtime, needs=needs, own=own)
+    if _bound(connection, task, apart=apart) or not announced(connection, parent_device, CAPACITY_MOVE):
         # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6): the child stays with its parent,
         # or, on a parent below the minimum runner version or whose runner does not start its program, is refused
         return None if old or not parent_runs else parent_device
