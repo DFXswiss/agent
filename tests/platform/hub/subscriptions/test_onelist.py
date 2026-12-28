@@ -236,9 +236,7 @@ def test_without_the_second_program_the_list_names_the_first_ones_alone(desk: An
 
 @pytest.mark.parametrize("kind", [FIRST, KIND])
 @pytest.mark.parametrize("primary", [True, False])
-def test_the_routes_by_id_serve_a_persons_record_of_either_provider(
-    desk: Any, kind: str, primary: bool
-) -> None:
+def test_the_routes_by_id_serve_a_persons_record_of_either_provider(desk: Any, kind: str, primary: bool) -> None:
     """Read, history of its limits and removal by ID, for the primary record of both providers and for a further one;
     unknown to everybody else."""
     studio = _studio(desk)
