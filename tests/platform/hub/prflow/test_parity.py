@@ -32,6 +32,7 @@ from agent_hub import features
 from agent_hub.analysis import reads
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.ids import uuid7
+from agent_hub.ghmirror import ci
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import jobs, parity, parity_led, parity_store, parity_waits, plan, routes, store
 from tests.platform.hub.conftest import FixedClock, HubDatabase
@@ -166,12 +167,12 @@ class Scene:
         self.change("head", at, old, new)
         self.owner.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", (new, self.repo))
 
-    def merge(self, at: datetime, *, green: bool = True) -> None:
-        """Merged, its light checks `green` since long before the day."""
+    def merge(self, at: datetime, *, green: bool = True, seen: datetime | None = None) -> None:
+        """Merged, its light checks `green` since long before the day; the hub saw it at once or as late as `seen`."""
         if green:
             head = self.owner.execute("SELECT head_sha FROM hub.core_pull WHERE number = 7").fetchone()[0]
             self.run(90, AT - timedelta(days=2), AT - timedelta(days=2), head=head, event="pull_request")
-        self.change("merged", at, "open", "merged")
+        self.change("merged", seen or at, "open", "merged")
         self.owner.execute(
             "UPDATE hub.core_pull SET state = 'merged', closed_at = %s, merged_at = %s WHERE repo_id = %s"
             " AND number = 7",
@@ -390,6 +391,15 @@ class Scene:
     def unmirrored(self) -> None:
         """The mirror does not know the repository."""
         self.owner.execute("DELETE FROM hub.gh_repo")
+
+    def unapplied(self, head: str = A, *, closed: bool = False, login: str | None = None) -> None:
+        """A delivery about a run of the head the mirror could not apply, until a later one of the run did."""
+        self.owner.execute(
+            "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
+            " closed_seq, head_sha, owner) VALUES (gen_random_uuid(), 'workflow_run', 11, 70, 'failed', 1, %s, %s, %s,"
+            " %s, %s)",
+            (AT, AT if closed else None, 2 if closed else None, head, login or self.login),
+        )
 
     def request(self, origin: str, at: datetime, head: str = A) -> None:
         user = origin == "api"
@@ -833,7 +843,7 @@ UNEXPLAINED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
             lambda s: s.request("merge_order", _at(1)),
             lambda s: s.merge(_at(2), green=False),
         ),
-        {("merge_request", "unexplained", "merged_not_green")},
+        {("merge_request", "unexplained", "merged_not_green"), ("merge_request", "not_judged", "merge_counted")},
     ),
     "a merge that never came": (
         OWN,
@@ -845,6 +855,15 @@ RED: dict[str, Any] = {"conclusion": "failure", "event": "pull_request"}
 """A red run of a push, and a cancelled one."""
 GONE: dict[str, Any] = {"conclusion": "cancelled", "event": "pull_request"}
 NOT_JUDGED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
+    "merge_counted": (
+        OWN,
+        _steps(
+            lambda s: s.intent("merge_request", needs_person="false"),
+            lambda s: s.run(1, _at(-20), _at(-10), **RED),
+            lambda s: s.merge(_at(2), green=False),
+        ),
+        {("merge_request", "not_judged", "merge_counted"), ("merge_request", "unexplained", "merged_not_green")},
+    ),
     "owner_not_kept": (
         OWN,
         _steps(
@@ -1879,7 +1898,7 @@ PROVEN["a merge of a head another pull request's run is at"] = (
         lambda s: s.request("merge_order", _at(1)),
         lambda s: s.merge(_at(2), green=False),
     ),
-    {("merge_request", "explained", "person_merge")},
+    {("merge_request", "not_judged", "owner_not_kept")},
 )
 PROVEN["a re-run after the pull request was handed back"] = (
     OWN,
@@ -1964,6 +1983,106 @@ PROVEN["a Review 2 ordered before the merge and never given"] = (
     ),
     {("review_2", "unexplained", "nothing_followed"), ("merge_request", "explained", "person_merge")},
 )
+PROVEN["a re-run the coordinator ordered and nobody did, before the fix that came after its wait"] = (
+    AGENT,
+    _steps(
+        lambda s: s.review(1, YESTERDAY),
+        lambda s: s.run(1, _at(-40), _at(-20), **RED),
+        lambda s: s.job("rerun", _at(-14), step="rerun"),
+        lambda s: s.job(None, _at(-13), step="rerun", reason="rerun_pending"),
+        lambda s: s.intent("ci_rerun"),
+        lambda s: s.job("fix_checks", _at(1.5)),
+        lambda s: s.job(None, _at(3), step="fixing", reason="fix_running"),
+        lambda s: s.intent("fix_checks", _at(2)),
+    ),
+    {("ci_rerun", "unexplained", "nothing_followed"), ("fix_checks", "agree", "matched")},
+)
+PROVEN["a Review 1 while the one of the head before stood"] = (
+    OWN,
+    _steps(
+        lambda s: s.job("review_1", _at(-60)),
+        lambda s: s.job(None, _at(-59), step="review_1", reason="review_running"),
+        lambda s: s.move(_at(-5)),
+        lambda s: s.intent("review_1", head=B),
+        lambda s: s.off(_at(70)),
+    ),
+    {("review_1", "unexplained", "no_intent"), ("review_1", "unexplained", "nothing_followed")},
+)
+PROVEN["a start whose second workflow ran an hour after the first one"] = (
+    AGENT,
+    _steps(
+        lambda s: s.intent("ci_dispatch"),
+        lambda s: s.run(1, _at(2), _at(9), event=None, files=AGENT_FLOWS[:1]),
+        lambda s: s.run(2, _at(90), _at(99), files=AGENT_FLOWS[1:]),
+    ),
+    {("ci_dispatch", "unexplained", "partly_followed")},
+)
+for _name, _open in (("open", {}), ("closed", {"closed": True}), ("of another owner", {"login": "invented-other"})):
+    PROVEN[f"a merge while a reason of a run is {_name}"] = (
+        OWN,
+        _steps(
+            lambda s: s.run(1, _at(-20), _at(-20), None, event="pull_request"),
+            lambda s, more=_open: s.unapplied(**more),  # type: ignore[misc]
+            lambda s: s.request("merge_order", _at(1)),
+            lambda s: s.merge(_at(2), green=False),
+        ),
+        {("merge_request", *(("unexplained", "merged_not_green") if _open else ("not_judged", "mirror_not_current")))},
+    )
+PROVEN["a re-run nothing followed, another pull request of the branch made after its hour"] = (
+    OWN,
+    _steps(
+        # sent late in its hour, which ends all the same with it
+        lambda s: s.intent("ci_rerun", AT, "claimed", mode="live", ran=_at(50)),
+        lambda s: s.run(1, _at(-20), _at(-10), **RED),
+        lambda s: s.beside(made=_at(70), closed=_at(80)),
+    ),
+    {("ci_rerun", "unexplained", "nothing_followed")},
+)
+PROVEN["a merge the hub saw once its checks were green"] = (
+    OWN,
+    _steps(
+        lambda s: s.run(1, _at(-20), _at(30), event="pull_request"),
+        lambda s: s.request("merge_order", _at(1)),
+        lambda s: s.merge(_at(2), green=False, seen=_at(60)),
+    ),
+    {("merge_request", "unexplained", "merged_not_green")},
+)
+PROVEN["a merge after two runs of one second, the older one red again"] = (
+    OWN,
+    _steps(
+        lambda s: s.run(1, _at(-60), _at(-50), **RED),
+        lambda s: s.run(1, _at(-60), _at(-30), attempt=2, **RED),
+        lambda s: s.run(2, _at(-60), _at(-40), event="pull_request"),
+        lambda s: s.request("merge_order", _at(1)),
+        lambda s: s.merge(_at(2), green=False),
+    ),
+    {("merge_request", "explained", "person_merge"), ("ci_rerun", "not_judged", "starter_not_kept")},
+)
+PROVEN["a merge that was not green, a day after its intent"] = (
+    OWN,
+    _steps(
+        lambda s: s.intent("merge_request", YESTERDAY, needs_person="false"),
+        lambda s: s.merge(_at(2), green=False),
+    ),
+    {("merge_request", "unexplained", "merged_not_green")},
+)
+PROVEN["a fix told again after the review it is not of"] = (
+    OWN,
+    _steps(
+        lambda s: s.review(1, _at(-120), result="defects"),
+        lambda s: s.intent("fix_review", _at(-119)),
+        lambda s: s.job("fix_review", _at(-118)),
+        lambda s: s.review(1, _at(-5), result="defects"),
+        lambda s: s.intent("fix_review"),
+        lambda s: s.job("fix_review", _at(20), reason="undelivered"),
+    ),
+    {
+        ("review_1", "unexplained", "no_intent"),
+        ("fix_review", "agree", "matched"),
+        ("fix_review", "explained", "coordinator_waited"),
+    },
+)
+
 EVERY = {
     **{f"agree: {name}": found for name, found in AGREEMENTS.items()},
     **{f"explained: {name}": found for name, found in EXPLAINED.items()},
@@ -1997,6 +2116,13 @@ def test_a_day_is_compared_and_its_result_reads_in_the_default_workgroup(
     listed = {(d["kind"], d["cause"]) for d in details if d["event"] == "difference"}
     assert listed == {(kind, cause) for kind, result, cause in expected if result == "unexplained"}
     assert all(d["number"] == 7 and d["head"] == A for d in details if d["event"] == "difference")
+
+
+def test_the_mirror_says_itself_which_heads_it_does_not_prove() -> None:
+    """The condition of its own answer for a commit, of which the comparison asks many at once."""
+    asked = "s.head_sha = %s"
+    assert ci.UNHELD.count(asked) == 1
+    assert ci.UNHELD.replace(asked, "s.head_sha = h.sha") in parity_store.UNSETTLED
 
 
 def test_every_entry_of_the_two_lists_has_a_scenario_and_names_its_rule() -> None:

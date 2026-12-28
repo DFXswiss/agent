@@ -178,7 +178,7 @@ def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_
     """Where the machine always waits for a reason the table may forbid the order, and only there."""
     seen = set()
     for (at, reason, own), answers in _answers(leads=True).items():
-        one = Standing(NOW, at, reason, own=own)
+        one = Standing(NOW, at, reason, None, HEAD, own)
         for (kind, shows), waits in answers.items():
             held = one.held(kind, HEAD, shows.__contains__)
             if (kind, own) == (RETRY, machine.RERUN):
@@ -199,7 +199,7 @@ def test_while_the_hub_does_not_lead_only_a_job_holds_an_order_and_nothing_is_fr
     row: so no reason explains an order, and none that is missing makes one owed."""
     given, sure = set(), set()
     for (at, reason, own), answers in _answers(leads=False).items():
-        one = Standing(NOW, at, reason, own=own)
+        one = Standing(NOW, at, reason, None, HEAD, own)
         for (kind, shows), waits in answers.items():
             if (kind, own) == (RETRY, machine.RERUN):
                 continue
@@ -215,6 +215,33 @@ def test_while_the_hub_does_not_lead_only_a_job_holds_an_order_and_nothing_is_fr
     drive = _of((0, "observe", {"reason": "turn_open"}))
     assert drive.waited("review_1", HEAD, NOW, None) is True
     assert drive.waited("review_1", HEAD, NOW, None, led=()) is None
+
+
+def test_the_coordinator_lets_go_of_a_job_with_a_row_at_a_new_head_and_of_a_reason_without_one() -> None:
+    """So a job of the head before that still stands is no word on the new head, and of a reason nobody knows."""
+    unseen = set()
+    for leads in (True, False):
+        for state, holds, later, kinds in WAITS:
+            if state.order is not None:
+                state = replace(state, order=replace(state.order, leads=leads))  # noqa: PLW2901 - the same job
+            for kind in kinds:
+                shows = {**WANTS[kind], **holds, **(WANTS[kind] if kind == "conflict" else {})}
+                before = step(facts(leads=leads, **shows), state, later)
+                after = step(facts(leads=leads, head=OTHER, **shows), before, later + MINUTE)
+                if before.order is not None:
+                    assert store._rows(before, after, extra={}, started=False)[0], (kind, before.step)
+                    assert after.order is None or after.order.head == OTHER
+                elif not store._rows(before, after, extra={}, started=False)[0]:
+                    unseen.add(before.wait_reason)
+    assert unseen >= {"turn_open", "work_running", "change_unread"}
+    given = Standing(NOW, "review_1", "review_running", None, HEAD, "review_1", NOW)
+    assert [given.held("review_1", head, leads=leads) for head in (HEAD, OTHER) for leads in (True, False)] == [
+        *(True, True),
+        *(False, None),
+    ]
+    waits = Drive((Standing(NOW, "observe", "turn_open"),))
+    assert waits.waited("review_1", OTHER, NOW + 10 * MINUTE, None) is True
+    assert waits.waited("review_1", OTHER, NOW + 10 * MINUTE, None, came=NOW + 9 * MINUTE) is None
 
 
 def _reasons(before: State, shows: dict[str, Any], later: timedelta, *, leads: bool) -> set[str]:
@@ -290,7 +317,7 @@ def test_a_job_no_session_got_holds_every_order_while_the_hub_does_not_lead(kind
 @pytest.mark.parametrize("at", ["checks", "observe", "fixing", "conflict"])
 def test_checks_that_are_green_for_long_hold_no_review_2(at: str) -> None:
     one = Standing(NOW, at, "checks_pending")
-    assert one.held("review_2", HEAD) is True
+    assert one.held("review_2", HEAD) is (True if at == "conflict" else None)
     assert one.held("review_2", HEAD, {parity_waits.LIGHT_GREEN: False}.get) is True
     green = one.held("review_2", HEAD, {parity_waits.LIGHT_GREEN: True}.get)
     assert green is (at == "conflict")  # its job stands until GitHub reports the head clean
@@ -301,7 +328,7 @@ def test_a_running_fix_holds_the_orders_the_state_of_the_head_says(reason: str) 
     """Of what no kept row says the case is not judged, and of work that may not be the fix's never explained."""
     sure = None if reason == "work_running" else True
     for (own, kind), fact in parity_waits.BESIDE_FIX.items():
-        one = Standing(NOW, "fixing", reason, own=own)
+        one = Standing(NOW, "fixing", reason, None, HEAD, own)
         asked: list[str] = []
 
         def shows(name: str, asked: list[str] = asked) -> bool:
@@ -316,7 +343,8 @@ def test_a_running_fix_holds_the_orders_the_state_of_the_head_says(reason: str) 
             assert lifted is (None if (reason, kind) == ("work_running", "review_1") else False)
         assert Drive((one,)).waited(kind, HEAD, NOW, None) is (True if fact is None and sure else None)
     # while the checks are pending again the Review 2 waits; once they are green it comes, the fix or not
-    assert Standing(NOW, "fixing", reason, own="fix_checks").held("review_2", HEAD) is (reason == "checks_pending")
+    pending = Standing(NOW, "fixing", reason, None, HEAD, "fix_checks")
+    assert pending.held("review_2", HEAD, lambda name: False) is (reason == "checks_pending")
 
 
 @pytest.mark.parametrize("kind", WANTS)
@@ -425,7 +453,13 @@ def test_a_row_stands_until_the_next_one_of_the_same_pull_request() -> None:
         (30, "checks", None),
     ]
     assert drive.at(NOW - MINUTE) is None
-    assert drive.at(NOW + 6.5 * MINUTE) == Standing(NOW + 6 * MINUTE, "review_1", None, "review_1", HEAD, "review_1")
+    assert drive.at(NOW + 6.5 * MINUTE) == Standing(
+        NOW + 6 * MINUTE, "review_1", None, "review_1", HEAD, "review_1", NOW + 5 * MINUTE
+    )
+    # what stands after its delivery keeps the head of the job and when it was given
+    kept = drive.at(NOW + 10 * MINUTE)
+    assert kept is not None
+    assert kept[3:] == (None, HEAD, "review_1", NOW + 5 * MINUTE)
     # without a job in the step a row without a reason says nothing
     assert _told(_of((0, "review_1", {}))) == [(0, "review_1", None)]
 

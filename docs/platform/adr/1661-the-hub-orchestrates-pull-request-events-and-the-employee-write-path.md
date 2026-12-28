@@ -591,10 +591,22 @@ Since #3542 it also lists since when, until when and after which wait the planne
   - The writes the hub ended as done after another one of the same Ready are the first one's case (`parity._again`): several sessions ask for one Ready within seconds.
   - Who merged is asked before every agreement: a merge a person did or ordered is `person_merge`, with an intent of the hand-over or without, and proves nothing of it; one whose origin no row names is not judged (`actor_not_kept`).
   - `merged_not_green` (`unexplained`): an ordinary pull request was merged while the kept light runs of its head were red, still going or missing, whoever merged it.
-    It comes before `person_merge` and every agreement, so such a merge never passes unnoticed, and it stays one case with the intent it ended.
-    It is not seen while the mirror is not current, where the platform runs the light checks itself (DFXswiss/backend), for a release step or a pull request on no route, and for a head of which a light run names other pull requests alone.
+    It comes before `person_merge` and every agreement, so such a merge never passes unnoticed.
+    Since #3690 it is always a case of its own on the day of the merge, and the intent it ended says nothing more (`merge_counted`, `not_judged`): one merged a day after its intent would else be in the result of neither day.
+    Since #3690 the checks are those of the time GitHub says it was merged (`parity.Merge`), not of the time the hub saw it; it counts on the day the hub saw it.
+    A merge is not judged where the mirror does not prove the light runs of its head (`mirror_not_current`, `owner_not_kept`, `state_not_kept`), whoever merged it.
+    It is not seen where the platform runs the light checks itself (DFXswiss/backend), for a release step or a pull request on no route, and for a head of which a light run names other pull requests alone.
     The comparison takes the light workflows the hub knows now, so one that did not exist at the time of the merge reads as missing.
   - The rows of the coordinator are read by task and time, page by page back to the time in question (the index `audit_org_target_action_newest`), instead of the newest 1,000 of a task; `jobs_cut` remains only where the row that stood then is more than five pages older.
+- Since #3690 every input a verdict rests on has one place in the code that all rules ask, and one that is not proven gives `not_judged`, never `explained` nor `agree` (the docstring of `agent_hub.prflow.parity`):
+  - The light checks of a head: of each run the latest attempt, then the run made last, then the higher ID, as the merge gate decides (`automerge.hubfacts.workflow_runs`).
+    While a reason is open that a delivery about a run of the head was not applied, the kept state of its runs may be an old one, so no case of them is judged (`parity_store.UNSETTLED`, the condition of `ghmirror.ci.UNHELD`).
+  - Whose a run was: from when the intent was sent until it expired, one hour after its record, however late in that hour it was sent.
+  - The runs of one start: all within one hour, those whose event or begin nobody kept included.
+  - A job of the coordinator belongs to one head and one time, through its delivery and every later reason of its step: it holds nothing of another head.
+    With its first pass at a new head the coordinator lets go of a job with a row; a reason without a job may go on without one, so one from before the head came is not proven there (`reason_not_kept`).
+  - A row that tells of a job again (`undelivered`, `session_ended`) is no new job and answers no new intent.
+  - A re-run the coordinator ordered for that red run and nobody did is a difference, whatever it waited for afterwards (`parity_waits.gave`).
 - The planner orders no Review 1 for a head that adds nothing to its base (#3633), as the coordinator gives none, and its status says `no_change_yet`.
   The intent has its name from the head alone, so it is recorded in the first pass that sees a change.
 - Limits: the mirror does not keep who started, re-ran or cancelled a run.
@@ -625,6 +637,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
   Since #3633 it also plays the coordinator's own rows for its orders: waits, hand-backs, the end of its mode and its return, orders nobody gives, refused starts after which the hub itself, somebody else or nobody starts the light checks, and runs without a kept event.
   Its hub claims a write up to ten minutes after the record, its heads are left and returned to, and it waits for a person and for an earlier pull request at once.
   `test_parity_reference.py` holds the comparison against a judge that knows the truth: in small invented worlds that may go wrong it keeps who did what and why, and says of each intent and of each step without one which results are right.
+  Since #3690 it also plays starts torn over more than an hour, other pull requests of the branch that come and go, re-runs that were ordered and never done, jobs of a head that was left, jobs told again, and merges the hub saw late or whose runs it could not apply.
   The simulation plays no draft hold by the hub and no recovery of a start; it shows that the comparison follows the planner, not that production does.
 
 ## Consequences

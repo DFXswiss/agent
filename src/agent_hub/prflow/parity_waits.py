@@ -10,6 +10,10 @@ next one of the same pull request, and `Drive.of` puts them in order as what sto
 - A reason stands until the next step, job or reason. A job is its own reason until a session gets it, however often it
   is told (`ABOUT_JOB`), and from then on the reason of its step is (`DELIVERED`). An error beside a wait (`BESIDE`)
   ends nothing.
+- A job is of one head and was given at one time, and what stands keeps both through its delivery and every later reason
+  of its step (`Standing.head`, `Standing.given`). It holds nothing of another head: with its first pass at a new head
+  the coordinator lets go of it, always with a row, so a job that still stands then is no word on that head. A reason
+  without a job may go on at a new head without a row: of that head nobody knows it (`Drive.waited`, `came`).
 - In the step `start` the coordinator has no facts of the task's newest pull request and decides none of the task's
   (`coordinator.store.step`), until that one has a row of another step.
 - A pull request it handed back or saw closed, one before its first row and every one of a task whose mode was switched
@@ -71,6 +75,8 @@ RETRY = "ci_rerun"
 """The re-run of a red light check, which a session gets as the coordinator's job `rerun` where the hub does not send
 it itself. That job is no fact and no excuse: the coordinator decided the same, and only a further attempt shows that
 it was done (`Standing.held`)."""
+RERUN = machine.RERUN
+"""That job (`gave`)."""
 ALL = frozenset({"review_1", "review_2", "fix_review", "fix_checks", "conflict", RETRY})
 """The orders of the coordinator (`parity.ORDERS` and the re-run; a test keeps both equal)."""
 BUT_CONFLICT = ALL - {"conflict"}
@@ -232,10 +238,13 @@ class Standing(NamedTuple):
     step: str
     reason: str | None = None
     job: str | None = None
-    """The job no session got yet, for `head`."""
+    """The job no session got yet."""
     head: str | None = None
+    """The head of `own`."""
     own: str | None = None
     """The job given last in this step."""
+    given: datetime | None = None
+    """When `own` was given; None where only a row that tells of it again was read."""
 
     @property
     def driven(self) -> bool:
@@ -247,15 +256,17 @@ class Standing(NamedTuple):
         """The coordinator, while it drives the pull request, gives no order of `kind` for `head` while this stands.
         `fact`: whether the head showed one of `BESIDE_FIX` all that time. None where no row says it. Once it gave the
         re-run itself nothing it waits for excuses the missing attempt (`RETRY`). `leads`: the hub led then."""
-        if kind == RETRY and machine.RERUN in (self.step, self.job):
-            return False
+        away = self.own is not None and self.head != head  # the job of another head (module docstring)
+        if away or (kind == RETRY and machine.RERUN in (self.step, self.job)):
+            return None if away and not leads else False
         if not leads:
             return self._unled(kind, head, fact)
-        pending = self.reason == machine.CHECKS_PENDING and self.step != machine.CONFLICT
-        if pending and kind == "review_2" and fact(LIGHT_GREEN):
-            return False
+        if self.reason == machine.CHECKS_PENDING and self.step != machine.CONFLICT and kind == "review_2":
+            green = fact(LIGHT_GREEN)
+            if green is not False:
+                return False if green else None
         if self.job is not None:
-            found = UNDELIVERED.get(self.job, Held(BUT_CONFLICT)) if self.head == head else FREE
+            found = UNDELIVERED.get(self.job, Held(BUT_CONFLICT))
         else:
             always, in_step = FORBIDS.get(self.reason or "", (FREE, {}))
             found = in_step.get(self.step, always)
@@ -275,7 +286,7 @@ class Standing(NamedTuple):
         """`held` while the hub does not lead (module docstring): a job no session got yet holds every order of its
         head, and a delivered one what it holds in the table but `UNLED`. No reason is asked, and nothing is free."""
         if self.job is not None:
-            return True if self.head == head else None
+            return True
         if self.own is None or (self.own, kind) in UNLED:
             return None
         return self._replace(reason=DELIVERED.get(self.step)).held(kind, head, fact) or None
@@ -387,19 +398,23 @@ class Drive:
         fact: Said = _unsaid,
         *,
         led: Led = ALWAYS,
+        came: datetime = EVER,
     ) -> bool | None:
         """The kept rows forbid an order of `kind` for `head` in each of the `periods` from `since` to `until`, without
         a gap from at most a pass after its begin to its end: who starts to drive the pull request again decides anew,
         and while nobody does nobody owes the order. None where no row says it at some time. `fact`: what the head
-        showed meanwhile; `led`: when the hub led. Each part of a time counts for itself."""
+        showed meanwhile; `led`: when the hub led; `came`: since when the pull request was at `head`, before which a
+        reason without a job said nothing of it. Each part of a time counts for itself."""
         said: set[bool | None] = set()
         for first, last in self.periods(since, until):
             for one, end in self._spans():
                 began, over = max(one.at, first), min((at for at in (end, last) if at is not None), default=None)
                 if over is not None and (over <= began or (over <= first + PASS and over != last)):
                     continue  # of another time, or over before the pass that decides
+                old = one.own is None and one.at < came
                 for start, stop, leads in _parts(led, began, over):
-                    said.add(one.held(kind, head, partial(fact, since=start, until=stop), leads=leads))
+                    held = one.held(kind, head, partial(fact, since=start, until=stop), leads=leads)
+                    said.add(None if held and old else held)
         return False if False in said else None if None in said else True
 
     def cleared(self, times: Iterable[datetime]) -> Drive:
@@ -409,7 +424,7 @@ class Drive:
         for at in times:
             last = self.at(at)
             if last is not None and last.step == machine.CONFLICT and self.at(at + PASS) == last:
-                found.append(Standing(at + PASS, last.step))
+                found.append(Standing(at + PASS, last.step))  # without its job
         return Drive(tuple(_latest(found)), self.whole)
 
 
@@ -427,6 +442,18 @@ def together(drives: Iterable[Drive]) -> Drive:
             found.append(newest._replace(at=at))
         last = newest
     return Drive(tuple(found))
+
+
+def gave(drives: Iterable[Drive], job: str, head: str, since: datetime, until: datetime | None) -> bool | None:
+    """One of the coordinators gave `job` for `head` from `since` to `until`, whatever stood after it. None where one
+    may have: a row tells of the job again and no row says since when, or not every row of that time was read."""
+    kept = list(drives)
+    own = [one for drive in kept for one in drive.stood if (one.own, one.head) == (job, head)]
+    times = [one.given for one in own if one.given is None or one.given >= since]
+    if any(at is not None and (until is None or at < until) for at in times):
+        return True
+    unread = together(kept).periods(since, until, unread=True)
+    return None if unread or None in times else False
 
 
 def _places(known: Iterable[int], shared: Iterable[int]) -> list[int]:
@@ -464,13 +491,15 @@ def _numbered(step: str, number: int, newest: int, beside: set[int], handed: set
 
 def _next(last: Standing | None, row: Row) -> Standing:
     """What stands after `row` of the pull request."""
-    own = last.own if last is not None and last.step == row.step else None
     if row.reason in ABOUT_JOB or row.job is not None:
-        return Standing(row.at, row.step, None, row.job, row.head, row.job)
-    reason = row.reason
-    if reason is None and own is not None:  # the job was delivered
-        reason = DELIVERED.get(row.step)
-    return Standing(row.at, row.step, reason, own=own)
+        same = last is not None and (last.own, last.head) == (row.job, row.head)
+        known = last.given if last is not None and same else None
+        given = known if row.reason in ABOUT_JOB else row.at
+        return Standing(row.at, row.step, None, row.job, row.head, row.job, given)
+    if last is None or last.own is None or last.step != row.step:
+        return Standing(row.at, row.step, row.reason)
+    reason = row.reason or DELIVERED.get(row.step)  # without one the job was delivered
+    return last._replace(at=row.at, reason=reason, job=None)
 
 
 def _latest(found: Iterable[Standing]) -> Iterable[Standing]:

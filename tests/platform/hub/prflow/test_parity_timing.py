@@ -64,6 +64,7 @@ SEEDED = (
     "hub.gh_pull",
     "hub.gh_pull_event",
     "hub.gh_workflow_run",
+    "hub.gh_sync_reason",
     "hub.merge_request",
     "hub.pr_fix",
     "hub.audit",
@@ -245,6 +246,14 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
             " FROM generate_series(0, %s::integer) h, generate_series(1, 26) k",
             (now, now, now, 10 * HEADS),
         )
+        # reasons of each head, of which each tenth is open, and of the same number of other heads
+        run(
+            "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
+            " closed_seq, head_sha, owner) SELECT gen_random_uuid(), 'workflow_run', n, 70, 'failed', 1, %s,"
+            " CASE WHEN n %% 10 = 0 THEN NULL ELSE %s::timestamptz END, CASE WHEN n %% 10 = 0 THEN NULL ELSE 2 END,"
+            f" {_sha('n / 10 %% %s')}, 'dfxswiss' FROM generate_series(1, %s::integer) n",
+            (now, now, 2 * HEADS, 100 * ROWS),
+        )
         run(
             "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
             " idempotency_key, state, merge_sha, created_at, updated_at, ended_at)"
@@ -334,6 +343,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("pull requests of the task", parity_store.LINKS, (repo, TASK, most), ROWS),
         ("auto-fix orders", parity_store.FIXES, (pull_id, most), ROWS),
         ("GitHub's events", parity_store.MIRRORED, (70, NUMBER, "dfxswiss", most), ROWS),
+        ("heads with a reason", parity_store.UNSETTLED, (heads, 70, "dfxswiss", most), parity_store.HEADS),
         ("workflow runs", parity_store.RUNS, (70, heads, "dfxswiss", light, most), 6 * parity_store.HEADS),
         ("other pull requests", parity_store.OTHERS, (70, heads, "dfxswiss", NUMBER, most), parity_store.HEADS - 1),
         ("merged requests", parity_store.MERGED, (ORG, REPO, NUMBER, most), ROWS),
