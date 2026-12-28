@@ -2854,8 +2854,8 @@ the look of Claude Code started locally.
   Where no line begins in view, the line that fills it stays.
   When the line that begins above the view and reaches into it changes itself (the person opens a part of it, or its
   text grows), that line stays instead until the next scroll, so what is opened comes in below the control.
-  The browser's scroll anchoring holds
-  them; for a browser without it (Safari before 27) the windowed list's `ScrollKeeper` holds the first line in view
+  The browser's own scroll anchoring is off there (`overflow-anchor: none`; Safari before 27 has none), so
+  the client alone holds the lines, the same way in every browser: the windowed list's `ScrollKeeper` holds the first line in view
   when the rows change (not the session's header above it, below which the older lines come in; KOR-35 point 3,
   changed by the same pull request), and `useFollowEnd` notes the first line that begins in view and its place on every
   scroll and scrolls it back when the content changes or changes its size.
