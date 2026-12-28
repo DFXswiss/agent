@@ -17,6 +17,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as notices
 from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub.coordinator.test_coordinator import (
+    HEAD,
     NUMBER,
     REPO,
     _driver,
@@ -473,6 +474,23 @@ def test_a_job_ends_the_turn_only_where_nothing_goes_on_after_it() -> None:
         assert "end your turn" not in found.replace(texts.PARALLEL, "").replace(texts.MID_TURN, "")
         assert found.count(texts.END_BESIDE) == len(jobs)
         assert found.endswith(texts.MID_TURN if mid else texts.SEVERAL_END)
+
+
+def test_no_step_of_a_job_beside_others_ends_the_turn() -> None:
+    """The steps as they are rendered, each beside another job and in a prompt that comes into work."""
+    order = machine.Order(id=UUID(int=1), kind="rerun", head=HEAD, at=datetime(2026, 12, 28, tzinfo=UTC), leads=True)
+    jobs = [
+        replace(order, runs=((5, 1),)),
+        replace(order, kind="fix_checks"),
+        replace(order, kind="conflict", reason=machine.MERGE_UNKNOWN),
+        replace(order, kind="conflict"),
+    ]
+    rendered = [texts.text(job, REPO, 7) for job in jobs]
+    assert ["end this job" in job for job in rendered[:3]] == [True] * 3
+    for job in rendered:
+        for beside, mid in (([job, rendered[-1]], False), ([job], True)):
+            found = texts.prompt(beside, parallel=True, mid=mid)
+            assert "end your turn" not in found.replace(texts.PARALLEL, "").replace(texts.MID_TURN, "")
 
 
 def test_a_prompt_holds_as_many_jobs_as_fit() -> None:

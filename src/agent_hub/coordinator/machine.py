@@ -1642,6 +1642,8 @@ def _offered(facts: Facts, state: State, order: Order, now: datetime, make_id: M
         session_id=None,
         woken=None,
         overdue=False,
+        parked=False,
+        waited=False,  # the turn the job before waited for says nothing of the one this job reaches
         mid=False,
         told=0,
         starts=0,
