@@ -6,8 +6,13 @@ names no pointer (03-api.md section 1); it is asked once more without it, and it
 one place that knows it: `program_records` of an organization become rows and sealed records beside the others, its KAS
 login goes into `kas`, the user's own login of the second provider comes from `GET /v1/me/credentials/{kind}`, and the
 source `program` of the figures is `record`. What such a hub does not say is null in the same field, never missing.
-The rows of both providers stand in the one order, the newest change first (`_newest_first`), and what that login needs,
-which such a hub names in its figures alone, is taken from there for the callers that show it (`mine` with `figures`).
+The rows of both providers stand in the one order, the newest change first (`_newest_first`), by the hub's own time of
+the change. That login's stands in `GET /v1/me/credentials` alone (`_own_changed`), an organization's in its item. Where
+such a hub names none - its answer cannot be read, or an organization's item is the record alone -, the time the record
+was signed stands for it: the nearest one known, which is too early for a record that was stored late. When a login of
+the second provider was first stored it names nowhere, so `created_at` is that time as well.
+What that login needs, which such a hub names in its figures alone, is taken from there for the callers that show it
+(`mine` with `figures`).
 
 A subscription is read, written and removed by its ID (`fetch`, `store`, `discard`). The user's own login of the second
 provider is the one exception, kept in this module: a hub before this form serves it under `/v1/me/credentials/{kind}`
@@ -35,7 +40,8 @@ FIRST_PROVIDER = "claude"
 """The provider of the records of `CLAUDE_KIND`, for a hub that names none."""
 SECOND_PROVIDER = "openai"
 """The provider of the records of `PROGRAM_KIND`, for a hub that names none."""
-SECOND_PATH = f"/v1/me/credentials/{PROGRAM_KIND}"
+CREDENTIALS = "/v1/me/credentials"
+SECOND_PATH = f"{CREDENTIALS}/{PROGRAM_KIND}"
 BY_KIND = "by_kind"
 """The mark of an answer of `fetch` that came from `SECOND_PATH`: this hub knows the record by its kind alone."""
 UNREAD = "need_code"
@@ -89,7 +95,8 @@ def _first(row: dict[str, Any]) -> dict[str, Any]:
 
 def _second(item: dict[str, Any], owner: str) -> dict[str, Any]:
     """A record of the second provider of an older hub as a row; what the row does not name is its header's. A hub that
-    names no `primary` lists the primary one alone."""
+    names no `primary` lists the primary one alone; without the hub's time of the change it is the header's (module
+    docstring)."""
     header = _header(item)
     signed = header.get("ts")
     row = {
@@ -122,6 +129,17 @@ def _own_second(account: Account) -> dict[str, Any] | None:
         return None
 
 
+def _own_changed(account: Account) -> dict[str, Any]:
+    """`updated_at` of the user's own login of the second provider as an older hub names it in its list of the user's
+    records; nothing when it cannot be read, which only costs the place in the order (module docstring)."""
+    try:
+        listed = rows_of(account.call("GET", CREDENTIALS), "credentials")
+    except PlatformError:
+        return {}
+    changed = next((item.get("updated_at") for item in listed if item.get("kind") == PROGRAM_KIND), None)
+    return {"updated_at": changed} if isinstance(changed, str) else {}
+
+
 def _need_in(figures: Callable[[], dict[str, Any]], record_id: str) -> dict[str, Any]:
     """What the own login of the second provider needs, as an older hub's figures name it: `need`, or `UNREAD` with the
     code when they cannot be read, so a refused login never passes for one that needs nothing."""
@@ -145,7 +163,7 @@ def mine(account: Account, figures: Callable[[], dict[str, Any]] | None = None) 
     rows = [_first(row) for row in rows_of(answer, "subscriptions")]
     found = _own_second(account)
     if found is not None:
-        second = _second(found, account.user_id)
+        second = _second({**found, **_own_changed(account)}, account.user_id)
         if figures is not None:
             second.update(_need_in(figures, second["id"]))
         rows = _newest_first([*rows, second])

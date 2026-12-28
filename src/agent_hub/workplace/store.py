@@ -2,11 +2,11 @@
 part; ADR-1774 V1, V3 and V4, ADR-2020 D-2020-13 and D-2020-14; the owner's E-78 sharpening of 2026-12-22: "alle VM
 muessen austauschbar sein, es muss vollstaendig egal sein auf welchem geraet die vm laeuft").
 
-Behind the switch `work_vm_anywhere` (`agent_hub.features.WORK_VM_ANYWHERE`, off in every environment until the calls
-can reach a placed VM) a work start of kind `work` - the work VM and the browser VM of a session, a subagent's as well
-- is no longer bound to the session's device. The hub judges every eligible device of the task's workgroup with the
-same checks, the session's own device as one candidate among the others (`admit`), and places the start on the first
-device by the occupancy order of ADR-1452 that has room: one row of `hub.work_placement` (migration
+Behind the switch `work_vm_anywhere` (`agent_hub.features.WORK_VM_ANYWHERE`, its environments in
+`src/agent_hub/features.json`) a work start of kind `work` - the work VM and the browser VM of a session, a subagent's
+as well - is no longer bound to the session's device. The hub judges every eligible device of the task's workgroup with
+the same checks, the session's own device as one candidate among the others (`admit`), and places the start on the
+first device by the occupancy order of ADR-1452 that has room: one row of `hub.work_placement` (migration
 `20261222222426_work_placement`), and the ticket's grant names that device, which books its RAM and disk there like
 every grant. No session or task moves to place one of its VMs (ADR-1774 section 3): `rebalance.consider` is not called
 on this path. The module stands on its own: it reads and writes only `hub.work_start`, `hub.work_placement` and what
@@ -61,6 +61,9 @@ keys the source reads from its own verified logs) and have a known class. Every 
   A stop of a placement that is stopped already gives up a resume the hub may not have got yet, so it names the attempt
   anew as well, without a resume (`GIVEN_UP_SQL`): that resume starts nothing when it arrives later, also when the
   target was offline in between or the source forgot at its restart that it had asked.
+- A target whose runner restarted serves no call of before, since only the former runner knew which calls ran. When it
+  had stopped the VM itself by then (idle), it reports `stopped`: `running` becomes `stopped` as by `stop`, `kept_until`
+  counts from the report, and the source, which learns it from its next poll, resumes the disk under a new call key.
 - A target that no longer has the disk reports `ended`, which ends the placement.
 - A resume never moves to another device, although a start may take any (rule E-92): the disk is on this one.
 - The job `workplace.kept` (`agent_hub.workplace.jobs`) ends a stopped placement once `kept_until` passed, its session
@@ -119,7 +122,7 @@ from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import CLASSES, memory_mib
 
 Connection = Any
-EVENTS = frozenset({"accepted", "refused", "alive", "started", "ended"})
+EVENTS = frozenset({"accepted", "refused", "alive", "started", "stopped", "ended"})
 REASON_CANCEL = frozenset({"released", "stopped", "session_ended", "task_closed", "restart"})
 """Why the source ends its placement (`cancel`): the VM's release or stop, the end of its session or task, or the
 source's restart."""
@@ -582,8 +585,9 @@ def report(  # noqa: PLR0911, PLR0912 - each event, and a placement whose source
     """The target's report of a placement (module docstring): `{state}` after it. A report of a placement that ended
     changes nothing and answers its state, so the target deletes the VM; a report of another device is `404
     not_found`. A stopped placement answers `stopped`, so the target ends the VM and keeps its disk; it ends when the
-    target reports the disk gone (`ended`). A report of an older attempt (`resumed_at`, module docstring) changes
-    nothing and answers `stopped` until the placement ended."""
+    target reports the disk gone (`ended`). `stopped` of a running placement stops it as its source's `stop` does
+    (module docstring, "A stopped VM keeps its disk"). A report of an older attempt (`resumed_at`, module docstring)
+    changes nothing and answers `stopped` until the placement ended."""
     if event not in EVENTS:
         raise HubError("request_invalid")
     served(now)
@@ -599,6 +603,11 @@ def report(  # noqa: PLR0911, PLR0912 - each event, and a placement whose source
         return _cancelled(db, found, gone, now)
     if found.kept_until is not None and event != "ended" and settle(db, found, now) is None:
         return {"state": STOPPED}  # the resume is over: whatever its target did, the VM must not run
+    if event == STOPPED:
+        if found.state != "running":
+            raise HubError("request_invalid")  # a start that is still going on is refused, never stopped
+        _stopped(db, found.id, now + timedelta(seconds=keep_seconds(db, found.target)), reason)
+        return {"state": STOPPED}
     lease = now + ATTEMPT_LEASE
     if event == "accepted":
         if found.state == "placed":

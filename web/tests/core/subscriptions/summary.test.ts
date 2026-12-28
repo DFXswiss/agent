@@ -30,7 +30,6 @@ import {
   summaryTarget,
   SUMMARY,
   type Variant,
-  withFiles,
   withoutLead,
   withPreview,
 } from '../../../src/core/subscriptions/summary';
@@ -910,24 +909,6 @@ describe('what the page shows', () => {
         row(id(9)),
       ]),
     ).toEqual([id(1), id(2), id(3), id(9)]);
-  });
-
-  it('adds the token files of the summary to the records for "Needs your decision"', () => {
-    const records = [row(id(1))];
-    expect(withFiles(records, null)).toEqual(records);
-    const summary = parseSummary(
-      answer(
-        NOW,
-        variant(NOW, [
-          account(id(1)),
-          account('operator:x', { source: 'operator', entry: entry('x', { readable: false }) }),
-        ]),
-      ),
-    );
-    expect(withFiles(records, summary).map((found) => [found.key, found.status])).toEqual([
-      [id(1), 'logged_in'],
-      ['operator:x', 'login_needed'],
-    ]);
   });
 
   it('joins a subscription of the second provider with its row as every record, and leaves an unlisted one out', () => {

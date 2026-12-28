@@ -54,6 +54,8 @@ The target starts the command only after `started` with a fresh token answers `g
 The hub judges a lease only once it has had signs of its devices (heartbeats and frames on their sockets, the requests of placed runs) without a gap of more than 20 s for one whole lease.
 After a restart, or after its devices could not reach it, it waits one lease before it judges any target silent, so a run goes on while the hub is away (E-78); a target reports its lease from the first moment, also while its VM starts.
 A lease that runs out after the start ends the attempt `lost`, and the run is never started again; a repeated `accepted` of a running attempt (a target that lost its run) never renews that lease.
+A hub that answers the source no more, because its switch `placed_test_runs` went off or it closed the ticket, ends the run the same way: `error` with `vm_lost`, once the source sent the target the whole workspace or heard of the start, and also when it cannot know (after its own restart).
+Only a run whose command cannot have started fails retryable, and its next attempt then runs on the session's own device.
 A restarted target never starts an attempt again that runs; it goes on with the job of one whose VM still runs, and its reports `alive` renew the lease as before (amended by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md) point 9).
 
 ### 4. The stream: frames on the devices' own sockets, kept nowhere (rules E-67, E-87)
@@ -128,7 +130,7 @@ Verified on a work VM (PostgreSQL 16), no production device involved:
 
 Required and not verified here: a run between two physical devices with real VMs through a deployed hub, and the platform's own CI on the pull request.
 
-The switch `placed_test_runs` (`agent_hub.features.PLACED_TEST_RUNS`, the owner's decision A of 2026-12-22) holds all of this: it ships off in `dev`, `stg` and `prd` (`src/agent_hub/features.json`).
+The switch `placed_test_runs` (`agent_hub.features.PLACED_TEST_RUNS`, the owner's decision A of 2026-12-22) holds all of this; its environments are in `src/agent_hub/features.json`.
 Off, nothing of the placement runs and the hub behaves as before this decision: `GET /v1/device/state` names no `run_placements`, so every runner keeps its test runs on its own path; a work start of the kind `run` is `request_invalid` (a close is still answered).
 The report and the cancel are no route, and the device socket admits no end of a run's stream (`tests/platform/hub/capacity/test_run_placement_switch.py`).
 Four reads keep their clause of placed runs, on no rows while the switch is off, the first two of them the disk reservations' subquery of live attempts and the work start's filter of placed run tickets.
@@ -167,7 +169,8 @@ Decision:
      In single test runs of 2026-12-27 34 of 368 requests over 100 ms, slowest 513.4 ms, one request of 116.0 ms and one `COMMIT` of 579.3 ms.
    - [V7](../hub-call-inventory/V7.md), `POST /v1/tasks`: the entry holds no production value.
      In single test runs one `COMMIT` of 150.6 ms on 2026-12-26 and one of 107.3 ms on 2026-12-27.
-   - [V66](../hub-call-inventory/V66.md), the report and the cancel of a placed run: no production value, because the switch is off everywhere.
+   - [V66](../hub-call-inventory/V66.md), the report and the cancel of a placed run: the entry holds no production value.
+     The two routes exist only while the switch `placed_test_runs` is on (its environments in `src/agent_hub/features.json`); the acceptance run of point 2 is the condition for switching it on.
      In a single test run of 2026-12-19 one cancel of 111.2 ms; in the run measured with #2845, on a small scene, the slowest report took 17.5 ms.
 4. No repair of these overruns is planned, by the owner's instruction; that is the answer to who repairs an ignored row of these calls.
 5. The rows of these calls in `docs/platform/measurements/response-times.csv` are within the bound today and carry no ignore entry, because that list measures the hub of the tests, not production.

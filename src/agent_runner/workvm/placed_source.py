@@ -33,10 +33,11 @@ that the placement ended.
   A start given up before its VM had a record keeps that end in `runner.workvm_placement_end` instead (`_give_up`).
 - **Pass** (`settle`, the daemon task `workvm_placed`): tells the hub again what it did not take, finds the placed VMs
   of the record again after a restart, asks the hub how each placement stands (the poll of its closed ticket) and ends a
-  VM whose placement ended, a stopped one as well (its keep time passed, for example). Then it reports every placement
-  this device still holds (`_report`), one call per device: the hub ends a running placement this device no longer
-  knows, after a crash before its record was written or after the loss of its store. Only a device that announces
-  `work.placed` reports.
+  VM whose placement ended, a stopped one as well (its keep time passed, for example). A VM that runs here and whose
+  target reported it stopped, after a restart there, is stopped here too (`_follow_stop`). Then it reports every
+  placement this device still holds (`_report`), one call per device: the hub ends a running placement this device no
+  longer knows, after a crash before its record was written or after the loss of its store. Only a device that
+  announces `work.placed` reports.
 
 A hub without the switch `work_vm_anywhere`, or before it, never answers `placed`, and nothing here runs."""
 
@@ -729,12 +730,23 @@ class PlacedSource:
             self.log(f"runner.workvm placed_adopted workvm_id={vm.id} placement={vm.remote_placement}")
         if not await records.session_live(self.db, vm.requested_by):
             return "session_ended"  # the hub ends a placement with the session it was made for
-        state = await self._state(vms.deps.start_request, vm)
+        standing = await self._standing(vms.deps.start_request, vm)
+        state = self._end_of(standing)
         if state is None:
+            if standing is not None and standing[0] == STOPPED:
+                await self._follow_stop(vms, vm)
             return None
         self.over[str(vm.remote_placement)] = state
         self._silent(vms, vm, state)
         return "failed"
+
+    async def _follow_stop(self, vms: WorkVms, vm: WorkVm) -> None:
+        """The hub holds the placement of the running VM `stopped`: its target had stopped the VM and restarted, and
+        serves no call of before. The VM stops here as well, so the next call resumes it. Not one that this device
+        stopped itself while the hub answered, resumed since or not."""
+        current = await records.get(self.db, vm.id)
+        if current is not None and current.state == RUNNING and current.remote_resumed_at == vm.remote_resumed_at:
+            await vms.stop(vm, reason="failed")
 
     def _silent(self, vms: WorkVms, vm: WorkVm, state: str) -> None:
         """The placement ended: nobody answers there, so the browser and the test run of the VM do not ask it either."""
@@ -743,7 +755,12 @@ class PlacedSource:
 
     async def _state(self, send: Callable[[Mapping[str, Any]], Awaitable[Any]] | None, vm: WorkVm) -> str | None:
         """How the hub says the VM's placement ended; None while it runs, and while the hub gives no word."""
-        state, reason = await self._standing(send, vm) or (None, None)
+        return self._end_of(await self._standing(send, vm))
+
+    @staticmethod
+    def _end_of(standing: tuple[str, str | None] | None) -> str | None:
+        """The end the hub's word names, None for every other word."""
+        state, reason = standing or (None, None)
         return f"state={state} reason={reason}" if state in ENDED else None
 
     async def _standing(
