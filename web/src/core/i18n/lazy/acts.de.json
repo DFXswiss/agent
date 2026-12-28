@@ -10,7 +10,7 @@
   "role.maintain": "Verwalten",
   "role.admin": "Administrator",
   "role.unread": "Noch nicht gelesen",
-  "right.unconnected": "Dein GitHub-Konto ist nicht verbunden.",
+  "right.unconnected": "Kein eigenes GitHub-Konto von dir ist verbunden. Ein Release braucht keines.",
   "right.unproven": "GitHub hat das verbundene Konto nicht als deines bestätigt: Der zentrale Ausführer der Plattform ist nicht erreichbar, oder GitHub lehnt die gespeicherte Anmeldung ab. Lade die Seite neu oder verbinde das Konto neu.",
   "connect": "GitHub-Konto verbinden",
   "right.waiting": "Der Hub liest dein Recht auf GitHub im Hintergrund; das dauert bis zu zwei Minuten.",

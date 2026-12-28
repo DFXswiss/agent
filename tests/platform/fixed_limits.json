@@ -2892,7 +2892,8 @@
   "src/agent_hub/automerge/hubdecide.py": {
    "ASKED_LIMIT": "size",
    "SCAN_LIMIT": "size",
-   "TRIED_MAX": "size"
+   "TRIED_MAX": "size",
+   "TRIED_PULLS_MAX": "size"
   },
   "src/agent_hub/coordinator/carry.py": {
    "MAX_FILES": "external"
@@ -3408,9 +3409,6 @@
   },
   "src/agent_hub/automerge/release_hold.py": {
    "(RULE + re.sub('[^a-z_]', '_', unknown[0].lower()))[:40]": "size"
-  },
-  "src/agent_hub/automerge/ignores.py": {
-   "sha256(f'{reason} {row}'.encode()).hexdigest()[:32]": "size"
   },
   "src/agent_hub/prflow/cistatus.py": {
    "_CODE.sub('_', error.code.lower())[:40]": "size",

@@ -10,6 +10,9 @@ the job runs as the switched-off hub's job would (`_context`).
 from __future__ import annotations
 
 import threading
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -17,6 +20,7 @@ from typing import Any
 import pytest
 
 from agent_hub.capacity import starts
+from agent_hub.db.pool import transaction
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.jobs.runner import Job
 from agent_hub.workplace import jobs
@@ -228,3 +232,37 @@ def test_a_pass_works_in_bounded_steps(scene: Moves, monkeypatch: pytest.MonkeyP
     assert [jobs.switched_off(_context(scene, OFF)) for _ in range(3)] == [2, 1, 0]
     for session in sessions:
         assert placements(scene, session) == [(scene.room.id, "cancelled", jobs.REASON)]
+
+
+def test_a_step_sends_each_of_its_statements_once_however_many_tickets_it_takes(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two full steps of two tickets each - three running placements and an unstarted one whose source fell silent -
+    and the step that finds none left: the tickets are read once per step, and every full step ends its placements and
+    gives the grants of its tickets back with one statement each (ADR-1191 section 3), never one per ticket."""
+    sessions = [_running(scene)[0] for _ in range(3)]
+    unstarted, _placement = _placed(scene)
+    _silent(scene, unstarted, jobs.SILENT)
+    assert _ticket(scene, unstarted) == [(False, scene.room.id)]
+    steps: list[Counter[str]] = []
+
+    @contextmanager
+    def counted(pool: Any) -> Iterator[Any]:
+        sent: Counter[str] = Counter()
+        steps.append(sent)
+        with transaction(pool) as opened:
+
+            def execute(statement: str, values: Any) -> Any:
+                sent[statement] += 1
+                return opened.execute(statement, values)
+
+            yield SimpleNamespace(execute=execute)
+
+    monkeypatch.setattr(jobs, "transaction", counted)
+    monkeypatch.setattr(jobs, "STEP", 2)
+    assert jobs.switched_off(_context(scene, OFF)) == 4
+    full = {jobs.TICKETS: 1, jobs.END_PLACEMENTS: 1, jobs.GIVE_BACK: 1}
+    assert steps == [full, full, {jobs.TICKETS: 1}]
+    for session in (*sessions, unstarted):
+        assert placements(scene, session) == [(scene.room.id, "cancelled", jobs.REASON)]
+    assert _ticket(scene, unstarted) == [(False, None)]  # open, without its grant

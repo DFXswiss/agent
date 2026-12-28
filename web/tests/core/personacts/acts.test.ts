@@ -18,10 +18,11 @@ import {
   askPull,
   loadActs,
   loadRuns,
-  nameAccount,
+  nameAccountId,
   openConditions,
   type Order,
   orderAct,
+  readAccount,
   PERSON_ACT,
   PROOF_MS,
   proveAccount,
@@ -374,21 +375,28 @@ describe('the account', () => {
   it('is named from the sealed record of the person, by its number alone', async () => {
     const t = await taskWorld();
     await connectAccount(t);
-    expect(await nameAccount(t.context)).toBe(42);
+    expect(await readAccount(t.context)).toEqual({ id: 42, login: 'octo-cat' });
+    expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(0);
+    await nameAccountId(t.context, 42);
     expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]);
     expect(JSON.stringify(t.client.calls)).not.toContain('gho_');
   });
 
-  it('is none without a connection, and an unreadable record names nothing', async () => {
+  it('is none of the person where an operator installed it', async () => {
     const t = await taskWorld();
-    expect(await nameAccount(t.context)).toBeNull();
+    await connectAccount(t, 'operator');
+    expect(await readAccount(t.context)).toBeNull();
+  });
+
+  it('is none without a connection, and an unreadable record is an error', async () => {
+    const t = await taskWorld();
+    expect(await readAccount(t.context)).toBeNull();
     t.client.on(ROUTE, () => {
       throw new HubError('unavailable', 503);
     });
-    await expect(nameAccount(t.context)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(readAccount(t.context)).rejects.toMatchObject({ code: 'unavailable' });
     t.client.on(ROUTE, () => 'junk');
-    await expect(nameAccount(t.context)).rejects.toBeDefined();
-    expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(0);
+    await expect(readAccount(t.context)).rejects.toBeDefined();
   });
 });
 

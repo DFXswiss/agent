@@ -10,7 +10,7 @@ clients); the device's answers are outbox items as the runner of step 2 sends th
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -28,6 +28,7 @@ from agent_hub.config import load_config
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.db.pool import transaction
 from agent_hub.failover import sweep, watchdog
+from agent_hub.http import timing
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.operations import placement
 from agent_hub.outbox import handlers_session
@@ -2891,3 +2892,59 @@ def test_a_pick_reads_every_ranked_candidate_in_one_batch_without_the_task_and_t
     assert batches == [(["dev-a", "dev-b", "dev-c"], now, "task-moved")]
     assert room.pick(cast(Any, None), chosen, now, prefer="dev-c") == targets[2]
     assert batches[1] == (["dev-c", "dev-a", "dev-b"], now, "task-moved")
+
+
+FULL_MOVE_MIB = ROOM["memory_free_mib"] + 1
+"""The need of a move that leaves its target no room: more than the free RAM of a device with `ROOM`."""
+PICKER = "capacity.rebalance"
+TASK_ROW = "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
+
+
+def _pick_statements(moves: Moves, monkeypatch: pytest.MonkeyPatch, chosen: room.Plan) -> tuple[Any, int]:
+    """The answer of one pick of `chosen` in a transaction of its own under the audit lock, as the job makes it, and
+    how many statements the pick sent, by the hub's own figures (`agent_hub.http.timing`)."""
+    figures = timing.Timings()
+
+    def sent() -> int:
+        return sum(item.count for item in figures.snapshot().statements if item.owner == f"job {PICKER}")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(timing, "TIMINGS", figures)
+        with timing.attributed(PICKER), transaction(moves.desk.hub.pool) as connection:
+            connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            before = sent()
+            answer = room.pick(connection, chosen, moves.now())
+            return answer, sent() - before
+
+
+def test_the_statements_of_a_pick_grow_with_neither_its_candidates_nor_the_moves_booking_them(
+    moves: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`room.pick` sends the same number of statements for two candidates booked by two moves as for four booked by
+    four. Every candidate is booked full, so each pick weighs all of them and answers None: a read per candidate or
+    per moving task anywhere below the pick would send more for the larger plan."""
+    others = tuple(moves.device() for _ in range(3))
+    task, _session = moves.task(away=others)
+    booking = [moves.task(away=others)[1] for _ in range(4)]
+    with moves.desk.hub.pool.connection() as connection:
+        found = connection.execute(TASK_ROW, (task,)).fetchone()
+        assert found is not None
+        source = room.device(connection, moves.short.id, moves.now())
+        online = moves.context.config.device_online_seconds
+        many = room.plan(connection, TaskRow(*found), source, moves.now(), online)
+    assert {item.device_id for item in many.candidates} == {moves.room.id, *(device.id for device in others)}
+    for session, candidate in zip(booking, many.candidates, strict=True):
+        moves.desk.execute(
+            "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_closed_at = NULL,"
+            " release_need_mib = %s, release_cut = false WHERE id = %s",
+            candidate.device_id,
+            moves.now(),
+            FULL_MOVE_MIB,
+            session,
+        )
+    few = replace(many, candidates=many.candidates[:2], judged=many.judged[:2])
+    answer, statements = _pick_statements(moves, monkeypatch, few)
+    assert answer is None
+    assert statements > 0
+    assert _pick_statements(moves, monkeypatch, few) == (None, statements)
+    assert _pick_statements(moves, monkeypatch, many) == (None, statements)

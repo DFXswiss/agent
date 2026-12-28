@@ -303,6 +303,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("device_request_binding_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
+            # the free percentages of the fleet's stored steps (E-101, migration 20261228174450_fleet_step_free)
+            ("fleet_device_step_free",),
+            ("fleet_platform_step_free",),
             # the held requests and the newest hour of the GitHub identities (ADR-1914, migration
             # 20261227150750_github_quota_shares)
             ("github_quota_kept",),

@@ -58,8 +58,8 @@ base `main` and head (`merging.requests`, origin `release`, the approving person
 `merge_request_id`), and the request is `ordered`; with fewer it stays `open` and another allowlisted key may approve.
 
 The approval that orders the merge also releases the sealed device request `review` of its body, in the same
-transaction, to the central executor: the approving person's GitHub approval of exactly this commit through their own
-account (ADR-1821 section 7, `review`).
+transaction, to the central executor: the GitHub approval of exactly this commit, which the platform's GitHub App writes
+in the approving person's name (ADR-1821 section 7, `review`). The person needs no GitHub account for it.
 An approval that does not order the merge releases nothing, and a `review` the hub refuses refuses the whole approval.
 
 When that GitHub approval could not be given, or the head did not pass the merge assessment (`review.RENEWABLE`), the
@@ -77,7 +77,8 @@ request it is the approval of a release that was merged on GitHub: step 6 asks f
 head (`release.merged_as`), and the merge request is `merged` from the start, so the rollout follows as after every
 other release.
 
-Every write is one `pr.release_approval` audit row with no text, signature or key.
+Every write is one `pr.release_approval` audit row with the person, the fingerprint of their passkey and who writes at
+GitHub (`written_by`), and with no text, signature or public key.
 
 `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): the newest `SHOWN` requests of that pull request
 in the workgroup, newest first, and `target`, the production target an operator bound when it is live in this workgroup
@@ -183,9 +184,19 @@ class Approved:
     released: RequestRow | None = None
 
 
-def _audit(connection: Connection, row: tuple[Any, ...], event: str, *, user: UUID, now: datetime, count: int) -> None:
-    """One `pr.release_approval` row: the event, the pull request, the state, the reason and the count; never the
-    text, a signature or a key (02-data-model.md section 2.9)."""
+def _audit(
+    connection: Connection,
+    row: tuple[Any, ...],
+    event: str,
+    *,
+    user: UUID,
+    now: datetime,
+    count: int,
+    **named: str,
+) -> None:
+    """One `pr.release_approval` row: the event, the pull request, the state, the reason and the count; of an approval
+    also the fingerprint of the passkey (`fingerprint`) and of the order who writes at GitHub (`written_by`). Never the
+    text, a signature or a public key (02-data-model.md section 2.9)."""
     append_audit(
         connection,
         AuditRow(
@@ -198,7 +209,7 @@ def _audit(connection: Connection, row: tuple[Any, ...], event: str, *, user: UU
             wg_id=cast(UUID, row[3]),
             target_kind="release_request",
             target_id=str(row[0]),
-            detail={"event": event, "pull": int(row[4]), "state": row[5], "reason": row[6], "count": count},
+            detail={"event": event, "pull": int(row[4]), "state": row[5], "reason": row[6], "count": count, **named},
         ),
     )
 
@@ -621,10 +632,11 @@ def approve(
         found=excepted,
         now=now,
     )
-    _audit(connection, row, "approved", user=user, now=now, count=count)
+    _audit(connection, row, "approved", user=user, now=now, count=count, fingerprint=fingerprint)
     if orders:
         row = _order(connection, row, release, grant=grant, scope=scope, admitted=admitted, request=released)
         if released is not None and body.review is not None:
             review.keep(connection, row, released, now)
-        _audit(connection, row, "ordered", user=user, now=now, count=count)
+        by = review.APP if admitted is None else review.PERSON
+        _audit(connection, row, "ordered", user=user, now=now, count=count, fingerprint=fingerprint, written_by=by)
     return Approved(_views(connection, [row], now)[0], released=released)
