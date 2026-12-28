@@ -254,12 +254,21 @@ def _reads(
     return found_slowest
 
 
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
 @pytest.mark.parametrize("shape", ["week", "many"])
 def test_the_use_of_many_subscriptions_is_read_in_fewer_statements_than_subscriptions(
     meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, shape: str
 ) -> None:
     for name, few in {"CALLS": 1, "WEEK_ROWS": 3_000, "MANY_SLOTS": 2}.items():
         monkeypatch.setattr(sys.modules[__name__], name, few)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
     _reads(meter, migrated_db, monkeypatch, shape)
 
 
