@@ -17,14 +17,15 @@ from pydantic import ValidationError
 
 from agent_hub.central import store as central_store
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import limits, pending
+from agent_hub.models import access, limits, pending
+from agent_hub.models.access import Order
 from agent_hub.outbox.bodies import QuotaBody
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import store
 from agent_hub.usage import binding
 from tests.platform.hub.conftest import SWITCHED_OFF
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _limit, _log
+from tests.platform.hub.models.test_access import _decide, _limit, _log, _session
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
 from tests.platform.hub.orgs.support import Actor
 
@@ -407,3 +408,72 @@ def test_only_the_elected_device_reports_with_and_without_a_central_executor(
     assert len(reads) == 1
     assert _read(keys) == ((1, 0) if family is None else (0, 1))
     assert _open(keys, key) == []  # the models area's handler took the full reading as well: the mark ended
+
+
+def test_the_own_step_is_used_up_by_a_reading_as_the_first_programs(keys: Keys) -> None:
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    now = _now(keys)
+    reset = now + timedelta(hours=3)
+    # a reading below 100 % uses nothing up
+    assert _reading(keys, _window("five_hour", 99.5, format_time(reset))) == ("ok", None)
+    with keys.hub.pool.connection() as connection:
+        facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
+        assert facts is not None
+        assert access.program_step(connection, facts) == access.Step(access.FREE)
+    # a window at 100 %: used up until its reset, as `own_step` reads the first program's own subscription
+    assert _reading(keys, _window("five_hour", 100, format_time(reset)), seconds=0) == ("ok", None)
+    with keys.hub.pool.connection() as connection:
+        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=reset)
+        # a later end of a limit the hub keeps wins
+        latest = now + timedelta(hours=5)
+        _limit(keys, limits.own_key(keys.bill.scene.writer.id, FAMILY), "exhausted", codex, at=now, until=latest)
+        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=latest)
+        # after the reset the window is free again
+        found = access.program_step(connection, dataclasses.replace(facts, now=reset + timedelta(seconds=1)))
+        assert found == access.Step(access.USED_UP, until=latest)
+
+
+def test_a_used_up_window_without_a_known_reset_is_tried_again_after_the_probe(keys: Keys) -> None:
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    now = _now(keys)
+    assert _reading(keys, _window("seven_day", 100, None), seconds=0) == ("ok", None)
+    with keys.hub.pool.connection() as connection:
+        facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
+        assert facts is not None
+        found = access.program_step(connection, facts)
+    assert found == access.Step(access.USED_UP, until=access.recheck(now, limits.PROBE, facts.waiting), probe=True)
+
+
+def test_a_reading_is_read_under_the_familys_key_only(keys: Keys) -> None:
+    """A reading of the family's login is a reading of its own key (`agent_hub.models.outbox.quota_read`): one that
+    shows the subscription used up ends a streak mark made before it there (`limits.read`, its windows now say until
+    when), and never one of the first program's own key; the session is decided again on it."""
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    writer = keys.bill.scene.writer.id
+    now = _now(keys)
+    until = now + timedelta(hours=1)
+    reset = now + timedelta(hours=2)
+    for key in (limits.own_key(writer), limits.own_key(writer, FAMILY)):
+        _limit(keys, key, "exhausted", codex, at=now - timedelta(minutes=1), until=until)
+    assert _reading(keys, _window("five_hour", 100, format_time(reset)), seconds=0) == ("ok", None)
+    with keys.hub.pool.connection() as connection:
+        held = limits.active(connection, [limits.own_key(writer), limits.own_key(writer, FAMILY)], now)
+    assert held.get(limits.own_key(writer, FAMILY), []) == []
+    assert [limit.kind for limit in held.get(limits.own_key(writer), [])] == ["exhausted"]
+    # a new pinned session waits on the used-up record until the reading's reset (`test_program_limits`, the end of
+    # `test_the_second_programs_own_step_reads_the_limits_of_its_record`, for a streak mark)
+    fresh = _session(keys)
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, 'codex-app-server', %s, 'subscription', %s FROM hub.session WHERE id = %s",
+        FAMILY,
+        now,
+        fresh,
+    )
+    assert _decide(keys, fresh, now, applied=True) == Order("subscription", "own", None, reset)
