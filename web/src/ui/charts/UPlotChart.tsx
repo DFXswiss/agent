@@ -25,7 +25,7 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { barAt, barIndex, barKey, barRange, shownBars, stacked } from './bars';
 import { fitting, pointTime, splitAt, stepIndex, topPoints } from './preview';
-import { type ChartColors, lineColor, useChartColors } from './colors';
+import { type ChartColors, lineColor, seriesDash, seriesMark, useChartColors } from './colors';
 import type { AxisGutter } from './gutter';
 import { isolatedIndices } from './Sparkline';
 import type { ChartAxis, ChartProps } from './types';
@@ -369,6 +369,10 @@ export default function UPlotChart(props: ChartProps) {
     latest.current = props;
   });
   const { data, yMax, bars } = props;
+  // the plot's height: a compact chart names its own (`ChartProps.height`); a new height builds the chart again
+  const height = props.height ?? HEIGHT;
+  // a chart of one line whose name repeats its title draws no legend (`ChartProps.legend`)
+  const legend = props.legend !== false;
   const labels = props.labels.join('\n');
   // the chart is built again when a preview comes or goes or one of its texts changes (a new language): the series of
   // the foreseen part carry the mark, the canvas draws the caption and "now"; its start (`from`) is new data
@@ -390,11 +394,13 @@ export default function UPlotChart(props: ChartProps) {
     // one or two lines in the primary and the tertiary colour; more lines, bars or an own palette keep their colours
     const stroke = (index: number) =>
       lineColor(colors, index, names.length, bars === undefined && latest.current.palette === undefined);
+    const dash = (index: number) =>
+      bars !== undefined || latest.current.palette === undefined ? undefined : seriesDash(colors, index);
     // the gutter this chart has its say in
     let joined: AxisGutter | undefined;
     const options: uPlot.Options = {
       width: Math.max(element.clientWidth, 200),
-      height: HEIGHT,
+      height,
       // room above the top line and beside the last point's dot
       padding: [8, 8, 0, 0],
       series: [
@@ -405,6 +411,7 @@ export default function UPlotChart(props: ChartProps) {
                 label,
                 stroke: stroke(index),
                 width: 2,
+                ...(dash(index) === undefined ? {} : { dash: dash(index)! }),
                 spanGaps: false,
                 // with `isolated`, only the points between two gaps get a dot (`isolatedIndices`); else none
                 points:
@@ -436,8 +443,14 @@ export default function UPlotChart(props: ChartProps) {
       ],
       // colour and name of every series, no values: without a cursor they were empty, and the tooltip names them
       legend: {
+        show: legend,
         live: false,
-        markers: { fill: (_plot, index) => stroke(ahead ? (index - 1) >> 1 : index - 1) },
+        markers: {
+          fill: (_plot, index) => {
+            const line = ahead ? (index - 1) >> 1 : index - 1;
+            return seriesMark(stroke(line), dash(line));
+          },
+        },
       },
       // in the preview the cursor stands on the step it is in, not on the nearest point
       cursor: {
@@ -471,7 +484,7 @@ export default function UPlotChart(props: ChartProps) {
             joined = gutter;
             if (gutter === undefined) return room;
             if (labels === null) return gutter.least(room);
-            return gutter.fit(plot, room, () => plot.setSize({ width: plot.width, height: HEIGHT }));
+            return gutter.fit(plot, room, () => plot.setSize({ width: plot.width, height }));
           },
           // three hairlines - 0, the middle and the top -, written only at the top (the largest value) and at 0
           splits: (_plot, _axis, min, max) => threeSplits(min, max),
@@ -505,9 +518,7 @@ export default function UPlotChart(props: ChartProps) {
     const plot = new uPlot(options, aligned(latest.current), element);
     built.current = plot;
     plot.over.append(tooltip);
-    const observer = new ResizeObserver(() =>
-      plot.setSize({ width: Math.max(element.clientWidth, 200), height: HEIGHT }),
-    );
+    const observer = new ResizeObserver(() => plot.setSize({ width: Math.max(element.clientWidth, 200), height }));
     observer.observe(element);
     return () => {
       observer.disconnect();
@@ -515,7 +526,7 @@ export default function UPlotChart(props: ChartProps) {
       plot.destroy();
       built.current = null;
     };
-  }, [labels, yMax, ahead, texts, bars, colors]);
+  }, [labels, yMax, ahead, texts, bars, colors, height, legend]);
   // new points, a new start or a new time axis of the preview: into the chart as it is (built just before when it was
   // built again); setting the data sets the time axis again (`xRange`)
   const span = props.preview?.span?.join(' ') ?? null;

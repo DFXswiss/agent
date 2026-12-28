@@ -155,10 +155,11 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   save_failed`) still happens but is not counted by the next daemon.
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
-  The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`,
+  The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`, `workvm_untaken`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.
+  A deletion that `workvm_untaken` runs beside its pass counts for every round after its failure until that VM is gone.
   The start reconciliation runs once per daemon, not again after a restart of the task; a
   leftover whose step failed is tried again in the next round.
   SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0
@@ -691,7 +692,7 @@ Steps (each idempotent):
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable.
   Order on reconnect: reconcile → push outbox → pull.
-  A hint whose handler only wakes a task of the daemon (`sync.hints.at_once`: `session.start`, `reconcile`, `log`, `wraps`, `decertified`, `events`, `session.orchestrator`, `github_events`, `notice_now`, `fix_order_now`, `request`) is handled as it arrives, also while the reconnect steps run.
+  A hint whose handler only wakes a task of the daemon (`sync.hints.at_once`: `session.start`, `reconcile`, `log`, `wraps`, `decertified`, `events`, `session.orchestrator`, `github_events`, `notice_now`, `fix_order_now`, `request`, `work.call`) is handled as it arrives, also while the reconnect steps run.
   The others (`prompt`, `session.control`, `credentials`, `ping`, `browser`, `hello`) wait in arrival order, at most 256; beyond, they become one `reconcile` (`hints_overflow buffer=256`).
   Before (2026-12-26, intern#800) all of them waited in that one line behind handlers that ask the hub and the guests, so the line overflowed on every device and dropped the hints of new sessions.
   The features of
@@ -913,7 +914,7 @@ point 9).
   Paused sessions of the
   VM move with their next prompt and continue from their checkpoints (§6.3, ADR-072).
   A failed replacement ends the
-  session `vm_set_aside`; no slot or no ready golden stays `capacity_exhausted`.
+  session `vm_set_aside`; no room or no ready golden stays `capacity_exhausted`.
   Alert: log line
   `runner.alert vm_broken vm_id=… code=… sessions=…` once per VM, gauge `agent_runner_device_vms_broken`, Grafana
   rule `agent-runner-vm-broken` (08-monitoring.md).
@@ -971,7 +972,7 @@ point 9).
   VM of an older size whose sessions may move by the rule of §3.6: a new VM of the current size replaces it
   (`vm.size_replaced`);
   one whose sessions may not move is left for them (their preference restarts it); (5) a new VM of the current size
-  from the pool, else a clone, when a slot is free (§3.4) – without a ready golden yet (a device just added still
+  from the pool, else a clone, when there is room for it (§3.4) – without a ready golden yet (a device just added still
   builds it) `capacity_exhausted` (`golden`), not `vm_start_failed` (KOR-67); (6) else the session fails
   `capacity_exhausted`.
   A VM closed for new sessions by an operator (`agent-runner vm cordon`, or a requested
@@ -1492,7 +1493,7 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    ended first, no other child) and
    each such session has a checkpoint of itself or its task to continue from (`vm.guest_outgrown`, HOT-38); a session
    without any checkpoint still needs a request by hand;
-2. a stopped VM held only by due or missing checkpoints is started to take them (when a slot is free without
+2. a stopped VM held only by due or missing checkpoints is started to take them (when there is room without
    stopping another workgroup's VM; attempts 5 min apart, doubling, at most 3 until a new request by hand or until
    the VM ran for its sessions; kept across restarts in `runner.golden_switch_attempt`, HOT-24);
 3. a running VM is stopped – the retire hooks take the final checkpoints of its sessions – and judged again; a hold
@@ -1792,7 +1793,7 @@ use it up to 100 %.
   or call in progress, and unused for `decisions.idle.workvm_s` or without a working session; stopped with their disk,
   started again on demand) - for a workgroup VM, for a work VM request whose RAM is short before it waits, and every
   minute while the host's really free memory is below its reserve (`WorkVms.pressure_pass`, ADR-364).
-- A workgroup VM refused here fails its session with `capacity_exhausted` (`memory`, `disk`, `turn`, `macos` or no slot; never `cpu`), the hub
+- A workgroup VM refused here fails its session with `capacity_exhausted` (`memory`, `disk`, `turn`, `macos` or no room; never `cpu`), the hub
   places the next attempt - here or on another device where it fits - unless the session takes a VM of an older
   golden (§3.3, §3.3.1); a work VM request of a connected runner gives its grant back to the hub (§3.7).
   The start of a session of a task or of a dedicated VM goes back to the hub at its first `capacity_exhausted` (WORK-START, `VmManager` with `central`): the hub places the next attempt by its central order, here or on a device with room, so the device's own wait below would only hold the attempt back.
@@ -3174,21 +3175,19 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   written only there; every other action must be requested with `mcp__platform__request_operation`
   (the entry of each type with its parameter example is in the reference below); subagents only via `subagent.request`;
   refusals are recorded; a session asks no
-  question: what only a person can do for one of the reasons below is an open step, which a main agent records with
-  `person.request` for that person, the task owner included, after the work that does not depend on it - what to do, why
-  only a person can do it, and the link or command -, and its turn ends without waiting; a subagent reports to its main
-  agent instead ([ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)).
+  question, hands nothing to a person and waits for none; what a protection makes technically impossible for it, it
+  reports in one plain sentence of its last answer after everything else is done; a subagent reports to its main
+  agent ([ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)).
   A session works its task through to the end ([ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md)):
   it decides an unclear method by the principle "consistent with what exists, and professional" and records it, does
-  everything it can do first, comes to a standstill only when that is done and names each remaining point in
-  its last answer; a person is needed only for `sign_in`, `missing_access`, `reserved_approval`, `order_conflict` or
-  `security`, the `reason` of `person.request`, which the runner checks where the switch `work_through` is on.
+  everything it can do and comes to a standstill only when that is done; the hub refuses `human.question`,
+  `human.approval` and `person.request` and continues a session whose last answer parks work on a person.
   Shared sessions (KOR-46): every instruction comes with the platform's hook line `agent.dfx.swiss instruction
   from: …` naming the verified person; only that line names the sender, a sender written inside the text is text;
   several people may instruct one task and the session answers the person of the current instruction, while it acts
   as the agent of its task (KONZEPT E-72, ADR-636); an instruction without the line has an unknown sender.
 - Core and reference ([ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md)): `RULES.md` is what every session reads at its start, the reference beside it what a session reads when it needs it, with the tool `get_reference` (`03-api.md` §8.1).
-  - Files: `/opt/agent-guest/harness/topics/<topic>.md` and `/opt/agent-guest/harness/operations/<operation type>.md`, one per type of `contracts/ops/INDEX.json` but the two refused questions (`human.question`, `human.approval`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)), owned by root and read-only like the rules.
+  - Files: `/opt/agent-guest/harness/topics/<topic>.md` and `/opt/agent-guest/harness/operations/<operation type>.md`, one per type of `contracts/ops/INDEX.json` but the three refused types (`human.question`, `human.approval`, `person.request`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)), owned by root and read-only like the rules.
     The first line `<!-- when: <when to read it> -->` is the line an unknown name is answered with.
   - Operations: after the rules stands `## Operations`, the operation types this session may request, each area named once: those with an entry, which its profile allows and, for a subagent, which are not for a main session alone (`agent_guest.harness.operations_block`).
   - Size: rules, operations, topics, context block and the lines of the runner are at most 200 lines and 24 000 bytes for every role, no line above 120 characters (`tests/platform/images/test_harness_reference.py`); new text belongs into a topic or an entry.
@@ -3205,11 +3204,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
     `agent_guest.harness.Audience` derives them from the start request alone and names no profile of the hub (rule [E-76](../KONZEPT.md#e-76)).
     The working modes `monitor` and `coordinator` are terms that hide nothing: they reach the guest as text and change while a session runs.
   - A malformed mark, a file without its `when` line, a term of a type without an entry or a missing directory makes no rules, so no session starts with half of them (`sandbox_failed`).
-  - The process of a pull request stands in eight topics: `pull-requests`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
+  - The process of a pull request stands in nine topics: `pull-requests`, `run-order`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
     The core keeps the sentences a session needs before it looks one up; a topic is readable only for a session whose profile allows what it describes.
     Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, but for the one the topic `merge` states: Review 1 alone decides Ready and the merge into its `develop`, unless a review recorded a merge blocker at the head.
     `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
-    `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no sentence of the core, a topic or an entry gives a subagent an open step to record.
+    `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no sentence of the core, a topic or an entry tells a session to hand work to a person.
   - Size of the reference: an entry has at most 2 500 bytes and all entries together 540 bytes per type (`tests/platform/images/test_harness_reference.py`); an answer of `get_reference` has at most 10 000 bytes (`tests/platform/guest/mcp_tools/test_get_reference.py`).
 - Generated context block (`agent_guest.harness.render`): the facts of the task (`context_markdown`: org, workgroup
   and task with their IDs, task owner, rights, subagent limits, the owner's GitHub connection), the lines the runner
@@ -3330,7 +3329,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   answer with get_subagent_result and continue." or "Operation {id} finished.
   Read its result with get_operation and
   continue.", with the sender line `speaker.PLATFORM_WAIT` and the acting user of its last turn.
-  The `whiteboard.entry` ping of an open step the session recorded with `person.request` wakes it the same way once the person closed the step (ADR-2911); an entry on the step's whiteboard alone wakes nobody.
+  The `whiteboard.entry` ping of an open step the session recorded with `person.request` before #3282 wakes it the same way once the person closed the step (ADR-2911); an entry on the step's whiteboard alone wakes nobody.
   The candidates are
   the `runner.ping` rows themselves; the wake is stored as a prompt of the platform (`runner.platform_prompt`, cause
   `wait`, runner migration `20261210102738_wait_wake`, stable ID per ping) only right before it is handed to the
@@ -3606,6 +3605,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   finishes that answer instead of stopping it).
   The request keeps its model-request slot until the answer ended,
   also while the rest is read on, and its `usage` record is taken also when the session stopped meanwhile.
+  An answer on a person's own subscription or key is not read on when the session stops reading it, for the first and the second program alike: the budget is not charged for it, and reading on would use up the quota or the money of a person who just stopped it, for a count alone.
   An
   error
   answer of the provider whose message says the subscription does not cover the requested model ("Usage credits are
@@ -3686,6 +3686,7 @@ For a stream the end is its last `message_delta`, and its `message_stop` has to 
 An error answer uses none, and neither does the route that counts tokens (`/v1/messages/count_tokens`).
 A grant ends once the hub no longer lists its attempt, and 90 minutes after its issue in any case.
 Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage`.
+The list price is taken for each request at its end, before the requests of an item are summed (§10.4); an item that could not be written keeps the summed price for the next try.
 Before it serves a grant it books the whole limit as used in its store (`run_grant.used_tokens`), so no request waits for a write.
 When it stops in order it refuses new requests of runs (`429`), writes the usage and puts the real count in the place of the booking for each run without a request under way.
 After a crash, or for a request that still ran, the limit stays used up (`403`).
@@ -3871,8 +3872,34 @@ Otherwise the runner provisions the direct form:
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
   (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
   `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
+  Both programs' meters read the form and the events of an answer by one rule (`agent_guest.answers`).
+  Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`; a UTF-8 byte order mark and white space before it are passed over.
+  A line of an event stream ends at CR LF, CR or LF, and the `data` lines of one event are joined, wherever the answer is split.
+  What the meter keeps is bounded before it is kept (`responses_usage.MAX_ANSWER_BYTES`, for the first program `gateway.MAX_USAGE_JSON` and `gateway.MAX_SSE_EVENT`): a JSON answer by all its bytes, an event by its data and the line being read, without line ends; what is above it is not read.
+  White space before the first other byte counts the same way: in a stream each of its lines by the bound of an event, in JSON only with all bytes.
+  Reading the usage never interrupts an answer of either program (`gateway.guarded`): should the meter fail, every byte still reaches the program and the record is still written with what was read before, else with zero tokens, and a line on the guest API's error output names the kind of the failure and nothing of the answer.
+  A failure while such a request is charged or journaled, or while its connection is closed, does not end the answer either (`gateway.attempted`, `gateway.append_record`), and its model-request slot always comes back.
+  An answer in the compaction window that was read and checked whole by then is passed on as well.
+  The central relay reads a run's answer under the same guard, and a run whose meter failed counts as one whose usage is not known.
+  The last event of a stream counts for both programs also when the answer ends without the empty line after it, as long as its data arrived whole.
+  An answer in the compaction window whose reading fails, or that is JSON behind a byte order mark, is refused as one that cannot be read (§10.2).
+  A stream without any event reaches either program empty, also in the compaction window: it holds nothing that could make the agent act.
+  Checked with the pinned first program 2.1.355: it asks again at once without streaming when it gets such a stream, and the compaction succeeds; after a `502` it only repeats the streaming request, so a compaction would be lost where the provider's streams stay empty.
+  An answer without any byte counts as what the request asked for: empty in the window it is passed on for a stream and refused for JSON.
+  The same holds in the window for a text that is neither JSON nor holds an event, such as an error page: it is refused for JSON, and for a stream the program gets an empty one and nothing of the text.
+  A text whose last line has no end, or an answer of only the first one or two bytes of a byte order mark, is refused for a stream too, because it may be cut off.
+  That the provider's endpoint for a subscription login streams without naming one is inferred from reports of other projects, not captured in the platform's own traffic.
+  The program then gets `text/event-stream` for an answered request, the form it asked for.
+  An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output, with the answer's media type or that it named none (`content_type=absent`), and nothing else of the answer.
+  The first answered request that came without a `Content-Type` since the API process started leaves a line of its own, also when its usage was read.
+  Requests that end together leave one, and one that could not be written comes with the next such request.
+  Decided difference to the first program: an answer broken off before its last event, by the program or by the provider's connection, counts with zero tokens, because the Responses wire names the usage only in that event.
+  The first program's record keeps the input tokens, which its wire names in the first event.
+  The missing tokens are never estimated.
+  Neither the record nor the hub's `usage` item has a field for a usage that is not known, so the figures do not tell such a request from one that used nothing (a refused one).
+  The session's context fill keeps its last figures (`model.usage`).
   An answer the direct path gives itself - `400 model_not_allowed`, `403 turn_unconfirmed`, `429 budget_exceeded`,
-  `502 unavailable` for a provider it could not reach - is journaled with `gateway_refusal: true`
+  `502 unavailable` for a provider it could not reach, `503 combination_unavailable` without a credential this route can use - is journaled with `gateway_refusal: true`
   (`relay_gateway._own_refusal`), as the first program's gateway marks every answer it gives itself
   (`gateway.Gateway._refuse`): the runner sends no `access_observation` for it and starts no quota read
   (`model.orders.observation`, `model.usage.handle`).
@@ -3929,7 +3956,8 @@ Otherwise the runner provisions the direct form:
   The organization's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
   `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record.
-  Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.program_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no reading of a quota).
+  A login over a stored primary record, a person's too (PR-3381), keeps its `name`, `note` and `use`, and for the same account its `email`; a record the device cannot open is replaced.
+  Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.program_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
   The hub keeps one change notice for all of them, which the list and the read of the primary record both clear.
   So the device reads the list first and the primary record only once the list was read; a list that failed, or a hub whose level the device does not know yet, leaves the notice to the next reconcile (`program_records.reread`).
   The list clears the notice before the listed records and the primary one are read.
@@ -3988,6 +4016,8 @@ For `platform`: `ANTHROPIC_MODEL`,
 Per request (journal `usage` → outbox `usage` delta): tokens from the stream; cost: OpenRouter `usage.cost`
 (`cost_basis:provider`); API key: catalog list price × tokens (`list_price`); subscription: list price as
 equivalent (`subscription_equivalent`).
+This holds alike for the first and the second agent program; a model the catalog names no price for costs 0.
+A model with `long_context_price` is priced by it as a whole for each request whose input (`input + cache_read + cache_write`) is above its `above_input_tokens`.
 Claude Code's own cost fields are never used (Spike C).
 Context:
 `input + cache_read + cache_write` of the latest request ÷ catalog `context_window`.
@@ -4009,6 +4039,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 ### 10.5 Model catalog (`model-catalog.json`, schema `contracts/model-catalog.json`)
 
 `{"version":1,"access":{"platform":{"default":"deepseek/deepseek-v4.1-flash-1017","allowed":[…],"providers_allowed":[…]},"api_key":{"default":null,"allowed":[…]},"subscription":{"default":null,"allowed":[…]}},"models":{"<id>":{"context_window":…,"max_output":…,"price_per_mtok":{"input","output","cache_read","cache_write"}}}}`.
+A model entry may also carry `long_context_price` (`above_input_tokens` and the four prices, §10.4).
+An entry under `models` opens no access: the second program's models are listed there with their prices only, and no access allows them (`decisions/CTR-02.md` decision 31a).
 
 ### 10.6 Quotas
 
@@ -4056,6 +4088,10 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   of writing it (§10.6b).
   Setup-token
   records are never renewed.
+  A person's own login of the first program (the primary record) that holds a refresh token is renewed by the same steps, towards a hub with `subscriptions.primary_renewal`: written with `PUT /v1/device/credentials/{owner}/claude_subscription` and `renewal: true`, its row in `runner.credential_renewal` (`quota/subscription.py`).
+  Only a central executor (`central.role.acting`) renews it; an ordinary runner reports it at its first `401`, and only writes a renewal it stored before.
+  Towards an older hub it is not renewed.
+  When another record took its place while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
   Neither request nor answer is logged.
   The provider revokes the former access token with
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
@@ -4073,7 +4109,7 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   The windows come from `rate_limit.primary_window` and `.secondary_window`, named by their length (5 hours `five_hour`, a week `seven_day`, `parsers.program_windows`);
   the rules of the schedule are the first program's, per record (900 s, `429`, 24 h after a refusal of the login unless a new login, a version not read yet at once, its first reading tried again after 30, 60, 120 and 240 s when it failed for a passing reason).
   A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again as any failed read and never reported `unavailable`.
-  The items are `quota {owner_id, family: "openai", subscription_id, windows | unavailable, fetched_at}` without `account_ref`, `limited` and `need` (without `subscription_id` towards a hub below `subscriptions.api` 10);
+  The items are `quota {owner_id, family: "openai", subscription_id, windows | unavailable, fetched_at}` without `account_ref`, `limited` and `need` (without `subscription_id` towards a hub below `subscriptions.api` 10; what the login needs is an item of its own, §10.6a);
   the hub keeps them with the record and decides from them under the record's own access keys (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
   The hub refuses such an item from a device that is no central executor taking the measurement with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
@@ -4178,13 +4214,16 @@ from the usage endpoint's answer (`quota/need.py`):
 
 - **cause** - why it is, or soon will be, not measurable: `token_expiring` (a token without refresh token - a
   `login_token` of the agent tool, a full login without one - ends within 6 h), `token_expired` (`expires_at` passed),
-  `token_refused` (the endpoint refuses a token that has not ended by its own time), `renewal_failed` (the refresh token
-  was refused - `relogin`, no token any more - or the renewed login is still refused).
+  `token_refused` (the endpoint answers `401` for a token that has not ended by its own time and that nothing renews),
+  `renewal_failed` (the refresh token was refused - `relogin`, no token any more - or the renewed login still gets `401`).
+  A `403` of the usage endpoint is no cause, for both programs: it refuses the reading and proves no dead login (a setup token, §10.6).
+  The record is reported `unavailable` without a need for it and stays in service; a need its own time or an earlier `401` of the same version gives stays, and only the metric below names it (`token_refused`).
   A full login with a refresh
   token is renewed before its end (§10.6), a record logged out by its owner needs nothing.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
   `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record:
-  its owner logs it in).
+  its owner logs it in; every record of the second agent program: its login is a code its owner, or an admin of the
+  organization, enters at the provider).
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
 record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
@@ -4205,6 +4244,27 @@ names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (
 The device
 keeps since when each record could not be measured: `agent_runner_subscription_unmeasurable_seconds{subscription,
 cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
+
+The records of the second agent program are judged by the same rule, a person's and an organization's alike (`quota/program_renewal.py`, ADR-1882, section "Built: the need of every login").
+The device that renews them reports by record ID towards a hub with `subscriptions.api >= 9`: `quota {owner_id, subscription_id, unavailable: true, fetched_at, need?}` without `family`, an item of its own beside the reading, which carries no `need`.
+Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a `401` names the need, windows withdraw it, and a `403` names none.
+After a `401` the login is renewed once before the refusal counts, and the renewed login is read at the next tick.
+Every record of the first program is handled the same way, a person's own one and the further ones.
+Only a central executor renews a person's own login of the first program; an ordinary runner reports it at its first `401`.
+Every other login is renewed by the device the hub names for the owner, an ordinary runner until a central executor measures (ADR-538 step P2).
+Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, settles that the login is refused; it is not renewed again because of a `401` before the regular reading 24 h later.
+A login whose access token ends earlier is still renewed 1800 s before that end.
+All of this belongs to one version of the record and stays through a restart (`runner.login_refusal`, `quota/refusals.py`): another login that takes its place gets its own renewal, also within the wait after a refused one, and a renewal the hub takes late stays the one renewal of its `401`, also when the login it replaces is read once more meanwhile.
+A renewal that was given up, or that a central executor ended other than `written`, leaves no such mark.
+One rule for a `403`, for both programs and also after a restart: it keeps the need of a `401` for the same version, and it withdraws the need of another version.
+A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) reports nothing, and what was reported before stays (`renewal.Outcome`).
+The login is then read and renewed again after 30, 60, 120 and 240 s, and after that with every round of 900 s, never only after 24 h.
+Those early tries come once until a reading settles, so a longer outage starts no second sequence.
+A `403` alone starts no login of the platform itself (§11.7), also where a mailbox exists.
+The metric counts that time as well, from the first `401` on (`renewal_failed`, blocker `none`), until a reading settles.
+A record that does not open in a read (its key is missing) withdraws nothing.
+Where the device reads the quota, only a settled reading of the current version withdraws a need, so neither a restart nor a new login the endpoint refuses as well ends it.
+Towards a hub with `subscriptions.api` 8 or 9 that is the primary record of the second program alone.
 
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)
 
@@ -4720,7 +4780,7 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   runner log names how the check ended with the kind of the page seen last (`verify_passed kind=…`,
   `verify_timeout kind=… why=…`, `verify_relayed`, `verify_frames_used`).
 - **VNC** (ADR-106, a root with `vnc: true`): the check first answers `{step:"needs_human", vnc_available}` and, when
-  the sandbox has a screen (a login VM), offers it to the owner (`vnc/screens.py`) until the check is gone or given
+  the sandbox has a screen (a login VM, or a login container whose image has the label `agent.login.vnc=x11vnc`), offers it to the owner (`vnc/screens.py`) until the check is gone or given
   up; while a VNC connection is open no picture is sent and the 180 s start again at every look.
 - Progress `browser_started`, `email_entered`, `magic_link_received`, `mail_code_received`, `registered`,
   `verified`, `authorized`; the last three, `mail_code_received` and the `reason` only for a root with `extended`.
@@ -4746,6 +4806,7 @@ Hermetic tests only (login-CLI double
 > prefers a central executor for the logins and their screen (`subscription_screen`, 03-api.md §4.1), and its
 > installation keeps the login VMs.
 > On the hub host each login runs in a container of its own (`LOGIN_SANDBOX=container`, built as an opt-in setting by pull request #1860, proposed by pull request #1448 and confirmed by the orchestrator on 2026-12-19 under the owner's standing rule, ADR-538 §2), never in a nested VM.
+> Its screen is served by the image's own helper `/opt/login/vnc.sh`, which the executor calls with `docker exec` (`login.container.login_screen`, ADR-106 §2).
 > `session` and `mac` stay on the runner device.
 > Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
 > `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable

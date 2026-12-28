@@ -15,8 +15,10 @@ transaction. A hand-set value is therefore never lost, never doubled and always 
 - **Exhausted**: billing active and balance <= 0.
 - **Filled up again** (`refilled_at` of the account): when the balance last rose from exhausted to more, which ends the
   wait of every session paused for it (`agent_hub.scheduler.delivery`). A booking writes it with its balance (`_store`);
-  for a hand-set balance a trigger does at the change, since `settle` finds it later (migration
-  `20261227164500_credit_account_refilled`).
+  for a hand-set balance a trigger does at the change, since `settle` finds it later (migrations
+  `20261227164500_credit_account_refilled` and `20261227193500_credit_account_refilled_at`). An account opened by hand
+  keeps when (`opened_at`, migration `20261227215838_credit_account_opened_at`): that ends the wait only when there is
+  no start credit (`refilled_sql`).
 - Every history entry keeps its CHF equivalent at the rate of its day (`agent_hub.billing.fx`).
 - **Origin and referral** (rule E-85, ADR-1104): the settle also keeps the org's purchased and other credit and the
   split of every charge it took, and records what they earn for its referrer (`agent_hub.billing.referral.settled`);
@@ -96,6 +98,23 @@ def exhausted_orgs(
     if not (active(connection, now) if priced is None else priced):
         return {str(org): False for org in wanted}
     return {org: value <= 0 for org, value in balances(connection, wanted).items()}
+
+
+def exhausted_sql(org: str, at: str, start: int) -> str:
+    """SQL over the expressions `org` and `at`: `exhausted` of that organization at that time, for a statement that
+    asks it beside its other rows; `start` is `start_micro`."""
+    return (
+        f"(EXISTS (SELECT 1 FROM hub.price_list l WHERE l.valid_from <= {at}) AND COALESCE("
+        "(SELECT a.balance_micro_usd - COALESCE((SELECT sum(p.amount_micro_usd) FROM hub.charge_pending p"
+        f" WHERE p.org_id = a.org_id), 0) FROM hub.credit_account a WHERE a.org_id = {org}), {start}) <= 0)"
+    )
+
+
+def refilled_sql(start: int) -> str:
+    """SQL over `hub.credit_account a`: when its used up credit was last filled up again (module docstring), NULL when
+    never. An organization without an account had the start credit `start` (`start_micro`), so opening the account by
+    hand ended used up credit only where that is none (Review 2 of #3481)."""
+    return "a.refilled_at" if start > 0 else "GREATEST(a.refilled_at, a.opened_at)"
 
 
 def exhausted(connection: Connection, org_id: UUID | str, now: datetime) -> bool:

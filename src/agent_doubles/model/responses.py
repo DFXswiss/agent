@@ -27,7 +27,8 @@ come from the driver and from the request itself: ``cwd`` is the program's ``<cw
 ``stop()``); with ``token`` it accepts only ``Authorization: Bearer <token>`` (the session grant the guest gateway
 forwards). Each accepted request records ``observed`` (``observe``): booleans only, never a header value - whether the
 provisioned credential was checked, whether a query reached it and whether another credential header arrived (the
-program's ATK-39 counterpart, ``agent_doubles.atk.program_run``). Standard library only.
+program's ATK-39 counterpart, ``agent_doubles.atk.program_run``). Its streamed answer names no ``Content-Type``, as
+inferred of the provider's endpoint for a subscription login (``agent_guest.responses_usage``). Standard library only.
 """
 
 from __future__ import annotations
@@ -240,9 +241,9 @@ class ResponsesDouble:
 
     def answer(
         self, path: str, headers: Mapping[str, str], raw: bytes, names: Sequence[str] | None = None
-    ) -> tuple[int, str, bytes]:
-        """Status, content type and body of one request (the HTTP handler's whole work); ``names``: every header name
-        of the request, a repeated one repeated (``observe``)."""
+    ) -> tuple[int, str | None, bytes]:
+        """Status, content type (None: the answer names none) and body of one request (the HTTP handler's whole work);
+        ``names``: every header name of the request, a repeated one repeated (``observe``)."""
         with self._lock:
             self._count += 1
             number = self._count
@@ -286,7 +287,7 @@ class ResponsesDouble:
                 }
             )
             model = str(body.get("model", ""))
-            return 200, "text/event-stream", events(f"resp_{number}", model, items, used)
+            return 200, None, events(f"resp_{number}", model, items, used)
 
 
 def _handler_for(double: ResponsesDouble) -> type[BaseHTTPRequestHandler]:
@@ -303,7 +304,8 @@ def _handler_for(double: ResponsesDouble) -> type[BaseHTTPRequestHandler]:
             names = [name.lower() for name in self.headers]
             status, kind, data = double.answer(self.path, headers, raw, names)
             self.send_response(status)
-            self.send_header("Content-Type", kind)
+            if kind is not None:
+                self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)

@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.coordinator import machine
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
 from tests.platform.hub.automerge.support import SEALED, by_admin, creation
@@ -58,7 +59,8 @@ def hands_over() -> Iterator[None]:
 
 
 def account(ops: Ops) -> None:
-    """A merge account of the organization the workgroup may use, switched on."""
+    """A merge account of the organization the workgroup may use, switched on, and merge constraints the executor can
+    pass."""
     now, ident = _now(ops), str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
@@ -73,6 +75,14 @@ def account(ops: Ops) -> None:
     ops.desk.execute(
         "INSERT INTO hub.github_enablement (identity_id, wg_id, set_by, set_at) VALUES (%s, %s, %s, %s)",
         *(ident, ops.desk.wg, ops.scene.writer.id, now),
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,"
+        " checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by,"
+        " published_at) SELECT %s, %s, COALESCE(e.scope_seq, 0), e.id, 0, 'review', false, 0, false, '{}', 'user', %s,"
+        " now() FROM (SELECT 1) one LEFT JOIN LATERAL (SELECT scope_seq, id FROM hub.event WHERE scope_id = %s"
+        " AND kind = 'settings.workgroup' ORDER BY scope_seq DESC LIMIT 1) e ON true",
+        *(ops.desk.wg, ops.desk.org, ops.scene.writer.id, ops.desk.wg),
     )
 
 
@@ -97,9 +107,7 @@ def finished(ops: Ops, *, admin: bool = True, draft: bool = False, **changes: An
         _set(ops, repo, **{f"review{run}_on_head": True, f"review{run}_result": "no_defect"})
     _session(ops, session, "idle")
     build(ops, repo, draft=draft, **changes)
-    state = machine.State(
-        step=machine.DONE, repo=REPO, number=NUMBER, head=HEAD, since=now, closed_head=True, quick=True
-    )
+    state = machine.State(step=machine.DONE, repo=REPO, number=NUMBER, head=HEAD, since=now, closed_head=True)
     ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state.json(now)), task)
     return task, session, repo
 
@@ -121,6 +129,26 @@ def link(ops: Ops, task: str, session: str, repo: str) -> None:
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
         " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', now())",
         *(ident, ops.desk.org, repo, NUMBER, task, session, ident),
+    )
+
+
+def linked(ops: Ops, *held: str, **asked: Any) -> tuple[str, str, str]:
+    """A finished pull request whose link has the setting `held` (`on` without one) and the conditions `asked`."""
+    task, session, repo = finished(ops)
+    link(ops, task, session, repo)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, now())",
+        *(ops.desk.wg, TAG, *(held or ("on",)), Jsonb(asked), ops.scene.writer.id),
+    )
+    return task, session, repo
+
+
+def freeze(ops: Ops) -> None:
+    """The organization's emergency stop of every merge."""
+    ops.desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        *(ops.desk.org, ops.scene.writer.id),
     )
 
 
@@ -183,25 +211,78 @@ def test_a_hub_that_does_not_go_on_brings_a_job_after_an_hour(ops: Ops, draft: b
     assert (order.kind, order.reason) == ("ask", "not_merged")
 
 
+def _stays(ops: Ops, task: str, reason: str) -> None:
+    """The pull request waits with `reason`, without an end and without a job, since no session can do anything."""
+    now = _now(ops)
+    for later in (timedelta(), 61 * MINUTE, 180 * MINUTE):
+        assert _sweep(ops, now + later) == 0
+        state = _state(ops, task)
+        assert (state.step, state.wait_reason, state.waiting) == ("done", reason, False)
+
+
 @pytest.mark.parametrize("case", ["no_admin", "off", "no_account", "no_executor", "protected"])
 def test_a_merge_of_a_person_is_named_as_such(ops: Ops, case: str) -> None:
-    task, session, repo = finished(ops, admin=case != "no_admin", protected=case == "protected")
     if case == "off":
-        link(ops, task, session, repo)
-        ops.desk.execute(
-            "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
-            " VALUES (%s, 1, %s, 'off', '{}', %s, now())",
-            *(ops.desk.wg, TAG, ops.scene.writer.id),
-        )
-    elif case == "no_account":
+        task, _session_id, _repo = linked(ops, "off")
+    else:
+        task, _session_id, _repo = finished(ops, admin=case != "no_admin", protected=case == "protected")
+    if case == "no_account":
         ops.desk.execute("UPDATE hub.auto_merge_release SET enabled = false")
     elif case == "no_executor":
         policy.set_hand_over(False)
-    now = _now(ops)
-    for later in (timedelta(), 120 * MINUTE):  # no end, and no job that nobody but the person could do
-        assert _sweep(ops, now + later) == 0
-        state = _state(ops, task)
-        assert (state.step, state.wait_reason, state.waiting) == ("done", "person_merge", False)
+    _stays(ops, task, "person_merge")
+
+
+@pytest.mark.parametrize("asked", [{"github_approvals": 1}, {"checks": ["Invented check"]}], ids=["approval", "check"])
+def test_a_condition_a_person_set_on_the_link_is_the_persons(ops: Ops, asked: dict[str, Any]) -> None:
+    """Red on the old state: the job `not_merged` after an hour, whose new head lost the approval again."""
+    task, _session_id, repo = linked(ops, **asked)
+    _stays(ops, task, "person_merge")
+    # GitHub reports the head as not mergeable as well while only an approval is missing
+    build(ops, repo, mergeable="github_approvals" not in asked)
+    _stays(ops, task, "person_merge")
+
+
+def test_the_quiet_time_of_a_link_brings_no_job(ops: Ops) -> None:
+    """Red on the old state: after an hour the job `not_merged` asked for a new head, which starts the time again."""
+    task, _session_id, repo = linked(ops, quiet_minutes=180)
+    build(ops, repo, head_at=format_time(datetime.now(UTC)))
+    _stays(ops, task, "merge_pending")
+    assert _state(ops, task).hub_since is None
+    build(ops, repo, head_at=format_time(datetime.now(UTC) - timedelta(minutes=181)))
+    now = _now(ops) + 200 * MINUTE
+    assert _sweep(ops, now) == 0  # its hour starts now
+    assert _sweep(ops, now + 61 * MINUTE) == 1
+
+
+@pytest.mark.parametrize("case", ["frozen", "unjudged", "unwritable"])
+def test_what_keeps_every_merge_from_the_executor_brings_no_job(ops: Ops, case: str) -> None:
+    """Red on the old state: the job `not_merged` after an hour for every finished pull request. A draft still gets its
+    Ready from the hub, which waits for none of these."""
+    task, _session_id, repo = finished(ops)
+    if case == "frozen":
+        freeze(ops)
+    elif case == "unjudged":
+        ops.desk.execute("UPDATE hub.wg_merge_constraints SET separate_duties = true")
+    else:
+        policy.set_hand_over(True, writable=frozenset)
+    _stays(ops, task, "person_merge")
+    build(ops, repo, draft=True)
+    _set(ops, repo, draft=True)
+    _sweep(ops, _now(ops) + 200 * MINUTE)
+    assert _state(ops, task).wait_reason == "ready_pending"
+
+
+@pytest.mark.parametrize(
+    "unread",
+    [{"migrations": "missing"}, {"migrations": "pending"}, {"migrations": "failure", "migrations_unread": True}],
+    ids=["missing", "pending", "unread"],
+)
+def test_migrations_nobody_judged_are_no_defect_of_the_branch(ops: Ops, unread: dict[str, Any]) -> None:
+    """Red on the old state: the job `migrations` at once, though nobody had found anything wrong with them."""
+    task, _session_id, _repo = finished(ops, migration_files=True, **unread)
+    assert _sweep(ops, _now(ops)) == 0
+    assert _state(ops, task).wait_reason == "merge_pending"
 
 
 def test_a_merge_order_of_a_person_makes_the_merge_the_hubs_own(ops: Ops) -> None:

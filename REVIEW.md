@@ -70,7 +70,8 @@ Each finding names its `class`, the `harm` of a merge blocker and, for a to-do i
 The optional `automerge_class` names the auto-merge class the run confirms (section "The declared class of auto-merge").
 The sealed half is the `summary` of the verdict: the text of the review, each finding with its file and line and what is wrong, the prompt of each lane and the evidence; it names no file content, patch or diff, and the hub never reads it.
 The hub counts the findings per class itself, and a record counts only for its head: a later head, also one that only changed Markdown, gets its own Review 1 and Review 2 records.
-The hub carries both records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in"); such a head gets no new review.
+The hub carries both records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in"); such a head gets no new review.
+A CSV file is no change, so the hub carries both records as well over to a head whose own commits change nothing but CSV files.
 Where the hub carried none over and the head only merged the base branch since the last clean record of a run, that run, Review 1 and Review 2 alike, reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
 Where that cannot be proved, the run judges the whole diff, never an interdiff.
 The one other head that keeps the records of the reviewed head changes nothing but screenshot baselines, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).
@@ -120,7 +121,10 @@ How a review reads an ignored row of the two lists ([ADR-2777](docs/platform/adr
 
 - A row of `docs/platform/test-results.csv` or `docs/platform/measurements/response-times.csv` whose `ignored_until` lies ahead, at most 30 days, is no finding, whatever it says, and no pull request waits for it.
   A row stands in the CSV file or in an entry of the folder beside it, and the newest run counts ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
+  Whether a new time of a test run names a repair task or an overrun of 100 ms and is short enough, the check `heavy test rows` and the hub judge, not the review ([ADR-3374](docs/platform/adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)).
 - A failure the pull request causes itself and ignores is a `merge_blocker` with the harm `regression`.
+- So is a functional failure the pull request ignores as an overrun: no check can see that, because a row says only that its run failed.
+  An overrun that a later commit of CSV files alone names comes after the review; the next review that reads the row judges it.
 - A row the pull request ignores without naming its time, its evidence and who repairs it in the text is a `task_todo`.
 
 Where a reviewer cannot decide between `merge_blocker` and `task_todo`, the harms `security`, `data` and `money` decide for the merge blocker and every other case for the to-do.
@@ -248,9 +252,11 @@ For a change of the web client each of these is a defect:
   the two charts stand open (ADR-796 section 8) and the list is a page of its own, `/subscriptions/all` (ADR-796 section 13); that is no defect.
   The same exception holds for the chart "Net free over time" on the start page `/o/:org` while the feature switch `start_net_free` is on, by the owner's order of 2026-12-14 ([ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 1, ADR-796 section 9; the exception is recorded at [KONZEPT E-61](docs/platform/KONZEPT.md#e-61)); that is no defect.
   It holds for both charts of the subscriptions on the start page whatever that switch, and the page may be higher than C2 allows for them (ADR-1189 section 11).
+  It holds as well for the chart "GitHub quota" below them, which only platform admins see, by the owner's order of 2026-12-27 (ADR-1189 section 11).
   The same holds, by the owner's order of 2026-12-15, for the device charts on that start page while the feature switch `start_device_capacity` is on ([ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6, ADR-796 section 9).
   These are the chart "Net free over time" of the devices and the two hourly charts of the used device capacity below it, open, and that page may be higher than C2 allows; that is no defect.
   The same holds, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" open at the top of the open pull request overview (ADR-796 section 10, ADR-1516 section 8); that is no defect.
+  The same holds, by the owner's order of 2026-12-26, for the two charts of the platform overview `/platform/fleet` open at load ([ADR-3035](docs/platform/adr/3035-the-fleet-page-shows-one-state-and-one-load-figure.md) point 4, ADR-796 amendment "the charts of the platform overview"); that is no defect, the page keeps the height of C2, and the chart of one device's page stays closed.
 - A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
   the exact time is reachable by hover only (C7).
 - A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead

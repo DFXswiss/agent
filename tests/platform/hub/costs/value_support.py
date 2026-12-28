@@ -67,18 +67,21 @@ class Value:
             session,
         )
 
-    def subscription(self, created: datetime, owner: Actor | None = None) -> str:
-        """A further `claude_subscription` record of `owner` (default `writer`), created at `created`."""
+    def subscription(self, created: datetime, owner: Actor | None = None, kind: str = "claude_subscription") -> str:
+        """A further record of `owner` (default `writer`), created at `created`; one of the second program is a
+        person's only one, the primary (`credential_primary_check`)."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, %s, false)",
+            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s)",
             record,
             (owner or self.scene.writer).id,
+            kind,
             secrets.token_bytes(32),
             secrets.token_bytes(64),
             created,
             created,
+            kind == "openai_subscription",
         )
         return record
 
@@ -134,6 +137,25 @@ class Value:
             tier,
             self.scene.admin.id,
         )
+
+    def record(self, kind: str, created: datetime, owner: Actor | None = None) -> str:
+        """A subscription record of `kind`, created at `created`, in a form both kinds have: a further one of the
+        organization (counted by the ownership), or the primary one of `owner` (counted while it served)."""
+        record = new_id()
+        self.costs.execute(
+            "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
+            " updated_at, created_at, is_primary) VALUES (%s, %s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s)",
+            record,
+            self.org if owner is None else owner.id,
+            "org" if owner is None else "user",
+            kind,
+            secrets.token_bytes(32),
+            secrets.token_bytes(64),
+            created,
+            created,
+            owner is not None,
+        )
+        return record
 
     # --- the routes ---
 

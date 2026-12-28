@@ -508,7 +508,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit, local-state, schedule
-  - Where: `src/agent_runner/model/gateways.py` `misbound` (584), `_ended_misbound` (597), `check_binding` (613), `refresh` (621), `refresh_all` (663), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (185), `REFUSED_MODEL` (181); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
+  - Where: `src/agent_runner/model/gateways.py` `misbound` (584), `_ended_misbound` (597), `check_binding` (613), `refresh` (621), `refresh_all` (663), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (189), `REFUSED_MODEL` (185); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
   - Decides: at every renewal run, also for suspended sessions, that a session fails with `model_not_allowed` and its guest session is stopped when its gateway answered `400` for a model the device's catalog classes as another family, when its binding names another family than its access, or when its bound model is of the other family; a start or resume with such a binding is refused the same way.
   - Package: WP-21
 - ID: EB-01
@@ -1042,14 +1042,14 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, fallback, local-state, policy-check
-  - Where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (166); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
+  - Where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (202); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
   - Decides: the owner's model when the device's catalog allows it for the access kind, else silently the kind's default; the allowed models, context limits and provider allow-list given to the gateway.
   - Package: WP-21
 - ID: MQ-31
   - Risk: high
   - Verdict: moves
   - Kind: estimate
-  - Where: `src/agent_runner/model/usage.py` `usage_item` (154), `COST_BASIS` (85); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
+  - Where: `src/agent_runner/model/usage.py` `usage_item` (158), `COST_BASIS` (89); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (112)
   - Decides: `cost_micro_usd` of every request: the provider's cost for `platform`, else tokens times the list price of the device's catalog; a model without price costs 0.
   - Package: WP-21
 - ID: MQ-33
@@ -1098,10 +1098,12 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, retry-policy, choose, local-state
-  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (254), `Renewer._exchange` (292), `flush` (181), `_failed` (204), `_rebase` (220), `Renewer._refused` (343), `_fields` (381); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (766);
-    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_kept`, `_rebase`, `_refused`, `_follow`), `renewed`, `accepted` (the second program's login);
+  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (254), `Renewer._exchange` (292), `flush` (181), `_failed` (204), `_rebase` (220), `Renewer._refused` (343), `Renewer.waits`, `_fields` (381); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147), `FurtherPoller.renewal_waits`; `src/agent_runner/model/gateways.py` `hand_over` (766);
+    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_kept`, `_rebase`, `_refused`, `_follow`, `_renew_now`, `_postponed`), `renewed`, `accepted` (the second program's login);
+    `src/agent_runner/quota/refusals.py` `Known.settles`, `note_renewed`, `moved`, `dropped`, `settled`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.renew_due`, `SubscriptionPoller.refused`, `accepts_renewal` (a person's own login of the first program);
     `src/agent_runner/credentials/subscriptions.py` `held_at_hub`, `_served`; `src/agent_runner/credentials/cache.py` `unread`, `read_failed`; `src/agent_runner/credentials/reconcile.py` `step`
-  - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` (second program: `runner.credential_renewal`, an organization's further login `runner.program_renewal`) until the hub confirmed it, or until the owner's list proves the record gone;
+  - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` (a primary record of either program: `runner.credential_renewal`, an organization's further login `runner.program_renewal`) until the hub confirmed it, or until the owner's list proves the record gone;
+    after a `401` renews one version once and keeps that version in `runner.login_refusal`;
     on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it;
     on a device that holds an organization's key and does not renew its records, reads the organization's list of the second program every 900 s without a notice;
     reads the records of an owner again with the next reconcile after a read that failed for the moment (`cache.unread`, in memory).
@@ -1389,7 +1391,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: threshold, schedule, local-state
-  - Where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms.stop` (2509)
+  - Where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms._expired` (3958), `WorkVms.stop` (2509)
   - Decides: stops a VM after `WORKVM_IDLE_SECONDS` (600) without a call or job and deletes a stopped VM with its disk after `WORKVM_KEEP_STOPPED_SECONDS` (86400).
   - Package: WP-03
 - ID: WV-17
@@ -2527,7 +2529,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, retry-policy, local-state
-  - Where: `src/agent_runner/quota/tasks.py` `run` (57), `tick` (36); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.tick` (160), `SubscriptionPoller.eligible` (110); `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
+  - Where: `src/agent_runner/quota/tasks.py` `run` (57), `tick` (36); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.tick` (160), `SubscriptionPoller.eligible` (110);
+    `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/renewal.py` `EARLY_RETRY_S`; `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
   - Where (the second program's login, the schedule of `subscription`): `src/agent_runner/quota/program_quota.py` `ProgramQuotaPoller.tick`, `ProgramQuotaPoller._due`, `ProgramQuotaPoller._again`
   - Decides: every 900 s per owner, record or key; 24 h silence after `401`/`403`; at least 300 s after `429`; early retries of a new version; all schedules in memory.
   - Package: WP-24
@@ -2535,7 +2538,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, estimate
-  - Where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284)
+  - Where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284);
+    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`_report`, `usage_settled`) (the second program's login); `src/agent_runner/quota/refusals.py` `Known` (what a `403` keeps)
   - Decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
   - Package: WP-24
 - ID: RV-01
@@ -4244,7 +4248,7 @@ covers that.
   - Kind: policy-check
   - Where: `src/agent_guest/policy.py` `evaluate`; `src/agent_guest/questions.py` `ASK_REFUSED`
   - Decides: that a session's `AskUserQuestion` is denied, a main session's with the sentence that says what to do instead; no operation is requested (ADR-2911, `agent_guest.questions`).
-    `agent_guest.questions` holds the refusal sentences; which reasons of an open step count the hub names (ADR-2194, ADR-820 D-820-5).
+    `agent_guest.questions` holds the refusal sentences; no reason counts any more (ADR-2911); the hub's list of reasons is only handed on for older guests (ADR-2194, ADR-820 D-820-5).
   - Package: -
 - ID: GU-08
   - Risk: low
@@ -4720,8 +4724,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule
-  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_proof`, `PROOF_INTERVAL`
-  - Decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs every 60 s beside them, health every 30 s, and a look every 5 s for a proof an update asked for (`workvm/proof.py`).
+  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_untaken`, `UNTAKEN_INTERVAL`, `run_workvm_proof`, `PROOF_INTERVAL`
+  - Decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs every 60 s beside them, the look for placed test runs nobody took up every 5 s, health every 30 s, and a look every 5 s for a proof an update asked for (`workvm/proof.py`).
   - Package: -
 - ID: WV-47
   - Risk: low
@@ -4878,6 +4882,8 @@ covers that.
   - Items: GU-12
 - Module: `src/agent_guest/api_routes/orchestrator_mcp.py`
   - Items: none - forwards to tool
+- Module: `src/agent_guest/answers.py`
+  - Items: none - recognizes the form and the events of a provider's answer; decides nothing
 - Module: `src/agent_guest/antigravity_runtime.py`
   - Items: none - drives the third agent program over ACP with the hub's model and tool lists (rule E-76); checks each location of a permission request against the guest policy (like GU-04)
 - Module: `src/agent_guest/apisock.py`
@@ -4975,7 +4981,7 @@ covers that.
 - Module: `src/agent_guest/driver.py`
   - Items: GU-01, GU-02
 - Module: `src/agent_guest/early_stop.py`
-  - Items: none - applies the hub's early-stop rule - its patterns and its numbers `closing_sentences` and `question_sentences` - to the last instruction of a person and a turn's final text without the lines `Open for a person: ...` and `Other work worth doing: ...` and names only the rule's version and the kind (#2194).
+  - Items: none - applies the hub's early-stop rule - its patterns and its numbers `closing_sentences` and `question_sentences` - to the last instruction of a person and a turn's final text without the lines `Other work worth doing: ...` that park nothing on a person and names only the rule's version and the kind (#2194).
     It holds no policy value of its own: only the physical bounds of what it reads (`PROMPT_MAX`, `SENTENCES_MAX`, and `moved_target.TEXT_MAX` and `SENTENCE_MAX`).
 - Module: `src/agent_guest/fault.py`
   - Items: GU-29
@@ -6374,13 +6380,15 @@ covers that.
 - Module: `src/agent_runner/quota/program_quota.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/program_renewal.py`
-  - Items: MQ-51
+  - Items: MQ-49, MQ-51
 - Module: `src/agent_runner/quota/reader.py`
   - Items: MQ-47
+- Module: `src/agent_runner/quota/refusals.py`
+  - Items: MQ-49, MQ-51
 - Module: `src/agent_runner/quota/renewal.py`
-  - Items: MQ-51
+  - Items: MQ-47, MQ-51
 - Module: `src/agent_runner/quota/subscription.py`
-  - Items: MQ-28, MQ-47, MQ-49
+  - Items: MQ-28, MQ-47, MQ-49, MQ-51
 - Module: `src/agent_runner/quota/tasks.py`
   - Items: MQ-47
 - Module: `src/agent_runner/reconcile/__init__.py`
@@ -6892,7 +6900,7 @@ covers that.
 - Module: `src/agent_runner/workvm/placed_source.py`
   - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM, reports the placements it holds and ends the VM when the hub says that the placement ended; the hub decides what a missing one means, and the idle time is the hub's figure (WV-15)
 - Module: `src/agent_runner/workvm/placed_target.py`
-  - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that a running placement does not outlive a restart of the daemon, so no command runs twice
+  - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that it serves no running placement on after a restart of the daemon, so no command runs twice; whether the disk stays then is the hub's answer
 - Module: `src/agent_runner/workvm/proof.py`
   - Items: WV-52
 - Module: `src/agent_runner/workvm/reconcile.py`
@@ -6905,7 +6913,7 @@ covers that.
   - `TIMEOUT_MAX` (transport): the longest timeout a sealed call may name; the target refuses a call outside the closed shapes of `KINDS` or beyond it (zero trust, ADR-820 section 3)
   - `MARGIN` (transport): how long the source waits beyond the call's own timeout for the next record of its answer before it counts the stream as broken
   - `IDLE_SECONDS` (transport): how long the source keeps the calls stream open after the last call answered, so the calls of one tool call share a stream and an idle session holds no place of a device socket
-  - `START_SECONDS` (transport): how long the source waits for the stream and for the start of a long-lived process (the screencast, the relay of a job's SSH agent) before the start counts as failed; it is never repeated
+  - `START_SECONDS` (transport): how long the source waits for the stream and for the start of a long-lived process (the screencast, the relay of a job's SSH agent, the connection of a person to the browser's screen) before the start counts as failed; it is never repeated
   - `END_SECONDS` (transport): how long a process that was killed waits for its end over the stream before it counts as ended
   - `WINDOW_BYTES`, `PIECE_BYTES` (format): the bytes of one direction of a long-lived process that may be on their way, so a slow reader holds no other call and no memory beyond it
   - `OPEN_PROCESSES` (physics): the processes one placement runs at once on the target, a bound of the device's own processes (ADR-820 section 3); beyond it the start is refused visibly (`process_limit`)

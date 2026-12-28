@@ -5,6 +5,7 @@ requests - in each case of a fresh repository."""
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -13,6 +14,8 @@ from typing import Any
 
 import pytest
 import yaml
+
+from tests.platform import dispatch_status
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "auto-release-pr.yaml"
@@ -201,7 +204,7 @@ def test_the_job_needs_no_checkout_and_each_branch_has_its_own_group() -> None:
     in progress never cancelled; the step's env carries the facts the script reads (no expression inside it)."""
     data = workflow()
     assert data["concurrency"] == {"group": "auto-release-pr-${{ github.ref }}", "cancel-in-progress": False}
-    assert [s.get("name") for s in job()["steps"]] == [STEP]
+    assert [s.get("name") for s in job()["steps"]] == [STEP, dispatch_status.DEVELOP_OPEN_STEP]
     assert all("uses" not in s for s in job()["steps"])
     assert job()["runs-on"] == "ubuntu-latest"
     assert step()["env"] == {
@@ -317,3 +320,145 @@ def test_the_ancestry_script_comes_from_the_pushed_commit(tmp_path: Path) -> Non
     assert "feature script staging" in out
     assert "feature script main" in out
     assert created(state) == ["develop->staging", "staging->main"]
+
+
+# --- the light checks of a head of develop, open until their run ended (ADR-957, addendum) ----------------------------
+
+STATUS_GH = """#!/usr/bin/env python3
+# `gh api` as the step uses it, on the statuses of each commit in FAKE_STATE ({sha: [status, newest first]}). FAKE_RACE
+# names the call after which the light run posts `success`: `read` or `post`, the first one. FAKE_FAIL fails every
+# `read`, `post` or `tip`.
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(" ".join(args) + "\\n")
+path = Path(os.environ["FAKE_STATE"])
+state = json.loads(path.read_text())
+target = next(a for a in args if a.startswith("repos/"))
+kind = "tip" if "/git/ref/" in target else "post" if "POST" in args else "read"
+if kind == os.environ["FAKE_FAIL"]:
+    sys.exit(1)
+if kind == "tip":
+    print(state["tip"])
+    sys.exit(0)
+sha = target.split("/")[4]
+own = state["statuses"].setdefault(sha, [])
+
+
+def add(values):
+    state["next"] += 1
+    own.insert(0, [state["next"], *values])
+
+
+if kind == "post":
+    fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("repos/"))
+    assert fields["context"] == os.environ["CONTEXT"]
+    add([fields["state"], fields["description"], fields["target_url"]])
+    print(state["next"])
+else:
+    for one in own:
+        print(*one, sep="\\t")
+if os.environ["FAKE_RACE"] == kind and not state["raced"]:
+    state["raced"] = True
+    add(["success", "passed", "https://github.com/runs/2"])
+path.write_text(json.dumps(state))
+"""
+HEAD = "a" * 40
+
+
+def open_step() -> dict[str, Any]:
+    found: dict[str, Any] = job()["steps"][-1]
+    return found
+
+
+TIP = "b" * 40
+RUNNING = ["pending", "running", "https://github.com/runs/1"]
+PASSED = ["success", "passed", "https://github.com/runs/2"]
+PAGE = f"https://github.com/{REPO}/actions/workflows/platform-pr-check.yml"
+OPEN = ["pending", "no finished run of platform-pr-check for this commit yet", PAGE]
+
+
+def run_open(
+    tmp: Path, known: dict[str, list[list[str]]] | None = None, *, tip: str = HEAD, race: str = "", fail: str = ""
+) -> tuple[int, dict[str, list[list[str]]], list[str], str]:
+    """The step under bash with a fake `gh` and `sleep`, with the statuses `known` per commit, newest first: its exit
+    code, the statuses after it, the `gh` calls and the output."""
+    for name, text in (("gh", STATUS_GH), ("sleep", "#!/bin/sh\nexit 0\n")):
+        (tmp / name).write_text(text, encoding="utf-8")
+        (tmp / name).chmod(0o755)
+    statuses = {sha: [[n, *one] for n, one in enumerate(found, start=1)] for sha, found in (known or {}).items()}
+    state = {"tip": tip, "next": 100, "raced": False, "statuses": statuses}
+    (tmp / "state").write_text(json.dumps(state), encoding="utf-8")
+    env = {
+        "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}",
+        "REPO": REPO,
+        "SHA": HEAD,
+        "CONTEXT": open_step()["env"]["CONTEXT"],
+        "GITHUB_SERVER_URL": "https://github.com",
+        "FAKE_LOG": str(tmp / "log"),
+        "FAKE_STATE": str(tmp / "state"),
+        "FAKE_RACE": race,
+        "FAKE_FAIL": fail,
+    }
+    done = subprocess.run(
+        ["bash", "-e", "-c", open_step()["run"]], env=env, capture_output=True, text=True, check=False, timeout=60
+    )
+    after = json.loads((tmp / "state").read_text(encoding="utf-8"))["statuses"]
+    calls = (tmp / "log").read_text(encoding="utf-8").splitlines()
+    return done.returncode, {k: [one[1:] for one in v] for k, v in after.items()}, calls, done.stdout + done.stderr
+
+
+def test_a_pushed_head_of_develop_shows_its_light_checks_as_open() -> None:
+    """After the release pull requests and also when that step failed, on develop alone; its values come through env."""
+    step_ = open_step()
+    assert step_["name"] == dispatch_status.DEVELOP_OPEN_STEP
+    assert step_["if"] == "always() && github.ref == 'refs/heads/develop'"
+    assert step_["env"] == {
+        "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
+        "REPO": "${{ github.repository }}",
+        "SHA": "${{ github.sha }}",
+        "CONTEXT": dispatch_status.DEVELOP_CONTEXT,
+    }
+    assert "${{" not in step_["run"]
+
+
+def test_the_open_status_is_posted_once_and_never_over_a_light_run(tmp_path: Path) -> None:
+    """A status that is there stays, whatever number of older ones is below it: every page is read."""
+    code, after, calls, out = run_open(tmp_path)
+    assert (code, after) == (0, {HEAD: [OPEN]}), out
+    assert all("--paginate" in call for call in calls if "/commits/" in call)
+    for found in ([OPEN], [PASSED, OPEN], [RUNNING, PASSED, OPEN], [PASSED] + [RUNNING] * 150):
+        code, after, calls, out = run_open(tmp_path, {HEAD: found})
+        assert (code, after) == (0, {HEAD: found}), out
+
+
+@pytest.mark.parametrize("race", ["read", "post"])
+@pytest.mark.parametrize("before", [[], [OPEN]], ids=["none", "open"])
+def test_a_result_that_comes_while_the_step_works_stays_on_top(
+    tmp_path: Path, race: str, before: list[list[str]]
+) -> None:
+    """Red before: a result between the read and the post stood below `pending` for good."""
+    code, after, _calls, out = run_open(tmp_path, {HEAD: before}, race=race)
+    assert code == 0, out
+    if before and race == "post":  # nothing is posted over the open status, so the light run posts after the step
+        assert after == {HEAD: before}
+    else:
+        assert after[HEAD][0] == PASSED
+
+
+def test_a_run_for_an_older_commit_opens_the_tip_of_develop_as_well(tmp_path: Path) -> None:
+    """Red before: a re-run for an older commit replaced the waiting run of the tip, and nothing opened the tip."""
+    code, after, _calls, out = run_open(tmp_path, {HEAD: [PASSED, OPEN]}, tip=TIP)
+    assert (code, after) == (0, {HEAD: [PASSED, OPEN], TIP: [OPEN]}), out
+    code, after, _calls, out = run_open(tmp_path, {HEAD: [PASSED], TIP: [RUNNING]}, tip=TIP)
+    assert (code, after) == (0, {HEAD: [PASSED], TIP: [RUNNING]}), out
+
+
+@pytest.mark.parametrize("fail", ["read", "post", "tip"])
+def test_an_open_status_that_is_not_confirmed_fails_the_run(tmp_path: Path, fail: str) -> None:
+    code, _after, _calls, out = run_open(tmp_path, fail=fail)
+    assert code == 1
+    text = "the tip of develop was not read" if fail == "tip" else f"was not confirmed on {HEAD}"
+    assert text in out

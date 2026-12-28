@@ -198,9 +198,10 @@ full list holds (`agent_hub.costs.read.TASKS_MAX`), each with `value_hours` toke
 responsible people than its overview shows, and `value_subscriptions` of the shared subscriptions with a tier.
 `value_served`, `value_usage_*`: the usage rows of `hub.subscription_usage` the overview and its settings write find the
 subscriptions that served the organization in (about 1.27 million rows, as in production): a member's primary record and
-`value_served` further records without a use mirror (counted only because they served) carry `value_usage_sessions`
-sessions of the volume org in every five-minute slot of the last `value_usage_days` days and `value_usage_foreign`
-sessions of another organization; the shared subscriptions get none, so "Who used how much" keeps its data.
+`value_served` other records without a use mirror (counted only because they served; the first one is a member's
+primary record of the second program) carry `value_usage_sessions` sessions of the volume org in every five-minute slot
+of the last `value_usage_days` days and `value_usage_foreign` sessions of another organization; the shared
+subscriptions get none, so "Who used how much" keeps its data.
 `core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
 glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred.
 `pull_notes`: the notes of tasks about the first pull request of `core_pulls` (ADR-2925), so its card shows five and its
@@ -254,6 +255,25 @@ WORK_START_ROW = (
     "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, disk_mib, kind, created_at, expires_at,"
     " retry_at, reason, operation_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
+FLEET_STEP = 300
+"""The shortest step of the fleet's charts (`hub.fleet_device_step`, `hub.fleet_platform_step`): that of the range
+`24h` the platform overview and a device's page open with."""
+FLEET_STEP_HOURS = 25
+"""How many hours of steps the data set holds back from now (`fleet_steps`): the range `24h` and an hour more."""
+FLEET_CORES = 16
+"""The CPU cores every device of the fleet reports, as its samples do."""
+DEVICE_STEP_ROW = (
+    "INSERT INTO hub.fleet_device_step (device_id, step, ts, measurements, figures, cpu_use_sum, memory_use_sum,"
+    " disk_use_milli_sum, use_milli_sum, cores) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING"
+)
+PLATFORM_STEP_ROW = (
+    "INSERT INTO hub.fleet_platform_step (step, ts, devices, measured, cores, use_core_milli, core_seconds)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING"
+)
+STEP_CURSOR = (
+    "UPDATE hub.fleet_step_cursor SET computed_through = GREATEST(computed_through, %s),"
+    " backfill_before = LEAST(backfill_before, %s), backfill_done = true WHERE id = 1"
+)
 WORK_STARTS_PER_DEVICE = 14
 """Central work starts that wait for each device of the fleet (`work_starts`): each of the hub's six reasons twice,
 and two not judged yet."""
@@ -283,10 +303,23 @@ VALUE_PRICES = (
     ("max_5x", 90_000_000, 100_000_000),
     ("max_20x", 180_000_000, 200_000_000),
     ("team_standard", 25_000_000, 30_000_000),
+    ("team_premium", 110_000_000, 125_000_000),
+    ("enterprise", 110_000_000, 120_000_000),
+    ("openai_plus", 18_000_000, 20_000_000),
+    ("openai_pro_100", 90_000_000, 100_000_000),
+    ("openai_pro_200", 180_000_000, 200_000_000),
+    ("openai_pro_500", 450_000_000, 500_000_000),
+    ("openai_business_standard", 25_000_000, 30_000_000),
+    ("openai_business_premium", 90_000_000, 100_000_000),
+    ("openai_enterprise", 110_000_000, 120_000_000),
+    ("openai_edu", 15_000_000, 18_000_000),
 )
-"""The monthly prices per tier in micro-USD: one from before the 30 days, one set inside them (a price change)."""
-VALUE_TIERS = ("pro", "max_5x", "max_20x", "team_standard", "team_premium")
-"""The tiers of the counted subscriptions, in turn; `team_premium` has no price (a tier without a price)."""
+"""The monthly prices per tier in micro-USD: one from before the 30 days, one set inside them (a price change):
+every tier of the hub, so the assumptions page is measured at its longest."""
+VALUE_TIERS = ("pro", "max_5x", "max_20x", "team_standard", "team_premium", "enterprise")
+"""The tiers of the counted `claude_subscription` records, in turn."""
+VALUE_PROGRAM_TIER = "openai_pro_200"
+"""The tier of the counted `openai_subscription` record (`Seeder.value_usage`), one of `VALUE_PRICES`."""
 VALUE_SPAN_HOURS = 29 * 24
 """The token hours lie within the last 29 days, inside the 30 days of the volume specs."""
 SLOTS_PER_DAY = 288
@@ -1243,8 +1276,8 @@ class Seeder:
         - the responsible person (`agent_hub.costs.attribution.responsible`): of every task but each
           `value_people + 1`-th the next of the first `value_people` of `people` as its assignee, else the founder;
         - the first `value_subscriptions` of `subscriptions` (counted by their use mirror) were created every three days
-          from 40 days ago on and get the tiers of `VALUE_TIERS` in turn, assigned by the founder; the tiers of
-          `VALUE_PRICES` have a price from before the 30 days and a newer one inside them."""
+          from 40 days ago on and get the tiers of `VALUE_TIERS` in turn, assigned by the founder; every tier of
+          `VALUE_PRICES` has a price from before the 30 days and a newer one inside them."""
         device = self.device.id if self.device is not None else None
         founder = org.founder.id
         top = now().replace(minute=0, second=0, microsecond=0)
@@ -1320,12 +1353,13 @@ class Seeder:
 
     def value_usage(self, org: Org, people: Sequence[str], counts: Mapping[str, int]) -> list[str]:
         """The usage rows of the AI value overview (ADR-1164; rows without content, as the outbox stores them): a
-        primary record of the first of `people` and `value_served` further records of the next ones without a use
-        mirror, created 100 days ago, are counted only because they served the organization. They carry
-        `value_usage_sessions` sessions of the volume org in every five-minute slot of the last `value_usage_days` days
-        (`VALUE_USAGE`), and the primary record and the first further one `value_usage_foreign` sessions of another
-        organization. The shared subscriptions get no row, so the pages of "Who used how much" keep their data. The
-        records, the primary one first."""
+        primary record of the first of `people` and `value_served` records of the next ones without a use mirror,
+        created 100 days ago, are counted only because they served the organization. The first of these is the primary
+        `openai_subscription` record of its owner, with the tier `VALUE_PROGRAM_TIER`; the others are further
+        `claude_subscription` records without a tier. They carry `value_usage_sessions` sessions of the volume org in
+        every five-minute slot of the last `value_usage_days` days (`VALUE_USAGE`), and the first two records
+        `value_usage_foreign` sessions of another organization. The shared subscriptions get no row, so the pages of
+        "Who used how much" keep their data. The records, those two first."""
         at = now()
         created = at - timedelta(days=100)
         owners = [people[index % len(people)] for index in range(counts["value_served"] + 1)]
@@ -1335,11 +1369,25 @@ class Seeder:
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             cursor.executemany(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-                " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, %s)",
+                " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, %s)",
                 [
-                    (record, owner, secrets.token_bytes(32), secrets.token_bytes(64), created, created, index == 0)
+                    (
+                        record,
+                        owner,
+                        "openai_subscription" if index == 1 else "claude_subscription",
+                        secrets.token_bytes(32),
+                        secrets.token_bytes(64),
+                        created,
+                        created,
+                        index <= 1,
+                    )
                     for index, (record, owner) in enumerate(zip(records, owners, strict=True))
                 ],
+            )
+            cursor.execute(
+                "INSERT INTO hub.subscription_tier_assignment (org_id, credential_id, set_at, tier, set_by)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (org.id, records[1], at, VALUE_PROGRAM_TIER, org.founder.id),
             )
             for place, (target, sessions, chosen) in enumerate(
                 (
@@ -2514,11 +2562,43 @@ class Seeder:
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             cursor.executemany(VM_ROW, vms)
             cursor.executemany(WORK_START_ROW, self.work_starts(devices, at))
+            self.fleet_steps(cursor, devices, at)
         # the devices that are offline were sampled last ten minutes ago (stale); the online ones are sampled on
         self.sample([item for item in samples if item[2] not in online], at - timedelta(minutes=10))
         self.fleet_samples = [item for item in samples if item[2] in online]
         self.sample(self.fleet_samples, at)
         threading.Thread(target=self.sample_forever, daemon=True).start()
+
+    @staticmethod
+    def fleet_steps(cursor: psycopg.Cursor[Any], devices: Sequence[str], at: datetime) -> None:
+        """The steps of the fleet's charts over the last `FLEET_STEP_HOURS` (ADR-3035), as the background pass
+        (`agent_hub.platform.fleet_steps`) stores them: one row per device and 300-s step with ten measurements, all
+        with a figure, the CPU, memory, disk and load of each device in a course of its own, the platform's step summed
+        from them with the core-seconds of its work, and the pass's cursor over the whole span, so the charts of the
+        platform overview and of a device's page are drawn (`web/e2e/volume/platform-fleet.spec.ts`)."""
+        end = int(at.timestamp()) // FLEET_STEP * FLEET_STEP
+        start = end - FLEET_STEP_HOURS * 3600
+        device_rows: list[tuple[object, ...]] = []
+        platform_rows: list[tuple[object, ...]] = []
+        for number, seconds in enumerate(range(start, end + FLEET_STEP, FLEET_STEP)):
+            ts = datetime.fromtimestamp(seconds, UTC)
+            use_core_milli = 0
+            for index, device in enumerate(devices):
+                # a load between 20 and 85 % that rises and falls over the day, each device a little apart
+                use = 200 + (number * 7 + index * 131) % 650
+                cpu, memory, disk = use // 10, 30 + (number + index * 17) % 50, 40 + index * 9
+                device_rows.append(
+                    (device, FLEET_STEP, ts, 10, 10, cpu * 10, memory * 10, disk * 100, use * 10, FLEET_CORES)
+                )
+                use_core_milli += use * FLEET_CORES
+            # the work measured in the step: half of the cores in use (core-seconds)
+            core_seconds = FLEET_STEP * use_core_milli // 2000
+            platform_rows.append(
+                (FLEET_STEP, ts, len(devices), len(devices), FLEET_CORES * len(devices), use_core_milli, core_seconds)
+            )
+        cursor.executemany(DEVICE_STEP_ROW, device_rows)
+        cursor.executemany(PLATFORM_STEP_ROW, platform_rows)
+        cursor.execute(STEP_CURSOR, (datetime.fromtimestamp(end + FLEET_STEP, UTC), datetime.fromtimestamp(start, UTC)))
 
     def work_starts(self, devices: Sequence[str], at: datetime) -> list[tuple[object, ...]]:
         """The central work starts that wait for each of `devices` (WORK-DISK, `agent_hub.capacity.starts.waiting`): the

@@ -561,13 +561,15 @@ def test_a_passed_gate_and_a_repository_without_one_hold_nothing(desk: Desk, see
 
 
 @pytest.mark.parametrize(("conclusion", "state"), [(None, "missing"), ("failure", "failed")])
-def test_a_declared_gate_without_items_is_named_beside_every_other_reason(
+def test_a_named_gate_without_items_is_named_beside_every_other_reason(
     desk: Desk, seed: Seed, conclusion: str | None, state: str
 ) -> None:
     """This repository posts the gate as one status: only the gate knows all it waits for, so a red row of a list does
     not stand for it."""
     one = repo(seed, "dfxswiss/agent")
     release(seed, one)
+    rule = {"repo": "dfxswiss/agent", "base": "main", "merge_after": "release_gate", "pulls": "all"}
+    seed.insert("core_merge_rule", {**rule, "org_id": seed.org, "set_at": seed.now})
     for name in lists.LISTS:
         held(seed, one, name, "staging")
     if conclusion is not None:
@@ -581,6 +583,30 @@ def test_a_declared_gate_without_items_is_named_beside_every_other_reason(
     entry(seed, one, "red", branch="staging", result="fail")
     assert [item["kind"] for item in of()] == ["entries", "gate"]
     assert of()[1] == gate
+
+
+def test_a_gate_the_setting_names_is_missing_without_its_status(desk: Desk, seed: Seed) -> None:
+    """The merge waits for the gate the organization's setting names for `main` (`agent_hub.automerge.mergerules`), so
+    the page says so; a rule taken back, of another repository or of another organization names none."""
+    one = repo(seed)
+    release(seed, one)
+    for name in lists.LISTS:
+        held(seed, one, name, "staging")
+    rule = {"base": "main", "pulls": "all", "set_at": seed.now}
+    for org, full_name, after in (
+        (seed.org, "invented/two", "release_gate"),
+        (seed.id(), "invented/one", "release_gate"),
+        (seed.org, "invented/one", "both"),
+    ):
+        seed.insert("core_merge_rule", {**rule, "org_id": org, "repo": full_name, "merge_after": after})
+    assert holds(desk) == []
+    seed.run(
+        "UPDATE hub.core_merge_rule SET merge_after = 'release_gate' WHERE org_id = %(org)s AND repo = 'invented/one'",
+        {"org": seed.org},
+    )
+    assert holds(desk) == [{"kind": "gate", "item": owner.GATE, "state": "missing"}]
+    check(seed, one, owner.GATE, "success")
+    assert holds(desk) == []
 
 
 @pytest.mark.parametrize("conclusion", [None, "failure"])
@@ -702,6 +728,34 @@ def test_the_table_says_how_the_read_of_a_list_stands(
     held(seed, repo(seed, **times(facts)), lists.TIMES, **times(values))
     [row] = get(desk)["ignored_by_repo"]
     assert (row["measurements"]["state"], row["measurements"]["count"]) == expected
+
+
+@pytest.mark.parametrize(
+    ("values", "facts", "read"),
+    [
+        ({}, {}, 0),  # GitHub named this file again when it was asked last
+        ({}, {"read_at": -1}, -1),
+        # the read error moved the time of the repository, not the one of its last complete reconciliation
+        ({}, {"read_error": "not_installed", "reconciled_at": -2}, -2),
+        ({"seen_at": -1}, {"read_error": "not_installed", "reconciled_at": -2}, -1),
+        ({}, {"read_error": "not_installed", "reconciled_at": None}, -5),
+        # another failure leaves the time of the last good read, which confirmed a file GitHub named long before
+        ({}, {"read_failure": "forbidden", "read_failure_at": 0, "read_at": -1}, -1),
+        ({}, {"read_error": "forbidden", "read_failure": "timeout", "read_failure_at": 0, "reconciled_at": -2}, -2),
+        ({"seen_sha": SHA_B}, {}, -7),
+        ({"failed_at": 0}, {}, -7),
+    ],
+    ids=str,
+)
+def test_a_number_never_has_the_time_of_a_read_that_failed(
+    desk: Desk, seed: Seed, values: Json, facts: Json, read: int
+) -> None:
+    def times(found: Json) -> Json:
+        return {name: seed.now + value * HOUR if isinstance(value, int) else value for name, value in found.items()}
+
+    held(seed, repo(seed, **times(facts)), lists.TIMES, **times({"seen_at": -5, "written_at": -7, **values}))
+    [row] = get(desk)["ignored_by_repo"]
+    assert (row["measurements"]["count"], row["measurements"]["read_at"]) == (0, format_time(seed.now + read * HOUR))
 
 
 def test_the_ignored_tests_of_a_repository_are_the_rows_behind_its_figure(

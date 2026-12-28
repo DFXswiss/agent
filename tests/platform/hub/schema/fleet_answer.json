@@ -7,13 +7,18 @@
     ["built_at", "timestamp with time zone"],
     ["overview", "bytea"],
     ["checks", "jsonb"],
-    ["marks", "jsonb"]
+    ["marks", "jsonb"],
+    ["pages", "bytea"],
+    ["pages_of", "bigint"],
+    ["form", "smallint"]
   ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the platform overview built outside the request and stored with its time (ADR-1191 section 4, migration 20261226085904_fleet_answer)"
+      "the platform overview built outside the request and stored with its time (ADR-1191 section 4, migration 20261226085904_fleet_answer)",
+      "pages: the index of that answer for its pages, pages_of: the seq of the answer it belongs to (migration 20261227124027_fleet_answer_pages)",
+      "`form`: the form of its fields, so an answer of another release is never served (migration 20261227182414_fleet_answer_form)"
     ]
   }
 }

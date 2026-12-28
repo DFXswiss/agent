@@ -8,8 +8,9 @@
 //   is a `CryptoError` with the hub's code; nothing of a box is trusted for being there (the caller checks the device's
 //   signature inside it).
 // - `sealEntry`, `signatureEntry`: a person's `signature` entry, sealed to the device and the reader.
-// - `readEntries` (`GET /v1/deploy-targets/{id}/entries`, page by page while `more`, at most `MAX_PAGES`) and
-//   `postSignature` (`POST /v1/deploy-targets/{id}/signatures`): the Agent API only.
+// - `readEntries` (`GET /v1/deploy-targets/{id}/entries`, page by page while `more`, at most `MAX_PAGES`),
+//   `readNewest` (the same entries from the newest backward, until its caller has enough) and `postSignature`
+//   (`POST /v1/deploy-targets/{id}/signatures`): the Agent API only.
 import { fail } from '../crypto/errors';
 import * as F from '../crypto/fields';
 import * as hpke from '../crypto/hpke';
@@ -225,17 +226,23 @@ const invalid = (): never => {
   throw new HubError('unavailable', 200);
 };
 
-/** One page of `GET .../entries`, checked strictly: ascending `seq` above `after`, `next` the highest. */
-export function pageOf(answer: unknown, after: number): { entries: Listed[]; more: boolean; next: number } {
+/** One page of `GET .../entries`, checked strictly: ascending `seq` above `start`, or with `newest` descending below it;
+ *  `next` the last one. */
+export function pageOf(
+  answer: unknown,
+  start: number,
+  newest = false,
+): { entries: Listed[]; more: boolean; next: number } {
   if (!isPlainObject(answer) || Object.keys(answer).sort().join() !== 'entries,more,next') return invalid();
   if (!Array.isArray(answer.entries) || typeof answer.more !== 'boolean') return invalid();
-  let last = after;
+  let last = start;
   const entries: Listed[] = [];
   for (const item of answer.entries) {
     if (!isPlainObject(item) || Object.keys(item).sort().join() !== 'entry,received,seq') return invalid();
-    if (!Number.isSafeInteger(item.seq) || (item.seq as number) <= last) return invalid();
+    const seq = item.seq as number;
+    if (!Number.isSafeInteger(seq) || seq < 1 || (newest ? seq >= last : seq <= last)) return invalid();
     if (!validTime(item.received, HEADER_TIME)) return invalid();
-    last = item.seq as number;
+    last = seq;
     entries.push({ seq: last, received: item.received, entry: item.entry });
   }
   if (answer.next !== last) return invalid();
@@ -244,19 +251,26 @@ export function pageOf(answer: unknown, after: number): { entries: Listed[]; mor
 
 const enc = encodeURIComponent;
 
-/** Every entry of a target above `from` (absent: from the start), page by page while `more`, at most `MAX_PAGES` pages;
- *  `cut` when more entries exist than one read follows. */
+/** What one read of a mailbox found, in the order of `seq`; `cut` when more entries exist than the read follows. */
+export interface Mailbox {
+  readonly entries: readonly Listed[];
+  readonly cut: boolean;
+}
+
+/** Every entry of a target above `from` (absent: from the start), page by page of `limit` while `more`, at most
+ *  `MAX_PAGES` pages; `cut` when more entries exist than one read follows. */
 export async function readEntries(
   context: Pick<RequestsContext, 'client'>,
   target: string,
   from = 0,
+  limit = PAGE_LIMIT,
 ): Promise<{ entries: Listed[]; cut: boolean }> {
   const entries: Listed[] = [];
   let after = from;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const answer = await context.client.request(
       'GET',
-      `/v1/deploy-targets/${enc(target)}/entries?after=${after}&limit=${PAGE_LIMIT}`,
+      `/v1/deploy-targets/${enc(target)}/entries?after=${after}&limit=${limit}`,
     );
     const read = pageOf(answer, after);
     entries.push(...read.entries);
@@ -264,6 +278,31 @@ export async function readEntries(
     if (!read.more) return { entries, cut: false };
   }
   return { entries, cut: true };
+}
+
+/** The newest entries of a target, page by page of `limit` backward until `enough` (given what was read so far, the
+ *  newest first) or the first entry; `cut` when `MAX_PAGES` pages were not enough. */
+export async function readNewest(
+  context: Pick<RequestsContext, 'client'>,
+  target: string,
+  limit: number,
+  enough: (newestFirst: readonly Listed[]) => boolean | Promise<boolean>,
+): Promise<Mailbox> {
+  const entries: Listed[] = [];
+  // above every `seq`: the first page starts at the newest entry
+  let before = Number.MAX_SAFE_INTEGER;
+  let done = false;
+  for (let page = 0; page < MAX_PAGES && !done; page += 1) {
+    const answer = await context.client.request(
+      'GET',
+      `/v1/deploy-targets/${enc(target)}/entries?before=${before}&limit=${limit}`,
+    );
+    const read = pageOf(answer, before, true);
+    entries.push(...read.entries);
+    before = read.next;
+    done = !read.more || (await enough(entries));
+  }
+  return { entries: entries.reverse(), cut: !done };
 }
 
 /** `POST /v1/deploy-targets/{id}/signatures` with one sealed entry; answers its `seq`. */

@@ -200,6 +200,12 @@ def test_a_device_asks_whether_review_2_follows_the_merge_of_the_pull_request(op
     assert follows(EARLIER) is False  # another head than the current one
     assert follows(number=8) is False  # no such pull request
     assert "review2_follows" not in error(client.get(path()))[1]
+
+    # the base the device judges (`base`): a pull request GitHub shows with another one than the hub keeps
+    def judged(base: str) -> Any:
+        return error(client.get(f"{path()}&follows=1&base={base}"))[1]["review2_follows"]
+
+    assert [judged(base) for base in ("develop", "main", "next", "Develop")] == [True, False, False, False]
     merge_rule(ops.desk, REPO, pulls_of="admins")
     assert follows() is False  # nobody's task created it
     task = Seed(ops.hub.pool, ops.scene.org, ops.hub.clock()).task(ops.desk.wg, str(ops.scene.admin.id))
@@ -251,3 +257,9 @@ def test_a_malformed_request_names_nothing(ops: Ops, core_org: CoreOrg) -> None:
     for number in ("0", "01", "2147483648", "x"):
         found = client.get(f"/v1/device/core-reviews/{REPO}/{SHA}?number={number}", extensions=NOT_CONTRACT)
         assert error(found) == refused
+    refused = (400, {"error": "request_invalid", "detail": {"pointers": ["/follows"]}})
+    for follows in ("", "0", "01", "true"):
+        assert error(client.get(f"{path()}&follows={follows}", extensions=NOT_CONTRACT)) == refused
+    refused = (400, {"error": "request_invalid", "detail": {"pointers": ["/base"]}})
+    for base in ("", "b" * (device_reviews.BASE_MAX + 1)):
+        assert error(client.get(f"{path()}&follows=1&base={base}", extensions=NOT_CONTRACT)) == refused

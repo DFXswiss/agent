@@ -7,7 +7,7 @@
 | `GET /v1/deploy-targets/{id}` | a member who reads the target's workgroup |
 | `PUT /v1/deploy-targets/{id}/ask` | a member who writes the workgroup: the people to ask (`targets.set_ask`) |
 | `POST /v1/deploy-targets/{id}/retire` | a member who writes the workgroup (`targets.retire`) |
-| `GET /v1/deploy-targets/{id}/entries?after=&limit=` | the device (section 3.6) or a member who reads the workgroup |
+| `GET /v1/deploy-targets/{id}/entries?after=&before=&limit=` | the device (section 3.6) or a reader of the workgroup |
 | `POST /v1/deploy-targets/{id}/proposals` | the device |
 | `PUT /v1/deploy-targets/{id}/status` | the device |
 | `POST /v1/deploy-targets/{id}/signatures` | a member who reads the workgroup |
@@ -37,6 +37,7 @@ from starlette.responses import JSONResponse, Response
 
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.credentials.routes import user_author
+from agent_hub.db import snapshot
 from agent_hub.deploy import attention, entries, targets
 from agent_hub.deploy.targets import NewTarget, Target
 from agent_hub.device.tasks import decode_cursor, encode_cursor
@@ -184,7 +185,7 @@ async def list_targets(
             answer["total"] = targets.total(connection, wg_id) if more else len(found)
         return answer
 
-    return await _in_transaction(context, work)
+    return await asyncio.to_thread(snapshot.read, context.pool, work)  # the page and its total see the same targets
 
 
 @router.get("/v1/deploy-targets/{id}", auth="browser", right="wg:read", read_resource="deploy_target")
@@ -279,6 +280,7 @@ async def get_entries(
     context: Context,
     principal: CurrentPrincipal,
     after: str | None = None,
+    before: str | None = None,
     limit: str | None = None,
 ) -> Response:
     if _member(principal):
@@ -286,10 +288,13 @@ async def get_entries(
         target = await _in_transaction(context, lambda c: targets.readable(c, user, target_id))
     else:
         target = await _device(context, request, id)
-    first = _count(after, 0, 0, MAX_SAFE_INTEGER)
+    newest = before is not None
+    if newest and after is not None:  # one direction per read
+        raise HubError("request_invalid")
+    start = _count(before if newest else after, 0, 0, MAX_SAFE_INTEGER)
     count = _count(limit, entries.PAGE_DEFAULT, 1, entries.PAGE_MAX)
     entries.read_limit(context, target)
-    page = await asyncio.to_thread(entries.page, context, target, after=first, limit=count)
+    page = await asyncio.to_thread(entries.page, context, target, start=start, limit=count, newest=newest)
     return Response(content=page, media_type="application/json")
 
 

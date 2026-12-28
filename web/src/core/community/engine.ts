@@ -2,8 +2,11 @@
 // sign-in (`community(deps)`; `communityOf(store)` finds the running one), driven by the background job `community`
 // (start, every 10 minutes), the live frame `community` and the screen.
 //
-// - Start: `POST /v1/community/join`, `GET /v1/community`, the newest page of messages; a hub without the community
-//   (`404`) makes the area `absent` and nothing further runs.
+// - Start: `POST /v1/community/join`, `GET /v1/community`; a hub without the community (`404`) makes the area `absent`
+//   and nothing further runs.
+// - Messages are read only while the community screen is open (`watch`): the client runs behind every page, and a page
+//   that shows no message asks for none (ADR-796). Meanwhile a frame reads the state alone, which carries the hub's
+//   figures (the unread badge); a visit of the screen reads the newest page (`visit`).
 // - Key: no epoch → draw `CMK_1`, key check, self-wrap, `POST /v1/community/epochs` (`community_epoch_exists` → read
 //   again); a self-wrap → check its signature, open it, compare the key check; neither → a one-off X25519 request key
 //   (memory only), `PUT /v1/community/request`, wait for the frame `key` (and read again every minute); a wrapped
@@ -19,7 +22,7 @@
 // - Post (a `429` notes `retryAt` from `Retry-After`), delete, read position and moderation are the screen's actions.
 // - Figures: the unread count, the read position, `posted` and the actions of each message are the hub's (section
 //   4.2): every page, the read position and a deletion answer with the reader's figures (`applyFigures` keeps the
-//   newest), and a `message` or `delete` frame pulls; the client counts nothing.
+//   newest), and a `message` or `delete` frame pulls (or reads the state, see above); the client counts nothing.
 import type { Prefs } from '../account/prefs';
 import { b64uDecode, b64uEncode } from '../encoding/b64u';
 import { uuid7 } from '../encoding/ids';
@@ -50,11 +53,12 @@ import { agentUser } from './agent-author';
 
 export const PAGE = 50;
 export const PULL = 100;
-export const REQUESTS = 20;
+/** The key requests of one page: serving runs behind every page, which asks for at most 10 entries (ADR-796). */
+export const REQUESTS = 10;
 /** The mutes of one page (the hub's most, 14-community.md section 4.1). */
 export const MUTES = 200;
 /** At most this many request pages are served in one run. */
-export const SERVE_ROUNDS = 5;
+export const SERVE_ROUNDS = 10;
 export const POLL_MS = 60_000;
 export const SERVE_DELAY_MS = 3000;
 /** `tick` (the job's `interval` trigger, once per org) runs at most this often. */
@@ -260,6 +264,8 @@ export class Community {
   #kept: Kept | null = null;
   /** The loaded rows carry the actions of a moderator role the reader no longer has (`#refresh`). */
   #stale = false;
+  /** The open community screens (`watch`). */
+  #watchers = 0;
 
   constructor(deps: CommunityDeps) {
     this.#deps = deps;
@@ -305,7 +311,29 @@ export class Community {
     return this.#deps.client.request(method, target, body === undefined ? {} : { body });
   }
 
-  /** Join, state, newest page and key flow, once per sign-in (again after a failed start, never after `absent`). */
+  /** The community screen is open until the returned function is called: only then messages are read and pulled. */
+  watch(): () => void {
+    this.#watchers += 1;
+    let open = true;
+    return () => {
+      if (open) this.#watchers -= 1;
+      open = false;
+    };
+  }
+
+  /**
+   * The read of a visit of the screen (14-community.md section 6): a client that already runs reads the state and the
+   * newest page again, side by side; a new one starts, and the start reads the newest page while the screen is open.
+   */
+  async visit(): Promise<void> {
+    if (this.#state.phase === 'ready') await Promise.all([this.refresh(), this.readLatest()]);
+    else await this.start();
+  }
+
+  /**
+   * Join, state and key flow, and the newest page while the screen is open, once per sign-in (again after a failed
+   * start, never after `absent`).
+   */
   start(): Promise<void> {
     this.#started ??= this.#start().catch((error: unknown) => {
       if (!this.#current) return;
@@ -324,7 +352,7 @@ export class Community {
     this.#patch({ phase: 'loading', code: null, me: this.#me });
     await this.#call('POST', '/v1/community/join', {});
     await this.refresh();
-    await this.#loadLatest();
+    if (this.#watchers > 0) await this.#loadLatest();
     await this.serve();
   }
 
@@ -353,14 +381,15 @@ export class Community {
     const overview = parseOverview(await this.#call('GET', '/v1/community'));
     if (!this.#current) return;
     // the actions of the loaded rows follow the reader's moderator role: a changed role reads them again, and the rows
-    // stay stale until a reading succeeded (a failed one is repeated by the next refresh; the key flow runs anyway)
+    // stay stale until a reading succeeded with the screen still open (one that failed, or that the screen was left
+    // during, is repeated by the next refresh with an open screen; the key flow runs anyway)
     if (this.#state.loaded && overview.patch.moderator !== this.#state.moderator) this.#stale = true;
     this.#patch({ ...overview.patch, phase: 'ready', code: null, me: this.#me });
     this.#figures(overview.figures);
-    if (this.#stale) {
+    if (this.#stale && this.#watchers > 0) {
       await this.#reload().then(
         () => {
-          this.#stale = false;
+          this.#stale = this.#watchers === 0;
         },
         () => undefined,
       );
@@ -511,14 +540,19 @@ export class Community {
 
   #frame(change: string): void {
     if (!this.#alive || this.#started === null) return;
-    // a new or a removed message changes the reader's figures: the pull brings the hub's new ones
-    if (change === 'message' || change === 'delete') void this.pullNew().catch(() => undefined);
+    // a new or a removed message changes the reader's figures: the pull brings the hub's new ones, the state does while
+    // no screen shows messages, also when the screen was left before the pull had its turn (it reads nothing then)
+    const follow = async () => {
+      if (this.#watchers > 0) await this.pullNew();
+      if (this.#watchers === 0) await this.refresh();
+    };
+    if (change === 'message' || change === 'delete') void follow().catch(() => undefined);
     else if (change === 'key' || change === 'mute') void this.refresh().catch(() => undefined);
     else if (change === 'request' && this.#key !== null) {
       this.#timers.setTimeout(() => void this.serve(), Math.floor(this.#random() * SERVE_DELAY_MS));
     } else if (change === 'hello') {
       void this.refresh()
-        .then(() => this.pullNew())
+        .then(() => (this.#watchers > 0 ? this.pullNew() : undefined))
         .catch(() => undefined);
     }
   }
@@ -631,7 +665,8 @@ export class Community {
    * The read of a visit of the screen (06-web.md section 12.2a): the newest page again, as the start reads it, with the
    * removals, actions and figures the hub holds now. The shown window becomes that page and what is newer than it; the
    * older pages loaded before are dropped ("Load older messages" reads them again), so a visit reads one page however
-   * far the reader went back. One read at a time, like the pulls.
+   * far the reader went back. One read at a time, like the pulls; one that waited until the screen was left reads
+   * nothing.
    */
   readLatest(): Promise<void> {
     this.#pull = this.#pull.catch(() => undefined).then(() => this.#readLatest());
@@ -639,6 +674,7 @@ export class Community {
   }
 
   async #readLatest(): Promise<void> {
+    if (this.#watchers === 0) return;
     const page = parsePage(await this.#call('GET', `/v1/community/messages?limit=${PAGE}`));
     const messages = await this.#ingest(page);
     if (!this.#current) return;
@@ -668,10 +704,10 @@ export class Community {
     return this.#pull;
   }
 
-  /** Every message after `after`, page by page. */
+  /** Every message after `after`, page by page, while the screen is open: the next visit reads the newest page. */
   async #pullFrom(after: number): Promise<void> {
     let next = after;
-    while (this.#current) {
+    while (this.#current && this.#watchers > 0) {
       const messages = await this.#page(`after=${next}&limit=${PULL}`, () => ({}));
       if (messages.length < PULL) return;
       next = messages[messages.length - 1]!.seq;

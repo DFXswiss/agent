@@ -13,6 +13,7 @@ import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
+import { Unverifiable } from './Unverifiable';
 import { VaultForm } from './VaultForm';
 import { VaultPolicy, PolicySummary } from './VaultPolicy';
 import { VaultReveal } from './VaultReveal';
@@ -30,7 +31,7 @@ export function VaultItem({
   readonly onChanged: () => void;
 }) {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   const reason = useReason();
   const [open, setOpen] = useState<Open>('none');
   const [failure, setFailure] = useState<string | null>(null);
@@ -114,17 +115,7 @@ export function VaultItem({
           testId={`vault.actions.${meta.id}`}
         />
       </div>
-      {!verified && (
-        <p
-          role="alert"
-          className="col-span-full text-sm text-red-800"
-          data-testid="vault.item.unverifiable"
-          data-code={item.code}
-        >
-          {t('vault-view.unverifiable', { reason: reason(String(item.code)) })} {error(String(item.code)).body}{' '}
-          {error(String(item.code)).action}
-        </p>
-      )}
+      {!verified && <Unverifiable code={String(item.code)} />}
       <div className="col-span-full flex min-w-0 flex-col gap-2 empty:hidden">
         {open === 'details' && (
           <div

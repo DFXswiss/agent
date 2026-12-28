@@ -1,7 +1,9 @@
 // The link of a task against the real hub: the `url` the agent tool gives for a task (`agent_platform.weblinks`) is
 // `<origin>/o/<org>/t/<task>`. Signed in it opens the task; opened without an unlocked identity it leads through the
-// sign-in and back to the task, not to the start page; a person who does not belong to the task's organization gets the
-// not-found page, the same for every organization that is not theirs (ADR-2813), never a blank page or the start page.
+// sign-in and back to the task, not to the start page; a person outside the organization gets the page "not found" of
+// the shell, which does not tell whether the organization exists (ADR-2813), and in an organization of their own the
+// task's plain "Not available" page (not found and forbidden alike, 06-web.md section 12.6), never a blank page or the
+// start page.
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
@@ -50,12 +52,20 @@ test('a task link opens the task, leads through the sign-in to it and says plain
   await expect(page).toHaveURL(`${origin}${link}`);
   await expect(page.getByTestId('task.title')).toHaveText(HEADING);
 
-  // another person, signed in, who does not belong to the organization: the not-found page, and the address stays
+  // another person, signed in, who is not in the organization: the page says "not found", and the address stays
   const other = await (await newContext()).newPage();
   await addAuthenticator(other);
-  await onboard(other, { origin, name: 'Bob Builder' });
+  const bob = await onboard(other, { origin, name: 'Bob Builder' });
   await navigateInApp(other, link);
-  await expect(other.getByTestId('notfound.page')).toBeVisible();
+  await expect(other.getByTestId('notfound.title')).toHaveText('Page not found');
   await expect(other.getByTestId('task.title')).toHaveCount(0);
   await expect(other).toHaveURL(`${origin}${link}`);
+
+  // the same task below an organization of their own: the hub refuses it, and the task's own page says so
+  const own = `/o/${bob.org}/t/${task}`;
+  await navigateInApp(other, own);
+  const refused = other.getByTestId('task.error');
+  await expect(refused.getByTestId('not-available.title')).toHaveText('Not available');
+  await expect(other.getByTestId('task.title')).toHaveCount(0);
+  await expect(other).toHaveURL(`${origin}${own}`);
 });

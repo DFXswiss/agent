@@ -7,7 +7,8 @@ after the last one it recorded, at most `BACK` days back, else the newest such d
 Before the first comparison of a repository the pass records its day (`begun`), so a day that fails is still the next
 one, also when it is the first.
 
-Each pull request that was open at any time of the day is read and judged in a transaction of its own, outside every
+Each pull request that was open at any time of the day, or of which something happened on it after its end (`ENDED`), is
+read and judged in a transaction of its own, outside every
 request, each statement by an index and at most a page of rows (ADR-1191). It reads the hub's own tables alone and
 writes nothing but its audit rows: nothing on GitHub, no intent, no decision. A pull request with more rows than a
 statement reads (`TooMany`) is counted as `unread` and never judged on a part of its rows. Any other error records
@@ -29,7 +30,8 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, NamedTuple, cast
 from uuid import UUID
@@ -43,7 +45,8 @@ from agent_hub.ghmirror import ci
 from agent_hub.ghmirror import runs as mirror_runs
 from agent_hub.jobs import Job
 
-from . import dispatch, parity
+from . import dispatch, measured, parity, routes
+from . import runs as own_runs
 
 LOG = logging.getLogger("agent_hub.prflow")
 ACTION = "pr.parity"
@@ -60,6 +63,8 @@ PAGE = 500
 """The pull requests one statement reads."""
 ROWS = 2_000
 """The rows one statement reads of a pull request."""
+LATE = timedelta(days=1)
+"""How long after its end the light runs of a pull request still end: a run that waits is given up after a day."""
 JOB_ROWS = 1_000
 """The newest rows of the coordinator read of one task."""
 HEADS = 100
@@ -80,32 +85,55 @@ OPEN = (
     " AND p.created_at < %s ORDER BY p.number LIMIT %s"
 )
 ENDED = (
-    "SELECT p.closed_at, p.number FROM hub.core_pull p WHERE p.state <> 'open'"
-    " AND (p.closed_at, p.repo_id, p.number) > (%s, %s, %s) AND p.repo_id = %s AND p.created_at < %s"
-    " ORDER BY p.closed_at, p.repo_id, p.number LIMIT %s"
+    "SELECT p.closed_at, p.number, p.closed_at >= %s OR EXISTS (SELECT 1 FROM hub.core_review v"
+    " WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.at >= %s) OR EXISTS (SELECT 1"
+    " FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number AND i.recorded_at >= %s)"
+    " OR coalesce((SELECT b.at FROM hub.audit b WHERE b.org_id = p.org_id AND b.target_id = p.responsible_task::text"
+    "   AND b.action = 'task.mode_driver' ORDER BY (- b.seq) LIMIT 1) >= %s, false)"
+    " FROM hub.core_pull p WHERE p.state <> 'open' AND (p.closed_at, p.repo_id, p.number) > (%s, %s, %s)"
+    " AND p.repo_id = %s AND p.created_at < %s ORDER BY p.closed_at, p.repo_id, p.number LIMIT %s"
 )
-"""The pull requests that ended after a position, by the index `core_pull_ended`."""
+"""The pull requests that ended after a position, by the index `core_pull_ended`, each with whether the day can have a
+case of it: it ended after the first of the times (`LATE` before the day), or it has a review, an intent or a row of its
+task's coordinator since the day began, each by an index. A Review 2 may follow a merge by days (ADR-1153)."""
 PULL = (
-    "SELECT p.head_sha, p.responsible_task, p.id, p.release FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+    "SELECT p.head_sha, p.responsible_task, p.id, p.base, p.head, r.alias, (SELECT (f.facts ->> 'fork')::boolean"
+    " FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id AND f.number = p.number),"
+    f" {measured.IS_ONE}, ARRAY(SELECT w.ended_at FROM hub.pull_person_wait w WHERE w.pull_id = p.id"
+    " AND w.ended_at IS NOT NULL UNION ALL SELECT e.closed_at FROM hub.core_pull_facts f"
+    " CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(f.facts -> 'after_pulls') = 'array'"
+    " THEN f.facts -> 'after_pulls' ELSE '[]'::jsonb END) n"
+    " JOIN hub.core_pull e ON e.repo_id = p.repo_id AND e.number = n::integer"
+    " WHERE f.repo_id = p.repo_id AND f.number = p.number AND e.closed_at IS NOT NULL)"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.repo_id = %s AND p.number = %s"
 )
+"""The pull request with what the planner decides its route by (`routes.classify`), whether its head holds the results
+of a measuring run, and when what it waited for ended: its wait for a person (`agent_hub.personwaits`) and each earlier
+pull request its text names (`agent_hub.automerge.holds`). The facts are those of the newest head they were built for; a
+pull request never changes its fork."""
 INTENTS = (
     "SELECT i.kind, i.head_sha, i.recorded_at, i.mode, i.detail, CASE WHEN i.mode = 'shadow' THEN NULL ELSE"
-    " ARRAY(SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) END"
+    " ARRAY(SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) END,"
+    " CASE WHEN i.mode <> 'shadow' THEN (SELECT min(x.ran_at) FROM hub.core_pull_intent_run x"
+    "   WHERE x.org_id = i.org_id AND x.key = i.key AND x.outcome = 'claimed') END"
     " FROM (SELECT n.* FROM hub.core_pull_intent n WHERE n.repo_id = %s AND n.number = %s AND n.kind <> 'status'"
     "   LIMIT %s) i ORDER BY i.recorded_at, i.id"
 )
-"""The intents of a pull request but its statuses, by the index of the repository, number and head."""
+"""The intents of a pull request but its statuses, by the index of the repository, number and head, each with the
+outcomes of its run and when the hub claimed it."""
 STATUSES = (
-    "SELECT n.head_sha, n.recorded_at FROM hub.core_pull_intent n WHERE n.repo_id = %s AND n.number = %s"
-    " AND n.kind = 'status' AND n.recorded_at >= %s AND n.recorded_at < %s LIMIT %s"
+    "SELECT n.head_sha, n.recorded_at, n.detail ->> 'description' FROM hub.core_pull_intent n"
+    " WHERE n.repo_id = %s AND n.number = %s AND n.kind = 'status' AND n.head_sha = ANY(%s) LIMIT %s"
 )
-"""The recorded statuses of the day, which are only counted (`parity.NO_FACT`)."""
+"""The recorded statuses of the heads the day can judge (`touched`), by the index of the repository, number and head:
+what the planner saw of each and since when (`parity._views`). A status stands until the next one of its head, so a time
+alone would leave out the one that stood then; the heads a long-lived pull request left before the day bring none."""
 CHANGES = (
     "SELECT c.kind, c.at, c.from_value, c.to_value FROM hub.core_pull_change c WHERE c.repo_id = %s AND c.number = %s"
-    " AND c.kind IN ('head', 'draft', 'closed', 'merged', 'reopened') ORDER BY c.at, c.id LIMIT %s"
+    " AND c.kind IN ('head', 'draft', 'mergeable', 'closed', 'merged', 'reopened') ORDER BY c.at, c.id LIMIT %s"
 )
 REVIEWS = (
-    "SELECT v.run, v.head_sha, v.at, v.result = 'no_defect', x.carried_from IS NOT NULL FROM hub.core_review v"
+    "SELECT v.run, v.head_sha, v.at, v.result, x.carried_from IS NOT NULL FROM hub.core_review v"
     " LEFT JOIN hub.pull_record x ON x.id = v.record_id WHERE v.repo_id = %s AND v.number = %s AND v.run IS NOT NULL"
     " AND v.head_sha IS NOT NULL ORDER BY v.at LIMIT %s"
 )
@@ -126,23 +154,33 @@ FIXES = (
 """The auto-fix orders of conflicts of the pull request (ADR-1088), by the index `pr_fix_pull`. Only an order has the
 instruction the hub built (`text`), whatever became of it; an occasion blocked from the start has none."""
 MIRRORED = (
-    "SELECT p.merged_by, e.action, e.at, e.actor_login FROM hub.gh_pull p LEFT JOIN hub.gh_pull_event e"
+    "SELECT p.merged_by, e.action, e.at, e.actor_login, p.head_ref, p.head_repository_id FROM hub.gh_pull p"
+    " LEFT JOIN hub.gh_pull_event e"
     " ON e.pull_id = p.id AND e.owner = p.owner AND e.action IN ('converted_to_draft', 'ready_for_review')"
     " AND e.source = 'delivery' WHERE p.repository_id = %s AND p.number = %s AND p.owner = %s LIMIT %s"
 )
-"""Who merged the pull request and who moved it into draft and out of it, as GitHub's deliveries name them."""
+"""Who merged the pull request and who moved it into draft and out of it, as GitHub's deliveries name them, and the
+branch it comes from."""
 RUNS = (
     "SELECT w.head_sha, w.id, w.attempt, w.workflow_file, w.status, w.conclusion, w.event = 'workflow_dispatch',"
-    " w.created_at, w.as_of, w.linked_numbers FROM hub.gh_workflow_run w WHERE w.repository_id = %s"
+    " w.created_at, w.as_of, w.linked_numbers, w.event, w.head_branch, w.head_repository_id"
+    " FROM hub.gh_workflow_run w WHERE w.repository_id = %s"
     " AND w.head_sha = ANY(%s) AND w.owner = %s AND w.workflow_file = ANY(%s) LIMIT %s"
 )
 """Every attempt of the light workflows' runs of the heads, by the index `gh_workflow_run_head`."""
+OTHERS = (
+    "SELECT o.head_ref, o.head_repository_id, o.head_sha, o.created_at, o.closed_at FROM hub.gh_pull o"
+    " WHERE o.repository_id = %s AND o.head_sha = ANY(%s) AND o.owner = %s AND o.number <> %s LIMIT %s"
+)
+"""The other pull requests whose newest head is one of the heads, by the index `gh_pull_head_sha`: one open pull request
+of the same branch has the same head, and one that ended kept its last one."""
 MERGED = (
     "SELECT m.origin, m.head_sha FROM hub.merge_request m WHERE m.org_id = %s AND m.repo = %s AND m.number = %s"
     " AND m.state = 'merged' LIMIT %s"
 )
 STATEMENTS = (
-    REPOS, NEWEST, OPEN, ENDED, PULL, INTENTS, STATUSES, CHANGES, REVIEWS, TASKS, JOBS, FIXES, MIRRORED, RUNS, MERGED
+    REPOS, NEWEST, OPEN, ENDED, PULL, INTENTS, STATUSES, CHANGES, REVIEWS, TASKS, JOBS, FIXES, MIRRORED, RUNS, OTHERS,
+    MERGED,
 )  # fmt: skip
 """Every statement of the comparison; `tests/platform/hub/prflow/test_parity_timing.py` times each."""
 
@@ -167,9 +205,11 @@ def _all(connection: Any, statement: str, params: Sequence[Any], most: int = ROW
     return cast(list[Any], rows)
 
 
-def pulls(connection: Any, repo: Repo, since: datetime, until: datetime) -> list[int]:
-    """The numbers of the pull requests of the repository that were open at any time of `[since, until)`."""
+def pulls(connection: Any, repo: Repo, since: datetime, until: datetime) -> tuple[list[int], frozenset[int]]:
+    """The numbers of the pull requests of the repository that can have a case in `[since, until)`, and which of them
+    had ended before it."""
     found: set[int] = set()
+    ended: set[int] = set()
     number = 0
     while True:
         rows = connection.execute(OPEN, (repo.id, number, until, PAGE)).fetchall()
@@ -177,12 +217,14 @@ def pulls(connection: Any, repo: Repo, since: datetime, until: datetime) -> list
         if len(rows) < PAGE:
             break
         number = int(rows[-1][0])
-    at, number = since, 0
+    at, number = parity.EVER, 0
     while True:
-        rows = connection.execute(ENDED, (at, repo.id, number, repo.id, until, PAGE)).fetchall()
-        found.update(int(row[1]) for row in rows)
+        params = (since - LATE, since, since, since, at, repo.id, number, repo.id, until, PAGE)
+        rows = connection.execute(ENDED, params).fetchall()
+        found.update(int(row[1]) for row in rows if row[2])
+        ended.update(int(row[1]) for row in rows if row[2] and row[0] < since)
         if len(rows) < PAGE:
-            return sorted(found)
+            return sorted(found), frozenset(ended)
         at, number = rows[-1][0], int(rows[-1][1])
 
 
@@ -210,16 +252,75 @@ def _mirror(connection: Any, repo: Repo, now: datetime, enabled: bool) -> tuple[
     return None if found is None or found[1] else (int(found[0]), owner)
 
 
+Rule = Callable[[mirror_runs.PullRuns, mirror_runs.Run, int], bool]
+"""Whether a write of the hub may name a run of the pull request of that number (`runs.own`, `runs.cancellable`)."""
+
+
+def _named(
+    rule: Rule, pull: tuple[int, Sequence[Any] | None], others: Sequence[Any], row: Sequence[Any]
+) -> bool | None:
+    """What the writer's own `rule` says of the run in `row` (`RUNS`) of the `pull` request: its number and the name and
+    repository of its branch. The mirror keeps of the `others` when each was made and when it last ended, never whether
+    it was open in between, and may lack a branch: where the answer depends on that, it is None."""
+    number, branch = pull
+    sha, ident, attempt, file, status, conclusion, _, created, ended, linked, event, name, repository = row
+    there = [o for o in others if o[3] <= ended + parity.LEFT_WITHIN and (None in (created, o[4]) or o[4] >= created)]
+    shared = any(branch is not None and tuple(o[:2]) == tuple(branch) for o in there)
+    beside = shared or any(o[2] == sha for o in there)
+    refs: list[Any] = [branch]
+    if branch is None or None in (name, repository):
+        name, repository, refs = "?", 0, [("?", 0), ("", None)]
+    run = mirror_runs.Run(
+        ident, attempt, file, status, conclusion, tuple(linked), created, event, name, repository, None, None
+    )
+    said = {
+        rule(mirror_runs.PullRuns(0, "open", ref, sha, home, "", None, None, None, *open_, False, ()), run, number)
+        for ref, home in refs
+        for open_ in ((False, False), (shared, beside))
+    }
+    return said.pop() if len(said) == 1 else None
+
+
 def _runs(
-    connection: Any, mirror: tuple[int, str], number: int, heads: Sequence[str], files: list[str]
+    connection: Any,
+    mirror: tuple[int, str],
+    pull: tuple[int, Sequence[Any] | None],
+    heads: Sequence[str],
+    files: list[str],
 ) -> tuple[parity.Run, ...]:
-    found: list[parity.Run] = []
+    """The light runs of the heads but those that name other pull requests alone, each with what the hub's writes may do
+    with it."""
+    rows: list[Any] = []
+    others: list[Any] = []
     for start in range(0, len(heads), HEADS):
-        params = (mirror[0], list(heads[start : start + HEADS]), mirror[1], files)
-        # a run that names other pull requests alone belongs to them
-        rows = _all(connection, RUNS, params)
-        found += [parity.Run(*row[:9]) for row in rows if not row[9] or number in row[9]]
-    return tuple(found)
+        part = list(heads[start : start + HEADS])
+        rows += _all(connection, RUNS, (mirror[0], part, mirror[1], files))
+        others += _all(connection, OTHERS, (mirror[0], part, mirror[1], pull[0]))
+    return tuple(
+        replace(
+            parity.Run(*row[:9]),
+            rerunnable=_named(own_runs.own, pull, others, row),
+            # a cancel leaves a run whose event the mirror does not know alone
+            cancellable=None if row[10] is None else _named(own_runs.cancellable, pull, others, row),
+        )
+        for row in rows
+        if not row[9] or pull[0] in row[9]
+    )
+
+
+def touched(history: parity.History, since: datetime) -> list[str]:
+    """The heads a case from `since` on can name or be judged by: those the pull request had since then, those of
+    each row since then, and the one that followed the head of each run that ended since then."""
+    moves = [change for change in history.changes if change.kind == "head" and change.at >= since]
+    heads = {history.head, parity.head_at(history, since)}
+    heads |= {value for move in moves for value in (move.old, move.new) if value is not None}
+    heads |= {intent.head for intent in history.intents if intent.at >= since}
+    heads |= {review.head for review in history.reviews if review.at >= since}
+    heads |= {head for _, head, at in history.jobs if at >= since}
+    ended = [run for run in history.runs or () if run.ended >= since]
+    heads |= {run.head for run in ended}
+    heads |= {head for run in ended if (head := parity.followed(history, run)) is not None}
+    return sorted(heads)
 
 
 def _jobs(
@@ -240,16 +341,27 @@ def _jobs(
 
 
 def read(
-    connection: Any, repo: Repo, number: int, since: datetime, until: datetime, *, now: datetime, mirrored: bool
+    connection: Any,
+    repo: Repo,
+    number: int,
+    since: datetime,
+    *,
+    now: datetime,
+    mirrored: bool,
+    known: Mapping[str, routes.Chain],
 ) -> parity.History:
-    """What the hub kept of the pull request (`parity.History`); `TooMany` when a statement does not read it whole."""
+    """What the hub kept of the pull request (`parity.History`); `TooMany` when a statement does not read it whole.
+    `since` is the begin of the compared day, `known` the release chain of every repository (`jobs.chains`)."""
     pull = (repo.id, number)
-    head, responsible, pull_id, release = connection.execute(PULL, pull).fetchone()
+    head, responsible, pull_id, base, ref, alias, fork, measuring, lifted = connection.execute(PULL, pull).fetchone()
+    chain = known.get(repo.full_name.lower()) or known.get(f"alias:{alias}")
+    route = None
+    if chain is not None and fork is not None:
+        route = routes.classify(chain, head_ref=ref, base=base, fork=fork).kind
     intents = [
-        parity.Intent(row[0], row[1], row[2], row[3], dict(row[4] or {}), frozenset(row[5] or ()))
+        parity.Intent(row[0], row[1], row[2], row[3], dict(row[4] or {}), frozenset(row[5] or ()), row[6])
         for row in _all(connection, INTENTS, pull)
     ]
-    intents += [parity.Intent("status", *row) for row in _all(connection, STATUSES, (*pull, since, until))]
     changes = tuple(parity.Change(*row) for row in _all(connection, CHANGES, pull))
     reviews = tuple(parity.Review(*row) for row in _all(connection, REVIEWS, pull))
     tasks = {row[0] for row in _all(connection, TASKS, pull)} | ({responsible} if responsible else set())
@@ -261,14 +373,15 @@ def read(
 
     files = _light_files(connection, repo, number)
     mirror = _mirror(connection, repo, now, mirrored)
-    known: list[Any] = []
+    events: list[Any] = []
     actors = runs = None
     if mirror is not None:
-        known = _all(connection, MIRRORED, (mirror[0], number, mirror[1]))
-        actors = tuple((row[1] == "converted_to_draft", row[2], row[3]) for row in known if row[1] is not None)
-        runs = _runs(connection, mirror, number, sorted(heads), files) if files else ()
+        events = _all(connection, MIRRORED, (mirror[0], number, mirror[1]))
+        actors = tuple((row[1] == "converted_to_draft", row[2], row[3]) for row in events if row[1] is not None)
+        branch = events[0][4:6] if events else None
+        runs = _runs(connection, mirror, (number, branch), sorted(heads), files) if files else ()
     merged = _all(connection, MERGED, (repo.org_id, repo.full_name.lower(), number))
-    return parity.History(
+    history = parity.History(
         head=str(head),
         intents=tuple(intents),
         changes=changes,
@@ -278,12 +391,20 @@ def read(
         jobs_cut=cut,
         runs=runs,
         light=tuple(files),
-        release=bool(release),
+        route=route,
+        fork=bool(fork),
+        chain_branch=chain is not None and not fork and chain.is_long_lived(ref),
+        measured=bool(measuring),
         person_retries=light.manual_retry(repo.full_name),
+        platform_runs=light.platform_runs(repo.full_name),
         actors=actors,
-        merged_by=known[0][0] if known else None,
+        merged_by=events[0][0] if events else None,
         requests=tuple((str(row[0]), str(row[1])) for row in merged),
+        lifted=tuple(lifted),
     )
+    seen = _all(connection, STATUSES, (*pull, touched(history, since - parity.LEFT_WITHIN)))
+    statuses = [parity.Intent("status", row[0], row[1], detail={"description": row[2] or ""}) for row in seen]
+    return replace(history, intents=(*history.intents, *statuses))
 
 
 def due(next_day: date | None, now: datetime) -> date | None:
@@ -372,23 +493,28 @@ def _audited(
     ]
 
 
-def compare(pool: Any, repo: Repo, day: date, now: datetime, *, mirrored: bool) -> dict[str, int]:
+def compare(
+    pool: Any, repo: Repo, day: date, now: datetime, *, mirrored: bool, known: Mapping[str, routes.Chain]
+) -> dict[str, int]:
     """Compare a day of the repository and record its result once; the totals (empty when it was recorded already)."""
     since = datetime.combine(day, time(), UTC)
     until = since + timedelta(days=1)
     with transaction(pool) as connection:
-        numbers = pulls(connection, repo, since, until)
+        numbers, ended = pulls(connection, repo, since, until)
     cases: list[tuple[int, parity.Case]] = []
     unread: list[int] = []
+    judged = 0
     for number in numbers:
         try:
             with transaction(pool) as connection:
-                history = read(connection, repo, number, since, until, now=now, mirrored=mirrored)
-            cases += [(number, case) for case in parity.judge(history, since, until)]
+                history = read(connection, repo, number, since, now=now, mirrored=mirrored, known=known)
+            found = parity.judge(history, since, until)
+            cases += [(number, case) for case in found]
+            judged += bool(found) or number not in ended  # one that ended before the day counts for its cases alone
         except TooMany:  # it would not read whole the next time either; every other error leaves the day due (`run`)
             LOG.warning("prflow.parity repo=%s number=%d day=%s has too many rows", repo.id, number, day)
             unread.append(number)
-    rows = rows_of(repo, day, now, cases, judged=len(numbers) - len(unread), unread=unread)
+    rows = rows_of(repo, day, now, cases, judged=judged, unread=unread)
     with transaction(pool) as connection:
         # under the lock of the chain, so two hub processes never record the same day twice
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
@@ -404,6 +530,9 @@ def run(context: Any) -> dict[str, int]:
     switches = context.config.features
     if not switches.enabled(HUB_PR_ORCHESTRATION):
         return {}
+    from .jobs import chains  # noqa: PLC0415 - `jobs` imports this module for its job list
+
+    known = chains()
     now = context.clock()
     mirrored = switches.enabled(GITHUB_MIRROR) and switches.enabled(GITHUB_MIRROR_CHECKS_MODEL)
     with transaction(context.pool) as connection:
@@ -421,7 +550,7 @@ def run(context: Any) -> dict[str, int]:
                 continue
             if following is None:
                 _begin(context.pool, repo, day, now)
-            found = compare(context.pool, repo, day, now, mirrored=mirrored)
+            found = compare(context.pool, repo, day, now, mirrored=mirrored, known=known)
         except Exception:  # one repository's failure never stops the others; its day stays due
             LOG.exception("prflow.parity repo=%s failed", repo.id)
             counted["failed"] += 1

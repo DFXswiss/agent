@@ -30,7 +30,20 @@ import { deviceCard, deviceRow } from './device-detail';
 import { infoTexts } from './explained';
 import { cardValuesOpen, mount as mountWorld, names } from './org-world';
 
-afterEach(() => vi.useRealTimers());
+// the labelling job the screen starts (its own tests: `tests/core/org/device-names.test.ts`): a double, so that the
+// requests below are the screen's alone
+const labelling = vi.hoisted(() => ({ orgs: [] as string[] }));
+vi.mock('../../src/core/org/device-names', () => ({
+  labelUnnamedDevicesOnce: async (_context: unknown, org: string) => {
+    labelling.orgs.push(org);
+    return null;
+  },
+}));
+
+afterEach(() => {
+  vi.useRealTimers();
+  labelling.orgs.length = 0;
+});
 
 /** The screen as `mountWorld` mounts it, with the live monitoring view and an overview that lists no device (the
  *  measured values of a card and its VMs: `monitoring.test.tsx`). */
@@ -362,6 +375,8 @@ describe('device list', () => {
     // the device profiles are pulled once
     const pulls = w.client.of(`GET /v1/scopes/${w.org}/events`).map((call) => call.target);
     expect(pulls.some((target) => target.includes('kinds=device.profile'))).toBe(true);
+    // and the job that labels the devices without a label is started here (an admin's client alone writes)
+    expect(labelling.orgs).toEqual([w.org]);
   });
 
   it('marks decertified platform devices and says when there are no devices', async () => {
@@ -1272,8 +1287,18 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     expect(sheet).toHaveAccessibleName('What is short');
     const text = screen.getByTestId('devices.item.capacity-low.why.text');
     expect(text).toHaveTextContent('The hub names what is short of the room for a new VM');
-    // the CPU is no reason of the warning (E-71); the rule names it only for where new sessions go
-    expect(text).toHaveTextContent('short of memory, CPU or disk takes no new session');
+    // the CPU is no reason of the warning (E-71); the rule names it only for the room of a new VM
+    // the order of the text is that of `agent_hub.scheduler.core.judge` and `order` (ADR-3028)
+    for (const sentence of [
+      'a running one first, then one that is starting, then a stopped one',
+      'only without one to a device whose free CPU, memory and disk hold a new VM',
+      'short of memory or disk or has VMs in its queue takes the session only when no other is left',
+      'many prompts still wait for their delivery is passed over while another one remains',
+      'enough free memory counts first, then enough disk, then the less memory its queue waits for',
+      'the least work for the size of the device decides, then how much of it is free',
+    ]) {
+      expect(text).toHaveTextContent(sentence);
+    }
     expect(text.textContent!.match(/CPU/g)).toHaveLength(1);
     expect(screen.queryByTestId('devices.capacity-low.why.cpu')).toBeNull();
     expect(screen.getByTestId('devices.capacity-low.why.memory')).toHaveTextContent(

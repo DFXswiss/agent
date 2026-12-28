@@ -6,11 +6,13 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.coordinator import light
 from agent_hub.prflow import plan as planner
+from agent_hub.prflow import store
 from agent_hub.prflow.events import View, fold, parse
 from agent_hub.prflow.plan import Assessment, Done, intent_key, plan
 from agent_hub.prflow.routes import Chain, classify
@@ -213,6 +215,23 @@ def test_review_2_waits_for_the_light_checks() -> None:
     assert kinds(view(), assessment(review2="defects")) == ["fix_review", "status"]
 
 
+def test_the_heavy_runs_come_after_green_light_checks_and_before_review_2() -> None:
+    """ADR-3478: the rows make a new head, so this one gets no Review 2, no Ready and no merge; nothing is re-run."""
+    rows = assessment(heavy_rows_open=True, review2="missing")
+    assert kinds(view(), rows) == ["fix_checks", "status"]
+    [fix, status] = plan(view(), rows, FULL, Done(), now=NOW, budget=10).intents
+    assert status.detail["description"] == planner.HEAVY_ROWS
+    assert fix.key != _key("fix_checks")
+    assert kinds(view(), assessment(heavy_rows_open=True)) == ["fix_checks", "status"]
+    assert kinds(view(draft=False), assessment(heavy_rows_open=True)) == ["fix_checks", "status"]
+    assert kinds(view(fork=True), rows) == ["status"]
+    # rows nobody judged ask for nothing: the light checks count as pending until the verdict is there
+    assert kinds(view(), assessment(heavy_rows_unjudged=True, light="pending", review2="missing")) == ["status"]
+    # before the light checks are green nothing asks for a heavy run
+    assert kinds(view(), assessment(heavy_rows_open=True, light="pending")) == ["status"]
+    assert kinds(view(), assessment(heavy_rows_open=True, light="failed")) == ["ci_rerun", "status"]
+
+
 def test_a_red_light_check_is_rerun_once_then_fixed() -> None:
     """ADR-1467 section 2: the fix comes only for a newer red attempt or after the wait, never on the old red run."""
     verdict = assessment(light="failed", review2="missing")
@@ -330,6 +349,49 @@ def test_the_marked_start_of_the_light_checks_waits_only_for_its_own_attempts() 
     own = replace(of_live, waits={(HEAD, planner.wait_name("ci_dispatch", marked=True)): until})
     assert "ci_dispatch" not in kinds(view(), missing, done=own)
     assert "ci_dispatch" in kinds(view(), missing, done=own, now=until)
+
+
+class Kept:
+    """The rows of `store._DONE` as a connection answers them, the newest first."""
+
+    def __init__(self) -> None:
+        self.rows: list[tuple[Any, ...]] = []
+
+    def execute(self, _statement: str, _params: Any) -> Kept:
+        return self
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        return self.rows[::-1]
+
+
+@pytest.mark.parametrize(
+    ("repo", "refused", "minutes"),
+    [
+        ("DFXswiss/agent", 1, [0, 1]),  # the quota is back: one more start, no recovery
+        ("DFXswiss/agent", 99, [0, 1, 3, 7, 15, 31, 61]),
+        ("DFXswiss/app", 99, [0, 1, 3, 7, 15, 31, 61, 71]),  # the last one is its one recovery
+    ],
+)
+def test_a_start_the_rate_limit_refused_is_repeated_a_bounded_number_of_times(
+    repo: str, refused: int, minutes: list[int]
+) -> None:
+    """A pass a minute over two hours, on what `store.read_done` makes of the recorded starts; the first `refused` of
+    them end `store.LIMITED`. Red before: every one counted as carried out, so the head got one start."""
+    kept: Any = Kept()
+    current, missing = view(repo=repo), assessment(light="missing", review2="missing")
+    pull = store.Pull(UUID(int=1), UUID(int=2), repo, None, current, light_seen=False)
+    started: list[int] = []
+    for minute in range(120):
+        now = NOW + timedelta(minutes=minute)
+        done = store.read_done(kept, pull, now, records=True)
+        for intent in plan(current, missing, FULL, done, now=now, budget=9).intents:
+            if planner.hub_starts(intent):
+                limited = len(started) < refused
+                row = (intent.key, intent.kind, HEAD, dict(intent.detail), now, now, True, store.LIVE)
+                kept.rows.append((*row, False, False, limited))
+                started.append(minute)
+    assert started == minutes
+    assert len(started) <= planner.LIMITED_TRIES + 2
 
 
 def test_a_status_that_never_left_the_hub_does_not_count_toward_the_limit_of_a_head() -> None:

@@ -64,9 +64,13 @@ them:
 - `ci_rerun`, `fix_checks`: a red light check of the head is re-run once when it may be re-run (ADR-1467 §2,
   `Assessment.light_rerunnable`); `fix_checks` (the coordinator's job) follows only for a red attempt newer than that
   re-run (`Assessment.light_red_after_rerun`), `RERUN_WAIT_SECONDS` after the re-run was carried out
-  (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `pending`, not `failed`.
-  Review 2 waits for green light checks, as today. An unreadable light state asks a person (`ask`,
-  `light_unreadable`).
+  (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `failed` as soon as one of
+  its jobs is red; the re-run is then carried out once the light runs have ended (`runs.going`).
+  Review 2 waits for green light checks, as today. Once they are green and only the check of the rows of the heavy
+  runs is not (`Assessment.heavy_rows_open`, ADR-3478), `fix_checks` with the attempt `HEAVY_ROWS` follows at once and
+  without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. While
+  nobody judged those rows (`Assessment.heavy_rows_unjudged`), the light checks count as `pending`, so nothing follows.
+  An unreadable light state asks a person (`ask`, `light_unreadable`).
 - None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost` and `ci_rerun` for a repository whose light checks the
   platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own checks of
   `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, and a red check of
@@ -96,8 +100,10 @@ GitHub (`store.AGAIN`); `prflow.live` repeats it only where that can do no harm.
 
 A marked start (`hub_starts`) keeps its plain key, and only one that surely never left the hub - expired without a run,
 `stale` or unsent - gets another attempt, with the same waits and `TRIES`, whether or not `Done.live`: it was not
-carried out (`store.read_done`), so neither `ci_recover` nor the question of `ci_lost` follows it. What may have reached
-GitHub is spent as before.
+carried out (`store.read_done`), so neither `ci_recover` nor the question of `ci_lost` follows it. So does one GitHub
+answered with its rate limit before it accepted any request of it (`store.LIMITED`): no run began. Of one head, open
+cycle and reason at most `LIMITED_TRIES` such starts are repeated, dispatch and recovery together; the next is spent.
+Any other start that may have reached GitHub is spent as before.
 
 A GitHub write (`WRITES`) beyond the pass's `budget` is not planned but deferred (`Plan.deferred`), so a rate-limited
 pass never half-applies a transition: cancellation and holds come first, the status last.
@@ -121,6 +127,9 @@ CONTEXT = "agent/hub"
 """The commit status context of the hub's explanation."""
 PENDING = "assessment_pending"
 """The explanation of a head without an assessment."""
+HEAVY_ROWS = "heavy_test_rows"
+"""The explanation of a head whose light checks passed while a heavy run it touches has no row that passed, and the
+attempt of its `fix_checks`."""
 CI_WAIT_SECONDS = 600
 """How long after a dispatch the hub waits for the first light check run before it recovers once (the 600 s CI
 coordination of the hub-only merge)."""
@@ -164,6 +173,10 @@ RERUN_TRIES = 3
 AGAIN_TRIES = 3
 """The most further attempts in a row of one kind on a head after a write that may have reached GitHub and failed for a
 reason that passes by itself (`store.AGAIN`); the one after them is spent."""
+LIMITED_TRIES = 6
+"""The most starts of the light checks of one head, open cycle and reason that are repeated after GitHub's rate limit
+refused them (`store.LIMITED`); the one after them is spent. Their waits (`unsent_wait`) sum up to 61 minutes, longer
+than GitHub's hourly quota lasts, also in a process that never learned the reset GitHub named."""
 UNSENT_WAIT = timedelta(minutes=1)
 UNSENT_WAIT_MAX = timedelta(minutes=30)
 """How long after an attempt that never left the hub, or that is repeated (`AGAIN_TRIES`), the next one of its kind and
@@ -204,13 +217,19 @@ class Assessment:
     """Reasons that keep the head from Ready and the merge (a hard fail, a policy migration, a person's hold)."""
     explanation: str = ""
     light_rerunnable: bool = True
-    """A red light run of the head may be re-run (ADR-1467 §3: not still going, below its third attempt, not held,
-    not the failure of an older head); the engine reports a run still going as `pending`."""
+    """A red light run of the head may be re-run (ADR-1467 §3: below its third attempt, not held, not the failure of an
+    older head); for a run still going the live job waits (`runs.going`)."""
     light_read: bool = True
     """Whether the light checks of the head ran was read when the facts were built (`hubfacts.LIGHT_UNREAD`); False
     makes `light` unknown for their start (`agent_hub.prflow.start.settled`), whatever it says."""
     light_red_after_rerun: bool = False
     """The red light state comes from an attempt newer than the hub's re-run of the head."""
+    heavy_rows_open: bool = False
+    """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is red: a heavy run the
+    change touches has no renewed row yet that passed or is ignored. No light check."""
+    heavy_rows_unjudged: bool = False
+    """That check has no result the hub could read (`automerge.heavyrows`): it asks for no job, `light` is not `passed`
+    meanwhile, and no Ready is set (`agent_hub.operations.readying.refusal_of`)."""
     light_timed_out: bool = False
     """The light state is `failed` only because the time limit of its jobs ended them (`facts.time_limited`)."""
     fork_approval_allowed: bool = False
@@ -292,7 +311,8 @@ class Done:
     lost: frozenset[str] = frozenset()
     """The keys of the writes that get another attempt while the hub writes (`live`): expired without a run, `stale`,
     provably not sent, or one of the few that failed for a reason that passes by itself (`store.read_done`). Those of
-    the marked starts (`hub_starts`) that never left the hub whether or not it writes."""
+    the marked starts (`hub_starts`) that never left the hub, or that GitHub's rate limit refused (`LIMITED_TRIES`),
+    whether or not it writes."""
     unsent: frozenset[str] = frozenset()
     """The keys of `lost` that provably never left the hub; they use up no attempt (`standing_key`)."""
     waits: Mapping[tuple[str, str], datetime] = field(default_factory=dict)
@@ -377,6 +397,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
         (view.conflict, "conflict"),
         (assessment.review1 != "clean", f"review1_{assessment.review1}"),
         (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
+        (assessment.heavy_rows_open, HEAVY_ROWS),
         (assessment.review2_holds, f"review2_{assessment.review2}"),
         (assessment.waits is not None, str(assessment.waits)),
         # the hub neither readies nor merges the pull request of no admin by itself; a release says its own reason
@@ -529,7 +550,7 @@ def _transitions(
         _reviews_and_ci(view, assessment, done, now, want)
     if assessment.review1 != "clean" or assessment.review2_holds:
         return
-    if assessment.light not in {"passed", "not_required"}:
+    if assessment.light not in {"passed", "not_required"} or assessment.heavy_rows_open:
         return
     if view.draft:
         if assessment.ready_allowed and done.last_transition != "ready":
@@ -547,6 +568,11 @@ def _reviews_and_ci(view: View, assessment: Assessment, done: Done, now: datetim
         return
     if assessment.light not in {"passed", "not_required"}:
         _light(view, assessment, done, now, want)
+        return
+    if assessment.heavy_rows_open:
+        # the heavy runs start only now, and their rows make a new head: no Review 2 of this one (ADR-3478)
+        if not view.fork:
+            want("fix_checks", attempt=HEAVY_ROWS)
         return
     if assessment.review2 in {"missing", "invalid"}:
         want("review_2", attempt=assessment.review2)

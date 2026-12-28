@@ -49,7 +49,7 @@ A merge into `main` of `dfxswiss/agent` is never asked here (ADR-1821 section 5)
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -173,7 +173,7 @@ STATES = ("live", "ended")
 KIND = pages.Kind(
     "hub.merge_request",
     COLUMNS,
-    "wg_id",
+    "wg_id = %(scope)s",
     "created_at",
     "state IN ('queued', 'running')",
     "state IN ('merged', 'refused', 'cancelled', 'failed')",
@@ -181,7 +181,11 @@ KIND = pages.Kind(
 _ONLY_PULL = (
     " AND org_id = (SELECT w.org_id FROM hub.wg w WHERE w.id = %(scope)s) AND repo = %(repo)s AND number = %(number)s"
 )
-"""Only the requests of one pull request, by the index `merge_request_newest`."""
+"""Only the requests of one pull request (`ONE_PULL`)."""
+ONE_PULL = replace(KIND, scope="(wg_id = %(scope)s) IS TRUE", few=True)
+"""The list of one pull request, by the index `merge_request_newest`; its live one, at most one, by
+`merge_request_live`. `IS TRUE` keeps the workgroup out of every index: with it, and without statistics, the planner
+walks the requests of the whole workgroup to find those of the pull request."""
 _ONE = f"SELECT {COLUMNS} FROM hub.merge_request WHERE id = %s AND wg_id = %s"
 """One request of a workgroup; `cancel` reads it, then locks it `FOR UPDATE` (a module constant, so the row-lock scan of
 `tests/platform/hub/contexts/test_row_locks.py` sees the table it locks)."""
@@ -337,7 +341,7 @@ def list_requests(connection: Connection, user: UUID, wg: UUID, page: pages.Aske
     requests it asks for (`pages`)."""
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
     if page is not None:
-        found, extra = pages.read(connection, KIND, wg, page)
+        found, extra = pages.read(connection, ONE_PULL if page.only else KIND, wg, page)
         return {"requests": [view(row) for row in found], **extra}
     rows = connection.execute(_LIST, {"wg": wg, "live": LIVE_SHOWN + 1, "ended": ENDED_SHOWN + 1}).fetchall()
     live = [row for row in rows if row[14] in ("queued", "running")]

@@ -686,7 +686,7 @@ Status of 2026-12-21 (WP-29a, RG-04): no device merges any more, so no order nam
 
 The hub neither sets an open pull request Ready nor merges it while one of two marks stands on it (`agent_hub.automerge.holds`):
 
-- `waits_for`: it carries a label `waits-for:<login>`; a label without a login holds nothing.
+- `waits_for`: the hub keeps that it waits for a person ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 8; before 2026-12-27 a label `waits-for:<login>`).
 - `earlier_open`: the line `Merge order` of the section `Depends on` of its text names an earlier pull request that is still open, as `#N first` or `after #N`.
   Several numbers may stand in one line (`after #1, #2 and #3`), and the repository or the address of the pull request may stand in front of the number, as may the words `PR` and `pull request`.
   Only the numbers in a row right after the word `after` or right before the word `first` count, so a second order in the same line repeats the word (`after #1, then after #2`).
@@ -700,18 +700,17 @@ A merge on the release path and a direct merge into `main` keep their own rules 
 No comment is read for them.
 
 **When the hold ends.**
-The statement that decides reads both from the hub's own rows, so a hold ends by itself: once the label is gone, and once no named pull request is open any more.
+The statement that decides reads both from the hub's own rows, so a hold ends by itself: once a person ended the wait, and once no named pull request is open any more.
 An earlier pull request that was closed without a merge holds nothing: it may never be merged, and a hold on it would never end.
 Reopened, it holds again.
 A number the hub keeps no pull request of holds nothing.
 Two open pull requests that name each other hold both until one text changes; the hub breaks no such tie.
 
 **What follows from it.**
-The labels are those the hub's reader keeps, and the numbers are a kept fact of the text (`after_pulls`), so a change of either counts with the reader's next read of the pull request.
+The wait is a row of the hub, so its end counts at once; the numbers are a kept fact of the text (`after_pulls`), so a change counts with the reader's next read of the pull request.
 Facts built before this change name no number; they are built again within ten minutes (`hubfacts.MAX_AGE_S`).
 While a hold stands, auto-merge starts no missing light checks of the head either; the start from a Review 1 record is unchanged.
-Outside the core repositories the same two marks count on the hub's own read of the pull request; there an earlier pull request holds only while the hub keeps a row of it, and a quiet pull request is read every half hour, so its hold may end that much later.
-For the same reason a new label may hold up to half an hour late there.
+Outside the core repositories the same two holds count, the wait by the hub's row and the numbers by the hub's own read of the pull request; there an earlier pull request holds only while the hub keeps a row of it, and a quiet pull request is read every half hour, so its hold may end that much later.
 There the hub asks for the merge of a head once: a hold that appears between that request and the write ends the request, and a person merges that head after the hold.
 
 ## Addendum of 2026-12-26: the hub merges by itself only the pull requests of an admin, and those at once
@@ -742,7 +741,7 @@ A merge order lifts the condition, because only an admin sets one (ADR-1433).
 A request under a merge grant (ADR-1905) and a Ready a session asks for are decided as before.
 
 **A Ready the hub already recorded** (added on 2026-12-27).
-The job that writes it asks again right before the write: when the role was taken or the merge order ended meanwhile, the Ready ends `stale` and is not written.
+The job that writes it asks again before it claims the Ready and once more under the lock of that claim: when the role was taken or the merge order ended meanwhile, the Ready ends `stale` and is not written.
 
 **At once.**
 The rule that a draft waits while a session works on it is gone (`selfmerge.worked_on` is removed): the two reviews name exactly the head, and a new commit starts the conditions anew.

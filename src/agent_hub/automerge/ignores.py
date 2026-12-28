@@ -1,0 +1,279 @@
+"""A pull request that ignores a row of the list of test runs of its repository longer than its base does (ADR-3374).
+
+It is judged only where the organization's setting says so: the field `repair_ignores` of the merge rule of the
+repository and the base (`agent_hub.automerge.mergerules.repair_ignores`). An admin changes it, and the next build of
+the facts follows it.
+
+Such a time lies at most `AHEAD` ahead, and its entry names the task that repairs the row
+(`agent_hub.pulls.list_entries.repairs`). A row that is red only because something took over 100 ms needs no task: its
+entry names the measured value with its statement or call, and its time lies at most `OVERRUN_AHEAD` ahead. The
+check `heavy test rows` of the repository judges the time and the form of the reason (`unrepaired` of
+`scripts/due_tests.py`). Only the hub knows the task itself, so the build of the facts judges all of it
+(`with_ignores`):
+
+- It reads the entries the pull request changes, each blob once (`READ`), and puts them on top of the rows of the base
+  (`hub.core_list_row`). A row that is then ignored longer than before, and still is, was ignored by this pull request.
+  A line of the CSV file itself can name no task, which `heavy test rows` refuses, so its change is not read here.
+  A newer run with a reason of its own is judged as well, also when the base has the same time or a later one:
+  that one may be for an overrun of the older run, which the rows of the base do not say (`unrepaired` does).
+  So is a task named for the run of the base with a time at most `AHEAD` ahead, because it may take the place of an
+  overrun; further ahead it takes the place of none (`list_entries.later`), and `heavy test rows` judges the time.
+  The reason is the one of the run that counts (`list_entries.reason_of`), never one an entry gives another run.
+- Its task exists in the organization and is not closed. It is no task of this pull request, except one that
+  `task.capture` assigned to repair exactly this row (`hub.entry_repair`).
+- What does not hold is kept under `KEY` of the check details as `[row, reason]` (`REASONS`), and the facts `checks`,
+  `red_checks`, `triage` and `light_alone` say that a check failed, so nothing merges it, no heavy run is ordered for
+  it and the coordinator hands it back to its session. An entry that did not read (`UNREAD`) only holds the head.
+
+A list of changed files that did not read, or may be cut, judges nothing here: the fact `protected` holds such a head.
+No rule of a release branch asks for a repair (`mergerules.put`), so a release is never judged: it carries what its
+source took.
+
+A build that judged a row is never taken as unchanged (`judged`), so a task that closes afterwards is noticed when the
+facts are built again, at the latest after `hubfacts.REBUILD_S`.
+"""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+from agent_hub.automerge import check_details, mergerules
+from agent_hub.automerge.rules import checks
+from agent_hub.automerge.rules.migrations import contents
+from agent_hub.automerge.rules.read import is_holding
+from agent_hub.pulls import list_entries, lists
+from agent_hub.pulls.derive import storable
+from agent_hub.pulls.github_app import GitHubAppError
+
+if TYPE_CHECKING:
+    from agent_hub.automerge.hubfacts import Built
+
+AHEAD = timedelta(days=3)
+"""How far ahead a new time with a task may lie; `IGNORE_DAYS` of `scripts/last_test_results.py`."""
+OVERRUN_AHEAD = timedelta(days=30)
+"""How far ahead one for an overrun may lie; `IGNORE_DAYS` of `scripts/response_times.py`."""
+KEY = "ignores"
+UNNAMED, TOO_FAR, CLOSED, OWN, UNREAD = REASONS = (
+    "ignore_unnamed",
+    "ignore_too_far",
+    "ignore_task_closed",
+    "ignore_own_task",
+    "ignore_unread",
+)
+SHOWN = 100
+"""The most rows one head keeps."""
+READ: OrderedDict[str, tuple[tuple[str, list_entries.Values, str], ...] | None] = OrderedDict()
+"""The lines of each entry that set or decide something, by its blob SHA: the row's name, its values and the task or
+overrun it names; None for a file of another form. A blob SHA names its content, so no later build reads one again."""
+READ_MAX = 1024
+
+ROWS = (
+    "SELECT entry, at, duration, cores, result, ignored_until FROM hub.core_list_row"
+    " WHERE repo_id = %s AND branch = %s AND list = %s AND entry = ANY(%s) AND gone_at IS NULL"
+)
+"""The rows as the base has them, by the primary key."""
+OPEN = "SELECT id FROM hub.task WHERE id = ANY(%s) AND org_id = %s AND state <> 'closed'"
+OWNED = (
+    "SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.repo_id = %(repo)s AND ct.number = %(number)s"
+    " AND ct.task_id = ANY(%(tasks)s) AND (ct.role = 'created' OR ct.source = 'title')"
+    " UNION SELECT p.responsible_task FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
+    " AND p.responsible_task = ANY(%(tasks)s)"
+)
+"""Those of the tasks that opened the pull request, stand in its title or answer for it."""
+ASSIGNED = "SELECT entry, task_id, number FROM hub.entry_repair WHERE repo_id = %s AND list = %s AND entry = ANY(%s)"
+
+
+def folder(repo: str) -> str:
+    """The folder of the entries of the list of test runs of `repo`."""
+    return lists.PATHS.get(repo.lower(), lists.DEFAULT)[lists.TESTS].removesuffix(".csv")
+
+
+def _text(at: datetime | None) -> str:
+    return "" if at is None else f"{at:%Y-%m-%dT%H:%M:%SZ}"
+
+
+async def _entry(read: Any, repo: str, sha: object, file: str) -> tuple[tuple[str, list_entries.Values, str], ...]:
+    """The lines of the entry `file` (`READ`); `ValueError` for one of another form."""
+    if not isinstance(sha, str):
+        raise ValueError("no blob")
+    if sha not in READ:
+        data = await read.get(f"/repos/{repo}/git/blobs/{sha}")
+        raw = contents(data)
+        if data.get("sha") != sha or data.get("size") != len(raw):
+            raise ValueError("invalid_answer")
+        try:
+            text = raw.decode("utf-8")
+            named = list_entries.repairs(list_entries.TESTS, {file: text})
+            rows = list_entries.read(list_entries.TESTS, file, text)
+            if not all(storable(name) and len(name.encode()) <= lists.MAX_ENTRY_BYTES for name in rows):
+                raise ValueError("no row")
+            READ[sha] = tuple((name, values, named.get((name, values[-1]), "")) for name, values in rows.items())
+        except ValueError:
+            READ[sha] = None
+        while len(READ) > READ_MAX:
+            READ.popitem(last=False)
+    found = READ[sha]
+    READ.move_to_end(sha)
+    if found is None:
+        raise ValueError("no entry")
+    return found
+
+
+async def entries(read: Any, repo: str, files: Collection[Mapping[str, Any]]) -> tuple[dict[str, str], list[str]]:
+    """The entries among the changed `files` by their name, as texts again with the tasks and overruns they name, and
+    the entries that did not read; a failure that holds the reader is raised (`rules.read.HOLDING`)."""
+    texts: dict[str, str] = {}
+    unread: list[str] = []
+    place = folder(repo)
+    for item in sorted(files, key=lambda one: str(one.get("filename"))):
+        at, _slash, file = str(item.get("filename")).rpartition("/")
+        if at != place or not file.endswith(".csv") or item.get("status") == "removed":
+            continue
+        try:
+            lines = await _entry(read, repo, item.get("sha"), file)
+            rows = {name: values for name, values, _task in lines}
+            named = {name: task for name, _values, task in lines}
+            text = list_entries.text_of(list_entries.TESTS, "-", rows, named)
+            list_entries.merged(list_entries.TESTS, {}, {file: text})  # refuses a name without a time
+        except GitHubAppError as error:
+            if is_holding(error):
+                raise
+            unread.append(f"{place}/{file}")
+            continue
+        except ValueError:
+            unread.append(f"{place}/{file}")
+            continue
+        texts[file] = text
+    return texts, unread
+
+
+def _longer(
+    connection: Any, repo_id: UUID, base: str, texts: Mapping[str, str], *, now: datetime
+) -> dict[str, tuple[list_entries.Values, str]]:
+    """The rows the entries `texts` ignore longer than the branch `base` does, anew for a newer run or for a task in
+    place of what the base says, with their values and the reason the entries name for them."""
+    form = list_entries.TESTS
+    lines = list_entries.lines(form, texts)
+    times = {
+        name
+        for name, found_in in lines.items()
+        if any((list_entries.moment(values[-1]) or now) > now for _file, values, _why in found_in)
+    }
+    if not times:
+        return {}
+    before = {
+        str(entry): (_text(at) or "0", str(duration or ""), str(cores or ""), result or "", _text(until))
+        for entry, at, duration, cores, result, until in connection.execute(
+            ROWS, (repo_id, base, lists.TESTS, sorted(times))
+        ).fetchall()
+    }
+    found: dict[str, tuple[list_entries.Values, str]] = {}
+    for name, values in list_entries.merged(form, before, texts).rows.items():
+        until = list_entries.moment(values[-1])
+        if name not in times or until is None or until <= now:
+            continue
+        held = before.get(name, form.never)
+        old = list_entries.moment(held[-1])
+        why = list_entries.reason_of(form, lines[name], values)
+        near = until <= now + AHEAD and not list_entries.overrun(why)  # it may take the place of an overrun
+        if old is None or until > old or (why and (near or values[form.time] != held[form.time])):
+            found[name] = values, why
+    return found
+
+
+def judge(
+    connection: Any,
+    org_id: UUID,
+    repo_id: UUID,
+    number: int,
+    *,
+    base: str,
+    texts: Mapping[str, str],
+    now: datetime,
+) -> list[list[str]] | None:
+    """What does not hold of the rows the pull request ignores, as `[row, reason]` (module docstring); None when it
+    ignores none longer than its `base` does. At most four statements, each by a key."""
+    longer = _longer(connection, repo_id, base, texts, now=now)
+    if not longer:
+        return None
+    idents = sorted({why for _values, why in longer.values() if why and not list_entries.overrun(why)})
+    alive: set[str] = set()
+    own: set[str] = set()
+    assigned: dict[str, tuple[str, int | None]] = {}
+    if idents:
+        alive = {str(row[0]) for row in connection.execute(OPEN, (idents, org_id)).fetchall()}
+        keys = {"repo": repo_id, "number": number, "tasks": idents}
+        own = {str(row[0]) for row in connection.execute(OWNED, keys).fetchall()}
+    if own:
+        rows = connection.execute(ASSIGNED, (repo_id, lists.TESTS, sorted(longer))).fetchall()
+        assigned = {str(entry): (str(task), pull) for entry, task, pull in rows}
+    found: list[list[str]] = []
+    for name, (values, task) in sorted(longer.items()):
+        at = list_entries.moment(values[-1])
+        target = assigned.get(name, ("", None))
+        over = list_entries.overrun(task)
+        if at is None or at > now + (OVERRUN_AHEAD if over else AHEAD):
+            found.append([name, TOO_FAR])
+        elif over and list_entries.TESTS.bad(values):
+            continue
+        elif over or not task:
+            found.append([name, UNNAMED])
+        elif task not in alive:
+            found.append([name, CLOSED])
+        elif task in own and target[0] != task and target[1] != number:
+            found.append([name, OWN])
+    return found
+
+
+def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
+    """The build with what does not hold, an empty list too (module docstring)."""
+    facts = dict(built.facts)
+    facts[check_details.KEY] = {**facts.get(check_details.KEY, {}), KEY: [list(one) for one in found[:SHOWN]]}
+    if found:
+        red = any(reason != UNREAD for _name, reason in found)
+        facts["checks"] = "failure"
+        facts["red_checks"] = facts.get("red_checks") is True or red
+        if isinstance(facts.get("triage"), dict):
+            facts["triage"] = {**facts["triage"], "checks": "failure"}
+            if red:  # no run of GitHub is behind it, so none can be started again
+                facts["triage"].update(red=True, rerun=[], going=False)
+        alone = facts.get(checks.LIGHT_ALONE)
+        if isinstance(alone, dict):  # while the rows are open the light checks are read there alone (ADR-3478)
+            facts[checks.LIGHT_ALONE] = {**alone, "red": alone.get("red") is True or red, "checks": "failure"}
+    return replace(built, facts=facts)
+
+
+def judged(built: Built) -> bool:
+    """Whether the build judged a row, so that its result may change without the pull request."""
+    details = built.facts.get(check_details.KEY)
+    return isinstance(details, Mapping) and KEY in details
+
+
+async def with_ignores(
+    context: Any, read: Any, repo: str, number: int, built: Built, *, org_id: UUID, repo_id: UUID, now: datetime
+) -> Built:
+    """The build with what does not hold of the rows its pull request ignores; unchanged when it changes no entry or
+    ignores no row longer than its base does, or where the setting asks for none of it (module docstring)."""
+    from agent_hub.automerge import hubfacts  # noqa: PLC0415 - it imports this module
+    from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
+
+    base = built.base_ref
+    with transaction(context.pool) as connection:
+        if not mergerules.repair_ignores(connection, org_id, repo, base):
+            return built
+    pull = await read.get(f"/repos/{repo}/pulls/{number}")
+    changed = pull.get("changed_files") if isinstance(pull, dict) else None
+    files = await hubfacts.changed_files(read, repo, number, changed)
+    texts, unread = await entries(read, repo, files or ())
+    found: list[list[str]] | None = None
+    if texts:
+        with transaction(context.pool) as connection:
+            found = judge(connection, org_id, repo_id, number, base=base, texts=texts, now=now)
+    if found is None and not unread:
+        return built
+    return with_reasons(built, [*(found or ()), *([file, UNREAD] for file in unread)])

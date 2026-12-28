@@ -266,7 +266,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
     the tool's summary is one answer of its own, and an agent must know which subscription to log in without a second call.
     The tool also gives the figure "Action needed" and the subscriptions behind it as `owner_requests` (the hub's `count` and its keys, each named with `next` as in `not_recovering`) and as the line "Action needed: n (names)", which `subscriptions list` carries in `summary` as well.
     Written exception: the tool prints the hub's `count` and names every key the hub sends, while the page's list shows the rows whose key the hub names – reason: a record added between the page's read of its list and its read of the figures is no row of the page until its next read, while the tool has one answer and names such a key `unnamed`.
-    The tool also gives the hub's `urgency_holds` (ADR-1148 §7): the thresholds and per organization that holds a task now in the workgroups the caller reads its count `held`, its net free figure of both variants (`general`, `fable`) and its `line`, which names both figures.
+    The tool also gives the hub's `urgency_holds` (ADR-1148 §7): the thresholds and per organization that holds a task now in the workgroups the caller reads its count `held`, its net free figure of each variant (`general`, `fable`, `openai`) and its `line`, which names each figure.
     Written exception: the tool gives each organization's net free figure, while the page's line of the urgency rule names the held count per organization and the thresholds only and no figure of an organization (spec/06-web.md §4.0 "My subscriptions") – reason: the tool prints the hub's answer as it is, while the page's line stays one calm line (ADR-796).
   - Command: `subscriptions summary --fable --sort`
   - State: done
@@ -292,7 +292,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `subscriptions add --for-org --program --name --note` (then `program login --request --wait` for the second program)
   - State: done
 - Action: subscriptions-transfer
-  - Screen: settings/subscription-logins and settings/credentials: "Move to an organization" of an own subscription of either agent program and "Move back to me" (ADR-1882 as amended on 2026-12-25)
+  - Screen: settings/subscription-logins: "Move to an organization" of an own subscription of either agent program and "Move back to me" (ADR-1882 as amended on 2026-12-25)
   - Command: `subscriptions transfer --org --id --back --program --domain --job --dry-run`
   - State: done
 - Action: subscriptions-addresses
@@ -637,7 +637,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `status --overview --org`
   - State: done
 - Action: open-steps
-  - Screen: screens/home (the steps that wait for the person across every organization, most urgent and longest waiting first, `?show=steps` the whole list; ADR-2911)
+  - Screen: screens/home (the tasks assigned to the person across every organization, most urgent and longest waiting first, `?show=steps` the whole list; ADR-2911)
   - Command: `status --steps`
   - State: done
 - Action: home-overview-list
@@ -718,7 +718,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: members-access
   - Screen: screens/members (accounts and access for admins: passkeys, agent pairings, valid browser sessions; ADR-1811)
-  - Command: `member access --org`
+  - Command: `member access --org --user`
   - State: done
 - Action: members-invite
   - Screen: screens/members
@@ -916,7 +916,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `task create --handling`, `task capture --handling`, `task start --handling`, `task handling --task --handling`, `task show --task`, `task list --wg|--org`
   - State: done
 - Action: org-task-handling
-  - Screen: screens/task-handling (the page "Task handling": the organization's orchestrator, executor and single-session models and the preselected handling, with DFX's defaults and where each applies; an admin edits, a member reads; behind the switch `task_handling`; ADR-1012 section 4)
+  - Screen: screens/task-handling (the page "Task handling": the organization's orchestrator, executor and single-session models, the preselected handling and the preselected working modes, with DFX's defaults and where each applies; an admin edits, a member reads; behind the switch `task_handling`; ADR-1012 section 4)
   - Command: `org task-handling --org`, `org task-handling --org --set`
   - State: done
 - Action: task-view
@@ -1142,7 +1142,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `monitoring --org --runner-usage --range`
   - State: done
 - Action: runner-hours
-  - Screen: screens/monitoring and screens/home (the used device capacity per UTC hour, by person and by kind - Claude sessions, Ubuntu VMs, CI; feature `start_device_capacity`, ADR-1291)
+  - Screen: screens/monitoring and screens/home (the used device capacity per UTC hour, by person and by kind - agent sessions, Ubuntu VMs, CI; feature `start_device_capacity`, ADR-1291)
   - Command: `monitoring --org --runner-hours --range`
   - State: done
 - Action: job-timeline
@@ -1164,6 +1164,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: platform-fleet
   - Screen: screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them; calm pages, ADR-796: the hub's summary and ten devices on `/platform/fleet`, every device on `/platform/fleet/all`, central work starts on `/platform/fleet/work-starts`, the VMs of one device on `/platform/fleet/:device`)
   - Command: `platform fleet`
+  - State: done
+- Action: platform-fleet-series
+  - Screen: screens/platform-fleet (the charts of the whole platform's load and work on `/platform/fleet` and the CPU, memory, disk and load of one device on `/platform/fleet/:device`, per range; ADR-3035)
+  - Command: `platform fleet-series --range --device`
   - State: done
 - Action: platform-github-quota
   - Screen: screens/home (the chart "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the share left of the hourly quota over the section's period, one named line per App installation and account; ADR-1914)
@@ -1306,7 +1310,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `task create --mode --auto-merge`
   - State: done
 - Action: task-modes-coordinator-default
-  - Screen: screens/home, screens/tasks (while the hub has `coordinator_default` on, the field "Arbeitsweisen" starts with `coordinator` ticked, which the person may untick, and the tool's task create names it unless told not to; ADR-1417 addendum "The chosen default")
+  - Screen: screens/home, screens/tasks (while the organization's setting `default_modes` names it, the field "Arbeitsweisen" starts with `coordinator` ticked, which the person may untick, and the tool's task create names it unless told not to; ADR-1417 addendum "The default is a setting")
   - Command: `task create --no-coordinator`
   - State: done
 - Action: task-mode-on
@@ -1511,7 +1515,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: merge-rules
   - Screen: screens/merge-rules (when the hub merges, per repository and target branch: the first stored rules and their full list; an admin sets one, a member reads them; ADR-1153, amendment of 2026-12-26)
-  - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls`
+  - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls --repair-ignores`
   - State: done
 - Action: measuring-runs
   - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; ADR-2852)
@@ -1758,6 +1762,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: step-confirmations-confirm
 - Route: `POST /v1/me/step-confirmations/{confirmation}/decline`
   - Actions: step-confirmations-decline
+- Route: `GET /v1/me/passkeys`
+  - Actions: passkey-list
 - Route: `GET /v1/me/approval-passkeys`
   - Actions: release-keys-list, deploy-approve
 - Route: `POST /v1/me/approval-passkeys/register/begin`
@@ -2110,6 +2116,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: org-list, members-list
 - Route: `GET /v1/orgs/{org}/access`
   - Actions: members-access
+- Route: `GET /v1/orgs/{org}/access/{user}/entries`
+  - Actions: members-access
+- Route: `GET /v1/orgs/{org}/members/count`
+  - Actions: members-list
 - Route: `GET /v1/orgs/{org}/support`
   - Actions: support-release-list
 - Route: `POST /v1/orgs/{org}/log`
@@ -2128,6 +2138,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: platform-device-retire
 - Route: `GET /v1/platform/fleet`
   - Actions: platform-fleet
+- Route: `GET /v1/platform/fleet/series`
+  - Actions: platform-fleet-series
+- Route: `GET /v1/platform/fleet/{device}/series`
+  - Actions: platform-fleet-series
 - Route: `GET /v1/platform/github-quota`
   - Actions: platform-github-quota
 - Route: `GET /v1/platform/invites`

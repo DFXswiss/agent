@@ -7,6 +7,7 @@ Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
 By the owner's correction of ADR-1921 the merge queue of develop is not applied, so no `merge_group` run starts.
 Amended by the addendum "A push to develop, staging or main starts no canceller run" below: the canceller's push trigger also leaves out exactly `develop`, `staging` and `main`.
 Amended by the addendum "No canceller run on a release commit" below: the push trigger runs only for a push that changes a file, and the close of a pull request into `staging` or `main` starts no run.
+Amended by the addendum "Every head of develop gets its light result" below: a push to `develop` has a concurrency group per head, and the commit status `light checks of develop` stays open until its run ended.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -196,7 +197,7 @@ The push-only guard in each job's group is gone, since no push it guarded reache
 Nothing else changes.
 The close of a pull request cancels as before: a feature branch of this repository by `refs/heads/<head_ref>`, a release, fork or back-merge pull request by its own `refs/pull/<n>/merge`, so a close never joins the push group of develop, staging or main.
 The six groups stay one per target, a heavy suite a person started on develop, staging or main runs to its end, and a newer manual run of the same suite still replaces the older one through the suite's own group.
-Under the default CI budget of `CONTRIBUTING.md`, a push to develop replaces a pending light run while the active run finishes.
+The light run of every head of develop goes on to its end (addendum "Every head of develop gets its light result").
 New pushes on staging and main still replace running light checks.
 No job name is a required check, and the merge queue keeps its run of `check`.
 No merge queue of develop is applied by the owner's correction of ADR-1921, so that run does not start.
@@ -301,3 +302,52 @@ The groups, their keys and what a push or a close cancels are unchanged.
   Both dispatched runs of the older head a80f9723b, platform-static 51585450999 and platform-pr-check 51585447430, ended `cancelled`, and their commit statuses turned to `error`.
   The workflow files of that older head came from before #2526, so its statuses read the fixed word `cancelled`; the new texts show only on a head that contains #2526.
 - Still open: that a light run the hub dispatches right after a push is not cancelled by the chain of that same push.
+
+## Addendum: every head of develop gets its light result
+
+### Context
+
+The owner's rule: develop applies the same quick checks, and red shows there and not only in staging.
+The release pull request `develop` -> `staging` takes the push run of its head (point 1).
+The light workflows kept one group for all pushes to `develop`, and GitHub keeps one waiting run per group.
+So in a burst of merges each push cancelled the waiting run of the head before it.
+The runs of 49f24532 and 946bb687 ended that way within 16 seconds of each other.
+A run cancelled while it waits lists no check on its commit, so the release pull request read "All checks have passed" with only `static`, `release source branch` and `Create Release PR`.
+
+### Options considered
+
+- Keep the replaced run and only show it as open: cheaper, but while merges go on no head ever gets a result.
+- `queue: max` for the group: every head gets a run, but one after the other, so in a burst the newest head waits for all older ones.
+- A light run started from the release pull request: a second run of the same commit, which point 1 removed.
+- One group per head (chosen), together with a status that is open until the run ended.
+
+### Decision
+
+1. A run on `develop` is in the group `<workflow name>-head-of-develop-<head>`, in `platform-pr-check` and `platform-static` alike.
+   No later merge replaces or cancels it, and no other branch leads into that group, since the group of every other branch begins with its ref.
+   GitHub compares names without case, so a start by hand on a branch named `Develop` at the same commit joins it; it cancels no run in progress.
+   A re-run and a start by hand for the same head are in the same group and wait for the run before them, so the results of one head come one after the other.
+   Every other run keeps the group of its ref: a feature branch, `staging` and `main`.
+2. `auto-release-pr.yaml` posts the commit status `light checks of develop` as `pending` on every pushed head of `develop`.
+   A status of a light run stays on top: the step posts nothing where one is there, reads again after its post, and posts a result again that came in between.
+   It opens the tip of `develop` in the same way, since a re-run for an older commit can replace the waiting run of the tip in the group of that workflow.
+3. The part `platform` of `platform-pr-check` posts `pending` when a run starts, and the job `check` posts the result over it: `success`, `failure`, or `error` for a cancelled part.
+   So the run that started last decides, and a re-run that is cut off leaves the head open and never the result of the run before it.
+   A dispatch by hand on `develop` counts as well when its input `head` is the commit it ran on.
+4. So a run that is missing, waiting or cancelled shows on the release pull request as not passed.
+5. No ruleset requires the status, and GitHub never holds the owner's merge by hand for it.
+   A merge through agent.dfx.swiss waits for it like for every open status of a head.
+
+### Cost
+
+The default CI budget of `CONTRIBUTING.md` counts the running time per push, so its sum for a push to `develop` stays.
+A burst starts more runs than before: one runner for about six minutes per head, and a second one for seconds.
+With one merge a minute that is about seven of the 20 concurrent jobs of the organization.
+
+### Limits
+
+- An older head whose release automation was replaced while it waited has no `pending` status until its light run starts; the tip of `develop` gets one from every run of that workflow on `develop`.
+- A run counts once its part `platform` has started: a re-run that is cancelled while it waits, or a re-run of the parts `web` or `check` alone that is cut off, leaves the result of the run before it.
+- A head whose commit message holds a skip instruction (`[skip ci]`, `skip-checks: true`) starts neither that workflow nor the light run, so it shows no status at all until a person starts the light checks on it by hand.
+- A run that is force-cancelled posts no result, and its status stays `pending`.
+- Heads pushed before this addendum carry no such status.

@@ -7,16 +7,16 @@ commits; the clients compute nothing (CONTRIBUTING "The frontend shows what the 
 - **API value**: the `value_micro_usd` of the organization's `hub.cost_hour` token rows whose hour starts in the span
   (the computed token costs of ADR-1010), without work-VM compute.
 - **Subscription value**: the subscription cost of the span spread over its tokens at one price per token.
-  The subscriptions an organization counts are the live `claude_subscription` records the one rule of the shared
-  subscriptions releases for it (`agent_hub.subscriptions.shared.released_in`: a further record whose use mirror names
-  it while its owner is an active member of it, or that the operator's pool reaches it through) or that served one of
-  its sessions in the span (`subscription_usage`), created before the end of their active time; a subscription is
-  active from its record's creation (or the span's start) to the span's end (or the hub's clock, when the span reaches
-  past it). The rule is applied as it stands at the read, also to a span in the past. Its cost is the sum over the
-  prices of its tier in force in its active time of `price x time / 30 days`, rounded once per subscription,
-  half-even; the tier is the newest
-  assignment of the organization's admin (`hub.subscription_tier_assignment`), the prices are
-  `hub.subscription_tier_price` (a tier's first price also applies before it).
+  The subscriptions an organization counts are the live subscription records of both programs (`PLANS`) that it owns,
+  that the one rule of the shared subscriptions releases for it (`agent_hub.subscriptions.shared.released_in`: a
+  further record whose use mirror names it while its owner is an active member of it, or that the operator's pool
+  reaches it through) or that served one of its sessions in the span (`subscription_usage`), created before the end of
+  their active time; a subscription is active from its record's creation (or the span's start) to the span's end (or
+  the hub's clock, when the span reaches past it). The rule is applied as it stands at the read, also to a span in the
+  past. Its cost is the sum over the prices of its tier in force in its active time of `price x time / 30 days`,
+  rounded once per subscription, half-even; the tier is the newest assignment of the organization's admin
+  (`hub.subscription_tier_assignment`), the prices are `hub.subscription_tier_price` (a tier's first price also applies
+  before it).
 - A part (task, person, model, bucket) is valued `tokens(part) x cost / tokens`, rounded half-even per part in whole
   numbers (`Whole.subscription`); an order by it computes the same value in SQL (`_spread`), so it is exact.
 
@@ -68,10 +68,30 @@ from agent_hub.events import paging
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions.shared import OWNER_IN_ORG, released_in
+from agent_hub.subscriptions.store import IS_SUBSCRIPTION, provider_of
 
-Tier = Literal["pro", "max_5x", "max_20x", "team_standard", "team_premium", "enterprise"]
+ClaudePlan = Literal["pro", "max_5x", "max_20x", "team_standard", "team_premium", "enterprise"]
+OpenaiPlan = Literal[
+    "openai_plus",
+    "openai_pro_100",
+    "openai_pro_200",
+    "openai_pro_500",
+    "openai_business_standard",
+    "openai_business_premium",
+    "openai_enterprise",
+    "openai_edu",
+]
+Tier = Literal[ClaudePlan, OpenaiPlan]
 TIERS: tuple[str, ...] = get_args(Tier)
-"""The subscription tiers in their order (ADR-1164 section 3)."""
+"""The subscription tiers in their order (ADR-1164 section 3): the plans of the first provider, then those of the
+second one."""
+PLANS: Mapping[str, tuple[str, ...]] = {
+    "claude_subscription": get_args(ClaudePlan),
+    "openai_subscription": get_args(OpenaiPlan),
+}
+"""**The counted kinds, once**: every kind of a subscription record (`hub.credential.kind`) the overview counts, with
+the plans of its provider, the only ones a record of the kind is assigned to. Every kind is counted, priced and
+assigned by the same statements and rules; nothing else here names a kind."""
 MONTH_US = 30 * 86_400 * 1_000_000
 """The month of a monthly price in microseconds (`month_is_30_days`)."""
 DAY_US = 86_400 * 1_000_000
@@ -220,18 +240,25 @@ _SEGMENTS = (
 one starts."""
 _OVERLAP = "extract(epoch FROM (least(s.seg_to, x.a_to) - greatest(s.seg_from, x.a_from))) * 1000000"
 _SHOWN_OWNER = f"CASE WHEN {OWNER_IN_ORG.format(owner='c.owner_id', org='%(org_text)s')} THEN c.owner_id END"
-"""SQL over the record `c`: its owner while the owner is an active member of the organization (the membership
-condition of the shared list, `agent_hub.subscriptions.shared.OWNER_IN_ORG`) - the admin reads the member's name in
-the organization anyway, as the list of shared subscriptions shows an organization share's owner (ADR-754) -, else
-null (a record the operator's pool reaches the organization through while its owner is no member of it, or a record
-that served its sessions in the span and whose owner is no active member of it, for example a former member). A
-record counted because its use mirror names the organization always shows its owner: the rule counts it only while
-the owner is an active member."""
+"""SQL over the record `c`, of either kind: the organization's ID when the organization itself holds the record, its
+owner while the owner is an active member of the organization (both the membership condition of the shared list,
+`agent_hub.subscriptions.shared.OWNER_IN_ORG`) - the admin reads the member's name in the organization anyway, as the
+list of shared subscriptions shows an organization share's owner (ADR-754) -, else null (a record the operator's pool
+reaches the organization through while its owner is no member of it, or a record that served its sessions in the span
+and whose owner is no active member of it, for example a former member). A record counted because its use mirror names
+the organization always shows its owner: the rule counts it only while the owner is an active member."""
 _POOL = "c.id = ANY(%(pooled)s::uuid[])"
 """SQL over the record `c`: whether the operator's pool reaches the organization through it under the one rule
 (`Release.pooled`, `_released`), as `use.pool` of the shared list says it; a pool flag of a use mirror the rule does not
 honour (the owner holds no platform role `operator`, or the platform log grants the organization nothing) is not
 shown."""
+_KINDS = ", ".join(f"'{kind}'" for kind in PLANS)
+_COUNTED_KIND = f"c.kind IN ({_KINDS})"
+"""SQL over the record `c`: a subscription of a counted kind (`PLANS`)."""
+_OWNED = "c.owner_id = %(org)s AND c.owner_kind = 'org'"
+"""SQL over the record `c`: the organization owns it (ADR-1892, ADR-1882), whatever its kind and whether it is its
+primary one. An organization's record of the second program has no use mirror, so the rule of the shared subscriptions
+never names it; the overview counts what the organization owns by the ownership itself, for every kind."""
 NO_GENERIC_PLAN = False
 """`prepare` of the statements that find the newest row of a tier or a subscription by its primary key: never a
 prepared statement, so PostgreSQL plans each execution with the table's current size. A generic plan cached while the
@@ -260,14 +287,15 @@ _SERVED_IN_SPAN = _FIRST_SLOT.format(record="ever.id", span=" AND s.slot >= %(st
 _SUBSCRIPTIONS = (
     f"WITH RECURSIVE {_EVER},"
     " found AS MATERIALIZED (SELECT r.id, true AS by_use, false AS served FROM unnest(%(released)s::uuid[]) r(id)"
+    f" UNION ALL SELECT c.id, true, false FROM hub.credential c WHERE {_OWNED} AND {_COUNTED_KIND}"
     f" UNION ALL SELECT ever.id, false, true FROM ever WHERE ever.id IS NOT NULL AND {_SERVED_IN_SPAN} IS NOT NULL),"
-    " x AS (SELECT c.id, c.created_at, bool_or(f.by_use) AS by_use, bool_or(f.served) AS served,"
+    " x AS (SELECT c.id, c.kind, c.created_at, bool_or(f.by_use) AS by_use, bool_or(f.served) AS served,"
     " greatest(c.created_at, %(start)s) AS a_from, %(until)s::timestamptz AS a_to,"
     " (SELECT a.tier FROM hub.subscription_tier_assignment a WHERE a.org_id = %(org)s AND a.credential_id = c.id"
     f" ORDER BY a.set_at DESC LIMIT 1) AS tier, {_SHOWN_OWNER} AS owner, {_POOL} AS pool"
     " FROM found f JOIN hub.credential c ON c.id = f.id"
-    " WHERE c.kind = 'claude_subscription' AND greatest(c.created_at, %(start)s) < %(until)s"
-    " GROUP BY c.id, c.created_at, c.owner_id),"
+    f" WHERE {_COUNTED_KIND} AND greatest(c.created_at, %(start)s) < %(until)s"
+    " GROUP BY c.id, c.kind, c.created_at, c.owner_id),"
     f" {_SEGMENTS},"
     " v AS MATERIALIZED (SELECT x.tier, x.a_from,"
     f" coalesce(sum(s.price::numeric * {_OVERLAP}) FILTER (WHERE s.price IS NOT NULL"
@@ -278,7 +306,7 @@ _SUBSCRIPTIONS = (
     " FROM (SELECT DISTINCT tier, a_from, a_to FROM x WHERE tier IS NOT NULL) x JOIN seg s ON s.tier = x.tier"
     " AND ((s.seg_to > x.a_from AND s.seg_from < x.a_to) OR s.seg_from = '-infinity')"
     " GROUP BY x.tier, x.a_from)"
-    " SELECT x.id, x.tier, x.created_at, x.by_use, x.served, x.owner, x.pool,"
+    " SELECT x.id, x.kind, x.tier, x.created_at, x.by_use, x.served, x.owner, x.pool,"
     " extract(epoch FROM (x.a_to - x.a_from)) * 1000000 AS active_us, coalesce(v.numerator, 0),"
     " coalesce(v.priced, false), coalesce(v.before_first, false)"
     " FROM x LEFT JOIN v ON v.tier = x.tier AND v.a_from = x.a_from"
@@ -286,12 +314,13 @@ _SUBSCRIPTIONS = (
 """Every subscription the organization counts in the span (module docstring; `released` and `pooled`: `_released`)
 with its tier, its active time in microseconds, the sum of price x time of the prices in force in it (`numerator`,
 micro-USD x microseconds per month), whether a price was in force in it and whether its tier's first price was
-applied before it was set. The served ones are the subscriptions of `_EVER` with a slot in the span (`_SERVED_IN_SPAN`):
-two probes of an index per subscription that ever served the organization, whatever the number of its usage rows. The
-prices are summed once per tier and start of the active time (`v`; all active times end at `until`), over the
-segments in force in it and the tier's first one, not once per subscription: with every subscription joined to every
-price of its tier, 505 subscriptions and 2 666 price rows took 195 ms. `v` is materialized, so a nested loop over the
-subscriptions reads its result instead of summing it again for each."""
+applied before it was set. The owned ones (`_OWNED`) are one probe of the index `credential_owner_kinds` per kind.
+The served ones are the subscriptions of `_EVER` with a slot in the span (`_SERVED_IN_SPAN`): two probes of an index
+per subscription that ever served the organization, whatever the number of its usage rows. The prices are summed once
+per tier and start of the active time (`v`; all active times end at `until`), over the segments in force in it and the
+tier's first one, not once per subscription: with every subscription joined to every price of its tier, 505
+subscriptions and 2 666 price rows took 195 ms. `v` is materialized, so a nested loop over the subscriptions reads its
+result instead of summing it again for each."""
 _TIER_PRICES = (
     f"WITH {_SEGMENTS}"
     " SELECT tier,"
@@ -320,6 +349,7 @@ class Subscription:
     """One counted subscription (`_SUBSCRIPTIONS`)."""
 
     id: UUID
+    kind: str
     tier: str | None
     created_at: datetime
     counted_by: str
@@ -337,12 +367,12 @@ class Subscription:
 
 def _subscriptions(connection: Connection, params: Mapping[str, Any]) -> list[Subscription]:
     found = []
-    for sub, tier, created, by_use, served, owner, pool, active_us, numerator, priced, before in connection.execute(
-        _SUBSCRIPTIONS, params, prepare=NO_GENERIC_PLAN
-    ).fetchall():
+    rows = connection.execute(_SUBSCRIPTIONS, params, prepare=NO_GENERIC_PLAN).fetchall()
+    for sub, kind, tier, created, by_use, served, owner, pool, active_us, numerator, priced, before in rows:
         found.append(
             Subscription(
                 id=sub,
+                kind=kind,
                 tier=tier,
                 created_at=created,
                 counted_by="both" if by_use and served else ("use" if by_use else "served"),
@@ -517,8 +547,12 @@ def _by_cost(subscriptions: Sequence[Subscription]) -> list[Subscription]:
 
 
 def _subscription_row(sub: Subscription) -> dict[str, Any]:
+    """A row of an admin's answer. `offered_tiers` are the plans of the record's provider (`PLANS`), the ones an
+    assignment of it takes (`put_settings`), so no client keeps a list of its own of which plan belongs to which
+    provider."""
     return {
         "subscription_id": str(sub.id),
+        "provider": provider_of(sub.kind),
         "tier": sub.tier,
         "created_at": format_time(sub.created_at),
         "active_days": sub.active_days,
@@ -526,6 +560,7 @@ def _subscription_row(sub: Subscription) -> dict[str, Any]:
         "counted_by": sub.counted_by,
         "owner_id": None if sub.owner is None else str(sub.owner),
         "pool": sub.pool,
+        "offered_tiers": list(PLANS[sub.kind]),
     }
 
 
@@ -646,9 +681,8 @@ def overview(
     if limit is None and models_count > MODELS_MAX:
         body["models_truncated"] = True
     if rights.can(connection, caller, rights.ORG_ADMIN, org_id=org):
-        body["subscriptions"] = [
-            _subscription_row(sub) for sub in _by_cost(subscriptions)[: limit or SUBSCRIPTIONS_MAX]
-        ]
+        rows = _by_cost(subscriptions)[: limit or SUBSCRIPTIONS_MAX]
+        body["subscriptions"] = [_subscription_row(sub) for sub in rows]
         if limit is None and len(subscriptions) > SUBSCRIPTIONS_MAX:
             body["subscriptions_truncated"] = True
     return body
@@ -674,7 +708,8 @@ def page(
     params = _params(org, span, now, _released(connection, org, root_key), buckets=False)
     subscriptions = _subscriptions(connection, params)
     if part == pages.SUBSCRIPTIONS:
-        rows, total, following = _subscriptions_page(subscriptions, wanted)
+        shown, total, following = _subscriptions_page(subscriptions, wanted)
+        rows = [_subscription_row(sub) for sub in shown]
     else:
         cost = _cost(subscriptions)
         statement = _ordered(part, _LISTED[part], sort)
@@ -707,26 +742,27 @@ def page(
 
 def _subscriptions_page(
     subscriptions: Sequence[Subscription], wanted: pages.Wanted
-) -> tuple[list[dict[str, Any]], int, str | None]:
-    """The rows, the total and the next cursor of a page of the subscriptions: read as a whole, because the cost of
-    the span is their sum."""
+) -> tuple[Sequence[Subscription], int, str | None]:
+    """The subscriptions, the total and the next cursor of a page of them: read as a whole, because the cost of the
+    span is their sum."""
     after = None if wanted.after is None else (-wanted.after[0], wanted.after[3])
     left = [sub for sub in _by_cost(subscriptions) if after is None or (-sub.cost, str(sub.id)) > after]
     rows, more = paging.cut(left, wanted.limit)
     following = pages.cursor(rows[-1].cost, 0, 0, str(rows[-1].id)) if more else None
-    return [_subscription_row(sub) for sub in rows], min(len(subscriptions), pages.TOTAL_MAX + 1), following
+    return rows, min(len(subscriptions), pages.TOTAL_MAX + 1), following
 
 
 # --- the settings ---
 
 _COUNTED_EVER = (
-    "SELECT c.id FROM hub.credential c WHERE c.kind = 'claude_subscription' AND c.id = ANY(%(ids)s)"
-    f" AND (c.id = ANY(%(released)s::uuid[]) OR {_FIRST_SLOT.format(record='c.id', span='')} IS NOT NULL)"
+    f"SELECT c.id, c.kind FROM hub.credential c WHERE {_COUNTED_KIND} AND c.id = ANY(%(ids)s)"
+    f" AND (c.id = ANY(%(released)s::uuid[]) OR ({_OWNED})"
+    f" OR {_FIRST_SLOT.format(record='c.id', span='')} IS NOT NULL)"
 )
-"""The subscriptions of `ids` the organization counts in some span (ADR-1164 section 4): released for it now by the
-one rule (`released`, `_released`) or having served one of its sessions - one probe per named subscription that is not
-released (`_FIRST_SLOT`), whatever the number of its usage rows. A member's own primary record is never released by
-the rule and so is counted only by that probe."""
+"""The subscriptions of `ids` the organization counts in some span (ADR-1164 section 4), each with its kind: released
+for it now by the one rule (`released`, `_released`), owned by it (`_OWNED`) or having served one of its sessions - one
+probe per named subscription that is neither (`_FIRST_SLOT`), whatever the number of its usage rows. A member's own
+primary record is never released by the rule and so is counted only by that probe."""
 _NEWEST_PRICES = (
     "SELECT t.tier, n.monthly_price_micro_usd, n.valid_from, n.set_by FROM unnest(%(tiers)s::text[]) AS t(tier)"
     " JOIN LATERAL (SELECT p.monthly_price_micro_usd, p.valid_from, p.set_by FROM hub.subscription_tier_price p"
@@ -740,10 +776,10 @@ _NEWEST_ASSIGNMENTS = (
     " UNION ALL SELECT (SELECT a.credential_id FROM hub.subscription_tier_assignment a"
     " WHERE a.org_id = %(org)s AND a.credential_id > sub.id ORDER BY a.credential_id LIMIT 1)"
     " FROM sub WHERE sub.id IS NOT NULL)"
-    f" SELECT sub.id, n.tier, n.set_at, n.set_by, {_SHOWN_OWNER} FROM sub"
+    f" SELECT sub.id, c.kind, n.tier, n.set_at, n.set_by, {_SHOWN_OWNER} FROM sub"
     " JOIN LATERAL (SELECT a.tier, a.set_at, a.set_by FROM hub.subscription_tier_assignment a"
     " WHERE a.org_id = %(org)s AND a.credential_id = sub.id ORDER BY a.set_at DESC LIMIT 1) n ON true"
-    " LEFT JOIN hub.credential c ON c.id = sub.id WHERE sub.id IS NOT NULL ORDER BY sub.id"
+    f" LEFT JOIN hub.credential c ON c.id = sub.id AND {IS_SUBSCRIPTION} WHERE sub.id IS NOT NULL ORDER BY sub.id"
 )
 """The newest assignment row of every subscription that has one, in the order of the IDs: the subscriptions are
 found by skipping from one ID to the next on the primary key and each newest row by one probe of it, so the time
@@ -752,8 +788,8 @@ grows with the number of subscriptions, not with the history of their rows."""
 
 def settings(connection: Connection, org: UUID) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The newest price of every tier with one and the newest tier of every subscription with an assignment, each
-    subscription with its owner as `subscriptions` of the overview names it (`_SHOWN_OWNER`; null also for a record
-    that no longer exists)."""
+    subscription with its owner as `subscriptions` of the overview names it (`_SHOWN_OWNER`) and its provider (each
+    null also for a record that no longer exists)."""
     prices = connection.execute(_NEWEST_PRICES, {"org": org, "tiers": list(TIERS)}, prepare=NO_GENERIC_PLAN).fetchall()
     assignments = connection.execute(
         _NEWEST_ASSIGNMENTS, {"org": org, "org_text": str(org)}, prepare=NO_GENERIC_PLAN
@@ -774,12 +810,13 @@ def settings(connection: Connection, org: UUID) -> tuple[list[dict[str, Any]], l
         [
             {
                 "subscription_id": str(sub),
+                "provider": None if kind is None else provider_of(kind),
                 "tier": tier,
                 "set_at": format_time(at),
                 "set_by": str(user),
                 "owner_id": None if owner is None else str(owner),
             }
-            for sub, tier, at, user, owner in assignments
+            for sub, kind, tier, at, user, owner in assignments
         ],
     )
 
@@ -849,17 +886,20 @@ def put_settings(
     root_key: bytes,
 ) -> dict[str, Any]:
     """`PUT /v1/orgs/{org}/costs/value/settings` in the caller's transaction, after the caller checked the admin right
-    and `check`: refuses a subscription the organization does not count (`_COUNTED_EVER`), adds a row for every entry
-    that changes the newest stored value, audits the write when it added one. A fixed number of statements whatever
-    the number of entries (ADR-1191 section 4): one check of the subscriptions, one write per table."""
+    and `check`: refuses a subscription the organization does not count (`_COUNTED_EVER`) and a plan of another provider
+    than the subscription's (`PLANS`), adds a row for every entry that changes the newest stored value, audits the write
+    when it added one. A fixed number of statements whatever the number of entries (ADR-1191 section 4): one check of
+    the subscriptions, one write per table."""
     ids = [sub for sub, _tier in assignments]
     if assignments:
         released = _released(connection, org, root_key)["released"]
         params = {"org": org, "ids": ids, "released": released}
-        known = {row[0] for row in connection.execute(_COUNTED_EVER, params, prepare=NO_GENERIC_PLAN).fetchall()}
-        for index, sub in enumerate(ids):
-            if sub not in known:
+        kinds = dict(connection.execute(_COUNTED_EVER, params, prepare=NO_GENERIC_PLAN).fetchall())
+        for index, (sub, tier) in enumerate(assignments):
+            if sub not in kinds:
                 raise HubError("request_invalid", detail={"pointers": [f"/assignments/{index}/subscription_id"]})
+            if tier is not None and tier not in PLANS[kinds[sub]]:
+                raise HubError("request_invalid", detail={"pointers": [f"/assignments/{index}/tier"]})
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # the audit lock before the rows
     stamp: dict[str, Any] = {"org": org, "user": user, "now": now}
     changed_tiers: list[str] = []

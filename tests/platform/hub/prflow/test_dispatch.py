@@ -25,9 +25,10 @@ from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.operations import readying
-from agent_hub.prflow import dispatch, jobs, live
+from agent_hub.prflow import dispatch, jobs, live, store
 from agent_hub.prflow.dispatch import Dispatcher
 from agent_hub.prflow.live import OrgWriters, Write, WriteRefused
+from agent_hub.prflow.plan import CI_WAIT_SECONDS
 from tests.platform.hub.conftest import FixedClock
 from tests.platform.hub.prflow.test_live import (
     ALLOWING,
@@ -373,6 +374,28 @@ def test_a_pass_carries_out_only_the_marked_live_starts_each_once(
     assert _runs(owner) == {start: "done", recover: "done", unmarked: "done"}
 
 
+QUOTA = DfxAppError("rate_limited", 403)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "outcome"),
+    [
+        (QUOTA, 204, "refused:limited_github_403"),
+        (DfxAppError("rate_limited", 429), 204, "refused:limited_github_429"),
+        (204, QUOTA, "refused:github_403"),  # one workflow started: never the whole start again
+        (403, 403, "refused:github_403"),  # a missing permission
+        (DfxAppError("timeout"), QUOTA, "refused:timeout"),  # one may have started
+    ],
+)
+def test_the_kept_outcome_tells_the_rate_limit_from_a_missing_permission(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, *, first: Any, second: Any, outcome: str
+) -> None:
+    key = _start(owner, _seed(owner), clock())
+    provider = Provider({_path(REPO, "pr-check.yml"): first, _path(REPO, "static.yml"): second})
+    assert dispatch.run_pass(hub_pool, clock(), _dispatcher(provider), Assessing()) == {outcome: 1}
+    assert _runs(owner) == {key: outcome}
+
+
 def test_prflow_live_running_first_leaves_the_marked_starts_to_this_job(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
@@ -695,6 +718,27 @@ def test_a_start_whose_window_ends_while_it_is_checked_is_not_claimed(
     counted = dispatch.run_pass(hub_pool, clock(), dispatcher, Slow(), clock=clock)
     assert counted == ({"done": 1} if sent else {"deferred": 1})
     assert (_runs(owner), len(dispatcher.writes)) == (({key: "done"}, 1) if sent else ({}, 0))
+
+
+def test_a_slow_check_before_the_claim_shortens_no_wait_of_the_planner(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """The check takes longer than `plan.CI_WAIT_SECONDS`: the wait for the runs still begins with the claim, so no
+    recovery is planned at once."""
+    began = clock()
+    slow = timedelta(seconds=CI_WAIT_SECONDS + 60)
+
+    class Slow(Assessing):
+        def assess(self, connection: Any, pull: Any) -> Any:
+            clock.advance(slow.total_seconds())
+            return super().assess(connection, pull)
+
+    repo = _seed(owner)
+    _start(owner, repo, began)
+    assert dispatch.run_pass(hub_pool, began, Dispatching(), Slow(), clock=clock) == {"done": 1}
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assert store.read_done(owner, pull, clock(), records=True).dispatched_at == began + slow
 
 
 def test_a_start_is_revalidated_as_prflow_live_revalidates_it(

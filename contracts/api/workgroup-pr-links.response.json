@@ -165,7 +165,7 @@
       "additionalProperties": false
     },
     {
-      "description": "the first page of a workgroup's open list: counts, with stale_people while the feature pulls_stale_by_person is on (every property of the answer, so counts is defined where it is required)",
+      "description": "the first page of a workgroup's open list with stale_people (contracts/changes/PR-STALE-BY-PERSON.md): counts as well; stale_people_total only here and with open_people, never without stale_people (every property of the answer, so counts is defined where it is required)",
       "properties": {
         "items": {},
         "next_cursor": {},
@@ -176,12 +176,13 @@
         "stale_people_total": {}
       },
       "required": [
-        "counts"
+        "counts",
+        "stale_people"
       ],
       "additionalProperties": false
     },
     {
-      "description": "every other answer: no stale_people without counts (contracts/changes/PR-STALE-BY-PERSON.md)",
+      "description": "every other answer, with or without counts: no stale_people and no number of its persons (contracts/changes/PR-STALE-BY-PERSON.md)",
       "properties": {
         "items": {},
         "next_cursor": {},

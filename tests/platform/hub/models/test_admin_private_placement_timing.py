@@ -1,6 +1,6 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6), ADR-1907 section 2, #2397, ADR-2431: the routes that leave a
 number of sessions of an admin's private organization for the scheduler's worker, which places each right after the
-answer by the one rule of the access decision (`agent_hub.scheduler.reach.admin_subscriptions`, through
+answer by the one rule of the access decision (`agent_hub.scheduler.reach.subscriptions`, through
 `scheduler.reschedule` and `load.choose_reaching`), driven through the hub with the scene of
 `test_admin_private_access_timing.py` (`Trio`: the switch on, the volume bound of 180 candidates, a private-only device
 online beside a device serving the admin organizations, the hub's measure of every single request):

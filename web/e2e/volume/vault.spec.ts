@@ -2,10 +2,16 @@
 // personal collection the fixture filled (`ownVaultItems`, more items than the landing page shows) - every item as a
 // card with its actions in the windowed list `settings.vault`, searched by name, purpose or tag.
 import type { Locator, Page } from '@playwright/test';
+import { PageUser } from '../helpers/user.ts';
 import { expect, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
-export const COVERS = ['route:/settings/connections/vault', 'list:settings.vault'];
+export const COVERS = [
+  'route:/settings/connections/vault',
+  'list:settings.vault',
+  'route:/settings/connections/vault/workgroups',
+  'list:settings.vault.workgroups',
+];
 
 test('route:/settings/connections/vault', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -15,6 +21,26 @@ test('route:/settings/connections/vault', async ({ volume }, info) => {
     ready: (page) => page.locator('[data-testid="vault.all.rows"] [data-testid^="vault.item."]').first(),
     primary: (page) => page.getByTestId('calm.filter.search'),
     also: ['list:settings.vault'],
+  });
+});
+
+// an item of the fixture, released to the one workgroup a personal item of the user may name: the default one of the
+// user's private organization (ADR-904 decision 13)
+test('route:/settings/connections/vault/workgroups', async ({ volume }, info) => {
+  await volume.open('/settings');
+  const user = await PageUser.open(volume.page, volume.recoveryCode);
+  const { orgs } = (await user.request('GET', '/v1/me')) as { orgs: { org_id: string; default_wg: string }[] };
+  const wg = orgs.find((org) => org.org_id !== volume.data.org)!.default_wg;
+  const query = new URLSearchParams({ scope: 'cred', scope_id: volume.userId, limit: '1' });
+  const { items } = (await user.request('GET', `/v1/vault/items?${query.toString()}`)) as { items: { id: string }[] };
+  const item = items[0]!.id;
+  await user.request('PUT', `/v1/vault/items/${item}/policy`, { policy: { wgs: [wg], tasks: null, tools: null } });
+  await openView(volume, info, {
+    id: 'route:/settings/connections/vault/workgroups',
+    path: `/settings/connections/vault/workgroups?item=${item}`,
+    ready: (page) => page.locator('[data-testid="vault.workgroups.rows"] li').first(),
+    primary: (page) => page.getByTestId('calm.filter.search'),
+    also: ['list:settings.vault.workgroups'],
   });
 });
 

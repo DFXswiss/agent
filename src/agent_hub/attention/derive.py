@@ -5,7 +5,8 @@ that an open question (rule 3a) comes before the record of every other rule but 
 `BEFORE_ANSWER` (`credit_empty`, `device_missing`, `quota_choice`) of any rule (ADR-076 addendum 2026-12-14):
 
 1. task `closed` → `done/closed`;
-1a. the task is an open step, a task a session captured with `person.request` (`Inputs.step_of`, ADR-2911) →
+1a. the task is an open step, a task a session captured with `person.request` before #3282 (`Inputs.step_of`,
+   ADR-2911) →
    `needs_decision/assigned` (ref: the user it waits for) until it is closed, whatever else happens to it: also one
    for the owner of the asking task, one the person began and one an agent works on or failed at. So it never
    leaves its person's list before it is done, and its `since` stays the time it was recorded. When the other rules

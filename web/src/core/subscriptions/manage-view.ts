@@ -1,4 +1,4 @@
-// How "Manage subscriptions" presents the user's Claude subscriptions (`core/credentials/subscriptions.ts`, KOR-69,
+// How "Manage subscriptions" presents the subscriptions of both providers (`core/credentials/subscriptions.ts`, KOR-69,
 // ADR-090) as a calm page (ADR-796): which ones need their owner first (a login, then the ones the page could not
 // verify), the counts the page opens with, and the use of a subscription in one word. Only presentation: status and
 // use are what the loader read.
@@ -23,6 +23,21 @@ export const MANAGE_STATUSES = Object.keys(RANK) as SubscriptionStatus[];
  *  there – the loader's, most room first. */
 export const attention = (a: Pick<Subscription, 'status'>, b: Pick<Subscription, 'status'>): number =>
   RANK[a.status] - RANK[b.status];
+
+/** The first `room` of `rows` for a short list, in their order. One with an open form (`open`, by ID) stays among them
+ *  until it is closed, whatever comes before it now, and the last ones without a form make way. Only where more forms
+ *  are open than there is room is `limit`, the rows to show, above `room`. */
+export function shortList<T extends { readonly item: Pick<Subscription, 'id'> }>(
+  rows: readonly T[],
+  open: ReadonlySet<string>,
+  room: number,
+): { readonly shown: readonly T[]; readonly limit: number } {
+  const isOpen = (row: T): boolean => open.has(row.item.id);
+  const held = rows.filter(isOpen).length;
+  const limit = Math.max(room, held);
+  const others = new Set(rows.filter((row) => !isOpen(row)).slice(0, limit - held));
+  return { shown: rows.filter((row) => isOpen(row) || others.has(row)), limit };
+}
 
 /** What a subscription is used for: `own` the record of the user's own sessions, `shared` one the pool or
  *  organizations may use, `measure` one that is only measured; null where the page cannot read it (a record that does

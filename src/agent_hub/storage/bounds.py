@@ -148,6 +148,24 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 5-minute rollups (monitoring rollup pass, 20261214230136_device_capacity_step), kept by decision (E-66);"
             " every read is bounded by the org's devices, one step length and a window of at most 90 days",
         ),
+        "fleet_device_step": (
+            "record",
+            "one row per device, step length (300, 1800, 7200, 21600 s) and step with a load measurement: the sums of"
+            " its measurements (pass monitoring.fleet_steps, 20261226213000_fleet_steps), kept by decision (E-66);"
+            " every read is bounded by one device, one step length and a window of at most 360 steps",
+        ),
+        "fleet_platform_step": (
+            "record",
+            "one row per step length and step: the load and the work of the platform (pass monitoring.fleet_steps,"
+            " 20261226213000_fleet_steps), kept by decision (E-66); every read is bounded by one step length and a"
+            " window of at most 360 steps",
+        ),
+        "fleet_work_mark": (
+            "record",
+            "one row per 21600-s step whose work a rollup pass changed, its marks counted up and marked done, kept by"
+            " decision (E-66), never deleted: at most four rows a day (20261228004001_fleet_work_mark); a read takes at"
+            " most eight open rows by the index fleet_work_mark_open",
+        ),
         "runner_usage_entity": (
             "entity",
             "one row per session or work VM that measured CPU (monitoring rollup pass, 20261215032233_runner_usage),"
@@ -335,6 +353,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "fleet_answer": (
             "latest",
             "one row: the newest answer of the platform overview the hub built (20261226085904_fleet_answer)",
+        ),
+        "fleet_step_cursor": (
+            "latest",
+            "one row: how far the pass of the fleet's steps and its back-fill reached (20261226213000_fleet_steps)",
         ),
         "subscription_usage_hour_fill": (
             "latest",
@@ -624,7 +646,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
         "agent_profile": ("entity", "the rights profiles of an org"),
-        "org_task_handling": ("entity", "at most one per org: its role models and preselected handling (ADR-1012)"),
+        "org_task_handling": (
+            "entity",
+            "at most one per org: its role models, handling and modes of a new task (ADR-1012)",
+        ),
         "device": ("entity", "one per device"),
         "device_enrollment": ("entity", "one per device enrollment"),
         "device_request": ("entity", "the requests to a user's devices"),
@@ -725,6 +750,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
+        "pull_person_wait": ("entity", "at most one per pull request the hub keeps, an ended one kept (E-66)"),
         "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
@@ -922,7 +948,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "ci_start": (
             "entity",
-            "one per start of heavy checks a member asked for, at most one open per pull request head",
+            "one per start of checks a member asked for or the hub ordered, at most one open per pull request head",
         ),
         "workflow_run_request": (
             "entity",
@@ -1237,6 +1263,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " the ledger compares",
         ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
+        "github_hub_word": ("latest", "one row per GitHub identity and resource the hub's own clients use (ADR-1914)"),
+        "github_quota_identity": ("latest", "one row per GitHub identity and resource with an hour (ADR-1914)"),
+        "github_quota_scarcest": ("latest", "one row per resource the quota chart shows, today core alone (ADR-1914)"),
+        "github_held_total": (
+            "record",
+            "the held GitHub requests of all identities: one row per resource and hour or minute with one - at most 24"
+            " and 1 440 rows a day per resource, whatever the number of identities, kept (ADR-1914, E-66)",
+        ),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
         "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),
         "github_budget_count": (
@@ -1369,10 +1403,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per placement of a work VM start on a device (ML-18, 20261222222426_work_placement), ended once"
             " (ended, refused, lost or cancelled) and never deleted (E-66); grows with the placed work VMs, at most one"
-            " live per ticket; readers load one ticket's placements, the live ones of one target or probe a session's"
-            " on one device (indexes work_placement_live, work_placement_target, work_placement_session); a source's"
-            " list, once a minute per device, reads its running ones among the live ones and changes at most 100"
-            " (workplace.store.held, by work_placement_live or work_placement_target)",
+            " live or stopped per ticket, a stopped one for at most the time its target keeps the disk (24 hours unless"
+            " decided otherwise); readers load one ticket's placements, the live and stopped ones of one target or"
+            " probe a session's on one device (indexes work_placement_live, work_placement_target,"
+            " work_placement_session); a source's list, once a minute per device, reads its running and stopped ones"
+            " and changes at most 100 (workplace.store.held, by work_placement_live or work_placement_target)",
         ),
         "vm_image_build": (
             "record",

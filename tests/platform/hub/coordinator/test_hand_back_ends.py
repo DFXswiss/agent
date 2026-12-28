@@ -169,7 +169,7 @@ def test_the_hub_leads_a_handed_back_pull_request_once_it_can(ops: Ops, core_org
     for minute in (1, 2):  # the first pass ends the hand-back, the next one leads the pull request
         _sweep(ops, at + minute * MINUTE)
     state = _driver(ops, task)
-    assert (state["number"], state["order"]["kind"], store.OTHERS in state) == (NUMBER, "quick_checks", False)
+    assert (state["number"], state["order"]["kind"], store.OTHERS in state) == (NUMBER, "review_1", False)
     assert not _handed_back(ops, task, repo)
     assert _hand_backs(ops) == []
     assert len(_jobs(ops)) == 1

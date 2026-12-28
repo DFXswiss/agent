@@ -1,19 +1,22 @@
 // The counted subscriptions of the AI value overview with their tiers (ADR-1164 sections 3 and 4, 06-web.md section
 // 9.3a, route `/o/:org/costs/value/subscriptions`), a full list (C4): every subscription the organization counts in the
 // period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its owner from
-// the organization's member list, as the operator's pool or as a record without an owner in the organization, the ID
-// on request only (no part of it is shown; its tier and creation tell two of one owner apart) - its stored tier, when its record was created, its active days and cost, and why
-// it is counted. The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the
-// admin chooses it, the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the
-// stored settings and the answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin
-// only: every other member is told so, asks for no settings and finds the sums per tier on the assumptions page. The
-// client cannot read a subscription's plan (it is sealed in the record, ADR-1164 section 3), so it suggests no tier.
+// the organization's member list, by the organization when it holds the record itself, as the operator's pool or as a
+// record without an owner in the organization, the ID on request only (no part of it is shown; its tier and creation
+// tell two of one owner apart) - its provider, its stored tier, when its record was created, its active days and cost,
+// and why it is counted: it belongs to the organization, is assigned to it or served its sessions. The tier of each
+// comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the admin chooses it, the choice is saved
+// at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the stored settings and the answer again, so
+// every figure stays the hub's. The hub sends the subscriptions to an admin only: every other member is told so, asks
+// for no settings and finds the sums per tier on the assumptions page. The client cannot read a subscription's plan (it
+// is sealed in the record, ADR-1164 section 3), so it suggests no tier.
 import '../../../../core/i18n/lazy/value';
 import { createContext, useContext, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { exactTime } from '../../../../core/calm/time';
-import { saveValueSettings, type Tier, TIERS, type ValueSubscription } from '../../../../core/costs/value';
+import { saveValueSettings, type Tier, type ValueSubscription } from '../../../../core/costs/value';
 import { requestErrorCode } from '../../../../core/requests/client';
+import { providerName } from '../../../../core/subscriptions/subscriptions';
 import { FullListPage } from '../../../calm/FullListPage';
 import { NameWithId } from '../../../calm/NameWithId';
 import { useI18n } from '../../../i18n';
@@ -26,8 +29,10 @@ import { QUIET, tierName, useDays, useSubscriptionLabel, ValueInfo } from './par
 import { useOrgAdmin } from './ValueAssumptionsScreen';
 import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
-/** What a row needs beside its subscription: its name, the stored tiers (null while not read), and the save. */
+/** What a row needs beside its subscription: the organization that counts it, its name, the stored tiers (null while not
+ *  read), and the save. */
 interface Editing {
+  readonly org: string;
   readonly label: (row: ValueSubscription) => string;
   readonly tiers: Readonly<Record<string, Tier | null>> | null;
   readonly busy: boolean;
@@ -41,7 +46,14 @@ const EditingContext = createContext<Editing | null>(null);
 /** The value of the select for "no tier". */
 const NONE = '';
 
-/** One subscription: its name, the stored tier (a select; it waits while the stored settings are read), the record's
+/** The text why the organization `org` counts a subscription. One it owns counts by the ownership, which is
+ *  named alone, whether or not a use of the record also names the organization (ADR-1164 section 5). */
+function countedKey({ ownerId, countedBy }: ValueSubscription, org: string): string {
+  if (ownerId !== org) return `value.counted.${countedBy}`;
+  return countedBy === 'use' ? 'value.counted.owned' : 'value.counted.owned.served';
+}
+
+/** One subscription: its name, its provider, the stored tier (a select; it waits while the stored settings are read), the record's
  *  creation, the active days, the cost and why it is counted. */
 function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
   const { t, locale } = useI18n();
@@ -54,6 +66,9 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="value.subscription.row">
       <NameWithId name={name} id={item.subscriptionId} testId="value.subscription.name" />
+      <span className={QUIET} data-testid="value.subscription.provider">
+        {item.provider === null ? t('value.subscription.provider.unknown') : providerName(item.provider)}
+      </span>
       <label className="flex min-h-11 items-center gap-2 text-sm">
         <span className={QUIET}>{t('value.col.tier')}</span>
         <select
@@ -66,7 +81,8 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
           data-testid="value.subscription.tier"
         >
           <option value={NONE}>{tierName(t, null)}</option>
-          {TIERS.map((value) => (
+          {/* the plans of the record's provider: the hub refuses any other */}
+          {item.offeredTiers.map((value) => (
             <option key={value} value={value}>
               {tierName(t, value)}
             </option>
@@ -80,15 +96,20 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
         <span data-testid="value.subscription.days">{days(item.activeDays)}</span>
         <span data-testid="value.subscription.cost">{money(item.costMicroUsd)}</span>
         <span className={QUIET} data-testid="value.subscription.counted">
-          {t(`value.counted.${item.countedBy}`)}
+          {t(countedKey(item, editing.org))}
         </span>
       </span>
     </div>
   );
 }
 
+/** The page keyed by its organization: what was saved or refused for one is not shown for the next. */
 export function ValueSubscriptionsScreen() {
   const { org } = useParams() as { org: string };
+  return <OrgSubscriptions key={org} org={org} />;
+}
+
+function OrgSubscriptions({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const { app } = useAppEnv();
   const reason = useReason();
@@ -121,7 +142,7 @@ export function ValueSubscriptionsScreen() {
   const back = `${valuePath(org)}/assumptions${viewSearch(period.search, view)}`;
   const tiers = stored.answer?.tiers ?? null;
   return (
-    <EditingContext.Provider value={{ label, tiers, busy, choose, timeZone: answer?.timeZone ?? 'UTC' }}>
+    <EditingContext.Provider value={{ org, label, tiers, busy, choose, timeZone: answer?.timeZone ?? 'UTC' }}>
       <FullListPage<ValueSubscription>
         title={t('value.subscriptions.title')}
         // what the tier of a subscription decides, behind the (i) of the list
@@ -132,7 +153,7 @@ export function ValueSubscriptionsScreen() {
         getKey={(row) => row.subscriptionId}
         Row={SubscriptionRow}
         rowAttributes={(row) => ({ 'data-subscription': row.subscriptionId, 'data-pool': String(row.pool) })}
-        text={label}
+        text={(row) => `${label(row)} ${providerName(row.provider ?? '')}`}
         searchLabel={t('value.subscriptions.search')}
         localSearch
         ready={answer !== null}

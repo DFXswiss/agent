@@ -13,6 +13,11 @@ The mapping:
   While the switch `records_decide` is on (`FactsAssessor.records`), both come from the review columns of the pull
   request's row instead (`from_records`), which only review records set then (docs/platform/pull-request-records.md,
   "The record decides"); the rest of the facts stays as built.
+- `heavy_rows_open`: the check of the rows of the heavy runs is red (`checks.LIGHT_ALONE`, ADR-3478). It is no light
+  check, so `light` is judged without it.
+- `heavy_rows_unjudged`: nobody judged those rows yet, or the build could not read the verdict
+  (`agent_hub.automerge.heavyrows`). No proof that nothing is missing, so light checks that passed are `pending` until
+  it is there, and Ready waits.
 - `light`: the facts the CI gate of ADR-902 decides by - a check that failed but the verdicts on A38 (`red_checks`
   exactly true) failed, a required workflow without any run of the head (`light_missing` exactly true) missing, every
   check passed (`checks` `success`) passed, anything else pending. The hub's own status `agent/hub` is no check
@@ -29,10 +34,10 @@ The mapping:
   person's. None as well while the hub's own records of the pull request (`hub.core_pull_change`) hold a draft or ready
   change newer than the Ready the timeline names last (`_outdated`): the timeline then misses events, and the newest
   one may be a person's Ready. Ready and the merge read the hold as before.
-- `waits`: the label `waits-for:<login>` or an earlier pull request of the line `Merge order` that is still open
-  (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and the merge
-  from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of the hub
-  that raced with a new head is taken back while the new head may not be ready (`prflow.ready._reviewed`).
+- `waits`: the wait for a person (`agent_hub.personwaits`) or an earlier pull request of the line `Merge order` that is
+  still open (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and
+  the merge from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of
+  the hub that raced with a new head is taken back while the new head may not be ready (`prflow.ready._reviewed`).
 - `summary_both`: every summary block the repository requires is in the text (`hubfacts.SUMMARY_BOTH`); it keeps Ready
   from being allowed, never the merge.
 - `ready_allowed`, `merge_allowed`: `conditions.ready_wanted` and `conditions.first_missing` with the link's default
@@ -125,14 +130,16 @@ _RED = (
 def time_limited(connection: Any, repo_id: UUID, head: str, base: str, kept: Mapping[str, Any]) -> tuple[int, ...]:
     """GitHub's IDs of the red check runs of the head, sorted, when only the time limit of their job ended every one of
     them (the kept fact `DETAILS`); empty when another check run or status of the head is red as well, or when the build
-    names none. The verdicts on A38, the hub's own statuses and the helper jobs are no checks here either."""
+    names none. The verdicts on A38, the hub's own statuses, the rows of the heavy runs (`checks.HEAVY_ROWS`) and
+    the helper jobs are no checks here either."""
     details = kept.get(DETAILS)
     if not isinstance(details, Mapping):
         return ()
     limited = {item for item in details.get(TIME_LIMIT) or () if type(item) is int}
     if not limited:
         return ()
-    ignored = policy.own_verdicts(base) | checks.HUB_STATUSES | {str(name) for name in details.get(HELPERS) or ()}
+    ignored = policy.own_verdicts(base) | checks.HUB_STATUSES | {checks.HEAVY_ROWS}
+    ignored |= {str(name) for name in details.get(HELPERS) or ()}
     rows = connection.execute(_RED, (repo_id, head, list(checks.GOOD_CONCLUSIONS), list(checks.BAD_STATUSES)))
     red = [(str(row[0]), int(row[2])) for row in rows.fetchall() if row[1] not in ignored]
     if not red or any(kind != "check_run" or ident not in limited for kind, ident in red):
@@ -144,12 +151,19 @@ def _review(value: object) -> ReviewState:
     return "clean" if value == "clean" else "defects" if value == "defects" else "missing"
 
 
-def _light(facts: conditions.Facts) -> LightState:
-    if facts.red_checks is True:
+def _light(facts: conditions.Facts, kept: Mapping[str, Any]) -> LightState:
+    """The state of the light checks; the check of the rows of the heavy runs is none (`checks.LIGHT_ALONE`), but
+    `passed` waits until somebody judged them."""
+    red: Any = facts.red_checks
+    state: Any = facts.checks
+    alone = kept.get(checks.LIGHT_ALONE)
+    if isinstance(alone, Mapping):
+        red, state = alone.get("red"), alone.get("checks")
+    if red is True:
         return "failed"
     if facts.light_missing is True:
         return "missing"
-    return "passed" if facts.checks == "success" else "pending"
+    return "passed" if state == "success" and checks.rows_state(kept) != "pending" else "pending"
 
 
 def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
@@ -257,7 +271,9 @@ def assessment_of(
         review1=_review(facts.review1),
         review2=_review(facts.review2),
         review2_after=review2_after,
-        light=_light(facts),
+        light=_light(facts, kept or {}),
+        heavy_rows_open=checks.rows_state(kept or {}) == "failure",
+        heavy_rows_unjudged=checks.rows_state(kept or {}) == "pending",
         light_read=(kept or {}).get(hubfacts.LIGHT_UNREAD) is not True,
         ready_allowed=conditions.ready_wanted(facts, defaults, now, missing),
         merge_allowed=missing is None,

@@ -4,8 +4,8 @@ While the switch `hub_leads_pulls` is on, each pass of `coordinator.sweep` first
 on for the tasks whose open pull requests nobody leads (`enrol`), so the machine of ADR-1417 drives them from the next
 decision on; there is no second machine. A pull request qualifies (`_WANTED`) when
 
-- it is open, in a listed, coordinated core repository, also while it waits for a person by its label
-  `waits-for:<login>`, which holds only its Ready and its merge (ADR-3398);
+- it is open, in a listed, coordinated core repository, also while it waits for a person (`agent_hub.personwaits`),
+  which holds only its Ready and its merge (ADR-3398);
 - its head is not known to add nothing to its base (`store.UNCHANGED`): a draft on its empty first commit has no job for
   the machine to give, so its task keeps the rules of a task without the mode until its first push;
 - its responsible task (`hub.core_pull.responsible_task`, the one rule of ADR-1137 section 6) opened it or is named by

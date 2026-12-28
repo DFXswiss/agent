@@ -1,6 +1,7 @@
 # ADR-3234: Ignored measurements and ignored tests per repository
 
 Status: Accepted (2026-12-27), on the owner's order of 2026-12-27.
+Amended on 2026-12-27 (#3421): the time of a number after a failed read (point 10), and how long one file may take (point 9).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -25,7 +26,7 @@ Status: Accepted (2026-12-27), on the owner's order of 2026-12-27.
 3. A marker counts once, also where it stands on a group of tests: the hub reads the code and runs nothing, so it cannot know how many tests the group has.
 4. A marker that depends on a condition does not count, because its test runs where the condition holds: `skipif`, `test.skip(condition, …)`, `condition ? describe : describe.skip`, a skip while the test runs, and every marker inside a branch of an `if`.
    A marker whose first argument is a variable looks like a condition and does not count either.
-   A marker in a comment or a docstring is no code and does not count.
+   A marker in a comment, a docstring or a template literal is no code and does not count.
    `agent_hub.pulls.skips` holds the forms of the JavaScript and Python runners; a test holds each of them.
 5. **The branch** of the markers is `develop`, else the repository's default branch, else its first listed one.
    The lists are read on `develop` alone, as before (ADR-2784): only pull requests into `develop` renew them, so a repository without that branch keeps none.
@@ -42,9 +43,14 @@ Status: Accepted (2026-12-27), on the owner's order of 2026-12-27.
    The read also counts the markers and keeps their number (`hub.core_skip_read.markers`), so no request counts them.
    Whether a row of a list is ignored depends on the time of the question, so the hub judges the rows it holds then, as for every other figure of the page.
 9. The job rests between two files once it computed for two milliseconds, because the hub is one process and a request must not wait for it ([E-87](../KONZEPT.md#e-87)).
+   No other thread of the hub runs while a pattern searches a file, so the search for comments and strings never goes back, whatever they hold, and a test file of more than 4 MiB is refused.
+   The search for the markers of Python has no such bound: a long run of blanks after `pytestmark =` takes time that grows with its square.
    A read breaks off when the hub stops, so a restart does not wait for it; the next hub reads again.
 10. **The table** stands in the answer of `GET /v1/orgs/{org}/github/{owner}` (`ignored_by_repo`), the repository with the most ignored entries first.
     Each number has its state and the time it was read: `current`, `running`, `waiting` (a newer state follows), `failed`, `unread`, or `none`.
+    After a failed read of the repository the older number keeps the time of the last good read, never the time of the failure.
+    Where a newer file waits, was refused, or GitHub fails on the list's file alone, the number has the time its rows were taken over.
+    Where GitHub refuses the repository, that is the start of the last complete reconciliation, or the time the file was first named when that is later.
     `none` says "none kept here": the repository has neither the list nor, for the tests, any marker.
     A repository that keeps the list and ignores nothing shows 0.
     The number of the markers waits as soon as the branch has a newer head than the one read, also where that read found none; then no number stands there, never a 0.
@@ -53,11 +59,17 @@ Status: Accepted (2026-12-27), on the owner's order of 2026-12-27.
     The measurements open the list of endpoints with `state=ignored`.
     The tests open the list of test runs with the new `state=skipped`: the ignored runs of `develop` with their date, and the markers with file, line and kind.
     A marker has no date, because the code holds none.
-12. The table is a closed list of the maintained repositories, so it shows every row.
+12. The table shows the first ten rows, then "Show all {n}" to a list page of its own, `/github/:owner/ignored/repositories` (amended on 2026-12-27, see below).
     The overview shows five ignored entries below it instead of eight, so that the page keeps its height (criterion C2 of 06-web.md section 12.3c); this changes ADR-2895 point 11.
 13. The table has no feature switch.
 14. The number of ignored measurements also stands on the repository's card further down, beside the other states of that list.
     The owner ordered the table with exactly this number, to compare the repositories in one look, so it is no second place by mistake (ADR-642).
+
+## Amendment of 2026-12-27: ten rows and a list page
+
+Point 12 said that the table is a closed list of the maintained repositories and shows every row.
+The number of maintained repositories has no bound, and the rule of ten entries (06-web.md section 12.4) holds for every list beside other content, so the table shows ten rows and one link with the hub's total.
+The hub's answer stays as it is: it already holds every row, and the list page reads the same answer.
 
 ## Consequences
 

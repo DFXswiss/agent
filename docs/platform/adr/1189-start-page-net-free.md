@@ -119,7 +119,10 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
   - Place: the sub-page `/o/:org/situation?show=<situation>`, below what the situation means (`home.situation.scope`), with the same hub counters and the same cases through the same helper (`tileScope` of `web/src/ui/screens/home/Overview.tsx`)
   - Wording: without the tile, which the sub-page has not: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`); one code path (`tileScope`)
 - Part: the subscriptions that need their owner, counted in the number of "Needs a decision" and listed at the head of its list ("Show all {n} subscriptions that need you", `attention.subscriptions.all`, to `/subscriptions/all?waiting=1`)
-  - Place: the sub-page `/o/:org/situation?show=decision`, below its numbers (`home.situation.subscriptions`, `data-total`), with the hub's `subscription_requests`, while there is one; so the number "Needs a decision" of the start page is its tasks and these subscriptions
+  - Place: the sub-page `/o/:org/situation?show=decision`, below its numbers (`home.situation.subscriptions`, `data-total`), with the hub's `count` of `owner_requests` of `GET /v1/me/subscriptions/summary`, the user's own ones, while there is one
+  - While that number is not known and the tile counts a subscription: "Go to the list of subscriptions" to `/subscriptions/all`, without a number
+  - For an active admin beside it: the link to the organizations' ones, `/subscriptions/orgs` (`home.situation.subscriptions.orgs`), while the hub's `org_subscription_requests` names one, and without a word that one waits while that number is not known and the tile counts a subscription
+  - The number "Needs a decision" of the start page is its tasks and all these subscriptions (the hub's `subscription_requests`)
 - Part: the hub's number of the situation's tasks in this organization, named in "Show all {n}"
   - Place: the sub-page of the situation: in the split line where other organizations have tasks of it, else as "{n} in this organization" (`mainagent.situation.here`, `home.situation.scope`, `data-count`); nothing while the hub's counters are unknown
 - Part: "In other organizations" of the view "By person" (the hub's `open_total` of each other organization)
@@ -222,7 +225,7 @@ The charts "Net free over time" and "Token use per hour" never stand side by sid
   Both charts share the axis with the switch "Preview" on and off, in the drawings below 861 px too: without the preview it ends where the last step of the course ends, one step after its last point.
 - **The full width below 861 px too.**
   On a phone and a tablet the drawing of each of the two charts spans the content width of its card, 128 px high, with the names and values of its lines below it, and the bars stand on the axis of the course with its line "now" at the same x (`fullSpark` of `ChartProps`).
-  Only these two charts set it: every other sparkline of the app stays the small drawing beside its label.
+  Only these two charts and the chart "GitHub quota" below them set it: every other sparkline of the app stays the small drawing beside its label.
 - **States as on "My subscriptions".**
   Without use in the range the chart says "No data"; a person without a subscription sees the token use per hour alone with a range switch of its own (`TokenUseSection`); a failed read of the hours is one line with "Reload" in place of that chart.
 - **Nothing waits for it.**
@@ -232,6 +235,10 @@ The charts "Net free over time" and "Token use per hour" never stand side by sid
   It is also the exception from C2, as [ADR-796](796-calm-pages.md) section 8 point 6 is for `/subscriptions`: two charts one below the other in the full width do not fit into the limit of 1 385 px at 1470 × 923.
   `C2_ACCEPTED` of `web/e2e/volume/calm.ts` therefore names `route:/o/:org` next to `route:/o/:org (start_net_free)`; every other criterion applies.
   Measured on 2026-12-26 at 1470 × 923 with both task cards filled (12 open tasks) and without the card of the devices: 1 774 px before and 2 493 px after the change, with `start_net_free` on and off alike.
+- **A third chart, "GitHub quota"** (the owner's order of 2026-12-27).
+  Below the two charts a platform admin also sees the share of the hourly GitHub quota left (`GitHubQuotaChart.tsx`), open, in the full width, on the same range switch and time axis and with `fullSpark`; nobody else sees it or asks for it.
+  Everything this section says about both charts of the card holds for it, the exceptions from C2 and C6 included.
+  It stands on the start page alone, so it needs no exception from E-61.
 
 ## Consequences
 

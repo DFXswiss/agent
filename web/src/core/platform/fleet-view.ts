@@ -13,6 +13,7 @@ import {
   type TestCounts,
   type VmGroupEntry,
 } from './fleet';
+import { type StateCounts, statePlace } from './fleet-status';
 
 /** The states of a VM the monitoring names (`monitoring.vm-state.*`); any other state is named as "another state",
  *  never shown as its code. */
@@ -65,8 +66,13 @@ export interface FleetCounts {
    *  hub. */
   readonly testVms: TestCounts | null;
   readonly activeTestVms: TestCounts | null;
-  /** The listed devices whose capacity is low (the hub's flag `capacity_low`). */
-  readonly low: number;
+  /** The hub's devices per state (`summary.states`), adding up to `devices`; null from an older hub ("not known"). */
+  readonly states: StateCounts | null;
+  /** FLEET-SUMMARY-TOTALS: the hub's devices low on capacity, whatever their state (no count of `restricted`); null
+   *  from an older hub, never counted from the rows. */
+  readonly capacityLow: number | null;
+  /** FLEET-SUMMARY-TOTALS: the hub's test VMs of both kinds together; null from an older hub, never added up here. */
+  readonly testVmsTotal: number | null;
 }
 
 export function fleetCounts(fleet: Fleet): FleetCounts {
@@ -80,7 +86,9 @@ export function fleetCounts(fleet: Fleet): FleetCounts {
     activeSessions: fleet.summary.active_sessions,
     testVms: fleet.summary.test_vms,
     activeTestVms: fleet.summary.active_test_vms,
-    low: fleet.devices.filter((device) => device.capacity_low).length,
+    states: fleet.summary.states ?? null,
+    capacityLow: fleet.summary.capacity_low ?? null,
+    testVmsTotal: fleet.summary.test_vms_total ?? null,
   };
 }
 
@@ -203,9 +211,15 @@ export function hardwareTotals(device: FleetDevice): HardwareTotals {
   };
 }
 
-/** The columns the device list may be ordered by. */
-export const DEVICE_SORTS = [
-  'name',
+/** The columns the landing page's table may be ordered by: the columns of its rows (06-web.md section 7.6). */
+export const DEVICE_SORTS = ['name', 'state', 'load', 'active', 'vms'] as const;
+
+/** The orders of the full list `/platform/fleet/all`: those of the landing page, then the orders the list had before
+ *  the one state, with their address values (`?sort=`) unchanged - by the parts of the hardware name, by the hardware's
+ *  figures and by the hub's shares of CPU, memory and disk. The rows show none of these as a column: the values stand
+ *  on the page of one device (06-web.md section 7.6). */
+export const FULL_LIST_SORTS = [
+  ...DEVICE_SORTS,
   'type',
   'model',
   'chip',
@@ -213,43 +227,45 @@ export const DEVICE_SORTS = [
   'cores',
   'ram',
   'disk',
-  'state',
-  'active',
-  'vms',
   'cpu',
   'memory',
   'disk_use',
 ] as const;
-export type DeviceSort = (typeof DEVICE_SORTS)[number];
+export type DeviceSort = (typeof FULL_LIST_SORTS)[number];
 
 /** The columns that hold a number: a person orders them with the most first. */
 export const NUMERIC_SORTS: readonly DeviceSort[] = [
+  'load',
+  'active',
+  'vms',
   'cores',
   'ram',
   'disk',
-  'active',
-  'vms',
   'cpu',
   'memory',
   'disk_use',
 ];
 
-/** The ascending order of the devices by a column: by name as the page shows it, by the parts of the hardware name
- *  (a device without the part before every other; the chips by their number, "M3" before "M10"), by the hardware's
- *  figures (a device without the figure before every other), by state (the ones that need attention first, then
- *  online before offline, then open before paused), by the hub's active work (its sessions, then its VMs; a device
- *  whose work the hub did not send before every other), by their VMs, and by the hub's shares of CPU, memory and disk
- *  (a device without a share before every other). The model is ordered by what its column shows (`model`, by default the
- *  model of the hardware name): the page also shows a whole hardware name there that is not of a Mac's form. */
+/** The model a device is ordered by: the model of its hardware name in a Mac's form, else its whole hardware name (one
+ *  that is not of a Mac's form), else nothing. */
+const modelOf = (device: FleetDevice): string => {
+  const hardware = hardwareOf(device.name_hint);
+  return hardware === null ? (hardwareHint(device) ?? '') : (hardware.model ?? '');
+};
+
+/** The ascending order of the devices by a column: by name as the page shows it, by the hub's state in the hub's
+ *  precedence (offline, paused, restricted, online; a device whose state an older hub did not send after every
+ *  other), by the hub's load figure (a device without one before every other), by the hub's active work (its
+ *  sessions, then its VMs; a device whose work the hub did not send before every other) and by their VMs; on the full
+ *  list also by the parts of the hardware name (a device without the part before every other; the chips by their
+ *  number, "M3" before "M10"; the model as `modelOf`), by the hardware's figures (a device without the figure before
+ *  every other) and by the hub's shares of CPU, memory and disk (a device without a share before every other). */
 export function deviceOrder(
   column: DeviceSort,
   name: (device: FleetDevice) => string,
   locale: string,
-  model: (device: FleetDevice) => string = (device) => hardwareOf(device.name_hint)?.model ?? '',
 ): (a: FleetDevice, b: FleetDevice) => number {
   const share = (value: number | null | undefined) => value ?? -1;
-  const state = (device: FleetDevice) =>
-    (deviceNeedsAttention(device) ? 0 : 1) * 4 + (device.online ? 0 : 1) * 2 + (device.pause === null ? 0 : 1);
   const active = (a: FleetDevice, b: FleetDevice) =>
     (a.active?.sessions ?? -1) - (b.active?.sessions ?? -1) || (a.active?.vms ?? -1) - (b.active?.vms ?? -1);
   const text = (a: string, b: string) => a.localeCompare(b, locale, { numeric: true });
@@ -264,16 +280,17 @@ export function deviceOrder(
   const orders: Readonly<Record<DeviceSort, (a: FleetDevice, b: FleetDevice) => number>> = {
     // numeric: the shown names carry numbers ("· no. 2" before "· no. 10")
     name: (a, b) => text(name(a), name(b)),
+    state: (a, b) => statePlace(a.status) - statePlace(b.status),
+    load: (a, b) => (a.load_use?.pct ?? -1) - (b.load_use?.pct ?? -1),
+    active,
+    vms: (a, b) => vmCount(a) - vmCount(b),
     type: part('type'),
-    model: (a, b) => text(model(a), model(b)),
+    model: (a, b) => text(modelOf(a), modelOf(b)),
     chip: part('chip'),
     variant: part('variant'),
     cores: figure('cores'),
     ram: figure('memoryBytes'),
     disk: figure('diskBytes'),
-    state: (a, b) => state(a) - state(b),
-    active,
-    vms: (a, b) => vmCount(a) - vmCount(b),
     cpu: (a, b) => share(a.cpu_share) - share(b.cpu_share),
     memory: (a, b) => share(a.latest?.mem_share) - share(b.latest?.mem_share),
     disk_use: (a, b) => share(a.latest?.disk_share) - share(b.latest?.disk_share),

@@ -31,8 +31,8 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
 
 - You may run every command of the guide that your user may run; do it instead of telling the user to click.
 - An order to merge is `pr merge <owner>/<name>#<n>`, or `pr merge --all --repo <owner>/<name>` for every ready one.
-  The hub checks and merges, never into `staging` or `main`; pass on its answer.
-  After `unclear` check `merge list` before you ask again.
+  The hub checks and merges; pass on its answer, and after `unclear` check `merge list` before you ask again.
+  A release into `staging` takes `merge request --release` under a release grant of your user; never ask for `main`.
 - A standing order to merge finished pull requests is an order for each one it covers: ask the hub without asking your
   user again, and never beyond what it covers.
 - Only a standing instruction naming heavy suites covers their start: `workflow-run start`, one at a time per branch.
