@@ -22,7 +22,7 @@ from agent_runner.workvm import placed_source, records, remote
 from agent_runner.workvm.manager import ASK_AGAIN_S, NOT_THERE, STILL_ENDING, CallFailed, WorkVms
 
 from .kit import SESSION, START, World, session
-from .test_placed_source import ID, OTHER, HubSide, answer, recorded, rows, wire, world
+from .test_placed_source import ID, OTHER, HubSide, answer, live_session, recorded, rows, wire, world
 from .test_remote_calls_stream import PLACEMENT, B
 
 __all__ = ["world"]
@@ -290,6 +290,7 @@ def test_a_call_is_told_the_end_of_its_placement_and_never_a_stop(world: World) 
     """The three questions to the hub about one placement (`_state`, `_standing`): of the pass over the stopped VM, of
     the resume, and of a call without a stream. Stopped it did not end; once its target's runner restarted it did, and
     the next command says so and ends the VM."""
+    live_session(world)
 
     async def body(vms: WorkVms) -> None:
         hub = Keeping()
@@ -497,6 +498,8 @@ def test_what_a_crash_cut_off_is_stopped_after_the_restart(world: World, left: d
 def test_the_pass_follows_the_hubs_word_on_a_stopped_vm(
     world: World, standing: Any, told: list[str], row: tuple[Any, ...]
 ) -> None:
+    live_session(world)
+
     async def body(vms: WorkVms) -> None:
         hub = Keeping(standing=standing)
         if row[0] == "deleted":
@@ -506,6 +509,24 @@ def test_the_pass_follows_the_hubs_word_on_a_stopped_vm(
         assert await placed.settle(vms) == ([ID] if row[0] == "deleted" else [])
         assert hub.told == told
         assert rows(world) == [row]
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("state", ["suspended", "stopped", "failed"])
+def test_a_stopped_vm_ends_with_the_session_it_was_made_for(world: World, state: str) -> None:
+    """The hub answers `closed` to the ticket of a session that ended, also while other sessions of the task go on, so
+    the device looks at the session itself; a suspended one has not ended."""
+    live_session(world, state)
+    over = state != "suspended"
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping(standing="closed")
+        placed = wire(world, vms, hub)
+        await recorded(vms, state="stopped", stopped_at=START)
+        assert await placed.settle(vms) == ([ID] if over else [])
+        assert (hub.told, hub.cancelled) == ([], [(PLACEMENT, "session_ended")] if over else [])
+        assert rows(world) == [("deleted", "session_ended", PLACEMENT, False) if over else KEPT]
 
     world.run(body)
 

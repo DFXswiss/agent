@@ -683,14 +683,17 @@ class PlacedSource:
             ended.append(vm.id)
 
     async def _kept(self, vms: WorkVms, workvm_id: str) -> bool:
-        """The turn of a VM that is stopped, or whose stop or resume was cut off: True when it ended. A stopped one the
-        hub names `stopped`, or gives no word on, stays; everything else is told to stop again, which also ends a
-        resume nobody waits for any more and answers how a placement ended."""
+        """The turn of a VM that is stopped, or whose stop or resume was cut off: True when it ended. A stopped one ends
+        with the session it was made for, as a running one does (`_over`): the hub ends its placement then and names it
+        no more. Else one the hub names `stopped`, or gives no word on, stays; everything else is told to stop again,
+        which also ends a resume nobody waits for any more and answers how a placement ended."""
         async with vms.vm_lock(workvm_id):
             current = await records.get(self.db, workvm_id)
             if current is None or not (current.state in ("stopping", STOPPED) or vms._resumed(current)):
                 return False
             if current.state == STOPPED:
+                if not await records.session_live(self.db, current.requested_by):
+                    return await vms._remove(current, reason="session_ended")
                 standing = await self._standing(vms.deps.start_request, current)
                 if standing is None or standing[0] == STOPPED:
                     return False

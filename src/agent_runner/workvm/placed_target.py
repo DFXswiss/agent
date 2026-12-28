@@ -366,8 +366,8 @@ class PlacedTarget:
         return True
 
     def _unmark(self, vm: WorkVm) -> None:
-        """The stop ends what the placement's calls started in the VM: no job and no browser of theirs marks it any more,
-        so the VM that runs again idles like any other (`WorkVms.placed_jobs`, `placed_browsers`)."""
+        """The stop ends what the placement's calls started in the VM: no job and no browser of theirs marks it any
+        more, so the VM that runs again idles like any other (`WorkVms.placed_jobs`, `placed_browsers`)."""
         self.workvms.placed_jobs.discard(vm.id)
         self.workvms.placed_browsers.discard(vm.id)
 
