@@ -8,7 +8,8 @@ the person gives `--no-coordinator`: the person's own command chooses it, and th
 person's choice (way `tool`, ADR-098 sections 2 and 3); nothing is chosen for a person by the hub. While the setting is
 empty, or the hub does not serve it, only the modes given are named.
 
-Every `task create` without `--no-coordinator` reads the setting first, also while it is empty: one request to the hub.
+Every `task create` without `--no-coordinator` reads the setting first, also while it is empty: two requests to the hub,
+the organization of the workgroup (`orgs.find_org`) and its setting.
 A failed read never fails the creation: the task is created with the modes given, without the default, and the answer
 says so (`warning` `default_modes_unread` with the read's error code, and one line on stderr, `UNREAD`).
 

@@ -858,6 +858,10 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason: 'the five states with "all" and the three orders',
   },
+  'src/ui/screens/task-handling/TaskHandlingScreen.tsx': {
+    count: 1,
+    reason: 'the preselected working modes: none or the coordinator',
+  },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task' },
   'src/ui/screens/task/TaskLinks.tsx': { count: 1, reason: 'the five kinds of a link' },
   'src/ui/screens/tasks/FieldsDialog.tsx': {
