@@ -313,11 +313,12 @@ def same(found: World) -> None:
     # checks the tree of the merge conditions shows, and what the lifecycle still waits for by name and GitHub's
     # two answers on the merge, for the release page alone (ADR-1821 section 12), and the earlier pull requests the text
     # names (ADR-695, addendum of 2026-12-25), and whether the text has both summary blocks, which Ready alone asks,
-    # with the version of the text check, which the pull request watch alone asks (ADR-702, amendment of 2026-12-26)
+    # with the version of the text check, which the pull request watch alone asks (ADR-702, amendment of 2026-12-26),
+    # and that a check has no result yet, which the coordinator's wait alone asks (ADR-3478)
     own = {hubfacts.SUMMARY_BOTH, hubfacts.TEXT_CHECK}
     own |= {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ, check_details.KEY}
     own |= {hubfacts.LIGHT_UNREAD, hubfacts.MIGRATIONS_UNREAD}
-    own |= {checks.LIFECYCLE_OPEN, checks.IGNORED, hubfacts.GITHUB_MERGE, holds.AFTER_PULLS}
+    own |= {checks.RUNNING, checks.LIFECYCLE_OPEN, checks.IGNORED, hubfacts.GITHUB_MERGE, holds.AFTER_PULLS}
     assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
     assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")
 

@@ -509,11 +509,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the fixed expiry choices (EXPIRY_HOURS)' },
   'src/ui/screens/home/Overview.tsx': {
-    count: 2,
+    count: 1,
     reason:
-      'the four situations behind "More situations" (closed list; the six of the summary are figures of the calm ' +
-      'overview) and the other organisations of the user with tasks in the shown tile (a handful, behind a ' +
-      'disclosure); the two groupings are a ToggleGroup',
+      'the situations behind "More situations" (closed list; the six of the summary are figures of the calm ' +
+      'overview); the two groupings are a ToggleGroup',
   },
   'src/ui/screens/home/OrgCard.tsx': {
     count: 1,
@@ -525,19 +524,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the five counters of one person row (closed list); the rows themselves are the shared WindowedList of the ' +
       'sub-page `/o/:org/people`',
   },
-  'src/ui/screens/home/people/AgentList.tsx': {
-    count: 1,
-    reason:
-      "a person's main agents render their own window of at most WINDOW rows, paged by the hub (ADR-095 section 5)",
-  },
   'src/ui/task-tabs/sessions/SessionsTab.tsx': {
     count: 2,
     reason:
       'below one session: at most its one own GitHub identity and the one operation that requested it (nodeFacts)',
-  },
-  'src/ui/screens/home/SessionTree.tsx': {
-    count: 1,
-    reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
     count: 2,
@@ -648,7 +638,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/home/PullLine.tsx': {
     count: 1,
     reason:
-      "at most LINE_MAX links of one task in a situation-view entry, the rest counted with a link to the task's tab",
+      "at most LINE_MAX links of one task in a situation-view entry, with more of them one link to the task's tab",
+  },
+  'src/ui/merges/parts.tsx': {
+    count: 1,
+    reason: "the columns of one row of a list page as its cells (the closed set of the card's table)",
   },
   'src/ui/merges/ConditionTree.tsx': {
     count: 2,
@@ -674,9 +668,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',
   },
-  'src/ui/release/RolloutSteps.tsx': {
+  'src/ui/release/ReleaseSection.tsx': {
     count: 1,
-    reason: 'the folds of the earlier rollout steps, ten steps each (at most 9: MAX_N = 99 steps, ADR-1821 section 11)',
+    reason:
+      'the release section per organisation and workgroup that links the release pull request (a handful, ' +
+      'ADR-1821 section 4)',
   },
   'src/ui/records/TodoList.tsx': {
     count: 1,
@@ -693,6 +689,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the link rows one pasted pull request matches (at most one per readable workgroup and epoch, like LinkForm) ' +
       'and "What is missing" (at most OVERVIEW_LIMIT = 10, the rest on the full lists)',
+  },
+  'src/ui/screens/open-pulls/LinkedPulls.tsx': {
+    count: 1,
+    reason: 'the fixed orders of the linked pull requests as options of one select (LINK_SORTS)',
   },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': {
     count: 2,
@@ -724,11 +724,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the counted windows of one subscription (at most 3), and the reasons why one total leaves subscriptions out ' +
       '(a closed list, each with its number)',
-  },
-  'src/ui/subscriptions/SubscriptionRequests.tsx': {
-    count: 1,
-    reason:
-      "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/OrgSubscriptions.tsx': {
     count: 1,
@@ -858,6 +853,7 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/milestones/MilestonesScreen.tsx': { count: 1, reason: 'the two orders' },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },
+  'src/ui/screens/open-pulls/LinkedPulls.tsx': { count: 1, reason: 'the three orders (LINK_SORTS)' },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
     count: 2,
     reason: 'the filters of the devices on the landing page, "all" included: the state (five) and the kind (three)',

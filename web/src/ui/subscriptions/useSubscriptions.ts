@@ -14,10 +14,13 @@ import { type AddressOutcome, type OpenedRecord, reloadAfter } from '../../core/
 import {
   listedRows,
   listSubscriptions,
+  keptNeeds,
   openSubscriptions,
+  ownNeeds,
   type SubscriptionList,
   type SubscriptionRow,
   syncOwnAddresses,
+  withNeeds,
 } from '../../core/subscriptions/subscriptions';
 import {
   courseIncomplete,
@@ -89,6 +92,8 @@ export function useSubscriptions(hold = false): SubscriptionsState {
     // the version in the verified header and the signature of every record this load opened whose body passes its
     // contract: the record its address writes name
     const versions = new Map<string, OpenedRecord>();
+    // what an older hub names in its figures alone is asked for beside the records and added once both are there
+    const needs = ownNeeds(app.tasks, list, () => live);
     openSubscriptions(app.tasks, list, versions).then(
       (found) => {
         if (!live) return;
@@ -104,7 +109,11 @@ export function useSubscriptions(hold = false): SubscriptionsState {
           },
           () => undefined,
         );
-        run.answer(() => ({ list, rows: found }));
+        run.answer((shown) => ({ list, rows: keptNeeds(found, shown?.rows ?? []) }));
+        void needs.then((known) => {
+          if (!live || known.size === 0) return;
+          run.amend((shown) => (shown.list === list ? { list, rows: withNeeds(shown.rows, known) } : shown));
+        });
       },
       (failure: unknown) => live && run.refuse(requestErrorCode(failure)),
     );

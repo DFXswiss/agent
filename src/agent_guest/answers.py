@@ -11,7 +11,8 @@ agent programs (``gateway.UsageMeter``, ``responses_usage.ResponsesMeter``).
   are ignored. An event the answer ends in without its empty line is given by ``finish``.
 * **Bounds.** Checked before anything is kept: a JSON answer by all its bytes, also what stands before it; an event by
   its data and the line being read, without line ends. What is above its bound is not kept (``unread``), and the events
-  after such a one are read on.
+  after such a one are read on. White space before the first other byte is read as lines of a stream until that byte
+  decides the form: a line of it above the bound of an event counts in a stream, and in JSON only all bytes do.
 
 Pure module, standard library only.
 """
@@ -35,15 +36,13 @@ class AnswerReader:
         """The answer is a JSON object, not an event stream; None before its first byte that is no white space."""
         self.marked = False
         """The answer begins with a byte order mark."""
-        self.unread = False
-        """A part of the answer was above its bound."""
+        self._over = False
+        """A part of the answer was above its bound (`unread`)."""
         self._max_json = max_json
         self._max_event = max_event
         self._size = 0
         self._first: bytes | None = b""
         """The first bytes while they may still be a byte order mark; None once that is decided."""
-        self._lead = b""
-        """What stands before the first other byte in its line: a mark and one space for any white space."""
         self._buffer = bytearray()
         """The JSON answer, or the line being read."""
         self._head = b""
@@ -57,8 +56,16 @@ class AnswerReader:
         """The rest of the event being read is not kept."""
 
     @property
+    def unread(self) -> bool:
+        """A part of the answer was above its bound; known only with its form, since the bounds differ."""
+        return self._over and self.json is not None
+
+    @property
     def unfinished(self) -> bool:
-        """An event has data but no empty line yet, or a line with more than white space has no end."""
+        """An event has data but no empty line yet, a line with more than white space has no end, or the answer has
+        only the first one or two bytes of a byte order mark."""
+        if self.json is None:
+            return bool(self._first)
         return self._has_data or bool(self._buffer.strip())
 
     @property
@@ -76,7 +83,7 @@ class AnswerReader:
         if not self.json:
             return self._lines(chunk)
         if self._size > self._max_json:
-            self.unread = True
+            self._over = True
             self._buffer.clear()
         else:
             self._buffer += chunk
@@ -96,7 +103,8 @@ class AnswerReader:
 
     def _start(self, chunk: bytes) -> bytes:
         """The first bytes: decides the form at the first one that is neither mark nor white space, and returns what
-        is to be read from there."""
+        is to be read. Until then that is read as lines of a stream (``feed``), and forgotten when it is JSON."""
+        rest = chunk
         if self._first is not None:
             chunk = self._first + chunk
             if len(chunk) < len(BOM) and BOM.startswith(chunk):
@@ -104,19 +112,17 @@ class AnswerReader:
                 return b""
             self._first = None
             self.marked = chunk.startswith(BOM)
-            if self.marked:
-                chunk = chunk[len(BOM) :]
-                self._lead = BOM
-        rest = chunk.lstrip(SPACE)
-        before = LINE_END_RE.split(chunk[: len(chunk) - len(rest)])
-        if len(before) > 1:
-            self._lead = b""  # an empty line, or one of white space alone: no event yet
-        if before[-1]:
-            self._lead = self._lead.rstrip(b" ") + b" "
+            rest = chunk.removeprefix(BOM)
+        rest = rest.lstrip(SPACE)
         if not rest:
-            return b""
+            return chunk
         self.json = rest.startswith(b"{")
-        return rest if self.json else self._lead + rest
+        if not self.json:
+            return chunk
+        self._buffer.clear()
+        self._head = b""
+        self._over = self._skipping = False
+        return rest
 
     def _lines(self, chunk: bytes) -> list[Event]:
         if self._cr and chunk.startswith(b"\n"):
@@ -137,7 +143,7 @@ class AnswerReader:
         if self._skipping:
             return
         if len(self._data) + len(self._buffer) + len(part) > self._max_event:
-            self._skipping = self.unread = True
+            self._skipping = self._over = True
             self.clear()
             return
         self._buffer += part

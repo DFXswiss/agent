@@ -1,0 +1,84 @@
+// The lists of linked pull requests as the hub orders, filters, counts and pages them
+// (`GET /v1/workgroups/{wg}/pr-links`, contracts/changes/LISTS-LINKED-PULLS.md; ADR-1516 section 12): the previews of
+// the one page "Pull Requests", which ask for ten entries, and the list pages they lead to, which read on while
+// scrolling.
+//
+// - `LinkQuery`: what a list asks for. The person and the age are the page's filters; `sort`, `kept` (the filter
+//   "State") and `auto` (the filter "Auto-merge") are the list's, which only the open list has; `people` asks for the
+//   first persons of the hub's numbers per person, `total` for the total of the whole filtered list.
+// - `linkSearch`: the query of the request in one fixed order, without the cursor. It is the list's key in the store as
+//   well (`queryKey`), so two lists that ask for different things never share IDs or figures.
+// - `watchQuery` and `rereadQueries`: a list on the screen is read again after a link, an unlink or a change of a link's
+//   person, as many pages as it holds (`loadQuery` `again`). The hub decides which entries it holds then; a list nobody
+//   looks at is not read.
+//
+// The client orders, filters and counts nothing of these lists (CONTRIBUTING "The frontend shows what the database holds").
+import type { Store } from '../store/store';
+
+/** The orders of the open list; the first one is what the pages start with ("Needs action first"). */
+export const LINK_SORTS = ['need', 'newest', 'oldest'] as const;
+export type LinkSort = (typeof LINK_SORTS)[number];
+
+/** The most entries one read of a list page asks for. */
+export const LINK_PAGE = 50;
+
+export interface LinkQuery {
+  /** The merged pull requests with reviews or fixes pending (`state=obligation`) in place of the open ones. */
+  readonly obligations?: boolean;
+  /** A user ID, null for everyone. */
+  readonly person?: string | null;
+  readonly age?: string | null;
+  readonly sort?: LinkSort;
+  /** The filter "State" ('' for none). */
+  readonly kept?: string;
+  /** The filter "Auto-merge" ('' for none). */
+  readonly auto?: string;
+  readonly limit: number;
+  /** How many persons of the hub's numbers per person to answer; absent: every one. */
+  readonly people?: number;
+}
+
+/** The order the address names, the first one by default. */
+export const linkSort = (value: string): LinkSort => LINK_SORTS.find((sort) => sort === value) ?? LINK_SORTS[0];
+
+/** The query of the request (module comment). */
+export function linkSearch(query: LinkQuery): string {
+  const obligations = query.obligations === true;
+  const params = new URLSearchParams({ state: obligations ? 'obligation' : 'open' });
+  const set = (name: string, value: string | null | undefined) => {
+    if (value !== undefined && value !== null && value !== '') params.set(name, value);
+  };
+  set('person', query.person);
+  set('age', query.age);
+  if (!obligations) {
+    set('sort', query.sort);
+    set('kept', query.kept);
+    set('auto', query.auto);
+    if (query.people !== undefined) params.set('people', String(query.people));
+  }
+  params.set('limit', String(query.limit));
+  params.set('total', 'true');
+  return params.toString();
+}
+
+/** The key of the list of `wg` that asks with `search` (`linkSearch`). */
+export const queryKey = (wg: string, search: string): string => `${wg} query ${search}`;
+
+/** The lists on the screen of a store: the read of each by its workgroup. */
+const watched = new WeakMap<Store, Set<{ readonly wg: string; readonly read: () => Promise<void> }>>();
+
+/** Reads the list again with `rereadQueries` until the returned function is called. */
+export function watchQuery(store: Store, wg: string, read: () => Promise<void>): () => void {
+  const lists = watched.get(store) ?? new Set();
+  watched.set(store, lists);
+  const entry = { wg, read };
+  lists.add(entry);
+  return () => void lists.delete(entry);
+}
+
+/** Every list of `wg` on the screen again, one after the other (module comment). */
+export async function rereadQueries(store: Store, wg: string): Promise<void> {
+  for (const entry of [...(watched.get(store) ?? [])]) {
+    if (entry.wg === wg) await entry.read();
+  }
+}

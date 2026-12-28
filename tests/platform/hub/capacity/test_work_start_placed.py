@@ -222,7 +222,7 @@ def test_a_caller_without_the_feature_keeps_todays_answers(scene: Moves) -> None
 
 @pytest.mark.parametrize("switches", [True], indirect=True)
 def test_with_the_switch_off_nothing_is_placed(scene: Moves) -> None:
-    """`work_vm_anywhere` off (staging and production): the same full caller with the feature waits as today, and the
+    """`work_vm_anywhere` off: the same full caller with the feature waits as today, and the
     ticket records the room it cannot reach - the figure the switch makes fall."""
     started = scene.now()
     task, session = scene.task(state="working")

@@ -4,7 +4,7 @@
 // of every figure, the redirect when locked –, its refresh and the guard. The rows come from the fake hub routes of
 // KOR-69 and are opened like in the browser (`loadSubscriptions`); every figure comes from the fake `GET
 // /v1/me/subscriptions/summary` and the page must show exactly that value – it computes none of its own (2026-12-04).
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -15,13 +15,12 @@ import { buildPlatformEntries } from '../../src/core/log/entries';
 import { appendPlatform } from '../../src/core/log/platform';
 import { addKeys, setPlatform } from '../../src/core/store/slices/orgs';
 import { KIND } from '../../src/core/credentials/subscriptions';
-import { OPERATOR_ROLE, type SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
+import { OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { needsUnlock } from '../../src/ui/shell/guard';
-import { SubscriptionRequests } from '../../src/ui/subscriptions/SubscriptionRequests';
-import { REFRESH_MS, useSubscriptions, useSummary } from '../../src/ui/subscriptions/useSubscriptions';
+import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { receive } from '../../src/core/store/slices/notifications';
 import { device, features, PARALLEL } from './device-requests';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -1980,60 +1979,6 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
   });
 
-  it('lists the subscriptions that ask their owner for "Needs your decision", of the second provider too', async () => {
-    const t = await needWorld();
-    const refused = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 30 * H) };
-    const { subscriptions } = t.client.routes.get(LIST)!(undefined, LIST) as { subscriptions: unknown[] };
-    const own = item(40, { provider: 'openai', primary: true, need: refused });
-    t.client.on(LIST, () => ({ subscriptions: [...subscriptions, own] }));
-    await serveSecond(t, 40);
-    // on purpose an answer of an older hub without `owner_requests`: the records' statuses, which come from the list,
-    // say which ones ask
-    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
-    function Requests() {
-      const { rows } = useSubscriptions();
-      const read = useSummary(null);
-      return <SubscriptionRequests rows={rows} asking={read.summary?.asking ?? null} now={NOW} />;
-    }
-    mount(t, [{ path: '/', element: <Requests /> }], '/');
-    await waitFor(() => expect(screen.getAllByTestId('attention.subscription')).toHaveLength(4));
-    // the names follow once the records are opened
-    await waitFor(() => expect(screen.getAllByTestId('attention.subscription')[2]).toHaveTextContent('Night'));
-    const found = screen.getAllByTestId('attention.subscription');
-    // the longest waiting first; the platform at work asks nobody
-    expect(found.map((line) => line.dataset.key)).toEqual([id(3), id(40), id(1), id(2)]);
-    expect(found[2]).toHaveTextContent(
-      'Subscription “claude@example.com (Night)”ClaudeCheck needed – pass the check now · for 13 h',
-    );
-    // every entry names its provider (SUB-PROVIDER), the own subscription of the second one too
-    const providers = () =>
-      screen.getAllByTestId('attention.subscription.provider').map((el) => [el.dataset.provider, el.textContent]);
-    const claude = ['claude', 'Claude'];
-    expect(providers()).toEqual([claude, ['openai', 'ChatGPT'], claude, claude]);
-    cleanup();
-    const second: SubscriptionRow = {
-      key: id(9),
-      provider: 'openai',
-      source: 'record',
-      primary: true,
-      name: null,
-      note: null,
-      email: null,
-      status: 'login_needed',
-      code: null,
-      use: 'own',
-      reading: null,
-      changedAt: null,
-      need: { cause: 'token_expired', blocker: 'manual', since: NOW - H },
-      mailbox: false,
-    };
-    mount(t, [{ path: '/', element: <SubscriptionRequests rows={[second]} asking={null} now={NOW} /> }], '/');
-    await waitFor(() => expect(providers()).toEqual([['openai', 'ChatGPT']]));
-    cleanup();
-    render(<SubscriptionRequests rows={null} asking={null} now={NOW} />);
-    expect(screen.queryByTestId('attention.subscriptions')).toBeNull();
-  });
-
   /** Four records whose needs name a blocker, none read yet, where the browser and the hub see them differently, as
    *  the hub can send them:
    *  - One opens, its login ended (a need its device stored, blocker `manual`): the hub names it, its status asks.
@@ -2114,24 +2059,6 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(two).not.toHaveTextContent('@');
     expect(two).toHaveTextContent(id(2));
     expect(document.body).not.toHaveTextContent(/Name not known yet/);
-  });
-
-  it('lists in "Needs your decision" the subscriptions the hub names, the longest waiting first', async () => {
-    const t = await apartWorld(true);
-    function Requests() {
-      const { rows } = useSubscriptions();
-      const read = useSummary(null);
-      return <SubscriptionRequests rows={rows} asking={read.summary?.asking ?? null} now={NOW} />;
-    }
-    mount(t, [{ path: '/', element: <Requests /> }], '/');
-    // Three, whose status asks but which the hub does not name, is not there; Two and Four are
-    await waitFor(() =>
-      expect(screen.getAllByTestId('attention.subscription').map((found) => found.dataset.key)).toEqual([
-        id(4),
-        id(2),
-        id(1),
-      ]),
-    );
   });
 
   it('reads the figures again at once when a notification says a subscription needs its owner', async () => {

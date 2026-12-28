@@ -57,7 +57,7 @@ import {
   type RowAddress,
   writeAddresses,
 } from './addresses';
-import { ownList, readById } from './onelist';
+import { NEED_LOADING, needIn, ownList, readById } from './onelist';
 
 /** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
 export { OPERATOR_ROLE } from '../platform/admin';
@@ -186,6 +186,8 @@ export interface SubscriptionRow {
   readonly opening?: true;
   /** This hub serves the record by its kind alone (`onelist.ts`), so its limits have no page; absent otherwise. */
   readonly byKind?: true;
+  /** Why what it needs is not known (`Listed.needCode`): the row has no verdict, everything else of it stands. */
+  readonly needCode?: string;
 }
 
 const time = (value: unknown): number | null => {
@@ -237,14 +239,16 @@ export interface Listed {
   readonly updatedAt: number | null;
   /** The hub's `need`, null without one (nothing needed, an older hub). */
   readonly need: Need | null;
-  /** Why the need could not be read (`ownList`, an older hub alone); absent otherwise. */
+  /** Why the need is not known, `NEED_LOADING` until it is read (`ownNeeds`; an older hub alone); absent otherwise. */
   readonly needCode?: string;
   readonly byKind?: true;
 }
 
-/** The mark of a record the hub serves by its kind alone (`SubscriptionRow.byKind`). */
-const served = (item: { readonly byKind?: true }): { readonly byKind?: true } =>
-  item.byKind === true ? { byKind: true } : {};
+/** The marks of a record an older hub serves by its kind alone (`SubscriptionRow.byKind`, `needCode`). */
+const served = (item: Pick<Listed, 'byKind' | 'needCode'>): Pick<SubscriptionRow, 'byKind' | 'needCode'> => ({
+  ...(item.byKind === true && { byKind: true as const }),
+  ...(item.needCode !== undefined && { needCode: item.needCode }),
+});
 
 /** The checked items of the list (a malformed answer is `unavailable`, a malformed item and a repeated ID are left
  *  out: nothing is listed twice). */
@@ -483,7 +487,9 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
   // never "not readable" (2026-12-01): what is needed - the hub's `need`, also for an unreadable reading (owner rule
   // 2026-12-10: the browser infers no state) -, else whether it is logged in
   const found = item.need;
-  const status: Status = found !== null ? needStatus(found) : !opened.token ? 'not_logged_in' : 'logged_in';
+  // - and no verdict, never "logged in", while an older hub's word on it is not read
+  const fine: Status = item.needCode === undefined ? 'logged_in' : 'measured';
+  const status: Status = found !== null ? needStatus(found) : opened.token ? fine : 'not_logged_in';
   return {
     key: item.id,
     provider: item.provider,
@@ -708,8 +714,6 @@ export async function openSubscriptions(
       try {
         const found = await openSubscription(context, item.id, answer, opened);
         if (found.contract) writable?.set(item.id, { version: found.version, sig: found.sig });
-        // an older hub's word on what it needs could not be read: no verdict, never "logged in"
-        if (item.needCode !== undefined && found.token) return unloadedRow(item, item.needCode);
         return recordRow(item, found, null);
       } catch (failure) {
         const code = requestErrorCode(failure);
@@ -729,18 +733,57 @@ export async function openSubscriptions(
   ];
 }
 
-/** Every own subscription record of the user (module comment), in the alphabetical order (`byName`), then those of
- *  other owners the user's sessions may use (`sharedRows`, ADR-703): the list, then its records opened
- *  (`openSubscriptions`). */
-export async function loadSubscriptions(context: LoadContext): Promise<SubscriptionRow[]> {
-  return openSubscriptions(context, await listSubscriptions(context));
+/** What the logins of `list` need that an older hub names in its figures alone (`needIn`), by ID: the need, or the code
+ *  when it could not be read; empty from every other hub. Asked for only while `live`. */
+export async function ownNeeds(
+  context: RequestsContext,
+  list: SubscriptionList,
+  live: () => boolean,
+): Promise<ReadonlyMap<string, Need | string | null>> {
+  const waiting = list.listed.filter((item) => item.needCode === NEED_LOADING);
+  const found = waiting.map(async ({ id }) => {
+    const answer = await needIn(context, id, live);
+    return [id, 'need_code' in answer ? answer.need_code : need(answer.need)] as const;
+  });
+  return new Map(await Promise.all(found));
 }
 
-/** The subscriptions that ask their owner to act ("Needs your decision" of the home page): the rows the hub names in
- *  `asking` (`ownerAsks`), the longest waiting first. */
-export function ownerRequests(rows: readonly SubscriptionRow[], asking: readonly string[] | null): SubscriptionRow[] {
-  const since = (row: SubscriptionRow): number => row.need?.since ?? 0;
-  return rows.filter(ownerAsks(asking)).sort((a, b) => since(a) - since(b) || a.key.localeCompare(b.key));
+/** `rows` with what `ownNeeds` found: only a row that waits for its need changes. */
+export const withNeeds = (
+  rows: readonly SubscriptionRow[],
+  needs: ReadonlyMap<string, Need | string | null>,
+): SubscriptionRow[] => rows.map((row) => settled(row, needs.get(row.key)));
+
+function settled(row: SubscriptionRow, found: Need | string | null | undefined): SubscriptionRow {
+  if (row.needCode === undefined || found === undefined || unverifiable(row)) return row;
+  const { needCode: _waited, ...rest } = row;
+  const without = row.status === 'not_logged_in';
+  if (typeof found === 'string')
+    return { ...rest, status: without ? row.status : 'measured', need: null, needCode: found };
+  if (found !== null) return { ...rest, status: needStatus(found), need: found };
+  // a record that is not opened has no verdict of the browser either
+  const fine: Status = row.code === null && !opening(row) ? 'logged_in' : 'measured';
+  return { ...rest, status: without ? row.status : fine, need: null };
+}
+
+/** `rows` of a new load in which a login that waits for its need keeps the verdict `held` has on the same version of its
+ *  record, so a page that reads again does not lose it for the time the figures take. */
+export function keptNeeds(rows: readonly SubscriptionRow[], held: readonly SubscriptionRow[]): SubscriptionRow[] {
+  const before = new Map(held.map((row) => [row.key, row]));
+  return rows.map((row) => {
+    const known = before.get(row.key);
+    const waits = row.needCode === NEED_LOADING && row.status === 'measured' && row.code === null;
+    if (!waits || known === undefined || known.code !== null || opening(known)) return row;
+    return known.changedAt === row.changedAt ? { ...row, status: known.status, need: known.need } : row;
+  });
+}
+
+/** Every own subscription record of the user (module comment), in the alphabetical order (`byName`), then those of
+ *  other owners the user's sessions may use (`sharedRows`, ADR-703): the list, then its records opened
+ *  (`openSubscriptions`). It waits for no need of an older hub's figures (`ownNeeds`): its callers name the
+ *  subscriptions only. */
+export async function loadSubscriptions(context: LoadContext): Promise<SubscriptionRow[]> {
+  return openSubscriptions(context, await listSubscriptions(context));
 }
 
 /** The search parameter of the list `/subscriptions/all` that starts the login of one subscription at once. */

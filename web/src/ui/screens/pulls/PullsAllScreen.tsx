@@ -20,7 +20,7 @@ import { useEffect, useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
 import { AGE_FILTERS, AUTO_FILTERS, byAge, matchesFilters, needRank, STATE_FILTERS } from '../../../core/pulls/order';
 import { matchesPerson, readPeople, selectLinkPeople } from '../../../core/pulls/person';
-import { featureOn, PULLS_STALE_BY_PERSON } from '../../../core/work/features';
+import { featureOn, PULLS_STALE_BY_PERSON, pullsOnePageOn } from '../../../core/work/features';
 import { idOf } from '../../../core/pulls/state';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import type { FilterDef } from '../../calm/FilterBar';
@@ -36,9 +36,14 @@ import { personName } from '../../names/names';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { usePeople } from '../tasks/tickets';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
+import { HubAll } from './PullsHubLists';
 
+/** The list as the hub orders, filters and counts it while the feature `pulls_one_page` is on (`HubAll`, ADR-1516
+ *  section 12), else the page of before. */
 export function PullsAllScreen() {
-  return <ScopeGate>{(scope) => <All key={scope.wg} scope={scope} />}</ScopeGate>;
+  const { app } = useAppEnv();
+  const List = useStore(pullsOnePageOn, app.store) ? HubAll : All;
+  return <ScopeGate>{(scope) => <List key={scope.wg} scope={scope} />}</ScopeGate>;
 }
 
 /** What the search matches: the pull request's address (a link without details has none). */

@@ -1,48 +1,56 @@
-// The open main agents of one person (06-web.md section 4.0a, ADR-095 section 5): loaded from the hub when the person's
-// row opens (`GET /v1/orgs/{org}/main-agents?owner=…`, 50 at a time, again after a reconnect), newest activity first,
-// windowed (at most 50 in the DOM). The titles of the shown agents are pulled once the window rests for `TITLES_MS`.
-import { useEffect, useMemo } from 'react';
-import { loadMainAgents, selectAgentIds } from '../../../../core/agents/people';
-import { selectTaskRows } from '../../../../core/attention/view';
-import type { OrgState } from '../../../../core/log/state';
+// The open main agents of one person (06-web.md section 4.0a, ADR-095 section 5), newest activity first, read from
+// the hub (`GET /v1/orgs/{org}/main-agents?owner=…`) when the list is shown and again after a reconnect. The
+// person's opened row shows the first ten of them and one link with the hub's number of all (`person.agents`) to the
+// list of its own, `/o/:org/people/:person` (`PersonAgentsScreen.tsx`), which takes the reading and the row from this
+// file (`useAgents`, `AgentRow`). The titles of the loaded agents are pulled once the list rests for `TITLES_MS`.
+import { useCallback, useEffect, useMemo } from 'react';
+import { loadMainAgents, selectAgentIds } from '../../../../core/agents/ofPerson';
 import { agentList } from '../../../../core/agents/state';
+import { selectTaskRows } from '../../../../core/attention/view';
+import { type OrgState, WG } from '../../../../core/log/state';
+import type { TaskRow } from '../../../../core/store/slices/tasks';
+import type { AgentList as Agents } from '../../../../core/store/slices/mainAgents';
 import type { Directory } from '../../../../core/tasks/directory';
 import { titles } from '../../../../core/tasks/list';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../../calm/Overview';
 import { useLiveReload } from '../../../hooks/useLiveReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
 import { TITLES_MS } from '../AttentionGroup';
-import { AgentItem } from './AgentItem';
-import { useWindowList } from './useWindowList';
+import { AgentItem, type AgentItemProps } from './AgentItem';
 
-const LINK = 'min-h-11 self-start py-2 text-sm text-blue-800 underline';
+/** The page of every open main agent of a person. */
+export const personPath = (org: string, owner: string): string =>
+  `/o/${encodeURIComponent(org)}/people/${encodeURIComponent(owner)}`;
 
-export interface AgentListProps {
+export interface AgentsProps {
   readonly org: string;
   readonly owner: string;
-  /** The shown name of the person (the list's label). */
-  readonly person: string;
   readonly state: OrgState;
   readonly userId: string;
   readonly directory: Directory;
   readonly now: number;
 }
 
-export function AgentList({ org, owner, person, state, userId, directory, now }: AgentListProps) {
+export interface AgentsRead {
+  /** The loaded agents the user may read, one item per row. */
+  readonly items: readonly AgentItemProps[];
+  /** The task rows behind them. */
+  readonly rows: readonly TaskRow[];
+  readonly list: Agents;
+  /** Reads the next page, or the first one again (`more` false). */
+  readonly load: (more: boolean) => void;
+}
+
+/** The open main agents of `owner`, `limit` per page, kept current. */
+export function useAgents({ org, owner, state, userId, directory, now }: AgentsProps, limit: number): AgentsRead {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
   const list = useStore((store) => agentList(store.mainAgents, org, owner), app.store);
   const select = useMemo(() => selectAgentIds(org, owner), [org, owner]);
   const ids = useStore(select, app.store);
-  const { span, end, later, more, earlier } = useWindowList(
-    ids,
-    list.nextBefore !== null,
-    () => loadMainAgents(app.tasks, org, owner, true),
-    () => select(app.store.getState()),
-  );
-  const shownKey = ids.slice(span.from, span.to).join(' ');
-  const selectRows = useMemo(() => selectTaskRows(shownKey === '' ? [] : shownKey.split(' ')), [shownKey]);
+  const selectRows = useMemo(() => selectTaskRows(ids), [ids]);
   const rows = useStore(selectRows, app.store);
   useEffect(() => {
     if (rows.length === 0) return;
@@ -50,61 +58,80 @@ export function AgentList({ org, owner, person, state, userId, directory, now }:
     return () => clearTimeout(timer);
   }, [app, rows]);
   useEffect(() => {
-    void loadMainAgents(app.tasks, org, owner);
-  }, [app, org, owner]);
-  useLiveReload(app.store, () => void loadMainAgents(app.tasks, org, owner, false, true));
+    void loadMainAgents(app.tasks, org, owner, limit);
+  }, [app, org, owner, limit]);
+  useLiveReload(app.store, () => void loadMainAgents(app.tasks, org, owner, limit, false, true));
+  const load = useCallback(
+    (more: boolean) => void loadMainAgents(app.tasks, org, owner, limit, more),
+    [app, org, owner, limit],
+  );
+  const items = useMemo(
+    () =>
+      rows
+        // a task of a workgroup the verified log does not let the user read is never shown (the hub does not send one)
+        .filter((row) => state.canRead(userId, WG, row.wg_id))
+        .map((row): AgentItemProps => ({ org, id: row.task_id, state, userId, directory, now })),
+    [rows, org, state, userId, directory, now],
+  );
+  return { items, rows, list, load };
+}
+
+export const agentKey = (item: AgentItemProps): string => item.id;
+
+/** One agent as a row of the preview and of the full list. */
+export function AgentRow({ item }: RowProps<AgentItemProps>) {
+  return <AgentItem {...item} />;
+}
+
+/** A failed read of the agents with "Try again" (the loaded rows stay). */
+export function AgentsError({ code, onReload }: { readonly code: string; readonly onReload: () => void }) {
+  const { t, error } = useI18n();
   return (
-    <div
-      className="flex flex-col gap-2 sm:pl-4"
-      data-testid="agents.list"
-      data-owner={owner}
-      data-total={ids.length}
-      data-from={span.from}
-    >
-      {list.code !== null && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-red-800" data-testid="agents.error">
-          <span>{error(list.code).title}</span>
-          <button
-            type="button"
-            className="min-h-11 underline"
-            onClick={() => void loadMainAgents(app.tasks, org, owner, ids.length > 0)}
-            data-testid="agents.reload"
-          >
-            {t('attention.reload')}
-          </button>
-        </div>
-      )}
-      {(list.status === 'idle' || (list.status === 'loading' && ids.length === 0)) && (
-        <p className="text-sm text-gray-600" data-testid="agents.loading">
-          {t('mainagent.agents.loading')}
-        </p>
-      )}
-      {list.status === 'ready' && ids.length === 0 && (
-        <p className="text-sm text-gray-600" data-testid="agents.empty">
-          {t('mainagent.agents.empty')}
-        </p>
-      )}
-      {span.from > 0 && (
-        <button type="button" className={LINK} onClick={earlier} data-testid="agents.earlier">
-          {t('mainagent.agents.earlier')}
-        </button>
-      )}
-      {ids.length > 0 && (
-        <ul
-          className="flex flex-col"
-          aria-label={t('mainagent.agents.label', { person })}
-          aria-busy={list.status === 'loading'}
-        >
-          {ids.slice(span.from, span.to).map((id) => (
-            <AgentItem key={id} org={org} id={id} state={state} userId={userId} directory={directory} now={now} />
-          ))}
-          {later && <li ref={end} aria-hidden="true" data-testid="agents.end" />}
-        </ul>
-      )}
-      {later && (
-        <button type="button" className={LINK} onClick={() => void more()} data-testid="agents.more">
-          {span.to < ids.length ? t('mainagent.agents.later') : t('mainagent.agents.more')}
-        </button>
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-red-800" data-testid="agents.error">
+      <span>{error(code).title}</span>
+      <button type="button" className="min-h-11 underline" onClick={onReload} data-testid="agents.reload">
+        {t('attention.reload')}
+      </button>
+    </div>
+  );
+}
+
+/** What stands in place of the agents while there are none: "Loading …", or that the person has no open agent. */
+export function AgentsWaiting({ status }: { readonly status: Agents['status'] }) {
+  const { t } = useI18n();
+  if (status === 'error') return null;
+  return (
+    <p className="text-sm text-gray-600" data-testid={status === 'ready' ? 'agents.empty' : 'agents.loading'}>
+      {t(status === 'ready' ? 'mainagent.agents.empty' : 'mainagent.agents.loading')}
+    </p>
+  );
+}
+
+export interface AgentListProps extends AgentsProps {
+  /** The shown name of the person (the list's label). */
+  readonly person: string;
+  /** The hub's number of the person's open main agents. */
+  readonly total: number;
+}
+
+export function AgentList({ person, total, ...props }: AgentListProps) {
+  const { t } = useI18n();
+  const { items, list, load } = useAgents(props, OVERVIEW_LIMIT);
+  return (
+    <div className="flex flex-col gap-2 sm:pl-4" data-testid="agents.list" data-owner={props.owner}>
+      {list.code !== null && <AgentsError code={list.code} onReload={() => load(false)} />}
+      {items.length === 0 && <AgentsWaiting status={list.status} />}
+      {items.length > 0 && (
+        <Overview total={total} allTo={personPath(props.org, props.owner)} testId="agents.overview">
+          <OverviewList
+            items={items}
+            getKey={agentKey}
+            Row={AgentRow}
+            label={t('mainagent.agents.label', { person })}
+            limit={OVERVIEW_LIMIT}
+            testId="agents.rows"
+          />
+        </Overview>
       )}
     </div>
   );

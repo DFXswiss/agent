@@ -330,16 +330,12 @@ describe('the numbers and the other organizations of the situations', () => {
     expect([...order].sort()).toEqual([...TILES].sort());
   });
 
-  it('names the other organizations with tasks of the situation on its sub-page while the switch is on', async () => {
+  it('leads to the other organizations with tasks of the situation from its sub-page while the switch is on', async () => {
     const t = await world(true);
     mount(t, `/o/${t.org}/situation?show=done`);
     const elsewhere = await screen.findByTestId('overview.elsewhere');
-    expect(within(elsewhere).getByTestId('overview.elsewhere.toggle')).toHaveTextContent('In other organizations (1)');
-    fireEvent.click(within(elsewhere).getByTestId('overview.elsewhere.toggle'));
-    const [other] = within(elsewhere).getAllByTestId('overview.elsewhere.org');
-    expect(other).toHaveAttribute('href', `/o/${OTHER}/situation?show=done`);
-    expect(other).toHaveAttribute('data-count', '5');
-    expect(other).toHaveTextContent(/^5 in another organization: /);
+    expect(elsewhere).toHaveTextContent(/^In other organizations \(1\)$/);
+    expect(elsewhere).toHaveAttribute('href', `/o/${t.org}/situation/organizations?show=done`);
   });
 
   it('names no other organization where none has tasks of the situation, and the others with the switch off too', async () => {
@@ -791,7 +787,7 @@ describe('the numbers of a situation on its sub-page', () => {
 });
 
 describe('the other organizations on the sub-page of every person', () => {
-  it('names them with their open tasks while the switch is on, each a link to its people, in German too', async () => {
+  it('leads to them while the switch is on, in German too', async () => {
     const t = await world(true);
     const served = t.client.routes.get('GET /v1/me/attention/summary')!;
     t.client.on('GET /v1/me/attention/summary', async (body, target) => {
@@ -806,18 +802,11 @@ describe('the other organizations on the sub-page of every person', () => {
     mount(t, `/o/${t.org}/people`);
     const elsewhere = await screen.findByTestId('overview.elsewhere');
     expect(screen.getByTestId('home.people.intro')).toContainElement(elsewhere);
-    expect(within(elsewhere).getByTestId('overview.elsewhere.toggle')).toHaveTextContent('In other organizations (1)');
-    fireEvent.click(within(elsewhere).getByTestId('overview.elsewhere.toggle'));
-    const links = within(elsewhere).getAllByTestId('overview.elsewhere.org');
-    expect(links).toHaveLength(1);
-    expect(links[0]).toHaveAttribute('href', `/o/${OTHER}/people`);
-    expect(links[0]).toHaveAttribute('data-count', '3');
-    expect(links[0]).toHaveTextContent(/^3 in another organization: /);
+    expect(elsewhere).toHaveTextContent(/^In other organizations \(1\)$/);
+    expect(elsewhere).toHaveAttribute('href', `/o/${t.org}/situation/organizations?by=person`);
     cleanup();
     mount(t, `/o/${t.org}/people`, 'de');
-    expect(
-      within(await screen.findByTestId('overview.elsewhere')).getByTestId('overview.elsewhere.toggle'),
-    ).toHaveTextContent('In anderen Organisationen (1)');
+    expect(await screen.findByTestId('overview.elsewhere')).toHaveTextContent(/^In anderen Organisationen \(1\)$/);
   });
 
   it('names none where no other organization has open tasks, and none while the switch is off', async () => {

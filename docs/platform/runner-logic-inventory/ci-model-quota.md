@@ -694,7 +694,7 @@
 - decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
 - inputs: the opened record, the endpoint's answer, the outcome of the device's own login.
 - hub knows today: the result in `quota.need`.
-- two devices differ: the blocker of a failed login is memory of one device; after an election move it is gone and the login is tried again.
+- two devices differ: the blocker of a failed login is kept by one device (`runner.login_refusal`); after an election move it is gone and the login is tried again.
 - verdict: moves
 - why: needs the opened record, so the central executor judges.
 - adr538: P2
@@ -705,7 +705,7 @@
 - names: `agent_runner.quota.further:FurtherPoller.attend`, `agent_runner.quota.further:FurtherPoller.harvest`, `agent_runner.quota.further:FurtherPoller.can_sign_in`, `agent_runner.quota.further:RETRY_S`, `agent_runner.quota.further:FurtherPoller.logins`
 - kind: schedule, retry-policy, choose
 - decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker.
-- inputs: MQ-49, the mailbox record, memory.
+- inputs: MQ-49, the mailbox record, memory, the failure kept in `runner.login_refusal`.
 - hub knows today: nothing until the need is reported.
 - two devices differ: "never two devices at once" rests only on the hub's election; a move during a login starts a second one, and repeated logins can trigger the provider's human check.
 - verdict: moves

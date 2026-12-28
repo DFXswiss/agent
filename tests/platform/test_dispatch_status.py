@@ -57,7 +57,7 @@ def load(name: str) -> dict[Any, Any]:
 def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     """Every step of a job that posts the status of a run (its script names the statuses endpoint); the step of the two
     lists of the release gate posts verdicts (`LISTS_STEP`, tests/platform/test_list_checks.py), and the light result of
-    a head of develop has two steps of its own (`DEVELOP_STEPS`)."""
+    a head of develop has three steps of its own (`DEVELOP_STEPS`)."""
     others = {ds.LISTS_STEP, *ds.DEVELOP_STEPS}
     return [
         step
@@ -66,10 +66,11 @@ def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def test_the_light_result_of_a_head_of_develop_has_exactly_its_two_steps() -> None:
-    """ADR-957, addendum: the release automation posts `pending` last, the job `check` the result, also after a failed
-    or cancelled part; no other step posts the context, and it is no check run's name, no required check and no context
-    of a dispatched run, so it never holds a merge through a ruleset."""
+def test_the_light_result_of_a_head_of_develop_has_exactly_its_three_steps() -> None:
+    """ADR-957, addendum: the release automation posts `pending` last, the part `platform` again when a run starts,
+    before the checkout, and the job `check` the result, also after a failed or cancelled part; no other step posts the
+    context, and it is no check run's name, no required check and no context of a dispatched run, so it never holds a
+    merge through a ruleset."""
     found = [
         (path.name, job_name, step["name"])
         for path in sorted(WORKFLOWS.glob("*.y*ml"))
@@ -77,9 +78,19 @@ def test_the_light_result_of_a_head_of_develop_has_exactly_its_two_steps() -> No
         for step in job.get("steps") or []
         if (step.get("env") or {}).get("CONTEXT") == ds.DEVELOP_CONTEXT or step.get("name") in ds.DEVELOP_STEPS
     ]
-    assert found == [(*ds.DEVELOP_OPEN, ds.DEVELOP_OPEN_STEP), (*ds.DEVELOP_RESULT, ds.DEVELOP_RESULT_STEP)]
+    assert found == [
+        (*ds.DEVELOP_OPEN, ds.DEVELOP_OPEN_STEP),
+        (*ds.DEVELOP_START, ds.DEVELOP_START_STEP),
+        (*ds.DEVELOP_RESULT, ds.DEVELOP_RESULT_STEP),
+    ]
     name, job_name = ds.DEVELOP_RESULT
     assert ds.develop_result() in load(name)["jobs"][job_name]["steps"]
+    name, job_name = ds.DEVELOP_START
+    steps = load(name)["jobs"][job_name]["steps"]
+    index = steps.index(ds.develop_start())
+    assert index > 0
+    assert not any("uses" in step for step in steps[: index + 1])
+    assert "uses" in steps[index + 1]
     names = _check_run_names() | _required_contexts() | ds.all_contexts()
     assert ds.DEVELOP_CONTEXT not in names
     assert not any(ds.DEVELOP_CONTEXT.startswith(f"{required} / ") for required in _required_contexts())
@@ -122,7 +133,10 @@ def test_a_light_job_posts_pending_after_its_head_check_and_its_result_last(name
     posted = [step for job in jobs.values() for step in status_steps(job)]
     assert len(posted) == len(starts) + len(finals)
     assert all(step in posted for step in starts + finals)
-    # the checkout comes after the pending posts: nothing of the head runs before it
+    # the checkout comes after the pending posts, that of a head of develop included: nothing of the head runs before it
+    if (name, ds.LIGHT_START_JOBS[name]) == ds.DEVELOP_START:
+        starts.append(ds.develop_start())
+        assert first["steps"][len(starts)] == starts[-1]
     assert str(first["steps"][1 + len(starts)].get("uses") or "").startswith("actions/checkout@")
     for job_id, job in jobs.items():
         assert job["steps"][0]["name"] == "The event, branch and head are the ones this job may run for", job_id

@@ -88,10 +88,10 @@ export async function loadReleasePull(
 export const isReleasePull = (pull: ReleasePull): boolean =>
   pull.repo.toLowerCase() === RELEASE_REPOSITORY.toLowerCase() && pull.base === 'main' && pull.head === 'staging';
 
-/** The target of the one-step release among the workgroup's targets: opened, not retired, and marked `release` in its
- *  sealed record (which the record allows only for agent-core/agent-hub of DFXswiss/agent). */
-export const releaseTarget = (targets: readonly DeployTarget[]): DeployTarget | null =>
-  targets.find((target) => target.retiredAt === null && target.secret?.release === true) ?? null;
+/** Whether a target of the workgroup is the one of the one-step release: opened, not retired, and marked `release` in
+ *  its sealed record (which the record allows only for agent-core/agent-hub of DFXswiss/agent). */
+export const isReleaseTarget = (target: DeployTarget): boolean =>
+  target.retiredAt === null && target.secret?.release === true;
 
 /** The proposal of the release of one pull request, verified. */
 export interface Proposal {
