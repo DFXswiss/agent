@@ -821,7 +821,7 @@ The limit and its measurement are those of [every hub API call answers within 10
 - Then the reviews of the current head: run, model, passes, counts per class, and the findings, merge blockers first.
 - Then the task and its to-do list, with the to-dos this pull request left marked.
 - Then the checks, and the other records of the head.
-- Then the earlier heads, folded, newest first, a page at a time.
+- Then the earlier heads, folded, newest first: the newest ten, with a link to the page of all of them.
 - Then, in a card of their own, the newest five notes of tasks and the link to all of them.
 - The page reads only the Agent API, shows what the database holds, and does not move while it is read: a new record appears as a line that offers to show it.
 - A pull request open at the activation whose reviews are only comments shows the one sentence of the section "What follows a record instead of a comment" until its reviews are records at its current head.
@@ -853,7 +853,7 @@ What the web client decides for the page and for the list of a task (behind `pul
   A session's to-do keeps its operation reference and opens with the event that operation names.
 - The stored decision is shown only while its `on_head` is true.
 - The page marks the to-dos a pull request left by their pull request of origin, so it needs no read of `…/pulls/{owner}/{name}/{number}/todos`.
-- The earlier heads show the records by their clear facts and hold at most 200 records; older ones stay at the hub.
+- The earlier heads show the newest ten records by their clear facts; "Show all" leads to their list page, which reads the older ones from the hub while scrolling.
 
 ## Shapes
 

@@ -118,6 +118,7 @@ export const COVERS = [
   'route:/settings/preferences',
   'route:/settings/preferences/push',
   'route:/settings/connections',
+  'route:/settings/connections/github',
   'route:/settings/connections/mailboxes',
   'route:/settings/connections/mailboxes/workgroups',
   'route:/subscriptions/manage',
@@ -161,6 +162,7 @@ export const COVERS = [
   'list:settings.agents',
   'list:settings.passkeys',
   'list:settings.confirmations',
+  'list:settings.github',
   'list:settings.agents.activity',
   'list:settings.mailboxes',
   'list:settings.mailboxes.workgroups',
@@ -238,6 +240,16 @@ test('route:/settings/preferences/push', async ({ volume }, info) => {
     ready: (page) => page.locator('[data-testid="push.all"]:not(:has([data-testid="push.devices.loading"]))'),
     primary: (page) => page.getByTestId('push.all.back'),
     also: ['list:settings.push'],
+  });
+});
+
+// the member has no GitHub account (`gaps.ts`, `settings.github`): the page says so
+test('route:/settings/connections/github', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/connections/github',
+    path: '/settings/connections/github',
+    ready: (page) => page.getByTestId('github.accounts.all.empty'),
+    primary: (page) => page.getByTestId('github.accounts.all.back'),
   });
 });
 
