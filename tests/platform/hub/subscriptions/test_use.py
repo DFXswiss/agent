@@ -15,7 +15,7 @@ import pytest
 
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import PROGRAM_PERSONAL
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL
 from agent_hub.models import limits
 from agent_hub.subscriptions import store
 from tests.platform.hub.credentials.support import Desk, Json
@@ -198,6 +198,58 @@ def test_a_device_is_told_about_subscriptions_for_its_organizations(desk: Desk, 
     assert pooled not in {row["subscription_id"] for row in told}
     # a device that cannot open the owner's key is not told
     assert _shared(desk, desk.stranger_device()) == []
+
+
+@both_programs
+def test_any_number_of_a_persons_records_serves_the_own_sessions(desk: Desk, kind: str) -> None:
+    """ADR-1882, "Built: the own sessions as a use": the owner's own ID in the use, for several records at once, the
+    first one too. A write that carries the use along says no `own`; the mark of the first record ends with its choice,
+    and another member sees nothing of it."""
+    writer, reader, device, org = desk.scene.writer, desk.scene.reader, desk.scene.device, desk.scene.org
+    first = desk.record(writer, kind)
+    first_id = str(first["header"]["id"])
+    assert desk.put(writer, first, 0).status_code == 200
+    alone = _put(desk, writer, kind, pool=False, orgs=[writer.id], own=True)
+    both = _put(desk, writer, kind, pool=False, orgs=[org, writer.id], own=True)
+    assert _row(writer, first_id)["primary"] is True  # it goes on serving the own sessions by its mark
+    _put(desk, writer, kind, version=2, record_id=first_id, pool=False, orgs=[writer.id], own=True)
+    assert _row(writer, first_id)["primary"] is False
+    _put(desk, writer, kind, version=2, record_id=alone, pool=False, orgs=[writer.id])
+    assert _mirror(desk, alone) == [(False, [writer.id])]
+    seen(desk.hub)
+    assert [row["id"] for row in reader.browser.get("/v1/me/subscriptions").json()["shared"]] == [both]
+    # a device is told only once its runner knows the use
+    desk.world.rows(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s RETURNING id",
+        *(PROGRAM_PERSONAL, device.id),
+    )
+    assert {row["subscription_id"]: row["orgs"] for row in _shared(desk, device)} == {both: [org]}
+    desk.world.rows(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s RETURNING id",
+        *(OWN_RECORDS, device.id),
+    )
+    told = {row["subscription_id"]: (row["orgs"], row["kind"]) for row in _shared(desk, device)}
+    own = ([writer.id], kind)
+    assert told == {first_id: own, alone: own, both: (sorted([org, writer.id]), kind)}
+    assert _shared(desk, desk.stranger_device()) == []
+
+
+@both_programs
+def test_the_own_sessions_are_refused_without_their_person(desk: Any, kind: str) -> None:
+    """`use.own` says that this write names the person: neither a use without it nor a record of an organization can."""
+    studio = second_program._studio(desk)
+    admin, pointer = studio.scene.admin, "/use/own"
+    record_id = _created(studio, kind)
+
+    def put(record: Json, version: int, orgs: list[str]) -> Any:
+        body = {"record": record, "expected_version": version, "use": {"pool": False, "orgs": orgs, "own": True}}
+        return admin.browser.put(f"/v1/subscriptions/{record_id}", json=body)
+
+    second_program._refused(put(_own(studio, kind, record_id, 2), 1, [studio.org]), 400, "request_invalid", pointer)
+    _move(studio, "to_org", _orgs(studio, kind, record_id, 2), 2, {"pool": False, "orgs": [studio.org]})
+    refused = put(_orgs(studio, kind, record_id, 3), 2, [studio.org, admin.id])
+    second_program._refused(refused, 400, "request_invalid", pointer)
+    assert _moved_mirror(studio, record_id) == [(studio.org, False, [studio.org])]
 
 
 # --- the use of a moved or newly logged-in record -----------------------------------------------------------------
