@@ -5,6 +5,7 @@ the emergency path of restarted sessions are tested in `contexts/` (KOR-33)."""
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -16,7 +17,7 @@ from agent_runner.profiles import session_request as profiles_request
 from agent_runner.prompts import resume
 from agent_runner.prompts.deliver import TYPED_RETRY_S
 from agent_runner.prompts.resume import RESTART_LINE, Resumer, desired_of
-from agent_runner.sessions.desired import vm_choice
+from agent_runner.sessions.desired import Program, vm_choice
 from agent_runner.sessions.extensions import RequestAmender
 
 from ..held import no_frame_kept
@@ -481,6 +482,16 @@ def test_a_resumed_child_the_hub_does_not_list_takes_the_size_the_hub_named(rig:
         assert vm_choice(desired_of(senv, session)) == {"cpus": 8}
         senv.desired = {"sessions": []}
         assert desired_of(senv, session).vm_cpus == 8
+        # and so does its agent program, with the program's model (`child_program`, ADR-1027); none: the first one
+        assert desired_of(senv, session).agent_program is None
+        decided = Program("second-model", (("second-model", 272_000),), (), ())
+        orders.remember_program(senv.context, sid, ("codex-app-server", decided))
+        found = desired_of(senv, session)
+        assert (found.agent_program, found.program) == ("codex-app-server", decided)
+        assert (found.model_id_pref, found.model_required) == ("second-model", True)
+        orders.remember_program(senv.context, sid, ("codex-app-server", replace(decided, model_id=None)))
+        found = desired_of(senv, session)
+        assert (found.model_id_pref, found.model_required) == (None, False)  # the program's own default
 
     run(rig, body)
 

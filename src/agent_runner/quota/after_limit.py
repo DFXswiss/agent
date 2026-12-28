@@ -12,6 +12,8 @@ access (`key` of `model.limits.access_key`: `own:<owner_id>` or `operator:sub-<r
 one the gateway answered itself (`gateway_refusal`: its `429` of the daily budget is no limit of the provider):
 
 - a successful record (`2xx`) ends the repeats for the access;
+- for every subscription of the second program, a person's own or an organization's, the key is the one of the record
+  the session's login was opened from (`operator:sub-<record ID>`, `key_of`);
 - a `429` starts `measure(context, key)` in a task of its own (never inside the journal's transaction).
 
 `measure` asks the poller that measures the access on this device to read it now (`hasten`) and runs one round of
@@ -83,6 +85,14 @@ def watch_for(context: Any) -> Watch:
 def _line(context: Any, text: str) -> None:
     context.log.write(f"runner.quota {text}\n")
     context.log.flush()
+
+
+def key_of(stamp: Any, key: str | None) -> str | None:
+    """The access key a session's `usage` record is observed under: the one of the record its login was opened from,
+    which `stamp` (`model.access.Stamp`) names for every subscription of the second program - its owner's `own:` key is
+    the first program's subscription -, else `key` (`model.limits.access_key`)."""
+    record = None if stamp is None else stamp.record
+    return key if record is None else limits.operator_key(FURTHER + record)
 
 
 def observe(env: Any, status: object, key: str | None) -> None:

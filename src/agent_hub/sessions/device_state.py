@@ -178,7 +178,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID
@@ -372,12 +372,13 @@ def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
     return marks.held(request.connection, ids)
 
 
-def _program(item: dict[str, Any], program: str | None, family: str | None, model: str | None) -> None:
+def _program(item: dict[str, Any], program: str | None, family: str | None, models: Sequence[str | None]) -> None:
     """`program` of a session of a further agent program (module docstring; `agents.programs`, rule E-76): the hub's
-    model - `model_id_pref` and `model_required` follow it -, the family's allow-list and the tool lists."""
+    model - `model_id_pref` and `model_required` follow it -, the family's allow-list and the tool lists. `models`: what
+    the session's request, its owner's setting for subagents and its task name (`programs.session_model`)."""
     if program is None or family is None or program not in programs.PROGRAM_TOOLS:
         return
-    item["program"] = programs.state_entry(program, family, model)
+    item["program"] = programs.state_entry(program, family, *models)
     item["model_id_pref"] = item["program"]["model_id"]
     item.pop("model_required", None)
     if item["model_id_pref"] is not None:
@@ -454,7 +455,9 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
 SESSIONS_SQL = (
     "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
     " COALESCE(u.model_access, 'auto'),"
-    f" COALESCE(s.requested_model, {SETTING_MODEL}, t.model_id, {PARENT_MODEL}, u.model_id),"
+    f" COALESCE(s.requested_model, {SETTING_MODEL},"
+    # neither the task's model nor the parent's for a subagent with a program of its own (`access.OWN_PROGRAM`)
+    f" CASE WHEN NOT ({access.OWN_PROGRAM}) THEN COALESCE(t.model_id, {PARENT_MODEL}) END, u.model_id),"
     " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
     " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
     " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
@@ -465,7 +468,8 @@ SESSIONS_SQL = (
     " COALESCE(sc.agent_program, (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
     " COALESCE(sc.provider_family,"
     " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
-    " COALESCE(sc.model_id, t.model_id),"
+    f" ARRAY[s.requested_model, {SETTING_MODEL}, CASE WHEN {access.OWN_PROGRAM} THEN sc.model_id"
+    " ELSE t.model_id END],"
     " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
     f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id),"
     # the running VM the hub named with the placement, until the session's VM is known (ADR-3028)
@@ -478,6 +482,7 @@ SESSIONS_SQL = (
     " LEFT JOIN hub.session f ON f.id = s.failover_of"
     " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
     f" AND (t.model_id IS NULL OR t.model_by_role) AND s.requested_model IS NULL AND {SETTING_MODEL} IS NULL"
+    f" AND NOT ({access.OWN_PROGRAM})"
     " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
     " WHERE s.id = ANY(%s::uuid[]) AND s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
     " ORDER BY s.created_at, s.id"

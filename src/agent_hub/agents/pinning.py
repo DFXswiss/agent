@@ -3,17 +3,18 @@
 - **At creation** (`for_new_task`, `POST /v1/tasks` while the feature `multi_agent` is on): the request names the
   combination with `agent_program`, `provider_family` and `access_kind` - all three or none - and optionally
   `model_id`; without them the task takes its workgroup's default with its model (`agent_hub.agents.defaults
-  .for_creator`: an admin-set default, else the first agent program with the creator's current access, resolved now
-  and stored) - a `model_id` the request names replaces the default's model. A combination that is not allowed is
-  `400 request_invalid` with the pointers of `combinations.pointers` (all three fields or none), a model outside it
-  the pointer `/model_id`; a combination whose use waits for the owner (`combinations.OPEN`) `409
-  combination_unavailable` with the reason `owner_decision_open`. Every session type runs the first and the second
+  .for_creator`: an admin-set default, else the creator's current access among those of the first and the second agent
+  program, chosen now (`agent_hub.agents.choice`) and stored with `by_hub`, so that a subagent takes part in the same
+  choice) - a `model_id` the request names replaces the default's model and decides the program chosen. A combination
+  that is not allowed is `400 request_invalid` with the pointers of `combinations.pointers` (all three fields or none),
+  a model outside it the pointer `/model_id`; a combination whose use waits for the owner (`combinations.OPEN`)
+  `409 combination_unavailable` with the reason `owner_decision_open`. Every session type runs the first and the second
   agent program (`combinations.FULL_PROGRAMS`): an ordinary task, a captured one, an analysis, a task handled by an
   orchestrator session, a window of the agent tool (`start`, KONZEPT E-56, ADR-544: both programs have a terminal) and
   the hosted orchestrator (ADR-320). All of them but an ordinary task do not run the third program: naming it is refused
   at `/agent_program` - for a window, which that program gives no terminal, `409 combination_unavailable` with the
-  reason `terminal_window` -, and a workgroup default of the third program gives them the first program with the
-  creator's current access (`defaults.within`). The hosted orchestrator runs on the subscriptions of an organization of
+  reason `terminal_window` -, and a workgroup default of the third program gives them the creator's current access
+  (`defaults.within`). The hosted orchestrator runs on the subscriptions of an organization of
   its owner only (`agent_hub.models.access`), so another access kind it names is refused at `/access_kind`; without a
   named combination it takes its workgroup's default when that is a subscription of either program, else the program of
   the model it names, else the one with the freer subscription there (`_hosted`). A session of a task pinned to the
@@ -38,7 +39,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -53,7 +54,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, Switches
 
 Connection = psycopg.Connection[Any]
-PINNED = "SELECT agent_program, provider_family, access_kind FROM hub.task_combination WHERE task_id = %s"
+PINNED = "SELECT agent_program, provider_family, access_kind, by_hub FROM hub.task_combination WHERE task_id = %s"
 COMBINATION_SQL = (
     "(SELECT jsonb_build_object('agent_program', c.agent_program, 'provider_family', c.provider_family,"
     " 'access_kind', c.access_kind, 'model_id', t.model_id) FROM hub.task_combination c WHERE c.task_id = t.id)"
@@ -98,14 +99,14 @@ def refused_fields(requested: Requested, switches: Switches) -> None:
 
 @dataclass(frozen=True)
 class Creator:
-    """Who creates a task and what resolves their current access (`defaults.current_access`)."""
+    """Who creates a task and what resolves their current access (`defaults.within`)."""
 
     user: UUID
     root_key: bytes
     admin_on: bool = False
-    """The switch `admin_private_accesses` of the request's configuration (ADR-1907, `defaults.current_access`)."""
+    """The switch `admin_private_accesses` of the request's configuration (ADR-1907, `defaults.within`)."""
     now: datetime | None = None
-    """The hub's time of the request, by which the hub judges the accesses it chooses among."""
+    """The hub's time of the request, by which the hub judges the accesses it chooses among (`agents.choice`)."""
 
 
 def for_new_task(
@@ -143,7 +144,15 @@ def for_new_task(
             raise HubError("request_invalid", detail={"pointers": ["/access_kind"]})
     else:
         combination, model = defaults.within(
-            connection, wg, creator.user, creator.root_key, programs, admin_on=creator.admin_on
+            connection,
+            wg,
+            creator.user,
+            creator.root_key,
+            programs,
+            admin_on=creator.admin_on,
+            now=creator.now,
+            model=model_id,
+            window=window,
         )
         chosen = model if model_id is None else model_id
         if not combinations.model_allowed(catalog, combination, chosen):
@@ -187,9 +196,9 @@ def _hosted(
 def store(connection: Connection, task_id: UUID, combination: Combination, now: datetime) -> None:
     """Write the row of a new task's combination (in the transaction that creates the task)."""
     connection.execute(
-        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
-        " VALUES (%s, %s, %s, %s, %s)",
-        (task_id, combination.program, combination.family, combination.kind, now),
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at, by_hub)"
+        " VALUES (%s, %s, %s, %s, %s, %s)",
+        (task_id, combination.program, combination.family, combination.kind, now, combination.by_hub),
     )
 
 
@@ -199,7 +208,8 @@ def of_task(connection: Connection, task_id: UUID | str) -> Combination | None:
     row = kept.once_registered(
         connection, (PINNED, str(task_id)), lambda: connection.execute(PINNED, (task_id,)).fetchone()
     )
-    return None if row is None else combinations.find(row[0], row[1], row[2])
+    found = None if row is None else combinations.find(row[0], row[1], row[2])
+    return None if row is None or found is None else replace(found, by_hub=bool(row[3]))
 
 
 @dataclass(frozen=True)

@@ -561,7 +561,9 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - of a job a placed VM's device gave no word on, the session hears that it is not known whether it finished (`WorkVms._settle_runs`)
   - Covered by, the hub decides the end of a kept disk: pull request #3644, without effect while the switch `work_vm_anywhere` is off ([contracts/changes/ML-18-END-DECIDED-AT-HUB.md](../../contracts/changes/ML-18-END-DECIDED-AT-HUB.md))
     - the target asks for the end (`ending`) before it deletes the disk of a VM the hub may count as running, and the hub decides it under the lock of a stop and a resume (`agent_hub/workplace/store.py` `report`)
-    - the target keeps the disk until the hub's `kept_until`, never by a time of its own (`WorkVms._kept_for_hub`, runner migration `20261228081500_workvm_kept_until`), with the raise files `runner_raises/PR-3644.json` of the kind `rule` (E-89)
+    - the target keeps the disk until the hub's `kept_until`, never by a time of its own (`WorkVms._disk_goes`, runner migration `20261228081500_workvm_kept_until`), with the raise files `runner_raises/PR-3644.json` of the kind `rule` (E-89)
+    - one guard asks for a stored proof before every deletion of such a disk (`WorkVms._disk_goes`, runner migration `20261228101500_workvm_disk_proof`), pull request #3683
+    - the device's disk figures leave such a disk out of the room a start takes back (`WorkVms._reclaimable`), with the raise files `runner_raises/PR-3683.json` of the kind `rule` (pull request #3683)
   - Left (each read again with #3488):
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))
       - both ends are wired with #3456 (`PlacedShell.spawn`, and `placed_target` gives `Calls.add` its `spawn`), which also adds the browser's screen and the files of `browser_upload` ([contracts/changes/ML-18-CONNECTED-PROCESSES.md](../../contracts/changes/ML-18-CONNECTED-PROCESSES.md))
@@ -569,7 +571,8 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
       - all calls and long-lived processes of one placement share one stream, which holds one place at the source and one at the target, both on the same socket when one device is both
       - it is open while a call or a process runs and `IDLE_SECONDS` longer, so a screencast or relay holds it for its whole duration
       - twelve placed VMs in use at a device in one role leave its further calls in that role `busy`, and eight whose source and target it is all its further calls, never a placed test run
-    - the acceptance run on `dev` with three devices (#2236 names it), before the switch goes on
+    - the acceptance run on `dev` with three devices (#2236 names it), before the switch goes on in `stg` and `prd`
+      - in `dev` the switch goes on first, as the means of that run, by the owner's order of 2026-12-26
   - The docstring of `agent_hub.capacity.starts`, the comment of `pinned` in `_admit` and `agent_hub/capacity/stuck.py` name the binding as the state while the switch is off or the feature missing
   - Depends on: ML-01 and ML-19 (its stream, for what is left after the second part); takes up #1894 (the device state's children)
   - Release first: yes, the hub, then the runner; the minimum does not rise (ADR-1932), because the hub places a start elsewhere only between devices that announce the feature, so no older runner gets an order it carries out wrongly
@@ -579,6 +582,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by: #1776 (merged, `develop` d9e9546, 2026-12-23; its follow-up #2165): `_dispatch_run` and `_admit_run` of `agent_hub/capacity/starts.py`, `agent_hub/runplace/` (store, routes, stream), `hub.run_placement`, `agent_runner/runplace/source.py` and `target.py`
   - State: behind the switch `placed_test_runs` (its environments in `src/agent_hub/features.json`); ADR-1776 section 8 names the violations V1, V7, V23 and V66 of the hub call inventory; since its amendment of 2026-12-27 their repair is no condition for widening the switch
   - Left: the physical acceptance of ADR-1774 section 6 on two devices (a person's decision is requested in #1776), the condition of ADR-1776 for switching it on
+    - in `dev` the switch goes on first, as the means of that run, by the owner's order of 2026-12-26; `stg` and `prd` need the passed run
   - Not repaired, V66: one `POST /v1/device/run-placements/cancel` of 111.2 ms; #2167 was closed unmerged on 2026-12-24 by the owner's decision that every commit stays durable; the entry stays open and is no condition of the switch
   - Not repaired, V23: a `COMMIT` of `POST /v1/device/work-start` over 100 ms; #2160 was closed unmerged on 2026-12-24 by the same decision, and by the owner's instruction of 2026-12-27 such an overrun is entered with its real value and not repaired, so V23 is no condition of the switch ([V23](hub-call-inventory/V23.md) keeps the figures)
   - Not repaired further, V1: #1894 is merged (`develop` 0a5f080); V1 stays a violation of the hub call inventory until a run of CI measures it within the bound, and is no condition of the switch

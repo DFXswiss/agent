@@ -17,8 +17,10 @@ VMs, `every` both kinds; the lookups of one VM or of a scope (`get`, `for_scope`
 `runner.workvm_placement_end` keeps the end of a placement that has no such row until the hub took it.
 On the device that runs it, the row names the placement in `placement` (migration
 `20261227194730_workvm_kept_placement`), so the disk of a stopped one is found again after a restart, and in
-`kept_until` until when the hub has the disk kept (migration `20261228081500_workvm_kept_until`, `keep_until`). The row
-of its session's device keeps in `remote_resumed_at` the newest resume the hub named.
+`kept_until` until when the hub has the disk kept (migration `20261228081500_workvm_kept_until`, `named`). `disk_proof`
+says why the disk may go without that time, and `started_attempt` which start of it the hub may have counted last
+(migration `20261228101500_workvm_disk_proof`). The row of its session's device keeps in `remote_resumed_at` the newest
+resume the hub named.
 
 All queries take the daemon's `psycopg_pool.AsyncConnectionPool` (`db`). Column names in `update` are keyword names
 of the code, never input.
@@ -49,7 +51,7 @@ COLUMNS = (
     " wg_id::text AS wg_id, owner_id::text AS owner_id, size, cpus, memory_mib, disk_gib, image, state, created_at,"
     " last_used_at, stopped_at, triggered_by::text AS triggered_by, remote_placement::text AS remote_placement,"
     " remote_target::text AS remote_target, remote_ticket, placement::text AS placement, remote_resumed_at,"
-    " kept_until"
+    " kept_until, disk_proof, started_attempt"
 )
 INSERT = (
     "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, implicit, org_id, wg_id,"
@@ -66,6 +68,12 @@ MEMORY_STATES = ("starting", "running", "stopping", "deleting")
 """States in which a work VM holds its RAM (a stopped VM gives it back, 05-runner.md section 3.4)."""
 SLOT_STATES = MEMORY_STATES
 """States in which a work VM holds its slot (a stopped VM gives it back, 05-runner.md section 3.7, migration 0042)."""
+UNSTARTED = "unstarted"
+"""`WorkVm.disk_proof`: no `started` was sent to the hub for the VM, so it never served its placement."""
+ENDED = "ended"
+"""`WorkVm.disk_proof`: the hub ended the placement; it never lives again."""
+GONE = "gone"
+"""`WorkVm.disk_proof`: Lima has the instance no more, confirmed by `manager.WorkVms.instance_held`."""
 
 
 @dataclass(frozen=True)
@@ -106,8 +114,14 @@ class WorkVm:
     """The newest resume the hub named for a placed VM, None before the first one: what its stops and resumes name
     (`placed_source`)."""
     kept_until: datetime | None = None
-    """Until when the hub has this device keep the disk of its `placement`, in the hub's own words (`keep_until`); None:
-    the hub named no time that holds now."""
+    """Until when the hub has this device keep the disk of its `placement`, in the hub's own words (`named`); None: the
+    hub named no time that holds now."""
+    disk_proof: str | None = None
+    """Why the disk of its `placement` may go whatever the time says: `UNSTARTED`, `ENDED` or `GONE`; None: no reason is
+    known, so only `kept_until` ends it (`manager.WorkVms._disk_goes`)."""
+    started_attempt: str | None = None
+    """The newest attempt of its `placement` whose `started` was sent or that the hub called running, '' for the first
+    start; None: none by a runner that knows the column."""
 
 
 async def _rows(db: Any, query: str, params: tuple[Any, ...] | Mapping[str, Any] = ()) -> list[dict[str, Any]]:
@@ -279,28 +293,98 @@ async def update(db: Any, workvm_id: str, *, expect: Sequence[str] | None = None
 
 
 async def claim_stopped(db: Any, vm: WorkVm, reason: str) -> bool:
-    """Mark a VM `deleting` only while it is still stopped since the stop `vm` names and the hub named no other time for
-    its disk (`keep_until`); False: it is not any more."""
+    """Mark a VM `deleting` only while it is still stopped since the stop `vm` names and the proof for its disk is the
+    same (`claim_placed`); False: it is not any more."""
     rows = await _rows(
         db,
         "UPDATE runner.workvm SET state = 'deleting', delete_reason = %s"
         " WHERE id = %s AND state = 'stopped' AND stopped_at IS NOT DISTINCT FROM %s"
-        " AND kept_until IS NOT DISTINCT FROM %s RETURNING id",
-        (reason, vm.id, vm.stopped_at, vm.kept_until),
+        " AND kept_until IS NOT DISTINCT FROM %s AND disk_proof IS NOT DISTINCT FROM %s RETURNING id",
+        (reason, vm.id, vm.stopped_at, vm.kept_until, vm.disk_proof),
     )
     return bool(rows)
 
 
-async def keep_until(db: Any, placement: str, until: datetime | None) -> None:
-    """The hub has the disk of the placement kept until `until`: only a later time than the stored one changes the row,
-    so a list or an answer that comes late takes nothing back. None: the placement runs, and no time counts."""
-    rule = "kept_until IS NOT NULL" if until is None else "(kept_until IS NULL OR kept_until < %(until)s)"
+async def claim_placed(db: Any, vm: WorkVm, reason: str) -> bool:
+    """Mark the VM of a placement `deleting` only while the proof `vm` was judged by still stands in its row; False: the
+    hub said something else since, or its start began."""
+    rows = await _rows(
+        db,
+        "UPDATE runner.workvm SET state = 'deleting', delete_reason = %s WHERE id = %s AND state <> 'deleted'"
+        " AND kept_until IS NOT DISTINCT FROM %s AND disk_proof IS NOT DISTINCT FROM %s RETURNING id",
+        (reason, vm.id, vm.kept_until, vm.disk_proof),
+    )
+    return bool(rows)
+
+
+async def starts(db: Any, workvm_id: str, attempt: str) -> bool:
+    """`started` of the attempt is about to be sent for this VM, so from now on the hub may count it as running: no
+    proof and no time holds for its disk. False: the VM went meanwhile, or its placement ended."""
+    rows = await _rows(
+        db,
+        "UPDATE runner.workvm SET kept_until = NULL, disk_proof = NULL, started_attempt = %s"
+        " WHERE id = %s AND placement IS NOT NULL AND state NOT IN ('deleting', 'deleted')"
+        f" AND coalesce(disk_proof, '{UNSTARTED}') = '{UNSTARTED}' RETURNING id",
+        (attempt, workvm_id),
+    )
+    return bool(rows)
+
+
+async def prove(db: Any, workvm_id: str, proof: str) -> None:
+    """The disk of this one VM of a placement may go for `proof` (`UNSTARTED`, `GONE`): what was found of one VM says
+    nothing of the next one of its placement, which may run already."""
     await _rows(
         db,
-        "UPDATE runner.workvm SET kept_until = %(until)s"
-        f" WHERE placement = %(placement)s AND state <> 'deleted' AND {rule} RETURNING id",
-        {"until": until, "placement": placement},
+        "UPDATE runner.workvm SET disk_proof = %s"
+        " WHERE id = %s AND placement IS NOT NULL AND state <> 'deleted' AND disk_proof IS NULL RETURNING id",
+        (proof, workvm_id),
     )
+
+
+async def ended(db: Any, placement: str) -> None:
+    """The hub ended the placement (`ENDED`), and with it every VM of it here; that stands over every other proof."""
+    await _rows(
+        db,
+        f"UPDATE runner.workvm SET disk_proof = '{ENDED}' WHERE placement = %s AND state <> 'deleted'"
+        f" AND disk_proof IS DISTINCT FROM '{ENDED}' RETURNING id",
+        (placement,),
+    )
+
+
+async def named(db: Any, placement: str, state: str, attempt: str, until: datetime | None) -> bool:
+    """What the hub said of a living placement at `attempt`, in an order or an answer, for its disk. True only for a
+    `stopped` that counts and whose time the row holds now: from then on that time may end the disk
+    (`WorkVms.placed_heard`).
+
+    - A word on an attempt before `started_attempt` is from before that start and says nothing.
+    - `running`: no time and no proof counts.
+    - `stopped`: that attempt is over, so its time counts.
+    - Any other state names the time of the stop before the attempt. It may be older than a `started` whose answer never
+      came, so it brings no time back; a time the row still has only moves on.
+
+    Only a later time than the stored one changes the row. `started_attempt` is no more than the lower bound of what
+    counts: a runner of before the column may have sent `started` of a later attempt, so no rule takes it for the last
+    one. A restart leaves it, because without it a word from before an uncertain start would count again."""
+    values = {"placement": placement, "attempt": attempt, "until": until}
+    living = "coalesce(started_attempt, '') <= %(attempt)s"
+    living += f" AND coalesce(disk_proof, '{UNSTARTED}') = '{UNSTARTED}'"
+    if state == "running":
+        change = "kept_until = NULL, disk_proof = NULL, started_attempt = %(attempt)s"
+        rule = "(kept_until IS NOT NULL OR disk_proof IS NOT NULL OR started_attempt IS DISTINCT FROM %(attempt)s)"
+    else:
+        if state != "stopped" and until is None:
+            return False
+        time = "greatest(kept_until, %(until)s::timestamptz)"
+        if state != "stopped":
+            time = f"CASE WHEN kept_until IS NOT NULL THEN {time} END"
+        change = f"kept_until = {time}, disk_proof = NULL"
+        rule = f"(kept_until IS DISTINCT FROM {time} OR disk_proof IS NOT NULL)"
+    of = f"WHERE placement = %(placement)s AND state <> 'deleted' AND {living}"
+    changed = await _rows(db, f"UPDATE runner.workvm SET {change} {of} AND {rule} RETURNING id", values)
+    if state != "stopped" or until is None:
+        return False
+    held = changed or await _rows(db, f"SELECT id FROM runner.workvm {of} AND kept_until >= %(until)s", values)
+    return bool(held)
 
 
 async def used_slots(db: Any) -> set[int]:

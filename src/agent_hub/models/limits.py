@@ -262,8 +262,9 @@ PROGRAM_JOIN = (
 """The pin of the session `s`'s task to a family of a further program (`PROGRAM_FAMILIES`), as `pc`: every statement
 that names `ACCESS_KEY` or `LIMIT_KEY` joins it once (the task's combination is its primary key, so the join adds no
 row), instead of a sub-select per row and per use of the family - one probe or one hashed join for many sessions."""
-PROGRAM_FAMILY = "(COALESCE(psc.provider_family, pc.provider_family) || ':')"
-"""`<family>:` of the session `s` whose task is pinned to a family of a further program (`PROGRAM_JOIN`), else NULL:
+PROGRAM_FAMILY = "(NULLIF(COALESCE(psc.provider_family, pc.provider_family), 'claude') || ':')"
+"""`<family>:` of the session `s` that runs a family of a further program - by its own combination, which may name the
+first program's family in a task of the second one, else by its task's pin (`PROGRAM_JOIN`) -, else NULL:
 the part of the key of its own access that keeps it apart from the first program's (`own_key`)."""
 ACCESS_KEY = (
     "CASE WHEN {key} IS NOT NULL THEN {key}"
