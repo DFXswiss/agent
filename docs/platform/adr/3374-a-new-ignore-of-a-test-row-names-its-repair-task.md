@@ -66,6 +66,7 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
      It repairs the row itself when `task.capture` assigned the row to it or to this pull request (`hub.entry_repair`).
      Of any other task the hub checks only that it is open, not that it repairs this row.
    - A refusal counts as a failed check of the head, also while `heavy test rows` is not green: nothing merges it, no heavy run is ordered for it, and the coordinator gives it back to its session.
+     It is no light check: while no light check of the head ran, their start after a clean Review 1 goes out as for any other head.
      The merge conditions name each row with its reason: `ignore_unnamed`, `ignore_too_far`, `ignore_task_closed` or `ignore_own_task`.
    - An entry the hub could not read (`ignore_unread`) holds the head until a build reads it.
    - The hub keeps the row's name and the reason with the facts, and nothing else of the file.

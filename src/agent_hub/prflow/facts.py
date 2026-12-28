@@ -25,6 +25,8 @@ The mapping:
   check passed (`checks` `success`) passed, anything else pending. The hub's own status `agent/hub` is no check
   (`hubfacts.HUB_STATUS`), so the orchestration's explanation never counts against the head it explains.
   `light_read` is false where the build could not read them (`hubfacts.LIGHT_UNREAD`).
+  A head of which no required workflow ever ran is missing its light checks even beside a red fact (`_never_ran`): that
+  fact is none of them, it still holds Ready and the merge, and it never ends a start as `stale`.
 - `light_timed_out`: a failed light state that only the time limit of its jobs ended (`time_limited`).
 - `holds`: a person's hold (`draft_hold` `held`) only; a timeline the reader could not read yet (`unavailable`,
   `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
@@ -78,7 +80,9 @@ from agent_hub.automerge import conditions, holds, hubfacts, review_columns, sel
 from agent_hub.automerge.rules import checks, policy
 from agent_hub.automerge.rules.draft_hold import hold_for
 from agent_hub.automerge.rules.guard_copy import _utc
+from agent_hub.coordinator import light
 from agent_hub.coordinator import store as coordinator
+from agent_hub.mergepolicy import inputs
 
 from .plan import Assessment, LightState, ReviewState
 from .store import LIVE_WINDOW, Pull
@@ -170,6 +174,26 @@ def _light(facts: conditions.Facts, kept: Mapping[str, Any]) -> LightState:
     if facts.light_missing is True:
         return "missing"
     return "passed" if state == "success" and checks.rows_state(kept) != "pending" else "pending"
+
+
+def _never_ran(facts: conditions.Facts, pull: Pull, kept: Mapping[str, Any]) -> bool:
+    """Whether no light check of the head ever ran, by everything the hub knows: the reader saw no run
+    (`store.Pull.light_seen`), and every workflow the trusted lifecycle requires is without one
+    (`checks.LIFECYCLE_OPEN`, whose workflow runs read). What is red is then no light check - above all a row of the
+    test runs the pull request may not ignore (`agent_hub.automerge.ignores`) - and only a start brings one. False for a
+    repository whose light checks the platform runs itself (no workflow is theirs), for a head of which one of several
+    workflows ran, and for facts out of form."""
+    if facts.light_missing is not True or pull.light_seen or light.platform_runs(pull.view.repo):
+        return False
+    policy_kept, still_open = kept.get(inputs.KEY), kept.get(checks.LIFECYCLE_OPEN)
+    config = policy_kept.get("config") if isinstance(policy_kept, Mapping) else None
+    if not isinstance(config, Mapping) or not isinstance(still_open, Mapping) or still_open.get("read") is not True:
+        return False
+    try:
+        required, _names = checks.required_lifecycle(config, pull.view.base, frozenset(pull.view.labels))
+    except (KeyError, TypeError):  # a kept configuration out of form is unread
+        return False
+    return bool(required) and set(required) <= set(still_open.get("missing") or ())
 
 
 def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
@@ -360,5 +384,7 @@ class FactsAssessor:
             found = replace(found, send_back=None)
         if found.light != "failed":
             return found
+        if _never_ran(usable.facts, pull, kept):
+            return replace(found, light="missing")
         limited = time_limited(connection, pull.repo_id, found.head_sha, pull.view.base, kept)
         return replace(found, light_timed_out=bool(limited))
