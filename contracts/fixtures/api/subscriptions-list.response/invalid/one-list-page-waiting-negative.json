@@ -1,0 +1,70 @@
+{
+  "part": "subscriptions",
+  "subscriptions": [
+    {
+      "id": "01930060-0000-7000-8000-000000000060",
+      "kind": "claude_subscription",
+      "provider": "claude",
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "primary": false,
+      "version": 3,
+      "epoch": 2,
+      "created_at": "2026-11-20T12:00:00.000Z",
+      "updated_at": "2026-11-21T12:00:00.000Z",
+      "use": {
+        "pool": true,
+        "orgs": [
+          "0193000c-0000-7000-8000-00000000000c"
+        ]
+      },
+      "reading": {
+        "fetched_at": "2026-11-21T12:00:00.000Z",
+        "device_id": "01930002-0000-7000-8000-000000000002",
+        "unreadable": false,
+        "windows": [
+          {
+            "window": "five_hour",
+            "used_percent": 20,
+            "resets_at": "2026-11-21T14:00:00.000Z",
+            "severity": null
+          },
+          {
+            "window": "seven_day",
+            "used_percent": 40,
+            "resets_at": "2026-11-26T12:00:00.000Z",
+            "severity": null
+          }
+        ]
+      },
+      "state": {
+        "usable": true,
+        "binding": "seven_day",
+        "release": null
+      },
+      "fable_state": {
+        "usable": true,
+        "binding": "seven_day",
+        "release": null
+      },
+      "duplicate": false,
+      "need": {
+        "cause": "token_refused",
+        "blocker": "manual",
+        "since": "2026-11-21T12:00:00.000Z"
+      },
+      "limits": []
+    }
+  ],
+  "next_before": "WzAsMSwyXQ",
+  "total": 137,
+  "waiting_total": -1,
+  "own_addresses": [
+    {
+      "id": "01930060-0000-7000-8000-000000000060",
+      "kind": "claude_subscription",
+      "version": 1,
+      "sealed": [],
+      "due": []
+    }
+  ]
+}

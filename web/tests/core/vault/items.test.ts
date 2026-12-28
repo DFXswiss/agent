@@ -178,6 +178,16 @@ describe('the hub metadata', () => {
     expect(read.entries.map((entry) => entry.meta.id)).toEqual([ITEM, ITEM2, ITEM3]);
   });
 
+  it('reads only the first items when asked for them, with the figures of the whole collection', async () => {
+    const { t, hub } = await vaultWorld();
+    await hub.add(ITEM);
+    await hub.add(ITEM2);
+    await hub.add(ITEM3);
+    const read = await readVault(t.context, collections(t.store.getState())[0]!, 2);
+    expect(read.entries.map((entry) => entry.meta.id)).toEqual([ITEM, ITEM2]);
+    expect(read.counts).toEqual({ items: 3, revoked: 0 });
+  });
+
   it('reads a collection page by page and stops at a repeated cursor', async () => {
     const { t, hub } = await vaultWorld();
     await hub.add(ITEM);

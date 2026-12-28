@@ -20,6 +20,7 @@ import pytest
 
 from agent_hub.capacity import marks, rebalance, room, stuck
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL
 from agent_hub.scheduler.core import Candidate, Capacity, Placement
 from agent_hub.sessions.effects import Effects
@@ -913,12 +914,13 @@ def test_first_report_of_work_waiting_with_free_agent_slots_moves_the_turn(moves
     assert (mark.cut, mark.target) == (True, moves.room.id)
 
 
-def placed_device(moves: Moves, task: str, session: str) -> int:
-    """`S` announces `work.placed` (ML-18) and the session holds an open work ticket on it that waits for its retry
-    time a minute from now; its `seq`."""
+def placed_device(moves: Moves, task: str, session: str, version: int = KEPT_DISK_VERSION) -> int:
+    """`S` announces `work.placed` (ML-18), its runner is of `version`, and the session holds an open work ticket on it
+    that waits for its retry time a minute from now; its `seq`."""
     moves.desk.execute(
-        "UPDATE hub.device SET features = array_append(array_remove(features, 'work.placed'), 'work.placed')"
-        " WHERE id = %s",
+        "UPDATE hub.device SET features = array_append(array_remove(features, 'work.placed'), 'work.placed'),"
+        " runner_version = %s WHERE id = %s",
+        version,
         moves.short.id,
     )
     now = moves.now()
@@ -949,6 +951,17 @@ def test_a_stuck_start_of_a_device_whose_work_vms_go_anywhere_is_placed_anew(mov
     found = moves.mark(session)
     assert (found.open, found.target) == (False, None)
     assert waits(moves, task) == []
+
+
+def test_a_stuck_start_on_a_runner_too_old_for_placed_work_vms_moves_as_before(moves: Moves) -> None:
+    """The switch is on, but `S` runs a runner that may delete a kept disk: its starts stay on it, so the rule of
+    ADR-631 asks the main session to move to `B`."""
+    task, session = moves.task()
+    placed_device(moves, task, session, KEPT_DISK_VERSION - 1)
+    moves.queue(moves.short, task, waited=STUCK)
+    assert moves.run() == 1
+    found = moves.mark(session)
+    assert (found.open, found.target) == (True, moves.room.id)
 
 
 def test_with_the_switch_off_a_stuck_start_of_such_a_device_moves_as_before(moves: Moves) -> None:

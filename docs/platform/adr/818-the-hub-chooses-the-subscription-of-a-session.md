@@ -173,8 +173,12 @@ It supersedes every sentence above, and every sentence of another ADR, that give
 - A limit of a refused model counts for the model the hub sends to the session's device (`access.Facts.model`).
   For the second program that is the first model of its family among the session's request, its owner's setting for subagents and its own combination or, only without one, its task (`access.PROGRAM_MODELS`), else the family's default.
   It is never the owner's default model, which such a session does not run.
-- What still differs for the second program is this.
-  The rule of a duplicate account is not asked for it yet, although the hub keeps the accounts of both programs since #3378; the hub has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
+- An own subscription of an account that an organization of the owner already holds is skipped for both, by the accounts the hub knows of each program's records (`agent_hub.subscriptions.accounts.own_duplicate`, since the amendment of 2026-12-27 of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)).
+  A person's released record of the second program counts there only where the session's device opens it (`model.program_personal`).
+  Otherwise the owner's own login would be skipped for a record the hub gives to no session.
+  The placement asks the same rule before a device is chosen; there such a record counts while one of the candidates opens it (`agent_hub.scheduler.reach`).
+- What still differs follows from data the hub does not have for the second program.
+  It has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
 
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.

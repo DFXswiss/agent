@@ -201,7 +201,9 @@ def judge(cells: Iterable[Cell], over: Iterable[str] = ()) -> None:
     output (`overrun.report`), and fail only when the hub's measurement failed in a cell (`Timings.failures`): no time
     over a bound fails a test (ADR-3753)."""
     found = list(cells)
-    overrun.report("requests or statements over 100 ms", [*(cell.line() for cell in found if cell.over), *over])
+    overrun.report(
+        "requests, job steps or statements over 100 ms", [*(cell.line() for cell in found if cell.over), *over]
+    )
     failed = [f"{cell.line()}; {cell.failures} failures" for cell in found if cell.broken]
     assert not failed, "the hub's measurement failed (Timings.failures):\n" + "\n".join(failed)
 
@@ -414,6 +416,12 @@ class Steps:
             "statements_over": self.statements_over,
         }
 
+    @property
+    def over(self) -> bool:
+        """A step or statement over 100 ms, also a step whose statements all stayed within it: reported, never a
+        failure (ADR-3753, `judge`)."""
+        return bool(self.statements_over or any(s > BOUND for s in self.seconds))
+
 
 def measure_steps(
     client: httpx.Client, database: HubDatabase, scene: Scene, *, count: int, clock: Any, monkeypatch: Any
@@ -520,4 +528,4 @@ def test_a_parent_with_its_sub_tasks_answers_within_100_ms(
     if target:
         with open(target, "w", encoding="utf-8") as handle:
             json.dump(document, handle, indent=1)
-    judge(found, [each.line() for each in steps if each.statements_over])
+    judge(found, [each.line() for each in steps if each.over])

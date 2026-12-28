@@ -3,7 +3,9 @@
 - `personacts.rights` every `RIGHTS_SECONDS` reads the role GitHub gives each named account in the repositories of the
   App's organization (`rights.run_pass`), with the hub's reader App under its rate guard and its installation's scope;
   one hub process at a time. Without an App client it reads nothing, and every right ages out (`rights.MAX_AGE`).
-- `personacts.settle` every `SETTLE_SECONDS` ends the merge requests of releases a person's account merges (`settle`).
+- `personacts.settle` every `SETTLE_SECONDS` ends the merge requests of releases a person's account merges, the acts
+  nobody answered and the rights that became too old (`settle`).
+- `personacts.offers` every `offers.INTERVAL_SECONDS` stores what the pages offer each kind of person (`offers`).
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -18,7 +21,7 @@ from agent_hub import github_access
 from agent_hub.automerge.hubfacts import AppRead
 from agent_hub.db import advisory
 from agent_hub.jobs import Job
-from agent_hub.personacts import rights, settle
+from agent_hub.personacts import offers, rights, settle
 from agent_hub.pulls.github_app import GitHubApp
 from agent_hub.pulls.reader import app_of as reader_app_of
 
@@ -35,6 +38,7 @@ class _Process:
     app: GitHubApp | None = None
     scope: github_access.Scope | None = None
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
+    tried: dict[UUID, datetime] = field(default_factory=dict)
 
 
 PROCESS = _Process()
@@ -69,6 +73,7 @@ def collect(context: Any) -> int:
                 UUID(org),
                 permitted=lambda repo: scope.permits(org, repo),
                 run=PROCESS.loop.run_until_complete,
+                tried=PROCESS.tried,
             )
         finally:  # a failed unlock closes the connection, so the lock never stays on a pooled one
             advisory.unlock(
@@ -82,4 +87,5 @@ def collect(context: Any) -> int:
 JOBS = (
     Job("personacts.rights", RIGHTS_SECONDS, collect, initial_delay_seconds=15.0),
     Job("personacts.settle", SETTLE_SECONDS, settle.collect, initial_delay_seconds=SETTLE_SECONDS),
+    Job("personacts.offers", offers.INTERVAL_SECONDS, offers.run_job, initial_delay_seconds=1.0),
 )

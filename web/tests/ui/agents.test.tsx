@@ -4,7 +4,7 @@
 // agent, never used), no orchestrator,
 // the `?agent=` hint, the dialogs of "Disconnect" and "Disconnect all agents" with a refused attempt, and the account
 // audit with its agent markers.
-import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -15,11 +15,13 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { PRESENCE_REFRESH_MS } from '../../src/ui/screens/devices/presence';
 import { SecurityActivity } from '../../src/ui/settings/sections/agents/SecurityActivity';
 import { AgentsSection, section } from '../../src/ui/settings/sections/agents';
+import { AgentsScreen } from '../../src/ui/settings/sections/agents/AgentsScreen';
+import { SecurityActivityScreen } from '../../src/ui/settings/sections/agents/SecurityActivityScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { ensureOrg } from '../../src/core/store/slices/orgs';
 import { AGENT, agentWorld, type Handler, OTHER, USER } from '../core/agents/world';
 import { appStandIn } from './app-stand-in';
-import { readOn } from './reach';
+import { readOn, toEnd } from './reach';
 
 // the passkey flows run real WebCrypto: allow them time on a loaded machine
 configure({ asyncUtilTimeout: 10_000 });
@@ -46,7 +48,14 @@ function AccountCards() {
 }
 
 function mount(w: World, element: ReactNode, path = '/settings') {
-  const router = createMemoryRouter([{ path: '/settings', element }], { initialEntries: [path] });
+  const router = createMemoryRouter(
+    [
+      { path: '/settings', element },
+      { path: '/settings/agents', element: <AgentsScreen /> },
+      { path: '/settings/activity', element: <SecurityActivityScreen /> },
+    ],
+    { initialEntries: [path] },
+  );
   const app = appStandIn({ store: w.store, tasks: { ...w.context, now: () => Date.parse(T) }, client: w.client });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
@@ -55,6 +64,24 @@ function mount(w: World, element: ReactNode, path = '/settings') {
       </I18nProvider>
     </AppEnvProvider>,
   );
+}
+
+/** The hub's answer to `GET /v1/me/agents`: every agent, or one page of a half (`state`, `before`, `limit`). */
+function answerOf(all: readonly unknown[], target: string) {
+  const query = new URL(target, 'https://hub.example').searchParams;
+  if (query.size === 0) return { agents: all };
+  const live = ({ state }: { readonly state: string }) => state === 'active' || state === 'confirmed';
+  const agents = all as readonly { readonly state: string; readonly held_identity?: boolean }[];
+  const half = query.get('state');
+  const listed = half === null ? agents : agents.filter((agent) => live(agent) === (half === 'live'));
+  const from = Number(query.get('before') ?? 0);
+  const to = from + Number(query.get('limit'));
+  return {
+    agents: listed.slice(from, to),
+    next_before: to < listed.length ? String(to) : null,
+    total: listed.length,
+    live_held: agents.some((agent) => live(agent) && agent.held_identity === true),
+  };
 }
 
 const auditRow = (seq: number, agent_id?: string) => ({
@@ -75,6 +102,26 @@ const auditRow = (seq: number, agent_id?: string) => ({
   event_id: null,
   ...(agent_id !== undefined && { agent_id }),
 });
+
+/** Twelve orchestrators and sixty earlier agents of the user, as the hub lists them. */
+async function manyAgents(w: World): Promise<unknown[]> {
+  return Promise.all(
+    Array.from({ length: 72 }, async (_, i) => {
+      const agent_id = `01a1ee56-5e00-7000-8000-${String(i).padStart(12, '0')}`;
+      return {
+        agent_id,
+        state: i < 12 ? 'active' : 'revoked',
+        label_ct: await sealLabel(w.identity.kemPublic(), agent_id, USER, { name: `Agent ${i}`, host: 'Mac' }),
+        created_at: T,
+        confirmed_at: T,
+        claimed_at: T,
+        last_used_at: T,
+        revoked_at: i < 12 ? null : T,
+        replaces: null,
+      };
+    }),
+  );
+}
 
 async function world(routes: Record<string, Handler>) {
   return agentWorld((method, target, body) => {
@@ -98,9 +145,9 @@ describe('AgentsSection', () => {
     try {
       let reads = 0;
       const w = await world({
-        'GET /v1/me/agents': () => {
-          reads += 1;
-          return { agents: [] };
+        'GET /v1/me/agents': (_m, target) => {
+          if (target.includes('state=live')) reads += 1;
+          return answerOf([], target);
         },
         'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
       });
@@ -117,7 +164,7 @@ describe('AgentsSection', () => {
     let agents: unknown[] = [];
     let failRevoke = true;
     const w = await world({
-      'GET /v1/me/agents': () => ({ agents }),
+      'GET /v1/me/agents': (_m, target) => answerOf(agents, target),
       [`DELETE /v1/me/agents/${AGENT}`]: () => {
         if (failRevoke) {
           failRevoke = false;
@@ -126,10 +173,11 @@ describe('AgentsSection', () => {
         return {};
       },
       'DELETE /v1/me/agents': () => ({ revoked: 1 }),
-      'GET /v1/me/audit': (_m, target) =>
-        target.includes('before=')
-          ? { rows: [auditRow(1, THIRD)], next_before: null }
-          : { rows: [auditRow(3), auditRow(2, AGENT)], next_before: 'c' },
+      'GET /v1/me/audit': () => ({
+        rows: [auditRow(3), auditRow(2, AGENT), auditRow(1, USER)],
+        next_before: null,
+        total: 3,
+      }),
     });
     const kem = w.identity.kemPublic();
     const base = { created_at: T, confirmed_at: T, claimed_at: T, revoked_at: null, last_used_at: T };
@@ -160,7 +208,8 @@ describe('AgentsSection', () => {
     mount(w, <AccountCards />, '/settings?agent=failed');
     expect(screen.getByTestId('agents.hint.failed')).toBeInTheDocument();
     expect(screen.getByTestId('agents.loading')).toBeInTheDocument();
-    const items = await screen.findAllByTestId('agents.item');
+    await waitFor(() => expect(screen.getAllByTestId('agents.item')).toHaveLength(3));
+    const items = screen.getAllByTestId('agents.item');
     expect(items.map((item) => within(item).getByTestId('agents.item.name').textContent)).toEqual([
       'Claude Code',
       'Unknown agent',
@@ -178,13 +227,16 @@ describe('AgentsSection', () => {
     expect(within(items[2]!).queryByTestId('agents.item.disconnect')).toBeNull();
     expect(within(items[1]!).getByTestId('agents.item.state')).toHaveTextContent('Waiting for the agent');
 
-    // the account audit: by you, by a known agent, "load more", by an unknown agent
-    const who = await screen.findAllByTestId('agents.activity.row.who');
-    expect(who.map((item) => item.textContent)).toEqual(['by you', 'by agent Claude Code']);
-    readOn('agents.activity.rows');
-    await waitFor(() => expect(screen.getAllByTestId('agents.activity.row.who')).toHaveLength(3));
-    expect(screen.getAllByTestId('agents.activity.row.who')[2]).toHaveTextContent('by agent');
-    expect(screen.queryByTestId('agents.activity.rows.older')).toBeNull();
+    // the account audit: by you, by a known agent, by an unknown agent; every row is shown, so no link to its list page
+    await waitFor(() =>
+      expect(screen.getAllByTestId('agents.activity.row.who').map((item) => item.textContent)).toEqual([
+        'by you',
+        'by agent Claude Code',
+        'by agent',
+      ]),
+    );
+    expect(screen.queryByTestId('agents.activity.newest.show-all')).toBeNull();
+    expect(screen.queryByTestId('agents.main.newest.show-all')).toBeNull();
 
     // disconnect one: refused first, then done; the unknown agent's dialog names it so
     fireEvent.click(disconnectIn(items[1]!));
@@ -210,7 +262,7 @@ describe('AgentsSection', () => {
     const label = (id: string, w: World) => sealLabel(w.identity.kemPublic(), id, USER, { name: 'Bot', host: 'Mac' });
     let agents: unknown[] = [];
     const w = await world({
-      'GET /v1/me/agents': () => ({ agents }),
+      'GET /v1/me/agents': (_m, target) => answerOf(agents, target),
       [`DELETE /v1/me/agents/${AGENT}`]: () => ({}),
       'DELETE /v1/me/agents': () => ({ revoked: 1 }),
       'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
@@ -283,7 +335,7 @@ describe('AgentsSection', () => {
     await waitFor(() => expect(release).not.toBeNull());
     act(() => release!());
     await waitFor(() => expect(screen.queryByTestId('agents.dialog')).toBeNull());
-    expect(screen.getAllByTestId('agents.item')).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByTestId('agents.item')).toHaveLength(1));
     await act(async () => {
       fireEvent.click(screen.getByTestId('agents.disconnect-all'));
     });
@@ -293,9 +345,9 @@ describe('AgentsSection', () => {
   it('shows failures with a retry and an empty account audit', async () => {
     let fail = true;
     const w = await world({
-      'GET /v1/me/agents': () => {
+      'GET /v1/me/agents': (_m, target) => {
         if (fail) throw new HubError('unavailable', 503);
-        return { agents: [] };
+        return answerOf([], target);
       },
       'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
     });
@@ -312,7 +364,7 @@ describe('AgentsSection', () => {
     let agents: unknown[] = [];
     const revoked: string[] = [];
     const w = await world({
-      'GET /v1/me/agents': () => ({ agents }),
+      'GET /v1/me/agents': (_m, target) => answerOf(agents, target),
       [`DELETE /v1/me/agents/${AGENT}`]: () => {
         revoked.push(AGENT);
         return {};
@@ -381,7 +433,7 @@ describe('AgentsSection', () => {
   it('shows the history without an orchestrator', async () => {
     let agents: unknown[] = [];
     const w = await world({
-      'GET /v1/me/agents': () => ({ agents }),
+      'GET /v1/me/agents': (_m, target) => answerOf(agents, target),
       'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
     });
     const kem = w.identity.kemPublic();
@@ -408,35 +460,118 @@ describe('AgentsSection', () => {
     expect(screen.queryByTestId('agents.disconnect-all')).toBeNull();
   });
 
-  it('windows a long account audit and pages with the cursor (ADR-086 section 1)', async () => {
-    let answer: (target: string) => unknown = (target) =>
-      target.includes('before=')
-        ? { rows: Array.from({ length: 30 }, (_, i) => auditRow(30 - i)), next_before: null }
-        : { rows: Array.from({ length: 120 }, (_, i) => auditRow(1000 - i)), next_before: 'c1' };
+  it('shows ten agents of each half and ten rows of the audit, with the totals and the links', async () => {
+    let agents: unknown[] = [];
+    const targets: string[] = [];
     const w = await world({
-      'GET /v1/me/agents': () => ({ agents: [] }),
-      'GET /v1/me/audit': (_method, target) => answer(target),
+      'GET /v1/me/agents': (_m, target) => {
+        targets.push(target);
+        return answerOf(agents, target);
+      },
+      'GET /v1/me/audit': (_m, target) => {
+        targets.push(target);
+        return { rows: Array.from({ length: 10 }, (_, i) => auditRow(1000 - i)), next_before: 'c1', total: 412 };
+      },
     });
+    agents = await manyAgents(w);
     mount(w, <AccountCards />);
+    await waitFor(() => expect(screen.getAllByTestId('agents.item')).toHaveLength(20));
+    await waitFor(() => expect(screen.getAllByTestId('agents.activity.row')).toHaveLength(10));
+    const links = ['agents.main.newest', 'agents.history.newest', 'agents.activity.newest'].map((id) =>
+      screen.getByTestId(`${id}.show-all`),
+    );
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['Show all 12', '/settings/agents?state=live'],
+      ['Show all 60', '/settings/agents?state=ended'],
+      ['Show all 412', '/settings/activity'],
+    ]);
+    // nothing past the ten is asked for; the whole list without a parameter is read once for the names of the agents
+    expect(targets.filter((target) => target.includes('?')).every((target) => target.includes('limit=10'))).toBe(true);
+  });
+
+  it('lists every agent on its page, filtered by the hub, and disconnects one there', async () => {
+    let agents: unknown[] = [];
+    const first = '01a1ee56-5e00-7000-8000-000000000000';
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => answerOf(agents, target),
+      [`DELETE /v1/me/agents/${first}`]: () => ({}),
+      'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
+    });
+    agents = await manyAgents(w);
+    mount(w, <AccountCards />, '/settings/agents?state=live');
+    expect(await screen.findByTestId('agents.all.title')).toHaveTextContent('Connected agents');
+    expect(screen.getByTestId('agents.all.back')).toHaveAttribute('href', '/settings');
+    await waitFor(() => expect(screen.getAllByTestId('agents.item')).toHaveLength(12));
+    fireEvent.click(disconnectIn(screen.getAllByTestId('agents.item')[0]!));
+    agents = agents.slice(1);
+    fireEvent.click(screen.getByTestId('agents.dialog.confirm'));
+    await waitFor(() => expect(screen.getAllByTestId('agents.item')).toHaveLength(11));
+    expect(screen.queryByTestId('agents.dialog')).toBeNull();
+  });
+
+  it('shows the earlier agents without a menu, and says so when a page of the list does not load', async () => {
+    let agents: unknown[] = [];
+    let fail = true;
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => {
+        if (fail) throw new HubError('unavailable', 503);
+        return answerOf(agents, target);
+      },
+    });
+    agents = await manyAgents(w);
+    mount(w, <AccountCards />, '/settings/agents?state=ended');
+    expect(await screen.findByTestId('agents.load-failed')).toHaveTextContent('The agents could not be loaded');
+    fail = false;
+    fireEvent.click(screen.getByTestId('agents.retry'));
+    await waitFor(() => expect(screen.getAllByTestId('agents.item').length).toBeGreaterThan(0));
+    toEnd('agents.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('agents.item')).toHaveLength(60));
+    expect(screen.queryByTestId('agents.item.menu.more')).toBeNull();
+  });
+
+  it('lists the whole account audit on its page and reads on with the cursor', async () => {
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => answerOf([], target),
+      'GET /v1/me/audit': (_method, target) =>
+        target.includes('before=')
+          ? { rows: Array.from({ length: 30 }, (_, i) => auditRow(30 - i)), next_before: null, total: 130 }
+          : { rows: Array.from({ length: 100 }, (_, i) => auditRow(1000 - i)), next_before: 'c1', total: 130 },
+    });
+    mount(w, <AccountCards />, '/settings/activity');
     const rows = () => screen.getAllByTestId('agents.activity.row');
-    await waitFor(() => expect(rows()).toHaveLength(100));
-    const list = screen.getByTestId('agents.activity.rows');
-    expect(list.closest('[data-list]')).toHaveAttribute('data-list', 'settings.agents.activity');
-    readOn('agents.activity.rows');
-    expect(rows()).toHaveLength(120);
-    // a page that is still on its way is named at the end of the list
-    const release: { done: () => void } = { done: () => undefined };
-    const first = answer;
-    answer = (target) => new Promise((resolve) => (release.done = () => resolve(first(target))));
-    readOn('agents.activity.rows');
-    await waitFor(() => expect(screen.getByTestId('agents.activity.rows.older')).toHaveTextContent('Loading…'));
-    await act(async () => release.done());
-    await waitFor(() => expect(rows()).toHaveLength(150));
-    expect(screen.queryByTestId('agents.activity.rows.older')).toBeNull();
+    await waitFor(() => expect(rows()).toHaveLength(50));
+    expect(screen.getByTestId('agents.activity.all.rows').closest('[data-list]')).toHaveAttribute(
+      'data-list',
+      'settings.agents.activity',
+    );
+    expect(screen.getByTestId('agents.activity.all.back')).toHaveAttribute('href', '/settings');
+    readOn('agents.activity.all.rows');
+    expect(rows()).toHaveLength(75);
+    readOn('agents.activity.all.rows');
+    expect(rows()).toHaveLength(100);
+    readOn('agents.activity.all.rows');
+    await waitFor(() => expect(rows()).toHaveLength(125));
+  });
+
+  it('says on the page of the account audit that there is none, or that it does not load', async () => {
+    let fail = true;
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => answerOf([], target),
+      'GET /v1/me/audit': () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return { rows: [], next_before: null, total: 0 };
+      },
+    });
+    mount(w, <AccountCards />, '/settings/activity');
+    expect(await screen.findByTestId('agents.activity.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    cleanup();
+    fail = false;
+    mount(w, <AccountCards />, '/settings/activity');
+    expect(await screen.findByTestId('agents.activity.empty')).toHaveTextContent('No security activity yet.');
   });
 
   it('reports an account audit that does not load', async () => {
-    const w = await world({ 'GET /v1/me/agents': () => ({ agents: [] }) });
+    const w = await world({ 'GET /v1/me/agents': (_m, target) => answerOf([], target) });
     mount(w, <AccountCards />, '/settings?agent=other');
     expect(await screen.findByTestId('agents.activity.load-failed')).toHaveAttribute('data-code', 'not_found');
     expect(screen.queryByTestId('agents.hint.other')).toBeNull();

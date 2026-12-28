@@ -321,7 +321,7 @@ describe('SubscriptionCard', () => {
     expect(await screen.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.click(within(used).getByTestId('subuse.save'));
     await screen.findByTestId('subuse.saved');
-    expect('use' in (await hub.opened(A))).toBe(false);
+    expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [] });
     const measured = await screen.findByTestId(`subcard.${A}`);
     fireEvent.click(within(measured).getByTestId('subcard.use.close'));
     choose(measured, 'logout');

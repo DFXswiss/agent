@@ -8,6 +8,7 @@
   "run_id": null,
   "workflow": null,
   "branch": null,
+  "node_id": null,
   "approval": null,
   "passed_over": [
     "checks"

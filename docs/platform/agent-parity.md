@@ -181,7 +181,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: credential-program-login
   - Screen: settings/credentials
-  - Command: `program login --device --mode --request --wait`
+  - Command: `program login --device --email --mode --request --wait`
   - State: done
 - Action: credential-api-key
   - Screen: settings/credentials
@@ -1174,7 +1174,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `platform fleet-series --range --device`
   - State: done
 - Action: platform-github-quota
-  - Screen: screens/home (the chart "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the share left of the hourly quota over the section's period, one named line per App installation and account; ADR-1914)
+  - Screen: screens/home (the section "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the free share of all identities together, one row per App installation and account with the full list `/o/:org/github-quota`, and the free share over the section's period, one named line each; ADR-1914)
   - Command: `github quota [--range]`
   - State: done
 - Action: platform-device-retire

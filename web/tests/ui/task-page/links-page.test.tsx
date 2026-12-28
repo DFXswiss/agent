@@ -116,6 +116,31 @@ describe('the full list of the links of a task', () => {
     expect(await screen.findByTestId('task.links.page.none')).toBeInTheDocument();
   });
 
+  it('keeps a link in the search while only the title of its task cannot be read, says so and reads it again', async () => {
+    const t = await world();
+    // the task itself is known; its title is not
+    putTasks(t.store, [taskRow(t, { task_id: other(1), number: 13 }) as TaskRow]);
+    let fail = true;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      meta(t, 12, other(1), { title: 'Beta payroll' });
+      return { events: [], next_before: null, head: 12 };
+    });
+    t.client.on(LINKS, () => ({ links: [link('a', OTHER), link('b', other(1))], next_before: null, total: 2 }));
+    show(t);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'payroll' } });
+    const failed = await screen.findByTestId('task.links.page.titles-failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    await waitFor(() => expect(items().map((item) => item.dataset.task)).toEqual([other(1)]));
+    fail = false;
+    fireEvent.click(within(failed).getByTestId('task.links.page.titles-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('task.links.page.titles-failed')).toBeNull());
+    await waitFor(() => expect(items()[0]).toHaveTextContent('#13 Beta payroll'));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nowhere' } });
+    expect(await screen.findByTestId('task.links.page.none')).toBeInTheDocument();
+  });
+
   it('takes the failure back once another read brought the linked task', async () => {
     const t = await world();
     t.client.on(`GET /v1/tasks/${other(1)}`, () => {

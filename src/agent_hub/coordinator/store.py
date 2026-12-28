@@ -88,7 +88,7 @@ import psycopg
 
 from agent_hub import personwaits
 from agent_hub.autofix import store as autofix
-from agent_hub.automerge import hubfacts, reads
+from agent_hub.automerge import check_details, hubfacts, ignores, reads
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
@@ -1181,6 +1181,7 @@ def _facts_of(
         mergeable=merge,
         ci=ci,
         rows_open=kept is not None and kept.get(checks.LIGHT_ALONE) is not None,
+        refused=ignores.refused(((kept or {}).get(check_details.KEY) or {}).get(ignores.KEY)),
         review1=reviews.get(1),
         review2=reviews.get(2),
         turn_ended=turn_ended,
@@ -2074,7 +2075,8 @@ def _behind(item: Decision) -> machine.State:
     order = item.after.order
     if order is None or not order.leads or item.before.waiting or order.kind == machine.HAND_BACK:
         return item.before  # a job of its own that still waits for its delivery is the reason itself
-    return replace(item.before, wait_reason=machine.OTHER_JOB, wait_code=None, wait_read=(), silent_since=None)
+    own = replace(item.before, wait_reason=machine.OTHER_JOB, wait_code=None, wait_read=(), wait_until=None)
+    return replace(own, silent_since=None)
 
 
 @dataclass(frozen=True)

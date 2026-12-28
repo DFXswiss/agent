@@ -1,0 +1,54 @@
+{
+  "period": "five_hour",
+  "subscriptions": [],
+  "people": [
+    {
+      "user_id": "0193000b-0000-7000-8000-00000000000b",
+      "requests": 4,
+      "input_tokens": 400,
+      "output_tokens": 0,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "tokens": 400,
+      "sessions": 2,
+      "quota_percent": 60.0,
+      "quota_share": 0.6,
+      "token_share": 0.6666666666666666,
+      "subscriptions": [
+        {
+          "subscription_id": "01930050-0000-7000-8000-000000000050",
+          "tokens": 300,
+          "token_share": 0.75,
+          "estimated_percent": 30.0
+        },
+        {
+          "subscription_id": "01930052-0000-7000-8000-000000000052",
+          "address": {
+            "sealed": {
+              "org_id": "01930000-0000-7000-8000-0000000000a1",
+              "epoch": 3,
+              "sealed": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            }
+          },
+          "tokens": 100,
+          "token_share": 0.5,
+          "estimated_percent": 30.0
+        }
+      ],
+      "subscriptions_total": 12
+    }
+  ],
+  "subscriptions_total": 14,
+  "subscriptions_unused": 2,
+  "people_total": {
+    "people": 3,
+    "requests": 6,
+    "input_tokens": 600,
+    "output_tokens": 0,
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 0,
+    "tokens": 600,
+    "sessions": 4,
+    "quota_percent": 100.0
+  }
+}

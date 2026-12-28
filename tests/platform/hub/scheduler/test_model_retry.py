@@ -342,7 +342,7 @@ def test_a_further_subscription_that_arrived_counts_only_when_it_serves_the_task
     lacking(desk, case, first)
     desk.hub.clock.advance(1)
     desk.transition(first, "failed", case.reason, device=on)
-    expected = [("failed", None), ("requested", REASON)] if walked(case, release) else [("failed", None)]
+    expected = [("failed", None), ("requested", REASON)] if walked(release) else [("failed", None)]
     assert [(state, reason) for _, state, _, reason in mains(desk, task)] == expected
 
 

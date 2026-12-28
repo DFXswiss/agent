@@ -41,6 +41,8 @@ export class VaultHub {
   readonly rows = new Map<string, Row>();
   readonly puts: { id: string; body: Record<string, unknown> }[] = [];
   readonly writes: { method: string; target: string; body: unknown }[] = [];
+  /** The targets of the list requests, in their order. */
+  readonly lists: string[] = [];
   failPut: HubError[] = [];
   failList: HubError | null = null;
   pageSize = 200;
@@ -87,14 +89,16 @@ export class VaultHub {
   }
 
   list(target: string) {
+    this.lists.push(target);
     if (this.failList !== null) throw this.failList;
     const query = new URLSearchParams(target.split('?')[1]);
     const all = [...this.rows.entries()].filter(
       ([, row]) => row.scope === query.get('scope') && row.scopeId === query.get('scope_id'),
     );
     const start = query.has('before') ? Number(query.get('before')) : 0;
-    const page = all.slice(start, start + this.pageSize);
-    const next = start + this.pageSize < all.length ? String(start + this.pageSize) : null;
+    const end = start + Math.min(this.pageSize, Number(query.get('limit') ?? this.pageSize));
+    const page = all.slice(start, end);
+    const next = end < all.length ? String(end) : null;
     return {
       items: page.map(([id, row]) => this.meta(id, row)),
       next_before: this.loopCursor ? '0' : next,

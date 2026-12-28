@@ -2,7 +2,7 @@
 // release with workgroup names), add with a taken name refused, change with the write-only password, release to
 // workgroups, the check on a device (valid, invalid, failed, refused, read error), delete with one confirmation, a
 // record that does not open, load failures – and that no password reaches the DOM.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
@@ -11,7 +11,9 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { setProfile } from '../../src/core/store/slices/me';
 import { noteResponse } from '../../src/core/store/slices/requests';
 import { section } from '../../src/ui/settings/sections/mailboxes';
+import { MailboxesScreen } from '../../src/ui/settings/sections/mailboxes/MailboxesScreen';
 import { MailboxesSection } from '../../src/ui/settings/sections/mailboxes/MailboxesView';
+import { MailboxWorkgroupsScreen } from '../../src/ui/settings/sections/mailboxes/MailboxWorkgroupsScreen';
 import type { CredWorld } from '../core/credentials/world';
 import { A, B, body, type MailHub, PASSWORD, providerBody, WG2, world } from '../core/credentials/mail-hub';
 import { mount } from './chat-world';
@@ -123,6 +125,12 @@ async function page(options: { seed?: (hub: MailHub, t: CredWorld) => Promise<vo
   const d = device(t);
   mount(t, [{ path: '/s', element: <MailboxesSection /> }], '/s');
   return { t, hub, d };
+}
+
+/** Twelve mailboxes `box-0` to `box-11`. */
+async function twelve(hub: MailHub): Promise<void> {
+  for (let n = 0; n < 12; n += 1)
+    await hub.add(`0190f000-0000-7000-8000-0000000002${10 + n}`, body({ name: `box-${n}` }));
 }
 
 const noPassword = () => expect(document.body.innerHTML).not.toContain(PASSWORD);
@@ -343,6 +351,53 @@ describe('MailboxesSection', () => {
     fireEvent.click(within(card).getByTestId('mbcard.remove'));
     fireEvent.click(await screen.findByTestId('mbcard.remove.yes'));
     await waitFor(() => expect(hub.rows.size).toBe(0));
+  });
+
+  it('shows ten of more, leads to the page of all, and refuses a name one of the others has', async () => {
+    const { hub } = await page({ seed: (h) => twelve(h) });
+    expect(await screen.findAllByTestId(/^mbcard\.[0-9a-f-]{36}$/)).toHaveLength(10);
+    const all = screen.getByTestId('mailboxes.newest.show-all');
+    expect(all).toHaveAttribute('href', '/settings/connections/mailboxes');
+    expect(all).toHaveTextContent('12');
+    fireEvent.click(screen.getByTestId('mailboxes.add'));
+    fill({ ...FULL, name: 'box-11' });
+    expect(screen.queryByTestId('mbform.name.taken')).toBeNull();
+    fireEvent.click(screen.getByTestId('mbform.save'));
+    expect(await screen.findByTestId('mbform.name.taken')).toBeVisible();
+    expect(screen.getByTestId('mbform.save')).toBeDisabled();
+    expect(hub.puts).toEqual([]);
+    fill({ name: 'box-12' });
+    fireEvent.click(screen.getByTestId('mbform.save'));
+    await waitFor(() => expect(hub.puts).toHaveLength(1));
+  });
+
+  it('shows every mailbox on its list page, where the search finds one', async () => {
+    const { t, hub } = await world();
+    await twelve(hub);
+    mount(t, [{ path: '/m', element: <MailboxesScreen /> }], '/m');
+    expect(await screen.findAllByTestId(/^mbcard\.[0-9a-f-]{36}$/)).toHaveLength(12);
+    expect(screen.getByTestId('mailboxes.all.back')).toHaveAttribute('href', '/settings/connections');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'box-11' } });
+    await waitFor(() => expect(screen.getAllByTestId(/^mbcard\.[0-9a-f-]{36}$/)).toHaveLength(1));
+  });
+
+  it('names ten workgroups of a release and leads to the page of all of them', async () => {
+    const wgs = Array.from({ length: 12 }, (_, n) => `0190f000-0000-7000-8000-0000000001${10 + n}`);
+    const { t } = await page({ seed: (h) => h.add(A, body({ name: 'signin', use: { wgs } }), { use: { wgs } }) });
+    const card = await screen.findByTestId(`mbcard.${A}`);
+    expect(within(card).getAllByTestId(/^mbcard\.released\.0190/)).toHaveLength(10);
+    expect(within(card).getByTestId('mbcard.released.show-all')).toHaveAttribute(
+      'href',
+      `/settings/connections/mailboxes/workgroups?mailbox=${A}`,
+    );
+    cleanup();
+    mount(t, [{ path: '/w', element: <MailboxWorkgroupsScreen /> }], `/w?mailbox=${A}`);
+    const rows = await screen.findByTestId('mailboxes.workgroups.rows');
+    expect(within(rows).getAllByRole('listitem')).toHaveLength(12);
+    expect(screen.getByTestId('mailboxes.workgroups.intro')).toHaveTextContent('signin');
+    cleanup();
+    mount(t, [{ path: '/w', element: <MailboxWorkgroupsScreen /> }], `/w?mailbox=${B}`);
+    expect(await screen.findByTestId('mailboxes.failed')).toHaveAttribute('data-code', 'not_found');
   });
 
   it('reports a failed load and loads again', async () => {

@@ -431,6 +431,41 @@ describe('the lists of the one page with more than ten entries', () => {
     await waitFor(() => expect(screen.getByTestId('pulls.all.count')).toHaveTextContent(/^1 of 12 entries$/));
   }, 30_000);
 
+  it('orders the merged ones by the address once every page is read, never a part of the list', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    // newest first, as the hub answers: one per page
+    const items = await Promise.all(
+      [3, 2, 1].map(async (number) => ({
+        ...(await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number }, outcome: 'merged' })),
+        person_id: t.me.id,
+        created_at: `2026-11-2${number}T12:00:00.000Z`,
+      })),
+    );
+    const held: { last?: () => void } = {};
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, async (_body, target) => {
+      const at = Number(queryIn(target).get('cursor') ?? 0);
+      if (at === 2) await new Promise<void>((resolve) => (held.last = resolve));
+      return { items: [items[at]], next_cursor: at < 2 ? String(at + 1) : null, total: 3 };
+    });
+    switches(t, true);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/w/${t.wg}/pulls/obligations`);
+    const order = () => screen.getAllByTestId('pulls.item').map((item) => item.dataset.pull);
+    const sort = await screen.findByTestId('pulls.obligations.sort');
+    expect(within(sort).getAllByRole('option')).toHaveLength(2);
+    await waitFor(() => expect(order()).toEqual(['Org/App#3']));
+    // the hub's order reads no further page by itself
+    expect(linkReads(t)).toHaveLength(1);
+    fireEvent.change(sort, { target: { value: 'oldest' } });
+    await waitFor(() => expect(router.state.location.search).toBe('?sort=oldest'));
+    await waitFor(() => expect(held.last).toBeDefined());
+    expect(order()).toEqual(['Org/App#3', 'Org/App#2']);
+    act(() => held.last!());
+    await waitFor(() => expect(order()).toEqual(['Org/App#1', 'Org/App#2', 'Org/App#3']));
+    // the order is the page's: the hub takes none for this list
+    expect(linkReads(t).every((call) => !queryIn(call.target).has('sort'))).toBe(true);
+  });
+
   it('shows ten entries without a link when there are no more', async () => {
     const t = await taskWorld();
     await many(t, 10);

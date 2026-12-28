@@ -70,6 +70,7 @@
     "conditions": [
       "checks_red",
       "failed: platform-static"
-    ]
+    ],
+    "node_id": "PR_kwDOexample41"
   }
 }

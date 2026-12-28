@@ -23,7 +23,7 @@ export async function sealRelease(context: RequestsContext, signed: Signed): Pro
     method: 'merge',
   };
   const approval = { text, signature: signed.signature, key: b64uEncode(signed.key.point) };
-  const sealed = await sealAct(context, { wg: signed.wg }, order, approval);
+  const sealed = await sealAct(context, { wg: signed.wg }, order, { node: signed.own.node_id, approval });
   if (sealed === null) throw new RequestError('no_device');
   return sealed;
 }

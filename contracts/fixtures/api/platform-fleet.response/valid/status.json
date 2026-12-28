@@ -117,9 +117,15 @@
       },
       "load_use": {
         "pct": 93,
+        "free_pct": 7,
         "binding": "memory",
         "measured_at": "2026-12-01T21:21:55.000Z",
         "fresh": true
+      },
+      "free_shares": {
+        "cpu": 0.6,
+        "memory": null,
+        "disk": null
       },
       "group_counts": {
         "agent": 0,
@@ -149,9 +155,17 @@
       "restricted": 1,
       "offline": 1
     },
+    "usable": 1,
     "vms": 0,
     "memory_alarms": 0,
     "active_vms": 0,
     "active_sessions": 0
+  },
+  "free": {
+    "pct": 7,
+    "ts": "2026-12-01T21:15:00.000Z",
+    "devices": 1,
+    "measured": 1,
+    "cores": 12
   }
 }

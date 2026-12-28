@@ -158,6 +158,7 @@ LISTED = {
         "tests/platform/test_modes_no_default.py",
         "tests/platform/test_moved_target_rule.py",
         "tests/platform/test_no_code_copies.py",
+        "tests/platform/test_page_times.py",
         "tests/platform/test_passkey_free_accounts.py",
         "tests/platform/test_prerequisites.py",
         "tests/platform/test_pytest_shard.py::test_the_committed_table",

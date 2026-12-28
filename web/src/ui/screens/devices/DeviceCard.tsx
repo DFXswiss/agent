@@ -62,9 +62,11 @@ export interface CardContext {
   /** The card is the device's detail (the dialog the device table opens, titled by the device's name): no name line of
    *  its own; its actions are the same menu as the table's row. */
   readonly detail?: boolean;
+  /** The page of the device: the first VMs always follow the card, which has no drill-down to them of its own. */
+  readonly whole?: boolean;
 }
 
-/** The card of a device as a row of the page's windowed list (its VMs follow it while it is open). */
+/** The card of a device as a row of its detail (its VMs follow it while it is open). */
 export interface CardRow {
   readonly kind: 'card';
   readonly key: string;
@@ -323,9 +325,11 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
       </p>
       {card.count !== null && (
         <div className="flex flex-wrap gap-2">
-          <Toggle open={card.open} onToggle={() => flip(vmsKey(row.id))} testId="devices.item.vms-toggle">
-            {t('device-card.vms', { count: card.count })}
-          </Toggle>
+          {context.whole !== true && (
+            <Toggle open={card.open} onToggle={() => flip(vmsKey(row.id))} testId="devices.item.vms-toggle">
+              {t('device-card.vms', { count: card.count })}
+            </Toggle>
+          )}
           <Charts kind="device" id={row.id} open={card.charts} />
         </div>
       )}

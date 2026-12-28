@@ -237,6 +237,7 @@
   "tree.found.ignore_task_closed": "Ignorierter Testlauf: die genannte Aufgabe ist geschlossen oder existiert nicht",
   "tree.found.ignore_own_task": "Ignorierter Testlauf: der Eintrag nennt die eigene Aufgabe, der die Reparatur nicht zugewiesen ist",
   "tree.found.ignore_unread": "Ignorierte Testläufe: dieser Eintrag ist nicht lesbar",
+  "tree.found.notice_missing": "Eine Migration ändert sich, oder die Liste der geänderten Dateien ist vielleicht gekürzt: der sichtbare Text des Pull Requests braucht die Zeile ⚠️ 🗄️ Attention: database change",
   "tree.found.check_skipped": "Übersprungen",
   "tree.found.check_cancelled": "Abgebrochen, ohne Ergebnis",
   "tree.found.check_timed_out": "Vom Zeitlimit gestoppt, ohne Ergebnis",
