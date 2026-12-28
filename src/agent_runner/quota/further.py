@@ -344,10 +344,8 @@ class FurtherPoller(OwnLogins):
             return item
         if wanted is not None and wanted.cause == need.LOGIN_INCOMPLETE:
             read = await need.reread(self.context, item, now)
-            if read is None:
-                return item
-            if not read[1].empty:
-                return self.stored_again(*read)
+            if read is None or not read[1].empty:
+                return item if read is None else self.stored_again(*read)
         if wanted is not None:
             base = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
             if not await self.enqueue(item, {**base, "fetched_at": time_text(now), "need": wanted.body()}):
