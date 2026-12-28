@@ -292,9 +292,9 @@ section); `features.json` holds the current values. Where it was never on, an or
 that volume cannot occur. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
 """Once the real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md).
-`GET /v1/config` still names it and `features.json` holds its values, but nothing reads it any more: the hub serves the physical RAM of the sample, `disk_free_bytes` and the disk sums of
-`hardware_total` whatever the switch, and the fleet page shows them whatever it (06-web.md section 7.6). No route is
-behind it."""
+`GET /v1/config` still names it and `features.json` holds its values, but nothing reads it any more: the hub serves
+the physical RAM of the sample, `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch says, and
+the fleet page shows them whatever it says (06-web.md section 7.6). No route is behind it."""
 HEAD_READ_INSTALLATION = "head_read_installation"
 """An organization authorizes one more installation of the same App, on another GitHub account, for the branch head
 read of the central builds alone (ADR-1778 section 9, `agent_hub.dfx_app.provider`, "Head read installation"): the
