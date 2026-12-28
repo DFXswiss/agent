@@ -29,13 +29,17 @@ Status: Accepted (2026-12-27).
    A table written by hand elsewhere, keyed by kind, stays a finding even when it is complete today: a third kind would be missing in it.
 3. **The check.**
    `scripts/subscription_kinds.py` scans `src/agent_hub`, `src/agent_runner`, `src/agent_platform`, `src/agent_guest`, `web/src` and the schemas and lists of `contracts/`.
-   It finds a kind in a string, in SQL text, in a catalog key or as an object key, and a kind put together from its parts, in an f-string or a template, with `+`, `%` or `format`.
+   It finds a kind in a string, in SQL text, in a catalog key or as an object key, and a kind put together from its parts, in an f-string or a template, with `+`, `+=`, `%` or `format`.
+   Its ending may be a constant, also an imported one, and what stands inside a call, a list or another operator is judged by itself.
    It finds a constant or alias that holds some but not all kinds, through imports, and a lookup in a constant table with constant keys (`CREDENTIAL_KINDS[OPENAI]["subscription"]`); and a comparison with the family, program or agent name of some kinds.
    The ending counts as a whole word in each of these forms: `_subscriptions` is none.
    In Python a name means what the nearest scope binds: a parameter, a variable of a function or a loop hides the constant of the same name, and an import inside a function holds there alone.
    In a contract a description, a list of values, a constant value, a pattern, a default or a field name is a finding when it names some of the kinds and not all.
-   A list that names every kind is none, also when the branches of a schema (`oneOf`) share it out.
+   A list that names every kind is none, also when the branches of a schema (`oneOf`, `anyOf`) share it out.
+   The conditions of `allOf` all apply, so each is read by itself.
    In a script the expressions of a template (`${...}`) are read like any other code.
+   One reader goes through each file of `web/src` once and keeps a stack of what is open, so it tells texts, nested templates, comments, regular expressions and the contents of elements apart.
+   A file it cannot read to the end fails the check with the line and the reason, on every branch: nothing behind that place would be found.
    The table may be wrapped by `dict` or `MappingProxyType` or joined with `|` or `**`.
    It also finds the codes `first_program…`, `second_program…`, `program_record…` and `org_program…`, and the texts "first program", "second program" and "program record" in English and German.
    It finds the name of one provider as a fixed value as well: in a list of allowed values (`Literal`, a union of texts, the choices of a command), as a default (of an argument, a class field, an option, a lookup, `or`, a conditional expression) and, in the web, as a field (`provider: 'claude'`).
@@ -56,7 +60,7 @@ Status: Accepted (2026-12-27).
    The reason: develop moves every few minutes, and with the list alone two pull requests that pass one by one would turn develop, and with it every other branch, red as soon as one adds a place another one's list does not know.
    On develop itself the merge base is the head, so nothing of this fails there; the pull request that added a place failed before its merge.
    The base is read by the scan of the branch with the registry of the base, so a finer scan adds no finding of the branch, and a newly registered kind makes the lists that leave it out findings of the branch that registers it.
-   A renamed file is compared with its old name.
+   A renamed file is compared with its old name, and its places count under the new one alone.
    In GitHub Actions the checkout is shallow, so the script fetches develop's history there first, without file contents, as `scripts/runner_raises.py` does.
    The base is always the remote-tracking reference (`refs/remotes/origin/develop`), never a branch or a tag of that name.
    Each git command that may fetch, the listing of files and the comparison of renamed files included, may take 60 s.
@@ -79,7 +83,7 @@ Status: Accepted (2026-12-27).
 6. **It runs in `make platform-lint`.**
    The light consistency tests have no planned second left (`PLANNED_SECONDS` of `tests/platform/test_light_consistency.py`), and the lint runs beside the type check on every pull request, as the checks of migrations and Markdown do.
    The platform check `static` of `.agent/ci.json` starts for a change of any folder the script reads (`AREAS`), so also for one of `web/src` or `contracts` alone (`STATIC_PATHS` of `scripts/agent_ci_check.py`).
-   A run takes about 15 s on one core, and about twice that when a place stands above the list, because only then the code of the merge base is read.
+   A run takes about 15 s on one core, and about twice that when a place stands above the list or the branch changes the script, because only then the code of the merge base is read, once.
 7. **The suites run for every kind.**
    A test takes `subscription_kind` through `each_kind` of `tests/platform/kind_cases.py`.
    Where the code does not treat every kind alike yet, the other kinds are strict expected failures that name who repairs it; the repair makes them pass, which fails the run until the exception is deleted.
@@ -103,7 +107,9 @@ A test proves both with a made-up kind (`test_a_third_provider_in_the_registry_i
 The review looks for these:
 
 - a difference behind a flag or a parameter (`program=True`), a value of a column that means one kind without its name (`source = 'program'`), or a missing value that means the first program;
-- a kind joined by a call (`"_".join((family, "subscription"))`, in the web `family.concat('_subscription')`), and a name of the web that hides an imported constant: the check takes it for the constant;
+- a kind joined by a call (`"_".join((family, "subscription"))`, in the web `family.concat('_subscription')`) or filled in whole (`"%s%s" % (family, ENDING)`);
+- a kind whose ending the check does not follow: one in a local variable, a choice (`ENDING if new else ""`) or, in the web, behind a namespace (`names.ENDING`), and one cut elsewhere (`family + "_" + WORD`) in a file that shows no other word of the topic;
+- a name of the web that hides an imported constant: the check takes it for the constant;
 - a kind held in an attribute of an object, read from the database or put together from parts that are not constants;
 - a lookup by a call (`CREDENTIAL_KINDS.get(family)`), one in a table made of keywords or pairs (`dict(first=...)`) and one in a table of the web (`KINDS['claude']`);
 - in the web a comparison through a local variable that holds the name of a provider, and a question to a set or a position (`NAMES.has(family)`, `NAMES.indexOf(family)`); `NAMES.includes(family)` is found;

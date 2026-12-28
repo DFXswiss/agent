@@ -4618,7 +4618,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      A technical difference between providers, for example in the way a login runs, stands behind the same commands, routes, states and screens.
   3. **Older sentences.**
      A sentence of an older decision record that states a difference is superseded; the change that removes the difference amends it.
-- **Grundlage:** Anweisung des Auftraggebers vom 2026-12-27.
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-27: „gpt abos müssen mit claude abos gleichberechtigt sein“ und „stell sicher dass es keinen unterschied gibt!“
 - **Bezug:** Extends the amendment of 2026-12-14 to [E-81](#e-81) from the agent program to its subscriptions.
   Keeps [E-31](#e-31) and [E-95](#e-95) (every subscription signs in centrally, and only the central executor measures and renews it), for all of them alike.
 - **Umsetzung:** offen – [ADR-3383](adr/3383-one-registry-names-the-subscription-kinds.md), pull request #3383: one registry names the kinds of subscriptions, and a check finds every place that treats one apart.

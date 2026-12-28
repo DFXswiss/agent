@@ -221,7 +221,7 @@ def test_a_rule_of_a_contract_for_some_kinds_is_found_and_a_complete_enumeration
     start = "contracts/api/a.json: "
     assert [place.removeprefix(start) for place in found(tmp_path)] == [
         "title | text | program record",
-        "allOf.*.if.properties.kind.enum | kind | claude_subscription",
+        "allOf.0.if.properties.kind.enum | kind | claude_subscription",
         "properties.account.description | kind | claude_subscription",
         "properties.one.enum | kind | openai_subscription",
         "properties.family.enum | value | claude",
@@ -254,6 +254,28 @@ def test_a_rule_of_a_contract_for_some_kinds_is_found_and_a_complete_enumeration
     # a contract that is a plain list or text
     tree(tmp_path, {"contracts/api/a.json": '["claude_subscription"]', "contracts/api/b.json": '"codex"'})
     assert found(tmp_path) == [f"{start}* | kind | claude_subscription"]
+
+
+def test_only_the_branches_of_one_choice_share_an_enumeration_out(tmp_path: Path) -> None:
+    kinds = [FIRST["kind"], SECOND["kind"]]
+    rules = [{"properties": {"kind": {"const": kind}}} for kind in kinds]
+    schema = {
+        "one": {"oneOf": rules},
+        "any": {"anyOf": rules},
+        "all": {"allOf": rules},
+        "deep": {"allOf": [{"oneOf": rules}, {"if": rules[1]}]},
+        "tuple": {"prefixItems": [{"const": kind} for kind in kinds]},
+        "names": kinds,
+    }
+    tree(tmp_path, {"contracts/api/a.json": json.dumps(schema)})
+    start = "contracts/api/a.json: "
+    assert [place.removeprefix(start) for place in found(tmp_path)] == [
+        "all.allOf.0.properties.kind.enum | kind | claude_subscription",
+        "all.allOf.1.properties.kind.enum | kind | openai_subscription",
+        "deep.allOf.1.if.properties.kind.enum | kind | openai_subscription",
+        "tuple.prefixItems.0.enum | kind | claude_subscription",
+        "tuple.prefixItems.1.enum | kind | openai_subscription",
+    ]
 
 
 # --- Python -----------------------------------------------------------------------------------------------------------
@@ -329,6 +351,51 @@ def use(kind: str) -> bool:
         *["built | built | _subscription"] * 9,
         "use | alias | JOINED",
     ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'root / f"{family}_subscription.json"',
+        'KINDS | {f"{family}_subscription"}',
+        '"x" + quote(family + "_subscription")',
+        '"x" + [family + "_subscription"][0]',
+        '"x" + (f"{family}_subscription" if family else "")',
+        'f"x{quote(family + ENDING)}"',
+        "f\"{family:{family + '_subscription'}}\"",
+        '-(family + "_subscription")',
+        '("x" + family) * len(family + "_subscription")',
+    ],
+)
+def test_a_kind_below_another_operator_or_a_call_is_judged_by_itself(tmp_path: Path, text: str) -> None:
+    """What stands inside a gap of a joined text is read by nobody else."""
+    code = f'ENDING = "_subscription"\n\n\ndef use(root: object, family: str) -> object:\n    return {text}\n'
+    assert python(tmp_path, code) == ["use | built | _subscription"]
+
+
+def test_an_imported_ending_and_a_text_that_goes_on_are_found(tmp_path: Path) -> None:
+    ending = 'ENDING = "_subscription"\n'
+    middle = "from agent_hub.names import ENDING as LAST\n"
+    code = """
+from agent_hub import names
+from agent_hub.middle import LAST
+
+
+def use(family: str, count: int) -> str:
+    yield family + LAST
+    yield f"{family}{names.ENDING}"
+    family += LAST
+    family += "_sub" + "scription"
+    family += f"{count}_subscription"
+    count += 1
+    count -= 1
+    family += "_subscriptions"
+    count -= len(family + LAST)
+    path /= f"{family}_subscription.json"
+    kinds |= {family + LAST}
+    kinds -= family + "_subscription"
+"""
+    assert python(tmp_path, code, names=ending, middle=middle) == ["use | built | _subscription"] * 9
 
 
 def test_a_name_bound_nearer_hides_the_constant(tmp_path: Path) -> None:
@@ -648,7 +715,7 @@ export const ONE = 'claude_subscription';
 export const ALL: readonly string[] = ['claude_subscription', 'openai_subscription'];
 export const FAMILY = 'openai';
 export const make = (name: string) => name === ONE;
-export const open = { a: 1
+export const open = { a: 1 }
 """
     code = """import { ALL, FAMILY, ONE as MINE, make } from './names';
 import * as names from './names';
@@ -710,9 +777,106 @@ export const after = (kind: string) => `${kind}` || kind === ONE;
             "after | alias | ONE",
         ]
     )
-    # a template or an expression that never ends, and an empty one
-    assert script(tmp_path, "const x = 'claude'; const y = `a${b") == []
-    assert script(tmp_path, "const x = 'claude'; const y = `a${}`; const z = `\\") == []
+    # an empty expression
+    assert script(tmp_path, "const x = 'claude'; const y = `a${}`;") == []
+
+
+def problem(text: str, elements: bool = False) -> str:
+    return str(TOOL.Reader(text, elements).problem)
+
+
+HIDING = {
+    "a template in a template with a comment sign": "const u = `${on ? `https://${host}` : ''}`;",
+    "a backtick in a regular expression": "const u = text.replace(/`/g, '');",
+    "a quote in a regular expression": "const u = [/['\"`]/, !/'/.test(a), a! / 2 / 1];",
+    "a regular expression behind a head": "if (a) /`/.test(a);",
+    "a regular expression behind a word": "function f() { return /`/; }",
+    "a regular expression behind a block": "{ a; }\n/[/`]\\//.test(a);",
+    "a division": "const u = (a) / 2 + b[0] / 2 + c++ / 2 + d.in / 2 + 1.5 / 2; // it's `",
+    "a comment in an expression": "const u = `${/* ` ' */ a}\\`$`;",
+    "a comment of several lines": "/* it's\n// ` */",
+    "a quote in a quote": "const u = \"it's `\" + '\\'`';",
+}
+
+
+@pytest.mark.parametrize("code", HIDING.values(), ids=HIDING.keys())
+def test_no_sign_ends_the_reading_of_a_script(tmp_path: Path, code: str) -> None:
+    """A reader that takes one sign for another reads the code behind it as a text and finds nothing there."""
+    below = "\nexport const below = (kind: string) => kind === 'claude_subscription' || kind === ONE;\n"
+    text = "import { ONE } from './names';\n" + code + below
+    names = "export const ONE = 'claude_subscription';\n"
+    assert problem(text) == ""
+    assert script(tmp_path, text, names=names) == [
+        "below | kind | claude_subscription",
+        "below | alias | ONE",
+    ]
+
+
+def test_the_contents_of_an_element_are_no_code(tmp_path: Path) -> None:
+    code = """import { ONE } from './names';
+const same = <T,>(a: T, b: T) => a < b;
+const kept = <T extends string>(a: T) => a;
+type Of = <T>(value: T) => T;
+const page = (
+  <>
+    <Card<Row, 'a' | 'b', Array<string>> title='a "b" \\' note="it's
+    `" {...rest} /* ` */ look={<b />}>
+      Don't `read` https://example.org // as code {/* it's */} {on && <i>{`${ONE}`}</i>} > 1
+    </Card>
+    <Names.Provider value={ONE}>{(a) => a}</Names.Provider>
+    <a>(x)</a >
+  </>
+);
+export const below = ONE;
+"""
+    tree(tmp_path, {"web/src/rule.tsx": code, "web/src/names.ts": "export const ONE = 'claude_subscription';\n"})
+    assert problem(code, elements=True) == ""
+    assert [place for place in found(tmp_path) if "rule" in place] == [
+        "web/src/rule.tsx: page | alias | ONE",
+        "web/src/rule.tsx: below | alias | ONE",
+        "web/src/rule.tsx: page | alias | ONE",
+    ]
+    # `<string>value` of a plain script is a type and begins no element
+    assert problem("const a = <string>b; const c = d < e;") == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("const a = `a${b", "line 1: ${ has no end"),
+        ("\nconst a = `a${b}", "line 2: ` has no end"),
+        ("const a = `\\", "line 1: ` has no end"),
+        ("const a = 'b", "line 1: ' has no end"),
+        ("a\n/* b", "line 2: /* has no end"),
+        ("const a = /b", "line 1: the regular expression has no end"),
+        ("const a = { b: 1", "line 1: { has no end"),
+        ("a(b]", "line 1: ] closes nothing"),
+        ("} const a = 1", "line 1: } closes nothing"),
+        ("const a = <p>b", "line 1: > has no end"),
+        ("const a = <p b", "line 1: < has no end"),
+        ("const a = <p>b</i>", "line 1: <p> is closed by </i>"),
+        ("const a = <p>b < c</p>", "line 1: < begins no element"),
+    ],
+)
+def test_a_script_that_is_not_read_to_its_end_fails_the_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, why: str
+) -> None:
+    source = "web/src/rule.tsx"
+    # also one that names nothing of the topic, and one the merge base has already
+    develop(tmp_path, {source: text})
+    failed = (1, f"{source}: {why}: this check cannot read the file to its end\n")
+    assert check(tmp_path, capsys) == failed
+    assert check(tmp_path, capsys, "--all") == failed
+    write(tmp_path, {source: f"const kind = 'claude_subscription';\n{text}"})
+    code, output = check(tmp_path, capsys)
+    assert (code, output.count("cannot read the file")) == (1, 1)
+
+
+def test_every_script_of_the_web_is_read_to_its_end() -> None:
+    files = TOOL.read_tree(TOOL.ROOT)
+    texts = {name: data.decode() for name, data in files.items() if name.startswith("web/src/")}
+    assert sum(name.endswith((".ts", ".tsx")) for name in texts) > 1000
+    assert TOOL.unread(texts, {}) == []
 
 
 def test_a_kind_joined_from_its_parts_is_found_in_a_script(tmp_path: Path) -> None:
@@ -740,6 +904,31 @@ export const use = (kind: string) => kind === JOINED;
         *["built | built | _subscription"] * 4,
         "use | alias | JOINED",
     ]
+
+
+def test_an_imported_ending_and_a_text_that_goes_on_are_found_in_a_script(tmp_path: Path) -> None:
+    code = """import { LAST } from './middle';
+const WHOLE = `${'claude'}${LAST}`;
+export const use = (family: string, count: number) => {
+  family += LAST;
+  family += '_sub' + 'scription';
+  count += 1;
+  return [
+    family + LAST,
+    `${family}${LAST}`,
+    `${family}${`_sub${'scription'}`}`,
+    'x' + `${family}${LAST}`,
+    `${family}${names.LAST}${read(family)}`,
+    `${family}${LAST}s`,
+    WHOLE,
+  ];
+};
+"""
+    names = "export const ENDING = '_subscription';\n"
+    middle = "export { ENDING as LAST } from './names';\n"
+    assert sorted(script(tmp_path, code, names=names, middle=middle)) == sorted(
+        ["WHOLE | built | _subscription", *["use | built | _subscription"] * 6, "use | alias | WHOLE"]
+    )
 
 
 def test_a_provider_as_a_key_a_type_a_field_or_a_default_of_a_script_is_found(tmp_path: Path) -> None:
@@ -778,9 +967,17 @@ const node = <Card look="claude" />;
     # a table that is complete for two kinds is a finding as soon as there is a third
     tree(tmp_path, {}, FIRST, SECOND, THIRD)
     assert "web/src/rule.ts: WHOLE | provider | claude,openai" in found(tmp_path)
-    # an open brace and a file that ends early are read as well
-    assert script(tmp_path, "} const x = { claude: 1") == []
+    # a file that ends early
     assert script(tmp_path, "type X = 'claude' |") == []
+
+
+def test_a_list_asked_where_it_is_written_is_found_in_every_form(tmp_path: Path) -> None:
+    code = """export const one = (a: string) => ['claude', 'x'].includes(a);
+export const two = (a: string) => (['claude', 'x'] as const).includes(a);
+export const three = (a: string) => ['[', b[0], 'claude'].includes(a);
+export const all = (a: string) => ['claude', 'openai'].includes(a) || ['claude'].map(a);
+"""
+    assert script(tmp_path, code) == [f"{name} | provider | claude" for name in ("one", "two", "three")]
 
 
 def test_a_relative_import_is_resolved_like_the_compiler(tmp_path: Path) -> None:
@@ -1082,6 +1279,47 @@ def test_a_wider_check_may_list_what_the_base_holds_and_nothing_else(
     new = path.with_name(TOOL.entry_name("src/agent_hub/new.py"))
     TOOL.write_entry(new, {"source": "src/agent_hub/new.py", "why": "new", "found": {"kind": 1}})
     assert check(tmp_path, capsys) == (1, grown("all files: kind 3, 2"))
+
+
+def test_a_renamed_file_gives_its_places_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Counted under both names, the places of the base would leave room for as many new ones."""
+    moved, new = "src/agent_hub/moved.py", "src/agent_hub/new.py"
+    folder = tmp_path / TOOL.ALLOW_LIST / "part-a"
+    path = entry(tmp_path, kind=2)
+    develop(tmp_path, {RULE: CODE, TOOL.CHECK: "old"})
+    git(tmp_path, "mv", RULE, moved)
+    path.unlink()
+    write(tmp_path, {TOOL.CHECK: "finds more"})
+    TOOL.write_entry(folder / TOOL.entry_name(moved), {"source": moved, "why": "moved", "found": {"kind": 2}})
+    assert check(tmp_path, capsys) == (0, "")
+    # two new places beside it, listed: with the entry of the old name at the base, and without one
+    write(tmp_path, {new: CODE})
+    TOOL.write_entry(folder / TOOL.entry_name(new), {"source": new, "why": "new", "found": {"kind": 2}})
+    assert check(tmp_path, capsys) == (1, grown("all files: kind 4, 2"))
+    counts = {"b": {"kind": 2}, "c": {"kind": 2}}
+    entries = {name: {"source": name, "found": places} for name, places in counts.items()}
+    base = TOOL.Base({"b": TOOL.Counter(kind=2)}, {"a": "b"})
+    assert TOOL.growth({}, entries, base) == ["all files: kind 4, 2 at the base"]
+    # the places of the base are those of the new name alone
+    there = TOOL.read_base(tmp_path, TOOL.load_registry(tmp_path), "HEAD")
+    assert (there.counts, there.renamed) == ({moved: {"kind": 2}}, {RULE: moved})
+
+
+def test_the_base_is_read_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    develop(tmp_path, {RULE: CODE, TOOL.CHECK: "old"})
+    write(tmp_path, {TOOL.CHECK: "finds more"})
+    reads: list[str] = []
+    read = TOOL.read_base
+
+    def counted(root: Path, registry: object, base: str) -> object:
+        reads.append(base)
+        return read(root, registry, base)
+
+    monkeypatch.setattr(TOOL, "read_base", counted)
+    assert check(tmp_path, capsys) == (0, brought(RULE, 2, 0, 2))
+    assert len(reads) == 1
 
 
 def test_only_the_remote_tracking_reference_is_the_base(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
