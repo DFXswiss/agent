@@ -27,7 +27,6 @@ from agent_runner.workvm.records import WorkVm
 from .. import loopprobe
 from .kit import FakeHelper, World, export_tar, session
 
-
 FILES = 600
 """Files of the workspace, 9 100 bytes each: more than five pieces of the export's file sink (`bulkio.PIECE_BYTES`)."""
 
