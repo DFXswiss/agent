@@ -11,11 +11,15 @@ ADR-095 section 4), `target` (the row's `target_id`, printable ASCII up to 128 c
 2026-12-18, behind the switch `merge_requests`; served by the index `audit_org_target_newest`), and the time window
 `from`/`to` (header times, 03-api.md section 1; each optional, both bounds inclusive to the millisecond the row's
 `at` is shown with: the half-open period `from <= at < to + 1 ms` of `agent_hub.audit.period`, the rule of the
-process analysis' audit reads, served by the indexes on `at`; `from` after `to` is an empty page answered without a
+process analysis' audit reads; `from` after `to` is an empty page answered without a
 query; rule E-58: the hub applies it, the clients only send it). Rows are returned as the hash covers them
 (`agent_hub.audit.chain.row_json`), so a client can recompute a row's hash with its `prev_hash` taken from the
 verification. Outside the rows, `actors` names the agent of every `main_agent`/`subagent` actor of the page with its
 handles (`agent_hub.audit.agents.actors`).
+
+A list without `target` goes down the index that gets furthest in bounded steps (`agent_hub.audit.walk`, ADR-1191), for
+every combination of filters, reader and window. A page that ends by its time before it is full names the place it
+reached in `next_before`, as a target window does; null still means the end.
 
 **Target window.** A target can carry millions of rows (every read of an org route names the org as its target), so a
 list with `target` reads at most `TARGET_SCAN` rows of the target per request, newest first below the cursor, and
@@ -44,9 +48,9 @@ random reads on a cold cache, named to the system ahead, whatever the length of 
 rows the filters keep. `total` is bounded: `TASK_MAX` + 1 says "more than `TASK_MAX`". It is named only when it is
 right: not when the window is full and holds at most `TASK_MAX` of those asked for. `next_before` then goes on below the
 window. The window of a member who is no admin is made of the rows the member may read alone (`_readable`), so neither
-its size nor its oldest `seq` says anything of another row: a task the member cannot read answers as an unknown one, but
-for the member's own actions. To find such a window the hub passes over the other rows of the task, as every list of a
-member does.
+its size nor its oldest `seq` says anything of another row. A task whose workgroup the member does not read has no such
+window: it is answered by the list's own steps through the rows the member reads, as an unknown one but for the
+member's own actions, and its `total` is named when they reached the end.
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
@@ -93,7 +97,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit import agents, period
+from agent_hub.audit import agents, period, walk
 from agent_hub.audit.actions import AUDIT_ACTIONS
 from agent_hub.audit.anchor import anchor_json, anchor_valid, read_anchor, verify_anchored
 from agent_hub.audit.chain import AuditRow, read_audit, row_json
@@ -310,12 +314,10 @@ def list_audit(
         count = history_count(org, member, filters=filters, window=window) if counted else None
         records, total = _target_records(connection, statement, values, count)
         found, full_window_low = _target_window(records, limit)
-    elif counted_task:
-        found, full_window_low, total = _task_window(
-            _task_records(connection, org, filters["task"], right, clauses=clauses, params=params, limit=limit)
-        )
     else:
-        found, full_window_low = _plain(connection, clauses, params, limit), None
+        reader = None if member is None else (member, _workgroups(connection, org, member))
+        asked = walk.Asked(org, filters, window.since, window.before, clauses, params, reader)
+        found, full_window_low, total = _plain(connection, asked, right, cursor, limit, counted_task=counted_task)
     rows = [row(record) for record in found[:limit]]
     if len(found) > limit:
         next_before: str | None = encode_before(rows[-1]["seq"])
@@ -387,11 +389,45 @@ def with_total(statement: str, count: str) -> str:
     return f"SELECT t.total, {named} FROM ({statement}) AS w ({columns}) CROSS JOIN ({count}) AS t"
 
 
-def _plain(connection: Connection, clauses: list[str], params: list[Any], limit: int) -> list[tuple[Any, ...]]:
-    return connection.execute(
-        f"SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
-        (*params, limit + 1),
+def _plain(
+    connection: Connection,
+    asked: walk.Asked,
+    right: Right | None,
+    cursor: int | None,
+    limit: int,
+    *,
+    counted_task: bool,
+) -> tuple[list[tuple[Any, ...]], int | None, dict[str, int]]:
+    """The records of a list without `target`, the `seq` the next page goes on below when the page is not full, None at
+    the end, and the `total` of a `counted_task`: from the window of a task the reader reads (`_task_window`), else by
+    the steps of `agent_hub.audit.walk`, whose total is named when they reached the end."""
+    if counted_task:
+        task = asked.filters["task"]
+        if asked.reader is None or _task_workgroup(connection, task) in asked.reader[1]:
+            clauses, params = list(asked.clauses), list(asked.params)
+            return _task_window(
+                _task_records(connection, asked.org, task, right, clauses=clauses, params=params, limit=limit)
+            )
+    at = SEQ_MAX + 1 if cursor is None else cursor
+    page = walk.page(connection, asked, at=at, limit=max(limit, TASK_MAX) if counted_task else limit, columns=COLUMNS)
+    counted = counted_task and page.reached is None
+    return page.records, page.reached, {"total": min(len(page.records), TASK_MAX + 1)} if counted else {}
+
+
+def _workgroups(connection: Connection, org: UUID, member: UUID) -> frozenset[UUID]:
+    """The workgroups of the org the member reads, as `_readable` names them."""
+    rows = connection.execute(
+        "SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+        " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL",
+        (org, member),
     ).fetchall()
+    return frozenset(row[0] for row in rows)
+
+
+def _task_workgroup(connection: Connection, task: UUID) -> UUID | None:
+    """The workgroup of a task, None for an unknown one."""
+    row = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
+    return None if row is None else row[0]
 
 
 def _leaf(action: str) -> bool:

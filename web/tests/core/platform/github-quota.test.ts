@@ -1,9 +1,15 @@
 // U-WEB-platform (GitHub quota, the owner's order of 2026-12-27): the target of `GET /v1/platform/github-quota`, the
-// hub's answer line by line with its zeros and gaps, the scarcest identity as the hub names it, one series per identity,
-// and a malformed answer as `unavailable`.
+// hub's answer line by line with its zeros and gaps, the free share of all identities and the scarcest one as the hub
+// names them, the rows with the scarcest first, one series per identity, and a malformed answer as `unavailable`.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { loadGitHubQuota, parseGitHubQuota, quotaChart } from '../../../src/core/platform/github-quota';
+import {
+  loadGitHubQuota,
+  parseGitHubQuota,
+  quotaChart,
+  type QuotaLine,
+  scarcestFirst,
+} from '../../../src/core/platform/github-quota';
 import type { RequestsContext } from '../../../src/core/requests/client';
 
 const LINE = {
@@ -17,10 +23,12 @@ const LINE = {
 };
 const OTHER = { ...LINE, identity: 'account:7', kind: 'account', app: null, now: null, held: 0, values: [100, 0.1] };
 const TO = '2026-12-27T11:00:00.000Z';
+const FREE = { limit: 18_500, remaining: 6450, percent: 34.9, usable: 1, live: 3, reset_at: TO };
 const ANSWER = {
   to: TO,
   times: [60, 120],
   lines: [LINE, OTHER],
+  free: FREE,
   held: 12,
   scarcest: 'installation:31',
   next_after: null,
@@ -42,6 +50,28 @@ describe('the GitHub quota over time', () => {
         { metric: 'account:7', values: [100, 0.1] },
       ],
     });
+  });
+
+  it("keeps the hub's free share of all identities, and none while the hub names none", () => {
+    const free = { percent: 34.9, usable: 1, live: 3, resetAt: Date.parse(TO) };
+    expect(parseGitHubQuota(ANSWER).free).toEqual(free);
+    expect(parseGitHubQuota({ ...ANSWER, free: null }).free).toBeNull();
+  });
+
+  it("puts the scarcest row first, of equal ones the hub's scarcest, and those without a live window last", () => {
+    const at = (identity: string, percent: number | null): QuotaLine => ({
+      identity,
+      kind: 'account',
+      app: null,
+      account: null,
+      now: percent === null ? null : { percent, resetAt: 1 },
+      values: [],
+    });
+    const lines = [at('none', null), at('full', 100), at('one', 0.1), at('scarcest', 0.1), at('also-none', null)];
+    const order = (scarcest: QuotaLine | null) => scarcestFirst({ lines, scarcest }).map((line) => line.identity);
+    expect(order(lines[3]!)).toEqual(['scarcest', 'one', 'full', 'none', 'also-none']);
+    expect(order(null)).toEqual(['one', 'scarcest', 'full', 'none', 'also-none']);
+    expect(lines[0]!.identity).toBe('none');
   });
 
   it('asks the hub for the period', async () => {
@@ -80,7 +110,8 @@ describe('the GitHub quota over time', () => {
     const { asked, load } = paged({
       // the scarcest identity is on the next page
       '': { ...ANSWER, lines: [OTHER], next_after: 'account:7' },
-      'account:7': { ...ANSWER, to: 'x', lines: [LINE], next_after: 'installation:31' },
+      // a pass of the hub's job between two pages: the figures stay those of the first one
+      'account:7': { ...ANSWER, to: 'x', lines: [LINE], free: null, next_after: 'installation:31' },
       'installation:31': { ...ANSWER, lines: [last] },
     });
     const found = await load();
@@ -90,7 +121,7 @@ describe('the GitHub quota over time', () => {
       ['installation:32', [20, 10]],
       ['account:7', [100, 0.1]],
     ]);
-    expect([found.held, found.scarcest?.identity]).toEqual([12, 'installation:31']);
+    expect([found.held, found.scarcest?.identity, found.free?.percent]).toEqual([12, 'installation:31', 34.9]);
   });
 
   it('refuses a page that leads back to itself and one of another window', async () => {
@@ -128,6 +159,12 @@ describe('the GitHub quota over time', () => {
     ['no count of held requests', { ...ANSWER, held: 1.5 }],
     ['a next page that is no text', { ...ANSWER, next_after: undefined }],
     ['a scarcest identity that is no text', { ...ANSWER, scarcest: 7 }],
+    ['no word on the free share', { ...ANSWER, free: undefined }],
+    ['a free share above 100', { ...ANSWER, free: { ...FREE, percent: 101 } }],
+    ['a free share without its reset', { ...ANSWER, free: { ...FREE, reset_at: null } }],
+    ['no count of usable identities', { ...ANSWER, free: { ...FREE, usable: undefined } }],
+    ['no count of live identities', { ...ANSWER, free: { ...FREE, live: -1 } }],
+    ['more usable identities than live ones', { ...ANSWER, free: { ...FREE, usable: 4 } }],
     ['a line that is no object', { ...ANSWER, lines: [1] }],
     ['a line without an identity', { ...ANSWER, lines: [{ ...LINE, identity: 1 }] }],
     ['an unknown kind', { ...ANSWER, lines: [{ ...LINE, kind: 'robot' }] }],

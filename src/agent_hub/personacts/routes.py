@@ -28,6 +28,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.personacts import rights, store
 from agent_hub.personacts.models import COMMON, AccountBody, AskBody, PersonActBody
+from agent_hub.release import gate
 from agent_hub.requests import store as device_requests
 from agent_hub.stream.publish import hint
 from agent_hub.workflowruns.routes import switches
@@ -95,6 +96,7 @@ async def put_github_account(context: Context, principal: CurrentPrincipal, body
 
 def _ask(context: HubContext, device: UUID, request: UUID, body: AskBody) -> dict[str, Any]:
     now, root = context.clock(), context.config.platform_root_key
+    gate.relying(context.config)  # `release.held` verifies the approval of a release again with it
     with context.pool.connection() as connection, connection.transaction():
         row = device_requests.asked_write(connection, device, request, now, kind=store.KIND, root_key=root)
         return store.ask(connection, row.id, body.account_id, switches(context.config.features), now)

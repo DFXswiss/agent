@@ -35,9 +35,10 @@ import {
 } from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { type RequestsContext, requestErrorCode } from '../requests/client';
+import { type RequestsContext, RequestError, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
-import { orgList, sealedRecords } from './onelist';
+import { programAccount } from './addresses';
+import { older, orgList, sealedRecords, type Seen } from './onelist';
 
 /** Where the user ends a login of the second provider there (the platform cannot; `PROGRAM_REVOKE_AT` of the
  *  agent tool). */
@@ -49,8 +50,9 @@ export const revokeUrl = (provider: Program): string => (provider === 'openai' ?
 /** Whether a login of the provider names its account, which shows two of one account: the second provider's. */
 const namesAccount = (provider: Program): boolean => provider === 'openai';
 
-/** What tells two logins of one provider apart: the address in lower case and the account the login names. A login of
- *  the first provider names no account and its token no address, so its stored address alone tells. */
+/** What tells two logins of one provider apart: the address in lower case and the account the login names, for a pasted
+ *  token the one the token names (`programAccount`). A login of the first provider names no account and its token no
+ *  address, so its stored address alone tells. */
 export interface ProgramAccount {
   readonly email: string | null;
   readonly account: string | null;
@@ -60,7 +62,7 @@ export function accountOf(body: unknown, provider: Program): ProgramAccount {
   const found = isRecord(body) ? body : {};
   return {
     email: emailOf(provider, found)?.toLowerCase() ?? null,
-    account: namesAccount(provider) && typeof found.account_id === 'string' ? found.account_id : null,
+    account: namesAccount(provider) ? programAccount(found) : null,
   };
 }
 
@@ -194,13 +196,55 @@ export interface AccountCheck {
  *  account until its next login). A renewal or a new name signs that time again: when the other one was written since,
  *  both stay and the list marks them. A login whose own record does not open is compared with none, so the check fails
  *  with its code. One whose record the list does not name yet is compared with none either (`listed` false): the caller
- *  asks again. A record that holds no login any more has no account to compare, so nothing is named. */
+ *  asks again. A record that holds no login any more has no account to compare, so nothing is named.
+ *
+ *  Only the compared login is ever taken back (`takenBack`): when another write reached the record meanwhile, it is
+ *  compared again from the start, `COMPARISONS` times at most, then `version_conflict`. */
 export async function refuseSameAccount(
   context: RequestsContext,
   org: string,
   id: string | null,
   provider: Program,
 ): Promise<AccountCheck> {
+  for (let attempt = 0; attempt < COMPARISONS; attempt += 1) {
+    const found = await compareLogin(context, org, id, provider);
+    // one that went after it was compared is in no list any more: nothing is left to ask again for
+    if (found !== null) return attempt > 0 ? { ...found, listed: true } : found;
+  }
+  throw new RequestError('version_conflict');
+}
+
+/** How often `refuseSameAccount` compares a login whose record changes between the comparison and the way back. */
+export const COMPARISONS = 3;
+
+/** Takes the compared login back: removes the record it created, logs out one that existed. Only the record in the
+ *  compared state `seen`: false when it changed, moved or went meanwhile, and nothing is done. A hub that cannot remove
+ *  one state alone (`older`) logs the new record out instead. */
+async function takenBack(context: RequestsContext, org: string, id: string, seen: Seen): Promise<boolean> {
+  try {
+    if (seen.version === 1) {
+      try {
+        await removeSubscription(context, id, false, seen);
+        return true;
+      } catch (error) {
+        if (!older(error)) throw error;
+      }
+    }
+    await changeSubscription(context, id, loggedOut, org, seen);
+  } catch (error) {
+    if (['version_conflict', 'not_found'].includes(requestErrorCode(error))) return false;
+    throw error;
+  }
+  return true;
+}
+
+/** One comparison of `refuseSameAccount`; null when the login changed before it was taken back. */
+async function compareLogin(
+  context: RequestsContext,
+  org: string,
+  id: string | null,
+  provider: Program,
+): Promise<AccountCheck | null> {
   const body = await orgList(context, org);
   if (!isRecord(body) || !Array.isArray(body.subscriptions)) throw new HubError('unavailable', 200);
   const rows = orgRows(body).filter((row) => row.provider === provider);
@@ -233,7 +277,7 @@ export async function refuseSameAccount(
       notCompared.push({ id: row.id, provider, code: NO_ADDRESS });
   const other = logins.find((item) => item.ts < mine.ts && sameAccount(mine.account, item.account));
   if (other === undefined) return { listed: true, refused: null, notCompared };
-  if (mine.version === 1) await removeSubscription(context, mine.row.id);
-  else await changeSubscription(context, mine.row.id, loggedOut, org);
+  const { sig } = mine.row.record as { sig: string }; // checked when the record was opened
+  if (!(await takenBack(context, org, mine.row.id, { version: mine.version, sig }))) return null;
   return { listed: true, refused: other.title, notCompared };
 }

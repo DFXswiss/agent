@@ -146,6 +146,8 @@ def test_a_condition_the_person_did_not_name_refuses(checkpoints: Checkpoints) -
         (["checks_red"], ["text"], True, False),
         (["checks", "text"], ["checks"], True, True),
         (["release_reviews"], ["checks_red"], True, True),
+        (["checks_unread"], ["checks_red"], True, False),
+        (["checks_red"], ["checks_unread"], False, False),
         ([], [], False, False),
     ],
 )
@@ -188,15 +190,17 @@ def test_an_unread_head_is_a_condition_like_any_other(checkpoints: Checkpoints) 
 
 
 @pytest.mark.parametrize(("state", "code"), [("blocked", "github_blocked"), ("behind", "github_behind")])
-def test_what_githubs_own_rule_holds_only_an_administrator_passes(
+def test_what_githubs_own_rule_holds_github_judges_at_the_write(
     checkpoints: Checkpoints, state: str, code: str
 ) -> None:
-    acts = Acts(checkpoints, role="maintain")
+    """A ruleset's bypass list names others than administrators, and the hub does not see it."""
+    acts = Acts(checkpoints, role="triage")
     conditions_of(checkpoints, [], state=state)
     assert acts.shown("merge") == ("right_missing", [code])
     assert reason(acts.ask("merge", code)) == (409, "conflict", "right_missing")
-    right(checkpoints, "admin")
+    right(checkpoints, "write")
     assert acts.shown("merge") == (None, [code])
+    assert reason(acts.ask("merge"))[2] == "conditions_changed"
     assert acts.ask("merge", code)[0] == 200
 
 
@@ -231,6 +235,36 @@ def test_the_author_readies_closes_and_reopens_without_a_role_and_approves_nothi
     ]
     acts.set_pull(state="closed")
     assert acts.shown("reopen") == (None, [])
+
+
+def test_the_authors_own_right_ages_out_as_every_other(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints, role=None)
+    named(checkpoints, acts.writer.id, AUTHOR)
+    assert acts.shown("close")[0] == "right_unread"
+    assert reason(acts.ask("close")) == (409, "conflict", "right_unread")
+
+
+def test_two_acts_run_side_by_side_and_the_same_one_replaces_itself(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    first, other = acts.ordered("close"), acts.ordered("approve")
+    states = "SELECT id::text FROM hub.device_request WHERE state NOT IN ('failed', 'expired')"
+    assert {row[0] for row in acts.desk.rows(states)} == {first, other}
+    again = acts.ordered("close")
+    assert {row[0] for row in acts.desk.rows(states)} == {other, again}
+
+
+def test_who_left_the_organization_writes_nothing(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    request = acts.ordered("close")
+    left = "UPDATE hub.org_member SET removed_seq = joined_seq + 1000 WHERE principal_id = %s"
+    acts.desk.execute(left, acts.writer.id)
+    # the request of a person who left reaches no executor, and the act itself refuses it too
+    assert acts.may(request) == (404, {"error": "not_found"})
+    switches = runs.Switches(records=False, mirror=False)
+    with acts.hub.pool.connection() as connection:
+        answer = store.ask(connection, UUID(request), ACCOUNT, switches, acts.hub.clock())
+    assert answer["reason"] == "rights_lost"
+    assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
 
 
 def test_without_a_known_right_nothing_is_offered(checkpoints: Checkpoints) -> None:

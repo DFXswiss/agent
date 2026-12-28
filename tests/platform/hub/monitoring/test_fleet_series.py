@@ -156,7 +156,7 @@ def test_the_pass_sums_the_measurements_per_device_and_weights_the_platform_by_c
     )
     assert longer == [(1800, 2), (7200, 2), (21600, 2)]
     point = fleet_series.platform_point(step, True, (step, *platform[0]))
-    assert (point["load_pct"], point["core_hours"]) == (25.0, 0.25)
+    assert (point["load_pct"], point["free_pct"], point["core_hours"]) == (25.0, 75.0, 0.25)
 
 
 @pytest.mark.parametrize("removed", [False, True], ids=["listed", "removed"])
@@ -324,9 +324,16 @@ def test_the_device_series_with_gaps_and_without_a_figure(watch: Watch) -> None:
         "memory_pct": 65.0,
         "disk_pct": 75.0,
         "load_pct": 75.0,
+        # what each figure of the use leaves free (FLEET-FREE-CAPACITY)
+        "free_pct": 25.0,
+        "free_cpu_pct": 55.0,
+        "free_memory_pct": 35.0,
+        "free_disk_pct": 25.0,
     }
     gap = points[format_time(end - timedelta(seconds=600))]
     assert (gap["computed"], gap["measurements"], gap["cpu_pct"]) == (True, 0, None)
+    free = ("free_pct", "free_cpu_pct", "free_memory_pct", "free_disk_pct")
+    assert [gap[name] for name in free] == [None] * 4  # a gap is no free device
     # the device without cores is counted among the devices, not among the measured ones
     assert rows(
         watch,
@@ -338,6 +345,55 @@ def test_the_device_series_with_gaps_and_without_a_figure(watch: Watch) -> None:
     assert platform["computed"] is True
     assert platform["devices"] >= 1
     assert platform["devices"] > platform["measured"]
+
+
+def newest_free(watch: Watch, now: datetime) -> dict[str, Any] | None:
+    with watch.hub.pool.connection() as connection:
+        return fleet_series.newest_free(connection, now)
+
+
+def test_the_free_capacity_now_is_the_newest_computed_step_of_the_series(watch: Watch) -> None:
+    """FLEET-FREE-CAPACITY: `free` of the fleet's answer is the last computed 300-s point of the platform's series: 100
+    less the load weighted by the cores, with the devices behind it."""
+    now = later(watch)
+    assert newest_free(watch, now) is None  # no pass yet: nothing is known, never 0 or 100
+    step = floor_to(now, 300) - timedelta(seconds=300)
+    own, shared = watch.own.id, watch.shared.id
+    _cores(watch, own, 4)
+    _cores(watch, shared, 12)
+    measure(watch, own, step + timedelta(seconds=10), 50, 80, free=200, binding="memory", disk=700)
+    measure(watch, shared, step + timedelta(seconds=40), 10, 5, free=895, binding="cpu", disk=950)
+    run(watch, now)
+    # (80 x 4 + 11 x 12) / 16 = 28.25 % in use
+    found = newest_free(watch, now)
+    assert found == {"pct": 71.8, "ts": format_time(step), "devices": 2, "measured": 2, "cores": 16}
+    with watch.hub.pool.connection() as connection:
+        series = fleet_series.platform_series(connection, "1h", capacity.parse_window("1h", now))
+    (point,) = [point for point in series["points"] if point["ts"] == format_time(step)]
+    assert (point["free_pct"], point["load_pct"]) == (71.8, 28.2)
+    assert [item["computed"] for item in series["points"]][-2:] == [True, False]  # the newest computed one
+    # as long as the pass may be late, and no longer: an old figure is never shown as the capacity now
+    end = step + timedelta(seconds=300)
+    assert newest_free(watch, end + fleet_series.FREE_CURRENT) == found
+    assert newest_free(watch, end + fleet_series.FREE_CURRENT + timedelta(seconds=1)) is None
+
+
+def test_without_a_measurement_the_free_capacity_has_no_figure(watch: Watch) -> None:
+    """A computed step no device was measured in has no figure; one whose only device reports no cores neither, and
+    names the device."""
+    now = later(watch)
+    step = floor_to(now, 300) - timedelta(seconds=300)
+    run(watch, now)
+    assert newest_free(watch, now) == {"pct": None, "ts": format_time(step), "devices": 0, "measured": 0, "cores": 0}
+    _cores(watch, watch.own.id, None)
+    measure(watch, watch.own.id, step + timedelta(seconds=10), 50, 80, free=200, binding="memory", disk=700)
+    run(watch, now)
+    assert newest_free(watch, now) == {"pct": None, "ts": format_time(step), "devices": 1, "measured": 0, "cores": 0}
+
+
+@pytest.mark.parametrize(("used", "free"), [(0.0, 100.0), (28.2, 71.8), (99.9, 0.1), (100.0, 0.0), (None, None)])
+def test_the_free_share_is_what_the_use_leaves(used: float | None, free: float | None) -> None:
+    assert fleet_series.free_pct(used) == free
 
 
 def test_only_platform_admins_read_the_series(watch: Watch) -> None:

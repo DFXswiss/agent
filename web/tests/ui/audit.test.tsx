@@ -286,6 +286,21 @@ describe('audit view', () => {
     expect(screen.getByTestId('audit.empty')).toBeInTheDocument();
   });
 
+  it('goes on from a page without a row that names a next one, and never calls it empty', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, (_body, target) =>
+      target.includes('before=')
+        ? { rows: rowsOf(w, wg).slice(3), next_before: null }
+        : { rows: [], next_before: 'c1' },
+    );
+    mountScreen(w);
+    const more = await screen.findByTestId('audit.more');
+    expect(screen.queryByTestId('audit.empty')).toBeNull();
+    fireEvent.click(more);
+    expect(await screen.findAllByTestId('audit.row')).toHaveLength(2);
+    expect(screen.queryByTestId('audit.more')).toBeNull();
+  });
+
   it('windows many rows, pages with the cursor and pulls each task title once (ADR-086 section 1)', async () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_before: null, head: 0 }));

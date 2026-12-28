@@ -26,6 +26,7 @@ from typing import Any
 import pytest
 
 from agent_hub.db.pool import transaction
+from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.scheduler import occupancy
 from agent_hub.workplace import jobs, store
@@ -58,8 +59,8 @@ _LIVE_PLACEMENTS = (
 )
 """The caller's running placements belong to a session that lives, on a target that is online."""
 _ANNOUNCED = (
-    "UPDATE hub.device SET features = array_append(array_remove(features, 'work.placed'), 'work.placed')"
-    " WHERE id = %(target)s"
+    "UPDATE hub.device SET features = array_append(array_remove(features, 'work.placed'), 'work.placed'),"
+    f" runner_version = {KEPT_DISK_VERSION} WHERE id = %(target)s"
 )
 _RUNS = (
     "UPDATE hub.work_placement SET state = 'running', kept_until = NULL, ended_at = NULL, reason = NULL,"

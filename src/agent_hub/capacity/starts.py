@@ -435,11 +435,12 @@ def _admit(
 
     if pinned:
         # Today's state, not a rule (module docstring, "Room elsewhere"): a CI check runs on its controller and, while
-        # the switch `work_vm_anywhere` is off or the caller lacks `work.placed`, a subagent's work VM starts on its
-        # session's device, so only the caller's device is judged for the grant - and a disk it can never hold ends the
-        # start. With the switch on and the feature a work start never reaches here (`agent_hub.workplace.store`, where
-        # nothing is pinned but the kind `ci`). Without a grant the other devices are judged for the record (their
-        # reservations read then, the caller's not again).
+        # the switch `work_vm_anywhere` is off, the caller lacks `work.placed` or its runner is below version 141 or
+        # unknown (`runner_version.KEPT_DISK_VERSION`), a subagent's work VM starts on its session's device, so only
+        # the caller's device is judged for the grant - and a disk it can never hold ends the start. With the switch
+        # on, the feature and the version a work start never reaches here (`agent_hub.workplace.store`, where nothing
+        # is pinned but the kind `ci`). Without a grant the other devices are judged for the record (their reservations
+        # read then, the caller's not again).
         local = local_disk()
         return judged((IMPOSSIBLE, DISK) if local == disk.NEVER else stay(local))
     if cooling or _answered_busy(db, req.session_id, now):

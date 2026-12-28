@@ -43,6 +43,7 @@ from agent_hub.http.readlog import ReadLog, _Window, read_key
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.core.test_read_log import make_row, stored
 from tests.platform.hub.lock_waits import until_waiting, waiting
+from tests.platform.hub.measured import measured as figure
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 WAITING = "SELECT id, action, chained_seq FROM hub.audit_read_wait ORDER BY id"
@@ -561,6 +562,9 @@ def test_sustained_queued_writers_never_wait_for_the_read_log(
         f" {len(work['sweep'])} sweeps, slowest {max(work['sweep']) * 1000:.1f} ms, final flush"
         f" {work['final flush'][0] * 1000:.1f} ms, slowest statement {slowest * 1000:.1f} ms"
     )
+    # each piece of work and the slowest statement: the row `WORK read_log.admit_sweep_flush` of the response times
+    for name, seconds in (*((name, max(found)) for name, found in work.items()), ("slowest statement", slowest)):
+        figure("read_log.admit_sweep_flush", seconds, name)
     assert queue_wait > 0.020, "the writers' queue was not long enough to prove anything"
     # the writers have stopped: one pass appends everything the read log stored to wait
     readwait.chain_all(hub_pool)
