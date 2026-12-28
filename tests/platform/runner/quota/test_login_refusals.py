@@ -24,6 +24,9 @@ from .test_passing_renewal_failures import DAY, EVERY_LOGIN, NOW, PRIMARY, Provi
 from .test_program_quota import quota_items
 
 DENIED = httpx.Response(401, json={"error": "refresh_token_reused"})
+EDITED = "edited@example.test"
+"""What an owner changes in a record without a new login. Not its `note`: with one, a primary record of the first
+program counts as a further subscription (`model.provision.further`) and is not read as the owner's login."""
 RESTART = pytest.mark.parametrize("restart", [False, True], ids=["running", "restarted"])
 
 
@@ -72,10 +75,10 @@ def test_a_refresh_token_rotated_alone_reaches_a_record_edited_meanwhile(store_d
     async def body(scene: Scene, provider: Provider) -> None:
         tokens = {"access_token": "access-0", "refresh_token": "refresh-1", "token_type": "Bearer", "expires_in": 3600}
         provider.renewals.append(httpx.Response(200, json=tokens))
-        provider.during = lambda: scene.store_login({**login_of(kind, "0"), "note": "edited"}, 2)
+        provider.during = lambda: scene.store_login({**login_of(kind, "0"), "email": EDITED}, 2)
         await scene.tick(NOW)
         stored = scene.hub.opened(scene.id)
-        assert (stored["token"], stored["refresh_token"], stored["note"]) == ("access-0", "refresh-1", "edited")
+        assert (stored["token"], stored["refresh_token"], stored["email"]) == ("access-0", "refresh-1", EDITED)
         assert (scene.hub.served[scene.id].record["header"]["version"], provider.asked) == (3, 1)
         assert await all_waiting_rows(scene) == 0
         await scene.tick(NOW + 1)
@@ -606,7 +609,7 @@ def test_a_failing_read_while_a_refusal_is_marked_is_tried_again(store_dsn: str,
         unavailable = (503, {"error": "unavailable"})
 
         def edited() -> None:
-            scene.store_login({**login_of(kind, "0"), "note": "edited"}, 2)
+            scene.store_login({**login_of(kind, "0"), "email": EDITED}, 2)
             if scene.primary:
                 scene.env.hub.get_refusals.append(unavailable)
             else:
@@ -619,7 +622,7 @@ def test_a_failing_read_while_a_refusal_is_marked_is_tried_again(store_dsn: str,
         scene.hub.refusals.clear()
         await ticks(scene, NOW + 1, 300)
         served = scene.hub.opened(scene.id)
-        assert (served["relogin"], served["note"], "token" in served) == ("renewal_refused", "edited", False)
+        assert (served["relogin"], served["email"], "token" in served) == ("renewal_refused", EDITED, False)
         assert set(await scene.causes()) == {"renewal_failed"}
 
     run(store_dsn, kind, owner, body)
