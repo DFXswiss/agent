@@ -1092,7 +1092,8 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - The hub's feature switch `central_builds` (`src/agent_hub/features.json`, [ADR-906](906-work-management.md) section 11) is the one control of the image builds of this section, branch rules and external rules alike; a pull request that changes its line switches them in an environment.
 - Reason: a setting in the runner configuration of the hub host is changed by hand on that host, is seen by nobody else and lets a device decide what the hub decides (rule E-76).
 - On: the builds run as points 1 to 11 describe.
-- Off: the hub orders no build. The job `centralbuilds.loop` reads and writes nothing, `central.builds` and `central_builds` of the desired state are empty without a read of a build, and the two report routes do not exist (`404`).
+- Off: the hub orders no build.
+  The job `centralbuilds.loop` reads and writes nothing, `central.builds` and `central_builds` of the desired state are empty without a read of a build, and the two report routes do not exist (`404`).
 - Off, everything else stays: the build rules and the central secrets are signed, stored and listed, and the executor reads the rules in `central.build_rules`, so an environment is prepared before its switch is on.
 - A build that ran when the switch went off is ordered nowhere: its device cancels it and deletes its VM (`withdrawn`, point 3), the executor drops its archives, its row stays as it was, and it counts nothing in the occupancy of its device ([ADR-1452](1452-all-work-symmetric-across-eligible-runners.md)).
 - On again, the loop goes on from the newest row of every rule: a build that waited, was judged or fetched its head goes on; one whose archives are gone ends `failed` or `error` (`image_missing` at the executor, also in the state `upload`), and its rule builds the next head or a re-signed rule.
