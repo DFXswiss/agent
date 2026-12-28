@@ -67,9 +67,27 @@ def test_the_release_gate_of_main_is_set(tool: Tool, hub: HubFake, org: str) -> 
     assert (code != 0, shown["error"]) == (True, "hub_refused")
 
 
-@pytest.mark.parametrize(("option", "value"), [("--base", "main"), ("--base", "staging"), ("--repo", "example-org/no")])
-def test_a_refusal_of_the_hub_is_shown(tool: Tool, hub: HubFake, org: str, option: str, value: str) -> None:
-    named = {"--repo": AGENT, "--merge-after": "review1", option: value}
+def test_the_default_is_stored_only_in_place_of_a_rule(tool: Tool, hub: HubFake, org: str) -> None:
+    """Both reviews for everybody hold without a rule, so a first save of them stores none; after another value they
+    are the stored form of the default."""
+    save = ("repo", "merge-rule", "set", "--org", org, "--repo", AGENT, "--merge-after")
+    for value, stored in (("both", []), ("review1", ["review1"]), ("both", ["both"])):
+        code, shown = tool.run(*save, value)
+        assert (code, [rule["merge_after"] for rule in shown["rules"]]) == (0, stored)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"--base": "main"},
+        {"--base": "staging"},
+        {"--repo": "example-org/no"},
+        {"--merge-after": "both", "--pulls": "admins"},
+        {"--base": "main", "--merge-after": "release_gate", "--repair-ignores": "on"},
+    ],
+)
+def test_a_refusal_of_the_hub_is_shown(tool: Tool, hub: HubFake, org: str, changed: dict[str, str]) -> None:
+    named = {"--repo": AGENT, "--merge-after": "review1", **changed}
     code, shown = tool.run(
         "repo", "merge-rule", "set", "--org", org, *(word for pair in named.items() for word in pair)
     )
