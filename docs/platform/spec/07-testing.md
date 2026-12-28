@@ -1123,7 +1123,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     `linux-root`: ubuntu-24.04, root via sudo, the tests with that marker outside of `tests/platform/guest_linux` (the terminal over a real sshd and tmux, the installation block for a new user), with PostgreSQL and without coverage
 - Workflow: `heavy-results.yml`
   - Trigger: manual only, by a person
-  - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; `enter` enters the reports in `docs/platform/test-results.csv` without a write right, with the skips of the tests marked `timing`, which no suite starts and pytest reports there (ADR-3753); `open` runs no code of that commit, checks the file and opens the pull request with it (CONTRIBUTING, "Heavy test suites"); one hosted job at a time
+  - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; one hosted job at a time.
+    `enter` enters the reports in `docs/platform/test-results.csv` without a write right, with the skips of the tests marked `timing`, which no suite starts and pytest reports there (ADR-3753).
+    `open` runs no code of that commit, checks the file and opens the pull request with it (CONTRIBUTING, "Heavy test suites").
 - Workflow: `due-tests.yml`
   - Trigger: manual only, by a person or on a person's order, on a pull request only after Review 1 and green light checks of the head ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md))
   - Input: on any branch, with the optional input `runs` ([ADR-2968](../adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md))
