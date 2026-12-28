@@ -781,7 +781,7 @@ def test_the_judgement_follows_the_text_and_the_files(
     found = read.pulls[0]
     if changed is not None:
         found["changed_files"] = changed  # GitHub listed fewer files than the pull request changes
-    found["base"] = {"ref": base, "repo": {"default_branch": "develop"}}
+    found["base"] = {**found["base"], "ref": base}  # the base's SHA names the definition (`hubfacts._definition`)
     rules.config = {"lifecycle": dict(lifecycle), "auto_merge": {"bases": ["develop", "staging"]}}
     facts = build(read)
     assert facts["checks"] == state
