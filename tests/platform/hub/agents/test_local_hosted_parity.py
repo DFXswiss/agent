@@ -222,6 +222,16 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "a session rule (E-72): a session never publishes the merge constraints (ADR-1316 D-7); the hosted "
         "orchestrator is its user, like a local agent",
     ),
+    "coordinator/routes.py": (
+        1,
+        "a session rule (E-72): a session reads whether the hub leads the workgroup's pull requests and never changes "
+        "it; the hosted orchestrator is its user, like a local agent",
+    ),
+    "personacts/routes.py": (
+        1,
+        "a session rule (E-72): no session acts on GitHub as a person (ADR-3726); the gate refuses every agent alike "
+        "(`agents.scope.EXCEPTIONS`)",
+    ),
     "release/routes.py": (
         1,
         "a session rule (E-72): a session never approves a release (ADR-1821); the gate refuses every agent alike "

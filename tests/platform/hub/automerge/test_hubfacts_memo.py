@@ -118,6 +118,24 @@ def test_a_rule_of_the_base_still_narrows_the_settings_of_graphql() -> None:
 
 
 @pytest.mark.parametrize(
+    ("refusal", "allowed"),
+    [
+        ("Upgrade to GitHub Pro or make this repository public to enable this feature.", ["squash", "rebase"]),
+        ("Resource not accessible by integration", []),
+        (None, []),
+    ],
+)
+def test_a_repository_whose_plan_knows_no_rules_is_decided_by_its_settings(
+    refusal: str | None, allowed: list[str]
+) -> None:
+    """A private repository on GitHub Free. Red before: its rules counted as unread, so the hub found no merge method
+    there, ever. Any other `403` still says nothing."""
+    app = settings_app(GRAPHQL_SETTINGS)
+    app.answers["/repos/o/r/rules/branches/develop"] = GitHubAppError("forbidden", 403, message=refusal)
+    assert asyncio.run(hubfacts.merge_methods(read(app), "o/r", "develop")) == allowed
+
+
+@pytest.mark.parametrize(
     "settings",
     [None, {}, {**GRAPHQL_SETTINGS, "mergeCommitAllowed": None}, GitHubAppError("unavailable", 502)],
     ids=["no_repository", "empty", "partial", "failed"],

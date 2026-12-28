@@ -6,6 +6,7 @@
   "resource": "core",
   "held": 0,
   "scarcest": null,
+  "free": null,
   "times": [
     1798362000,
     1798365600

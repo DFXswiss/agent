@@ -87,16 +87,29 @@ const NONE = {
   run_id: null,
   workflow: null,
   branch: null,
+  node_id: null,
   approval: null,
 };
 
+/** What goes into the sealed body beside the order: the pull request's node ID (`READIES`) and a release's approval. */
+export interface Beside {
+  readonly node?: string | null;
+  readonly approval?: Approval;
+}
+
+/** The acts that may mark a draft ready: only they name the node ID, the one draft the executor may mark. */
+const READIES: readonly unknown[] = ['merge', 'ready'];
+
 /** The sealed body of an order: every field, null where it is not of the act. */
-const sealedBody = (order: Order, approval: Approval | null): Record<string, unknown> => ({
+const sealedBody = (order: Order, { node = null, approval }: Beside): Record<string, unknown> => ({
   ...NONE,
   ...order,
   repo: order.repo.toLowerCase(),
-  approval,
+  node_id: READIES.includes(order.act) ? node : null,
+  approval: approval ?? null,
 });
+
+const isNode = (value: unknown): boolean => matches(value, /^[A-Za-z0-9_=+/-]{1,128}$/);
 
 const isApproval = (value: unknown): boolean =>
   isRecord(value) &&
@@ -136,6 +149,7 @@ registerKind(PERSON_ACT, {
     keysAre(body, ['act', 'repo', ...Object.keys(NONE)]) &&
     matches(body.repo, REPO) &&
     isAct(body) &&
+    (body.node_id === null ? body.act !== 'ready' : READIES.includes(body.act) && isNode(body.node_id)) &&
     (body.approval === null || (body.act === 'merge' && isApproval(body.approval))),
   response: (body) =>
     body.step === 'done' &&
@@ -153,11 +167,11 @@ export async function sealAct(
   context: RequestsContext,
   place: Place,
   order: Order,
-  approval: Approval | null = null,
+  beside: Beside = {},
 ): Promise<Envelope | null> {
   const { preferred: device } = await devicesFor(context, 'person_act', place);
   if (device === null || deviceKeys(context.store, device) === null) return null;
-  return (await prepareRequest(context, { device, kind: PERSON_ACT, body: sealedBody(order, approval) })).envelope;
+  return (await prepareRequest(context, { device, kind: PERSON_ACT, body: sealedBody(order, beside) })).envelope;
 }
 
 // --- the hub's answers ---
@@ -189,6 +203,8 @@ export interface GithubRight {
   /** Why the hub does not know the right: no account named, or not read lately. */
   readonly reason: (typeof RIGHT_REASONS)[number] | null;
 }
+
+export const isNodeOrNull = (value: unknown): value is string | null => orNull(value, isNode);
 
 export const isRight = (value: unknown): value is GithubRight =>
   isRecord(value) &&
@@ -247,6 +263,8 @@ export interface PersonActs {
   /** The head branch. */
   readonly head: string;
   readonly head_sha: string;
+  /** GitHub's GraphQL ID of the pull request, null while the hub has not read it. */
+  readonly node_id: string | null;
   readonly right: GithubRight;
   readonly acts: readonly Offer[];
   /** The workgroup the release is approved in, null for every other pull request or without write access there. */
@@ -263,6 +281,7 @@ const isPage = (value: unknown, repo: string, number: number): value is PersonAc
   matches(value.base, /./, 255) &&
   matches(value.head, /./, 255) &&
   isSha(value.head_sha) &&
+  isNodeOrNull(value.node_id) &&
   isRight(value.right) &&
   Array.isArray(value.acts) &&
   value.acts.every(isOffer(PULL_ACTS)) &&
@@ -288,14 +307,16 @@ export async function loadActs(
   }
 }
 
-/** Orders `order` past exactly the conditions `over` (module comment); `no_device` when no central executor is online. */
+/** Orders `order` past exactly the conditions `over` (module comment), with the node ID the page showed; `no_device`
+ *  when no central executor is online. */
 export async function orderAct(
   context: RequestsContext,
   org: string,
   order: Order,
   over: readonly string[],
+  node: string | null = null,
 ): Promise<PersonAct> {
-  const request = await sealAct(context, { org }, order);
+  const request = await sealAct(context, { org }, order, { node });
   if (request === null) throw new RequestError('no_device');
   const answer = await context.client.request('POST', path(org), { body: { ...order, passed_over: over, request } });
   const made = isRecord(answer) ? answer.act : null;
@@ -309,19 +330,19 @@ export function openConditions(error: unknown): readonly string[] | null {
   return areTexts(error.detail.open_conditions) ? error.detail.open_conditions : null;
 }
 
-/** Names the person's connected GitHub account to the hub; false when none is connected. */
-export async function nameAccount(context: RequestsContext): Promise<boolean> {
+/** Names the person's connected GitHub account to the hub; its number, null when none is connected. */
+export async function nameAccount(context: RequestsContext): Promise<number | null> {
   let record: unknown;
   try {
     const answer = await context.client.request('GET', `/v1/me/credentials/${KIND}`);
     record = isRecord(answer) ? answer.record : null;
   } catch (error) {
-    if (error instanceof HubError && error.code === 'not_found') return false;
+    if (error instanceof HubError && error.code === 'not_found') return null;
     throw error;
   }
   const { body } = await openGithubBody(context, record);
   await context.client.request('PUT', '/v1/me/github-account', { body: { account_id: body.user_id } });
-  return true;
+  return body.user_id;
 }
 
 // --- the runs of the branch ---

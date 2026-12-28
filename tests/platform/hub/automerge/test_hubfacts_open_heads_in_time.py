@@ -32,6 +32,7 @@ from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, scene
 from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, MANY, _kept, _many, _row
 from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.measured import measured
 from tests.platform.hub.seeding import seeding
 
 __all__ = ["scene"]
@@ -415,7 +416,7 @@ def test_the_order_of_a_renewal_holds_among_hundreds(scene: Scene) -> None:
             found = hubfacts.due(connection, now, 2, repos=repos, urgent=urgent, renew=True)
             took = time.perf_counter() - began
         assert [pull.number for pull in found] == [moved, expiring], urgent
-        print(f"due renew urgent={urgent}: {took * 1000:.2f} ms")
+        measured("hubfacts.due_renew", took, f"urgent={urgent}")  # row `WORK hubfacts.due_renew`, judged there alone
 
 
 @pytest.mark.parametrize("renew", [False, True])
@@ -442,7 +443,7 @@ def test_what_the_job_of_the_merge_facts_takes_is_found_among_hundreds(
         found = hubfacts.due(connection, now, 2, repos=[scene.repo.id], **named)
         took = time.perf_counter() - began
     assert {pull.number for pull in found} == {asked, finished}
-    print(f"due told renew={renew} awaited={awaited}: {took * 1000:.2f} ms")
+    measured("hubfacts.due_told", took, f"renew={renew} awaited={awaited}")  # row `WORK hubfacts.due_told`
 
 
 def test_a_moved_head_never_waits_behind_a_push_to_the_base(replay: Replay) -> None:

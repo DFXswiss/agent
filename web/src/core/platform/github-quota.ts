@@ -1,7 +1,8 @@
 // The GitHub quota over time (06-web.md section 4.0; the owner's order of 2026-12-27): `GET /v1/platform/github-quota`,
 // for platform admins only. Per GitHub identity the platform uses the lowest share of its hourly quota left in each
-// step of the period, its current figure and the requests held back for it. Every figure is the hub's; the browser
-// only shows the lines of the hub's pages together, computes none and asks no other source.
+// step of the period, its current figure and the requests held back for it; of all identities together the share free
+// now. Every figure is the hub's; the browser only shows the lines of the hub's pages together and in an order of the
+// hub's figures, computes none and asks no other source.
 import type { ChartData } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -25,18 +26,31 @@ export interface QuotaLine {
   readonly values: readonly (number | null)[];
 }
 
+/** The free share of all identities together now, as the hub keeps it. */
+export interface FreeQuota {
+  /** What is left of the hourly requests of every live window together, in percent. */
+  readonly percent: number;
+  /** The identities whose requests go out now, of those with a live window. */
+  readonly usable: number;
+  readonly live: number;
+  /** When the scarcest identity is full again (Unix ms). */
+  readonly resetAt: number;
+}
+
 export interface GitHubQuota {
   /** The start of every step in Unix seconds. */
   readonly times: readonly number[];
   readonly lines: readonly QuotaLine[];
+  /** Null while no identity has a live window. */
+  readonly free: FreeQuota | null;
   /** The requests held back for the quota in the period, of all identities. */
   readonly held: number;
   /** The line with the smallest current share; null while none has a live window. */
   readonly scarcest: QuotaLine | null;
 }
 
-/** One page of the hub: `after` with `to` asks for the next one of the same window, null on the last. `held` and
- *  `scarcest` (an identity, perhaps of another page) are the hub's figures of all identities. */
+/** One page of the hub: `after` with `to` asks for the next one of the same window, null on the last. `free`, `held`
+ *  and `scarcest` (an identity, perhaps of another page) are the hub's figures of all identities. */
 export interface QuotaPage extends Omit<GitHubQuota, 'scarcest'> {
   readonly scarcest: string | null;
   readonly to: string;
@@ -57,6 +71,13 @@ function nowOf(value: unknown): QuotaLine['now'] {
   if (!isRecord(value) || !isPercent(value.percent) || typeof value.reset_at !== 'string') return malformed();
   const resetAt = Date.parse(value.reset_at);
   return Number.isFinite(resetAt) ? { percent: value.percent, resetAt } : malformed();
+}
+
+function freeOf(value: unknown): FreeQuota | null {
+  const now = nowOf(value);
+  if (now === null) return null;
+  const { usable, live } = value as Record<string, unknown>;
+  return isCount(usable) && isCount(live) && usable <= live ? { ...now, usable, live } : malformed();
 }
 
 function lineOf(value: unknown, steps: number): QuotaLine {
@@ -96,7 +117,8 @@ export function parseGitHubQuota(body: unknown): QuotaPage {
     return malformed();
   const times = body.times as number[];
   const lines = body.lines.map((line: unknown) => lineOf(line, times.length));
-  return { times, lines, held: body.held, scarcest: body.scarcest, to: body.to, after: body.next_after };
+  const free = freeOf(body.free);
+  return { times, lines, free, held: body.held, scarcest: body.scarcest, to: body.to, after: body.next_after };
 }
 
 /** Installations, Apps, accounts, tokens, each by name: the order the hub gives the lines of a page. */
@@ -115,10 +137,20 @@ function byName(a: QuotaLine, b: QuotaLine): number {
 
 /** The pages as one answer, all of the window of the first one, whose figures of all identities it keeps. */
 function together(pages: readonly QuotaPage[]): GitHubQuota {
-  const { times, held, scarcest } = pages[0]!;
+  const { times, free, held, scarcest } = pages[0]!;
   if (pages.some((page) => page.times.length !== times.length || page.times[0] !== times[0])) return malformed();
   const lines = pages.flatMap((page) => page.lines).sort(byName);
-  return { times, lines, held, scarcest: lines.find((line) => line.identity === scarcest) ?? null };
+  return { times, lines, free, held, scarcest: lines.find((line) => line.identity === scarcest) ?? null };
+}
+
+/** Behind every share: the place of a line without a live window. */
+const NO_WINDOW = 101;
+
+/** The lines as rows: the smallest free share first, of equal ones the hub's scarcest; those without a live window
+ *  last. */
+export function scarcestFirst({ lines, scarcest }: Pick<GitHubQuota, 'lines' | 'scarcest'>): QuotaLine[] {
+  const share = (line: QuotaLine) => line.now?.percent ?? NO_WINDOW;
+  return [...lines].sort((a, b) => share(a) - share(b) || Number(b === scarcest) - Number(a === scarcest));
 }
 
 /** The quota of the period `range` (an ID of `HISTORY_RANGES`, which the hub knows by the same names), every page. */
