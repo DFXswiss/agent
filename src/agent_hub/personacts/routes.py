@@ -14,8 +14,8 @@
   and the person's agents open.
 - `POST /v1/device/requests/{id}/person-act` (`device_addressed`): `store.ask`, by a central executor before its write.
 - `POST /v1/device/requests/{id}/github-account` (`device_addressed`): `rights.prove`, by a central executor that asked
-  GitHub whose token the caller's own record holds, for a `credential.check` of the kind `github`. The pull requests the
-  person named lately are read with the proven account.
+  GitHub whose token the caller's own record holds, for a `credential.check` of the kind `github`. It writes that
+  account and its audit row in one commit; the job `personacts.pulls` reads what the person named lately with it.
 
 A release of DFXswiss/agent is approved with `POST /v1/workgroups/{wg}/release-approvals` instead (`release`). No route
 waits for GitHub: each reads and writes the hub's own tables only (ADR-1191).
@@ -29,6 +29,7 @@ from uuid import UUID
 
 from fastapi import Query, Request
 
+from agent_hub.audit.chain import append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
 from agent_hub.central import store as central
@@ -37,6 +38,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.http.writelog import guard_row
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights as org_rights
 from agent_hub.personacts import outside, rights, store
@@ -151,9 +153,7 @@ def _name(context: HubContext, principal: Principal, body: AccountBody) -> dict[
     with context.pool.connection() as connection, connection.transaction():
         if session_agent(connection, principal):
             raise HubError("mode_needs_instruction")
-        if rights.name(connection, user, body.account_id, now):
-            outside.again(connection, user, now)
-        else:
+        if not rights.name(connection, user, body.account_id, now):
             unchanged()
     return {}
 
@@ -176,17 +176,28 @@ async def ask_person_act(context: Context, principal: ActiveDevice, id: str, bod
     return await asyncio.to_thread(_ask, context, device_id(principal), path_id(id), body)
 
 
-def _prove(context: HubContext, device: UUID, request: UUID, body: AccountBody) -> dict[str, Any]:
-    now, root = context.clock(), context.config.platform_root_key
+def _prove(context: HubContext, principal: Principal, request: UUID, body: AccountBody) -> dict[str, Any]:
+    """The audit row of the request is written in the transaction of the proof, so both take one durable commit."""
+    now, root, device = context.clock(), context.config.platform_root_key, device_id(principal)
+    audit = guard_row(
+        principal,
+        method="POST",
+        route=PROVE,
+        status=200,
+        code="ok",
+        path_params={"id": str(request)},
+        query={},
+        at=now,
+    )
     with context.pool.connection() as connection, connection.transaction():
         row = device_requests.asked_write(connection, device, request, now, kind=CHECK, root_key=root)
         if not central.is_executor(connection, device, root):
             raise HubError("forbidden")
         rights.prove(connection, row.user_id, body.account_id, now)
-        outside.again(connection, row.user_id, now)
+        append_audit(connection, audit)  # last: it holds the audit lock until the commit
     return {}
 
 
 @router.post(PROVE, auth="device", right="device_addressed")
 async def post_github_account(context: Context, principal: ActiveDevice, id: str, body: AccountBody) -> dict[str, Any]:
-    return await asyncio.to_thread(_prove, context, device_id(principal), path_id(id), body)
+    return await asyncio.to_thread(_prove, context, principal, path_id(id), body)

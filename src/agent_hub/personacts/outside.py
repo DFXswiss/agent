@@ -4,11 +4,13 @@ The hub's reader keeps the pull requests of the coordinated repositories only. F
 GitHub connection reaches, a person names the pull request, and the hub reads it once in the background:
 
 - **Named** (`name`, `POST /v1/orgs/{org}/person-pulls`): the person's own row of `hub.person_pull` waits for a read.
-  Naming it again asks for a new read, at most one in `AGAIN`; so does a new name of the person's account
-  (`again`). No request reads GitHub (E-93, ADR-1191).
+  Naming it again asks for a new read, at most one in `AGAIN`. No request reads GitHub (E-93, ADR-1191).
 - **Only for a proven account** (`rights.prove`). The number of anybody's account is public, and naming one proves
   nothing, so nothing is read, and nothing that was read is shown, unless GitHub itself named the person's present
   account for the person's own token. Until then every pull request looks the same: asked for, and not read.
+- **Read again for another account** (`_ANEW`): what a person named within `rights.MAX_AGE` before GitHub named their
+  account, and was not read for that account, waits for a new read. The page says so from the two stored rows, and the
+  job marks the rows (`refresh`): the request that proves the account writes none of them.
 - **Read** (`run_pass`, the job `personacts.pulls`): the pull request - state, draft, base, head, node ID, conflict and
   GitHub's own word on the merge (`mergeable_state`) -, the merge methods its repository and its base allow, and the
   role GitHub gives the person's account, with the hub's read access. `outcome` is `read`, `unread` (GitHub did not
@@ -16,8 +18,8 @@ GitHub connection reaches, a person names the pull request, and the hub reads it
   is private and the account may not read it. These three are told apart nowhere, so nobody learns from it that a
   private repository exists.
 - **Shown as stored** (rule E-101): the job judges the acts of what it read and stores them with the row, and
-  `refresh` stores what time alone changes: a read nobody made within `WAITS`, a right older than `rights.MAX_AGE` and
-  the organization's freeze. The page selects them.
+  `refresh` stores what changes without a read: a read nobody made within `WAITS`, an account GitHub named since, a
+  right older than `rights.MAX_AGE` and the organization's freeze. The page selects them.
 - **Used** (`of`): the facts and the right, for the person who named it alone, and only for the account they were read
   for. A repository the hub keeps is never judged from here. The write is judged from a read no older than `FRESH`:
   GitHub's merge pins the head and not the base, so an older read is repeated first (`store.ask`).
@@ -69,7 +71,9 @@ FRESH = timedelta(seconds=30)
 OPEN_ROWS = 100
 """The pull requests one person may have waiting for a read at a time."""
 REFRESH_ROWS = 100
-"""The rows one pass of `refresh` judges again."""
+"""The rows one pass of `refresh` judges again, and those it marks for another account."""
+PROVEN_WITHIN = timedelta(days=1)
+"""The proofs a pass of `refresh` looks at: far longer than the job ever pauses, so none is missed."""
 PER_PASS = 10
 """The reads of one pass."""
 LOOK = 100
@@ -94,12 +98,18 @@ _NAME = (
     " waiting = true WHERE hub.person_pull.asked_at < %(again)s"
 )
 """Name a pull request; a row asked for within `AGAIN` keeps its time, so a page that asks twice causes one read."""
-_AGAIN = (
-    "UPDATE hub.person_pull p SET asked_at = %(now)s, waiting = true FROM (SELECT org_id, repo, number"
-    " FROM hub.person_pull WHERE person_id = %(person)s AND asked_at > %(since)s ORDER BY asked_at DESC"
-    " LIMIT %(limit)s) l WHERE p.person_id = %(person)s AND p.org_id = l.org_id AND p.repo = l.repo"
-    " AND p.number = l.number"
+_ANEW = (
+    "a.user_id = p.person_id AND a.proven_account = a.account_id AND p.account_id IS DISTINCT FROM a.account_id"
+    " AND p.asked_at < a.confirmed_at AND p.asked_at > a.confirmed_at - %(age)s"
 )
+"""The pull request `p` was named before GitHub named the account `a` of its person, and not read for that one."""
+_AGAIN = (
+    "UPDATE hub.person_pull q SET asked_at = %(now)s, waiting = true FROM (SELECT p.person_id, p.org_id, p.repo,"
+    " p.number FROM hub.github_account a JOIN hub.person_pull p ON p.person_id = a.user_id"
+    f" WHERE a.confirmed_at > %(proven)s AND NOT p.waiting AND {_ANEW} LIMIT %(limit)s FOR UPDATE OF p SKIP LOCKED) l"
+    " WHERE q.person_id = l.person_id AND q.org_id = l.org_id AND q.repo = l.repo AND q.number = l.number"
+)
+"""Such rows wait for a read again; each once per proof, because it is asked for after that proof then."""
 _MOVED = (
     "UPDATE hub.person_pull SET asked_at = %(now)s, waiting = true WHERE person_id = %(person)s AND org_id = %(org)s"
     " AND repo = %(repo)s AND number = %(number)s"
@@ -110,8 +120,9 @@ _FROZEN = "COALESCE((SELECT z.frozen FROM hub.merge_freeze z WHERE z.org_id = p.
 _PROVEN = (
     "(SELECT a.account_id FROM hub.github_account a WHERE a.user_id = p.person_id AND a.proven_account = a.account_id)"
 )
+_SHOWN = _COLUMNS.replace("waiting", f"waiting OR EXISTS (SELECT 1 FROM hub.github_account a WHERE {_ANEW})")
 _OF = (
-    f"SELECT {_COLUMNS}, {_FROZEN}, {_PROVEN} FROM hub.person_pull p WHERE person_id = %(person)s AND org_id = %(org)s"
+    f"SELECT {_SHOWN}, {_FROZEN}, {_PROVEN} FROM hub.person_pull p WHERE person_id = %(person)s AND org_id = %(org)s"
     f" AND repo = %(repo)s AND number = %(number)s AND NOT EXISTS ({_KEPT_REPO})"
 )
 _DUE = (
@@ -206,7 +217,8 @@ def _theirs(named: Named) -> Named:
 
 def of(connection: Connection, person: UUID, org: UUID, repo: str, number: int) -> Named | None:
     """The person's own row of the pull request, None for one they did not name and for a repository the hub keeps."""
-    row = connection.execute(_OF, {"person": person, "org": org, "repo": repo, "number": number}).fetchone()
+    params = {"person": person, "org": org, "repo": repo, "number": number, "age": rights.MAX_AGE}
+    row = connection.execute(_OF, params).fetchone()
     return None if row is None else _theirs(Named(*row))
 
 
@@ -248,10 +260,9 @@ def moved(connection: Connection, person: UUID, org: UUID, repo: str, number: in
     connection.execute(_MOVED, {"person": person, "org": org, "repo": repo, "number": number, "now": now})
 
 
-def again(connection: Connection, person: UUID, now: datetime) -> None:
-    """The person's account changed or was proven: the pull requests they named lately are read again with it."""
-    params = {"person": person, "now": now, "since": now - rights.MAX_AGE, "limit": OPEN_ROWS}
-    connection.execute(_AGAIN, params)
+def anew(now: datetime) -> dict[str, Any]:
+    """The parameters of `_AGAIN`."""
+    return {"now": now, "proven": now - PROVEN_WITHIN, "age": rights.MAX_AGE, "limit": REFRESH_ROWS}
 
 
 def awaits(connection: Connection, person: UUID, org: UUID, repo: str, number: int, *, now: datetime) -> bool:
@@ -396,9 +407,10 @@ def keep(
 
 
 def refresh(pool: Any, now: datetime, judge: Judge) -> int:
-    """Store what time alone changes (module docstring, "Shown as stored"); the number of rows judged again."""
+    """Store what changes without a read (module docstring, "Shown as stored"); the number of rows judged again."""
     with transaction(pool) as connection:
         connection.execute(_ENDED, {"waits": now - WAITS})
+        connection.execute(_AGAIN, anew(now))
         oldest = now - rights.MAX_AGE
         rows = connection.execute(_MOVES, {"oldest": oldest, "limit": REFRESH_ROWS}).fetchall()
         for person, org, repo, number, *columns in rows:

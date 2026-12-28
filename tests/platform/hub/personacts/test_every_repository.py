@@ -377,16 +377,101 @@ def test_another_name_hides_what_was_read_for_the_account_before(checkpoints: Ch
     acts.hub.clock.advance(1)
     assert acts.writer.browser.put("/v1/me/github-account", json={"account_id": 303}).status_code == 200
     page = acts.page(repo=OTHER, number=PULL)[1]
-    assert (page["outside"]["outcome"], page["outside"]["waiting"], page["outside"]["methods"]) == (None, True, None)
+    # nobody reads for an account that is only named
+    assert (page["outside"]["outcome"], page["outside"]["waiting"], page["outside"]["methods"]) == (None, False, None)
     assert (page["state"], page["head_sha"], page["acts"], page["right"]["role"]) == (None, None, [], None)
     assert page["right"]["reason"] == "account_unconfirmed"
+    acts.refresh()
     assert acts.read() == 0
     # GitHub names the other account for the person's token: it is read for that one
     assert acts.prove(acts.check(), 303) == (200, {})
-    assert acts.page(repo=OTHER, number=PULL)[1]["state"] is None  # still nothing of the account before
+    page = acts.page(repo=OTHER, number=PULL)[1]
+    assert (page["state"], page["outside"]["waiting"]) == (None, True)  # still nothing of the account before
+    acts.refresh()
+    assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is True
     assert acts.read(GitHub(people=[collaborator(303, push=True)])) == 1
     now = acts.page(repo=OTHER, number=PULL)[1]
     assert (now["state"], now["right"]["role"], whole["right"]["role"]) == ("open", "write", "admin")
+    assert now["outside"]["waiting"] is False
+    acts.refresh()
+    assert acts.read() == 0  # one proof, one new read
+
+
+def test_the_proof_writes_the_account_alone_and_the_job_marks_what_it_changes(checkpoints: Checkpoints) -> None:
+    """Rule ADR-1191: the request leaves the pull requests to the job, however many the person named."""
+    acts = Outside(checkpoints)
+    acts.seen()
+    row = "SELECT asked_at, waiting FROM hub.person_pull"
+    before = acts.desk.rows(row)
+    acts.hub.clock.advance(1)
+    assert acts.prove(acts.check()) == (200, {})
+    acts.refresh()
+    assert acts.desk.rows(row) == before  # it was read for this account already
+    assert acts.prove(acts.check(), 303) == (200, {})
+    assert acts.desk.rows(row) == before
+    acts.refresh()
+    assert acts.desk.rows(row) == [(acts.hub.clock(), True)]
+
+
+def test_the_proof_and_its_audit_row_are_one_commit(checkpoints: Checkpoints) -> None:
+    """Each durable commit may wait for the disk, so the request makes one; a refused proof leaves neither."""
+    acts = Outside(checkpoints, proven=False)
+    check = acts.check()
+    assert acts.prove(check, 303) == (200, {})
+    rows = (
+        "SELECT a.action, a.result, a.device_id::text, a.xmin = g.xmin FROM hub.audit a, hub.github_account g"
+        " WHERE a.target_id = %s AND a.detail->>'route' = '/v1/device/requests/{id}/github-account'"
+    )
+    assert acts.desk.rows(rows, check) == [("request.write", "ok", acts.device.id, True)]
+    other = acts.check(kind="github.connect")
+    assert acts.prove(other)[0] == 403
+    assert [row[:2] for row in acts.desk.rows(rows, other)] == [("request.refused", "denied")]
+    assert acts.desk.rows("SELECT account_id FROM hub.github_account") == [(303,)]
+
+
+def test_a_read_under_way_for_the_account_before_is_made_again(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    acts.name()
+    github = GitHub()
+
+    def proven() -> None:
+        acts.hub.clock.advance(1)
+        assert acts.prove(acts.check(), 303) == (200, {})
+
+    github.meanwhile = proven
+    assert acts.read(github) == 1
+    shown = acts.page(repo=OTHER, number=PULL)[1]
+    assert (shown["state"], shown["outside"]["waiting"]) == (None, True)
+    acts.refresh()
+    assert acts.read(GitHub(people=[collaborator(303, push=True)])) == 1
+    assert acts.page(repo=OTHER, number=PULL)[1]["right"]["role"] == "write"
+
+
+def test_a_read_nobody_made_before_the_proof_is_made_after_it_once(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints, proven=False)
+    acts.name()
+    acts.hub.clock.advance(outside.WAITS.total_seconds() + 1)
+    acts.refresh()
+    assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is False
+    assert acts.prove(acts.check()) == (200, {})
+    assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is True
+    acts.refresh()
+    # nobody reads this time either (no GitHub connection): it ends, and no pass asks for it again
+    for _ in range(2):
+        acts.hub.clock.advance(outside.WAITS.total_seconds() + 1)
+        acts.refresh()
+        assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is False
+
+
+def test_what_was_named_long_before_the_proof_is_not_read_again(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    acts.seen()
+    acts.hub.clock.advance(rights.MAX_AGE.total_seconds() + 1)
+    assert acts.prove(acts.check(), 303) == (200, {})
+    acts.refresh()
+    assert acts.read() == 0
+    shown = acts.page(repo=OTHER, number=PULL)[1]
+    assert (shown["state"], shown["outside"]["waiting"]) == (None, False)
 
 
 def test_the_account_github_named_opens_the_read(checkpoints: Checkpoints) -> None:

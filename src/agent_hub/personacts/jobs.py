@@ -6,8 +6,8 @@
 - `personacts.pulls` every `PULLS_SECONDS` reads the pull requests people named in repositories the hub does not keep
   (`outside.run_pass`), of the App's organization and in every repository its installation reaches, with the hub's read
   client of those (`github_access.client_for` with `outside`), which holds no permission to write. Each pass first
-  stores what time alone changes (`outside.refresh`), also without an App client. While nothing waits and nothing ages
-  it is three statements on indexes.
+  stores what changes without a read (`outside.refresh`), also without an App client. While nothing waits and nothing
+  ages it is four statements: three on indexes, and one over the accounts GitHub named within a day.
 - `personacts.settle` every `SETTLE_SECONDS` ends the merge requests of releases a person's account merges, the acts
   nobody answered and the rights that became too old (`settle`).
 - `personacts.offers` every `offers.INTERVAL_SECONDS` stores what the pages offer each kind of person (`offers`).

@@ -305,6 +305,10 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
     release.ordered(*release.own()["conditions"])
     _seed(checkpoints, owner, migrated_db, release.device)
     org, now = checkpoints.outbox.desk.org, release.hub.clock()
+    # GitHub named every account just now, and the writer's is another one than their pull requests were read for
+    owner.execute("UPDATE hub.github_account SET confirmed_at = %s, proven_account = account_id", (now,))
+    named(checkpoints, checkpoints.scene.writer.id, ACCOUNT + 1, confirmed=True)
+    quiet(migrated_db, "hub.github_account")
     [(merge,)] = release.desk.rows("SELECT id FROM hub.merge_request WHERE state = 'queued'")
     repo = repo_id(checkpoints, name=KEPT)
     kept = {
@@ -335,15 +339,7 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
         "rights: one kept right": (rights._KEEP, (repo, ACCOUNT, org, "admin", now)),
         "pulls: what waits": (outside._DUE, outside.after((now - outside.WAITS, UUID(int=0), UUID(int=0), "", 0))),
         "pulls: one kept read": (outside._KEEP, kept),
-        "pulls: an account named again": (
-            outside._AGAIN,
-            {
-                "now": now,
-                "person": checkpoints.scene.writer.id,
-                "since": now - rights.MAX_AGE,
-                "limit": outside.OPEN_ROWS,
-            },
-        ),
+        "pulls: another proven account": (outside._AGAIN, outside.anew(now)),
         "pulls: a read nobody made": (outside._ENDED, {"waits": now + outside.WAITS}),
         "pulls: what holds no more": (
             outside._MOVES,
@@ -361,8 +357,10 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
             for _ in range(CALLS):
                 with connection.transaction(force_rollback=True):
                     started = time.perf_counter()
-                    connection.execute(statement, params)
+                    ran = connection.execute(statement, params)
                     found.append(time.perf_counter() - started)
+                    if statement == outside._AGAIN:
+                        assert ran.rowcount == outside.REFRESH_ROWS
     _within(measured)
 
 

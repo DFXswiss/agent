@@ -49,6 +49,7 @@ So neither a named number (`PUT /v1/me/github-account`) nor the number in the re
 2. For a repository the hub does not keep, nothing is read and nothing that was read is shown before that (`account_unconfirmed`).
    Until then every pull request answers alike, whether it exists or not.
 3. Another account named later, or another one the executor opens at a write, ends the proof, and what was read for the old account is no longer shown.
+   What the person named within 15 minutes before the new proof is read again; the job marks it, so the proof writes only the account and its audit row, in one commit.
 4. The page and the command line start the check by themselves, once, when the hub asks for it.
    A person the hub confirmed before this decision is checked once more.
 5. The rollout of a release merged on GitHub without a merge grant asks for the same proof.
