@@ -15,8 +15,12 @@ import pytest
 from agent_hub.attention import read
 from agent_hub.attention.derive import CATEGORIES, OVERVIEW, overview_of, situation_of
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from tests.platform.hub.attention import test_list_timing
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.attention.test_list_timing import volume
 from tests.platform.hub.orgs.support import Actor, new_id
+
+__all__ = ["volume"]
 
 NOT_CONTRACT = {"contract": False}
 KINDS = (
@@ -227,6 +231,30 @@ def test_the_total_of_a_list_counts_what_the_reader_sees_up_to_its_bound(
     assert (totals(scene.reader), totals(scene.writer)) == ([3, 2, 5, 0], [7, 2, 9, 0])
     monkeypatch.setattr(read, "TOTAL_MAX", 3)
     assert (totals(scene.reader), totals(scene.writer)) == ([3, 2, 4, 0], [4, 2, 4, 0])
+
+
+@pytest.fixture
+def many(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Situation:
+    """The volume of the timing test in small numbers: 10,000 tasks of the organization and as many of another one."""
+    small = {"TASKS": 10_000, "WORKGROUPS": 45, "READABLE": 40, "LINKS": 20, "LINKED": (9, 12, 18, 9_996)}
+    for name, value in small.items():
+        monkeypatch.setattr(test_list_timing, name, value)
+    found: Situation = request.getfixturevalue("volume")
+    return found
+
+
+def test_a_page_of_many_tasks_reads_the_tasks_of_the_page_alone(many: Situation) -> None:
+    """Whether the planner knows the values or not (its custom and its generic plan), the statement of a list never
+    scans the tasks, sessions or links and reads no more tasks than the page asks for. The first page counts up to the
+    bound of the total, and the last one ends early."""
+    test_list_timing._reads_the_page_alone(many)
+    reader = many.scene.reader
+    for category in ("needs_decision", "done"):
+        first = _page(many, reader, category=category, limit="10")
+        assert (len(first["items"]), first["total"]) == (10, read.TOTAL_MAX + 1), category
+        cursor = test_list_timing._near_the_end(many, category)
+        last = _page(many, reader, category=category, limit="10", before=cursor)
+        assert (len(last["items"]), last["next_before"]) == (test_list_timing.LAST, None), category
 
 
 def test_the_summary_counts_recently_finished_tasks(situation: Situation) -> None:
