@@ -223,9 +223,12 @@ feed's; otherwise it prints one of these and stops:
 
 - `mismatch`: the key signed the feed, but the package is not the one the feed names;
 - `release_signature_invalid`: that key did not sign the feed, because another key signed it or because `KEY` was
-  mistyped (a typo that keeps the length and the alphabet of a key, the usual case, ends here), so compare `KEY` with
-  its holder once more before you take the feed for changed;
-- `release_keys_invalid`: `KEY` is no public key at all (not 43 characters, or a character outside `A-Z a-z 0-9 - _`).
+  mistyped (a typo in characters 1 to 42 that keeps the length and the alphabet of a key, the usual case, ends
+  here), so compare `KEY` with its holder once more before you take the feed for changed;
+- `release_keys_invalid`: `KEY` is no public key at all (not 43 characters, or a character outside `A-Z a-z 0-9 - _`);
+  a typo in the 43rd character mostly ends here too, because a key's last character is always one of
+  `A E I M Q U Y c g k o s w 0 4 8` (it carries two bits that must be zero), and only a typo into another of these
+  ends with `release_signature_invalid`.
 
 ```sh
 V=<version>; KEY=<public key confirmed with its holder>; B=https://agent.dfx.swiss/downloads/runner; P="DFX-Agent-Runner-$V.pkg"
