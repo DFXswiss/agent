@@ -294,6 +294,7 @@ fleet_device_step: metrics | device_id:uuid step:number ts:time measurements:num
 fleet_platform_step: metrics | step:number ts:time devices:number measured:number cores:number
   use_core_milli:number core_seconds:number
 fleet_step_cursor: metrics | id:number computed_through:time backfill_before:time backfill_done:flag
+  received_through:time redo_before:time
 runner_usage_entity: metrics | entity_kind:code entity_id:code session_id:uuid owner_id:uuid wg_id:uuid first_at:time
   last_at:time
 runner_usage_last: metrics | wg_id:uuid day:time owner_id:uuid entity_kind:code entities:number
@@ -1075,7 +1076,7 @@ wg_merge_constraints: corepulls | wg_id:uuid org_id:uuid scope_seq:number event_
   published_kind:code published_by:uuid published_at:time disputed_at:time
 work_placement: operations | id:uuid work_start:number session_id:uuid task_id:uuid source:uuid target:uuid cpus:number
   memory_mib:number disk_mib:number state:code reason:code created_at:time expires_at:time accepted_at:time
-  started_at:time ended_at:time missing_since:time
+  started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time
 work_start: operations | seq:number session_id:uuid caller:uuid ticket:code cpus:number memory_mib:number kind:code
   created_at:time expires_at:time retry_at:time target:uuid closed_at:time disk_mib:number reason:code yield_pool:flag
   operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time

@@ -454,6 +454,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.unattended",
         "pr.note",  # ADR-2925
         "pr.linked",
+        "pr.merge_held",  # `agent_hub.records.outside_merge`
         "pr.outcome",
         "pr.involved",
         "pr.named",

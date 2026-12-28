@@ -3,10 +3,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
+
+import pytest
 
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import NOT_CONTRACT, Outbox, item
+from tests.platform.hub.outbox.test_workvm_metrics import _placed, _placed_work_vm
 
 WVM = "wvm-0a1b2c3d"
 JOB = "j-0a1b2c3d4e5f"
@@ -125,6 +129,22 @@ def test_a_run_or_check_handed_over_before_gives_no_right_to_a_timeline(outbox: 
     statuses = outbox.statuses(*[item(seq, "job_memory", body) for seq, body in enumerate(bodies, 4)])
     assert statuses == [(4, "rejected", "forbidden"), (5, "rejected", "forbidden"), (6, "rejected", "forbidden")]
     assert outbox.desk.rows("SELECT session_id::text FROM hub.job_memory") == []
+
+
+@pytest.mark.parametrize("place", [_placed, _placed_work_vm], ids=["test-run", "work-vm"])
+def test_the_target_of_a_placed_vm_reports_its_jobs(outbox: Outbox, place: Callable[..., object]) -> None:
+    """The hub placed a session's test run (ADR-1776) or work VM (ML-18) on this device: the timeline of a job there
+    names that session, which runs on another device in a workgroup not assigned here, and is stored. A placement on
+    another device grants this device nothing."""
+    other, scene = outbox.scene.other_device, outbox.scene
+    _task, source = scene.start_session(other, wg=scene.draft.default_wg)
+    place(outbox, source, target=other.id, source=other.id)
+    assert outbox.statuses(item(1, "job_memory", job(source))) == [(1, "rejected", "forbidden")]
+    place(outbox, source, target=outbox.device.id, source=other.id)
+    assert outbox.statuses(item(2, "job_memory", job(source))) == [(2, "ok", None)]
+    assert outbox.desk.rows("SELECT device_id::text, session_id::text FROM hub.job_memory") == [
+        (outbox.device.id, source)
+    ]
 
 
 def test_job_memory_shape(outbox: Outbox) -> None:

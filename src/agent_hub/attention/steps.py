@@ -2,7 +2,8 @@
 
 A person assigns a task to another, and a session recorded one with `person.request` until the hub refused that
 (ADR-2911 as amended by #3282); no session adds one any more. Its attention record is `needs_decision/assigned` with
-the person as its reference until the task is closed (`agent_hub.attention.derive`, rule 1a). This list holds every such
+the person as its reference (`agent_hub.attention.derive`): a task a person assigned until it is started or closed, a
+step a session recorded until it is closed (rule 1a). This list holds every such
 record that waits for the caller, across all their organizations, in the workgroups they read now: the most urgent first
 (`RANKS`), within an urgency the longest waiting first. It is a view of `hub.task_attention` and stores nothing.
 

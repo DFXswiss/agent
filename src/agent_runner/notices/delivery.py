@@ -46,9 +46,9 @@ lack the delivery, and the hub's bound of two answers in a row would hold a next
 counts the answer anyway (ADR-497, `agent_hub.movedtarget.store.answers_in_row`). The hub's continuation of an early
 stop (#2194) is listed the same way, so its delivery reaches the session's audit as well. So are the notes of other
 tasks (ADR-2925): with a further note the hub lists another notice that covers the reported ones too (`_overlaps`).
-So are the jobs of the coordinator (ADR-1417 section 5): the hub lists a job only while its session has ended its turn,
-and an undelivered job holds every other pull request of its task. Every other kind is forgotten with its listing, as
-before; one the hub lists again is reported `delivered` from the runner's store (`accepted`)."""
+So are the jobs of the coordinator (ADR-1417 section 5): the hub does not list every job while its session's turn runs,
+and a pull request gets no further job before its last one is delivered. Every other kind is forgotten with its listing,
+as before; one the hub lists again is reported `delivered` from the runner's store (`accepted`)."""
 TURN_BOUND = frozenset({"moved_target", "early_stop"})
 """The kinds that answer the end of one turn (the hub's moved-target answer, ADR-1316 P9b, and its continuation of an
 early stop, #2194): handed only while the
