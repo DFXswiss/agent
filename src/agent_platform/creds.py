@@ -1080,12 +1080,13 @@ def _register_kas(tree: Tree, group: Any) -> None:
 
 def _register_program(tree: Tree) -> None:
     """The command of the second agent program's subscription login (`program login`)."""
-    group = tree.group("program", "the second agent program's subscription")
+    group = tree.group("program", "the login of a ChatGPT subscription")
     sub = tree.command(
         group,
         "login",
         _program_login,
-        "log a device in to the second agent program's subscription (the device stores it; needs multi_agent)",
+        "log a device in to your ChatGPT subscription, or with --org to the organization's (the device stores it; needs"
+        " multi_agent)",
         writes=True,
         example="agent-platform program login",
         words="codex chatgpt plan openai einloggen anmelden gerät abo zweites programm device subscription sign in"

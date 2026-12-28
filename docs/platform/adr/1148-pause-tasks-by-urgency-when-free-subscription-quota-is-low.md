@@ -324,3 +324,4 @@ The subscriptions of the second agent program are treated as those of the first 
 - An order of the second program on the organization's subscription names its source in the decision log like every other one, so it is a moment the organization's subscriptions served (ADR-818 section 6, the end of an outage).
 - Hub migration `20261227165416_urgency_second_program` admits the variant in both tables; no row changes, and the hub before it writes and reads only the two former variants.
   The key of `hub.urgency_figure` stays (`org_id`, `variant`): a figure per program in columns of its own would break the upsert of the hub that is being replaced.
+- Since 2026-12-28 (pull request #3721) the agent tool names each figure by its provider, as the page does: "Claude", "Claude for Fable" and "ChatGPT".
