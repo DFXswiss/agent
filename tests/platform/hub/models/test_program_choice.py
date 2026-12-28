@@ -33,6 +33,7 @@ from agent_hub.device.features import (
     TASK_MODEL,
 )
 from agent_hub.features import OFF
+from agent_hub.models import access as decision
 from agent_hub.models import limits
 from agent_hub.models.access import SHARED
 from agent_hub.scheduler import settings
@@ -267,6 +268,22 @@ def _role_model(keys: Keys, model: str) -> None:
     )
 
 
+def _week_used(keys: Keys, kind: str, record: str, access: str) -> None:
+    """The newest reading of `record` names a used-up week of the family of the first program's `MODEL`."""
+    if access == "own" and kind == FIRST:  # its reading is kept by its owner (`_own`)
+        keys.execute(
+            'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at,'
+            " device_id) SELECT owner_id, 'weekly:Sonnet', 100, resets_at, NULL, fetched_at, device_id"
+            " FROM hub.quota_snapshot WHERE owner_id = %s AND \"window\" = 'seven_day'",
+            keys.bill.scene.writer.id,
+        )
+        return
+    week = json.dumps([window("weekly:Sonnet", 100, format_time(LATER))])
+    keys.execute(
+        "UPDATE hub.subscription_quota SET windows = windows || %s::jsonb WHERE credential_id = %s", week, record
+    )
+
+
 def _without_devices(keys: Keys) -> None:
     keys.execute("UPDATE hub.wg_device SET unassigned_seq = assigned_seq WHERE wg_id = %s", keys.bill.scene.wg)
 
@@ -474,6 +491,44 @@ def test_the_end_of_a_refused_model_is_a_release_like_every_other_one(keys: Keys
     _mark(keys, out, until=timedelta(hours=9))
     task, _session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+
+
+@both
+@pytest.mark.parametrize("access", ["shared", "own"])
+def test_a_used_up_week_of_the_tasks_model_counts_as_in_the_access_decision(keys: Keys, kind: str, access: str) -> None:
+    """It uses up a subscription of the organization for that model, and an own one only for a model somebody requires,
+    which a role model is not. No model of the second program has a week of its own, so such a week counts for none."""
+    _role_model(keys, MODEL[kind])
+    held = _own if access == "own" else _shared
+    _week_used(keys, kind, held(keys, kind, 0), access)
+    held(keys, OTHER[kind], 90)
+    task, _session = _new(keys)
+    leaves = kind == FIRST and access == "shared"
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind] if leaves else kind], "subscription", True)
+
+
+@both
+def test_the_placements_are_read_before_the_waiting_tasks(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """A task placed between the two reads is then in neither count, never in both."""
+    _shared(keys, kind, 10)
+    _shared(keys, OTHER[kind], 60)
+    reads: list[str] = []
+    counted, pending = decision.counted, choice._pending
+
+    def placed(*args: Any) -> Any:
+        reads.append("placed")
+        return counted(*args)
+
+    def waiting(*args: Any) -> Any:
+        reads.append("waiting")
+        return pending(*args)
+
+    monkeypatch.setattr(decision, "counted", placed)
+    monkeypatch.setattr(choice, "_pending", waiting)
+    assert _decided(keys) == (PROGRAM[kind], "subscription")
+    assert reads == ["placed", "waiting"]
 
 
 # --- tasks that wait for their first placement ---
@@ -1100,6 +1155,24 @@ def test_a_subagent_leaves_a_subscription_that_refuses_the_role_model_of_its_tas
     _shared(keys, OTHER[kind], 50)
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if refused else None)
+
+
+@both
+@pytest.mark.parametrize("access", ["shared", "own"])
+def test_a_subagent_leaves_a_subscription_whose_week_of_its_parents_model_is_used_up(
+    keys: Keys, kind: str, access: str
+) -> None:
+    """The model its parent is bound to is required, so its week counts for an own subscription too; the second
+    program's models have none."""
+    _role_model(keys, MODEL[kind])
+    held = _own if access == "own" else _shared
+    mine = held(keys, kind, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    _week_used(keys, kind, mine, access)
+    held(keys, OTHER[kind], 50)
+    chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
+    assert chosen == (PROGRAM[OTHER[kind]] if kind == FIRST else None)
 
 
 @both

@@ -1870,9 +1870,10 @@ def _place_chosen(
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     if held is None or not held.by_hub:
         return None
-    models = _open_models(connection, task, parent, request)
-    if models is None:
+    named = _open_models(connection, task, parent, request)
+    if named is None:
         return None
+    models, bound = named
     asked = choice.Asked(
         user=task.owner_id,
         org=task.org_id,
@@ -1881,6 +1882,7 @@ def _place_chosen(
         now=now,
         admin_on=known.features.enabled(ADMIN_PRIVATE_ACCESSES),
         models={held.program: models},
+        required=held.program if bound else None,
     )
     chosen = choice.for_child(connection, asked, held)
     if chosen is None:
@@ -1896,12 +1898,13 @@ def _place_chosen(
 
 def _open_models(
     connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest
-) -> tuple[str | None, ...] | None:
+) -> tuple[tuple[str | None, ...], bool] | None:
     """The models named for a subagent on its task's program, the first one first, as the access decision finds them
-    (`access.DECIDED_MODEL`): that of its parent's binding, else the task's role model and its owner's default. None: it
-    runs that program without a choice (`_place_chosen`), because somebody named its model - one the hub gave the task
-    by its role (`task.model_by_role`, ADR-1012 section 4) is nobody's choice -, or because it lives in the one VM of
-    its task (a test workgroup, ADR-112), which holds the sessions of one program (ADR-3028)."""
+    (`access.DECIDED_MODEL`), and whether they are required: that of its parent's binding, which is, else the task's
+    role model and its owner's default, which are preferences.
+    None: it runs that program without a choice (`_place_chosen`), because somebody named its model - one the hub gave
+    the task by its role (`task.model_by_role`, ADR-1012 section 4) is nobody's choice -, or because it lives in the one
+    VM of its task (a test workgroup, ADR-112), which holds the sessions of one program (ADR-3028)."""
     requested = _requested(connection, task, parent, request)["requested_model"]
     if requested is not None or children.setting_model(connection, task.owner_id, None, task.id) is not None:
         return None
@@ -1914,7 +1917,7 @@ def _open_models(
     kept, bound, bound_model, role, default = _one(connection, named, (parent.id, task.id))
     if kept:
         return None
-    return (bound_model,) if bound else (role, default)
+    return ((bound_model,), True) if bound else ((role, default), False)
 
 
 @dataclass(frozen=True)

@@ -32,20 +32,20 @@ which subscription a session runs on is the access decision's, made anew for eve
   to one of the organization only when that has the higher figure (`access.outranks`) and the owner allows the crossing
   (`fallback_own_to_dfx`, `access.barred`): without it the organization's subscriptions do not serve an owner who has
   an own subscription, opened by a device or not; one its provider refused or that needs a login is none they have, also
-  where no device opens it. A
-  used-up one is passed over for a free one of either program; when none is free, the one released first decides, one
-  with an unknown release after every known one, then an own one that cannot serve now.
+  where no device opens it. A used-up one is passed over for a free one of either program; when none is free, the one
+  released first decides, one with an unknown release after every known one, then an own one that cannot serve now.
 - **The model** (`_models`): a subscription that refuses the model the session would run on it (`limits.REFUSED_MODEL`)
-  is not free until that refusal ends, and its figure is the one for that model, both as in the access decision
+  is not free until that refusal ends, a used-up week of that model's family uses it up as well - an own one only for a
+  model somebody requires (`Asked.required`) -, and its figure is the one for that model, all as in the access decision
   (`access.own_step`, `access.candidates`): the role model of the task's handling where the program allows it, else the
   creator's default model where it does, else the program's default - for each program its own.
 - **Choices that wait** (`_pending`): a task the hub chose a program for keeps the key of the access that won
   (`hub.task_combination.access_key`). Until its first session is placed no order names that access, so the choice
   counts it there as one placement; from its first order on the placements count it, so neither its retries nor a
-  placement that ended counts twice. A captured task without a session waits for nobody and does not count. The choices of tasks
-  that start now are made one after the other (`CHOICE_LOCK`), each until its task is stored, so simultaneous creations
-  see each other. A subagent only reads them: its registration holds the audit lock, which a creation takes after this
-  one.
+  placement that ended counts twice. A captured task without a session waits for nobody and does not count. The
+  choices of tasks that start now are made one after the other (`CHOICE_LOCK`), each until its task is stored, so
+  simultaneous creations see each other. A subagent only reads them: its registration holds the audit lock, which a
+  creation takes after this one.
 - **The API keys** (`_api_key`): an own key of either program counts alike; of two the one with fewer live sessions.
 - **A tie favours no program**: equal figures, release times or numbers of sessions go to the fewest placements, then to
   the smallest ID of the record, which names no program.
@@ -183,6 +183,9 @@ class Asked:
     models: Mapping[str, tuple[str | None, ...]] = field(default_factory=dict)
     """The models named for a session of a program, the first one first, in the place of the role model and the
     creator's default: those of a subagent on its task's program (`agent_hub.operations.register`)."""
+    required: str | None = None
+    """The program whose model of `models` is required, because its parent is bound to it (`access.DECIDED_MODEL`); a
+    role model and the creator's default are preferences."""
     starts: bool = False
     """The task starts with its creation, so its choice is made under `CHOICE_LOCK`."""
 
@@ -481,7 +484,8 @@ def _in_turn(connection: Connection, asked: Asked) -> None:
 
 def _pending(connection: Connection, keys: Sequence[str]) -> dict[str, int]:
     """How many tasks wait for their first placement whose program the hub chose for each of the accesses `keys`
-    (module docstring). Read after the placements: a task placed between the two reads is in neither, never in both."""
+    (module docstring). Read after every read of the placements (`access.placements`, `access.counted`, `_own_live`): a
+    task placed between the two is in neither, never in both."""
     return {row[0]: int(row[1]) for row in connection.execute(PENDING, (list(keys),)).fetchall()}
 
 
@@ -688,6 +692,9 @@ def _ranked(
     unproven = limits.probation(connection, keys, now)
     live = access.placements(connection, NOBODY, keys, unproven)
     mine = _own_live(connection, asked.user) if any(draft.source == access.OWN for draft in drafts) else {}
+    # for each draft both times its placements may count from: which one is known only after the waiting tasks are read
+    wanted = [(draft.key, at) for draft in drafts for at in (None, draft.read_at)]
+    counts = access.counted(connection, NOBODY, live, wanted)
     pending = _pending(connection, keys)
     fable = {program for program, model in models.items() if model and quotas.model_family(model) == quotas.FABLE}
     judged = []
@@ -700,7 +707,6 @@ def _ranked(
         # a reading without a week of Fable has the same figure either way
         free = access.product(None if reason is not None else draft.windows, now, fable=draft.program in fable)
         judged.append((draft, reason, until, free, None if free is None else draft.read_at))
-    counts = access.counted(connection, NOBODY, live, [(draft.key, at) for draft, _reason, _until, _free, at in judged])
     return [
         (
             draft.program,
@@ -743,15 +749,19 @@ def _state(
         return UNUSABLE, None
     windows = [] if item.reading is None else list(item.reading["windows"])
     refused = limits.refusals_in({item.key: list(marks)}, model=model).get(item.key)
+    week = None if model is None else quotas.model_family(model)
     if item.own:
         # by the rule of the access decision (`access.own_step`), with what a measuring device reported besides
+        week = week if asked.required == item.program else None
         family = KEY_FAMILY[item.program]
-        release = quotas.own_release(connection, asked.user, windows, now, blocked=False, held=marks, program=family)
+        release = quotas.own_release(
+            connection, asked.user, windows, now, family=week, blocked=False, held=marks, program=family
+        )
         if refused is not None:
             release = refused if release is None else max(release, refused)
     else:
         ends = [limit.until for limit in marks if limit.kind == limits.EXHAUSTED]
-        release = quotas.subscription_state(windows, now, limited=bool(ends), until=_last(ends))
+        release = quotas.subscription_state(windows, now, limited=bool(ends), until=_last(ends), family=week)
     if release is not None:
         return limits.EXHAUSTED, release if release > now else None
     if refused is not None:

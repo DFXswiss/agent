@@ -199,7 +199,8 @@ The accesses of the first and of the second agent program are treated the same: 
   Own subscriptions and the organization's take part under the same crossing rule for both programs.
   A used-up, deferred or refused subscription yields to a free one of the other program.
   So does one that refuses the model the session would run on it, until that refusal ends: the role model of the task's handling where the program allows it, else the creator's default model where it does, else the program's default.
-  The selection figure is the one for that model too, both as in the access decision.
+  A used-up week of that model's family uses up a subscription of the organization as well, and an own one only when the model is required, as one a subagent's parent is bound to is.
+  The selection figure is the one for that model too, all as in the access decision.
   While none is free, the one released first decides; one with an unknown release comes after every known one, then an own one that cannot serve now.
   A subscription its owner released for the operator's pool takes part like every other one of the organization while the platform log grants the pool; a token file of a device takes no part ([ADR-538](538-a-runner-is-only-hardware.md)).
 - **The API key**: an own key of either program counts alike; of two the one with fewer live sessions wins.
