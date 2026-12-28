@@ -453,6 +453,10 @@ largest valid announcement is 62 tokens and 64 still leaves room for two. The to
 or 48 cuts it beside the tokens it cut before, only of a fully configured central executor: until that hub is updated it
 places no work VM from or to that device.
 
+Since `program.sessions` (ADR-544, contracts/changes/SECOND-PROGRAM-TERMINAL.md) `agent_runner.sync.ws.FEATURES` holds
+46, so the largest valid announcement is 63 tokens and 64 leaves room for one. The token sorts in the middle and stays;
+a hub of 60, 56, 52 or 48 cuts one more token for it, `vnc`, `terminal`, `subscriptions` and `run.placed`.
+
 72 (contracts/changes/AGENT-FEATURES-BOUND.md): several features come at the same time, each with its own change, and 64
 has no room for all of them on a fully configured central executor. The bound leaves room beyond those, as every raise
 before did; a feature that fits needs no change here. At most 2,375 bytes of header value, and `devices[].features` of
