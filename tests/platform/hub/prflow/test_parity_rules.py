@@ -155,7 +155,7 @@ KINDS: dict[str, Kind] = {
         departed=True,
     ),
     "ready": Kind({}, _draft(False), "ready_allowed", _before("ready", False)),
-    "draft_hold": Kind({}, _draft(True), "held:label", _before("draft_hold", True)),
+    "draft_hold": Kind({}, _draft(True), "held:label", _before("draft_hold", True), silent=True),
     "merge_request": Kind({}, _merged, "merge_allowed", _before("merge_request", True)),
 }
 ENDS = {
@@ -295,16 +295,19 @@ def test_a_fact_of_another_head_is_no_agreement(name: str) -> None:
 @pytest.mark.parametrize("outcome", ["stale", "failed", "refused:github_422"])
 @pytest.mark.parametrize("name", [name for name in KINDS if name not in (*parity.ORDERS, "merge_request")])
 def test_a_write_that_ended_otherwise_is_no_agreement(name: str, outcome: str) -> None:
-    """Of every step the hub writes itself."""
+    """Of every step the hub writes itself. A start given again within the hour explains the one that failed."""
     found = _judged(name, _history(name, _intent(name, outcome), KINDS[name].fact(5, A)))
     assert "agree" not in {result for result, _ in found}
-    assert found[0] == (("explained", "stale") if outcome == "stale" else ("unexplained", "write_failed"))
+    failed = ("explained", "start_repeated") if name in parity.STARTS else ("unexplained", "write_failed")
+    assert found[0] == (("explained", "stale") if outcome == "stale" else failed)
 
 
 @pytest.mark.parametrize("name", KINDS)
 def test_a_covered_fact_without_an_intent_is_a_difference(name: str) -> None:
-    """Without it the cases below would say nothing."""
-    expected = ("not_judged", "starter_not_kept") if KINDS[name].silent else ("unexplained", "no_intent")
+    """Without it the cases below would say nothing. Of a return to draft no row keeps whether the planner had to."""
+    silent = {"ci_rerun": "starter_not_kept", "draft_hold": "send_back_not_kept"}.get(name)
+    assert KINDS[name].silent is (silent is not None)
+    expected = ("unexplained", "no_intent") if silent is None else ("not_judged", silent)
     assert _judged(name, _history(name, KINDS[name].fact(5, A))) == [expected]
 
 
@@ -514,8 +517,8 @@ def test_a_status_that_decides_nothing_comes_with_no_intent_but_a_cancel() -> No
 def test_a_step_without_an_intent_is_a_difference_as_the_planner_says(name: str, status: str, shown: bool) -> None:
     """Every kind at every status, with the state it answers and without it. The planner had to record an order, a start
     or a cancel in a status in which it always plans it, or plans it for that state; a Ready, a return to draft or a
-    merge it refuses is a difference as well, and one it had recorded before is none while it still wants it. A hold is
-    due again once the one before it was shown."""
+    merge it refuses is a difference as well, and one it had recorded before is none while it still wants it. At a held
+    head no row keeps whether the pull request was to go back to draft."""
     kind = KINDS[name]
     before: Rows = {"runs": _both(-60, -55, first=30, dispatched=True)} if name == "ci_recover" else {}
     saw = "held:label" if status == "held" else status
@@ -527,7 +530,7 @@ def test_a_step_without_an_intent_is_a_difference_as_the_planner_says(name: str,
     elif name == "ci_cancel":
         due = shown and (said == "plans" or status == plan.PENDING)
     elif name in parity.RELEASE_KINDS:
-        due = said == "forbids" or (known and (shown or name == "draft_hold"))
+        due = said == "forbids" or (known and shown and name != "draft_hold")
         due = due and (status != plan.HEAVY_ROWS or name == "draft_hold")
     else:
         due = said == "plans" or (said == "by_state" and shown)
@@ -1227,7 +1230,8 @@ def test_a_cancelled_run_the_mirror_does_not_say_enough_of_proves_nothing() -> N
         ({"created_at": None}, [("not_judged", "came_late")]),
         ({"cancellable": None}, [("not_judged", "owner_not_kept")]),
         ({"cancellable": False}, [("explained", "run_shared"), ("not_judged", "canceller_not_kept")]),
-        ({"dispatched": True}, [("explained", "run_starter"), ("not_judged", "canceller_not_kept")]),
+        ({"dispatched": True}, [("explained", "run_starter")]),
+        ({"dispatched": None}, [("not_judged", "event_not_kept")]),
     ):
         rows: Rows = {"runs": (replace(run, **less),)}
         assert _judged("ci_cancel", _history("ci_cancel", _intent("ci_cancel"), rows)) == expected, less
@@ -1281,9 +1285,105 @@ def test_a_start_is_the_planners_only_where_its_write_was_lost_before_it(outcome
     lost = {"intents": (Intent("ci_dispatch", A, _at(5) + step * SECOND, "live", outcomes=frozenset({outcome})),)}
     found = _judged("ci_dispatch", _history("ci_dispatch", lost, _started(5, A)))
     ended = ("explained", "stale") if outcome == "stale" else ("unexplained", "write_failed")
+    if outcome == "failed":  # within the clocks the start is the one given again: one case with it
+        assert found == [("explained", "start_repeated")]
+        return
     # right after a stale one the planner had no pass to record another
-    start = ("unexplained", "no_intent") if outcome == "failed" else ("not_judged", "between_passes")
+    start = ("not_judged", "between_passes")
     assert sorted(found) == sorted([ended, ("not_judged", "starter_not_kept") if step > 0 else start])
+
+
+FAILED = ("unexplained", "write_failed")
+REPEATED = ("explained", "start_repeated")
+
+
+def _late(minutes: float, step: int, files: int = 2, **more: Any) -> Rows:
+    """The runs of a start `step` seconds from `minutes`."""
+    return {"runs": tuple(replace(run, **more) for run in _both(minutes + step / 60, 700, 80, dispatched=True)[:files])}
+
+
+def test_a_refused_start_and_the_one_given_again_are_one_case() -> None:
+    """After the refusals of a day another path started the head's light workflows a minute and a half to three minutes
+    later: one case each, not two. It stays a difference without a start, with a part of one, or with one after the
+    hour the intent could run, which is no second difference either."""
+    refused = _intent("ci_dispatch", "refused:github_403")
+    hour = (parity.LEFT_WITHIN + parity.CLOCKS).total_seconds() / 60
+    for rows, expected in (
+        ({}, [FAILED]),
+        (_late(1.5, 0), [REPEATED]),
+        (_late(1.5, 0, files=1), [FAILED]),
+        (_late(hour, -1), [REPEATED]),
+        (_late(hour, 0), [FAILED]),
+        (_late(98, 0), [FAILED]),
+        (_late(1.5, 0, dispatched=False), [FAILED]),
+        (_late(1.5, 0, dispatched=None), [("not_judged", "event_not_kept")]),
+        (_merge(_late(1.5, 0), {"changes": (Change("head", _at(0.4), A, B),)}), [FAILED]),
+    ):
+        assert _judged("ci_dispatch", _history("ci_dispatch", refused, rows)) == expected, rows
+
+
+def test_a_refused_start_the_hub_repeats_is_explained_by_the_start_of_the_next_intent() -> None:
+    second = {"intents": (Intent("ci_dispatch", A, _at(10), "live", {"cycle": "0"}, frozenset({"done"}), _at(10)),)}
+    refused = _intent("ci_dispatch", "refused:github_403")
+    history = _history("ci_dispatch", refused, second, _late(10, 1))
+    assert _judged("ci_dispatch", history) == [REPEATED, ("agree", "own_write")]
+    assert _judged("ci_dispatch", replace(history, runs=())) == [FAILED, ("unexplained", "nothing_followed")]
+
+
+@pytest.mark.parametrize("name", parity.STARTS)
+def test_a_run_whose_event_the_mirror_does_not_keep_proves_no_start_and_no_difference(name: str) -> None:
+    """The mirror kept no event of a run for most of a day: every start of it looked as if nothing had followed. A
+    workflow without any run still says so."""
+    unsure = {"dispatched": None}
+    first, second = _started(5, A)["runs"]
+    lacks = ("not_judged", "event_not_kept")
+    for runs, expected in (
+        ((replace(first, **unsure), replace(second, **unsure)), [lacks]),
+        ((first, replace(second, **unsure)), [lacks]),
+        ((replace(first, **unsure),), [("unexplained", "nothing_followed")]),
+        ((first,), [("unexplained", "partly_followed")]),
+        ((first, second), [("agree", "matched")]),
+        ((first, second, replace(first, id=70, **unsure)), [("agree", "matched")]),
+    ):
+        assert _judged(name, _history(name, _intent(name), {"runs": runs})) == expected, runs
+    left: Rows = {"changes": (Change("head", _at(30), A, B),), "runs": (replace(first, **unsure),)}
+    assert _judged(name, _history(name, _intent(name), left)) == [("explained", "head_left")]
+    # without an intent such a run is no case, and a start after it may be a further one
+    assert _judged(name, _history(name, {"runs": (replace(first, **unsure),)})) == []
+    before = tuple(replace(run, id=run.id + 20, created_at=_at(1), **unsure) for run in (first, second))
+    assert _judged(name, _history(name, {"runs": (*before, first, second)})) == [lacks]
+
+
+def test_a_dispatched_run_that_ended_cancelled_is_no_cancel_of_a_departure() -> None:
+    """The hub never cancels one; its end after the head was left is another's, and of a run without a kept event nobody
+    knows whether it was one."""
+    known, unsure = _run(1, ONE, -90, 5, "cancelled"), _run(2, TWO, -90, 4, "cancelled", dispatched=None)
+    given = _run(3, TWO, -90, 3, "cancelled", dispatched=True)
+    for runs, expected in (
+        ((given,), []),
+        ((unsure,), [("not_judged", "event_not_kept")]),
+        ((unsure, given), [("not_judged", "event_not_kept")]),
+        ((unsure, known, given), [("unexplained", "no_intent")]),
+    ):
+        history = _history("ci_cancel", {"runs": runs})
+        assert _judged("ci_cancel", history) == expected, runs
+        if known in runs:
+            assert [case.at for case in parity.judge(history, AT, _at(60))] == [known.ended]
+    for runs, expected in (
+        ((given,), [("explained", "run_starter")]),
+        ((unsure,), [("not_judged", "event_not_kept")]),
+        ((unsure, known), [("agree", "matched")]),
+    ):
+        assert _judged("ci_cancel", _history("ci_cancel", _intent("ci_cancel"), {"runs": runs})) == expected, runs
+
+
+def test_a_return_to_draft_at_a_held_head_is_not_judged() -> None:
+    """The planner plans none where the pull request does not go back for its hold, which no row keeps. A return to
+    draft it refused for another reason, and an intent nothing followed, still are differences."""
+    fact = _draft(True)(5, A)
+    assert _judged("draft_hold", _history("draft_hold", fact)) == [("not_judged", "send_back_not_kept")]
+    assert _judged("draft_hold", _history("draft_hold", fact, saw="ready_allowed")) == [("unexplained", "no_intent")]
+    assert _judged("draft_hold", _history("draft_hold", _intent("draft_hold"))) == [("unexplained", "nothing_followed")]
 
 
 @pytest.mark.parametrize("outcome", ["done", "stale", "failed"])
