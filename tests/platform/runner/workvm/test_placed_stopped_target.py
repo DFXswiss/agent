@@ -259,7 +259,7 @@ def test_a_lost_disk_is_reported_for_the_newest_attempt_as_well(world: World) ->
     async def body(vms: WorkVms) -> None:
         reports = Reports(ended=["stopped"])
         target, vm = await stopped(vms, reports)
-        await lost(vms)
+        await lost(world, vms)
         await told(target, kept())
         assert target.over == {}
         await told(target, kept("placed", FIRST))
@@ -299,7 +299,7 @@ def test_a_disk_that_is_gone_ends_the_placement(world: World, state: str) -> Non
     async def body(vms: WorkVms) -> None:
         reports = Reports()
         target, vm = await stopped(vms, reports)
-        await lost(vms)
+        await lost(world, vms)
         await told(target, kept(state))
         assert reports.life()[2:] == [("ended", "disk_gone")]
         assert target.kept == set()

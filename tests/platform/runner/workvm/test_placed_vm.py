@@ -175,12 +175,15 @@ async def over(target: PlacedTarget) -> None:
         await target.clearing
 
 
-async def lost(vms: WorkVms, reason: str = "idle") -> None:
-    """The instance of the placement's VM is gone, and its row with it."""
-    await records.prove(vms.deps.db, PLACEMENT, records.GONE)
+async def lost(world: World, vms: WorkVms) -> None:
+    """The instance of the placement's VM is gone, and the slot pass finds it so: its row goes with it."""
     vm = await records.at_placement(vms.deps.db, PLACEMENT)
     assert vm is not None
-    assert await vms.delete(vm, reason=reason)
+    del world.instances[vm.lima_name]
+    assert await vms.slot_pass() == [vm.id]
+    found = await records.get(vms.deps.db, vm.id)
+    assert found is not None
+    assert (found.state, found.disk_proof) == ("deleted", records.GONE)
 
 
 async def version(shell: remote.RemoteShell) -> int | None:
@@ -839,11 +842,11 @@ def test_a_process_that_outlives_its_vm_leaves_no_last_use(world: World) -> None
         shell = source_shell(link)
         relay = await shell.spawn(AGENT)
         await echoed(relay)
-        await lost(vms, reason="vm_lost")
+        await lost(world, vms)
         await over(target)
         assert await asyncio.wait_for(relay.wait(), 10.0) == remote.LOST
         await shell.close()
-        assert reports.life()[-1] == ("ended", "vm_lost")
+        assert reports.life()[-1] == ("ended", "failed")
         await nothing_left(world, target, vm)
 
     world.run(body)

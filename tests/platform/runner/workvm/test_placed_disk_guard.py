@@ -79,8 +79,9 @@ def test_whoever_deletes_a_disk_without_a_proof_leaves_it(world: World, state: s
 
 
 def test_what_the_hub_says_of_a_disk_is_kept_with_its_attempt(world: World) -> None:
-    """An order may be older than a start whose answer was lost: it brings no time back for that attempt, and a word on
-    an attempt before it says nothing. The stop of the attempt and every attempt after it do. An end stays."""
+    """An order may be older than a start whose answer was lost: it brings no time back, also not for a later attempt,
+    which a runner of before the column may have started (a rollback). A word on an attempt before the last start says
+    nothing. The hub's stop of the attempt or a later one names the time. An end stays."""
 
     async def body(vms: WorkVms) -> None:
         _target, vm = await stopped(vms, Reports())
@@ -90,22 +91,93 @@ def test_what_the_hub_says_of_a_disk_is_kept_with_its_attempt(world: World) -> N
             await records.named(db, PLACEMENT, state, attempt, until_time)
             return (await row(vms, vm)).kept_until
 
-        assert await records.starts(db, PLACEMENT, FIRST)
+        assert await records.starts(db, vm.id, FIRST)
         for state, attempt in (("placed", FIRST), ("accepted", FIRST), ("stopped", ""), ("running", "")):
             assert await says(state, attempt, later) is None
         assert await says("stopped", FIRST, first) == first
         assert await says("accepted", FIRST, later) == later  # a time that holds only moves on
         assert await says("stopped", FIRST, first) == later
         assert await says("running", FIRST, None) is None
-        assert await says("placed", SECOND, first) == first
+        assert await says("accepted", SECOND, first) is None
+        assert await says("stopped", SECOND, first) == first
         assert await says("stopped", SECOND, None) == first
-        await records.prove(db, PLACEMENT, records.GONE)
-        await records.prove(db, PLACEMENT, records.UNSTARTED)
+        await records.prove(db, vm.id, records.GONE)
+        await records.prove(db, vm.id, records.UNSTARTED)
         assert (await row(vms, vm)).disk_proof == records.GONE
-        await records.prove(db, PLACEMENT, records.ENDED)
-        assert not await records.starts(db, PLACEMENT, SECOND)
+        await records.ended(db, PLACEMENT)
+        assert not await records.starts(db, vm.id, SECOND)
         await says("running", SECOND, None)
         assert ((await row(vms, vm)).disk_proof, (await row(vms, vm)).kept_until) == (records.ENDED, first)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("finder", ["slot-pass", "reconciliation", "resume"])
+def test_an_instance_that_is_gone_is_found_and_its_row_goes(world: World, finder: str) -> None:
+    """Lima lists the instance of a kept disk no more. Whoever looks first notes it in the row of that VM, the guard
+    lets the row go, and the hub hears that the disk is gone."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target, vm = await stopped(vms, reports)
+        del world.instances[vm.lima_name]
+        if finder == "slot-pass":
+            assert await vms.slot_pass() == [vm.id]
+        elif finder == "reconciliation":
+            target = await next_daemon(world, target, reports)
+        if finder != "resume":
+            assert (await row(vms, vm)).state == "deleted"
+        await told(target, kept("placed", FIRST))
+        found = await row(vms, vm)
+        assert (found.state, found.disk_proof) == ("deleted", records.GONE)
+        assert reports.life()[-1] == ("ended", "disk_gone")
+        assert [name for name, _ in world.calls].count("clone") == 1
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_pass_that_misses_an_old_vm_proves_nothing_of_the_next_one(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The slot pass found the instance of a former start missing and is still looking at the volume. Meanwhile the hub
+    says that the placement did not start, the old VM goes, and a new one of the same placement serves. What the pass
+    then notes is of the old VM only: the disk of the new one stays."""
+
+    async def body(vms: WorkVms) -> None:
+        former = carrier(vms, Reports(accepted=[AWAY] * 10_000))
+        former.report_seconds = 60.0
+        former.follow([order()])
+        async with asyncio.timeout(10):
+            while (old := await records.at_placement(vms.deps.db, PLACEMENT)) is None:
+                await asyncio.sleep(0.005)
+        reports = Reports(ending=["accepted"])
+        target = await restarted(world, former, reports)
+        target.report_seconds = 60.0
+        daemon, looking, seen = target.workvms, asyncio.Event(), asyncio.Event()
+        look = daemon.volume_left_since
+
+        async def slow(began: float) -> str | None:
+            looking.set()
+            await seen.wait()
+            return await look(began)
+
+        del world.instances[old.lima_name]
+        monkeypatch.setattr(daemon, "volume_left_since", slow)
+        passing = asyncio.ensure_future(daemon.slot_pass())
+        await asyncio.wait_for(looking.wait(), 10)
+        target.follow([order("accepted")])
+        await until(lambda: ("started", None) in reports.life())
+        (new,) = await records.live(vms.deps.db)
+        assert (new.id != old.id, new.placement) == (True, PLACEMENT)
+        seen.set()
+        await asyncio.wait_for(passing, 10)
+        found = await row(daemon, new)
+        assert (found.state, found.disk_proof) == ("running", None)
+        assert not await daemon.delete(new, reason="failed")
+        assert world.instances == {new.lima_name: "Running"}
+        await told(target)
+        await nothing_left(world, target, new)
 
     world.run(body)
 
@@ -478,7 +550,7 @@ def test_no_order_of_events_takes_a_disk_without_a_proof_and_none_stays_for_ever
         monkeypatch.setattr(records, name, access)
 
     fails("at_placement", "read")
-    for name in ("named", "prove", "starts", "claim_placed"):
+    for name in ("named", "prove", "ended", "starts", "claim_placed"):
         fails(name, "write")
 
     async def body(vms: WorkVms) -> None:
