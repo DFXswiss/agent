@@ -20,10 +20,14 @@ of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation read
 recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
 switch `records_decide`) and the workgroup of the merge handoff
 (`handoff._WORKGROUP`, of a pull request whose oldest link alone is one auto-merge would take, behind `CLOSED` ones).
+
+The test marked `timing` measures; the test of every run holds the same answers and plans at the volumes `PLANNED`
+without a clock.
 """
 
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -55,6 +59,17 @@ CHANGES = 2_000
 TASKS = 5_000
 CLOSED = 2_000
 DRIVERS = 20
+PLANNED = {
+    "PULLS": 300,
+    "OLD": 10_000,
+    "RUN": 400,
+    "READIES": 50,
+    "CHANGES": 200,
+    "TASKS": 500,
+    "CLOSED": 200,
+}
+"""The volumes of the test of every run, each of the constant of its name: enough rows that the planner reads by the
+same indexes. The pending intents stay `PENDING`, more than two pages of them."""
 BRANCH = "release/1000"
 ORG = UUID("01930000-0000-7000-8000-000000000005")
 SEEDED = (
@@ -133,6 +148,20 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     _tasks(owner, repo, now)
     _links(owner, repo, now)
     return repo
+
+
+@pytest.fixture
+def planned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scene and the call of the test of every run (ADR-3753): the volumes `PLANNED`, each statement once and no
+    clock."""
+    module = sys.modules[__name__]
+    for name, value in PLANNED.items():
+        monkeypatch.setattr(module, name, value)
+    monkeypatch.setattr(module, "_each_call", _once)
+
+
+def _once(_label: str, call: Callable[[], object]) -> None:
+    call()
 
 
 def _each_call(label: str, call: Callable[[], object]) -> None:
@@ -337,10 +366,10 @@ def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
     _each_call("workgroup", lambda: handoff.workgroup(writer, pull))
 
 
-@pytest.mark.timing
-def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
+def _statements(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
+    """Every statement on the seeded volume, its answers and its plans checked, each run by `_each_call`."""
     repo = _seed(owner, clock)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now = clock()
@@ -413,3 +442,17 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     # the pending read of `prflow.live` again, now that it walks past the marked starts it leaves to `prflow.dispatch`
     for label, read in (("pending read beside the marked starts", params), ("pending page beside them", page)):
         _each_call(label, partial(_pending, writer, read))
+
+
+@pytest.mark.usefixtures("planned")
+def test_every_statement_of_the_live_job_and_its_assessor_answers_rightly_and_reads_by_its_index(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    _statements(writer, owner, clock, migrated_db)
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    _statements(writer, owner, clock, migrated_db)
