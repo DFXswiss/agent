@@ -14,6 +14,8 @@ and how it reaches the runner and the guest.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -23,7 +25,7 @@ from agent_guest.gateway_credentials import parse_credential
 from agent_guest.relay_grant import Grant, credential_body
 from agent_hub.agents import combinations, programs, relay
 from agent_hub.agents.combinations import ALLOWED, CLAUDE_CODE, PROGRAM_FAMILIES, PROGRAMS, Combination
-from agent_hub.config import parse_model_catalog
+from agent_hub.config import CatalogInvalid, parse_model_catalog
 from agent_hub.errors import HubError
 from agent_hub.models import allowed
 from agent_hub.operations import register
@@ -48,6 +50,8 @@ from tests.platform.hub.models.test_pinned import (
 GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
 FIRST_MODEL = CATALOG["access"]["api_key"]["allowed"][0]
 PARSED = parse_model_catalog(CATALOG)
+RELEASED_CATALOG = Path(__file__).resolve().parents[4] / "contracts" / "model-catalog.example.json"
+"""The catalog the release ships as the hub's (`docs/platform/runbooks/model-removal.md`)."""
 
 
 def test_one_table_per_family_and_per_program() -> None:
@@ -102,10 +106,21 @@ def test_every_family_default_runs_on_every_access_kind_of_its_family() -> None:
 
 
 def test_a_default_one_access_kind_refuses_fails_the_rule(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The check above fails for the former default, which the provider refuses on a subscription login."""
+    """The check above fails for the former default, which the provider refuses on a subscription login - and the hub
+    refuses to start with it, as with a first-program default its catalog does not allow on both kinds."""
+    released = json.loads(RELEASED_CATALOG.read_text(encoding="utf-8"))
+    parse_model_catalog(released)  # the defaults of both programs keep the rule
+    # the first program's platform default, which the release ships as the hub's catalog
+    assert released["first_program_defaults"]["opus"] == "claude-opus-5-6"
+    first = json.loads(json.dumps(released))
+    first["access"]["subscription"]["allowed"].remove("claude-opus-5-6")
+    with pytest.raises(CatalogInvalid, match="first_program_defaults.opus"):
+        parse_model_catalog(first)
     monkeypatch.setitem(programs.FAMILY_DEFAULTS, "openai", "gpt-5.2-codex")
     assert not programs.default_runs_everywhere("openai", frozenset({"subscription", "api_key"}))
     assert programs.default_runs_everywhere("openai", frozenset({"api_key"}))
+    with pytest.raises(CatalogInvalid, match="the default of the family openai"):
+        parse_model_catalog(released)
 
 
 def test_a_model_an_access_kind_refuses_is_no_model_of_that_kind() -> None:

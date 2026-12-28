@@ -22,9 +22,11 @@ Two tables, the only place of these facts:
   start without these lists (`decision_missing`).
 
 **The default model, one rule for both programs** (ADR-1027 amendment of 2026-12-28): a program's platform default is
-a model every access kind of the program runs. The first program's is the catalog's `first_program_defaults`, which the
-catalog check requires to be allowed for `api_key` and `subscription` (`agent_hub.config._first_program_defaults`); the
-second program's is `FAMILY_DEFAULTS`, which `default_runs_everywhere` requires to run on both kinds of its family.
+a model every access kind of the program runs. The first program's is the catalog's `first_program_defaults`
+(`claude-opus-5-6` as its Opus model), which the catalog check requires to be allowed for `api_key` and `subscription`
+(`agent_hub.config._first_program_defaults`); the second program's is `FAMILY_DEFAULTS`, which the same check requires
+to run on both kinds of its family (`agent_hub.config._further_program_defaults`, `default_runs_everywhere`), so the
+hub does not start with a default of either program that an access refuses.
 A model a kind's provider refuses (`gpt-5.2-codex` on a subscription login: the provider retired it for its own
 sign-in) is no model of that kind: no session of that kind is bound to it, no task of that kind may name it, and the
 model picker does not offer it there (`agent_hub.models.choice`).

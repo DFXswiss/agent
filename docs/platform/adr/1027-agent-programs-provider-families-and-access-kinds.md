@@ -810,6 +810,8 @@ Decided by the pull request, each with its reason:
 
 1. **One rule for the default of every family.**
    A default is a model that every access kind of its family runs, as `agent_hub.config._first_program_defaults` demands of the first program's catalog.
+   Owner decision of 2026-12-28: the first program's platform default is `claude-opus-5-6` (the catalog's `first_program_defaults.opus`, which the release ships as the hub's catalog), and the second program's is `gpt-6.2-sol`.
+   The hub checks both by the same rule when it reads its catalog (`_first_program_defaults`, `_further_program_defaults`) and does not start with a default an access refuses.
    The family table names the access kinds of each model (`programs.FamilyModel.kinds`); `gpt-5.2-codex` is a model of the API key only, and the default is the newest Sol model `gpt-6.2-sol`, which the provider names its recommended model for both sign-ins.
    `gpt-6.3-astra` stays selectable on both.
    `model_allowed`, the model list of the device state and of a child, the choice of a model (`models.choice`) and the model a session runs (`programs.session_model`) read the access kind, so an access is never offered or sent a model it refuses.
