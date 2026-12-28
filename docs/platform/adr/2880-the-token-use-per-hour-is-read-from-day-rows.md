@@ -103,11 +103,15 @@ Amended by PR-3672 (2026-12-28): a page from before point 9 gets its figures wit
      The answer names its own `until`, so it stays true; each repetition that takes an answer leaves the order of its own span, so the next read gets figures of at most about a minute before.
    - Such an answer is kept 300 s after it was made, not the 60 s of point 9: a page whose timer is a little late, or whose tab is in the background, would otherwise come after it is gone, and every second read would be refused.
      It stays for every repetition while it is the newest made one, so a page open in two tabs gets figures in both; at most 64 of them are kept beside the 64 of point 9.
+     While the newest one still waits for the disk (below), the repetition takes the newest older one whose reads are on the disk (`orders.first_durable`, one statement for all of them).
    - The membership, and for the caller's route `hours.still_shown`, are checked before such an answer is handed out, as at a fetch; an answer that fails it is no longer kept, and the request leaves a new order.
      A failure of the work is the answer of the repetition that takes it; that repetition has left the next order before.
    - The first answer of an order holds no figure, so its audit row commits without waiting for the disk, and the order hands out its figures only once the log is on the disk past the rows of the reads that ordered them ([ADR-063](063-audit-completeness-and-volume.md) §3, amendment of 2026-12-28).
      The same holds for the summary.
+     A failure of the work holds no figure and leaves at once.
+     The fetch reads the position of the log on the disk with one short statement (`orders.durable`) and never waits for it; until the log is there, it answers that the order is `working`, which the database's writer of the log ends within a few hundred ms.
      That repairs what the seventh measurement names as not repaired: the one commit of the first request that waited for the disk.
+     With every flush of the log 200 ms late, the first request of the summary took up to 845.7 ms before and no request of the three routes over 31.1 ms after, at 1,270,080 rows per source over every range of the page ([V-PR2880-b.PR3672](../hub-call-inventory/V-PR2880-b.PR3672.md)).
 
 ## Rejected
 

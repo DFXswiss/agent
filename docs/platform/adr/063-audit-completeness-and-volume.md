@@ -185,6 +185,7 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   The same holds for a fetch whose window is not open any more or never was, and for a page of the hours that takes the answer of an order its request before left: each hands out the figures of an order whose reads are on the disk, so its own row commits without waiting too, as a fetch is otherwise only counted in memory.
   Such rows have windows of their own, so a read of the same key that waits for the disk as before never counts as a repeat of a row that may not be on the disk yet.
   What changes: a crash of the database within that span loses the rows of such answers, which held no figure, and with them the order, whose answer lies only in memory; the chain stays gapless, because the log is written in order and every later synchronous commit flushes these rows first.
+  A failed order holds no figure, so its failure leaves at once.
   What holds as before: every read is recorded before its answer leaves, a failed record is `503 unavailable`, and a refusal (`400`, `403`, `404`) and every read of any other route commits and waits for the disk as before.
 - Addendum of 2026-12-27 (pull request #3069, ADR-2032): the six session reads of the GitHub mirror (`GET /v1/device/github-mirror/...`) leave `right_age` out of the read key.
   It is the number of seconds since GitHub last answered the read to the operation's identity, so it differs in every call and names no other content.
