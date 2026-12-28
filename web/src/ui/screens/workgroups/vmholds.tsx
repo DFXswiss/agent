@@ -1,6 +1,6 @@
 // The outdated VMs of a workgroup as its row and the confirmation of "Switch now" show them (06-web.md section 7.2,
 // ADR-093): at most ten VMs, ten holds of each and ten sessions, with one link to the list page of all of them
-// (`OutdatedVmsScreen.tsx`), and the lines both share.
+// (`OutdatedVmsScreen.tsx`), and the lines both share. The numbers are the hub's: a row reads the first ones alone.
 import '../../../core/i18n/lazy/workgroups';
 import type { WorkgroupDevices } from '../../../core/tasks/placement';
 import {
@@ -81,10 +81,10 @@ export function VmSwitchList(props: {
   const vms = outdatedVms(devices.devices);
   if (vms.length === 0) return null;
   return (
-    <Overview total={vms.length} allTo={outdatedVmsPath(org, wg)} testId="workgroups.vm-switch.all">
+    <Overview total={devices.outdatedTotal} allTo={outdatedVmsPath(org, wg)} testId="workgroups.vm-switch.all">
       <ul className="flex flex-col gap-2 text-sm" data-testid="workgroups.vm-switch">
         {vms.slice(0, OVERVIEW_LIMIT).map((vm) => {
-          const { status, holds } = vm.upgrade;
+          const { status, holds, holds_total: total } = vm.upgrade;
           const at = requested[vm.vm_id];
           return (
             <li
@@ -97,7 +97,7 @@ export function VmSwitchList(props: {
               <VmLine vm={vm} />
               {status === 'held' && (
                 <Overview
-                  total={holds.length}
+                  total={total}
                   allTo={outdatedVmsPath(org, wg, { [VM_KEY]: vm.vm_id })}
                   testId="workgroups.vm-switch.holds"
                 >
@@ -131,20 +131,20 @@ export function VmSwitchList(props: {
 export function MovingSessions(props: { readonly org: string; readonly wg: string; readonly vm: OutdatedVm }) {
   const { org, wg, vm } = props;
   const { t } = useI18n();
-  const { sessions } = vm.upgrade;
+  const { sessions, sessions_total: total } = vm.upgrade;
   const ids = sessions.slice(0, OVERVIEW_LIMIT).map(shortId).join(', ');
   return (
     <Overview
-      total={sessions.length}
+      total={total}
       allTo={outdatedVmsPath(org, wg, { [VM_KEY]: vm.vm_id, [KIND_KEY]: 'moves' })}
       testId="workgroups.vm-switch.dialog.sessions.all"
     >
       <p data-testid="workgroups.vm-switch.dialog.sessions">
-        {sessions.length === 0
+        {total === 0
           ? t('workgroups.vm-switch.sessions.none')
           : t('workgroups.vm-switch.sessions', {
-              count: sessions.length,
-              ids: sessions.length > OVERVIEW_LIMIT ? `${ids}, …` : ids,
+              count: total,
+              ids: total > OVERVIEW_LIMIT ? `${ids}, …` : ids,
             })}
       </p>
     </Overview>
@@ -155,13 +155,13 @@ export function MovingSessions(props: { readonly org: string; readonly wg: strin
 export function WithoutStateList(props: { readonly org: string; readonly wg: string; readonly vm: OutdatedVm }) {
   const { org, wg, vm } = props;
   const { t } = useI18n();
-  const items = vm.upgrade.without_state;
+  const { without_state: items, without_state_total: total } = vm.upgrade;
   if (items.length === 0) return null;
   return (
     <div className="text-amber-800" data-testid="workgroups.vm-switch.dialog.without">
       <p>{t('workgroups.vm-switch.without')}</p>
       <Overview
-        total={items.length}
+        total={total}
         allTo={outdatedVmsPath(org, wg, { [VM_KEY]: vm.vm_id, [KIND_KEY]: 'without' })}
         testId="workgroups.vm-switch.dialog.without.all"
       >

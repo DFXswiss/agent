@@ -770,8 +770,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/UsagePersons.tsx': {
     count: 1,
     reason:
-      "the subscriptions one person used, inside the closed detail of that person's row (the subscriptions of the " +
-      'workspace: a small set); the people themselves are an OverviewList and a WindowedList on their sub-page',
+      "the first ten subscriptions one person used, inside the closed detail of that person's row, with the link to " +
+      'all of them; the people themselves are an OverviewList and a WindowedList on their sub-page',
   },
   'src/ui/subscriptions/UrgencyHolds.tsx': {
     count: 1,

@@ -69,6 +69,11 @@ entries as the filter leaves them: a person left out of one entry and kept in an
 `quota_percent` of the entries the person is kept in (each figure of an entry stays one of the whole span), and
 `quota_share`, `token_share` and `people_total` are over the people kept.
 
+With the parameter `people` (1 to `PEOPLE_MAX`, never with `subscription`, `session` or `task`; LISTS-ADMIN) the answer
+is what a page of the first people shows: `people` only that many, each with at most `PERSON_SUBSCRIPTIONS` of its
+`subscriptions` and `subscriptions_total`, the number of all; `subscriptions` empty, with `subscriptions_total`, the
+entries the whole answer has, and `subscriptions_unused`, those nobody used. Every figure stays the one of the whole.
+
 `shared_rows(connection, caller, now, platform)` (ADR-703): `shared` of `GET /v1/me/subscriptions` - per subscription
 of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`) its ID, `provider` (the
 provider family of its agent program, as in the summary; ADR-1882 amendment of 2026-12-25), `via`, `owner_id`
@@ -194,6 +199,9 @@ USED = (
 looked up, not all of them."""
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
+PEOPLE_MAX = 100
+PERSON_SUBSCRIPTIONS = 10
+"""The most people an answer to `people` lists, and the most subscriptions of each (`first_people`)."""
 FOREIGN = (
     "SELECT DISTINCT u.credential_id, c.owner_id, c.is_primary AND c.owner_kind = 'user', c.kind"
     " FROM hub.subscription_usage u"
@@ -267,6 +275,8 @@ class Narrow:
     subscription: UUID | None = None
     most: int | None = None
     """The most sessions listed per person (`by_session`), None: `BY_SESSION_MAX`."""
+    first: int | None = None
+    """Only the first people and no entry of a subscription (`people`), None: the whole answer."""
 
     @property
     def on(self) -> bool:
@@ -279,11 +289,25 @@ class Narrow:
         return self.on or self.subscription is not None
 
 
+def _number(name: str, text: str, most: int, *, fits: bool) -> int:
+    """The number `text` of the parameter `name`, 1 to `most` (three digits); `400 request_invalid` for any other text
+    and where the parameter does not fit the request."""
+    digits = text.isascii() and text.isdecimal() and not text.startswith("0")
+    if not fits or not digits or len(text) > 3 or int(text) > most:
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    return int(text)
+
+
 def narrowed(
-    session: str | None, task: str | None, subscription: str | None = None, by_session: str | None = None
+    session: str | None,
+    task: str | None,
+    subscription: str | None = None,
+    by_session: str | None = None,
+    people: str | None = None,
 ) -> Narrow:
-    """The filter of a request (`400 request_invalid` with the pointer of a value that is no UUID in canonical form, and
-    of a `by_session` outside 1 to `BY_SESSION_MAX` or in a request that lists no session)."""
+    """The filter of a request (`400 request_invalid` with the pointer of a value that is no UUID in canonical form, of
+    a `by_session` outside 1 to `BY_SESSION_MAX` or in a request that lists no session, and of a `people` outside 1 to
+    `PEOPLE_MAX` or in one that does)."""
     found: dict[str, UUID | None] = {}
     for name, value in (("session", session), ("task", task), ("subscription", subscription)):
         try:
@@ -291,12 +315,11 @@ def narrowed(
         except ValueError:
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
     narrow = Narrow(**found)
-    if by_session is None:
-        return narrow
-    digits = by_session.isascii() and by_session.isdecimal() and not by_session.startswith("0")
-    if not narrow.lists or not digits or len(by_session) > 3 or int(by_session) > BY_SESSION_MAX:
-        raise HubError("request_invalid", detail={"pointers": ["/by_session"]})
-    return replace(narrow, most=int(by_session))
+    if by_session is not None:
+        narrow = replace(narrow, most=_number("by_session", by_session, BY_SESSION_MAX, fits=narrow.lists))
+    if people is not None:
+        narrow = replace(narrow, first=_number("people", people, PEOPLE_MAX, fits=not narrow.lists))
+    return narrow
 
 
 @dataclass(frozen=True)
@@ -588,6 +611,8 @@ def answer(
         LOG.warning("subscriptions_usage_over_answer user=%s count=%d bound=%d", caller, len(found), MAX_ANSWER)
     people, people_total = people_of(found, pairs)
     result: dict[str, Any] = {"period": name, "subscriptions": found, "people": people, "people_total": people_total}
+    if narrow.first is not None:
+        result.update(first_people(found, people, narrow.first))
     if fixed is not None:
         result.update(since=format_time(fixed.since), until=format_time(fixed.until))
     return result
@@ -660,6 +685,23 @@ def people_of(
         "quota_percent": all_quota,
     }
     return people, total
+
+
+def first_people(entries: list[dict[str, Any]], people: list[dict[str, Any]], first: int) -> dict[str, Any]:
+    """The lists of an answer to `people` (module docstring) from the entries and the people of the whole one."""
+    return {
+        "subscriptions": [],
+        "subscriptions_total": len(entries),
+        "subscriptions_unused": sum(not entry["people"] for entry in entries),
+        "people": [
+            {
+                **person,
+                "subscriptions": person["subscriptions"][:PERSON_SUBSCRIPTIONS],
+                "subscriptions_total": len(person["subscriptions"]),
+            }
+            for person in people[:first]
+        ],
+    }
 
 
 def _span_values(ids: Sequence[UUID], spans: Sequence[Span], caller: UUID) -> dict[str, Any]:

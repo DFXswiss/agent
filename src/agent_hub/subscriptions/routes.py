@@ -392,6 +392,7 @@ async def get_subscriptions_usage(
     task: str | None = None,
     subscription: str | None = None,
     by_session: str | None = None,
+    people: str | None = None,
     order: str | None = None,
 ) -> Response:
     """The running windows without `order` are answered with the figures. A chosen span and every request with `order` -
@@ -399,8 +400,8 @@ async def get_subscriptions_usage(
     (`agent_hub.subscriptions.orders`). A client from before SUB-USAGE-ORDER names no order for its span: it gets
     `429 rate_limited` with `Retry-After` until the figures are made, and its unchanged repetition fetches them. The
     agent tool repeats such a request by itself."""
-    user, narrow = user_id(principal), usage.narrowed(session, task, subscription, by_session)
-    asked = (period, since, until, session, task, subscription, by_session)
+    user, narrow = user_id(principal), usage.narrowed(session, task, subscription, by_session, people)
+    asked = (period, since, until, session, task, subscription, by_session, people)
 
     def leave() -> Callable[[], bytes]:
         """The period checked against the clock, and the work that makes its figures. A request for an order that is

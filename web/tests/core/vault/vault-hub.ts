@@ -41,6 +41,8 @@ export class VaultHub {
   readonly rows = new Map<string, Row>();
   readonly puts: { id: string; body: Record<string, unknown> }[] = [];
   readonly writes: { method: string; target: string; body: unknown }[] = [];
+  /** The targets of the list requests, in their order. */
+  readonly lists: string[] = [];
   failPut: HubError[] = [];
   failList: HubError | null = null;
   pageSize = 200;
@@ -87,6 +89,7 @@ export class VaultHub {
   }
 
   list(target: string) {
+    this.lists.push(target);
     if (this.failList !== null) throw this.failList;
     const query = new URLSearchParams(target.split('?')[1]);
     const all = [...this.rows.entries()].filter(

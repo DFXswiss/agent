@@ -27,6 +27,8 @@ A request without the new parameters gets the answer of before; only the monitor
   `part=overview` is what the first page of the platform overview shows: the figures, the first devices by `state`, `kind` and `sort` with `total`, and the first devices that work starts wait for (`waiting`, `waiting_total`).
   `part=device` with `device` is what the page of one device shows: the figures, the device, and the first VMs of each group in a `state` with `groups` (`total`, `attention`).
   `sort` also takes `status` and `load`, and every device names its `name_number`.
+- `api/workgroup-get.request.json`: optional `outdated` (1 to 50); the response: `outdated_total`, only the devices of the first outdated VMs with these VMs alone, no `members`, and of each VM's `upgrade` at most as many `holds`, `sessions` and `without_state` with `holds_total`, `sessions_total` and `without_state_total`.
+- `api/subscriptions-usage.request.json`: optional `people` (1 to 100), without `subscription`, `session` or `task`; the response: only the first people, each with at most ten `subscriptions` and `subscriptions_total`, no entry in `subscriptions`, and `subscriptions_total` and `subscriptions_unused` of the whole answer.
 - `api/monitoring-overview.response.json`: `vms_total` and `sessions_total` of a device, `sessions_total` of a VM and `workvms_total` of a session.
 - `api/monitoring-overview.request.json`: `part=device` with `device` and `part=vm` with `vm`: one page of the VMs on a device or of the sessions on a VM with their work VMs, as `part=unassigned`.
 - `api/org-audit.request.json`: optional `total=true` with `task`, without `target` and `before`; `api/org-audit.response.json`: with it `total`, the rows of the task the other filters keep.

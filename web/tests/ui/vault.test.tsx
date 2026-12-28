@@ -903,7 +903,7 @@ describe('VaultSection', () => {
   });
 
   it('lists the first ten items and the rest on request', async () => {
-    const { t, router } = await page({
+    const { t, hub, router } = await page({
       seed: async (h, w) => {
         await seedTwelve(h);
         h.rows.get(TWELVE[0]!)!.revokedAt = '2026-11-21T12:00:00.000Z';
@@ -927,10 +927,13 @@ describe('VaultSection', () => {
     expect(screen.queryByTestId('vault.overview.figures')).toBeNull();
     const all = screen.getByTestId('vault.overview.show-all');
     expect(all).toHaveTextContent('Show all 12');
+    // the page reads the items it shows and no further one
+    expect(hub.lists.every((target) => target.endsWith('&limit=10'))).toBe(true);
     expect(all).toHaveAttribute('href', `/settings/connections/vault?collection=cred%3A${t.me.id}`);
     fireEvent.click(all);
     // the full list: every item in the windowed list `settings.vault`, the first window and the rest on request
     const rows = await screen.findByTestId('vault.all.rows');
+    expect(hub.lists.at(-1)).toContain('&limit=200');
     expect(rows.closest('[data-list]')).toHaveAttribute('data-list', 'settings.vault');
     expect(rows).toHaveAttribute('data-total', '12');
     expect(screen.getByTestId('vault.all.collection')).toHaveTextContent('Personal');

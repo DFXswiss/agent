@@ -97,7 +97,21 @@ describe('parseUsage: the people across subscriptions', () => {
       // an older hub names no provider: none, never guessed
       { subscriptionId: OTHER, provider: null, tokens: 150, tokenShare: 0.5, estimatedPercent: null },
     ]);
+    expect(found.people[0]!.subscriptionsTotal).toBe(2);
     expect(found.peopleTotal).toMatchObject({ people: 2, tokens: 2300, sessions: 2, quotaPercent: 80 });
+  });
+
+  it('reads the numbers of an answer to `people`, and counts the rows of a whole one', () => {
+    const cut = parseUsage({
+      ...body('week', [], [overall(ME, { subscriptions_total: 12 })]),
+      subscriptions_total: 14,
+      subscriptions_unused: 2,
+    });
+    expect([cut.subscriptionsTotal, cut.subscriptionsUnused]).toEqual([14, 2]);
+    expect(cut.people[0]!.subscriptions).toHaveLength(2);
+    expect(cut.people[0]!.subscriptionsTotal).toBe(12);
+    const whole = parseUsage(body('week', [entry(), entry({ subscription_id: OTHER, people: [] })]));
+    expect([whole.subscriptionsTotal, whole.subscriptionsUnused]).toEqual([2, 1]);
   });
 
   it('reads a person without a measured window, above one full subscription and a total without consumption', () => {
@@ -267,6 +281,13 @@ describe('periods and days', () => {
     );
     // without a subscription the hub lists no session
     expect(usageTarget('week', undefined, undefined, 10)).toBe('/v1/me/subscriptions/usage?period=week');
+    expect(usageTarget('week', undefined, undefined, undefined, 8)).toBe(
+      '/v1/me/subscriptions/usage?period=week&people=8',
+    );
+    // of one subscription every person is listed
+    expect(usageTarget('week', undefined, 'sub', undefined, 8)).toBe(
+      '/v1/me/subscriptions/usage?period=week&subscription=sub',
+    );
   });
 
   it('asks a hub that refuses the subscription once more without it, and passes every other failure on', async () => {
@@ -335,6 +356,8 @@ describe('periods and days', () => {
     expect(await loadUsage(context, 'week')).toEqual({
       period: 'week',
       subscriptions: [],
+      subscriptionsTotal: 0,
+      subscriptionsUnused: 0,
       people: [],
       peopleTotal: {
         people: 0,

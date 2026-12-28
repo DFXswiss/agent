@@ -5,14 +5,17 @@
 // A row shows the name, the person's share of everybody's consumption as a bar (of everybody's tokens for a chosen
 // span, which measures no quota), the consumption in percent of one subscription's quota and, quieter, the tokens and
 // sessions. Which subscriptions the person used is the detail: closed until asked for, then each subscription with its
-// provider, the person's estimated share of its quota and of its tokens, leading to its page. Every figure is the hub's (rule of
-// 2026-12-10: nothing is computed in the browser); the page only formats it.
+// provider, the person's estimated share of its quota and of its tokens, leading to its page - the first ten, and with
+// more of them the link with the hub's number to the view per subscription, filtered by the person. Every figure is
+// the hub's (rule of 2026-12-10: nothing is computed in the browser); the page only formats it.
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import { formatPercent } from '../../core/monitoring/units';
+import { PREVIEW } from '../../core/org/pages';
 import { providerName } from '../../core/subscriptions/subscriptions';
-import { formatTokens, type PersonOverall, type SubscriptionUsage } from '../../core/subscriptions/usage';
+import { formatTokens, type PersonOverall } from '../../core/subscriptions/usage';
 import { Disclosure } from '../calm/Disclosure';
+import { Overview } from '../calm/Overview';
 import { UsageBar } from '../calm/UsageBar';
 import type { RowProps } from '../lists/WindowedList';
 import { useTexts } from './texts';
@@ -39,38 +42,31 @@ export interface PersonOverallItem {
   /** The period measures no quota (a chosen span): the bar is the share of the tokens. */
   readonly range: boolean;
   readonly subscriptions: readonly PersonSubscriptionItem[];
+  /** The view per subscription with the period and the person as its filter. */
+  readonly allTo: string;
 }
 
 /** The items of the list from the hub's people, in the hub's order; each subscription named as the pages name it. */
 export function personItems(
   people: readonly PersonOverall[],
-  subscriptions: readonly SubscriptionUsage[],
   names: UsageNames,
   query: string,
   range: boolean,
 ): PersonOverallItem[] {
-  const byId = new Map(subscriptions.map((usage) => [usage.subscriptionId, usage]));
   return people.map((person, order) => ({
     person,
     order,
     name: names.person(person.userId),
     range,
-    // a subscription the answer does not list (its entry was malformed and left out) cannot be named: not shown,
-    // never by its ID (ADR-073)
-    subscriptions: person.subscriptions.flatMap((use) => {
-      const usage = byId.get(use.subscriptionId);
-      if (usage === undefined) return [];
-      return [
-        {
-          id: use.subscriptionId,
-          name: names.title(usage),
-          provider: use.provider,
-          to: `/subscriptions/usage/${encodeURIComponent(use.subscriptionId)}${query}`,
-          tokenShare: use.tokenShare,
-          estimatedPercent: use.estimatedPercent,
-        },
-      ];
-    }),
+    subscriptions: person.subscriptions.slice(0, PREVIEW).map((use) => ({
+      id: use.subscriptionId,
+      name: names.title(use),
+      provider: use.provider,
+      to: `/subscriptions/usage/${encodeURIComponent(use.subscriptionId)}${query}`,
+      tokenShare: use.tokenShare,
+      estimatedPercent: use.estimatedPercent,
+    })),
+    allTo: `/subscriptions/usage/all${query}`,
   }));
 }
 
@@ -81,34 +77,45 @@ export const personOverallAttributes = (item: PersonOverallItem) => ({
   'data-user': item.person.userId,
 });
 
-/** The subscriptions of one person (the detail). */
+/** The filter of the view per subscription that keeps the ones a person used. */
+export const PERSON_KEY = 'person';
+
+/** The first subscriptions of one person (the detail) and the way to all of them. */
 function PersonSubscriptions({ item }: { readonly item: PersonOverallItem }) {
   const { t, locale } = useTexts();
   return (
-    <ul className="flex min-w-0 flex-col gap-1 pl-6 text-sm" data-testid="subusage.people.subs">
-      {item.subscriptions.map((use) => (
-        <li key={use.id} className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="subusage.people.sub">
-          <Link
-            className="inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]"
-            to={use.to}
-            data-testid="subusage.people.sub.link"
-          >
-            {use.name}
-          </Link>
-          <span className="text-xs text-gray-600" data-testid="subusage.people.sub.provider">
-            {use.provider === null ? t('subusage.row.provider.unknown') : providerName(use.provider)}
-          </span>
-          <span className="tabular-nums text-gray-700" data-testid="subusage.people.sub.figures">
-            {[
-              use.estimatedPercent === null
-                ? t('subusage.people.sub.unmeasured')
-                : t('subusage.people.sub.quota', { percent: formatPercent(use.estimatedPercent / 100, locale) }),
-              t('subusage.people.sub.tokens', { share: formatPercent(use.tokenShare, locale) }),
-            ].join(' · ')}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <Overview
+      total={item.person.subscriptionsTotal}
+      limit={PREVIEW}
+      allTo={item.allTo}
+      filters={{ [PERSON_KEY]: item.person.userId }}
+      testId="subusage.people.all"
+    >
+      <ul className="flex min-w-0 flex-col gap-1 pl-6 text-sm" data-testid="subusage.people.subs">
+        {item.subscriptions.map((use) => (
+          <li key={use.id} className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="subusage.people.sub">
+            <Link
+              className="inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]"
+              to={use.to}
+              data-testid="subusage.people.sub.link"
+            >
+              {use.name}
+            </Link>
+            <span className="text-xs text-gray-600" data-testid="subusage.people.sub.provider">
+              {use.provider === null ? t('subusage.row.provider.unknown') : providerName(use.provider)}
+            </span>
+            <span className="tabular-nums text-gray-700" data-testid="subusage.people.sub.figures">
+              {[
+                use.estimatedPercent === null
+                  ? t('subusage.people.sub.unmeasured')
+                  : t('subusage.people.sub.quota', { percent: formatPercent(use.estimatedPercent / 100, locale) }),
+                t('subusage.people.sub.tokens', { share: formatPercent(use.tokenShare, locale) }),
+              ].join(' · ')}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Overview>
   );
 }
 
@@ -180,7 +187,7 @@ export function PersonOverallRow({ item }: RowProps<PersonOverallItem>) {
       <Disclosure
         inline
         summary={t('subusage.people.subscriptions')}
-        hint={formatNumber(item.subscriptions.length, locale)}
+        hint={formatNumber(person.subscriptionsTotal, locale)}
         testId="subusage.people.detail"
       >
         <PersonSubscriptions item={item} />

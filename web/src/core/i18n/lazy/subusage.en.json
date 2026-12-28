@@ -56,6 +56,7 @@
   "filter.owner": "Owner",
   "filter.owner.own": "my subscriptions",
   "filter.owner.foreign": "other people's",
+  "filter.person": "Person",
   "detail.title": "Usage of a subscription",
   "detail.search": "Search people",
   "detail.gone": "There is no use of this subscription in this period that you may see.",

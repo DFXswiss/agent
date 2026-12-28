@@ -4,7 +4,8 @@
 //   the organization) with presence, capacity and the workgroup's live VMs, and `default_stale` (`stale`): a default
 //   device stored before rule E-78, which the hub no longer applies (KONZEPT E-58: this client never re-checks it).
 //   Display data only: no client chooses a device (rules E-78 and E-79; only a platform operator places a single task,
-//   with the agent tool); keys are never derived from it.
+//   with the agent tool); keys are never derived from it. With `outdated` the hub names the first outdated VMs of the
+//   workgroup alone, on their devices, and the number of all (LISTS-ADMIN): what a row of the workgroups shows.
 // - `setWorkgroupPlacement`: `PUT /v1/workgroups/{wg}/placement` (writers; `null` = automatic, the only value the hub
 //   accepts), with the test workgroup's "a VM of its own per task" (`vm_per_task`, ADR-112) when given.
 // - `setTaskPlacement`: `PUT /v1/tasks/{task}/placement` – "Choose automatically" of a task that still waits for a
@@ -18,7 +19,7 @@ import { isTaskRow, putTasks, type SessionRow, type TaskRow } from '../store/sli
 import { type Capacity, isCapacity } from '../org/devices';
 import { withNameHint } from '../org/name-hint';
 import type { TasksContext } from './pull';
-import { upgradeOf, type VmUpgrade } from './vmswitch';
+import { outdatedVms, upgradeOf, type VmUpgrade } from './vmswitch';
 import { checkVmSize } from '../vmsize';
 
 /** A chosen device and optionally one of its VMs (`null` VM = any VM of the device). */
@@ -61,6 +62,8 @@ export interface WorkgroupDevices {
   /** The cores of the workgroup's session VM (`session_vm_cpus`, ADR-1085 D5) as the hub sends them; null from an
    *  older hub or for a malformed value. */
   readonly sessionVmCpus: number | null;
+  /** How many outdated VMs the workgroup has: more than `devices` names in an answer to `outdated`. */
+  readonly outdatedTotal: number;
 }
 
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
@@ -99,12 +102,14 @@ const deviceOf = (value: unknown): WorkgroupDevice | null => {
 };
 
 /** `GET /v1/workgroups/{wg}`: the devices (malformed rows dropped), `effective_placement`, `default_stale` and
- * `vm_per_task`. */
+ * `vm_per_task`; with `outdated` only that many outdated VMs. */
 export async function loadWorkgroupDevices(
   context: Pick<TasksContext, 'client'>,
   wg: string,
+  outdated?: number,
 ): Promise<WorkgroupDevices> {
-  const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}`);
+  const query = outdated === undefined ? '' : `?outdated=${outdated}`;
+  const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}${query}`);
   if (!isRecord(body) || !Array.isArray(body.devices)) throw new HubError('unavailable', 200);
   const devices = body.devices.map(deviceOf).filter((device) => device !== null);
   return {
@@ -113,6 +118,7 @@ export async function loadWorkgroupDevices(
     stale: body.default_stale === true,
     vmPerTask: body.vm_per_task === true,
     sessionVmCpus: count(body.session_vm_cpus) && body.session_vm_cpus > 0 ? body.session_vm_cpus : null,
+    outdatedTotal: count(body.outdated_total) ? body.outdated_total : outdatedVms(devices).length,
   };
 }
 

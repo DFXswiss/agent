@@ -80,9 +80,15 @@ export interface UsageState {
 }
 
 /** The hub's answer for `period` (and `range` for a chosen span), of one `subscription` with the sessions of its
- *  people (at most `sessions` of each), read now and every `REFRESH_MS`; an answer that arrives after the period
- *  changed or the page was left is dropped. */
-export function useUsage(period: UsagePeriod, range: DayRange, subscription?: string, sessions?: number): UsageState {
+ *  people (at most `sessions` of each), or of the first `people` alone, read now and every `REFRESH_MS`; an answer that
+ *  arrives after the period changed or the page was left is dropped. */
+export function useUsage(
+  period: UsagePeriod,
+  range: DayRange,
+  subscription?: string,
+  sessions?: number,
+  people?: number,
+): UsageState {
   const { app } = useAppEnv();
   const [answer, setAnswer] = useState<{ key: string; value: UsageAnswer } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +96,7 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
   const span = period === 'range' ? rangeOf(range.from, range.to) : null;
   const since = span?.since ?? null;
   const until = span?.until ?? null;
-  const key = `${period}:${since ?? ''}:${until ?? ''}:${subscription ?? ''}:${sessions ?? ''}`;
+  const key = `${period}:${since ?? ''}:${until ?? ''}:${subscription ?? ''}:${sessions ?? ''}:${people ?? ''}`;
   const invalid = period === 'range' && span === null;
   useEffect(() => {
     if (invalid) return;
@@ -103,6 +109,7 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
         subscription,
         () => live,
         sessions,
+        people,
       ).then(
         (value) => {
           if (!live) return;
@@ -117,7 +124,7 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
       live = false;
       clearInterval(timer);
     };
-  }, [app, period, since, until, subscription, sessions, key, invalid, round]);
+  }, [app, period, since, until, subscription, sessions, people, key, invalid, round]);
   const reload = useCallback(() => {
     setError(null);
     setRound((value) => value + 1);
@@ -128,7 +135,7 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
 export interface UsageNames {
   /** The name of a subscription: its e-mail address, or why none is shown with its ID and the repair (`title` and
    *  `missingText` of `texts.ts`); one of another owner (`shared`) has its ID behind the copy control as well. */
-  readonly title: (usage: SubscriptionUsage) => string;
+  readonly title: (usage: Pick<SubscriptionUsage, 'subscriptionId'>) => string;
   readonly shared: (usage: SubscriptionUsage) => boolean;
   /** A person by the names of the active organization, oneself as "you"; one it does not name by the names of any
    *  other organization of the user (`nameOrgs`): a subscription of the workspace (ADR-896) shows every member of the

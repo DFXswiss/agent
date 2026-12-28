@@ -718,10 +718,12 @@ The platform never writes an allowed-signers list: the line of a retired approva
 
 - Endpoint: `GET /v1/workgroups/{wg}`
   - Right: wg:read
-  - Request → Response: → `{wg_id,org_id,is_default,epoch,devices:[{device_id,kind,online,capacity,assigned_via:"workgroup"|"org",vms:[{vm_id,state,sessions,golden_version?,upgrade?}]}],members:[{user_id,access}],placement:{device_id,vm_id}|null,effective_placement:{device_id,vm_id}|null,default_stale:bool,vm_per_task?:bool,session_vm_cpus?:int}` (`vms`:
+  - Request → Response: `?outdated` → `{wg_id,org_id,is_default,epoch,outdated_total?,devices:[{device_id,kind,online,capacity,assigned_via:"workgroup"|"org",vms:[{vm_id,state,sessions,golden_version?,upgrade?}]}],members:[{user_id,access}],placement:{device_id,vm_id}|null,effective_placement:{device_id,vm_id}|null,default_stale:bool,vm_per_task?:bool,session_vm_cpus?:int}` (`vms`:
     the workgroup's live VMs on the device with their occupying sessions, ADR-075; `placement`, `effective_placement` and `default_stale` as in `GET /v1/workgroups/{wg}/placement`;
     `vm_per_task`: a test workgroup whose every task runs in a fresh VM of its own, ADR-112;
     `session_vm_cpus`: the size of the workgroup's session VM in packages of 1 CPU core and 2 GiB RAM, `13-work-vm.md` §2) – `members` and `my_access` (of `GET /v1/orgs/{org}`) carry the effective access, so every admin appears with `read` unless it has explicit access (ADR-058); no marker, a client derives the source from the verified log
+    `outdated` (1 to 50, `400 request_invalid` at `/outdated` otherwise) gives what a row of the list of workgroups shows (contracts/changes/LISTS-ADMIN.md): `outdated_total`, the workgroup's outdated VMs, `devices` only those of the first ones with these VMs alone, and no `members`;
+    each `upgrade` then holds at most as many `holds`, `sessions` and `without_state`, with `holds_total`, `sessions_total` and `without_state_total`.
 - Endpoint: `GET /v1/workgroups/{wg}/placement` / `PUT …/placement`
   - Right: wg:read / wg:write
   - Request → Response: → / `{device_id:uuid|null,vm_id:string|null,vm_per_task?:bool,session_vm_cpus?:int}` → `{placement:{device_id,vm_id}|null,effective_placement:null,default_stale:bool,vm_per_task:bool,session_vm_cpus:int}`: a workgroup has no default device (rule E-78, ADR-075 §6 as changed):
@@ -3702,8 +3704,8 @@ The keys of each reason of `held` in `preview` and `ahead` are cut at `limit` in
 With `part` the answer is one page of one list, `{at,general:null,fable:null,part,entries,next_before,total}`, ordered and fetched with `order` like every summary: `owner_requests` (keys, the longest waiting first), `urgency_holds` (organizations, the most held first),
 `parts` with `variant` and `section` (`workspace`, `view`), optionally `provider` (the parts of that total, the least free first), or `subscriptions` with `variant`, optionally `provider` and `sort` (each subscription with its figure).
 Malformed query: `400 request_invalid` with the pointer |
-| `GET /v1/me/subscriptions/usage` | user | `?period=five_hour\|week\|range[&since&until][&subscription][&session][&task][&by_session][&order]` →
-`{period,since?,until?,order?,subscriptions:[{subscription_id,owner_id,primary,provider,own,workspace,since,until,measured:{used_percent,resets_at,fetched_at}\|null,total\|null,people:[{user_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens,sessions,token_share,estimated_percent,by_session?:[{session_id,task_id\|null,readable,wg_id\|null,org_id\|null,first_at,last_at,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens}],by_session_truncated?}]}]}`:
+| `GET /v1/me/subscriptions/usage` | user | `?period=five_hour\|week\|range[&since&until][&subscription][&session][&task][&by_session][&people][&order]` →
+`{period,since?,until?,order?,subscriptions_total?,subscriptions_unused?,subscriptions:[{subscription_id,owner_id,primary,provider,own,workspace,since,until,measured:{used_percent,resets_at,fetched_at}\|null,total\|null,people:[{user_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens,sessions,token_share,estimated_percent,by_session?:[{session_id,task_id\|null,readable,wg_id\|null,org_id\|null,first_at,last_at,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens}],by_session_truncated?}]}]}`:
 who used how much of which subscription, of every agent program (KOR-75, ADR-103, ADR-1882 amendment of 2026-12-27).
 Each entry names its `provider` like every list of subscriptions (SUB-PROVIDER).
 Each subscription is listed once; who holds, may use and used it is read in one snapshot, so a transfer meanwhile changes nothing.
@@ -3713,6 +3715,8 @@ One of another owner, also one of the workspace, is listed under the owner of th
 It is listed only for a request with `subscription`, `session` or `task` (ADR-103 §8, SUB-USAGE-SESSIONS): the sessions of every subscription together do not fit into 100 ms (ADR-1191).
 `subscription` (a UUID, `400 request_invalid` otherwise) keeps that subscription's entry alone, with `people` and `people_total` over it.
 `by_session` (1 to 500, only with one of these three, `400 request_invalid` at `/by_session` otherwise) lists at most that many sessions of each person; `sessions` stays the number of all (contracts/changes/LISTS-SUBSCRIPTIONS.md).
+`people` (1 to 100, only without these three, `400 request_invalid` at `/people` otherwise) gives what a page of the first people shows (contracts/changes/LISTS-ADMIN.md): only that many people, each with at most ten of its `subscriptions` and `subscriptions_total`, `subscriptions` empty,
+and `subscriptions_total` and `subscriptions_unused`, the entries of the whole answer and those nobody used; every figure stays that of all.
 `session`/`task` (UUIDs, `400 request_invalid` otherwise) keep only that session's or that task's sessions in `by_session` and leave out every person and subscription without such use; the figures stay those of the whole span.
 `order` (ADR-103 §9, SUB-USAGE-ORDER; `new` or an order's ID, `400 request_invalid` otherwise): the hub makes the figures after the request.
 `order=new` is answered at once with `order:{id,state}` (`state` `waiting` or `working`) and `subscriptions`, `people` and `people_total` null; the client asks again with that ID and its other parameters unchanged until the answer holds the figures, and an ID the hub does not keep or that was left for other parameters leaves a new order, which the answer names.

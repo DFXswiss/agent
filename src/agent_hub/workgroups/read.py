@@ -11,7 +11,10 @@
   on the device with their occupying sessions, their golden and the switch status `upgrade` the device reported with
   the hub's `status` and `without_state`, `agent_hub.vmswitch.service.shown`, ADR-093 section 3) and `name_hint` (the
   hardware name its runner proposed, `agent_hub.device.name_hint`; absent while none is known); `members` the users
-  with access (active members, not revoked), newest grant first.
+  with access (active members, not revoked), newest grant first. With `outdated` (LISTS-ADMIN) the answer is what a
+  row of the list of workgroups shows: `outdated_total`, the workgroup's outdated VMs, `devices` only those of the first
+  ones with these VMs alone, each with at most as many `holds`, `sessions` and `without_state` and their numbers
+  (`agent_hub.vmswitch.service.first`), and no `members`.
 - `candidates(wg)`: the platform devices the browser may assign to the workgroup (03-api.md section 4.6.1 step 1):
   certified (`certified_seq` = `platform_seq` of the `device_certify` entry the browser verifies), `active`, not yet
   assigned to it, and only when the org has platform access (ADR-026; otherwise none). Order: online devices first,
@@ -74,7 +77,7 @@ from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, LOAD_WIDTH, OCCUPYING, load_json, online_after, stored_load
-from agent_hub.vmswitch.service import shown
+from agent_hub.vmswitch.service import first, shown
 
 Connection = psycopg.Connection[Any]
 DEVICES_MAX = paging.CAP_LARGE
@@ -165,7 +168,21 @@ def _vm_rows(
     ).fetchall()
 
 
-def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds: int) -> dict[str, Any]:
+def _first_outdated(devices: list[dict[str, Any]], most: int) -> dict[str, Any]:
+    """`devices` and `outdated_total` of an answer to `outdated` from the devices with their outdated VMs."""
+    found: list[dict[str, Any]] = []
+    total = 0
+    for device in devices:
+        shown_here = device["vms"][: max(0, most - total)]
+        total += len(device["vms"])
+        if shown_here:
+            found.append({**device, "vms": [{**vm, "upgrade": first(vm["upgrade"], most)} for vm in shown_here]})
+    return {"devices": found, "outdated_total": total}
+
+
+def workgroup(
+    connection: Connection, wg_id: UUID, now: datetime, online_seconds: int, outdated: int | None = None
+) -> dict[str, Any]:
     """The workgroup (module docstring); the caller checked `wg:read`."""
     row = connection.execute(
         "SELECT w.org_id, w.is_default, (SELECT max(epoch) FROM hub.scope_epoch e WHERE e.scope = 'wg'"
@@ -174,7 +191,8 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
     ).fetchone()
     assert row is not None
     vms: dict[str, list[dict[str, Any]]] = {}
-    for device, vm_id, _wg, state, sessions, golden, upgrade in _vm_rows(connection, "v.wg_id = %s", (wg_id,)):
+    where = "v.wg_id = %s" if outdated is None else "v.wg_id = %s AND v.upgrade IS NOT NULL"
+    for device, vm_id, _wg, state, sessions, golden, upgrade in _vm_rows(connection, where, (wg_id,)):
         vms.setdefault(device, []).append(
             {
                 "vm_id": vm_id,
@@ -207,16 +225,18 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
                 **_name_hint(found[5]),
             }
         )
-    members = [
-        {"user_id": str(found[0]), "access": found[1]}
-        for found in connection.execute(
-            "SELECT a.user_id, a.access FROM hub.wg_access a JOIN hub.org_member m ON m.org_id = %s"
-            " AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
-            " WHERE a.wg_id = %s AND a.revoked_seq IS NULL ORDER BY a.granted_seq DESC, a.user_id DESC",
-            (row[0], wg_id),
-        )
-    ]
-    return {
+    members: list[dict[str, Any]] = []
+    if outdated is None:
+        members = [
+            {"user_id": str(found[0]), "access": found[1]}
+            for found in connection.execute(
+                "SELECT a.user_id, a.access FROM hub.wg_access a JOIN hub.org_member m ON m.org_id = %s"
+                " AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
+                " WHERE a.wg_id = %s AND a.revoked_seq IS NULL ORDER BY a.granted_seq DESC, a.user_id DESC",
+                (row[0], wg_id),
+            )
+        ]
+    answer: dict[str, Any] = {
         "wg_id": str(wg_id),
         "org_id": str(row[0]),
         "is_default": bool(row[1]),
@@ -226,6 +246,7 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
         "vm_per_task": vm_per_task(connection, wg_id),
         "session_vm_cpus": int(row[3]),
     }
+    return answer if outdated is None else answer | _first_outdated(devices, outdated)
 
 
 def vm_per_task(connection: Connection, wg_id: UUID) -> bool:

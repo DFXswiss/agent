@@ -2,47 +2,69 @@
 // section 7.2, ADR-093): a row per hold of each VM (one row for a VM nothing holds), per paused session that moves along
 // and per session that continues without the state of the old VM. `?vm=` and `?kind=` choose one VM and one of these
 // kinds, as the row of the workgroup and the confirmation of "Switch now" link them. The hub serves the switch status
-// with the devices of the workgroup, whole.
+// with the devices of the workgroup, whole. The first row of each VM offers "Switch now" (`VmSwitchDialog.tsx`), as the
+// row of the workgroup does for the first ten VMs; the hub refuses members without administration rights.
 import '../../../core/i18n/lazy/workgroups';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import { requestErrorCode } from '../../../core/requests/client';
 import { loadWorkgroupDevices } from '../../../core/tasks/placement';
 import {
   type OutdatedVm,
   outdatedVms,
+  requestVmSwitch,
   shortId,
   type VmUpgradeHold,
   type WithoutState,
 } from '../../../core/tasks/vmswitch';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
+import { RowMenu } from '../../calm/RowMenu';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { KIND_KEY, VM_KEY, VM_KINDS, type VmKind, workgroupsPath } from './paths';
+import { VmSwitchDialog } from './VmSwitchDialog';
 import { HoldLine, VmLine, WithoutLine } from './vmholds';
 
-type Entry = { readonly vm: OutdatedVm; readonly key: string } & (
+type Entry = {
+  readonly vm: OutdatedVm;
+  readonly key: string;
+  /** "Switch now" of the VM: on its first row, unless it switches already. */
+  readonly onSwitch: ((vm: OutdatedVm) => void) | null;
+} & (
   | { readonly kind: 'held'; readonly hold: VmUpgradeHold | null }
   | { readonly kind: 'moves'; readonly session: string }
   | { readonly kind: 'without'; readonly item: WithoutState }
 );
 
 /** The rows of the VMs in the order of the hub. */
-function entriesOf(vms: readonly OutdatedVm[]): readonly Entry[] {
+function entriesOf(vms: readonly OutdatedVm[], choose: (vm: OutdatedVm) => void): readonly Entry[] {
   return vms.flatMap((vm): Entry[] => {
     const { holds, sessions, without_state: without } = vm.upgrade;
     const key = (kind: VmKind, id: string) => `${vm.device_id}.${vm.vm_id}.${kind}.${id}`;
     return [
-      ...(holds.length === 0 ? [null] : holds).map((hold): Entry => ({
+      ...(holds.length === 0 ? [null] : holds).map((hold, index): Entry => ({
         vm,
+        onSwitch: index === 0 && vm.upgrade.status !== 'switching' ? choose : null,
         kind: 'held',
         hold,
         key: key('held', hold === null ? '' : `${hold.reason}.${hold.session_id ?? ''}`),
       })),
-      ...sessions.map((session): Entry => ({ vm, kind: 'moves', session, key: key('moves', session) })),
-      ...without.map((item): Entry => ({ vm, kind: 'without', item, key: key('without', item.session_id) })),
+      ...sessions.map((session): Entry => ({
+        vm,
+        onSwitch: null,
+        kind: 'moves',
+        session,
+        key: key('moves', session),
+      })),
+      ...without.map((item): Entry => ({
+        vm,
+        onSwitch: null,
+        kind: 'without',
+        item,
+        key: key('without', item.session_id),
+      })),
     ];
   });
 }
@@ -59,8 +81,9 @@ const matches = (entry: Entry, values: Readonly<Record<string, string>>): boolea
 
 function EntryRow({ item: entry }: RowProps<Entry>) {
   const { t } = useI18n();
-  return (
-    <div className="flex min-w-0 flex-col gap-1 text-sm [overflow-wrap:anywhere]">
+  const { vm, onSwitch } = entry;
+  const line = (
+    <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm [overflow-wrap:anywhere]">
       {entry.kind === 'held' ? (
         <VmLine vm={entry.vm} />
       ) : (
@@ -75,6 +98,24 @@ function EntryRow({ item: entry }: RowProps<Entry>) {
       )}
     </div>
   );
+  if (onSwitch === null) return line;
+  return (
+    <div className="flex min-w-0 items-start gap-2">
+      {line}
+      <RowMenu
+        name={vm.vm_id}
+        items={[
+          {
+            id: `vm-switch-${vm.vm_id}`,
+            label: t('workgroups.vm-switch.item', { vm: vm.vm_id }),
+            onSelect: () => onSwitch(vm),
+            testId: 'workgroups.vm-switch.open',
+          },
+        ]}
+        testId="workgroups.vms.menu"
+      />
+    </div>
+  );
 }
 
 export function OutdatedVmsScreen() {
@@ -86,6 +127,11 @@ export function OutdatedVmsScreen() {
     readonly vms: readonly OutdatedVm[] | null;
     readonly code: string | null;
   } | null>(null);
+  // the confirmation belongs to the address it was opened at: a link in it leads to this page with other filters
+  const { key: address } = useLocation();
+  const [chosen, setChosen] = useState<{ readonly vm: OutdatedVm; readonly address: string } | null>(null);
+  // changes after a switch was asked for: the VMs are read again
+  const [version, setVersion] = useState(0);
   useEffect(() => {
     let current = true;
     loadWorkgroupDevices(app.tasks, wg).then(
@@ -95,10 +141,10 @@ export function OutdatedVmsScreen() {
     return () => {
       current = false;
     };
-  }, [app, wg]);
+  }, [app, wg, version]);
   const found = read?.wg === wg ? read : null;
   const vms = found?.vms ?? null;
-  const items = useMemo(() => entriesOf(vms ?? []), [vms]);
+  const items = useMemo(() => entriesOf(vms ?? [], (vm) => setChosen({ vm, address })), [vms, address]);
   const text = useCallback(
     (entry: Entry) =>
       [
@@ -125,30 +171,47 @@ export function OutdatedVmsScreen() {
     [t, vms],
   );
   return (
-    <FullListPage<Entry>
-      listId="workgroups.vms"
-      title={t('workgroups.vms.title')}
-      back={{ to: workgroupsPath(org), label: t('workgroups.title') }}
-      filters={filters}
-      matches={matches}
-      items={items}
-      getKey={entryKey}
-      Row={EntryRow}
-      rowAttributes={attributesOf}
-      text={text}
-      ready={vms !== null}
-      empty={
-        found !== null && found.code !== null ? (
-          <p role="alert" className="text-red-800" data-testid="workgroups.vms.error" data-code={found.code}>
-            {error(found.code).title}
-          </p>
-        ) : (
-          <p className="text-gray-600" data-testid={vms === null ? 'workgroups.vms.loading' : 'workgroups.vms.empty'}>
-            {t(vms === null ? 'workgroups.vms.loading' : 'workgroups.vms.empty')}
-          </p>
-        )
-      }
-      testId="workgroups.vms"
-    />
+    <>
+      <FullListPage<Entry>
+        listId="workgroups.vms"
+        title={t('workgroups.vms.title')}
+        back={{ to: workgroupsPath(org), label: t('workgroups.title') }}
+        filters={filters}
+        matches={matches}
+        items={items}
+        getKey={entryKey}
+        Row={EntryRow}
+        rowAttributes={attributesOf}
+        text={text}
+        ready={vms !== null}
+        empty={
+          found !== null && found.code !== null ? (
+            <p role="alert" className="text-red-800" data-testid="workgroups.vms.error" data-code={found.code}>
+              {error(found.code).title}
+            </p>
+          ) : (
+            <p className="text-gray-600" data-testid={vms === null ? 'workgroups.vms.loading' : 'workgroups.vms.empty'}>
+              {t(vms === null ? 'workgroups.vms.loading' : 'workgroups.vms.empty')}
+            </p>
+          )
+        }
+        testId="workgroups.vms"
+      />
+      {chosen !== null && chosen.address === address && (
+        <VmSwitchDialog
+          org={org}
+          wg={wg}
+          vm={chosen.vm}
+          run={async () => {
+            await requestVmSwitch(app.tasks, wg, chosen.vm.vm_id);
+          }}
+          onDone={() => {
+            setChosen(null);
+            setVersion((n) => n + 1);
+          }}
+          onClose={() => setChosen(null)}
+        />
+      )}
+    </>
   );
 }

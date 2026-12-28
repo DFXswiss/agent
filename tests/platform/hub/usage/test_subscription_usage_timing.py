@@ -207,7 +207,8 @@ def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_
     )
     [(task,)] = meter.rows("SELECT task_id::text FROM hub.session GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1")
     over = []
-    for asked, query in (("all", ""), ("one", f"&subscription={busiest}"), ("task", f"&task={task}")):
+    asks = {"all": "", "people": "&people=10", "one": f"&subscription={busiest}", "task": f"&task={task}"}
+    for asked, query in asks.items():
         times, longest, statements, listed, size = [], 0.0, 0, 0, 0
         for _ in range(CALLS):
             held = timing.Timings()
@@ -219,10 +220,10 @@ def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_
             [answer] = answers
             assert answer.status_code == 200, answer.text
             entries = answer.json()["subscriptions"]
-            assert len(entries) == {"all": subscriptions, "one": 1}.get(asked, len(entries))
+            assert len(entries) == {"all": subscriptions, "people": 0, "one": 1}.get(asked, len(entries))
             uses = [person.get("by_session", []) for entry in entries for person in entry["people"]]
             listed, size = sum(len(found) for found in uses), len(answer.content)
-            assert (listed == 0) is (asked == "all")
+            assert (listed == 0) is (asked in ("all", "people"))
             found = held.snapshot().statements
             statements = max(statements, sum(item.count for item in found))
             longest = max([longest, *(item.largest for item in found)])

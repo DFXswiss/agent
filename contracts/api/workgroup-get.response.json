@@ -25,6 +25,10 @@
       "minItems": 0,
       "maxItems": 1000
     },
+    "outdated_total": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "only in an answer to `outdated` (LISTS-ADMIN): how many outdated VMs the workgroup has; `devices` then holds only the devices of the first ones with these VMs alone, and `members` is empty"
+    },
     "members": {
       "type": "array",
       "items": {

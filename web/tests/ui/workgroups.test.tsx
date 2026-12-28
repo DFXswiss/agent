@@ -52,6 +52,28 @@ async function wgWorld(options: { as?: 'ada' | 'bob'; private?: boolean } = {}) 
   return { w, one, old };
 }
 
+/** What the hub answers for a workgroup with the outdated `vms` on `device`: all of them, or with `outdated` the first
+ *  ones, each with its first holds and sessions, and the numbers of all (LISTS-ADMIN). */
+function outdatedAnswer(device: string, vms: readonly { readonly upgrade: Record<string, unknown> }[], target: string) {
+  const most = new URL(target, 'https://hub.example').searchParams.get('outdated');
+  const answer = (shown: readonly unknown[]) => ({ devices: [{ device_id: device, online: true, vms: shown }] });
+  if (most === null) return answer(vms);
+  const lists = ['holds', 'sessions', 'without_state'];
+  const cut = (upgrade: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(upgrade).flatMap(([name, value]) =>
+        lists.includes(name)
+          ? [
+              [name, (value as unknown[]).slice(0, Number(most))],
+              [`${name}_total`, (value as unknown[]).length],
+            ]
+          : [[name, value]],
+      ),
+    );
+  const first = vms.slice(0, Number(most)).map((vm) => ({ ...vm, upgrade: cut(vm.upgrade) }));
+  return { ...answer(first), outdated_total: vms.length, members: [] };
+}
+
 const at = [
   { path: '/o/:org/workgroups', element: <WorkgroupsScreen /> },
   { path: '/o/:org/workgroups/:wg/vms', element: <OutdatedVmsScreen /> },
@@ -525,11 +547,14 @@ describe('workgroup screen', () => {
       },
     }));
     w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
-    w.client.on(`GET /v1/workgroups/${one}`, () => ({ devices: [{ device_id: dev1.id, online: true, vms }] }));
+    const read = `GET /v1/workgroups/${one}`;
+    w.client.on(read, (_body, target) => outdatedAnswer(dev1.id, vms, String(target)));
     names(w, {}, { [one]: 'One' });
     mount(w, at, `/o/${w.org}/workgroups`);
     const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
     await waitFor(() => expect(within(row()).getAllByTestId('workgroups.vm-switch.item')).toHaveLength(10));
+    // the row reads no more than it shows
+    expect(w.client.of(read).map((call) => call.target)).toEqual([`/v1/workgroups/${one}?outdated=10`]);
     const page = `/o/${w.org}/workgroups/${one}/vms`;
     const all = within(row()).getByTestId('workgroups.vm-switch.all.show-all');
     expect(all).toHaveTextContent('Show all 11');
@@ -554,6 +579,51 @@ describe('workgroup screen', () => {
     await waitFor(() => expect(screen.getAllByTestId('workgroups.vms.item')).toHaveLength(12));
     expect(screen.getAllByTestId('workgroups.vms.item')[0]).toHaveTextContent('fresh – it reads the messages');
     expect(screen.getByTestId('workgroups.vms.back')).toHaveAttribute('href', `/o/${w.org}/workgroups`);
+    expect(w.client.of(read).at(-1)!.target).toBe(`/v1/workgroups/${one}`);
+    // "Switch now" of the VM the row no longer names, once per VM
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    const last = () =>
+      screen.getAllByTestId('workgroups.vms.item').filter((item) => item.dataset.vm === 'vm-00000010');
+    await waitFor(() => expect(last()).toHaveLength(1));
+    const route = `POST /v1/workgroups/${one}/vms/vm-00000010/switch`;
+    w.client.on(route, () => ({ requested: true, requested_at: since, upgrade: vms[10]!.upgrade }));
+    const reads = w.client.of(read).length;
+    fireEvent.click(within(last()[0]!).getByTestId('workgroups.vms.menu.more'));
+    fireEvent.click(within(last()[0]!).getByTestId('workgroups.vm-switch.open'));
+    expect(screen.getByTestId('workgroups.vm-switch.dialog.sessions')).toBeVisible();
+    fireEvent.click(screen.getByTestId('workgroups.vm-switch.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('workgroups.vm-switch.dialog')).toBeNull());
+    expect(w.client.of(route)[0]!.body).toEqual({});
+    // the list is read again
+    await waitFor(() => expect(w.client.of(read)).toHaveLength(reads + 1));
+  });
+
+  it('closes the confirmation on the list page when a link in it leads to other filters', async () => {
+    const { w, one } = await wgWorld();
+    const since = '2026-11-25T10:00:00.000Z';
+    const sessions = Array.from({ length: 12 }, (_, i) => `01930000-0000-7000-8000-0000000000${10 + i}`);
+    const upgrade = {
+      golden_version: 'g2',
+      golden_built_at: since,
+      state: 'waiting',
+      holds: [],
+      sessions,
+      status: 'moves',
+      without_state: [],
+    };
+    const vms = [{ vm_id: 'vm-aaaaaaaa', state: 'stopped', sessions: 0, upgrade }];
+    w.client.on(`GET /v1/workgroups/${one}`, (_body, target) =>
+      outdatedAnswer(w.others.dev1.id, vms, String(target)),
+    );
+    mount(w, at, `/o/${w.org}/workgroups/${one}/vms`);
+    await waitFor(() => expect(screen.getAllByTestId('workgroups.vms.item')).toHaveLength(13));
+    // the menu stands on the first row of the VM only
+    expect(screen.getAllByTestId('workgroups.vms.menu.more')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('workgroups.vms.menu.more'));
+    fireEvent.click(screen.getByTestId('workgroups.vm-switch.open'));
+    fireEvent.click(screen.getByTestId('workgroups.vm-switch.dialog.sessions.all.show-all'));
+    await waitFor(() => expect(screen.getAllByTestId('workgroups.vms.item')).toHaveLength(12));
+    expect(screen.queryByTestId('workgroups.vm-switch.dialog')).toBeNull();
   });
 
   it('says that no VM of the workgroup is outdated, or why the list could not be read', async () => {

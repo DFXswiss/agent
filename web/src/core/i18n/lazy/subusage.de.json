@@ -56,6 +56,7 @@
   "filter.owner": "Besitz",
   "filter.owner.own": "meine Abos",
   "filter.owner.foreign": "Abos anderer",
+  "filter.person": "Person",
   "detail.title": "Nutzung eines Abos",
   "detail.search": "Personen suchen",
   "detail.gone": "Zu diesem Abo gibt es in diesem Zeitraum keine Nutzung, die du sehen darfst.",

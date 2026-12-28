@@ -1107,7 +1107,8 @@
   "src/agent_hub/subscriptions/usage.py": {
    "BY_SESSION_MAX": "page",
    "MAX_ANSWER": "answer",
-   "MAX_SESSIONS": "answer"
+   "MAX_SESSIONS": "answer",
+   "PEOPLE_MAX": "page"
   },
   "src/agent_hub/support/routes.py": {
    "RELEASES_MAX": "page",
@@ -1188,6 +1189,9 @@
    "DEVICES_MAX": "page",
    "DEVICES_TOTAL_MAX": "page",
    "SEARCH_MAX": "size"
+  },
+  "src/agent_hub/workgroups/routes.py": {
+   "OUTDATED_MAX": "page"
   },
   "src/agent_hub/wraps/catchup.py": {
    "ORG_CRED_MAX": "answer"

@@ -166,6 +166,24 @@ const peopleOf = (t: CredWorld) => [
 
 type Handler = Parameters<CredWorld['client']['on']>[1];
 
+/** What the hub answers to `people`: the first people of the whole answer `value` without the entries (LISTS-ADMIN). */
+function firstPeople(value: unknown, target: string): unknown {
+  const first = new URL(target, 'https://hub.example').searchParams.get('people');
+  const whole = value as { subscriptions?: readonly { people: readonly unknown[] }[]; people?: readonly Overall[] };
+  if (first === null || whole.subscriptions === undefined || whole.people === undefined) return value;
+  return {
+    ...whole,
+    subscriptions: [],
+    subscriptions_total: whole.subscriptions.length,
+    subscriptions_unused: whole.subscriptions.filter((item) => item.people.length === 0).length,
+    people: whole.people.slice(0, Number(first)).map((item) => ({
+      ...item,
+      subscriptions: item.subscriptions.slice(0, 10),
+      subscriptions_total: item.subscriptions.length,
+    })),
+  };
+}
+
 /** The fake hub's answer of the usage; one without people (most tests of the subscriptions' pages) gets none. */
 function onUsage(t: CredWorld, handler: Handler) {
   const fill = (value: unknown) => {
@@ -174,7 +192,10 @@ function onUsage(t: CredWorld, handler: Handler) {
   };
   t.client.on(USAGE, (...args: Parameters<Handler>) => {
     const value: unknown = handler(...args);
-    return value instanceof Promise ? value.then(fill) : fill(value);
+    const target = String(args[1]);
+    return value instanceof Promise
+      ? value.then((found) => firstPeople(fill(found), target))
+      : firstPeople(fill(value), target);
   });
 }
 
@@ -269,7 +290,7 @@ describe('who used how much: the landing page', () => {
     await waitFor(() => expect(persons()).toHaveLength(2));
     // the names of the own subscriptions follow once their records are opened (owner rule 2026-12-12)
     await waitFor(() => expect(screen.queryByTestId('subscriptions.opening')).toBeNull());
-    expect(t.client.of(USAGE)[0]!.target).toBe('/v1/me/subscriptions/usage?period=five_hour');
+    expect(t.client.of(USAGE)[0]!.target).toBe('/v1/me/subscriptions/usage?period=five_hour&people=8');
     // the figures of the people, as the hub counts them
     expect([...screen.getByTestId('subusage.overview.figures').children].map((node) => node.textContent)).toEqual([
       'People with use2',
@@ -364,7 +385,9 @@ describe('who used how much: the landing page', () => {
     const { router } = open(t, '/subscriptions/usage?period=week');
     expect(PEOPLE_SHOWN).toBe(8);
     await waitFor(() => expect(persons()).toHaveLength(PEOPLE_SHOWN));
-    expect(t.client.of(USAGE)[0]!.target).toBe('/v1/me/subscriptions/usage?period=week');
+    // the page reads the people it shows and nobody else
+    expect(t.client.of(USAGE)[0]!.target).toBe('/v1/me/subscriptions/usage?period=week&people=8');
+    expect(t.client.of(USAGE)).toHaveLength(1);
     expect(screen.getByTestId('subusage.period.week')).toBeChecked();
     expect(figure('people')).toHaveTextContent('People with use12');
     expect(users('subusage.list')).toEqual(many.slice(0, PEOPLE_SHOWN).map((item) => item.user_id));
@@ -380,6 +403,7 @@ describe('who used how much: the landing page', () => {
     fireEvent.click(all);
     expect(address(router)).toBe('/subscriptions/usage/people?period=week');
     expect(await screen.findByTestId('subusage.people.rows')).toHaveAttribute('data-total', '12');
+    expect(t.client.of(USAGE).at(-1)!.target).toBe('/v1/me/subscriptions/usage?period=week');
     expect(screen.getByRole('main')).toHaveAttribute('data-calm-page', 'full-list');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Usage of all people');
     expect(screen.getByTestId('subusage.people.rows').closest('[data-list]')).toHaveAttribute(
@@ -407,6 +431,39 @@ describe('who used how much: the landing page', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search people' }), { target: { value: 'nobody' } });
     expect(screen.queryAllByTestId('subusage.people.person')).toHaveLength(0);
     expect(screen.getByRole('main').textContent).not.toMatch(UUID);
+  });
+
+  it('names the first ten subscriptions of a person and leads to all of them per subscription', async () => {
+    const t = await world();
+    const used = Array.from({ length: 12 }, (_, index) =>
+      entry(t, { subscription_id: sub(index), people: [person(ADA, 100 - index, 1, null)], measured: null }),
+    );
+    const mine = entry(t, { people: [person(t.me.id, 5, 1, null)], measured: null });
+    const people = [
+      overall(
+        ADA,
+        null,
+        null,
+        1_134,
+        used.map((_, index): Use => [sub(index), 100 - index, 1, null]),
+      ),
+      overall(t.me.id, null, null, 5, [[SUB, 5, 1, null]]),
+    ];
+    onUsage(t, () => answer('week', [...used, mine], people));
+    const { router } = open(t, '/subscriptions/usage?period=week');
+    await waitFor(() => expect(persons()).toHaveLength(2));
+    const toggle = within(persons()[0]!).getByTestId('subusage.people.detail.toggle');
+    expect(toggle).toHaveTextContent('Subscriptions12');
+    fireEvent.click(toggle);
+    expect(screen.getAllByTestId('subusage.people.sub')).toHaveLength(10);
+    const all = screen.getByTestId('subusage.people.all.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    fireEvent.click(all);
+    expect(address(router)).toBe(`/subscriptions/usage/all?period=week&person=${ADA}`);
+    // the subscriptions of this person alone; without the filter also the one the user used
+    await waitFor(() => expect(screen.getByTestId('subusage.all.rows')).toHaveAttribute('data-total', '12'));
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(screen.getByTestId('subusage.all.rows')).toHaveAttribute('data-total', '13');
   });
 
   it('orders a chosen span by tokens: the bar is the share of the tokens, the figure the tokens', async () => {
@@ -834,11 +891,11 @@ describe('who used how much: the rest of the people and the subscriptions', () =
     expect(within(shared).getByRole('button', { name: 'Copy the ID of pool-team@example.com' })).toBeInTheDocument();
   });
 
-  it('counts several unused subscriptions and leaves out a subscription of a person the answer does not list', async () => {
+  it('counts several unused subscriptions and says which one of a person the list no longer holds', async () => {
     const t = await world();
     const unused = (index: number) =>
       entry(t, { subscription_id: sub(index), people: [], total: null, measured: null });
-    // the hub names a subscription whose entry is not in the answer (a malformed entry the client left out)
+    // a subscription the user's list does not hold
     const me = overall(t.me.id, 30, 1, 12_000, [
       [SUB, 12_000, 0.75, 30],
       [sub(9), 5, 1, null],
@@ -848,11 +905,11 @@ describe('who used how much: the rest of the people and the subscriptions', () =
     await waitFor(() => expect(persons()).toHaveLength(1));
     expect(screen.getByTestId('subusage.overview.remainder')).toHaveTextContent('Show 2 unused subscriptions');
     fireEvent.click(screen.getByTestId('subusage.people.detail.toggle'));
-    expect(screen.getAllByTestId('subusage.people.sub')).toHaveLength(1);
+    const links = screen.getAllByTestId('subusage.people.sub.link');
+    expect(links).toHaveLength(2);
+    expect(links[1]).toHaveTextContent(`Subscription ${sub(9)} is no longer in your list`);
     // the address follows once the record is opened (owner rule 2026-12-12)
-    await waitFor(() =>
-      expect(screen.getByTestId('subusage.people.sub.link')).toHaveTextContent(/^claude@example\.com$/),
-    );
+    await waitFor(() => expect(links[0]).toHaveTextContent(/^claude@example\.com$/));
   });
 
   it('orders people of equal tokens on the full list by the hub, refuses an invalid span and waits for the subscriptions', async () => {

@@ -55,7 +55,8 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 import { SESSION_VM_CPUS_DEFAULT } from '../../../core/vmsize';
 import { VmCpusSelect } from '../../vm/VmCpusSelect';
 import { UniqueNameDialog } from './UniqueName';
-import { MovingSessions, VmSwitchList, WithoutStateList } from './vmholds';
+import { VmSwitchDialog } from './VmSwitchDialog';
+import { VmSwitchList } from './vmholds';
 import '../../../core/i18n/lazy/names';
 import '../../../core/i18n/lazy/workgroups';
 
@@ -486,54 +487,6 @@ function PlacementLine({ org, devices }: { readonly org: string; readonly device
         <span data-testid="workgroups.item.vm_per_task">{` · ${t('workgroups.placement.vm_per_task')}`}</span>
       )}
     </span>
-  );
-}
-
-/** The confirmation of "Switch now" with its preview: which paused sessions move along. */
-function VmSwitchDialog({
-  org,
-  wg,
-  vm,
-  run,
-  onDone,
-  onClose,
-}: {
-  readonly org: string;
-  readonly wg: string;
-  readonly vm: OutdatedVm;
-  readonly run: () => Promise<void>;
-  readonly onDone: () => void;
-  readonly onClose: () => void;
-}) {
-  const { t } = useI18n();
-  // a confirmation has no field: its first button, "Cancel", takes the focus, not the (i) that stands before it (this
-  // effect runs after the dialog's own)
-  useEffect(
-    () => document.querySelector<HTMLElement>('[data-testid="workgroups.vm-switch.dialog.cancel"]')!.focus(),
-    [],
-  );
-  const title = t('workgroups.vm-switch.title', { vm: vm.vm_id });
-  return (
-    <ActionDialog
-      title={title}
-      testId="workgroups.vm-switch.dialog"
-      confirmLabel={t('workgroups.vm-switch.confirm')}
-      run={run}
-      onDone={onDone}
-      onClose={onClose}
-    >
-      <InfoField
-        info={
-          <Info topic={title} testId="workgroups.vm-switch.dialog.info">
-            {t('workgroups.vm-switch.how')}
-          </Info>
-        }
-      >
-        <p>{t('workgroups.vm-switch.body')}</p>
-      </InfoField>
-      <MovingSessions org={org} wg={wg} vm={vm} />
-      <WithoutStateList org={org} wg={wg} vm={vm} />
-    </ActionDialog>
   );
 }
 

@@ -7,7 +7,7 @@
 // - `/subscriptions/usage/people` (`SubscriptionUsagePeopleScreen`), its full list of the people with search and
 //   order (the most consumed first, the most tokens, the name);
 // - `/subscriptions/usage/all` (`SubscriptionUsageAllScreen`), the view per subscription: every subscription of the
-//   answer with search, order and filters (used or unused, own or another owner's);
+//   answer with search, order and filters (used or unused, own or another owner's, used by one person);
 // - `/subscriptions/usage/:subscription` (`SubscriptionUsageDetailScreen`), one subscription: its span, its measured
 //   use, its total and the people who used it, each with the tokens by kind and the ten latest sessions on request;
 // - `/subscriptions/usage/:subscription/people/:person` (`SubscriptionUsageSessionsScreen`), every session of one of
@@ -59,6 +59,7 @@ import {
   useSessionItems,
 } from '../../subscriptions/UsagePeople';
 import {
+  PERSON_KEY,
   personItems,
   personOverallAttributes,
   type PersonOverallItem,
@@ -138,7 +139,7 @@ function UsagePeople({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
   const answer = usage.invalid ? null : usage.answer;
   const range = state.period === 'range';
   const items = useMemo(
-    () => (answer === null ? [] : personItems(answer.people, answer.subscriptions, names, state.query, range)),
+    () => (answer === null ? [] : personItems(answer.people, names, state.query, range)),
     [answer, names, state.query, range],
   );
   const sorts = useMemo<readonly SortDef<PersonOverallItem>[]>(
@@ -197,14 +198,17 @@ export function SubscriptionUsagePeopleScreen() {
 
 const matchesUsage = (item: UsageItem, values: Readonly<Record<string, string>>): boolean =>
   (values.use === '' || (values.use === 'used') === isUsed(item.usage)) &&
-  (values.owner === '' || (values.owner === 'own') === item.usage.own);
+  (values.owner === '' || (values.owner === 'own') === item.usage.own) &&
+  (values[PERSON_KEY] === '' || item.usage.people.some((person) => person.userId === values[PERSON_KEY]));
 
 function UsageAll({ rows, now }: { readonly rows: readonly SubscriptionRow[]; readonly now: number }) {
   const { t, locale } = useTexts();
   const state = useUsagePeriod();
   const usage = useUsage(state.period, state.range);
   const names = useUsageNames(rows);
-  const list = usage.invalid ? null : (usage.answer?.subscriptions ?? null);
+  const answer = usage.invalid ? null : usage.answer;
+  const list = answer?.subscriptions ?? null;
+  const people = answer?.people ?? null;
   const items = useMemo(
     () => (list === null ? [] : usageItems(list, names, state.query, now)),
     [list, names, state.query, now],
@@ -233,8 +237,13 @@ function UsageAll({ rows, now }: { readonly rows: readonly SubscriptionRow[]; re
         label: t('subusage.filter.owner'),
         options: ['own', 'foreign'].map((value) => ({ value, label: t(`subusage.filter.owner.${value}`) })),
       },
+      {
+        key: PERSON_KEY,
+        label: t('subusage.filter.person'),
+        options: (people ?? []).map(({ userId }) => ({ value: userId, label: names.person(userId) })),
+      },
     ],
-    [t],
+    [t, people, names],
   );
   return (
     <FullListPage<UsageItem>
