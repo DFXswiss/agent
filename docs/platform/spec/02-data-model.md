@@ -296,7 +296,7 @@ Size limits from `04-crypto.md` E8.
     Exported with the task.
 - Table: `org_task_handling`
   - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)
-  - Column `default_modes` (hub migration `20261227204500_org_default_modes`, ADR-1417 addendum "The default is a setting"): text array, default empty, CHECK at most `coordinator`
+  - Column `default_modes` (hub migration `20261227204500_org_default_modes`, ADR-1417 addendum "The default is a setting"): text array, default empty, CHECK exactly `{}` or `{coordinator}`, never a nested list (hub migration `20261228012000_org_default_modes_flat`)
   - Notes: the organization's role models and preselected handling; no row = DFX's defaults; written only by `agent_hub.handling.settings`; exported with the org
 - Table: `task_transition` [AO]
   - Columns: (`task_id`,`seq`) PK, `state`, `reason`, `at`, `by_id`
@@ -2441,6 +2441,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: PK (`org_id`, `repo`, `base`) (no FK; `repo` the `owner/name` in lower case, `base` never `staging`), `merge_after` (`review1`, `both`; `release_gate` for `main` alone), `pulls` (`all`, `admins`; `admins` only with `review1`), `set_by` NULL (null: a migration), `set_at`, `repair_ignores` (default false); writer grants SELECT, INSERT, UPDATE; history trigger `core_merge_rule_history`
   - Notes: when the hub merges a finished pull request of a repository into a base (hub migration `20261227090552_core_merge_rule`): without a row after both reviews, which `both` stores.
     `release_gate` (hub migration `20261227185500_core_merge_rule_release_gate`): a release into `main` only once the status `release gate` passed on its head; `main` takes no `review1`.
+    Hub migration `20261227235950_release_gates_of_the_constant` writes it for `main` of agent, app and wallet-api, which a constant of the hub named before.
     `repair_ignores` (hub migration `20261227201500_merge_rule_ignores`): an ignored test run names its repair or overrun (ADR-3374), never for `main`.
     Written by `PUT /v1/orgs/{org}/merge-rules`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
 - Table: `core_pull_open_snapshot` **(new, ADR-1516 section 8)**
