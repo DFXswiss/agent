@@ -297,6 +297,29 @@ def test_a_history_too_long_to_count_names_no_total(watch: Watch, monkeypatch: p
     assert history(watch, watch.admin, limit="9") == (rows[::-1], 2)
 
 
+LONG_HISTORY = f"""
+INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, target_kind, target_id, detail, prev_hash,
+  hash)
+SELECT s.base + n, date_trunc('milliseconds', now()), 'user', '{HISTORY}', 'ok', %(org)s::uuid, %(wg)s::uuid, 'test',
+  '{HISTORY}', '{{}}'::jsonb, repeat('a', 64), repeat('b', 64)
+  FROM (SELECT max(seq) AS base FROM hub.audit) s, generate_series(1, %(rows)s::integer) n
+"""
+"""More rows of the history, after the chain's newest row: the hub records the reads of the test there as well."""
+
+
+def test_the_total_of_a_history_stops_at_a_thousand_and_after_five_thousand_rows(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """With both bounds as they are: 1,000 rows are counted, one more reads as 1,001 however many there are, and a
+    member who reads 1,000 of them gets that total as long as the newest 5,000 rows hold them all, then none."""
+    wg = watch.mine.default_wg
+    for more, admin, member in ((1000, 1000, 1000), (1, 1001, 1000), (3999, 1001, 1000), (1, 1001, None)):
+        owner.execute(LONG_HISTORY, {"org": watch.mine.id, "wg": wg, "rows": more})
+        assert history(watch, watch.admin, limit="1")[1] == admin
+        assert history(watch, watch.member, limit="1")[1] == member
+        wg = watch.hidden  # the member reads the first thousand alone
+
+
 def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psycopg.Connection[Any]) -> None:
     """The count never reads a row from the table, whatever the reader and the filters (`history_count`). The history is
     a fifth of the audit: in a table of a few pages that holds nothing else, reading all of it is the cheapest plan."""
