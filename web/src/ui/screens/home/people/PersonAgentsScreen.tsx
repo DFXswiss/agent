@@ -8,7 +8,7 @@ import '../../../../core/i18n/lazy/mainagent';
 import { useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { PAGE_SIZE } from '../../../../core/agents/people';
-import { WINDOW } from '../../../../core/attention/view';
+import { STEP, WINDOW } from '../../../../core/attention/view';
 import { FullListPage, type SortDef } from '../../../calm/FullListPage';
 import { asGiven, byText, useWholeList } from '../../../calm/orders';
 import { useNow } from '../../../countdown/useNow';
@@ -26,7 +26,7 @@ function PersonAgents(props: Omit<AgentsProps, 'now'>) {
   const now = useNow(true, 30_000);
   // the GitHub identities the agents act as are named from the user's identity records
   useIdentities();
-  const { items, rows, list, load } = useAgents({ ...props, now }, PAGE_SIZE);
+  const { items, rows, list, load } = useAgents({ ...props, now }, PAGE_SIZE, 'held');
   const info = useRowInfo(rows);
   const text = useCallback((item: AgentItemProps) => titleText(info.get(item.id)?.title), [info]);
   const sorts = useMemo<readonly SortDef<AgentItemProps>[]>(
@@ -54,7 +54,8 @@ function PersonAgents(props: Omit<AgentsProps, 'now'>) {
       back={{ to: `/o/${encodeURIComponent(org)}/people`, label: t('mainagent.people.title') }}
       testId="home.person"
       {...(list.code !== null && {
-        intro: <AgentsError code={list.code} onReload={() => load(items.length > 0)} />,
+        // a failed first read is read again itself, also over rows an earlier visit left (`loadMainAgents`)
+        intro: <AgentsError code={list.code} onReload={loadMore} />,
       })}
       listId="home.people.agents"
       items={items}
@@ -66,8 +67,10 @@ function PersonAgents(props: Omit<AgentsProps, 'now'>) {
       sorts={sorts}
       ready={items.length > 0 || list.status === 'ready'}
       empty={<AgentsWaiting status={list.status} />}
-      page={PAGE_SIZE}
-      maxRows={2 * WINDOW}
+      // as on the page of every person: `WINDOW` rows, moved by `STEP`. A move never drops a row near the view, so the
+      // window grows by a step on a tall screen (`WindowedList`); a step of a whole page of the hub made it 150 rows
+      page={STEP}
+      maxRows={WINDOW}
       hasMore={further.hasMore}
       loading={further.loading}
       failed={further.failed}

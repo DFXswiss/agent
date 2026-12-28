@@ -176,12 +176,28 @@ describe('the deploy targets section', () => {
     expect(all).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings/deploy-targets`);
     expect(screen.getAllByTestId('release.targets.item')).toHaveLength(10);
     const asked = t.client.of(`GET /v1/workgroups/${t.wg}/deploy-targets`).map((call) => call.target.split('?')[1]);
-    expect(new Set(asked)).toEqual(new Set(['limit=10&total=true']));
+    expect(new Set(asked)).toEqual(new Set(['limit=10&total=true&people=10']));
     const first = within(screen.getAllByTestId('release.targets.item')[0]!);
     expect(first.getAllByTestId('release.targets.person')).toHaveLength(10);
     const link = first.getByTestId('release.targets.ask.first.show-all');
     expect(link).toHaveAttribute('data-total', '12');
     expect(link).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings/deploy-targets/${row!.id}/people`);
+    // a change of the people begins with every one of them, not with the ten of the row
+    const whole = `GET /v1/deploy-targets/${row!.id}`;
+    const reads = t.client.of(whole).length;
+    const served = t.client.routes.get(whole)!;
+    t.client.on(whole, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(first.getByTestId('release.targets.ask.change'));
+    expect(await first.findByTestId('release.targets.ask.unread')).toBeVisible();
+    expect(first.getByTestId('release.targets.ask.change')).toHaveTextContent('Try again');
+    t.client.on(whole, served);
+    fireEvent.click(first.getByTestId('release.targets.ask.change'));
+    fireEvent.click(await first.findByTestId('release.targets.ask.save'));
+    await waitFor(() => expect(row!.version).toBe(2));
+    expect(row!.ask).toEqual(people);
+    expect(t.client.of(whole).length).toBeGreaterThan(reads + 1);
   });
 
   it('says a failed store, and stores while the list could not be read', async () => {

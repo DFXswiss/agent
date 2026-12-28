@@ -37,7 +37,6 @@
   "filter.missing": "Fehlt noch",
   "filter.missing.prs": "Nur nicht gemergte",
   "filter.missing.items": "Nur offene Punkte",
-  "filter.sort": "Sortierung",
   "filter.card": "Meilensteine filtern",
   "tiles.label": "Die Meilensteine eines Zustands zeigen",
   "tiles.clear": "Alle zeigen",

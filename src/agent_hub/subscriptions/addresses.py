@@ -41,11 +41,18 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   which names no account, clears them every time.
 - **Limit 2**: the operator's pool reaches organizations the operator is no member of; no writer of such an
   organization exists, so its rows stay without an address and name the reason (`outside`).
-- **Reads**, each statement once for every row of an answer, never a request per row (ADR-1191): `annotate` two
-  (`CURRENT`, `MEMBERS`), `org_addresses` three (`OWN_RECORDS`, `CURRENT`, `EPOCHS`), `own_addresses` the same three
-  after the caller's organizations. `OWN_RECORDS` reads the index (`owner_id`, `kind`) of `hub.credential`; the
-  others probe a primary key: of `hub.subscription_address_head`, which the history's insert trigger keeps, of
-  `hub.org_member` and of `hub.scope_epoch`.
+- **Reads** (ADR-1191): each statement runs once for all rows of an answer together, never one per row, and no client
+  sends a request per row. The numbers stand here alone; every other text refers to this place.
+  - `annotate` (the shared rows of a list, the served entries of a session): at most two, `CURRENT` and `MEMBERS`; none
+    without a row, or while no row names an organization.
+  - `org_addresses` (`addresses` of an organization's list): at most three, `OWN_RECORDS`, `CURRENT` and `EPOCHS`;
+    `CURRENT` is left out when there is no record to look up.
+  - `own_addresses` (the caller's own records): at most the same three, after the read of the caller's organizations;
+    none of them for a caller without an organization, and `CURRENT` is left out when there is no record to look up.
+
+  `OWN_RECORDS` reads the index (`owner_id`, `kind`) of `hub.credential`; the others probe a primary key: of
+  `hub.subscription_address_head`, which the history's insert trigger keeps, of `hub.org_member` and of
+  `hub.scope_epoch`.
 
 The missing reasons the hub names (`MISSING`): `admins` - an organization's record no admin stored an address of yet;
 `owner` - a person's record its owner stored none of yet in the row's organization; `admins_login`, `owner_login` - the
@@ -201,8 +208,8 @@ def annotate(connection: Connection, wanted: Sequence[Wanted]) -> list[dict[str,
     an organization the owner left is never shown: nobody there could replace it. A record that changed hands since the
     use of the row (`Wanted.holder`) keeps the address its former owner stored, which the row's readers saw before and a
     login with a new account clears; the reason goes by the present holder alone, who is the one to store an address,
-    and is `outside` when that one stores none in the row's organizations, without saying who it is. Two statements for
-    every row at once."""
+    and is `outside` when that one stores none in the row's organizations, without saying who it is. Its statements:
+    module docstring, "Reads"."""
     orgs = {org for item in wanted for org in item.orgs}
     held = current(connection, (item.record for item in wanted), orgs)
     owners = {str(owner) for item in wanted for owner in (item.owner, item.holder) if owner is not None}

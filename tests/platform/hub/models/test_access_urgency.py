@@ -12,10 +12,12 @@ import json
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
+from importlib.resources import files
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.attention import store as attention_store
@@ -50,6 +52,7 @@ from tests.platform.hub.models.test_access import (
     _task,
     org_further,
 )
+from tests.platform.hub.models.test_choice import _record as _own_record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.urgency.support import kept_as_computed
@@ -266,6 +269,90 @@ def test_a_release_restores_the_walks_order(keys: Keys, program: str) -> None:
     # nothing further: the next review keeps the order
     assert occasions.review(keys.hub) >= 1
     assert len(_holds(keys, session)) == 1
+
+
+def test_a_hold_leaves_a_crossed_session_its_record(keys: Keys) -> None:
+    """`access.CROSSED_AT`: a session of the second program that ran on the organization's record before the crossing
+    rules applied to it keeps that record while the hold by urgency pauses it - at its beginning, at every further look
+    and after its release -, although its owner's own record is free and allows no crossing. The mark is no licence
+    beyond the hold: used up, the session takes the own record."""
+    record = _low(keys, 50.0, OPENAI)
+    session = _running(keys, OPENAI)
+    _placed(keys, session)
+    _own_record(keys, keys.bill.scene.writer.id, PROGRAM)
+    keys.execute("UPDATE hub.session_access SET crossed = true WHERE session_id = %s", session)
+    crossed = "SELECT crossed FROM hub.session_access WHERE session_id = %s"
+    _used(keys, record, 95.0)
+    for minutes in (1, 5, 11):
+        _later(keys, minutes)
+        _again(keys, session)
+        held = _current(keys, session)
+        assert held[1:4] == ("subscription", SHARED, record)
+        assert held[5]["reason"] == rule.REASON
+        assert keys.rows(crossed, session) == [(True,)]
+    _used(keys, record, 50.0)
+    _later(keys, 15)
+    _again(keys, session)
+    assert _current(keys, session)[1:5] == ("subscription", SHARED, record, None)
+    assert _holds(keys, session)[0][2] == "figure"
+    assert keys.rows(crossed, session) == [(True,)]
+    _used(keys, record, 100.0)
+    _later(keys, 1)
+    _again(keys, session)
+    assert _current(keys, session)[1:4] == ("subscription", "own", None)
+    assert keys.rows(crossed, session) == [(False,)]
+
+
+def _backfilled(owner: psycopg.Connection[Any], stem: str) -> None:
+    """The backfill of the migration `stem` once more, over the rows of this test."""
+    text = files("agent_hub.db").joinpath("migrations", f"{stem}.sql").read_text(encoding="utf-8")
+    owner.execute(text[text.index("UPDATE hub.session_access") :])
+
+
+def test_a_session_held_at_the_one_walk_keeps_its_record_through_the_release(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    """The migration `20261228100237_session_access_crossed_held`, run as it is: of the sessions of the second program
+    on the organization's record when the one walk was applied it marks the one the hold by urgency paused, which the
+    first backfill left out. Its owner holds a free own record and allows no crossing; the session still keeps the
+    organization's record at every look and after its release. No mark for a session that waits for the used-up record,
+    nor for one held later, which walks anew."""
+    record = _low(keys, 100.0, OPENAI)
+    waiting = _running(keys, OPENAI)
+    _placed(keys, waiting)
+    assert _current(keys, waiting)[4] is not None
+    assert _current(keys, waiting)[5]["reason"] != rule.REASON
+    _later(keys, 1)
+    _used(keys, record, 95.0)
+    held = _running(keys, OPENAI)
+    _placed(keys, held)
+    applied_at = _later(keys, 1)
+    owner.execute("UPDATE hub.schema_version SET applied_at = %s WHERE version = 20261227164741", (applied_at,))
+    _later(keys, 1)
+    after = _running(keys, OPENAI)
+    _placed(keys, after)
+    for session in (held, after):
+        assert _current(keys, session)[1:4] == ("subscription", SHARED, record)
+        assert _current(keys, session)[5]["reason"] == rule.REASON
+    _own_record(keys, keys.bill.scene.writer.id, PROGRAM)
+    marked = "SELECT session_id::text FROM hub.session_access WHERE crossed"
+    _backfilled(owner, "20261227164741_session_access_crossed")
+    assert keys.rows(marked) == []
+    _backfilled(owner, "20261228100237_session_access_crossed_held")
+    assert keys.rows(marked) == [(held,)]
+    for minutes in (5, 11):
+        _later(keys, minutes)
+        _again(keys, held)
+        assert _current(keys, held)[1:4] == ("subscription", SHARED, record)
+        assert _current(keys, held)[5]["reason"] == rule.REASON
+    _used(keys, record, 50.0)
+    _later(keys, 15)
+    _again(keys, held)
+    assert _current(keys, held)[1:5] == ("subscription", SHARED, record, None)
+    assert _holds(keys, held)[0][2] == "figure"
+    assert keys.rows(marked) == [(held,)]
+    _again(keys, after)
+    assert _current(keys, after)[1:4] == ("subscription", "own", None)
 
 
 @pytest.mark.parametrize("program", PROGRAMS)

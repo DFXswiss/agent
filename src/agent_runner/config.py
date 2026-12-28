@@ -519,9 +519,10 @@ class Config:
 
     @property
     def workvm_run_limit(self) -> int | None:
-        """The cores a limit gives the test VM of a `test.run`: `workvm.max_size` only where a person set it for this
-        one device (`workvm.max_size_by_person`), None (no limit but the hardware, `service.run_max_cpus`) where it is
-        a default (ADR-2054 as corrected on 2026-12-24). An older hub names no such word: the limit holds as before."""
+        """The cores a limit gives the VM of a `test.run` or a CI check: `workvm.max_size` only where a person set it
+        for this one device (`workvm.max_size_by_person`), None (no limit but the hardware, `service.run_max_cpus`)
+        where it is a default (ADR-2054 as corrected since). An older hub names no such word: the limit holds as
+        before."""
         if (decisions.current() or {}).get("workvm.max_size_by_person") is False:
             return None
         return self.workvm_max_cpus

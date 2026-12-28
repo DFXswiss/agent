@@ -149,6 +149,24 @@ class Board:
             },
         )
 
+    def ended_elsewhere(self, owner: psycopg.Connection[Any], wg: str, count: int) -> None:
+        """`count` cancelled milestones of the workgroup `wg`, each changed later than those of `ended_before`; written
+        through the owner's connection."""
+        owner.execute(
+            "INSERT INTO hub.milestone (id, org_id, wg_id, responsible_id, target_day, target_zone, due_at,"
+            " cancelled_at, cancelled_by, created_at, created_by, updated_at, updated_by)"
+            " SELECT id, %(org)s, %(wg)s, %(user)s, '2026-12-01', 'UTC', '2026-12-02', %(at)s, %(user)s, %(at)s,"
+            " %(user)s, %(at)s + n * interval '1 second', %(user)s"
+            " FROM unnest(%(ids)s::uuid[]) WITH ORDINALITY AS given(id, n)",
+            {
+                "ids": [new_id() for _ in range(count)],
+                "org": self.org,
+                "wg": wg,
+                "user": self.scene.admin.id,
+                "at": self.now() - timedelta(days=1),
+            },
+        )
+
     def add_pr(self, actor: Actor, milestone: str, link: Link, **options: Any) -> httpx.Response:
         return actor.browser.post(f"{self.base()}/{milestone}/prs", json=link.body(), **options)
 

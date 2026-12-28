@@ -257,6 +257,11 @@ ANEW = (
     " workspace as it was when the run started again."
 )
 """The sentence of a run started again on another workspace than the one it was requested on (`TestRuns._workspace`)."""
+UNSURE = (
+    "[platform] The runs of this operation did not all have the workspace it was requested on, and it is not known on"
+    " which one its command ran, or whether it ran at all."
+)
+"""The sentence in place of `ANEW` where nothing says which run started the command (`TestRuns._may_differ`)."""
 LOST_CHARS = 2048
 """Characters of a lost run's output the result of the run that replaced it always has room for (`_told`)."""
 
@@ -556,8 +561,9 @@ class TestRuns:
     """The operations found `executing` at the start whose earlier run was looked for already (`_resume`)."""
     owed: dict[str, Owed] = field(default_factory=dict)
     """Per interrupted operation the turn it keeps until it is over (`_owe`), in the order they go."""
-    unordered: set[str] = field(default_factory=set)
-    """The operations answered for runs of which nothing says which was the later one (`_earlier`)."""
+    unordered: dict[str, frozenset[str]] = field(default_factory=dict)
+    """Per operation answered for runs of which nothing says which was the later one, nor which of them started the
+    command, the IDs of those runs (`_earlier`)."""
     settled_seconds: float = SETTLED_SECONDS
 
     # -- executor ------------------------------------------------------------------------------------------------
@@ -575,9 +581,25 @@ class TestRuns:
                 raise
         self.owed.pop(ctx.operation.id, None)
         lost = await self._kept(runkeep.LOST, ctx.session.task_id, ctx.operation.id)
-        ordered = ctx.operation.id not in self.unordered
-        self.unordered.discard(ctx.operation.id)
-        return _told(result, lost, anew=await self._ran_anew(ctx, result), ordered=ordered)
+        unproven = self.unordered.pop(ctx.operation.id, None)
+        if unproven is not None:
+            return _told(result, lost, anew=await self._may_differ(ctx, unproven), ordered=False)
+        return _told(result, lost, anew=await self._ran_anew(ctx, result))
+
+    async def _may_differ(self, ctx: OperationContext, unproven: frozenset[str]) -> bool:
+        """Whether one of the `unproven` runs, any of which may have started the command, had another workspace than the
+        requested one. It says of no run which one it had. Without the requested digest in the record no time says
+        which run was the first (the clock may have been set back), so two different digests among all runs of the
+        operation are enough, as is a record that says `anew` of the state of one of them."""
+        snapshot = await self._kept(runkeep.SNAPSHOT, ctx.session.task_id, ctx.operation.id) or {}
+        digests = await self._digests(ctx.operation.id)
+        states = {digest for run_id, digest in digests.items() if run_id in unproven and digest}
+        requested = snapshot.get("requested")
+        if requested is not None:
+            return bool(states - {requested})
+        return len({digest for digest in digests.values() if digest}) > 1 or (
+            bool(snapshot.get("anew")) and snapshot.get("digest") in states
+        )
 
     async def _ran_anew(self, ctx: OperationContext, result: Mapping[str, Any]) -> bool:
         """Whether the run that answers the operation ran on another state than the requested one: its row's digest
@@ -700,7 +722,7 @@ class TestRuns:
         if asks_hub:
             return None
         run_id, stored, resources = unproven[0]
-        self.unordered.add(operation_id)
+        self.unordered[operation_id] = frozenset(run[0] for run in unproven)
         self.store.log(f"runner.testrun may_have_run run_id={run_id} operation_id={operation_id}")
         alone = stored if len(unproven) == 1 else {}  # several: no row speaks for the operation
         times = {key: alone.get(key) or 0 for key in ("duration_ms", "ready_ms")}
@@ -2651,8 +2673,9 @@ def _told(
     """The result of a run that replaced one a restart ended (`lost`), its tail headed by what became of that run: a
     sentence and the end of its output, which gets the room the new output leaves, at least `LOST_CHARS`. `anew`: it did
     not run on the workspace it was requested on, which the head says as well (`ANEW`). Without `ordered` nothing says
-    that the run of `result` followed the lost one, so the head claims no new run."""
-    heads = [ANEW] if anew else []
+    that the run of `result` followed the lost one or that it started the command, so the head claims no new run, and
+    `anew` only means that not every run had the requested workspace (`UNSURE`)."""
+    heads = [ANEW if ordered else UNSURE] if anew else []
     if lost is not None and lost.get("run_id") == result.get("run_id"):  # no attempt was left: it is the answer itself
         lost = None
     if lost is not None:

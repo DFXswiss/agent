@@ -38,6 +38,8 @@ This section replaces everything below that holds the test VM of `test.run` (the
    A platform operator can set the limit for one device (`PUT /v1/platform/decisions`, scope `device`); such a value, set by a person, still holds a test VM, a platform or kind default never.
    The hub tells the two apart with `decisions.workvm.max_size_by_person`; while an older hub does not name it, the limit holds as before.
    For every other VM the limit is unchanged.
+   Corrected on 2026-12-28 (#3729): the VM of a CI check (scope `ci`) is no work VM either and has the same bound as a test VM.
+   Until then the default of 8 cores held it, and a check of 12 or 16 cores ended `limit_exceeded` before its VM started.
 6. **What stays open for a later pull request.**
    Numbers of cores outside the class table and an admission that counts cores are not built here; the admission counts RAM and disk, as for every VM.
 
