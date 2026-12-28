@@ -65,20 +65,20 @@ def stored(desk: Desk, owner: str, kind: str, at: datetime) -> None:
     )
 
 
-def _unpinned(desk: Desk, task: str) -> None:
-    """The task as one from before the switch `multi_agent`: the hub pins every new task while it is on. The hub's own
+def unpinned(desk: Desk, *tasks: str) -> None:
+    """The tasks as ones from before the switch `multi_agent`: the hub pins every new task while it is on. The hub's own
     role never removes a pin, so the test server's superuser does."""
     with desk.hub.pool.connection() as connection:
         name = connection.info.dbname
     with psycopg.connect(**{**admin_params(), "dbname": name}, autocommit=True) as admin:
-        admin.execute("DELETE FROM hub.task_combination WHERE task_id = %s", (task,))
+        admin.execute("DELETE FROM hub.task_combination WHERE task_id = ANY(%s::uuid[])", (list(tasks),))
 
 
 def started(desk: Desk, case: Case) -> tuple[str, str]:
     """A task of the case and its main session; for a pinned one both devices run every program."""
     if case.pin is None:
         found = desk.started()
-        _unpinned(desk, found[0])
+        unpinned(desk, found[0])
         return found
     desk.execute(
         "UPDATE hub.device SET features = array_append(features, %s) WHERE NOT %s = ANY(features)",

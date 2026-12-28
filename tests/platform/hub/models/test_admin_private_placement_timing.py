@@ -21,7 +21,8 @@ report's own bound `WATCH_HEAVY` (`ITEMS_MAX`). Every request of every series is
 measure (`_hub_each`, the line `hub.request ... ms=` of `agent_hub.http.timing`), strict, no percentile. After each
 request, outside the measure, the scheduler's worker is drained and then the notification worker that decides the
 model access of each placed session (`real_decisions`, as production runs them), and the check asserts that every
-session the request left was placed by the rule: none on the private-only device while the switch is on. The
+session the request left was placed by the rule: none on the private-only device while the switch is on, except after
+the owner stored a credential of their own, which that device opens as well. The
 statements of the scheduler's worker are read from a fresh `timing.TIMINGS` under their owner `signal scheduler`, each
 held to `BOUND` as well. Before #2431 these routes placed every session inside the request, and the heavy series
 crossed 100 ms on develop 6b89102 and on #2397 with the switch off and on (V-PR2431, V48 and V17 of
@@ -82,6 +83,7 @@ from tests.platform.hub.models.test_admin_private_access_timing import (
     _warmed,
 )
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.access_cases import unpinned
 
 REALISTIC = 1
 """The sessions one request leaves in the common case: the task whose placement a person changes waits alone, an
@@ -104,9 +106,9 @@ ROOM = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "pool_ready": 100}
 and the worker places exactly what each request left."""
 HIDDEN = timedelta(days=3650)
 """How far `not_before` holds a waiting session back until its request (`scheduler.reschedule` skips it until then)."""
-MODEL_KIND = "claude_subscription"
-"""The model credential the owner stores (`model_kinds.MODEL_KINDS`); the scene's owner holds no primary one.
-It serves the tasks the hub pinned to the owner's subscription at their creation (`agent_hub.sessions.model_kinds`)."""
+MODEL_KIND = "anthropic_api_key"
+"""The model credential the owner stores (`model_kinds.MODEL_KINDS`); the scene's owner holds no primary one. It serves
+the tasks of `failed_tasks`, which have no pin (`agent_hub.sessions.model_kinds`)."""
 WORKER = "signal scheduler"
 """The owner of the scheduler worker's statements (`agent_hub.scheduler.signals._queue`)."""
 SWITCHES = pytest.mark.parametrize("switches", [None, WITHOUT], ids=["admin-private-on", "admin-private-off"])
@@ -370,10 +372,12 @@ def failed_tasks(keys: Keys, trio: Trio) -> tuple[Trio, list[tuple[str, str]]]:
     delivered its prompt (`model_access_unavailable`, the prompt pending). The state is written as test data: the
     scene's owner holds released subscriptions, so the hub's own path would answer such a failure with its own attempt
     (`sessions.recovery`); an owner without any model credential - the admin organizations' subscriptions owned by
-    others - reaches it in production. The tasks stay out of `model_retry.FAILED_SQL` (not `failed`) until their
-    request. Built in the fixture's setup."""
+    others - reaches it in production. The tasks have no pin, as this reason says: the hub pins them by the switch, with
+    it off to DFX access, which no stored credential serves. The tasks stay out of `model_retry.FAILED_SQL` (not
+    `failed`) until their request. Built in the fixture's setup."""
     with statement_budget.fixture_setup("failed_tasks"):
         started = _on_source(keys, trio, _count(CREDENTIAL_HEAVY))
+        unpinned(keys.bill.meter.desk, *(task for task, _ in started))
         keys.execute(
             "UPDATE hub.session SET state = 'failed', state_reason = %s WHERE id = ANY(%s::uuid[])",
             model_retry.REASON,
@@ -419,13 +423,14 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
     statements: timing.Timings,
     switches: Switches | None,
 ) -> None:
-    """`PUT /v1/me/credentials/claude_subscription` of the owner: in its transaction the hub creates the attempt of at
+    """`PUT /v1/me/credentials/anthropic_api_key` of the owner: in its transaction the hub creates the attempt of at
     most `model_retry.IN_REQUEST` of the owner's tasks that failed for want of model access, each waiting
     (`model_retry.after_credential`, `retry.start` with `later`), and marks the rest; right after the answer the worker
     creates the others (`model_retry.continue_later`) and places every attempt, each judged by the one rule while the
     switch is on. Before each request its group's tasks become `failed`: `REALISTIC` in `TRIES` requests and
     `CREDENTIAL_HEAVY` in `HEAVY_TRIES`; the record is sealed outside the measure. After the worker every task of the
-    group has its attempt, each placed; with the switch on none on the private-only device."""
+    group has its attempt, each placed on any of the online devices: each holds the owner's key and so opens the
+    credential just stored (`scheduler.reach`), also the private-only one."""
     on = _on(switches)
     trio, started = failed_tasks
     judged = _judged(monkeypatch)
@@ -470,8 +475,6 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
         placed = _newest_on(keys, [task for task, _ in group])
         assert sum(count for _, count in placed) == len(group), placed
         assert "None" not in dict(placed), placed
-        if on:
-            assert trio.private_only.id not in dict(placed), placed
 
     _measured(
         trio,
