@@ -318,7 +318,10 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
 def _facts(connection: Connection, row: tuple[Any, ...]) -> str | None:
     """The first difference between the pinned pull request and the hub reader's facts of it, None when they agree."""
     outside = row[ORIGIN] == requests.OUTSIDE  # a pull request outside the core repositories: its own row
-    found = requests.pull(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER], outside=outside)
+    owner = row[ORIGIN] == requests.OWNER  # an owner's pull request no task links: the default workgroup's
+    found = requests.pull(
+        connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER], outside=outside, owner=owner
+    )
     if found is None or not found.linked:
         return "pull_unknown"
     for reason, differs in (

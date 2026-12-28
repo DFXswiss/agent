@@ -47,6 +47,11 @@ Now the hub also decides a link whose pull request may be finished by its own re
   `store.HAND_OVERS_PER_REPORT`). Each link's transaction holds the audit lock only for its own decision, and takes it
   without waiting: while another transaction holds it the pass ends and the next one goes on (`AuditHeld`).
 - **Audit**: the rows `pr.auto_merge` of such a decision name the actor `hub`, no device and no session.
+- **Without a link** (the owner's decision of 2026-12-28, `agent_hub.automerge.unlinked`): after the links, each pass
+  also takes the finished pull requests of a person whose pull requests the hub merges at once that no link auto-merge
+  would take decides and of whose head no request exists (`_UNLINKED_PULLS`, and while the switch `hub_self_merge` is
+  on `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), and decides them with the same facts and conditions in the
+  organization's default workgroup, once per head.
 """
 
 from __future__ import annotations
@@ -63,7 +68,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import admins, hubfacts, metrics, selfmerge, store
+from agent_hub.automerge import hubfacts, metrics, owners, selfmerge, store, unlinked
 from agent_hub.jobs import wake
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging.requests import EXECUTE_JOB
@@ -111,12 +116,13 @@ _ORDERED = (
     "EXISTS (SELECT 1 FROM hub.auto_merge_order ao WHERE ao.ended_at IS NULL AND ao.repo = p.full_name"
     " AND ao.base = p.base)"
 )
-BY_ADMIN = "(" + admins.CORE + " OR " + _ORDERED + ")"
-"""The hub may merge the pull request by itself: it comes from an admin, or an admin's merge order is open for its
-repository and base (whether that order covers it, the decision says: `orders.COVERING`)."""
-_FINISHED_PULLS = (
+BY_ADMIN = "(" + owners.ADMIN_OR_OWNER + " OR " + _ORDERED + ")"
+"""The hub may merge the pull request by itself: it comes from an admin or from a person whose pull requests it merges
+at once (`agent_hub.automerge.owners`), or an admin's merge order is open for its repository and base (whether that
+order covers it, the decision says: `orders.COVERING`)."""
+_FINISHED = (
     "SELECT p.repo_id, p.number, p.built_at FROM ("
-    "SELECT p.repo_id, p.number, f.built_at, p.org_id, p.base, r.full_name FROM hub.core_pull p"
+    "SELECT p.repo_id, p.number, f.built_at, p.org_id, p.base, r.full_name, p.head_sha FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     f" WHERE p.state = 'open' AND NOT p.draft AND {hubfacts.FINISHED}"
@@ -124,8 +130,9 @@ _FINISHED_PULLS = (
     " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at >= %(fresh)s"
     " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at){pulls}"
     " ORDER BY f.built_at DESC, p.repo_id, p.number OFFSET 0) p"
-    f" WHERE {BY_ADMIN} ORDER BY p.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
+    " WHERE {whose} ORDER BY p.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
 )
+_FINISHED_PULLS = _FINISHED.replace("{whose}", BY_ADMIN, 1)
 """The pull requests that may be finished by the hub's own records (module docstring, "Which links"): at most
 `SCAN_LIMIT`, the newest build first - a pull request that has just become finished has the newest build. Whose they are
 (`BY_ADMIN`) is asked one after the other in that order until `SCAN_LIMIT` are found (`OFFSET 0` keeps the sort before
@@ -133,9 +140,9 @@ it), so those of a member, which wait for a person, take no place of an admin's.
 _FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1)
 """The same for the drafts, read only while the switch `hub_self_merge` is on, through the partial index
 `core_pull_finished_draft`."""
-_REVIEWED_ONCE = (
+_REVIEWED = (
     "SELECT p.repo_id, p.number, p.built_at FROM ("
-    "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls FROM hub.core_pull p"
+    "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls, p.head_sha FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
     " CROSS JOIN LATERAL (SELECT f.built_at FROM hub.core_pull_facts f"
@@ -146,9 +153,9 @@ _REVIEWED_ONCE = (
     " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
     " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated{pulls}"
     f" ORDER BY f.built_at DESC, p.repo_id, p.number LIMIT {ASKED_LIMIT}) p"
-    f" WHERE {admins.CORE} OR (p.pulls = 'all' AND {_ORDERED})"
-    " ORDER BY p.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
+    " WHERE {whose} ORDER BY p.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
 )
+_REVIEWED_ONCE = _REVIEWED.replace("{whose}", f"{owners.ADMIN_OR_OWNER} OR (p.pulls = 'all' AND {_ORDERED})", 1)
 """The same for the pull requests, drafts or not, whose Review 2 follows the merge by the setting of their repository
 and base (`agent_hub.automerge.mergerules`): a clean Review 1 is enough, but for a head whose Review 2 has defects: the
 decision holds it, so it takes no place of another one. Whose they are is asked as above (`BY_ADMIN`; under a rule for
@@ -159,6 +166,12 @@ planner from joining the other way round): as a plain join it walked the fresh f
 at `ASKED_LIMIT` hits, and read all fresh ones whenever fewer pull requests qualify (#3304). `+ interval '0'` keeps the
 index on `built_at` out of that read: while the statistics are older than the facts, the planner takes hardly any for
 fresh and read all fresh ones by it for every single pull request (#3323)."""
+_UNLINKED_PULLS = _FINISHED.replace("{whose}", unlinked.WHOSE, 1)
+_UNLINKED_DRAFTS = _UNLINKED_PULLS.replace("NOT p.draft", "p.draft", 1)
+_UNLINKED_REVIEWED = _REVIEWED.replace("{whose}", unlinked.WHOSE, 1)
+"""The same three selections for the pull requests of a person whose pull requests the hub merges at once that no link
+auto-merge would take decides, and of whose head no request exists yet (`unlinked.WHOSE`): decided by
+`agent_hub.automerge.unlinked`, at most `SCAN_LIMIT` each."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"
@@ -294,6 +307,23 @@ def _candidates(
     return [((str(wg), int(epoch), str(tag)), built) for wg, epoch, tag, built in rows][:DECIDE_PER_PASS]
 
 
+def _unlinked(
+    connection: Connection, now: datetime, pulls: Collection[tuple[UUID, int]] | None
+) -> list[tuple[UUID, int]]:
+    """The pull requests of `agent_hub.automerge.unlinked` (`_UNLINKED_PULLS`, and while the switch `hub_self_merge` is
+    on `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), the newest build first; with `pulls` only those."""
+    params: dict[str, Any] = {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": SCAN_LIMIT}
+    if pulls is not None:
+        wanted = sorted(set(pulls), key=lambda pull: (str(pull[0]), pull[1]))
+        params["repos"] = [repo for repo, _number in wanted]
+        params["numbers"] = [number for _repo, number in wanted]
+    named = "" if pulls is None else _PULLS
+    statements = (_UNLINKED_PULLS, _UNLINKED_DRAFTS, _UNLINKED_REVIEWED) if selfmerge.on() else (_UNLINKED_PULLS,)
+    rows = [row for statement in statements for row in connection.execute(statement.replace("{pulls}", named), params)]
+    rows.sort(key=lambda row: row[2], reverse=True)
+    return [(row[0], int(row[1])) for row in rows]
+
+
 def _dropped(key: Key, answer: dict[str, Any], events: list[str]) -> None:
     """Name in the log the Ready, or the notice that there is none, which the pass rolls back with its audit row."""
     if store.READIED in events or store.NOT_READY in events:
@@ -404,6 +434,9 @@ def decide_finished(
             continue
         _forget(key)
         handed += 1
+    with transaction(pool) as connection:
+        owned = _unlinked(connection, now, pulls)
+    handed += unlinked.decide(pool, now, owned)
     if handed:
         wake(EXECUTE_JOB)
         LOG.info("automerge.hub_decide handed=%d", handed)

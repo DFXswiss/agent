@@ -42,7 +42,7 @@ import psycopg
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
-from agent_hub.automerge import admins
+from agent_hub.automerge import owners
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db import kept
 from agent_hub.errors import HubError
@@ -65,13 +65,18 @@ REPOS_MAX = 100
 KEY = "review2_after"
 """The fact (`FACT`): the base of the pull request while Review 2 follows its merge, else null."""
 
+_WHOSE: LiteralString = "(mr.pulls = 'all' OR " + owners.ADMIN_OR_OWNER + ")"
+"""Whether the rule `mr` holds for the pull request `p`: a rule for all, or for admins and the pull request is an
+admin's or an owner's (`agent_hub.automerge.owners`)."""
 FACT: LiteralString = (
     "(SELECT mr.base FROM hub.core_repo rr JOIN hub.core_merge_rule mr ON mr.org_id = rr.org_id"
     " AND mr.repo = lower(rr.full_name) AND mr.base = p.base WHERE rr.id = p.repo_id AND rr.unlisted_at IS NULL"
-    " AND rr.coordinated AND mr.merge_after = 'review1' AND (mr.pulls = 'all' OR " + admins.CORE + "))"
+    " AND rr.coordinated AND mr.merge_after = 'review1' AND " + _WHOSE + ")"
 )
 """The base of the pull request `p` (its row of `hub.core_pull`) while Review 2 follows its merge by the setting, else
-null: the repository and the rule by their primary keys, and only for a rule for admins the pull request's creation."""
+null: the repository and the rule by their primary keys, and only for a rule for admins the pull request's creation; a
+pull request of a person whose pull requests the hub merges at once (`agent_hub.automerge.owners`) is an admin's here,
+also one the person opened from their own account without a task."""
 NAMED: LiteralString = (
     "COALESCE((r.org_id, lower(r.full_name), p.base) IN (SELECT mr.org_id, mr.repo, mr.base"
     " FROM hub.core_merge_rule mr WHERE mr.merge_after = 'review1'), false)"

@@ -3392,7 +3392,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "origin": [
                 {
                     "type": "string",
-                    "enum": ["api", "auto_merge", "merge_order", "coordinator", "release", "records_outside"],
+                    "enum": ["api", "auto_merge", "merge_order", "coordinator", "release", "records_outside", "owner"],
                 }
             ],
             "state": [{"type": "string", "enum": ["queued", "running", "merged", "refused", "cancelled", "failed"]}],

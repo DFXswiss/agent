@@ -1,0 +1,225 @@
+"""Whose finished pull requests the hub merges at once (the owner's decision of 2026-12-28, ADR-695, addendum of the same
+day, which quotes it): the hub merges at once whatever meets the conditions of a merge, and the pull requests the owner
+opened, or a task he started opened, without any further hold unless he said otherwise; workflows, CI rules and the
+guard's configuration make no difference for what comes from him.
+
+**Who** is a setting of the organization, never a constant (CONTRIBUTING.md, "A rule about a repository, branch or
+person is a setting"): `hub.org_merge_owner`, one row per person, ended but never deleted (E-66). A row counts only
+while it is not ended and its person is an admin of the organization (`hub.org_member`) at the statement that decides,
+so a role that was taken counts with the next decision. The migration `20261228161500_org_merge_owner` gave every
+organization that is not private the person who created it, while that person is an active admin of it.
+
+**Whose pull request** (`CORE`, the fact `FROM_OWNER`):
+
+- (a) A task created it: every row of the role `created` of the pull request (`hub.core_pull_task`) names a task whose
+  owner is such a person, as `agent_hub.automerge.admins.CORE` asks it of an admin. A task of a member that created it
+  through a shared account is a `created` row of the member's task, so it never counts.
+- (b) No task created it: the author GitHub names (`hub.gh_pull.author_id`, the mirror of the repository's owner) is the
+  account that such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the
+  person's own sealed record). An account the person's client only named proves nothing, and an account another person
+  confirmed as well is in doubt and counts for nobody. So a pull request the owner opened from his own account on
+  github.com, without a task, is his.
+- **Outside the core repositories** only (a) counts, through the names of the links (`OUTSIDE`, as `admins.OUTSIDE`).
+- In doubt it is nobody's: the fact is false wherever nobody read it (`conditions.Facts.from_owner`).
+
+**What falls away** for such a pull request (`agent_hub.automerge.conditions`): `not_admin`, `not_eligible` (the class)
+and `protected_path` (the built-in list and the repository's `auto_merge.protected_paths`). Everything else stays: the
+reviews as the setting of the repository asks them (`mergerules`), the checks, no conflict, no requested change, the
+text, the merge method, the workgroup's criteria and switch, never `staging` or `main`, a fork (decision D3 of ADR-695:
+the light checks cannot start on a fork's branch), and every other instruction of the person: `off` on any link, a draft
+hold, `waits_for`, `earlier_open`, a link's conditions and the merge freeze.
+
+**The setting**: `answer` for `GET /v1/orgs/{org}/merge-owners` (a member of the organization) and `put` for
+`PUT /v1/orgs/{org}/merge-owners` (an admin, never a session): one person on or off. An unchanged save writes nothing; a
+change writes the row (the trigger keeps the old one in `hub.row_history`) and the audit row `org.merge_owner` with the
+person and the values before and after, in the chain at once while the global audit lock is free, else committed to wait
+for its place (`agent_hub.audit.readwait.record`).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, LiteralString
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit import readwait
+from agent_hub.audit.chain import AuditRow
+from agent_hub.audit.recorder import deferred, unchanged
+from agent_hub.automerge import admins
+from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
+
+Connection = psycopg.Connection[Any]
+AUDIT = "org.merge_owner"
+FROM_OWNER = "from_owner"
+"""The fact (`agent_hub.automerge.conditions.Facts.from_owner`)."""
+OWNERS_MAX = 100
+"""The most persons an organization names (`put`) and an answer lists."""
+LIFTED = ("not_admin", "not_eligible", "protected_path")
+"""The conditions that hold no pull request of such a person (module docstring, `conditions.CHECKS`)."""
+
+_COUNTS: LiteralString = (
+    " AND mo.ended_at IS NULL AND om.kind = 'user' AND om.role = 'admin' AND om.removed_seq IS NULL"
+)
+_TASK: LiteralString = (
+    "EXISTS (SELECT 1 FROM hub.task tk JOIN hub.org_merge_owner mo ON mo.org_id = p.org_id"
+    " AND mo.person_id = tk.owner_id JOIN hub.org_member om ON om.org_id = mo.org_id AND om.principal_id = mo.person_id"
+    " WHERE tk.id = by.task_id" + _COUNTS + ")"
+)
+"""The task of the row `by` belongs to such a person: the task, the setting and the membership by their keys."""
+_ACCOUNT: LiteralString = (
+    "EXISTS (SELECT 1 FROM hub.core_repo rr JOIN hub.gh_pull g ON g.repository_id = rr.github_id"
+    " AND g.number = p.number AND g.owner = lower(split_part(rr.full_name, '/', 1))"
+    " JOIN hub.github_account a ON a.account_id = g.author_id AND a.confirmed_at IS NOT NULL"
+    " JOIN hub.org_merge_owner mo ON mo.org_id = p.org_id AND mo.person_id = a.user_id"
+    " JOIN hub.org_member om ON om.org_id = mo.org_id AND om.principal_id = mo.person_id"
+    " WHERE rr.id = p.repo_id" + _COUNTS + " AND NOT EXISTS (SELECT 1 FROM hub.github_account d"
+    " WHERE d.account_id = a.account_id AND d.user_id <> a.user_id AND d.confirmed_at IS NOT NULL))"
+)
+"""The author of the core pull request `p` is the confirmed own account of such a person and of nobody else: the
+repository by its key, the mirror's row by its unique key `(repository_id, number, owner)`, the accounts by
+`github_account_number`, the setting and the membership by their keys."""
+CORE: LiteralString = (
+    "(SELECT CASE WHEN count(*) = 0 THEN " + _ACCOUNT + " ELSE bool_and(" + _TASK + ") END"
+    " FROM hub.core_pull_task by WHERE by.repo_id = p.repo_id AND by.number = p.number AND by.role = 'created')"
+)
+"""Whether the core pull request `p` (its row of `hub.core_pull`) is such a person's (module docstring, (a) and (b)):
+one probe of the partial index `core_pull_task_created`, then the keys above."""
+ADMIN_OR_OWNER: LiteralString = (
+    "(SELECT CASE WHEN count(*) = 0 THEN " + _ACCOUNT + " ELSE bool_and(" + admins.TASK + ") END"
+    " FROM hub.core_pull_task by WHERE by.repo_id = p.repo_id AND by.number = p.number AND by.role = 'created')"
+)
+"""`admins.CORE OR CORE` in one read of the `created` rows, for the statements that only choose whom the hub may merge
+by itself (`hubdecide.BY_ADMIN`, `mergerules.FACT`, `reads`, `prflow.ready`): a task of such a person is always an
+admin's (a row counts only while its person is an admin), so with `created` rows it is `admins.CORE`, and without one
+it is the author's account (b). A member's pull request costs no more than `admins.CORE` alone."""
+OUTSIDE: LiteralString = (
+    "(SELECT COALESCE(bool_and(" + _TASK + ") AND bool_or(ln.source = 'device'), false)"
+    " FROM hub.pr_link_pull ln JOIN hub.pr_involvement by"
+    " ON by.wg_id = ln.wg_id AND by.epoch = ln.epoch AND by.tag = ln.tag"
+    " WHERE ln.repo = p.repo AND ln.number = p.number AND ln.org_id = p.org_id AND by.role = 'created')"
+)
+"""The same of a pull request outside the core repositories (`p` its row of `hub.pull_record_pull`), through the names
+of its links as `admins.OUTSIDE` reads them; (b) does not apply there, the hub mirrors no author outside them."""
+
+_LIST: LiteralString = (
+    "SELECT mo.person_id, mo.ended_at IS NULL, mo.ended_at IS NULL AND COALESCE(om.kind = 'user' AND om.role = 'admin'"
+    " AND om.removed_seq IS NULL, false), mo.set_by, mo.set_at, count(*) OVER ()"
+    " FROM hub.org_merge_owner mo LEFT JOIN hub.org_member om ON om.org_id = mo.org_id"
+    " AND om.principal_id = mo.person_id WHERE mo.org_id = %s"
+    " ORDER BY mo.ended_at IS NOT NULL, mo.set_at DESC, mo.person_id LIMIT %s"
+)
+"""The persons of the organization, the current ones first, at most `OWNERS_MAX`: one range of the primary key, each
+membership by its key."""
+_LOCKED: LiteralString = (
+    "SELECT ended_at IS NULL FROM hub.org_merge_owner WHERE org_id = %s AND person_id = %s FOR UPDATE"
+)
+"""The person's row, locked for this save: a save of the same person waits for this one's commit."""
+_NEW: LiteralString = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 695))"
+"""The lock of the organization's new rows, held to the commit, so two first saves of one organization meet here and the
+count holds `OWNERS_MAX` (as `mergerules._NEW`)."""
+_COUNT: LiteralString = "SELECT count(*) FROM hub.org_merge_owner WHERE org_id = %s"
+_ADMIN: LiteralString = (
+    "SELECT EXISTS (SELECT 1 FROM hub.org_member WHERE org_id = %s AND principal_id = %s AND kind = 'user'"
+    " AND role = 'admin' AND removed_seq IS NULL)"
+)
+_FIRST: LiteralString = (
+    "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at) VALUES (%s, %s, %s, %s)"
+)
+_START: LiteralString = (
+    "UPDATE hub.org_merge_owner SET set_by = %s, set_at = %s, ended_at = NULL WHERE org_id = %s AND person_id = %s"
+)
+_END: LiteralString = (
+    "UPDATE hub.org_merge_owner SET set_by = %s, set_at = %s, ended_at = %s WHERE org_id = %s AND person_id = %s"
+)
+
+
+@dataclass(frozen=True)
+class Owner:
+    """One save: the person and whether the hub merges their pull requests at once."""
+
+    person: UUID
+    merges: bool
+
+
+def answer(connection: Connection, org_id: UUID, limit: int = OWNERS_MAX) -> dict[str, Any]:
+    """The answer of `GET` and `PUT /v1/orgs/{org}/merge-owners`: the named persons, the current ones first, with
+    whether a row counts now (`counts`: not ended and an admin of the organization), and how many there are."""
+    rows = connection.execute(_LIST, (org_id, limit)).fetchall()
+    return {
+        "owners": [
+            {
+                "person_id": str(person),
+                "merges": bool(merges),
+                "counts": bool(counts),
+                "set_by": None if set_by is None else str(set_by),
+                "set_at": format_time(set_at),
+            }
+            for person, merges, counts, set_by, set_at, _total in rows
+        ],
+        "total": rows[0][5] if rows else 0,
+    }
+
+
+def _refused(pointer: str) -> HubError:
+    return HubError("params_invalid", detail={"pointers": [pointer]})
+
+
+def _write(connection: Connection, org_id: UUID, user: UUID, owner: Owner, now: datetime) -> bool | None:
+    """Write the save; the value before (whether the hub merged at once), None when nothing changed."""
+    key = (org_id, owner.person)
+    row = connection.execute(_LOCKED, key).fetchone()
+    if row is None:
+        if not owner.merges:
+            return None  # nobody named needs no row
+        connection.execute(_NEW, (str(org_id),))
+        row = connection.execute(_LOCKED, key).fetchone()  # another first save of it may have committed meanwhile
+    if row is None:
+        count = connection.execute(_COUNT, (org_id,)).fetchone()
+        if count is not None and count[0] >= OWNERS_MAX:
+            raise _refused("")
+        connection.execute(_FIRST, (*key, user, now))
+        return False
+    before = row[0] is True
+    if before == owner.merges:
+        return None
+    if owner.merges:
+        connection.execute(_START, (user, now, *key))
+    else:
+        connection.execute(_END, (user, now, now, *key))
+    return before
+
+
+def put(connection: Connection, org_id: UUID, user: UUID, owner: Owner, *, now: datetime) -> bool:
+    """`PUT /v1/orgs/{org}/merge-owners` in the caller's transaction, after the caller checked the admin right and that
+    no session asks (module docstring); True when the setting changed. Only an admin of the organization is named
+    (`400 params_invalid` at `/person_id` otherwise); ending a row is always possible. It waits only for another save
+    of the same person or, for a new row, of another new one of the organization."""
+    if owner.merges:
+        admin = connection.execute(_ADMIN, (org_id, owner.person)).fetchone()
+        if admin is None or admin[0] is not True:
+            raise _refused("/person_id")
+    before = _write(connection, org_id, user, owner, now)
+    if before is None:
+        unchanged()
+        return False
+    waiting = readwait.record(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=user,
+            action=AUDIT,
+            result="ok",
+            org_id=org_id,
+            target_kind="org",
+            target_id=str(org_id),
+            detail={"person_id": str(owner.person), "before_merges": before, "merges": owner.merges},
+        ),
+    )
+    if waiting is not None:
+        deferred()  # the row is committed with the change and waits for its place (`readwait`)
+    return True

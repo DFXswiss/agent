@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["person_id", "uuid"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id", "person_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the persons of an organization whose finished pull requests the hub merges with no hold beyond the conditions of",
+      "every merge (ADR-695, addendum of 2026-12-28, migration 20261228161500_org_merge_owner); `ended_at` set by an",
+      "admin's end, the row is never deleted (E-66)"
+    ]
+  }
+}

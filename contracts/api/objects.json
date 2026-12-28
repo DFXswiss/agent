@@ -12216,7 +12216,8 @@
             "merge_order",
             "coordinator",
             "release",
-            "records_outside"
+            "records_outside",
+            "owner"
           ]
         },
         "grant_id": {

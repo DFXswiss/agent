@@ -2889,6 +2889,12 @@
    "SCAN_LIMIT": "size",
    "TRIED_MAX": "size"
   },
+  "src/agent_hub/automerge/owners.py": {
+   "OWNERS_MAX": "setting"
+  },
+  "src/agent_hub/automerge/unlinked.py": {
+   "TOLD_MAX": "size"
+  },
   "src/agent_hub/coordinator/carry.py": {
    "MAX_FILES": "external"
   },
