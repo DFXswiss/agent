@@ -11,14 +11,22 @@ import pytest
 
 from agent_hub.central import store as central_store
 from agent_hub.subscriptions import need
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_need import _notices
-from tests.platform.hub.usage.test_subscription_outcomes import CLAUDE, PROGRAM, _listed, _record
+from tests.platform.hub.usage.test_subscription_outcomes import CLAUDE, PROGRAM, _record
 from tests.platform.hub.usage.test_subscription_shared import _shared, _signed
 from tests.platform.hub.usage.test_subscription_usage import _use
 
 REFUSED = {"cause": need.UNREADABLE, "blocker": need.MANUAL}
 UNUSABLE = {"usable": False, "binding": None, "release": None}
+
+
+def _listed(owner: Actor) -> dict[str, dict[str, Any]]:
+    """The one list of both programs (`list=one`); without it the route names the first program's records alone."""
+    response = owner.browser.get("/v1/me/subscriptions?list=one")
+    assert response.status_code == 200, response.text
+    return {item["id"]: item for item in response.json()["subscriptions"]}
 
 
 def _report(meter: Meter, record: str | None, at: str, *, family: str | None = None, **extra: Any) -> None:
@@ -58,7 +66,8 @@ def test_a_refused_reading_is_a_need_since_the_first_refusal(
         row = _listed(writer)[record]
         assert row["reading"]["unreadable"] is True
         assert row["need"] == {**REFUSED, "since": first}
-        assert (row["state"], row["fable_state"]) == (UNUSABLE, UNUSABLE)
+        # only the first program has a week of its own per model
+        assert (row["state"], row["fable_state"]) == (UNUSABLE, UNUSABLE if kind == CLAUDE else None)
     # the owner is told once, not with every reading
     assert [notice["ref"] for notice in _notices(writer)] == [f"manual:{record}:{need.UNREADABLE}"]
     # the first reading that works ends it

@@ -538,7 +538,8 @@ def test_a_rotation_seals_a_record_the_list_does_not_name_yet_again(routes: Rout
     listed, waiting = routes.hold(_body("seat@example.com"), primary=True), routes.hold(_body("new@example.com"))
     routes.unlisted = {waiting}
     shown = [row["id"] for row in _run(routes.account, "org", "--org", routes.account.org)["subscriptions"]]
-    assert shown == ([listed, waiting] if routes.hub.older else [listed])
+    # both were changed at the same time, so the ID decides their place in the one order (`sublist._newest_first`)
+    assert shown == (sorted([listed, waiting], reverse=True) if routes.hub.older else [listed])
     rotated = orgsubs.org_rotate(routes.account, SimpleNamespace(org=routes.account.org), CONTEXT)  # type: ignore[arg-type]
     assert rotated["records"] == 2
     assert {rid: record["header"]["epoch"] for rid, record in routes.hub.program.items()} == {listed: 2, waiting: 2}
