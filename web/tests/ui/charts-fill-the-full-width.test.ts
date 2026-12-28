@@ -84,6 +84,10 @@
 // What it cannot decide from the parsed tree of one file is left to the review, and these are its documented limits:
 // - a wrapper in another file (a page that puts a chart component of another file into a grid, as the costs overview
 //   did), and a chart component imported under another name (the second test names such an import);
+// - a component of the same file that lays out the `children` it is given (`const Row = ({ children }) => <div
+//   className="flex">{children}</div>` around charts): its layout is not applied to the children of its element;
+// - charts held in variables or constants and placed by name (`<div className="flex">{left}{right}</div>`): such a
+//   child is one box, and the chart in it is not followed;
 // - a class that comes from a prop (`className={props.className}`), from a function or a call (`cn(…)`, `clsx(…)`, a
 //   helper that returns classes; its strings are read, but its alternatives are pooled, not told apart), from a
 //   property of an object (`styles.wide`), from an element of an array or a map, or from another file;
@@ -175,7 +179,7 @@ function constants(file: ts.SourceFile): Consts {
   };
   const declare = (scope: ts.Node, name: string, init: ts.Expression | null) => {
     const names = scopes.get(scope) ?? new Map<string, ts.Expression | null>();
-    // a name declared twice in one scope (`var`, an overload) keeps a constant only when every declaration is one
+    // a name declared twice in one scope (`var`, an overload) drops its constant: it resolves to nothing
     names.set(name, names.has(name) ? null : init);
     scopes.set(scope, names);
   };
@@ -485,7 +489,7 @@ type Returns = ReadonlyMap<string, readonly ts.Expression[]>;
  *  (`show && <>{wide && <><Chart /><Chart /></>}</>}` is two); a condition its larger branch (`a ? <Chart /> :
  *  <Chart />` is one); a literal array the sum of the boxes of its elements, a spread one (`[<Chart key="a" />,
  *  <Chart key="b" />]` is two, also inside a fragment or a branch); `cond && x` the boxes of `x`; `a || b` and
- *  `a ?? b` the larger side; an element of a component
+ *  `a ?? b` the larger side; a call whose callback renders JSX (`ids.map(…)`) several; an element of a component
  *  of the same file (`returns`) the most boxes one of its returns renders (`const Pair = () => <><Chart /><Chart />
  *  </>` is two), followed up to `DEPTH` components deep; any other element, and any other expression - one that
  *  renders JSX or a plain one (`{note}`, `{count}`) - one. */
@@ -517,6 +521,16 @@ function boxes(node: ts.JsxChild | ts.Expression, returns: Returns, depth = 0): 
       (sum, element) => sum + (ts.isSpreadElement(element) ? 1 : ts.isOmittedExpression(element) ? 0 : next(element)),
       0,
     );
+  // a call whose callback renders JSX (`ids.map((id) => <Chart key={id} id={id} />)`) repeats it: several boxes, also
+  // in the return of a component of the file (`const All = () => <>{ids.map(…)}</>`), as the `map` written directly
+  // in a row is (`repeated`)
+  if (
+    ts.isCallExpression(value) &&
+    value.arguments.some(
+      (argument) => (ts.isArrowFunction(argument) || ts.isFunctionExpression(argument)) && rendersJsx(argument.body),
+    )
+  )
+    return 2;
   if (ts.isConditionalExpression(value)) return Math.max(next(value.whenTrue), next(value.whenFalse));
   if (ts.isBinaryExpression(value)) {
     const operator = value.operatorToken.kind;
@@ -525,6 +539,12 @@ function boxes(node: ts.JsxChild | ts.Expression, returns: Returns, depth = 0): 
       return Math.max(next(value.left), next(value.right));
   }
   return 1;
+}
+
+/** Whether a node is or holds JSX (an element, a self-closing element or a fragment). */
+function rendersJsx(node: ts.Node): boolean {
+  if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) return true;
+  return ts.forEachChild(node, (child) => (rendersJsx(child) ? true : undefined)) === true;
 }
 
 /** Whether a child of an element is content beside a chart: it renders a box in some branch (`boxes`). */
@@ -1149,6 +1169,11 @@ describe('every chart fills the full width (ADR-3757)', () => {
       [
         'function Pair() { if (none) return null; return <><Chart id="a" {...props} /><LineChart title="t" series={[]} xLabels={[]} /></>; }\n<div className="flex gap-2"><Pair /></div>',
         '<Pair> stands in a row beside other content (flex)',
+      ],
+      // a component of the same file that repeats a chart by a callback, alone in a row
+      [
+        'const All = () => <>{ids.map((id) => <Chart key={id} id={id} />)}</>;\n<div className="flex"><All /></div>',
+        '<All> stands in a row beside other content (flex)',
       ],
       // a literal array of two keyed charts in a row
       [
