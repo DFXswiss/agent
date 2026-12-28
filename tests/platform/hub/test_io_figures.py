@@ -70,33 +70,84 @@ def no_wait_yet(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(io_figures, "_waited", [0.0])
 
 
-def test_a_failed_call_counts_the_commits_its_idle_backend_flushes_later(hub_db: HubDatabase) -> None:
-    with hub_db.admin() as writer:
+class Inserts:
+    """Which inserts of the backend `writer` into its table `figures` the shared statistics hold, read through the
+    connection `watcher`. Only `writer` inserts into the table, and a backend adds the counters of its tables and of its
+    WAL in the same flush, so this tells its flush from the writes of every other test."""
+
+    def __init__(self, writer: psycopg.Connection[Any], watcher: psycopg.Connection[Any]) -> None:
+        self.writer, self.watcher = writer, watcher
+        ((self.table,),) = writer.execute("SELECT 'figures'::regclass::oid").fetchall()
+
+    def flushed(self) -> int:
+        statement = "SELECT pg_catalog.pg_stat_get_tuples_inserted(%s::oid)"
+        ((found,),) = self.watcher.execute(statement, (self.table,)).fetchall()
+        return int(found)
+
+    def all_flushed(self, inserted: int) -> bool:
+        """Whether the flush that added them is over: it adds the WAL counters after those of the tables, and only
+        then does the backend wait for its client again."""
+        if self.flushed() != inserted:
+            return False
+        statement = "SELECT wait_event FROM pg_catalog.pg_stat_activity WHERE pid = %s"
+        return self.watcher.execute(statement, (self.writer.info.backend_pid,)).fetchall() == [("ClientRead",)]
+
+
+def test_a_failed_call_counts_the_commits_its_idle_backend_flushes_later(
+    hub_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scene is repeated when a stall of the machine spoiled it: when the backend flushed before the report of the
+    passed call was read (over a second after its last flush the next command does), or when the wait ended without a
+    reading after the idle flush. A report that never waits long enough spoils every scene, and the test fails."""
+    snapshot = io_figures.snapshot
+    looks: list[tuple[float, bool]] = []  # when each reading began, and whether the inserts were flushed before it
+    missed: list[str | None] = []
+    inserted = 0
+    with hub_db.admin() as writer, hub_db.admin() as watcher:
         writer.execute("CREATE TABLE figures (n integer)")
-        writer.execute(FLUSH)  # the backend flushes now: its commits of the next second wait for its idle flush
-        started = io_figures.begin()
-        for n in range(5):
-            writer.execute("INSERT INTO figures VALUES (%s)", (n,))
-        at_once = io_figures.report(started)
-        assert io_figures._waited == [0.0]
-        waited_began = time.monotonic()
-        flushed = io_figures.report(started, failed=True)
-        waited_took = time.monotonic() - waited_began
-        assert writer.execute("SELECT count(*) FROM figures").fetchone() == (5,)
+        inserts = Inserts(writer, watcher)
+
+        def look() -> io_figures.Snapshot | None:
+            looks.append((time.monotonic(), inserts.all_flushed(inserted)))
+            return snapshot()
+
+        monkeypatch.setattr(io_figures, "snapshot", look)
+        while True:  # a hang ends at the test's hard limit
+            io_figures._waited[0] = 0.0
+            writer.execute(FLUSH)  # the backend flushes now: its commits of the next second wait for its idle flush
+            assert inserts.flushed() == inserted
+            started = io_figures.begin()
+            sent = time.monotonic()
+            for n in range(5):
+                writer.execute("INSERT INTO figures VALUES (%s)", (n,))
+            inserted += 5
+            at_once = io_figures.report(started)
+            assert io_figures._waited == [0.0]
+            if at_once is None or inserts.flushed() != inserted - 5:
+                continue
+            looks.clear()
+            waited_began = time.monotonic()
+            flushed = io_figures.report(started, failed=True)
+            waited_took = time.monotonic() - waited_began
+            if flushed is not None and looks[-1][1]:
+                break
+            missed.append(flushed)
+            assert len(missed) < 5, missed
+        assert writer.execute("SELECT count(*) FROM figures").fetchone() == (inserted,)
     assert waited_took >= io_figures.SETTLE_SECONDS
     assert io_figures._waited[0] >= io_figures.SETTLE_SECONDS
-    # the inserts with their commits (two records each) reached the shared statistics only during the wait
+    # the inserts with their commits (two records each) reached the shared statistics only during the wait: not before
+    # the first report was read, and before the last reading of the second one
     assert records(flushed) >= 10, flushed
-    assert records(flushed) >= records(at_once) + 2, (at_once, flushed)
-    assert flushed is not None
+    assert records(flushed) >= records(at_once) + 10, (at_once, flushed)
     assert flushed.startswith("io figures since the measurement began (WAL fsync mean ")
     # whether the figures then stayed the same for 11 s within the limit depends on the server's own background work
-    # (the WAL of the fixture's CREATE DATABASE, autovacuum, checkpoints); the idle flush of the writer came either way,
-    # 10 s after it went idle, and the section says when its end was taken
+    # (the WAL of the fixture's CREATE DATABASE, autovacuum, checkpoints) and on other tests; the idle flush of the
+    # writer came either way, 10 s after it went idle, and the section says when its end was taken: at the flush or
+    # later, so 10 s after the inserts less what passed between them and the wait (0.1 s for the rounding)
     taken = re.search(r"\n  end taken (\d+\.\d) s after the call, the last change of the figures; ", flushed)
     assert taken is not None, flushed
-    assert float(taken.group(1)) >= 8.0
-    assert at_once is not None
+    assert float(taken.group(1)) >= 10.0 - (looks[0][0] - sent) - 0.1
     assert "end taken" not in at_once  # a passed call reads at once and says nothing of a wait
 
 
