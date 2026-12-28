@@ -1436,11 +1436,12 @@ def _stands_in(notice: database_notice.Judged, workflows: tuple[str, ...], runs:
 
 def _lifecycle_judged(
     notice: database_notice.Judged | None,
+    lifecycle: tuple[tuple[str, ...], tuple[str, ...]],
+    runs: list[dict[str, Any]] | None,
+    *,
     config: Mapping[str, Any],
     base_ref: str,
     pull: Mapping[str, Any],
-    lifecycle: tuple[tuple[str, ...], tuple[str, ...]],
-    runs: list[dict[str, Any]] | None,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The required workflows and checks of the lifecycle (`lifecycle`), without the workflow of a control check the
     hub judged while its judgement stands in for the missing run (`_stands_in`), passed or failed."""
@@ -1559,7 +1560,9 @@ async def _check_facts(
                 runs = [run for sha in shas for run in await workflow_runs(read, repo, sha, number)]
             except GitHubAppError as error:
                 _swallow(error)
-        workflows, names = _lifecycle_judged(notice, config, base_ref, pull, (workflows, names), runs)
+        workflows, names = _lifecycle_judged(
+            notice, (workflows, names), runs, config=config, base_ref=base_ref, pull=pull
+        )
         judged = await heavyrows.state(
             read, repo, pull, head, head_runs=head_lists[0] if head_lists else None, runs=runs
         )
