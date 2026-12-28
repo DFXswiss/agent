@@ -22,7 +22,8 @@ from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import ignores
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.notices import pull
+from agent_hub.monitorops.notices import LIST_MAX
+from agent_hub.notices import pull, routes
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import jobs, store
 from agent_hub.sessions.effects import Effects
@@ -30,6 +31,8 @@ from agent_hub.sessions.prompts import OPEN_PULL_REASON, RETRY_REASONS
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks.service import PROMPT_LOCK
 from tests.platform.hub import person_waits
+from tests.platform.hub.monitor.test_monitor import _on
+from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -859,3 +862,34 @@ def test_a_failing_decision_ends_only_its_own_pull_request(ops: Ops, monkeypatch
     assert _sweep(ops, now + LATER) == {"notice": 1}
     assert _orders(ops, first) == []
     assert [row[0] for row in _orders(ops, second)] == ["notice"]
+
+
+def test_one_answer_holds_at_most_the_list_s_maximum_and_the_rest_follow(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The orders take the room the monitor's prompt leaves of `LIST_MAX`, the bound of the contract
+    (`contracts/api/device-notices.response.json`); the rest is listed once these are delivered."""
+    assert LIST_MAX == 100
+    now = _now(ops)
+    for name in ("first", "second", "third"):
+        task, session = ops.session()
+        _pull(ops, task, name=f"invented-org/{name}-core")
+        _session(ops, session, "idle", now)
+    assert _sweep(ops, now + LATER) == {"notice": 3}
+    monitored, _session_id = _on(ops)
+    _orchestrator(ops)
+    _insert(ops, monitored, "degraded", now)
+    monkeypatch.setattr(routes, "LIST_MAX", 3)
+
+    def answer() -> list[dict[str, Any]]:
+        response = ops.fleet.client(ops.device).get("/v1/device/notices")
+        assert response.status_code == 200, response.text
+        return cast(list[dict[str, Any]], response.json()["notices"])
+
+    listed = answer()
+    assert [item["kind"] for item in listed] == ["monitor", "pull", "pull"]
+    for item in listed[1:]:
+        assert _post(ops, item["id"], item["session_id"]).json() == {"state": "delivered"}
+    rest = answer()
+    assert [item["kind"] for item in rest] == ["monitor", "pull"]
+    assert rest[1]["id"] not in {item["id"] for item in listed}

@@ -217,13 +217,18 @@ if paginate:
 
 
 FAKE_CHECK = r"""
-import json, os, sys, time
+import json, os, subprocess, sys, time
 script = os.path.basename(sys.argv[0])
 with open(os.environ["FAKE_STATE"]) as state:
     heavy = json.load(state)[script]
 with open(os.environ["FAKE_CALLS"], "a") as calls:
     calls.write(json.dumps([script, *sys.argv[1:]]) + "\n")
 sys.stdout.flush()
+if heavy.get("child"):
+    # a command of the check, as its `git fetch`
+    child = subprocess.Popen(["sleep", "60"])
+    with open(heavy["child"], "w") as pids:
+        pids.write(f"{os.getpid()} {child.pid}")
 time.sleep(heavy.get("sleep", 0))
 if heavy["verdict"] is not None:
     with open(sys.argv[sys.argv.index("--json") + 1], "w") as verdict:
@@ -757,11 +762,14 @@ def test_a_dispatch_with_no_number_asks_github_for_no_pull_request(tmp_path: Pat
 def test_the_runbook_names_the_reasons_in_the_words_of_the_page() -> None:
     """Section 5 of the runbook of the one-step release: each entry begins with a sentence or title of the page."""
     root = GATE.parents[2]
-    catalog = next((root / "web" / "src").rglob("release.en.json"))
-    words = list(json.loads(catalog.read_text(encoding="utf-8")).values())
+    words: list[str] = []
+    for name, keys in (("release.en.json", ""), ("merge.en.json", "reason.")):  # why no merge came
+        catalog = next((root / "web" / "src").rglob(name))
+        texts = json.loads(catalog.read_text(encoding="utf-8"))
+        words += [text for key, text in texts.items() if key.startswith(keys)]
     runbook = (root / "docs/platform/runbooks/one-step-release.md").read_text(encoding="utf-8")
     quoted = re.findall(r'^- (?:No section )?"([^"]+)"', runbook.partition("## 5. ")[2], re.MULTILINE)
-    assert len(quoted) == 12
+    assert len(quoted) == 15
     assert [text for text in quoted if not any(word.startswith(text) for word in words)] == []
     for text in ("Approve with your passkey", "Reviews of this release", "Release anyway"):
         assert text in runbook, text
@@ -1368,6 +1376,50 @@ def test_a_run_whose_calls_all_hang_ends_red_in_time(tmp_path: Path) -> None:
     assert "GitHub did not take the status pending" in run.output
     assert "Traceback" not in run.output
     assert time.monotonic() - began < 1 + CLOSING_SECONDS + 15
+
+
+def test_a_closing_status_github_refuses_after_a_time_out_ends_red_without_a_traceback(tmp_path: Path) -> None:
+    run = run_release_gate(
+        tmp_path, hang=[("/pulls/7", 1, 60)], fail=[f"/statuses/{HEAD}"], judge_seconds="5", expect="red"
+    )
+    assert run.statuses == []
+    assert "GitHub did not take the status pending" in run.output
+    assert "HTTP 500" in run.output
+    assert "Traceback" not in run.output
+
+
+def test_a_directory_that_cannot_be_created_ends_a_green_status(tmp_path: Path) -> None:
+    """Review 2 of #4082: the error came before the part that sets `pending`, so an older `success` stood."""
+    first = run_release_gate(tmp_path)
+    assert first.final() == "success"
+    script = committed_script().replace("tempfile.TemporaryDirectory()", 'tempfile.TemporaryDirectory(dir="/missing")')
+    assert script != committed_script()
+    later = run_release_gate(tmp_path / "later", script=script, existing=_existing(first), expect="red")
+    assert later.final() == "pending"
+
+
+def _ended(pids: Path) -> bool:
+    """Every process of the file is gone within some seconds, or waits only to be collected by its new parent."""
+    found = pids.read_text(encoding="utf-8").split()
+    assert len(found) == 2
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        calls = [["ps", "-o", "stat=", "-p", pid] for pid in found]
+        states = [subprocess.run(call, check=False, capture_output=True, text=True).stdout for call in calls]
+        if all(state.strip()[:1] in ("", "Z") for state in states):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_a_check_that_started_is_ended_when_the_next_one_cannot_start(tmp_path: Path) -> None:
+    """The post of `pending` takes 3 s here, so the first check surely runs and has started its command."""
+    slow = {**heavy_passed(), "sleep": 60, "child": str(tmp_path / "pids")}
+    script = committed_script().replace('RESPONSE_KIND, "response_times_check.py"', 'RESPONSE_KIND, "missing/check.py"')
+    assert script != committed_script()
+    run = run_release_gate(tmp_path, script=script, heavy=slow, hang=[(f"/statuses/{HEAD}", 1, 3)], expect="red")
+    assert run.final() == "pending"
+    assert _ended(tmp_path / "pids")
 
 
 def test_a_retry_never_waits_past_the_time_limit(tmp_path: Path) -> None:
@@ -2632,6 +2684,7 @@ MUTATIONS = (
     ("no-time-to-close", "ends_at = STARTED + JUDGE_SECONDS + CLOSING_SECONDS", "ends_at = STARTED + JUDGE_SECONDS"),
     ("time-limit-not-named", "return OUT_OF_TIME.format(limit) if", "return NOT_JUDGED if"),
     ("no-time-to-publish", "    ends_at = STARTED + JUDGE_SECONDS\n", ""),
+    ("commands-of-a-check-left", "os.killpg(process.pid, signal.SIGKILL)", "process.kill()"),
     ("no-time-kept", "ends_at = STARTED + JUDGE_SECONDS - PUBLISH_SECONDS", "ends_at = STARTED + JUDGE_SECONDS"),
     (
         "out-of-time-red",
@@ -2657,8 +2710,8 @@ MUTATIONS = (
     ("overall-success-early", "if waiting:", "if False:"),
     (
         "no-superseded-check-at-start",
-        "        check_superseded(repo)\n        lists = start_lists(",
-        "        lists = start_lists(",
+        "        check_superseded(repo)\n        directory = ",
+        "        directory = ",
     ),
     ("no-superseded-check-before-post", "if ordered:\n        check_superseded(repo)", "if False:\n        pass"),
     (
@@ -2833,6 +2886,13 @@ def hanging_call_is_ended(tmp_path: Path, script: str) -> bool:
 
 
 @scenario
+def slow_check_is_ended_with_its_commands(tmp_path: Path, script: str) -> bool:
+    slow = {**heavy_passed(), "sleep": 60, "child": str(tmp_path / "pids")}
+    run = _gate(tmp_path, script, heavy=slow, judge_seconds="5")
+    return run.final() == "pending" and _ended(tmp_path / "pids")
+
+
+@scenario
 def hanging_post_is_closed(tmp_path: Path, script: str) -> bool:
     run = _gate(tmp_path, script, hang=[(f"/statuses/{HEAD}", 1, 60)], judge_seconds="5")
     return run.final() == "pending" and run.description() == NOT_PUBLISHED
@@ -2840,9 +2900,9 @@ def hanging_post_is_closed(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def late_verdict_is_posted(tmp_path: Path, script: str) -> bool:
-    # the verdict stands before its limit of 12 s, and the look for newer runs ends after it and before 15 s
-    late = {**heavy_passed(), "sleep": 9}
-    return _gate(tmp_path, script, heavy=late, hang=[(NEWER, 2, 4, 1)], judge_seconds="15").final() == "success"
+    # the verdict stands before its limit of 20 s, and the look for newer runs ends after it and before 25 s
+    late = {**heavy_passed(), "sleep": 15}
+    return _gate(tmp_path, script, heavy=late, hang=[(NEWER, 2, 6, 1)], judge_seconds="25").final() == "success"
 
 
 @scenario
@@ -3266,6 +3326,7 @@ MUTATION_SCENARIO = {
     "no-time-to-close": "hanging_post_is_closed",
     "no-time-to-publish": "late_verdict_is_posted",
     "no-time-kept": "hanging_call_is_ended",
+    "commands-of-a-check-left": "slow_check_is_ended_with_its_commands",
     "out-of-time-red": "hanging_call_is_ended",
     "newer-runs-of-one-page": "newer_run_on_the_second_page_supersedes",
     "time-limit-not-named": "hanging_call_is_ended",

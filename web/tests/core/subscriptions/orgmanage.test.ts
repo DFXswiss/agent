@@ -429,7 +429,7 @@ describe('changing a managed subscription', () => {
     ]);
   });
 
-  it("sets and removes the own mailbox of every one, and sets the use of a person's primary one", async () => {
+  it("sets and removes the own mailbox of every one, and stores a use of a person's first one", async () => {
     const w = await manageWorld();
     await fill(w);
     const mailbox = {
@@ -453,7 +453,7 @@ describe('changing a managed subscription', () => {
     const writes = w.hub.puts.length;
     // it is a subscription like any other from then on (ADR-1882, amendment of 2026-12-28)
     const use = { pool: true, orgs: [] };
-    await setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, use);
+    await expect(setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, use)).resolves.toEqual(use);
     expect((await w.opened(MINE)).use).toEqual(use);
     expect(w.hub.puts).toHaveLength(writes + 1);
   });
