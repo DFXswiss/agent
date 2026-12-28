@@ -68,8 +68,8 @@ class Value:
         )
 
     def subscription(self, created: datetime, owner: Actor | None = None, kind: str = "claude_subscription") -> str:
-        """A further record of `owner` (default `writer`), created at `created`; one of the second program is a
-        person's only one, the primary (`credential_primary_check`)."""
+        """A further record of `owner` (default `writer`), created at `created`; of the second program the person's
+        primary one."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -138,9 +138,10 @@ class Value:
             self.scene.admin.id,
         )
 
-    def record(self, kind: str, created: datetime, owner: Actor | None = None) -> str:
+    def record(self, kind: str, created: datetime, owner: Actor | None = None, *, primary: bool = True) -> str:
         """A subscription record of `kind`, created at `created`, in a form both kinds have: a further one of the
-        organization (counted by the ownership), or the primary one of `owner` (counted while it served)."""
+        organization (counted by the ownership), or the primary one of `owner` (counted while it served), without
+        `primary` a further one (counted by its use)."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
@@ -153,7 +154,7 @@ class Value:
             secrets.token_bytes(64),
             created,
             created,
-            owner is not None,
+            owner is not None and primary,
         )
         return record
 

@@ -316,7 +316,7 @@ def _owner(studio: Studio, record_id: str) -> list[tuple[Any, ...]]:
 
 
 def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_and_back(desk: Any) -> None:
-    """`agent-platform subscriptions transfer --program`: the person's one primary record of the kind becomes the
+    """`agent-platform subscriptions transfer --program`: the person's primary record of the kind becomes the
     primary record of an organization that holds none - the same ID, the next version sealed under the organization's
     key, its reading along -, so there is one record and never two live copies of the login; afterwards the person holds
     none, the organization's list carries it, and the way back makes it the person's own record again."""
@@ -481,8 +481,8 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
 
 
 def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any) -> None:
-    """`shared.usable_by` of a person who is an active member of no organization reads no record of one (`ORG_PROGRAM`
-    is not asked) and answers nothing; a member gets the organization's record of the second program."""
+    """`shared.usable_by` of a person who is an active member of no organization reads no record of one and
+    answers nothing; a member gets the organization's record of the second program."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415
 
     studio = Studio(desk)

@@ -32,6 +32,7 @@ from tests.platform.hub.scheduler.access_cases import (
     lacking,
     started,
     stored,
+    walked,
 )
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames, hints
 
@@ -495,14 +496,13 @@ def test_a_further_subscription_counts_only_when_it_serves_the_task(
     desk: Desk, case: Case, release: str | None
 ) -> None:
     """An owner without an own access holds a further subscription: the platform tries again only when the task's
-    sessions may run on it - released to the task's organization and of the task's program; else the task waits for a
-    login and gets no useless attempt."""
-    further(desk, str(desk.scene.writer.id), desk.hub.clock() - timedelta(hours=1), release)
+    sessions may run on it (`walked`); else the task waits for a login and gets no useless attempt."""
+    further(desk, case, str(desk.scene.writer.id), desk.hub.clock() - timedelta(hours=1), release)
     task, first = started(desk, case)
     lacking(desk, case, first)
     desk.transition(first, "failed", case.reason)
     causes = [row["recovery_cause"] for row in mains(desk, task)]
-    if release == "own" and case is not SECOND:
+    if walked(case, release):
         assert causes == [None, case.reason]
     else:
         assert causes == [None]

@@ -19,7 +19,13 @@ import pytest
 
 from agent_hub.agents import combinations, review2_fallback, review_child
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS, SUBAGENT_RETRY
+from agent_hub.device.features import (
+    CAPACITY_MOVE,
+    MODEL_ACCESS_ORDER,
+    PROGRAM_PERSONAL,
+    PROGRAM_RECORDS,
+    SUBAGENT_RETRY,
+)
 from agent_hub.models import access, limits
 from agent_hub.scheduler import load, settings
 from agent_hub.sessions import child_retry
@@ -710,10 +716,8 @@ def test_a_member_sees_every_record_of_the_organization(keys: Keys) -> None:
     primary, further = _org_record(keys), _further(keys)
     with keys.hub.pool.connection() as connection:
         found = shared.usable_by(connection, UUID(keys.bill.scene.reader.id), None)
-    assert [(str(item.id), item.opened) for item in found if item.kind == "openai_subscription"] == [
-        (primary, True),
-        (further, False),
-    ]
+    opened = {str(item.id): item.opened for item in found if item.kind == KIND}
+    assert opened == {primary: True, further: False}
 
 
 def test_a_list_shows_a_record_no_device_opens_as_not_usable(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -741,6 +745,63 @@ def test_a_list_shows_a_record_no_device_opens_as_not_usable(keys: Keys, monkeyp
     assert states() == (None, closed, None, "exhausted")
     _announce(keys, keys.device)
     assert states() == (None, {**closed, "usable": True}, None, "usable")
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_persons_released_login_is_listed_and_opened_by_a_device_that_checks_its_use(keys: Keys, named: bool) -> None:
+    """Owner order of 2026-12-27: a member's further login of the second program released for the organization is listed
+    to the others like one of the first program, and not usable until a device of the organization announced that it
+    opens such a record under its sealed use (`model.program_personal`); one released for another organization is
+    listed to nobody here."""
+    record, writer, reader = new_id(), keys.bill.scene.writer.id, keys.bill.scene.reader.id
+    org = _desk(keys).org
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, 'user', %s, false)",
+        record, writer, KIND, b"ct", bytes(64), T0, T0,
+    )  # fmt: skip
+    keys.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
+        record, writer, json.dumps([org if named else new_id()]), T0,
+    )  # fmt: skip
+
+    def listed(user: str) -> dict[str, tuple[str | None, bool]]:
+        with keys.hub.pool.connection() as connection:
+            found = shared.usable_by(connection, UUID(user), None)
+        return {str(item.id): (item.kind, item.opened) for item in found if item.kind == KIND}
+
+    expected = {record: (KIND, False)} if named else {}
+    assert (listed(reader), listed(writer)) == (expected, {})
+    _announce(keys, keys.device)  # keeping the organization's records by ID opens no person's
+    assert listed(reader) == expected
+    keys.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_PERSONAL, keys.device.id
+    )
+    assert listed(reader) == ({record: (KIND, True)} if named else {})
+
+
+def test_a_record_whose_use_was_taken_back_serves_nobody(keys: Keys) -> None:
+    """The release rule of the first program holds for the organization's logins of the second one: with the empty use a
+    record is measured only - listed to nobody and in no decision, the primary one too, whatever a device opens."""
+    session, primary, further = _sessions(keys)
+    org = _desk(keys).org
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", primary)
+    _again(keys, session)
+    assert _order(keys, session)[:3] == ("subscription", "shared", further)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", further)
+    _again(keys, session)
+    assert _current(keys, session)[3] not in (primary, further)
+    with keys.hub.pool.connection() as connection:
+        found = shared.usable_by(connection, UUID(keys.bill.scene.reader.id), None)
+        assert [item for item in found if item.kind == KIND] == []
+        assert shared.org_further(connection, org, KIND) == ()
+        assert access.org_record(connection, UUID(org), KIND) is None
+    assert not _program_offered(keys, org)
+
+
+def test_both_readers_of_the_use_ask_the_same_question() -> None:
+    """`review2_fallback` holds its own copy of the rule, since `shared` imports what reaches that package."""
+    assert review2_fallback.SERVES_OWNER == shared.SERVES_OWNER
 
 
 def test_a_task_with_a_further_record_alone_starts_the_preferred_model_only_once_a_device_opens_it(

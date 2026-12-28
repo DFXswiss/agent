@@ -465,7 +465,7 @@ def test_a_further_subscription_starts_a_session_only_when_it_serves_the_task(
     checkpoints: Checkpoints, case: access_cases.Case, release: str | None
 ) -> None:
     """The watch counts what the platform's own attempt counts (`recovery._applies`): a further subscription of the
-    owner only when it is released to the task's organization and of the task's program."""
+    owner only when the access decision gives it to the task's sessions (`access_cases.walked`)."""
     desk = checkpoints.outbox.desk
     task, session = scene(checkpoints)
     if case.pin is not None:
@@ -480,8 +480,8 @@ def test_a_further_subscription_starts_a_session_only_when_it_serves_the_task(
     access_cases.lacking(desk, case, session)
     settings.bind(desk.hub.config)
     owner = str(desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
-    access_cases.further(desk, owner, desk.hub.clock(), release)
-    serves = release == "own" and case is not access_cases.SECOND
+    access_cases.further(desk, case, owner, desk.hub.clock(), release)
+    serves = access_cases.walked(case, release)
     expected = answer("started" if serves else "waits")
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [expected]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1 + serves,)]

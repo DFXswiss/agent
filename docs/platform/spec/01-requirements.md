@@ -502,7 +502,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§6 b2](../KONZEPT.md#k-6-b2)
   - Requirement: Covered: Claude subscriptions and available quotas, as far as technically readable.
   - Decision / interpretation: Usage endpoint polled per subscription credential (≥ 900 s); `quota_snapshot`.
-     The operator's subscriptions are polled like every further subscription; per organization the own subscription with remaining quota and next release, or honestly "not readable" with the last observed limit time, and whether the operator's subscriptions are released,
+     The operator's subscriptions are polled like every further subscription; per organization the own subscription with remaining quota and next release, or honestly "not readable" with the last observed limit time, and whether the organization may use the operator's pool,
     on the pages "My subscriptions" and "Model access" (ADR-642) and as `agent-platform quotas --org` ([ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6); the one count of the subscriptions is the provider line of "My subscriptions" ([ADR-091](../adr/091-subscriptions-at-a-glance.md) §3b).
   - Comp: RUN, HUB, WEB
   - Spec: 02 §2.8, 03 §4.3, 05 §10.6–§10.8
@@ -1437,6 +1437,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     merges and releases the platform) becomes a working mode of the platform that is chosen per session or task – by a sentence in the prompt, in the web client or with the agent tool – never forced and never on by default, and is then carried out completely;
     the accesses these need (Apple signing, server access, mailboxes, subscriptions) move along without asking, services on the computer that do not come from this repository stay out.
     The one exception to "never on by default" is `coordinator`, preselected where the organization's setting names it, still the creating person's choice ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addenda "The chosen default" and "The default is a setting").
+    A second one is the hub's own switch-on of `coordinator` for the tasks with an open pull request in a workgroup whose setting `hub_leads` an admin of the organization switched on, off by default ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addenda "The hub leads every pull request" and "Whether the hub leads is a setting of the workgroup").
   - Status: offen
   - Where: [ADR-098](../adr/098-working-modes.md) (KOR-72; build packages in its §9)
 - ID: E-33
@@ -1891,6 +1892,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The subscriptions of all agent programs are treated the same in every part of the platform: no path, right, limit, state, text or figure exists for one program only, and a technical difference of a provider stays behind the same commands, routes, states and screens.
   - Status: offen
   - Where: [ADR-3383](../adr/3383-one-registry-names-the-subscription-kinds.md): `contracts/subscriptions/kinds.json`, `scripts/subscription_kinds.py`; what is still to be repaired stands in `tests/platform/subscription_kinds/`
+- ID: E-101
+  - Ref: [E-101](../KONZEPT.md#e-101)
+  - Rule (short): agent.dfx.swiss shows only data that lies in the central database of the hub exactly as it is shown: nothing a page shows is computed or fetched from another system when the page asks for it, neither by the client nor by the hub; the hub computes and fetches in the background and stores the result.
+  - Status: offen
+  - Where: `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds"), `REVIEW.md` ("A page shows only what the database holds")
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

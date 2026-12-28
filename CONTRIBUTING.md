@@ -417,13 +417,13 @@ The review does not change files.
 - **A merge never waives Review 2 or any fix** ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
   Where the organization's setting says so, Review 2 and its fixes may follow the merge (the exception of **Merge** above); the conditions on Review 2 below hold for every other merge.
   Before a merge, the Review 1 and Review 2 comments name exactly the head that is merged, and Review 2 reports zero defects.
-  The two exceptions are the reviews the hub carried over to a head that only takes the base branch in, also after a conflict in nothing but Markdown and CSV files, or changes only CSV files (ADR-2930 and ADR-3478, below) and the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
+  The two exceptions are the reviews the hub carried over to a head that only takes the base branch in or changes only CSV files (ADR-2930 and ADR-3588, below) and the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
   [ADR-1468](docs/platform/adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md) amends this rule for the working mode `coordinator`.
   For a task in the working mode `coordinator`, a carry-over record the hub wrote while its switch `coordinator_review_carry` was on counts as that run's comment of the merged head: the hub proved the task's own diff unchanged against the head of a clean review (the same tree on the same merge base, or the same patch-id of the own diff against the merge base).
   `github.merge`, auto-merge and the Ready rule still need comments of the head itself (ADR-1468 section 6); a person's merge of such a head leaves no obligation for a carried run.
   A review of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
   In a repository whose reviews are records, as here, the hub carries both review records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in").
-  A CSV file is no change, so a head whose own commits change nothing but CSV files, such as the rows of a test run or a measurement, keeps both records as well ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+  A CSV file is no change, so a head whose own commits change nothing but CSV files, such as the rows of a test run or a measurement, keeps both records as well ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
   A Markdown file changed without a conflict is a change and needs its reviews.
   Such a record counts as the review of that head for Ready and the merge, and only the light checks have to pass there.
   The one other carry that counts for both runs of a merge is the visual baseline carry ([ADR-1525](docs/platform/adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)): only approved screenshot baseline PNGs of a pinned adopter changed after the reviewed head, and a visual review of exactly the merged head approved every one of them.
@@ -542,6 +542,11 @@ Mandatory rules of priority 1 for DFXswiss/agent:
   This applies to every view, including live dashboards.
   Never call GitHub, other external services, a local proxy or an alternative data source from the frontend.
   The hub performs external synchronization in the background and serves the results through the Agent API.
+- agent.dfx.swiss shows only data that lies in the central database of the hub exactly as it is shown ([KONZEPT E-101](docs/platform/KONZEPT.md#e-101)).
+  Nothing a page shows is computed when the page asks for it, neither by the client nor by the hub.
+  Nothing a page shows is fetched from another system when the page asks for it, neither by the client nor by the hub.
+  The hub computes and fetches in the background, stores the result, and the Agent API answers with the stored result alone.
+  A place that does not hold this is a priority 1 defect; no exception exists that the owner did not decide.
 - Every Agent API endpoint must always respond within 100 ms on every individual request.
   Every underlying database statement must also stay within 100 ms.
   Measure at the hub per ADR-1191.
@@ -565,6 +570,14 @@ Where it does not today, that is a bug.
   The loopback handover of the agent pairing is the open deviation named there.
 - Every value a page shows comes from the hub's answer, and the hub reads it from the database at request time.
   The hub answers from no in-memory copy that can differ from the database.
+- The value lies in the database exactly as the page shows it, before the page asks for it ([KONZEPT E-101](docs/platform/KONZEPT.md#e-101)).
+  The hub computes no figure, total, count, order or state while it answers a request.
+  Selecting and sorting stored rows by a stored value in the database is reading, not computing; an order that follows from anything else is computed beforehand and stored.
+  A value derived from other data is computed by the hub in the background when that data changes and stored; the request reads the stored result.
+- The hub asks no other system while it answers a request: not GitHub, not a log store, not any other service.
+  It fetches such data in the background and stores it with the time and the outcome of the fetch.
+  A page shows that stored state, also when the last fetch failed or none has run yet; it never waits for a fetch and never starts one to have something to show.
+- Only what [E-58](docs/platform/KONZEPT.md#e-58) already leaves there stays in the client: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
 - The client computes no figure, total, count or state of its own, keeps no copy of a hub answer across loads (no module-level or `WeakMap` cache, no "kept answer" reused by version), and reloads everything it shows with the data, also what it loaded once before.
 - The client never changes what the hub counts: no query parameter carries a verdict, a count or what the client could open or load.
   The hub decides such states itself from stored data.
@@ -894,7 +907,7 @@ A task in the working mode `coordinator` has the same budget: its light jobs sta
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
 A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person.
-The one exception, while the switch `hub_leads_pulls` is on: a light run that only its time limit ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
+The one exception, where the hub leads the pull request (the setting `hub_leads` of the workgroup of its responsible task is on): a light run that only its time limit ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; the job `vitest` of `platform-web` runs them as well.
 On `develop` every head keeps its own light run, also in a burst of merges, and no merge waits for one; the budget counts per push, so it holds for each head.
 The release PR takes both results from its current head.
@@ -994,7 +1007,7 @@ Ready for review requires all of:
 2. The first review run is required.
    A later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`.
    It also keeps both review runs when it only takes the base branch in and the hub proved that the pull request's own change is as it was reviewed ([ADR-2930](docs/platform/adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
-   The same holds when the merge conflicted in nothing but Markdown and CSV files, and when the later commits change nothing but CSV files ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+   The same holds when the merge conflicted in nothing but Markdown and CSV files, and when the later commits change nothing but CSV files ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
    It also keeps both review runs when every file changed after the reviewed commit is an approved screenshot baseline and a visual review of exactly the current head approved each ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines), ADR-1525).
    Quality/conformance reads this file and `REVIEW.md` first.
    The session that authored the diff does not sit those reviews.

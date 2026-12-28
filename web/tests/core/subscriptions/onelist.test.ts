@@ -174,6 +174,27 @@ describe('the order of both providers of an older hub', () => {
     const answer = { subscriptions: ['d', 'b'].map(changed), program_records: ['a', 'c'].map(second) };
     expect(ids(await orgList(hub({ [ORG]: answer }).context, 'o'))).toEqual(['d', 'c', 'b', 'a']);
   });
+
+  it('loses none of 200 records of each provider, in either form of the hub', async () => {
+    const at = (n: number, ms: number) => new Date(Date.parse(TS) + n * 1000 + ms).toISOString();
+    const rows = (kind: string, ms: number) =>
+      Array.from({ length: 200 }, (_, n) => ({ id: `${kind}-${n}`, kind, primary: false, updated_at: at(n, ms) }));
+    const first = rows('claude_subscription', 0);
+    const second = rows('openai_subscription', 500);
+    const sealedOf = (found: readonly { id: string }[]) => found.map(({ id }) => ({ id, record: record(id) }));
+    const every = [...first, ...second].sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
+    const older = {
+      subscriptions: first,
+      records: sealedOf(first),
+      program_records: second.map((row) => ({ ...row, record: record(row.id) })),
+    };
+    const now = { subscriptions: every, records: sealedOf(every) };
+    for (const world of [hub({ [ORG]: now }, false), hub({ [ORG]: older })]) {
+      const found = (await orgList(world.context, 'o')) as Record<string, unknown>;
+      expect(ids(found)).toEqual(every.map((row) => row.id));
+      expect(sealedRecords(found).size).toBe(400);
+    }
+  });
 });
 
 describe('what the own login of the second provider needs at an older hub', () => {

@@ -56,30 +56,29 @@ counts, like every newer record, for a start it landed in (`model_retry.planned`
 of a model access keeps, in its transaction, the open decision of the owner's live sessions, which the hub makes right
 after the answer (`agent_hub.models.pending`, ADR-818 section 6, ADR-1191 section 4).
 
-The owner's `claude_subscription` write may name the account behind the sealed token (`account_ref`, HOT-39, ADR-081
-section 8; any other kind with it is `400 params_invalid`): when that account is already a subscription of one of the
-owner's organizations nothing is stored (`409 subscription_duplicate_account`,
-`agent_hub.subscriptions.accounts.refuse_duplicate`); otherwise the naming is kept with the record, and a write without
-it forgets the previous naming until the next measurement names the account again. A write that names the account the
-upload of the current version named, a naming no measurement of another account replaced since, is a login of the same
-account (`accounts.same`, read before the write; a measured naming alone never is): it keeps the
-used-up marks of the own subscription, as a device's renewal of a stored login does; every other new version of an own
-subscription ends them in the transaction of its write (`agent_hub.models.occasions.new_version`, ADR-818 section 6
-amendment 2026-12-17).
+The owner's write of a subscription of either program (`records.SUBSCRIPTION_KINDS`) may name the account behind the
+sealed token (`account_ref`, HOT-39, ADR-081 section 8; any other kind with it is `400 params_invalid`): when that
+account is already a subscription of the same program of one of the owner's organizations nothing is stored (`409
+subscription_duplicate_account`, `agent_hub.subscriptions.accounts.refuse_duplicate`); otherwise the naming is kept with
+the record, and a write without it forgets the previous naming until the next measurement names the account again. A
+write that names the account the upload of the current version named, a naming no measurement of another account
+replaced since, is a login of the same account (`accounts.same`, read before the write; a measured naming alone never
+is): it keeps the used-up marks of the own subscription, as a device's renewal of a stored login does; every other new
+version of an own subscription ends them in the transaction of its write (`agent_hub.models.occasions.new_version`,
+ADR-818 section 6 amendment 2026-12-17).
 The owner's newly stored version of a subscription kind (`agent_hub.subscriptions.addresses.KINDS`) ends the stored
-addresses of the record in the transaction of its write (`addresses.clear_for_login`, ADR-1892 section 6c): of a
-`claude_subscription` when it is no login of the same account (`accounts.same`), of an `openai_subscription`, which
-names no account, unless the write says that the login is the stored one (below); a repeat of the stored bytes keeps
-them.
+addresses of the record in the transaction of its write (`addresses.clear_for_login`, ADR-1892 section 6c) when it is
+no login of the same account (`accounts.same`) and does not say that the login is the stored one (below); a repeat of
+the stored bytes keeps them.
 
 **A write that leaves the login alone** (`same_login: true`, PR-3381, ADR-1882 as amended on 2026-12-27). The owner's
-own `openai_subscription` is renamed and annotated through this route, and the hub cannot open the record to see that
-only the owner's words changed. So the owner's client says so, as it states the mirror of a sealed use: such a write
-ends no used-up mark, no block and no stored address and is no occasion to decide the access of sessions again.
-`PUT /v1/subscriptions/{id}` does decide again after every write, because the record's sealed use may have changed; the
-own login of the second program lends nobody anything. A false statement keeps only limits of the writer's own
-subscription. Any other kind with it, and a write without a stored version to keep (`expected_version` 0), is
-`400 params_invalid`.
+primary `openai_subscription` is renamed and annotated through this route, and the hub cannot open the record to see
+that only the owner's words changed. So the owner's client says so, as it states the mirror of a sealed use: such a
+write ends no used-up mark, no block and no stored address, keeps the naming of the account it does not name, and is no
+occasion to decide the access of sessions again. `PUT /v1/subscriptions/{id}` does decide again after every write,
+because the record's sealed use may have changed; a primary login lends nobody anything. A false statement keeps only
+limits and the account's naming of the writer's own subscription. Any other kind with it, and a write without a stored
+version to keep (`expected_version` 0), is `400 params_invalid`.
 
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
@@ -190,9 +189,10 @@ BotId = Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
 
 
 class PutBody(RecordBody):
-    """Body of `PUT /v1/me/credentials/{kind}`; `account_ref` only for `claude_subscription` (HOT-39), `bot_id` only and
-    always for `telegram_bot` (`records.put_record`), `same_login` only for a new version of an `openai_subscription`
-    whose login is the stored one (module docstring)."""
+    """Body of `PUT /v1/me/credentials/{kind}`; `account_ref` only for a subscription of either program
+    (`records.SUBSCRIPTION_KINDS`, HOT-39), `bot_id` only and always for `telegram_bot` (`records.put_record`),
+    `same_login` only for a new version of an `openai_subscription` whose login is the stored one (module
+    docstring)."""
 
     account_ref: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
     bot_id: BotId | None = None
@@ -324,7 +324,7 @@ def _bind_scheduler(context: HubContext) -> None:
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
     user, found_kind = user_id(principal), _kind(context, kind)
-    subscription = found_kind == records.SUBSCRIPTION
+    subscription = found_kind in records.SUBSCRIPTION_KINDS
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
     words_only = body.same_login is True
@@ -339,13 +339,13 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         _require_orchestrator(connection, principal, found_kind)
-        same = words_only
+        same = False
         if subscription:
             # HOT-39: an account that is an organization's subscription is never stored again as an own one
-            accounts.refuse_duplicate(connection, user, body.account_ref)
+            accounts.refuse_duplicate(connection, user, body.account_ref, found_kind)
             # a login of the account the current version holds (the sync of the owner's tool) keeps the marks of the
             # own subscription (`occasions.new_version`); read before this upload names its account
-            same = accounts.same(connection, user, body.account_ref)
+            same = words_only or accounts.same(connection, user, body.account_ref, found_kind)
         # the time of the write is read once the owner's principal is held: a push that held it meanwhile (a mark, a
         # `429` of the former login) lies before the write, so neither the streak nor the grace counts it as the new
         # login's (`limits._STREAK`, `limits.GRACE`)
@@ -356,6 +356,8 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         occasions.new_version(
             connection, user, found_kind, now, expected_version=body.expected_version, same_account=same
         )
+        if words_only and body.account_ref is None:
+            accounts.login_kept(connection, user, now, found_kind)  # read against the version the write replaces
         change = records.put_record(
             connection,
             owner=user,
@@ -367,15 +369,14 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
         )
-        if subscription and change.stored:
+        if subscription and change.stored and not (words_only and body.account_ref is None):
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
-            # account since the write keeps its naming
-            accounts.uploaded(connection, user, body.account_ref, now)
+            # account since the write keeps its naming, and so does a write that leaves the login alone
+            accounts.uploaded(connection, user, body.account_ref, now, found_kind)
         if change.stored and found_kind in addresses.KINDS and not same:
             # ADR-1892 section 6c: an upload of another account - or of one it does not name - replaces the account
             # of the primary record, so its stored addresses end with the write, as with a login on a device (Limit 1);
-            # the owner's client writes the new ones. The second program's record names no account (`account_ref`),
-            # so every new login of it ends them
+            # the owner's client writes the new ones
             addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), now)
         account = _account_change(connection, user, found_kind, now)
         if words_only:

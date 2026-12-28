@@ -31,6 +31,7 @@ from tests.platform.hub.scheduler.access_cases import (
     lacking,
     started,
     stored,
+    walked,
 )
 from tests.platform.hub.scheduler.test_capacity_refusal import first_prompt, mains, pending
 from tests.platform.hub.tasks.support import Desk, audit_rows, hints
@@ -332,17 +333,16 @@ def test_a_further_subscription_that_arrived_counts_only_when_it_serves_the_task
     desk: Desk, case: Case, release: str | None
 ) -> None:
     """`model_retry.planned`: a further subscription stored while the start ran continues the task only when the walk
-    may take it - released to the task's organization and of the task's program."""
+    may take it (`walked`)."""
     task, first = started(desk, case)
     [(device,)] = desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", first)
     on = desk.scene.device if device == desk.scene.device.id else desk.scene.other_device
     desk.walk(first, "vm_assigning", device=on)
-    further(desk, desk.scene.writer.id, desk.hub.clock.advance(1), release)
+    further(desk, case, desk.scene.writer.id, desk.hub.clock.advance(1), release)
     lacking(desk, case, first)
     desk.hub.clock.advance(1)
     desk.transition(first, "failed", case.reason, device=on)
-    serves = release == "own" and case is not SECOND
-    expected = [("failed", None), ("requested", REASON)] if serves else [("failed", None)]
+    expected = [("failed", None), ("requested", REASON)] if walked(case, release) else [("failed", None)]
     assert [(state, reason) for _, state, _, reason in mains(desk, task)] == expected
 
 

@@ -101,6 +101,7 @@ What existed (and is reused, not duplicated):
   sign-in; without one the owner must connect one first and ADR-079's attempt applies).
   A credential serves the task when its sessions may run on it: the owner's own access, or a further subscription released to the task's organization (`agent_hub.sessions.model_kinds`, the release rule of ADR-788).
   A further subscription released to nobody or only to another organization starts no attempt.
+  Neither does a person's released one of the second program while the walk of the access decision takes none ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Not built yet"; `agent_hub.subscriptions.shared.walk_kinds`).
   For a hosted orchestrator ([ADR-320](320-hosted-orchestrator.md)) that an organization of its owner serves, exactly the subscriptions of that organization count and never the owner's own access (`model_kinds.pooled`, by `agent_hub.models.access.pool_org`).
   Not: what a person or the
   organization decides or must change (`prompt_refused`, `runtime_exceeded`, `budget_exceeded`, `credit_exhausted`,

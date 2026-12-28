@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-hub-leads-put.request.json",
+  "title": "PUT /v1/workgroups/{wg}/hub-leads request",
+  "description": "Body of PUT /v1/workgroups/{wg}/hub-leads (ADR-1417 addendum The hub leads every pull request, the owner's order of 2026-12-28): an admin of the organization switches on or off whether the hub leads the pull requests of the workgroup; never on an archived workgroup (403 forbidden), never an agent that acts as a session (403 mode_needs_instruction); the same value again writes nothing, and off without a row is the same value.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "enabled"
+  ],
+  "additionalProperties": false
+}

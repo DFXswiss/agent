@@ -1,6 +1,6 @@
-"""U-HUB-coordinator machine while the hub leads every pull request (switch `hub_leads_pulls`; ADR-1417, addendum "The
-hub leads every pull request"; `agent_hub.coordinator.machine`, `agent_hub.coordinator.texts`), without a database; with
-the replay of DFXswiss/agent#2488."""
+"""U-HUB-coordinator machine while the hub leads every pull request of the workgroup (its setting `hub.wg_hub_leads`;
+ADR-1417, addendum "The hub leads every pull request"; `agent_hub.coordinator.machine`, `agent_hub.coordinator.texts`),
+without a database; with the replay of DFXswiss/agent#2488."""
 
 from __future__ import annotations
 
@@ -484,6 +484,8 @@ def test_a_job_is_ordered_again_only_while_the_hub_leads() -> None:
 
 def asked(reason: str, run: int | None = None) -> State:
     order = Order(id=make_id(), kind="ask", head=HEAD, at=NOW, reason=reason, run=run, delivered_at=NOW, leads=True)
+    if reason == machine.CHANGES_REQUESTED:
+        order = replace(order, requests=(11,))  # such a job names its requests: without one it is over (#3697)
     return State(step="asked", repo=REPO, number=7, head=HEAD, since=NOW, order=order)
 
 
