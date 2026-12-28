@@ -84,6 +84,8 @@ class Subscriptions:
     refuse_delete: bool = False
     refuse_put: bool = False
     """Every PUT is answered `403 forbidden`."""
+    renewal_running: bool = False
+    """A PUT of a user's primary record with its `use` is answered `409 conflict` (`in_use`)."""
     usage: Json | None = None
     """The answer of `GET /v1/me/subscriptions/usage` (ADR-103), sent as it is; None answers no subscription."""
     usage_queries: list[dict[str, str]] = field(default_factory=list)
@@ -280,8 +282,10 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             found.conflicts -= 1
             return 409, {"error": "version_conflict", "detail": {"expected": 0}}
         row = own(user.id, record_id)
-        if row is not None and row["primary"]:
+        if row is not None and row["primary"] and "use" not in body:
             return 403, {"error": "forbidden"}
+        if row is not None and row["primary"] and found.renewal_running:
+            return 409, {"error": "conflict", "detail": {"reason": "in_use"}}
         record = body["record"]
         header = record["header"]
         key = user.identity.sig_public() if header["author"] == user.id else hub.agents[header["author"]].sig
@@ -305,6 +309,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             detail = {"pointers": ["/address"], "reason": "address_required"}
             return 400, {"error": "request_invalid", "detail": detail}
         found.records[record_id] = {"owner_id": user.id, "record": record}
+        if row is not None and row["primary"]:  # its owner chose its use: it is a record like any other from now on
+            del hub.credentials[(user.id, row["kind"])]
         return 200, {"version": checked["version"]}
 
     def delete(request: Request, body: Any, record_id: str) -> tuple[int, Any]:

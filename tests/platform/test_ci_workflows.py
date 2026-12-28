@@ -8,6 +8,7 @@ workflow or a sample that breaks it.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -48,11 +49,78 @@ def test_the_table_matches_every_workflow_file_of_the_repository() -> None:
     assert cw.DYNAMIC == {}
 
 
+RELEASE_CALL = re.compile(
+    r'if (?:\[ "\$base" = ([\w-]+) \] && )?! gh workflow run ([\w.-]+) --ref "\$head" -f pr="\$number"; then'
+)
+"""The whole line of a dispatch of the release automation on the head branch of a pair. The one guard it may have limits
+it to the pair into one base; a line with any other guard does not match."""
+
+
+def release_dispatches(doc: Any) -> set[tuple[str, str]]:
+    """The (target, branch) of every dispatch call of the release automation: its `--ref` is the head of each pair
+    `head:base` of PAIRS, or of the one pair whose base the guard of the call names. A call with another guard, or in a
+    block of the loop, is refused: which pairs it runs for is not read."""
+    found: set[tuple[str, str]] = set()
+    for job in cw.jobs_of(doc).values():
+        pairs = [pair.split(":") for pair in job["env"]["PAIRS"].split()]
+        for step in job["steps"]:
+            lines = [line for line in step["run"].splitlines() if not line.lstrip().startswith("#")]
+            for line in lines:
+                if "gh workflow run " not in line:
+                    continue
+                for part in ("for pair in $PAIRS; do", '  head="${pair%%:*}"', '  base="${pair##*:}"'):
+                    assert part in lines, part
+                call = RELEASE_CALL.fullmatch(line.removeprefix("  "))
+                assert call, line
+                only, target = call.groups()
+                found |= {(target, head) for head, base in pairs if only in (None, base)}
+    return found
+
+
 def test_the_real_dispatches_name_the_branch_they_run_on() -> None:
     files = repo_files()
-    for dispatcher, target, branch in cw.DISPATCHES:
-        assert target in cw.dispatches_of(files[dispatcher]), (dispatcher, target)
-        assert branch in (WORKFLOW_DIR / dispatcher).read_text(encoding="utf-8"), (dispatcher, branch)
+    dispatchers = {dispatcher for dispatcher, _, _ in cw.DISPATCHES}
+    assert dispatchers == {"auto-release-pr.yaml"}
+    found = {(name, target, branch) for name in dispatchers for target, branch in release_dispatches(files[name])}
+    assert found == set(cw.DISPATCHES)
+
+
+def test_a_dispatch_on_another_branch_is_seen_at_its_call() -> None:
+    """Mutation: the text of the file still names every branch, but the call or the pair it reads differs."""
+    text = (WORKFLOW_DIR / "auto-release-pr.yaml").read_text(encoding="utf-8")
+    recorded = {(target, branch) for _, target, branch in cw.DISPATCHES}
+
+    def changed(old: str, new: str) -> Any:
+        assert old in text, old
+        return yaml.safe_load(text.replace(old, new))
+
+    assert release_dispatches(yaml.safe_load(text)) == recorded
+    assert release_dispatches(changed("staging:main'", "hotfix:main'")) != recorded
+    assert release_dispatches(changed('[ "$base" = main ] && ! gh', '[ "$base" = staging ] && ! gh')) != recorded
+    with pytest.raises(AssertionError):
+        release_dispatches(changed('release-gate.yml --ref "$head"', 'release-gate.yml --ref "$base"'))
+
+
+@pytest.mark.parametrize(
+    "guarded",
+    [
+        'if [ "$base" != main ] && ! gh',
+        'if [ "$head" = develop ] && ! gh',
+        'if [ -n "$url" ] && [ "$base" = main ] && ! gh',
+        'if [ "$base" = main ] || ! gh',
+        '[ "$base" != main ] && if ! gh',
+        # a block around the call
+        "  if ! gh",
+    ],
+)
+def test_a_dispatch_with_a_guard_that_is_not_read_is_refused(guarded: str) -> None:
+    """Mutation: the release source check starts only for some pairs, so the call must not count for each of them."""
+    text = (WORKFLOW_DIR / "auto-release-pr.yaml").read_text(encoding="utf-8")
+    call = "if ! gh workflow run platform-release-source.yml "
+    assert text.count(call) == 1
+    doc = yaml.safe_load(text.replace(call, f"{guarded} workflow run platform-release-source.yml "))
+    with pytest.raises(AssertionError, match="platform-release-source"):
+        release_dispatches(doc)
 
 
 def test_the_hub_dispatches_the_light_workflows_with_the_required_input_head() -> None:
@@ -536,6 +604,39 @@ def test_a_release_pull_request_is_the_label_only_when_every_job_requires_it() -
     assert labels("x.yml", of("github.head_ref == 'hotfix'"), "main") == {"PR"}
 
 
+@pytest.mark.parametrize(
+    ("condition", "label"),
+    [
+        ("github.head_ref == 'staging'", "release PR"),
+        ("'staging' == github.head_ref && github.run_number > 5", "release PR"),
+        ("!(github.head_ref != 'staging')", "release PR"),
+        # another head beside that of the release
+        ("github.head_ref == 'staging' || github.head_ref == 'hotfix'", "PR"),
+        ("github.base_ref == 'main' && (github.head_ref == 'hotfix' || github.head_ref == 'staging')", "PR"),
+        ('contains(fromJSON(\'["staging", "hotfix"]\'), github.head_ref)', "PR"),
+        # a condition that excludes some heads, or decides by a part of the name or by what is not known, proves nothing
+        ("github.head_ref != 'another-branch'", "PR"),
+        ("startsWith(github.head_ref, 'staging')", "PR"),
+        ("contains(github.head_ref, 'stag')", "PR"),
+        ("github.head_ref == 'staging' || github.actor == 'x'", "PR"),
+        # the pull request of a number may have any head
+        ("github.head_ref == 'staging' || github.ref == 'refs/pull/42/merge'", "PR"),
+        ("github.head_ref == 'staging' || github.ref == 'refs/pull/1/merge'", "PR"),
+        ("github.head_ref == 'staging' || github.ref != 'refs/pull/42/merge'", "PR"),
+        ("github.head_ref == 'staging' || startsWith(github.ref, 'refs/pull/42/')", "PR"),
+        ("github.head_ref == 'staging' || contains(github.ref, '/42/')", "PR"),
+        ("github.head_ref == 'staging' || contains(fromJSON('[\"refs/pull/42/merge\"]'), github.ref)", "PR"),
+        ("github.head_ref == 'staging' && github.ref == 'refs/pull/42/merge'", "release PR"),
+        # no pull request has the ref of a branch
+        ("github.head_ref == 'staging' || github.ref == 'refs/heads/main'", "release PR"),
+        ("github.head_ref == 'staging' && (", "PR"),
+    ],
+)
+def test_only_a_condition_that_refuses_every_other_head_gives_the_release_label(condition: str, label: str) -> None:
+    doc = {"on": {"pull_request": None}, "jobs": {"a": {"if": condition}}}
+    assert labels("x.yml", doc, "main") == {label}
+
+
 def test_a_called_workflow_takes_the_labels_of_the_jobs_that_call_it() -> None:
     call = {"uses": "./.github/workflows/suite.yml"}
     caller = {
@@ -566,6 +667,20 @@ def test_a_called_workflow_takes_the_labels_of_the_jobs_that_call_it() -> None:
         ("github.ref == 'refs/heads/main'", "push", "develop", False),
         ("github.ref == 'refs/heads/main'", "push", "main", True),
         ("github.ref == 'refs/heads/main'", "pull_request", "main", False),
+        # the number of a pull request is not known, the rest of its ref is
+        ("github.ref == 'refs/pull/42/merge'", "pull_request", "main", True),
+        ("github.ref != 'refs/pull/42/merge'", "pull_request", "main", True),
+        ("'REFS/pull/42/merge' == github.ref", "pull_request", "main", True),
+        ("github.ref == 'refs/pull/42/head'", "pull_request", "main", False),
+        ("github.ref != 'refs/heads/main'", "pull_request", "main", True),
+        ("startsWith(github.ref, 'refs/pull/')", "pull_request", "main", True),
+        ("!startsWith(github.ref, 'refs/pull/')", "pull_request", "main", False),
+        ("!startsWith(github.ref, 'refs/pull/4')", "pull_request", "main", True),
+        ("startsWith(github.ref, 'refs/heads/v4')", "pull_request", "main", False),
+        ("contains(github.ref, 'main')", "pull_request", "main", False),
+        ("contains(github.ref, '/42/')", "pull_request", "main", True),
+        ("contains(fromJSON('[\"refs/heads/main\"]'), github.ref)", "pull_request", "main", False),
+        ("contains(fromJSON('[\"refs/pull/42/merge\"]'), github.ref)", "pull_request", "main", True),
         ("github.ref != 'refs/heads/main'", "push", "main", False),
         ("github.ref != 'refs/heads/main'", "push", "develop", True),
         ("github.ref == 'refs/heads/a' || github.ref == 'refs/heads/main'", "push", "main", True),
@@ -919,8 +1034,11 @@ def test_a_missing_extra_or_invalid_platform_sample_fails() -> None:
     has(one(1, "agent/suite"), "status 11 has context agent/suite")
     for seconds in (0, 1.5, True):
         has(one(2, seconds), "status 11 has invalid seconds")
-    for position, value in ((3, 0), (4, "feature"), (4, ""), (5, 0), (5, 1.5)):
+    for position, value in ((3, 0), (4, ""), (4, None), (5, 0), (5, 1.5)):
         has(one(position, value), "has an invalid pull request, base or ID")
+    # the controller filters no base, so a pull request into a feature branch is a sample like every other
+    for base in (*cw.BRANCHES, "feature"):
+        assert one(4, base) == [], base
     for created in ("2026-12-18T00:00:00Z", "2026-12-01", 1, None):
         has(one(0, created), f"created {created} is not before {cw.PLATFORM_CUTOFF}")
     newer = ("2026-12-02T00:00:00Z", "agent/lint", 30, 6, "develop", 12)
@@ -929,6 +1047,21 @@ def test_a_missing_extra_or_invalid_platform_sample_fails() -> None:
     has(errors(older, newer), "status 12 is not newest first")
     has(errors(older, older), "status 11 repeats")
     has(errors(older, (NEW, "agent/lint", 31, 6, "develop", 11)), "status 11 repeats")
+
+
+def test_a_shared_status_is_recorded_once_per_pull_request_and_counts_once() -> None:
+    def shared(*pulls: int) -> tuple[cw.PlatformRun, ...]:
+        return tuple((NEW, "agent/lint", 10, number, "develop", 1) for number in pulls)
+
+    def errors(sample: tuple[cw.PlatformRun, ...]) -> list[str]:
+        return cw.check_platform_samples({**PLATFORM_SAMPLES, "agent/lint": sample}, PLATFORM)
+
+    other: cw.PlatformRun = (NEW, "agent/lint", 21, 4, "develop", 2)
+    assert errors((*shared(1, 2, 3), other)) == []
+    assert cw.platform_mean((*shared(1, 2, 3), other)) == "00:16"
+    # a pair repeats also when it is not the first record of the status
+    for pulls in ((1, 1), (1, 2, 1), (1, 2, 2), (1, 2, 3, 2)):
+        assert errors(shared(*pulls)) == ["sample of agent/lint: status 1 repeats"], pulls
 
 
 def test_a_platform_check_is_linked_by_its_status_name_to_the_ci_file() -> None:

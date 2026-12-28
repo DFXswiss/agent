@@ -927,7 +927,7 @@ describe('a record whose read started before a write ended says nothing of that 
     expect(found.getByTestId('subcard.name')).toHaveValue('Written');
   });
 
-  // an organization's subscription and a person's primary one have no use to choose
+  // an organization's subscription has no use to choose; every own one of a person has
   it.each(
     [
       { provider: 'claude', id: SEAT },
@@ -1681,7 +1681,7 @@ describe('what is kept of a subscription once its card is gone', () => {
   });
 });
 
-// an organization's subscription and a person's primary one have no use to choose
+// an organization's subscription has no use to choose; every own one of a person has
 describe('the form "Use"', () => {
   const FURTHER = [
     { provider: 'claude', id: SEAT, login: body },
@@ -1696,12 +1696,12 @@ describe('the form "Use"', () => {
     return w.put(one.id, one.login(content), { own: true, program: one.provider === 'openai' });
   };
 
-  it('is there for the own further subscriptions of both providers alone', async () => {
+  it('is there for every own subscription of both providers and for none of an organization', async () => {
     await page((w) => store(w, FURTHER[1]));
     for (const id of [SEAT, SECOND, A, P2, MINE]) {
       const found = await card(id);
       fireEvent.click(found.getByTestId('subcard.actions.more'));
-      expect(found.queryByTestId('subcard.use') !== null, id).toBe(id === SEAT || id === SECOND);
+      expect(found.queryByTestId('subcard.use') !== null, id).toBe(id !== A && id !== P2);
     }
   });
 
