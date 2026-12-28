@@ -12,10 +12,11 @@ from typing import Any
 
 import pytest
 
-from agent_hub.tasks import people, read, routes
+from agent_hub.attention.derive import WORK_STATES
+from agent_hub.tasks import kept, people, read, routes
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.tasks.support import Desk, settle_counts
 
 NOT_CONTRACT = {"contract": False}
 
@@ -230,6 +231,105 @@ def test_only_the_readable_workgroups_count(desk: Desk) -> None:
     assert (refused.status_code, refused.json()) == (404, {"error": "not_found"})
 
 
+def _zero(person: str) -> dict[str, Any]:
+    return {"person_id": person, "open": 0, "active": 0, "by_work_state": dict.fromkeys(WORK_STATES, 0)}
+
+
+def test_the_named_people_have_one_entry_each(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`members` (contracts/changes/LISTS-MEMBERS.md): the entry of `people` for each person it names, zeros for one
+    without an open task - whoever the ID names -, counted from every person, not from the first `PEOPLE_MAX`; the
+    counters beside it stay."""
+    _scene(desk)
+    admin, writer, reader = desk.scene.admin, desk.scene.writer, desk.scene.reader
+    path = f"/v1/orgs/{desk.org}/tasks/counts"
+    whole = _people(writer, path)
+    entries = {item["person_id"]: item for item in whole["people"]["items"]}
+    monkeypatch.setattr(people, "PEOPLE_MAX", 1)
+    nobody = new_id()
+    named = _people(writer, path, members=f"{nobody},{reader.id},{admin.id},{reader.id}")
+    chosen = [entries[admin.id], entries[reader.id], _zero(nobody)]
+    ordered = sorted(chosen, key=lambda item: (-item["open"], item["person_id"]))
+    assert named["people"] == {"items": ordered, "complete": True}
+    assert {key: value for key, value in named.items() if key != "people"} == {
+        key: value for key, value in whole.items() if key != "people"
+    }
+    # with every filter of the request
+    urgent = _people(writer, path, urgency="urgent", members=f"{writer.id},{admin.id}")
+    assert _by_person(urgent) == {writer.id: (1, 0), admin.id: (0, 0)}
+
+
+def test_the_named_people_read_alike_from_the_kept_counts_and_from_the_tasks(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _scene(desk)
+    writer = desk.scene.writer
+    path = f"/v1/orgs/{desk.org}/tasks/counts"
+    members = f"{writer.id},{desk.scene.reader.id},{new_id()}"
+    settle_counts(desk, 200)
+    used: list[bool] = []
+    original = kept.counted_people
+
+    def spy(*args: Any, **options: Any) -> Any:
+        rows = original(*args, **options)
+        used.append(rows is not None)
+        return rows
+
+    with monkeypatch.context() as patched:
+        patched.setattr(kept, "counted_people", spy)
+        from_kept = _people(writer, path, members=members)
+    assert used == [True]
+    with monkeypatch.context() as patched:
+        patched.setattr(kept, "counted_people", lambda *_args, **_options: None)
+        assert _people(writer, path, members=members) == from_kept
+    assert _by_person(from_kept)[writer.id] == (4, 0)
+
+
+def test_the_named_people_tell_nothing_of_what_the_caller_does_not_read(desk: Desk) -> None:
+    """The open tasks of a person in a workgroup the caller does not read are not counted, so that person, an account
+    of nobody and one without a task are answered alike."""
+    admin, writer = desk.scene.admin, desk.scene.writer
+    _capture(desk, admin, wg=_hidden_wg(desk))
+    path = f"/v1/orgs/{desk.org}/tasks/counts"
+    nobody = new_id()
+    named = _people(writer, path, members=f"{admin.id},{nobody}")
+    assert named["people"]["items"] == [_zero(person) for person in sorted([admin.id, nobody])]
+    assert _by_person(_people(admin, path, members=admin.id)) == {admin.id: (1, 0)}
+
+
+@pytest.mark.parametrize("value", ["", "x", "0" * 32, ",".join(["0193000a-0000-7000-8000-00000000000a"] * 51)])
+def test_malformed_members_are_refused(desk: Desk, value: str) -> None:
+    path = f"/v1/orgs/{desk.org}/tasks/counts"
+    params = {"people": "1", "members": value}
+    response = desk.scene.writer.browser.get(path, params=params, extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/members"]})
+
+
+def test_members_belong_to_the_people_of_one_organization(desk: Desk) -> None:
+    """Without `people=1` there is nothing `members` chooses from; the counters over every organization do not take
+    it."""
+    writer = desk.scene.writer
+    alone = writer.browser.get(
+        f"/v1/orgs/{desk.org}/tasks/counts", params={"members": writer.id}, extensions=NOT_CONTRACT
+    )
+    assert (alone.status_code, alone.json()["detail"]) == (400, {"pointers": ["/members"]})
+    # with one of these the hub reads every task, not the counts it keeps
+    query = '{"where":{"field":"priority","op":"=","value":"urgent"}}'
+    for name, value in {
+        "assignee": writer.id,
+        "topic": "none",
+        "mine": "1",
+        "query": query,
+        "group": "status",
+    }.items():
+        params = {"people": "1", "members": writer.id, name: value}
+        refused = writer.browser.get(f"/v1/orgs/{desk.org}/tasks/counts", params=params, extensions=NOT_CONTRACT)
+        assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/members"]}), name
+    everywhere = writer.browser.get(
+        "/v1/me/tasks/counts", params={"people": "1", "members": writer.id}, extensions=NOT_CONTRACT
+    )
+    assert (everywhere.status_code, everywhere.json()["error"]) == (400, "request_invalid")
+
+
 @pytest.mark.parametrize("value", ["0", "true", "", "2"])
 def test_a_malformed_people_is_refused(desk: Desk, value: str) -> None:
     for path in (f"/v1/orgs/{desk.org}/tasks/counts", "/v1/me/tasks/counts"):
@@ -239,6 +339,7 @@ def test_a_malformed_people_is_refused(desk: Desk, value: str) -> None:
 
 def test_people_is_a_parameter_of_work_management() -> None:
     assert routes.COUNT_PARAMETERS["people"] == "work_management"
+    assert routes.ORG_COUNT_PARAMETERS == {**routes.COUNT_PARAMETERS, "members": "work_management"}
     assert routes.PEOPLE == {None: False, "1": True}
     assert people.OPEN_STATUSES == ("todo", "inProgress")
     assert people.ACTIVE_STATES == ("starting", "working")

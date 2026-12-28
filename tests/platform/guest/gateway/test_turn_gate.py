@@ -30,7 +30,17 @@ from agent_guest.gateway import Gateway, UsageMeter, can_act, overflow_of, windo
 from agent_guest.server import ApiContext
 from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_ID
-from tests.platform.guest.gateway.conftest import DEEPSEEK, OPUS, Api, Started, journal_bodies, messages, text_step
+from tests.platform.guest.gateway.conftest import (
+    DEEPSEEK,
+    OPUS,
+    PROGRAM_ROUTE,
+    Api,
+    Started,
+    journal_bodies,
+    messages,
+    responses_body,
+    text_step,
+)
 
 MESSAGES = "/model/v1/messages?beta=true"
 COUNT = "/model/v1/messages/count_tokens?beta=true"
@@ -227,8 +237,47 @@ def test_a_window_answer_too_large_to_read_is_refused(
     assert errors(context) == [{"code": "turn_unconfirmed"}]
 
 
+@pytest.mark.parametrize("way", ["window", "ordinary", "second-program"])
+def test_a_stream_without_any_event_reaches_the_program_empty(
+    *,
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    request: pytest.FixtureRequest,
+    way: str,
+) -> None:
+    """The same for both programs, and in the window: nothing in it can make the agent act, and the first program asks
+    again without streaming at once when it gets it, but only repeats the streaming request after a refusal."""
+    if way == "second-program":
+        request.getfixturevalue("second_program")
+        provision("openai_api_key", raw_upstream(empty=True).url)
+        answer = api.request("POST", PROGRAM_ROUTE, responses_body())
+    else:
+        provision("api_key", raw_upstream(empty=True).url, models={OPUS: 200_000})
+        if way == "window":
+            idle(context, session)
+            compaction(context, True)
+        answer = api.request("POST", MESSAGES, {**messages(OPUS), "tools": TOOLS})
+    assert (answer.status, answer.body) == (200, b"")
+    assert answer.headers["Content-Type"].startswith("text/event-stream")
+    assert [(body["status"], body["input_tokens"]) for body in usages(context, 1)] == [(200, 0)]
+    assert errors(context) == []
+
+
+def test_an_empty_window_answer_to_a_request_for_json_is_refused(
+    raw_upstream: Callable[..., Any], provision: Provision, api: Api, context: ControlContext, session: Session
+) -> None:
+    provision("api_key", raw_upstream(empty=True).url, models={OPUS: 200_000})
+    idle(context, session)
+    compaction(context, True)
+    assert api.request("POST", MESSAGES, {**messages(OPUS, stream=False), "tools": TOOLS}).status == 502
+    assert errors(context) == [{"code": "turn_unconfirmed"}]
+
+
 def window_meter(*events: bytes) -> UsageMeter:
-    meter = UsageMeter(streaming=True, window=True)
+    meter = UsageMeter(window=True)
     for event in events:
         meter.feed(event)
     meter.finish()
@@ -269,18 +318,18 @@ def test_text_and_keep_alive_events_of_a_window_answer_pass() -> None:
 
 
 def test_a_json_window_answer_that_cannot_be_read_is_unread() -> None:
-    meter = UsageMeter(streaming=False, window=True)
+    meter = UsageMeter(window=True)
     meter.feed(b'{"content": [{"type": "tool_use"')
     meter.finish()
     assert meter.unread
-    other = UsageMeter(streaming=False)  # outside the window nothing depends on it
+    other = UsageMeter()  # outside the window nothing depends on it
     other.feed(b"{not json")
     other.finish()
     assert not other.unread
 
 
 def test_outside_the_window_only_the_usage_events_are_read() -> None:
-    meter = UsageMeter(streaming=True)
+    meter = UsageMeter()
     meter.feed(
         b'event: content_block_start\ndata: {"type":"content_block_start","content_block":{"type":"tool_use"}}\n\n'
     )
@@ -364,7 +413,7 @@ def test_white_space_after_the_last_event_and_other_fields_pass() -> None:
 
 
 def test_a_line_too_long_to_read_is_unread() -> None:
-    meter = UsageMeter(streaming=True, window=True)
+    meter = UsageMeter(window=True)
     meter.feed(b"data: " + b"x" * (gateway_module.MAX_SSE_EVENT + 1))
     meter.feed(b"\n\n" + framed(b"\n", b"\n\n", TOOL_START))  # nothing after it is read: it is refused already
     meter.finish()
@@ -374,7 +423,7 @@ def test_a_line_too_long_to_read_is_unread() -> None:
 @pytest.mark.parametrize(("line_end", "event_end"), [(b"\n", b"\n\n"), (b"\r\n", b"\r\n\r\n")], ids=["lf", "crlf"])
 def test_the_usage_of_an_ordinary_answer_is_metered_as_before(line_end: bytes, event_end: bytes) -> None:
     """Outside the window the meter keeps its own reading of the usage events (the window parser is not used)."""
-    meter = UsageMeter(streaming=True)
+    meter = UsageMeter()
     stream = framed(line_end, event_end, START, TOOL_START, DELTA)
     for at in range(0, len(stream), 7):  # in small chunks
         meter.feed(stream[at : at + 7])
@@ -563,7 +612,7 @@ def test_an_answer_finishing_while_the_overflow_is_journaled_is_reported_after_i
     journal = SlowJournal("guest.error")
     gateway = Gateway(cast(ApiClient, journal))
     call = gateway_module._Call(SESSION_ID, DEEPSEEK, b"{}", record_usage=True, acts=True)
-    meter = UsageMeter(streaming=False)
+    meter = UsageMeter()
     gateway._usage(call, 200, 0, meter, outside=False)  # the session's first answer since the process started
     overflow = threading.Thread(target=gateway._overflowed, args=(SESSION_ID,))
     overflow.start()
@@ -593,7 +642,7 @@ def test_two_answers_at_once_report_the_answer_once() -> None:
     journal = SlowJournal("none")
     gateway = Gateway(cast(ApiClient, journal))
     call = gateway_module._Call(SESSION_ID, DEEPSEEK, b"{}", record_usage=True, acts=True)
-    meter = UsageMeter(streaming=False)
+    meter = UsageMeter()
     with gateway._answered_lock:  # the other request holds the lock: this one has passed the check and waits
         second = threading.Thread(target=gateway._usage, args=(call, 200, 0, meter), kwargs={"outside": False})
         second.start()
@@ -611,7 +660,7 @@ def test_an_overflow_while_an_answer_is_journaled_is_reported_after_it() -> None
     journal = SlowJournal("usage")
     gateway = Gateway(cast(ApiClient, journal))
     call = gateway_module._Call(SESSION_ID, DEEPSEEK, b"{}", record_usage=True, acts=True)
-    meter = UsageMeter(streaming=False)
+    meter = UsageMeter()
     answer = threading.Thread(target=gateway._usage, args=(call, 200, 0, meter), kwargs={"outside": False})
     answer.start()
     assert journal.entered.wait(10)  # the first answer is being journaled right now
@@ -1023,6 +1072,60 @@ def test_a_json_window_answer_is_dumped_again(
     assert second.body == b'{"type":"message","content":[{"type":"text","text":"<summary>x</summary>"}]}'
     assert int(second.headers["Content-Length"]) == len(second.body)
     assert len(errors(context)) == errors_before
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "events"])
+def test_a_page_in_place_of_a_window_answer_never_reaches_the_client(
+    *,
+    scripted: Callable[[bytes, bytes], Scripted],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    stream: bool,
+) -> None:
+    """A text that is neither JSON nor a stream is refused for a request for JSON. For a stream it is one without any
+    event: the client gets it empty and asks again without streaming, and then such a text is refused."""
+    head, body = b"Content-Type: text/html\r\n", b"<html>\nupstream error\n</html>\n"
+    answer = window_request(scripted, provision, api, context, session, head=head, body=body, stream=stream)
+    assert b"upstream" not in answer.body
+    if stream:
+        assert (answer.status, answer.body, errors(context)) == (200, b"", [])
+        assert answer.headers["Content-Type"].startswith("text/event-stream")
+    else:
+        assert (answer.status, errors(context)) == (502, [{"code": "turn_unconfirmed"}])
+
+
+@pytest.mark.parametrize(("step", "what"), [("_charge", "charging"), ("_settle", "journaling")])
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "events"])
+def test_a_failure_after_a_window_answer_was_checked_costs_no_answer(
+    *,
+    scripted: Callable[[bytes, bytes], Scripted],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    stream: bool,
+    step: str,
+    what: str,
+) -> None:
+    """The answer was read and checked whole when it is charged and journaled: it is passed on, and a line says what
+    failed."""
+
+    def fails(_self: Gateway, _stream: Any) -> None:
+        raise RuntimeError("some of the content")
+
+    monkeypatch.setattr(Gateway, step, fails)
+    whole = b'{"type":"message","content":[{"type":"text","text":"short"}]}'
+    head, body = (SSE_HEAD, framed(b"\n", b"\n\n", START, DELTA)) if stream else (b"", whole)
+    answer = window_request(scripted, provision, api, context, session, head=head, body=body, stream=stream)
+    assert answer.status == 200, answer.body
+    assert answer.body == (window_stream([json.loads(START), json.loads(DELTA)]) if stream else whole)
+    assert errors(context) == []
+    said = [line for line in capfd.readouterr().err.splitlines() if "of an answer failed" in line]
+    assert said == [f"agent-guest-api: {what} the usage of an answer failed: RuntimeError"]
 
 
 def test_an_ordinary_answer_is_forwarded_byte_for_byte(

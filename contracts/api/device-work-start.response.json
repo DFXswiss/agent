@@ -68,7 +68,7 @@
     },
     {
       "type": "object",
-      "description": "ML-18 (contracts/changes/ML-18-WORK-PLACED.md): only while the switch work_vm_anywhere is on and only to a caller that announced work.placed, a start of the kind work placed on an eligible device with room, the caller's own device one candidate among the others: the placement, its target and its state; a closed ticket whose VM booted answers its placement as well, also after the switch went off (the switch gates only new placements).",
+      "description": "ML-18 (contracts/changes/ML-18-WORK-PLACED.md): only while the switch work_vm_anywhere is on and only to a caller that announced work.placed, a start of the kind work placed on an eligible device with room, the caller's own device one candidate among the others: the placement, its target and its state; a closed ticket whose VM booted answers its placement as well, also after the switch went off (the switch gates only new placements). stopped: the source stopped the VM, or its resume did not come about for the reason; the target keeps the disk (contracts/changes/ML-18-STOPPED-PLACEMENTS.md).",
       "properties": {
         "state": {
           "const": "placed"
@@ -85,6 +85,7 @@
             "placed",
             "accepted",
             "running",
+            "stopped",
             "ended",
             "refused",
             "lost",
@@ -275,7 +276,7 @@
     },
     {
       "type": "object",
-      "description": "ML-16 (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer waiting of a judgement of a start of the kind work or ci names why it has no grant, with the figures of disk, memory and cores the hub holds of the caller's device; an older runner ignores the field. The answer waiting has this branch alone: a poll before the ticket's retry time, the answers of a placed start and an older hub answer it without held_back.",
+      "description": "ML-16 (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer waiting of a judgement of a start of the kind work or ci names why it has no grant, with the figures of disk, memory and cores the hub holds of the caller's device; an older runner ignores the field. The answer waiting has this branch alone: a poll before the ticket's retry time and an older hub answer it without held_back. A placed start (ML-18) names the reason the hub judged over every eligible device of the workgroup, with the figures of the caller's device, each null where the judgement read none.",
       "properties": {
         "state": {
           "const": "waiting"
@@ -292,7 +293,7 @@
             "reason": {
               "type": "string",
               "pattern": "^[a-z][a-z0-9_]{0,63}$",
-              "description": "the hub's reason of the ticket (hub.work_start.reason): turn, busy, disk or refused today; a runner takes an unknown one as it is"
+              "description": "the hub's reason of the ticket (hub.work_start.reason): turn, busy, disk or refused today, and ineligible for a placed start; a runner takes an unknown one as it is"
             },
             "short": {
               "type": "array",

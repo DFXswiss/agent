@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "access": {
+    "platform": {
+      "default": "deepseek/deepseek-v4-pro",
+      "allowed": [
+        "deepseek/deepseek-v4-pro"
+      ],
+      "providers_allowed": []
+    },
+    "api_key": {
+      "default": null,
+      "allowed": []
+    },
+    "subscription": {
+      "default": null,
+      "allowed": []
+    }
+  },
+  "models": {
+    "deepseek/deepseek-v4-pro": {
+      "context_window": 1048576,
+      "max_output": 393216,
+      "price_per_mtok": {
+        "input": 0.9,
+        "output": 1.5,
+        "cache_read": 0.2,
+        "cache_write": 0.9
+      },
+      "long_context_price": {
+        "input": 1.8,
+        "output": 3.0,
+        "cache_read": 0.4,
+        "cache_write": 1.8
+      }
+    }
+  }
+}

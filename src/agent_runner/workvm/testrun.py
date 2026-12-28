@@ -531,12 +531,14 @@ class TestRuns:
     placed_news: asyncio.Event = field(default_factory=asyncio.Event)
     """`placed_here` has a new attempt, or `placed_known` is set: the target takes each up at once, since its lease goes
     on while the other attempts and the device's own runs are still judged."""
+    looking: dict[str, asyncio.Task[None]] = field(default_factory=dict)
+    """Per attempt of the runner before this one the look at it that still goes on (`_placed_go_on`)."""
     forgetting: dict[str, asyncio.Task[bool]] = field(default_factory=dict)
     """Per attempt nobody can go on with the removal of its record (`_forget_aside`)."""
     removing: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     """Per attempt nobody took up in time the deletion of its VM (`untaken_pass`)."""
     undeleted: dict[str, str] = field(default_factory=dict)
-    """Per attempt whose VM is still there the unexpected failure of its last deletion (`_delete_aside`)."""
+    """Per attempt whose VM is still there the last unexpected failure of its deletion (`_delete_aside`)."""
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     """`reconcile` judged every run of the runner before this one."""
     resumed: set[str] = field(default_factory=set)
@@ -719,11 +721,11 @@ class TestRuns:
         record = await self._kept(runkeep.SNAPSHOT, session.task_id, operation_id)
         kept = self.keep is not None and await self.keep.take_workspace(session.task_id, operation_id, exported)
         digest, given = "", None
-        if kept:
+        if kept and self.keep is not None:
             try:
-                digest = await _digest_of(exported)
+                digest = await _digest_of(exported, self.keep)
                 if record is None and runs:
-                    given = await bulkio.run(resultfiles.merged, exported, runs)
+                    given = await self.keep.again(resultfiles.merged, exported, runs)
             except (OSError, RunnerError, CryptoError):
                 digest, record = "", record or {}
             if record is not None and digest and record.get("digest") == digest:
@@ -1341,7 +1343,7 @@ class TestRuns:
         # without the workspace the run was requested on only one whose workspace still has to be sent ends
         # (`source.GONE`); the result of every other one is taken
         kept = await self.keep.take_workspace(run.identity.task_id, run.operation_id, exported)
-        if kept and not await _has_digest(exported, begun["digest"]):
+        if kept and not await _has_digest(exported, begun["digest"], self.keep):
             self.store.log(f"runner.testrun snapshot_mismatch operation_id={run.operation_id}")
             await bulkio.run(os.unlink, exported)
         self.store.log(f"runner.testrun taken_up run_id={run.run_id} operation_id={run.operation_id} placed=true")
@@ -2070,15 +2072,31 @@ class TestRuns:
         (`agent_runner.runplace.target`). One whose VM is gone before that waits there as well, with the end `vm_lost`
         and the last output that was kept, so its session hears of it at once. Without a record that can be read it
         goes (`_forget_aside`), and the hub's lease ends the attempt. All are looked at side by side and handed over one
-        by one (`placed_news`): a record that is slow to read holds no other attempt's lease."""
+        by one (`placed_news`): a record that is slow to read holds no other attempt's lease. The first look that fails
+        is raised at once, so the daemon task asks again and that attempt gets a new look, while the others go on
+        (`looking`)."""
         listed = [] if self.keep is None else await self.keep.placed()
-        known = {*self.placed_here, *self.carrying, *self.forgetting}
-        looks = [self._placed_goes_on(task_id, placement) for task_id, placement in listed if placement not in known]
-        failed = [ended for ended in await asyncio.gather(*looks, return_exceptions=True) if ended is not None]
-        if failed:  # the daemon task looks again; the others go on meanwhile
-            raise failed[0]
+        known = {*self.placed_here, *self.carrying, *self.forgetting, *self.looking}
+        for task_id, placement in listed:
+            if placement not in known:
+                self._look(task_id, placement)
+        if self.looking:
+            done, _ = await asyncio.wait(self.looking.values(), return_when=asyncio.FIRST_EXCEPTION)
+            for look in done:
+                look.result()
         self.placed_known.set()
         self.placed_news.set()
+
+    def _look(self, task_id: str, placement: str) -> None:
+        """Begin the look at one attempt (`_placed_goes_on`) as a task of its own."""
+
+        def looked(look: asyncio.Task[None]) -> None:
+            del self.looking[placement]
+            if not look.cancelled():
+                look.exception()  # read here: `_placed_go_on` may be over, and the next one looks again
+
+        self.looking[placement] = look = asyncio.create_task(self._placed_goes_on(task_id, placement))
+        look.add_done_callback(looked)
 
     async def _placed_goes_on(self, task_id: str, placement: str) -> None:
         """One attempt of `_placed_go_on`."""
@@ -2116,9 +2134,9 @@ class TestRuns:
         in the next round; until its VM is gone every round counts as failed for the alarm (`undeleted`). No VM goes
         while a fresh look finds the volume of the slot homes away: the deletion would count as done while the VM's
         disk stays (`reconcile`)."""
-        self.undeleted = {key: cause for key, cause in self.undeleted.items() if key in self.placed_here}
-        failplace.again(self.undeleted.values())
         due = {placement: here for placement, here in self.placed_here.items() if not here.gone}
+        self.undeleted = {key: cause for key, cause in self.undeleted.items() if key in due}
+        failplace.again(self.undeleted.values())
         due = {key: here for key, here in due.items() if key not in self.removing and self._time_over(here)}
         if due and await self.workvms.volume_pass():
             for placement, here in due.items():
@@ -2130,14 +2148,13 @@ class TestRuns:
 
     async def _delete_aside(self, placement: str, here: PlacedHere) -> None:
         """`_delete_untaken` in a task of its own (`removing`). The pass that started it is over by the time it fails,
-        so its failure is kept for the rounds after it (`undeleted`)."""
+        so its failure is kept for the rounds after it (`undeleted`), also when the next try fails in Lima, which notes
+        nothing: only `untaken_pass` drops it, once the VM is gone or the target took the attempt up."""
         try:
             deletion = self._delete_untaken(placement, here)
             step = self.workvms._step("untaken_pass", f"workvm_id={here.vm.id}", deletion)
             if failures := await failplace.noted(step):
                 self.undeleted[placement] = failures[-1]
-            else:
-                self.undeleted.pop(placement, None)
         finally:
             del self.removing[placement]
 
@@ -2478,18 +2495,19 @@ def _gone(saved: Any) -> dict[str, Any]:
     return _ended(outcome, tail, log)
 
 
-async def _digest_of(exported: Path) -> str:
-    """The digest of an exported workspace (module docstring, step 2)."""
-    manifest = (await bulkio.run(sync.read_export, exported)).manifest
+async def _digest_of(exported: Path, keep: runkeep.Folder | None = None) -> str:
+    """The digest of an exported workspace (module docstring, step 2); one that `keep` gave is read as its files are."""
+    reading = bulkio.run(sync.read_export, exported) if keep is None else keep.again(sync.read_export, exported)
+    manifest = (await reading).manifest
     # each file's content and execute bit (HOT-62: a `chmod` alone is another state)
     values = {path: sync.mirror_value(entry) for path, entry in manifest.items()}
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
-async def _has_digest(exported: Path, digest: object) -> bool:
+async def _has_digest(exported: Path, digest: object, keep: runkeep.Folder) -> bool:
     """The kept workspace can be read and is the one with `digest` (`_digest_of`)."""
     try:
-        return await _digest_of(exported) == digest
+        return await _digest_of(exported, keep) == digest
     except (OSError, RunnerError, CryptoError):
         return False
 

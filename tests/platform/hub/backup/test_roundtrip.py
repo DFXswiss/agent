@@ -41,7 +41,7 @@ SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
     ],
     "subscription_step_fill": [("(1,,,f,,,,,f,,,f,,,f)",)],
     "org_member_span_fill": [("(1,,t,{})",)],
-    "fleet_step_cursor": [("(1,,,f)",)],
+    "fleet_step_cursor": [("(1,,,f,,)",)],
 }
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
 - the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison

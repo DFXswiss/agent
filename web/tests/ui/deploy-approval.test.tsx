@@ -217,6 +217,10 @@ describe('the approval page', () => {
     expect(screen.queryByTestId('deploy.sign.second')).toBeNull();
     expect(made.hub.signatures).toHaveLength(2);
     expect(made.auth.state.gestures).toBe(2);
+    // ten entries per read, the newest first, and each recount asks only for what came after the last one it knows
+    const reads = made.t.client.of(made.entries).map((call) => call.target.split('?')[1]);
+    expect(reads[0]).toBe(`before=${Number.MAX_SAFE_INTEGER}&limit=10`);
+    expect(new Set(reads.slice(1))).toEqual(new Set(['after=1&limit=10', 'after=2&limit=10']));
     // the device's status after "Read again"
     await made.status(
       [
@@ -232,6 +236,21 @@ describe('the approval page', () => {
     fireEvent.click(screen.getByTestId('deploy.reload'));
     await waitFor(() => expect(screen.getByTestId('deploy.status.result')).toHaveAttribute('data-kind', 'approved'));
     expect(refusals()).toEqual(['deployed']);
+  });
+
+  it('asks each step of a signature only for what came after the last entry the step before it read', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.page(id);
+    await ready();
+    await made.status(
+      `dfx-deploy-status-v1\ntarget host-a/api/service\ntime 2026-12-19T09:30:00Z\ndeployed ${BASE}\nrequest none\n`,
+    );
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    // the status is read once, before the passkey step; the reads after it start behind it
+    const reads = made.t.client.of(made.entries).map((call) => call.target.split('?')[1]);
+    expect(reads.slice(1)).toEqual(['after=1&limit=10', 'after=2&limit=10', 'after=2&limit=10']);
   });
 
   it('shows an image with its digest, the commit link of a first deploy, and no revision line', async () => {
@@ -277,16 +296,16 @@ describe('the approval page', () => {
     expect(refusals()).toEqual(['not_found']);
   });
 
-  it('withholds signing while the read of the mailbox stopped before its newest entries', async () => {
+  it('withholds signing while the read of the mailbox stopped before it had everything of the request', async () => {
     const made = await setup();
     const id = await made.propose();
-    const listed = made.hub.entries.get(made.target.id)!;
-    // the proposal on the first page, then always one more page
+    const [own] = made.hub.entries.get(made.target.id)!;
+    // the proposal on the first page, then always one more page of the time it was made in
     made.t.client.on(made.entries, (_body, target) => {
-      const after = Number(new URLSearchParams(target.split('?')[1]).get('after'));
-      if (after === 0) return { entries: listed, more: true, next: listed.at(-1)!.seq };
-      const filler = { entry: { header: { kind: 'status' } }, received: '2026-12-19T09:00:05.000Z', seq: after + 1 };
-      return { entries: [filler], more: true, next: after + 1 };
+      const before = Number(new URLSearchParams(target.split('?')[1]).get('before'));
+      if (before > 1000) return { entries: [{ ...own!, seq: 1000 }], more: true, next: 1000 };
+      const filler = { entry: { header: { kind: 'status' } }, received: '2026-12-19T09:00:05.000Z', seq: before - 1 };
+      return { entries: [filler], more: true, next: before - 1 };
     });
     made.page(id);
     await ready();

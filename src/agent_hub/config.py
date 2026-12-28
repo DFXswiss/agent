@@ -338,6 +338,8 @@ ACCESS_KINDS = ("platform", "api_key", "subscription")
 MAX_LIST = 64
 MAX_TOKENS = 100_000_000
 PRICE_KEYS = frozenset({"input", "output", "cache_read", "cache_write"})
+LONG_CONTEXT_KEYS = PRICE_KEYS | {"above_input_tokens"}
+"""The keys of `long_context_price` of a model entry (decisions/CTR-02.md decision 31a)."""
 FIRST_PROGRAM_DEFAULT_KEYS = frozenset({"opus", "sonnet"})
 """The keys of `first_program_defaults` of the catalog (decisions/CLI-355.md decision 9)."""
 FIRST_PROGRAM_ACCESS = ("api_key", "subscription")
@@ -861,6 +863,19 @@ def _price(value: object, where: str) -> None:
         raise CatalogInvalid(f"{where} must be a number of at least 0")
 
 
+def _prices(entry: Mapping[str, Any]) -> None:
+    """The list prices of one model entry: `price_per_mtok` and the optional `long_context_price`."""
+    prices = _object(entry["price_per_mtok"], "price_per_mtok", PRICE_KEYS)
+    for key in sorted(PRICE_KEYS):
+        _price(prices[key], f"price_per_mtok.{key}")
+    if "long_context_price" not in entry:
+        return
+    long = _object(entry["long_context_price"], "long_context_price", LONG_CONTEXT_KEYS)
+    _token_count(long["above_input_tokens"], "long_context_price.above_input_tokens")
+    for key in sorted(PRICE_KEYS):
+        _price(long[key], f"long_context_price.{key}")
+
+
 def parse_model_catalog(document: object) -> ModelCatalog:
     """Validate a decoded catalog against `contracts/model-catalog.json` and the catalog rules (every default and
     allowed model is listed under `models`; the platform default is allowed for platform access)."""
@@ -893,7 +908,7 @@ def parse_model_catalog(document: object) -> ModelCatalog:
             spec,
             "a model entry",
             frozenset({"context_window", "max_output", "price_per_mtok"}),
-            frozenset({"label", "retires", "requires_guest_change"}),
+            frozenset({"label", "retires", "requires_guest_change", "long_context_price"}),
         )
         if "label" in entry:
             _label(entry["label"], "label")
@@ -902,9 +917,7 @@ def parse_model_catalog(document: object) -> ModelCatalog:
         _guest_change(entry)
         _token_count(entry["context_window"], "context_window")
         _token_count(entry["max_output"], "max_output")
-        prices = _object(entry["price_per_mtok"], "price_per_mtok", PRICE_KEYS)
-        for key in sorted(PRICE_KEYS):
-            _price(prices[key], f"price_per_mtok.{key}")
+        _prices(entry)
     listed = set(defaults).union(*allowed.values())
     if not listed <= set(models):
         raise CatalogInvalid("every default and allowed model must be listed under models")

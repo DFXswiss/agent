@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/deploy-entries-list.response.json",
   "title": "GET /v1/deploy-targets/{id}/entries response",
-  "description": "The entries with seq > after in ascending order, each with the hub time it was received; next is the highest seq returned (or after when none) and more whether further entries exist.",
+  "description": "The entries with seq > after in ascending order, or with before those with seq < before in descending order, each with the hub time it was received; next is the seq of the last entry returned (or after or before when none) and more whether further entries exist in that direction.",
   "type": "object",
   "properties": {
     "entries": {

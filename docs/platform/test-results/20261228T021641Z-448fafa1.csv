@@ -1,0 +1,1 @@
+"448fafa1 154.9 ms: POST /v1/device/work-placements/cancel, stop under the held audit lock (test_placements_stopped_timing.py; one of 20 calls, median 3.9 ms; stop again 149.8 ms; COMMIT 150.5 ms and 145.2 ms, cause disk)",2026-12-28T01:54:54Z,451.089,4,fail,2027-01-26T00:00:00Z,hub/capacity

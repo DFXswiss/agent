@@ -2,8 +2,97 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-fleet.request.json",
   "title": "GET /v1/platform/fleet request",
-  "description": "no query parameters",
+  "description": "query parameters: `limit` (1 to 200) at most that many devices, of each at most that many VMs, with `devices_total` and `vms_total`; `part=devices` one page of the devices, `part=vms` one page of the VMs and `part=queue` one page of the starts that wait on `device` for a VM, each with `before` and `limit`; `part=summary` the figures alone. The devices come by ID descending without `sort`, the VMs by kind and then ID. `devices` takes `device`, `presence`, `kind`, `attention`, `sort`, `dir` (with `sort`) and `q`, `vms` takes `device`, `group`, `state` and `q`, `queue` takes `device` (required) and `kind` (LISTS-ADMIN)",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "part": {
+      "type": "string",
+      "enum": [
+        "devices",
+        "vms",
+        "queue",
+        "summary"
+      ],
+      "description": "query parameter text: the list to read page by page, or the figures"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "device": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "presence": {
+      "type": "string",
+      "enum": [
+        "online",
+        "paused",
+        "offline"
+      ],
+      "description": "`paused`: closed for new sessions, online or not"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "platform",
+        "org",
+        "session",
+        "work",
+        "ci"
+      ],
+      "description": "with `part=devices` the kind of the device (`platform`, `org`), with `part=queue` the kind of the start (`session`, `work`, `ci`)"
+    },
+    "attention": {
+      "type": "string",
+      "const": "1",
+      "description": "only the devices whose host needs attention (08-monitoring.md section 1.2)"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "name",
+        "state",
+        "memory",
+        "cpu",
+        "disk_use",
+        "active",
+        "vms"
+      ],
+      "description": "the order of the devices, ascending without `dir`; `name` is the host name or else the hardware name, since a label is sealed; a device without the figure comes first"
+    },
+    "dir": {
+      "type": "string",
+      "enum": [
+        "asc",
+        "desc"
+      ],
+      "description": "the direction of `sort`"
+    },
+    "q": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^.*[^ ].*$",
+      "description": "a part of the host name, the hardware name or the ID of a device, or of the ID, the session ID or the task ID of a VM, without regard to case"
+    },
+    "group": {
+      "type": "string",
+      "enum": [
+        "agent",
+        "pool",
+        "work",
+        "ci",
+        "test_run",
+        "stopped",
+        "broken"
+      ]
+    },
+    "state": {
+      "type": "string",
+      "pattern": "^[a-z_]{1,32}$"
+    }
+  },
   "additionalProperties": false
 }

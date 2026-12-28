@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-consumption.response.json",
   "title": "GET /v1/tasks/{task}/consumption response",
-  "description": "Body of a successful response to GET /v1/tasks/{task}/consumption (03-api.md section 4.11, ADR-477): what the task has consumed - the summary over all its sessions (main sessions and subagents at every depth) and their work VMs, the split per model and the breakdown per session and per work VM (newest first, at most 1000 rows each; truncated: true when one was cut, the summary always covers all). value_micro_usd is the comparison value of the usage counters with its bases, never money spent; charged_micro_usd the real charges. cpu and memory are the measured use, null when never measured, never 0; equivalent (ADR-477 section 7) prices the reserved capacity at market prices beside the tokens' comparison value - a comparison value, never money spent.",
+  "description": "Body of a successful response to GET /v1/tasks/{task}/consumption (03-api.md section 4.11, ADR-477): what the task has consumed - the summary over all its sessions (main sessions and subagents at every depth) and their work VMs, the split per model and the breakdown per session and per work VM (newest first, at most 1000 rows each; truncated: true when one was cut, the summary always covers all). value_micro_usd is the comparison value of the usage counters with its bases, never money spent; charged_micro_usd the real charges. cpu and memory are the measured use, null when never measured, never 0; equivalent (ADR-477 section 7) prices the reserved capacity at market prices beside the tokens' comparison value - a comparison value, never money spent. With `limit` (LISTS-HUB-PARTS) at most that many sessions and work VMs beside sessions_total and workvms_total, and never truncated.",
   "type": "object",
   "properties": {
     "task_id": {
@@ -188,179 +188,14 @@
     "sessions": {
       "type": "array",
       "items": {
-        "type": "object",
-        "properties": {
-          "session_id": {
-            "$ref": "../common.json#/$defs/uuid"
-          },
-          "parent_session_id": {
-            "anyOf": [
-              {
-                "$ref": "../common.json#/$defs/uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "depth": {
-            "$ref": "../common.json#/$defs/count"
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "main",
-              "subagent"
-            ]
-          },
-          "state": {
-            "$ref": "../common.json#/$defs/session_state"
-          },
-          "model_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "created_at": {
-            "$ref": "../common.json#/$defs/time"
-          },
-          "ended_at": {
-            "anyOf": [
-              {
-                "$ref": "../common.json#/$defs/time"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "runtime_ms": {
-            "$ref": "../common.json#/$defs/count"
-          },
-          "requests": {
-            "$ref": "../common.json#/$defs/count"
-          },
-          "input_tokens": {
-            "$ref": "../common.json#/$defs/count"
-          },
-          "output_tokens": {
-            "$ref": "../common.json#/$defs/count"
-          },
-          "cache_read_tokens": {
-            "$ref": "../common.json#/$defs/count"
-          },
-          "cache_write_tokens": {
-            "$ref": "../common.json#/$defs/count"
-          },
-          "thinking_tokens": {
-            "$ref": "../common.json#/$defs/count"
-          },
-          "tokens": {
-            "$ref": "../common.json#/$defs/count"
-          },
-          "value_micro_usd": {
-            "$ref": "../common.json#/$defs/count"
-          },
-          "cost_basis": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/cost_basis"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "charged_micro_usd": {
-            "$ref": "../common.json#/$defs/count"
-          },
-          "cpu": {
-            "$ref": "#/$defs/cpu"
-          },
-          "memory": {
-            "$ref": "#/$defs/memory"
-          },
-          "equivalent": {
-            "$ref": "#/$defs/equivalent"
-          },
-          "subscriptions": {
-            "description": "the subscriptions that served the session (ADR-103 section 5); absent from an older hub",
-            "$ref": "objects.json#/$defs/session_subscriptions"
-          }
-        },
-        "required": [
-          "session_id",
-          "parent_session_id",
-          "depth",
-          "role",
-          "state",
-          "model_id",
-          "created_at",
-          "ended_at",
-          "runtime_ms",
-          "requests",
-          "input_tokens",
-          "output_tokens",
-          "cache_read_tokens",
-          "cache_write_tokens",
-          "thinking_tokens",
-          "tokens",
-          "value_micro_usd",
-          "cost_basis",
-          "charged_micro_usd",
-          "cpu",
-          "memory",
-          "equivalent"
-        ],
-        "additionalProperties": false
+        "$ref": "#/$defs/session"
       },
       "maxItems": 1000
     },
     "workvms": {
       "type": "array",
       "items": {
-        "type": "object",
-        "properties": {
-          "workvm_id": {
-            "type": "string",
-            "pattern": "^wvm-[0-9a-f]{8}$"
-          },
-          "session_id": {
-            "$ref": "../common.json#/$defs/uuid"
-          },
-          "measured_ms": {
-            "$ref": "../common.json#/$defs/count"
-          },
-          "first_at": {
-            "$ref": "../common.json#/$defs/time"
-          },
-          "last_at": {
-            "$ref": "../common.json#/$defs/time"
-          },
-          "cpu": {
-            "$ref": "#/$defs/cpu"
-          },
-          "memory": {
-            "$ref": "#/$defs/memory"
-          }
-        },
-        "required": [
-          "workvm_id",
-          "session_id",
-          "measured_ms",
-          "first_at",
-          "last_at",
-          "cpu",
-          "memory"
-        ],
-        "additionalProperties": false
+        "$ref": "#/$defs/workvm"
       },
       "maxItems": 1000
     },
@@ -381,6 +216,18 @@
     "truncated": {
       "type": "boolean",
       "const": true
+    },
+    "sessions_total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "with `limit`: the rows of the whole list of sessions, counted up to 10001 (LISTS-HUB-PARTS)"
+    },
+    "workvms_total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "with `limit`: the rows of the whole list of work VMs, counted up to 10001 (LISTS-HUB-PARTS)"
     }
   },
   "required": [
@@ -573,6 +420,177 @@
         "cpus",
         "memory_mib",
         "disk_gib"
+      ],
+      "additionalProperties": false
+    },
+    "session": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "parent_session_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "depth": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "main",
+            "subagent"
+          ]
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/session_state"
+        },
+        "model_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runtime_ms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "requests": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "input_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "output_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cache_read_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cache_write_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "thinking_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "value_micro_usd": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cost_basis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/cost_basis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "charged_micro_usd": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cpu": {
+          "$ref": "#/$defs/cpu"
+        },
+        "memory": {
+          "$ref": "#/$defs/memory"
+        },
+        "equivalent": {
+          "$ref": "#/$defs/equivalent"
+        },
+        "subscriptions": {
+          "description": "the subscriptions that served the session (ADR-103 section 5); absent from an older hub",
+          "$ref": "objects.json#/$defs/session_subscriptions"
+        }
+      },
+      "required": [
+        "session_id",
+        "parent_session_id",
+        "depth",
+        "role",
+        "state",
+        "model_id",
+        "created_at",
+        "ended_at",
+        "runtime_ms",
+        "requests",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "thinking_tokens",
+        "tokens",
+        "value_micro_usd",
+        "cost_basis",
+        "charged_micro_usd",
+        "cpu",
+        "memory",
+        "equivalent"
+      ],
+      "additionalProperties": false
+    },
+    "workvm": {
+      "type": "object",
+      "properties": {
+        "workvm_id": {
+          "type": "string",
+          "pattern": "^wvm-[0-9a-f]{8}$"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "measured_ms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "first_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "last_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "cpu": {
+          "$ref": "#/$defs/cpu"
+        },
+        "memory": {
+          "$ref": "#/$defs/memory"
+        }
+      },
+      "required": [
+        "workvm_id",
+        "session_id",
+        "measured_ms",
+        "first_at",
+        "last_at",
+        "cpu",
+        "memory"
       ],
       "additionalProperties": false
     }

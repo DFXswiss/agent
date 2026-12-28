@@ -71,6 +71,7 @@ export const VIEW_PATTERNS = {
     '/settings/preferences',
     '/settings/connections',
     '/settings/connections/vault',
+    '/settings/connections/vault/workgroups',
     '/subscriptions',
     '/subscriptions/all',
     '/subscriptions/orgs',
@@ -185,6 +186,7 @@ export const VIEW_PATTERNS = {
     '/github/:owner/tests',
     '/github/:owner/endpoints',
     '/github/:owner/ignored',
+    '/github/:owner/ignored/repositories',
     // the approval page of a production deploy request (ADR-849 section 7)
     '/deploy/:target/:request',
     '/deploy/:target/:request/keys',

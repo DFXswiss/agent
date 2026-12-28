@@ -2,7 +2,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/whiteboards?org&wg&task&level&before&limit` | `org:member` (org level) / `wg:read` (wg and task level) |
+| `GET /v1/whiteboards?org&wg&task&level&before&limit&events` | `org:member` (org level) / `wg:read` (wg, task level) |
 | `GET /v1/whiteboards/{entry}/history?before&limit` | the same right on the entry's level |
 
 The list shows only entries the caller may read (`agent_hub.whiteboards.read`); a named `org` needs `org:member`, a
@@ -17,6 +17,7 @@ import asyncio
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.db import snapshot
 from agent_hub.errors import HubError
 from agent_hub.events.routes import MAX_SEQ, parse_count, parse_uuid
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -53,12 +54,14 @@ def check_filters(connection: Any, user: UUID, filters: read.Filters) -> None:
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
 
 
-def _list(context: HubContext, user: UUID, filters: read.Filters, before: str | None, limit: int) -> dict[str, Any]:
-    # one snapshot for the page and its total
-    with context.pool.connection() as connection, connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+def _list(
+    context: HubContext, user: UUID, filters: read.Filters, before: str | None, *, limit: int, events: bool
+) -> dict[str, Any]:
+    def work(connection: Any) -> dict[str, Any]:
         check_filters(connection, user, filters)
-        return read.list_entries(connection, user, filters, before=before, limit=limit)
+        return read.list_entries(connection, user, filters, before=before, limit=limit, events=events)
+
+    return snapshot.read(context.pool, work)
 
 
 @router.get("/v1/whiteboards", auth="browser", right=("org:member", "wg:read"), read_resource="whiteboards")
@@ -72,14 +75,18 @@ async def get_whiteboards(
     level: str | None = None,
     before: str | None = None,
     limit: str | None = None,
+    events: str | None = None,
 ) -> dict[str, Any]:
     filters = parse_filters(org, wg, task, level)
     count = parse_count(limit, read.LIST_DEFAULT, 1, read.LIST_MAX)
-    return await asyncio.to_thread(_list, context, cast(UUID, principal.principal_id), filters, before, count)
+    if events not in (None, "true"):
+        raise HubError("request_invalid", detail={"pointers": ["/events"]})
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_list, context, user, filters, before, limit=count, events=events is not None)
 
 
 def _history(context: HubContext, user: UUID, entry_id: UUID, before: int | None, limit: int | None) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    def work(connection: Any) -> dict[str, Any]:
         item = read.entry(connection, entry_id)
         if item is None:
             raise HubError("not_found")
@@ -88,6 +95,8 @@ def _history(context: HubContext, user: UUID, entry_id: UUID, before: int | None
         else:
             rights.require(connection, user, rights.WG_READ, wg_id=item.wg_id)
         return read.history(connection, item, before=before, limit=limit)
+
+    return snapshot.read(context.pool, work)
 
 
 @router.get(

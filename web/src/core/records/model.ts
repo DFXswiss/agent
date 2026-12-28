@@ -101,6 +101,23 @@ export const blockerWords = (code: string): string =>
     ? `pulls.auto-merge.reason.${code}`
     : `records.decision.blocker.${among(DECISION_BLOCKERS, code) ? code : 'other'}`;
 
+/** The holds of a pull request outside the core repositories with words of their own (`records.hold.reason.<code>`):
+ *  what `agent_hub.records.outside_merge` names beside the rules of the assessment, and `not_admin`, which no merge
+ *  order lifts there. */
+export const OUTSIDE_HOLDS = [
+  'not_admin',
+  'person',
+  'asked',
+  'no_checks',
+  'base_moved',
+  'base_unread',
+  'out_of_scope',
+] as const;
+
+/** The key of the words of such a hold; every other code reads as a blocker of the stored decision. */
+export const holdWords = (code: string): string =>
+  among(OUTSIDE_HOLDS, code) ? `records.hold.reason.${code}` : blockerWords(code);
+
 /** Rows of one page (`agent_hub.records.lists.PAGE`), findings of one record (`MAX_FINDINGS`), lanes of a review
  *  (`MAX_LANES`) and complete passes (`MAX_PASSES`). */
 export const PAGE = 50;
@@ -308,6 +325,17 @@ export interface PullCounts {
   readonly todos_left: number;
 }
 
+/** Who can merge a pull request outside the core repositories the hub holds (`agent_hub.records.outside_merge.merger`). */
+export const MERGERS = ['person', 'hub'] as const;
+
+/** Why the hub does not merge the head of a pull request outside the core repositories, and who can: a person, or the
+ *  hub once nothing is open any more; `at` is the hub's build that says so. */
+export interface PullHold {
+  readonly reason: string;
+  readonly merged_by: (typeof MERGERS)[number];
+  readonly at: string;
+}
+
 /** The hub's row of a pull request outside the core repositories (`pull` of the first page of its records,
  *  `hub.pull_record_pull`): its head and task as the device named them at its creation or push, and its counts. */
 export interface PullRecordPull {
@@ -318,6 +346,8 @@ export interface PullRecordPull {
   readonly counts: PullCounts;
   readonly created_at: string;
   readonly updated_at: string;
+  /** Null while the hub holds nothing; absent from an older hub. */
+  readonly hold?: PullHold | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -498,6 +528,14 @@ export function isDecision(value: unknown): value is Decision {
 export const isPullCounts = (value: unknown): value is PullCounts =>
   isRecord(value) && isCount(value.open_blockers) && isCount(value.todos_left);
 
+const HOLD_REASON = /^[a-z][a-z0-9_:]{0,58}$/;
+const isPullHold = (value: unknown): value is PullHold =>
+  isRecord(value) &&
+  typeof value.reason === 'string' &&
+  HOLD_REASON.test(value.reason) &&
+  among(MERGERS, value.merged_by) &&
+  isTime(value.at);
+
 export const isPullRecordPull = (value: unknown): value is PullRecordPull =>
   isRecord(value) &&
   typeof value.repo === 'string' &&
@@ -507,7 +545,8 @@ export const isPullRecordPull = (value: unknown): value is PullRecordPull =>
   isUuid(value.task_id) &&
   isPullCounts(value.counts) &&
   isTime(value.created_at) &&
-  isTime(value.updated_at);
+  isTime(value.updated_at) &&
+  (value.hold === undefined || value.hold === null || isPullHold(value.hold));
 
 /** `hub.pull_note.class` (ADR-2925): the classes of a finding and a measurement. */
 export const NOTE_CLASSES = [...FINDING_CLASSES, 'measurement'] as const;

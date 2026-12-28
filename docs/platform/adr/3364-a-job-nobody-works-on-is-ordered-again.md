@@ -25,6 +25,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 1. **Nobody works on it** means: the session's turn ended, and no subagent, operation or check run of this pull request runs.
    Only a push tells the hub which pull request a session writes, so until then it ties a running fix to an earlier one, or to none.
    Other work of the task therefore holds the job too, while it goes on and for 15 minutes after its end: a subagent without the profile `review`, an operation, whenever it began (not one of a subagent with that profile), and the last turn of the session while the job is the newest one the task got.
+   A job given within 15 minutes of the newest one counts as the newest too ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
    It holds only this repeat; a review or the first job of another pull request does not wait for it.
 2. A delivered job `conflict`, `fix_review`, `fix_checks` or `ask` whose head did not change is then ordered again as a new job.
    It comes 15 minutes after its delivery, then after 30, 60 and from there on every 120 minutes.
@@ -34,11 +35,13 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    A conflict or fix job never becomes the job `ask` for a missing head while the hub leads.
    Only the job of the current step comes again, not one from before auto-fix took the conflict.
 3. Such a job is ordered again at the latest 6 hours after its delivery (`CHECKS_WAIT`), also while something still counts as work, so an operation that never ends holds it no longer.
-   Three things hold it longer:
-   - an open turn of the session: a session gets a job only after its turn, so the job is ordered when that turn ends;
-   - a wait for a person the hub keeps (ADR-1517): such a pull request gets no job until that wait ends;
-   - another job of the task whose turn may still run: a task has one job at a time (`store._one_job`), so the repeat waits behind it.
+   Two things hold it longer:
+   - an open turn of the session on this pull request: the job is ordered when that turn ends;
+   - a wait for a person the hub keeps (ADR-1517): such a pull request gets no job until that wait ends.
+
+   A job of another pull request of the task holds it no longer since [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md); until then a task had one job at a time.
 4. When what the job `ask` came for is there by now - the checks ended, or the review run has a valid result - the head's steps go on without a new head.
+   After any other reason, such as `rounds` or `no_push`, the job comes again until there is a new head.
 5. The job says that it came before.
    The job `ask` no longer tells the session to stop at the second time: it takes another way.
    What is technically impossible for the session it says in its answer in one plain sentence (ADR-2911 as amended by #3282), and that ends no work of the hub.
@@ -47,7 +50,8 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    The limit of this: a review that read only another pull request so far does not count for the one it reviews until it reads or reviews that one.
    One that read none yet counts for every pull request of the task, as before.
    So does a review whose earlier links may be missing: the hub reads at most the newest 1,000 reads and the newest 1,000 pushes of a task (`store.LINKS_MAX`).
-   When one of these reads reaches its bound, only a review created after the oldest link it returned is tied to single pull requests.
+   When the read of the pushes reaches its bound, a review created before the oldest push it returned counts for every pull request, unless it wrote a head since.
+   When either read reaches its bound, the same holds for a review without a job created before the oldest link that read returned.
    Work a session began before the oldest push such a read returned also counts for every pull request, except work of a subagent that is no review: decision 1 holds the job for that.
 
 There is no feature switch of its own: the rule holds wherever the hub leads the pull requests.
