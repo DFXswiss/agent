@@ -11,6 +11,7 @@ change. Red on the old state: nothing continued a session that stopped early
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -42,11 +43,13 @@ from agent_hub.notices import early_stop
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.outbox import bodies
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.coordinator import test_coordinator as coordinated
 from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_leads import _wrote
+from tests.platform.hub.earlystop import test_earlystop_plan_timing as plans
 from tests.platform.hub.movedtarget.test_movedtarget import NUMBER, REPO, _mode, _operation, _pull, _session, _turn
+from tests.platform.hub.movedtarget.test_movedtarget_plan_timing import _plan
 from tests.platform.hub.operations.support import Ops, open_step
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -1258,3 +1261,89 @@ def test_a_coordinator_task_whose_draft_has_no_change_yet_is_continued(ops: Ops)
     _mode(ops, task, "coordinator")
     assert _decide(ops, _now(ops)) == {"ordered": 1}
     assert len(_notices(ops)) == 1
+
+
+VOLUME = {
+    "tasks": 10_000,
+    "devices": plans.DEVICES,
+    "cases": 26_000,
+    "transitions": 10_000,
+    "moving": 250,
+    "operations": 10_000,
+    "listed": plans.LISTED,
+}
+"""The measured scene's volume (`test_earlystop_plan_timing.py`) as small as its plans allow: the last two hours must
+hold clearly more undecided cases than one page (`store.SCAN_PAGE_LIMIT`), and the page must be cheaper by the index."""
+SMALL_HOLDS, SMALL_AUDITS, SMALL_STEPS = 5_100, 20_000, 1_000
+INDEXES = {**plans.INDEXES, "store._PROGRESS": ("operation_session",), "store._RUNNING": ("operation_session",)}
+
+
+def _filled(database: HubDatabase, now: datetime, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The rows of the measured scene at `VOLUME`, with their statistics; the measured IDs."""
+    monkeypatch.setattr(plans, "HOLDS", SMALL_HOLDS)
+    monkeypatch.setattr(plans, "audit_rows", lambda: SMALL_AUDITS)
+    org, wg, owner, device = (str(uuid7()) for _ in range(4))
+    values = {"org": org, "wg": wg, "owner": owner, "device": device, "now": now, **VOLUME}
+    task, case = (UUID(hashlib.md5(name).hexdigest()) for name in (b"mt0", b"mc0"))
+    sessions = [str(UUID(hashlib.md5(f"ms{index}".encode()).hexdigest())) for index in range(plans.LISTED)]
+    with database.admin() as admin:
+        for statement in plans._SEED:
+            admin.execute(statement, values)
+        plans.seed_holds_and_controls(
+            admin,
+            org=org,
+            wg=wg,
+            owner=owner,
+            now=now,
+            before=now - timedelta(hours=1),  # the measured sessions' turn began ten minutes ago
+            prefixes=("s", "t"),
+            sessions_count=VOLUME["tasks"],
+            measured=sessions,
+        )
+        admin.execute(plans._OWN_STEPS, {**values, "steps": SMALL_STEPS})
+        admin.execute(f"VACUUM ANALYZE {', '.join(plans._SEEDED)}")
+    measured = {"session": UUID(sessions[0]), "task": task, "case": case, "sessions": sessions}
+    return {"device": device, "org": org, **measured}
+
+
+def test_every_read_of_the_check_names_its_index_in_its_generic_plan(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once the server keeps a generic plan for a prepared statement of the check, that plan still reads none of the
+    large tables in a sequential scan and names the statement's index (`INDEXES`), the listing's custom plan as well;
+    both plans answer the same. The job's read of undecided cases stops at one page, bounded by its index condition
+    alone."""
+    now = datetime.now().astimezone() - timedelta(seconds=1)
+    ids = _filled(migrated_db, now, monkeypatch)
+    statements = plans._statements(ids, now)
+    assert set(INDEXES) <= set(statements)
+    with (
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as default,
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as forced,
+    ):
+        forced.execute("SET plan_cache_mode = force_generic_plan")
+        for name, statement in plans.INSERTS.items():
+            plan = _plan(forced, statement)
+            assert not plans._SCANNED.search(plan), f"{name}\n{plan}"
+        answered = {}
+        for name, (statement, params) in statements.items():
+            shown = [_plan(forced, statement)]
+            if name in plans.CUSTOM:
+                shown.append("\n".join(row[0] for row in default.execute("EXPLAIN " + statement, params).fetchall()))
+            for plan in shown:
+                assert not plans._SCANNED.search(plan), f"{name}\n{plan}"
+                for index in INDEXES.get(name, ()):
+                    assert index in plan, f"{name} does not name {index}\n{plan}"
+            answered[name] = len(default.execute(statement, params).fetchall())
+            assert len(forced.execute(statement, params, prepare=True).fetchall()) == answered[name], name
+        # the read of the reported turn end finds exactly the turn end the measured case names
+        assert answered["store._TURN_END"] == 1
+        assert answered["notices._LISTED"] == plans.LISTED
+        assert answered["store._PENDING"] == plans.LISTED  # each continuation is ordered and its turn has not begun
+        assert answered["store._UNDECIDED"] == store.SCAN_PAGE_LIMIT
+        listing = _plan(forced, statements["notices._LISTED"][0])
+        assert any(index in listing for index in plans.DEVICE_INDEXES), listing
+        statement, params = statements["store._UNDECIDED"]
+        assert plans.UNDECIDED_COND in _plan(forced, statement)
+        plans._one_page(default, statement, params, generic=False)
+        plans._one_page(forced, statement, params, generic=True)
