@@ -16,6 +16,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import usage
 from agent_hub.subscriptions.outbox import slot_of
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -367,6 +368,114 @@ def test_a_subscription_the_caller_gave_away_keeps_the_own_use_alone(meter: Mete
     assert [(line["category"], line["provider"], sum(line["tokens"])) for line in hours["lines"]] == [
         ("other", BOTH[kind], tokens)
     ]
+
+
+def _workspace(meter: Meter, kind: str) -> tuple[str, str]:
+    """A subscription of the caller's workspace and the one that holds it: another person who released it for the first
+    program, the organization for the second."""
+    if kind == SECOND:
+        return _second(meter, meter.desk.org, primary=False, organization=True), meter.desk.org
+    record = _record(meter, meter.scene.reader, primary=False)
+    _use(meter, record, meter.scene.reader, orgs=[meter.desk.org])
+    return record, meter.scene.reader.id
+
+
+def _resets_soon(meter: Meter, record: str, owner: str) -> str:
+    """A reading of `record` whose five hours began 15 minutes ago: the first use of `_used_under` lies in them, the
+    second before them, although it is less than five hours old. The start of that window."""
+    resets = meter.hub.clock() + timedelta(hours=5, minutes=-15)
+    meter.execute(
+        "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+        " VALUES (%s, %s, %s, false, %s, %s)",
+        record,
+        owner,
+        Jsonb([window("five_hour", 40, format_time(resets))]),
+        meter.hub.clock(),
+        meter.low.id,
+    )
+    return format_time(resets - timedelta(hours=5))
+
+
+@pytest.mark.parametrize("workspace", [False, True])
+@pytest.mark.parametrize("kind", BOTH)
+def test_the_owner_an_entry_names_held_the_subscription_inside_its_window(
+    meter: Meter, kind: str, workspace: bool
+) -> None:
+    """The quota was reset between two uses under two owners. Only the use after the reset is reported, so its owner is
+    named, although the present holder held the subscription at the use before; a chosen span with both names it."""
+    writer, former = meter.scene.writer, new_id()
+    if workspace:
+        record, holder = _workspace(meter, kind)
+    else:
+        holder = new_id()
+        record = _second(meter, holder, primary=False, organization=True, kind=kind)
+    since = _resets_soon(meter, record, holder)
+    _used_under(meter, record, former, holder)
+    [entry] = _usage(writer, "period=five_hour")["subscriptions"]
+    assert (entry["since"], entry["measured"]["used_percent"]) == (since, 40)
+    assert (entry["subscription_id"], entry["owner_id"], entry["workspace"]) == (record, former, workspace)
+    assert (entry["own"], entry["primary"], [person["tokens"] for person in entry["people"]]) == (False, False, [10])
+    [both] = _usage(writer, f"period=range&since={meter.time(-3600)}")["subscriptions"]
+    assert (both["owner_id"], [person["tokens"] for person in both["people"]]) == (holder, [20])
+
+
+@pytest.mark.parametrize("kind", BOTH)
+def test_a_workspace_subscription_names_the_earlier_holder_of_the_use_the_caller_sees(meter: Meter, kind: str) -> None:
+    """All use of the caller's workspace happened under the earlier holder. That the present one held the subscription
+    at a use of another organization's session, which the caller may not see, names nobody and shows nothing."""
+    writer, reader, former = meter.scene.writer, meter.scene.reader, new_id()
+    record, holder = _workspace(meter, kind)
+    _used_under(meter, record, former, person=reader)
+    [entry] = _usage(writer, "period=week")["subscriptions"]
+    assert (entry["subscription_id"], entry["owner_id"], entry["workspace"]) == (record, former, True)
+    assert (entry["own"], entry["primary"], entry["total"]["tokens"]) == (False, False, 10)
+    _used_under(meter, record, holder, person=meter.scene.stranger)
+    meter.execute("UPDATE hub.subscription_usage SET org_id = %s WHERE user_id = %s", new_id(), meter.scene.stranger.id)
+    [entry] = _usage(writer, "period=week")["subscriptions"]
+    assert (entry["owner_id"], entry["total"]["tokens"]) == (former, 10)
+    assert [(p["user_id"], p["token_share"]) for p in entry["people"]] == [(reader.id, 0.5)]
+    # used by the workspace under the present holder as well: that one
+    _used_under(meter, record, holder)
+    [entry] = _usage(writer, "period=week")["subscriptions"]
+    assert (entry["owner_id"], entry["total"]["tokens"]) == (holder, 20)
+
+
+@pytest.mark.parametrize("kind", BOTH)
+def test_a_transfer_while_the_answer_is_read_lists_the_subscription_once(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The caller's subscription goes to the workspace after the caller's records were read and before the workspace's
+    are: the answer is the one of before the transfer, and the next one that of after it."""
+    writer, reader, org, real = meter.scene.writer, meter.scene.reader, meter.desk.org, shared_rule.usable_by
+    record = _record(meter, writer, primary=kind == SECOND, kind=kind)
+    _used_under(meter, record, writer.id)
+    transfers: list[str] = []
+
+    def usable_by(*args: Any, **kwargs: Any) -> Any:
+        if not transfers:
+            transfers.append(record)
+            to, held = (org, "org") if kind == SECOND else (reader.id, "user")
+            meter.execute(
+                "UPDATE hub.credential SET owner_id = %s, owner_kind = %s, is_primary = false WHERE id = %s",
+                to,
+                held,
+                record,
+            )
+            if kind == FIRST:
+                _use(meter, record, reader, orgs=[org])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(usage, "usable_by", usable_by)
+    found = _usage(writer, "period=week")
+    assert transfers == [record]
+    [entry] = found["subscriptions"]
+    assert (entry["subscription_id"], entry["own"], entry["workspace"]) == (record, True, False)
+    assert found["people_total"]["tokens"] == 10
+    found = _usage(writer, "period=week")
+    [entry] = found["subscriptions"]
+    assert (entry["subscription_id"], entry["own"], entry["workspace"]) == (record, False, True)
+    # the only use happened while the caller held it
+    assert (entry["owner_id"], entry["primary"], found["people_total"]["tokens"]) == (writer.id, False, 10)
 
 
 def test_the_owner_sees_every_person_with_the_estimated_share(meter: Meter) -> None:

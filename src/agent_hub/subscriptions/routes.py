@@ -294,6 +294,7 @@ async def get_subscriptions_usage(
             at = context.clock()
             span = usage.open_span(fixed, at) if fixed is not None and until is None else fixed
             with context.pool.connection() as connection, connection.transaction():
+                connection.execute(usagedays.SNAPSHOT)  # rights and use of the same moment (`usage.answer`)
                 platform = platform_state(connection, context.config.platform_root_key)
                 body = usage.answer(connection, user, name, span, at, narrow=narrow, platform=platform)
             return _json(body)
