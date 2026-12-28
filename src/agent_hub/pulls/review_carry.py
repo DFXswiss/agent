@@ -517,11 +517,10 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
         open_files = list(found.markdown + found.merged)
         for file in found.moved if same else ():
             # both patches have the same lines, so one stands for both
-            old_base, new_base = [
-                await reads.text(file.base_name, places[at], shared[file.name][at]) or "" for at in (0, 2)
-            ]
+            entries = shared[file.name]
+            old_base, new_base = [await reads.text(file.base_name, places[at], entries[at]) or "" for at in (0, 2)]
             # off the loop: a large file takes longer than a request may wait
-            if not await asyncio.to_thread(own_change.placed, file, old_base, new_base):
+            if not await asyncio.to_thread(own_change.certain, file, old_base, new_base, entries):
                 open_files.append(file)
         proofs: set[str | None] = set()
         for file in open_files if same else ():

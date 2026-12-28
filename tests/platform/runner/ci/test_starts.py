@@ -57,6 +57,33 @@ def test_the_open_starts_are_read_and_checked() -> None:
     assert hub.calls == [("GET", "/v1/device/ci-starts", None)]
 
 
+def test_the_hub_s_own_starts_are_relayed_apart_and_without_names() -> None:
+    """ADR-3419: a start the hub ordered itself orders the light checks, which only the controller knows. It never is
+    among the members' starts, where an empty list of names means every heavy check; names it carries are dropped."""
+    hub, clock = FakeHub(), [0.0]
+    starts = _starts(hub, clock)
+    area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
+    own = {**ITEM, "id": START[:-1] + "2"}
+    hub.answers = [{"starts": [ITEM], "automatic": [own, {**own, "number": 0}], "cut": False}, HubRefusal(404, "x")]
+    answer = asyncio.run(area.handle("starts", {}))
+    assert [start["id"] for start in answer["starts"]] == [START]
+    assert answer["automatic"] == [
+        {"id": own["id"], "repo": "dfxswiss/agent", "number": 7, "head_sha": "a" * 40},
+    ]
+    with pytest.raises(LinkRefused):
+        asyncio.run(area.handle("starts", {}))
+    assert starts.automatic == []  # a failed read relays nothing of the last one
+
+
+def test_both_lists_together_keep_the_bound_of_one_line() -> None:
+    hub, clock = FakeHub(), [0.0]
+    starts = _starts(hub, clock)
+    many = [_largest(index) for index in range(STARTS_MAX)]
+    hub.answers = [{"starts": many[:5], "automatic": many, "cut": True}]
+    assert len(asyncio.run(starts.open())) == 5
+    assert len(starts.automatic) == STARTS_MAX - 5
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -182,14 +209,14 @@ def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
     starts = _starts(hub, clock)
     area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
     hub.answers = [HubRefusal(404, "not_found")]
-    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
     clock[0] = OFF_S - 1
-    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
     clock[0] = OFF_S
     hub.answers = [{"starts": [], "cut": False}, HubRefusal(404, "not_found")]
-    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": True}
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": True}
     clock[0] = OFF_S + 1  # the way back: the hub answers `404` again
-    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
 
 
 def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
@@ -199,12 +226,12 @@ def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
     starts = _starts(hub, clock)
     area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
     hub.answers = [HubRefusal(404, "not_found")]
-    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
     clock[0] = 1.0  # the activation: the hub offers the starts from now on
     hub.answers = [{"starts": [], "cut": False}]
-    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
     assert len(hub.calls) == 1  # the plain read rests
-    assert asyncio.run(area.handle("starts", {"fresh": True})) == {"starts": [], "action": True}
+    assert asyncio.run(area.handle("starts", {"fresh": True})) == {"starts": [], "automatic": [], "action": True}
     assert len(hub.calls) == 2
 
 

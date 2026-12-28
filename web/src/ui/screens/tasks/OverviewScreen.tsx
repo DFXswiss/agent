@@ -718,20 +718,18 @@ export function OverviewScreen() {
           <label htmlFor={situationId} className={FIELD_LABEL}>
             {t('tasks.filter.situation')}
           </label>
-          <select
+          <PickerSelect
             id={situationId}
             className={`${FIELD_CONTROL} truncate pr-10`}
+            options={[
+              { value: '', label: t('tasks.filter.all') },
+              ...SITUATIONS.map((name) => ({ value: name, label: t(`attention.counter.${name}`) })),
+            ]}
             value={situation ?? ''}
-            onChange={(event) => write({ [SITUATION]: event.target.value === '' ? null : event.target.value })}
-            data-testid="tasks.filter.situation"
-          >
-            <option value="">{t('tasks.filter.all')}</option>
-            {SITUATIONS.map((name) => (
-              <option key={name} value={name}>
-                {t(`attention.counter.${name}`)}
-              </option>
-            ))}
-          </select>
+            onChange={(next) => write({ [SITUATION]: next === '' ? null : next })}
+            testId="tasks.filter.situation"
+            overlay
+          />
         </span>
         {/* the table orders by its columns instead */}
         {mode !== 'table' && <OrderSelect sorts={sorts} />}

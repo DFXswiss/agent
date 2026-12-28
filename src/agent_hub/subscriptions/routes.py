@@ -3,6 +3,7 @@
 | Route | Right |
 |---|---|
 | `GET /v1/me/subscriptions` | `user`: own subscriptions with reading and state (`store.rows_for`), `shared` (ADR-703) |
+| `GET /v1/me/subscriptions?list=one` | `user`: those of both providers in one shape (`onelist`, PR-3381) |
 | `GET /v1/me/subscriptions/usage` | `user`: who used how much (`usage.answer`, ADR-103), a span ordered |
 | `GET /v1/me/subscriptions/summary` | `user`: the figures of "My subscriptions" (`summary`, ADR-091 §3e) |
 | `GET /v1/me/subscriptions/usage/hours` | `user`: the tokens per hour (`hours.answer`, SUB-HOURS) |
@@ -32,11 +33,12 @@ new record is never primary, and a write of the primary record is `403 forbidden
 plaintext mirror of the record's sealed use (`store.set_use`; ADR-090 section 3); without it the mirror stays. Reads and
 deletes of a record that is not the caller's are `404 not_found`.
 
-The routes by ID and the organization's list serve an organization's subscriptions of the second agent program
-(`openai_subscription`, ADR-1882 amendment of 2026-12-24) with the same rights and forms: every active admin of the
-organization reads, renames, logs out and removes each of them, its primary one included (`orgowned.manageable`), and a
-person's own one stays behind `/v1/me/credentials`. The switch `org_program_subscriptions` guards one act alone, the
-creation of a further one, on the browser's and the device's `PUT`, at a `program.login`
+The routes by ID and the lists serve the subscriptions of both providers with the same rights and forms (ADR-1882,
+amendments of 2026-12-24 and 2026-12-27): every active admin of an organization reads, renames, logs out and removes
+each of its subscriptions, its primary one of the second provider included, and a person reads and removes the own ones
+by their ID, whatever the provider (`orgowned.manageable`); the routes `/v1/me/credentials` stay for the clients that
+know a person's record of the second provider by its kind alone. The switch `org_program_subscriptions` guards one act
+alone, the creation of a further one, on the browser's and the device's `PUT`, at a `program.login`
 (`agent_hub.requests.store.create_request`) and at the move of a person's own login to an organization that holds a
 primary one (`orgowned.start_transfer`, `orgowned.put_item`); while `multi_agent` is off these records are
 unknown here, except to the deletion, which stays possible at any time. A device writes a further one while answering an
@@ -109,6 +111,7 @@ from agent_hub.subscriptions import (
     addresses,
     checks,
     hours,
+    onelist,
     orders,
     orgowned,
     refusals,
@@ -245,17 +248,27 @@ def _written_kind(context: HubContext, record: dict[str, Any]) -> str:
 
 
 @router.get("/v1/me/subscriptions", auth="browser", right="user", read_resource="me.subscriptions")
-async def get_subscriptions(context: Context, principal: CurrentPrincipal, *, shared: str | None = None) -> Response:
-    user = user_id(principal)
-    now = context.clock()
+async def get_subscriptions(
+    context: Context, principal: CurrentPrincipal, *, shared: str | None = None, list: str | None = None
+) -> Response:
+    """The caller's subscriptions with the ones of other owners the caller's sessions may use. With `list=one` those of
+    both providers in one shape (`onelist`, PR-3381; of the first one alone while `multi_agent` is off); without it the
+    first provider's in the form of before."""
+    user, one = user_id(principal), onelist.asked(list)
+    now, programs = context.clock(), _programs_on(context)
     # SUB-SHARED-BRIEF: the page reads no use and no tasks of the subscriptions of other owners
     if shared not in (None, "brief"):
         raise HubError("request_invalid", detail={"pointers": ["/shared"]})
 
     def work(connection: Any) -> dict[str, Any]:
         platform = platform_state(connection, context.config.platform_root_key)
+        if one:
+            held = onelist.records_of(connection, user, programs=programs)
+            rows = onelist.rows(connection, user, onelist.read(connection, user, now, held))
+        else:
+            rows = store.rows_for(connection, user, now)
         return {
-            "subscriptions": store.rows_for(connection, user, now),
+            "subscriptions": rows,
             **usage.shared_rows(connection, user, now, platform, brief=shared == "brief"),
             # the caller's records with their sealed addresses and where one is due (ADR-1892 section 6c)
             "own_addresses": addresses.own_addresses(connection, user),
@@ -294,6 +307,7 @@ async def get_subscriptions_usage(
             at = context.clock()
             span = usage.open_span(fixed, at) if fixed is not None and until is None else fixed
             with context.pool.connection() as connection, connection.transaction():
+                connection.execute(usagedays.SNAPSHOT)  # rights and use of the same moment (`usage.answer`)
                 platform = platform_state(connection, context.config.platform_root_key)
                 body = usage.answer(connection, user, name, span, at, narrow=narrow, platform=platform)
             return _json(body)
@@ -490,15 +504,17 @@ async def get_subscriptions_summary(
     variant: str | None = None,
     cursor: str | None = None,
     order: str | None = None,
+    list: str | None = None,
 ) -> Response:
+    # `list=one`: the caller's subscriptions of both providers as rows of one source (`onelist`, PR-3381)
     # `skip`, `unloaded` and `cursor` of older clients stay declared - the pipeline refuses an undeclared parameter -
     # but are never read (owner rule 2026-12-10: no client verdict changes a figure; an answer holds the whole course)
     del skip, unloaded, cursor
-    user, now = user_id(principal), context.clock()
+    user, now, one = user_id(principal), context.clock(), onelist.asked(list)
     found = orders.find(context, user, order)
     if found is None:
         params = {"names": names, "since": since, "until": until, "step": step, "ahead": ahead, "variant": variant}
-        found = _ordered(context, user, summary.checked(params, now), tuple(params.values()))
+        found = _ordered(context, user, summary.checked(params, now), (*params.values(), list), one=one)
     elif found.answer.done():
         return Response(found.answer.result(), media_type="application/json")
     placed = {"id": found.id, "state": found.state}
@@ -507,16 +523,19 @@ async def get_subscriptions_summary(
     )
 
 
-def _ordered(context: HubContext, user: UUID, query: summary.Query, asked: tuple[str | None, ...]) -> orders.Order:
-    """The order of the summary for `query` (`orders.place`). Its figures are those of the time its work begins, so also
-    a request that shares a waiting order gets none older than itself."""
+def _ordered(
+    context: HubContext, user: UUID, query: summary.Query, asked: tuple[str | None, ...], *, one: bool
+) -> orders.Order:
+    """The order of the summary for `query` (`orders.place`); `one`: with the one list of both providers. Its
+    figures are those of the time its work begins, so also a request that shares a waiting order gets none older than
+    itself."""
     held = context.config.features.enabled(URGENCY_QUOTA_PAUSE)
     programs = context.config.features.enabled(MULTI_AGENT)
 
     def work(connection: Any, begun: summary.Query, now: datetime) -> tuple[summary.Inputs, dict[str, Any] | None]:
         platform = platform_state(connection, context.config.platform_root_key)
         holds = urgency.summary_holds(connection, user, now) if held else None
-        return summary.read(connection, user, begun, platform, now, programs=programs), holds
+        return summary.read(connection, user, begun, platform, now, programs=programs, one=one), holds
 
     def answer() -> bytes:
         now = context.clock()
@@ -861,9 +880,14 @@ async def put_device_subscription(
     feature=ORG_SUBSCRIPTIONS,
 )
 async def get_org_subscriptions(
-    context: Context, principal: CurrentPrincipal, org: str, *, records: str | None = None
+    context: Context, principal: CurrentPrincipal, org: str, *, records: str | None = None, list: str | None = None
 ) -> Response:
-    """The organization's subscriptions with reading, state and need, as the owner's list shows its own
+    """With `list=one` (PR-3381) every subscription of the organization, of both providers, in one list and one shape
+    (`onelist.rows`, newest change first), its KAS login, which is no subscription, in the field `kas` (null without
+    one and for a session, below), and with `records=sealed` every sealed record in the one array `records`; the other
+    fields are the same. Both forms are made of the same reads. Without it the form an older client knows:
+
+    The organization's subscriptions with reading, state and need, as the owner's list shows its own
     (`store.rows_for`), its subscriptions of the second agent program (`program_records`, ADR-1882 as amended on
     2026-12-21 and 2026-12-24: the primary one first, then the further ones, each with the same row and the sealed
     record itself, which an admin's client opens with the organization's key and seals again with every rotation of it;
@@ -873,7 +897,7 @@ async def get_org_subscriptions(
     active admin reads the same; anybody else `404 not_found`. The request checks no signature: a record whose check is
     not made yet is named in `unchecked` instead, never in `owner_requests`, and the hub makes the check right after the
     answer (`agent_hub.subscriptions.checks`, ADR-1882 "Built: a limit per program" point 7). With `records=sealed` also
-    every subscription record sealed as stored (`records`, `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so
+    every subscription record sealed as stored (`records`, `onelist.sealed`, ADR-1892 amendment of 2026-12-23), so
     an admin's client opens them in one request, and their addresses sealed for the members with the ones that are due
     (`addresses`, `addresses.org_addresses`, ADR-1892 section 6c), which that client then writes. An admin's agent
     paired to a platform session never gets the KAS login (`agent_hub.credentials.orgkas`, "Never to a session"): its
@@ -882,35 +906,33 @@ async def get_org_subscriptions(
     root, session = context.config.platform_root_key, session_paired(principal)
     if records not in (None, "sealed"):
         raise HubError("request_invalid", detail={"pointers": ["/records"]})
-    sealed = records == "sealed"
+    sealed, one = records == "sealed", onelist.asked(list)
     # a login of the second program can only be started with `multi_agent` on, so only then one of its records asks
     programs = context.config.features.enabled(MULTI_AGENT)
 
     def work(connection: Any) -> dict[str, Any]:
-        # one snapshot for the admin right and every record, the KAS login among `program_records` included: a record
+        # one snapshot for the admin right and every record, the KAS login included: a record
         # stored after the caller's demotion committed is never served on a right read before it (ADR-418 as amended);
         # no statement of it takes a row lock (`rotation_due` reads its readers with `share=False`), so an append to
         # the organization's log after the snapshot began never fails it with a serialization error
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
-        held = orgowned.org_records(connection, found)
-        rows, program = orgowned.program_rows(held, store.rows_for(connection, found, now, held))
+        read = onelist.read(connection, found, now, orgowned.org_records(connection, found))
         due = orgowned.rotation_due(connection, found, root)
-        if not session:
-            program += orgkas.listed(connection, found)
+        kas = [] if session else orgkas.listed(connection, found)
         platform = platform_state(connection, root)
-        asking, unchecked = summary.org_asking(connection, found, platform, now, programs=programs)
+        asking, unchecked = summary.org_asking(connection, found, platform, now, programs=programs, found=read)
+        shown: dict[str, Any]
+        if one:
+            shown = {"subscriptions": onelist.rows(connection, found, read), "kas": kas[0] if kas else None}
+        else:
+            rows, program = orgowned.program_rows(read.identities, read.rows)
+            shown = {"subscriptions": rows, "program_records": program + kas}
+        if sealed:
+            shown["records"] = onelist.sealed([held for held in read.identities if one or held.kind == KIND])
+            shown["addresses"] = addresses.org_addresses(connection, found)
         return {
-            "subscriptions": rows,
-            "program_records": program,
-            **(
-                {
-                    "records": orgowned.org_sealed(connection, found),
-                    "addresses": addresses.org_addresses(connection, found),
-                }
-                if sealed
-                else {}
-            ),
+            **shown,
             "rotation_due": due,
             "owner_requests": {"count": len(asking), "subscriptions": asking},
             "unchecked": {"count": len(unchecked), "subscriptions": unchecked},

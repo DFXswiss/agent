@@ -1,6 +1,6 @@
 # ADR-3370: A job no session takes is told again and then starts a session
 
-Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest.
+Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest; point 3 made exact on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607).
 It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): its addendum "No silent stall" (the delivery wait and the wake) and the delivery of the job `hand_back`.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
@@ -42,20 +42,29 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
      The hub lists such a device no job until its runner is updated, and then the session takes the job in place.
    - It could not yet take the job for 15 minutes without a break (`DELIVERY_BOUND`, kept on the job as `able_since`).
      These minutes start again after each of the cases above and after an outage of the device of 15 minutes or longer, however old the order is.
+     They also start again when the newest contact of the device a pass of the hub saw (`able_seen`) is more than 15 minutes old, because no pass ran or none saw the outage.
+     While the device stays online, the contact the job keeps may be up to five minutes older than the newest one a pass saw (`SEEN_STEP`), so a gap from about ten minutes on can already start them again.
+     The hub then cannot tell whether the session could take the job, and only breaks it saw count against a connection.
+     The length of the outage decides, not the distance of two passes: a device that came back within 15 minutes of that contact, and at most 15 minutes ago, keeps the minutes, also when it was lost again since.
+     A resume alone keeps the minutes too (`resuming`), however long it takes, so one that fails again and again does not restart them.
+     The passes go on judging the session during a resume: each of the cases above, a gap or an outage in it counts as in rest.
+     Minutes that do not run yet start only in rest.
    - Its device is offline or connected less than 15 minutes ago.
      A runner that restarts, also for its update, fetches the job by itself soon after it connected.
-     A connection that keeps breaking holds the session at most two hours and 15 minutes after `able_since`.
+     A connection that keeps breaking while the passes watch it holds the session at most two hours and 15 minutes after `able_since`.
    - No device can take a new session.
      The placement is decided before anything ends, and the next pass decides anew.
 4. **Never two sessions.**
    The hub holds the task's prompt lock, the audit lock and the task's row, and locks every live session of the task.
    A lock that is held elsewhere is tried again by the next pass.
    A late report of the old session about the job is refused with `404`, because it is not the task's newest one any more.
+   The report reads the newest session again under the audit lock, so one that waited while the session was replaced is refused too.
 5. **No work is lost.**
    The new session continues from the old one's last checkpoint and takes over the prompts the old one did not deliver.
    The old session's device gets the hint `reconcile` and uploads its last checkpoint.
 6. **A start that did not help is repeated.**
    When the session started for a job ended without taking it, the next one starts 30, 60 and then every 120 minutes after that end.
+   With several jobs of the task the longest of their waits holds for all of them ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
    The first start keeps ADR-1517's 10 minutes after the end of the session (`GUARD_AFTER`).
 7. The job `hand_back` follows the same rules.
 
@@ -68,7 +77,8 @@ There is no feature switch of its own: the rule holds for every task in the mode
 - Without any free device a job stays ordered, and its device is told every two hours.
   The first pass after a device is free starts the session.
 - A session whose start always fails costs one start every two hours.
-- The state of a job has two counters and a time more (`told`, `starts`, `able_since` in the JSON of `hub.task_mode.driver_state`), written only when they are set.
+- The state of a job has two counters and two times more (`told`, `starts`, `able_since`, `able_seen` in the JSON of `hub.task_mode.driver_state`), written only when they are set.
+- While the device stays online, `able_seen` moves at most every five minutes, so a session no device can replace costs one write in that time.
 - No table, column, route or audit field changes.
 
 ## Alternatives considered

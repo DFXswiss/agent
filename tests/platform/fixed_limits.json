@@ -87,6 +87,9 @@
    "MAX_ANSWERS": "retry",
    "SCAN_PAGE_LIMIT": "page"
   },
+  "src/agent_hub/subscriptions/onelist.py": {
+   "MAX_LIMITS": "page"
+  },
   "src/agent_hub/subscriptions/orgowned.py": {
    "MAX_FULL": "answer",
    "MAX_ITEMS": "answer",
@@ -3545,6 +3548,9 @@
   "src/agent_hub/prflow/facts.py": {
    "LIMIT 2": "integer"
   },
+  "src/agent_hub/coordinator/store.py": {
+   "LIMIT 20": "answer"
+  },
   "src/agent_hub/device/rehearsal.py": {
    "LIMIT 21": "answer",
    "LIMIT 50": "answer"
@@ -3659,7 +3665,8 @@
    "/properties/owner_requests/properties/subscriptions/maxItems": "open",
    "/properties/program_records/maxItems": "open",
    "/properties/records/maxItems": "open",
-   "/properties/subscriptions/maxItems": "open",
+   "/properties/subscriptions/anyOf/0/maxItems": "open",
+   "/properties/subscriptions/anyOf/1/maxItems": "open",
    "/properties/unchecked/properties/count/maximum": "open",
    "/properties/unchecked/properties/subscriptions/maxItems": "open"
   },
@@ -4270,6 +4277,8 @@
    "/properties/seq/maximum": "integer"
   },
   "contracts/api/objects.json": {
+   "/$defs/one_subscription/properties/limits/maxItems": "page",
+   "/$defs/one_subscription/properties/use/properties/orgs/maxItems": "open",
    "/$defs/pull_finding/properties/position/maximum": "integer",
    "/$defs/pull_record/properties/codes/anyOf/0/maxItems": "answer",
    "/$defs/pull_record/properties/number/maximum": "integer",
@@ -4656,7 +4665,8 @@
   "contracts/api/subscriptions-list.response.json": {
    "/properties/own_addresses/maxItems": "open",
    "/properties/shared/maxItems": "answer",
-   "/properties/subscriptions/maxItems": "open"
+   "/properties/subscriptions/anyOf/0/maxItems": "open",
+   "/properties/subscriptions/anyOf/1/maxItems": "open"
   },
   "contracts/api/subscriptions-summary.response.json": {
    "/$defs/group/properties/subscriptions/maxItems": "open",
@@ -6178,6 +6188,7 @@
    "/properties/models/maxItems": "answer",
    "/properties/people/maxItems": "page",
    "/properties/series/properties/buckets/maxItems": "answer",
+   "/properties/subscriptions/items/properties/offered_tiers/maxItems": "answer",
    "/properties/subscriptions/maxItems": "page",
    "/properties/tasks/maxItems": "page",
    "/properties/tiers/items/properties/share/maximum": "integer",
@@ -6658,6 +6669,7 @@
    "/properties/checks/maxItems": "answer"
   },
   "contracts/api/device-ci-starts.response.json": {
+   "/properties/automatic/maxItems": "page",
    "/properties/starts/maxItems": "page",
    "/properties/starts/items/properties/checks/maxItems": "answer"
   },

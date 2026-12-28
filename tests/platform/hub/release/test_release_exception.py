@@ -584,6 +584,17 @@ def test_an_excepted_check_that_runs_again_stays_excepted(release: Release) -> N
     assert [row[0] for row in release.run()[1]] == ["merged"]
 
 
+def test_a_gate_the_setting_took_back_is_no_missing_check() -> None:
+    """ADR-1153, amendment of 2026-12-28: the gate is owed by the setting alone, so the state `none` of the facts adds
+    nothing, while a gate that did not pass, or whose state did not read, is missing without its status."""
+    owed = {
+        gate: [(item.name, item.state) for item in exception.completed([], [], HEAD, {}, gate=gate, required=())]
+        for gate in ("success", "none", "missing", None)
+    }
+    missing = [("release gate", "missing")]
+    assert owed == {"success": [], "none": [], "missing": missing, None: missing}
+
+
 def _missing_gate(release: Release, owner: psycopg.Connection[Any]) -> None:
     """The release gate never ran, and `platform / e2e` runs."""
     owner.execute("DELETE FROM hub.core_check WHERE name = 'release gate'")

@@ -25,7 +25,7 @@ from agent_hub.capacity import later as later_store
 from agent_hub.scheduler import occupancy
 from agent_hub.workplace import store as work
 from tests.platform.hub.capacity.test_moves import Moves
-from tests.platform.hub.capacity.test_work_start import PATH
+from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import child, sized
 from tests.platform.hub.capacity.test_work_start_placed import (
     FULL,
@@ -88,7 +88,7 @@ def test_a_start_the_other_device_refused_waits_for_it_and_never_goes_to_the_cal
     scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
     scene.desk.online(scene.short, ROOMY)
     scene.desk.online(scene.room, ROOMY)
-    assert lacking(scene, session) == {"state": "waiting"}
+    assert waits(lacking(scene, session)) == ("waiting", starts.REFUSED)
     assert ticket_of(scene, session)[3] == starts.REFUSED
     assert [row[:2] for row in placements(scene, session)] == [(scene.room.id, "refused")]
 
@@ -97,10 +97,10 @@ def test_the_caller_is_judged_again_once_its_poll_names_nothing(scene: Moves) ->
     """`B` is full for now: the start waits for it while `A` names `unready`; the first poll without it goes to `A`."""
     _, session = scene.task(state="working")
     scene.desk.online(scene.room, FULL)
-    assert lacking(scene, session, "boundary") == {"state": "waiting"}
+    assert waits(lacking(scene, session, "boundary")) == ("waiting", starts.DISK)
     assert ticket_of(scene, session)[3] == starts.DISK
     later(scene)
-    assert lacking(scene, session, "boundary") == {"state": "waiting"}
+    assert waits(lacking(scene, session, "boundary")) == ("waiting", starts.DISK)
     later(scene)
     answer = poll(scene, session)
     assert (answer["state"], answer["device_id"]) == ("placed", scene.short.id)
@@ -284,7 +284,7 @@ def test_the_worker_closes_a_start_no_other_device_may_take(scene: Moves, row: b
     _, session = scene.task(state="working")
     if row:
         scene.desk.online(scene.room, FULL)
-        assert lacking(scene, session) == {"state": "waiting"}
+        assert waits(lacking(scene, session)) == ("waiting", starts.DISK)
         later(scene)
     without_the_feature(scene, scene.room)
     with scene.desk.hub.pool.connection() as writer, writer.transaction():
