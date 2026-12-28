@@ -992,13 +992,13 @@ def _released(
 @router.put("/v1/subscriptions/{id}", auth="browser", right="user", max_body=EVENT_BATCH_BYTES)
 async def put_subscription(context: Context, principal: CurrentPrincipal, id: str, body: PutBody) -> dict[str, Any]:
     user, record_id, now, enabled = user_id(principal), _path(id, write=True), context.clock(), _org_on(context)
-    effects = Effects()
     if body.org_id is not None and not enabled:
         raise HubError("request_invalid", detail={"pointers": ["/org_id"]})
     kind = _written_kind(context, body.record)
     create = kind == KIND or _creates_program(context)
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
+    def work(connection: Any) -> tuple[records.Change, list[Notification], UUID, Effects]:
+        effects = Effects()  # of this attempt only: an attempt aborted as a deadlock victim sends none
         owner = _write_owner(connection, record_id, user, body, enabled=enabled, kind=kind, create=create)
         change = records.put_identity(
             connection,
@@ -1035,9 +1035,10 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=kind)
         _decide_again(connection, effects, owner.id, record_id, now, kind=kind)
-        return change, account, owner.id
+        return change, account, owner.id, effects
 
-    change, account, owner_id = await _in_transaction(context, work)
+    # a push may hold the audit lock and wait for the record this write holds (`accounts.NAME`)
+    change, account, owner_id, effects = await _in_transaction(context, work, once_more=True)
     # committed: the prepared candidate lists that hold the record are built right after the answer, and a new epoch of
     # an organization's key moves the lists with its other records as well (ADR-1963 section 2, option (b))
     candidate_rows.moved(record=record_id)
@@ -1063,9 +1064,9 @@ async def delete_subscription(
     if (version is None) is not (sig is None):
         raise HubError("request_invalid", detail={"pointers": ["/version" if version is None else "/sig"]})
     opened = None if version is None or sig is None else (int(version), b64u_decode(sig))
-    effects = Effects()
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification], records.Identity]:
+    def work(connection: Any) -> tuple[records.Change, list[Notification], records.Identity, Effects]:
+        effects = Effects()  # of this attempt only: an attempt aborted as a deadlock victim sends none
         # a record is removed whatever the switches of the second program: nothing of it stays behind them
         identity = orgowned.manageable(connection, record_id, user, enabled=enabled, programs=True)
         actor = records.Author(id=user, kind="user", sig_public=b"")
@@ -1076,9 +1077,10 @@ async def delete_subscription(
         addresses.clear(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=identity.kind)
         _decide_again(connection, effects, identity.owner.id, record_id, now, kind=identity.kind)
-        return change, account, identity
+        return change, account, identity, effects
 
-    change, account, identity = await _in_transaction(context, work)
+    # a push may hold the audit lock and wait for the record this deletion holds (`accounts.NAME`)
+    change, account, identity, effects = await _in_transaction(context, work, once_more=True)
     # committed: the record's rows go with the release that ended, right after the answer (ADR-1963 sections 2 and 6)
     candidate_rows.moved(record=record_id)
     await _after(context, change, identity.owner.id, account)

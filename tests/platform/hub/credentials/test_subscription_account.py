@@ -7,6 +7,7 @@ belongs to the two subscription kinds only. A logged-out subscription of an orga
 from __future__ import annotations
 
 import secrets
+import threading
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -20,6 +21,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.subscriptions import accounts
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.credentials.test_rotate import _rotate, _rotated, _wraps
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.test_audit_both_programs import SECOND as PROGRAM
@@ -319,6 +321,94 @@ def test_a_write_that_keeps_the_login_runs_a_deadlock_victim_once_more(
     assert answer.status_code == 200, answer.text
     assert (len(attempts), len(stage.rows())) == (2, 1)
     assert desk.world.rows("SELECT version FROM hub.credential WHERE id = %s", stage.record) == [(2,)]
+
+
+@each_kind()
+@pytest.mark.parametrize("write", ["upload", "token", "renewal"])
+def test_a_reading_of_the_former_version_beside_an_open_write_names_nothing(
+    desk: Desk, subscription_kind: str, *, write: str
+) -> None:
+    """Two connections: the write of version 2 is not committed when a reading of version 1 is taken in. The reading
+    waits for it and names nothing: neither the former account over that of an upload (`token`: one that names none),
+    nor the time of the former version over that of an organization's renewal."""
+    kind = subscription_kind
+    if write == "renewal":
+        stage = _measured_record(desk, kind)
+        owner, record = stage.studio.org, stage.record
+    else:
+        assert _upload(desk, desk.scene.writer, REF, kind).status_code == 200
+        owner, record = desk.scene.writer.id, str(desk.stored(desk.scene.writer, kind)[0][0])
+        desk.hub.clock.advance(60)
+    late = threading.Thread(target=lambda: _measured(desk, owner, record, kind, version=1))
+    ref = {"upload": OTHER, "token": None, "renewal": REF}[write]
+    now = desk.hub.clock()
+    with storing(desk.hub.pool) as connection:
+        found = connection.execute("SELECT updated_at FROM hub.credential WHERE id = %s FOR UPDATE", (record,))
+        [(stored_at,)] = found.fetchall()
+        connection.execute("UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", (now, record))
+        if write == "renewal":
+            accounts.login_renewed(connection, UUID(record), version=1, stored_at=stored_at, now=now)
+        else:
+            accounts.uploaded(connection, UUID(owner), ref, now, kind)
+        late.start()
+        until_waiting(desk.hub.pool, what="the reading of version 1")
+    late.join(30)
+    assert not late.is_alive()
+    named = "SELECT account_ref, seen_at, source FROM hub.subscription_account WHERE credential_id = %s"
+    assert desk.world.rows(named, record) == [(ref, now, "measured" if write == "renewal" else "upload")]
+
+
+@each_kind()
+def test_an_upload_waits_for_a_reading_at_the_record_and_holds_no_naming(desk: Desk, subscription_kind: str) -> None:
+    """The reading holds the record and then takes its naming's row (`accounts.NAME`): an upload of the same account
+    that waits for the record must not hold that row already, or both would wait for each other."""
+    writer, kind = desk.scene.writer, subscription_kind
+    assert _upload(desk, writer, REF, kind).status_code == 200
+    record = desk.stored(writer, kind)[0][0]
+    desk.hub.clock.advance(60)
+    answers: list[Any] = []
+    upload = threading.Thread(target=lambda: answers.append(_upload(desk, writer, REF, kind, version=2)))
+    with storing(desk.hub.pool) as connection:
+        connection.execute("SELECT 1 FROM hub.credential WHERE id = %s FOR SHARE", (record,))
+        upload.start()
+        until_waiting(desk.hub.pool, what="the upload (for the record)")
+        connection.execute("SET LOCAL lock_timeout = '500ms'")  # below the time a deadlock is looked for
+        accounts.measured(connection, desk.uuid(writer), record, OTHER, desk.hub.clock(), kind=kind, version=1)
+    upload.join(30)
+    assert [answer.status_code for answer in answers] == [200]
+    assert _named(desk, writer) == [(REF, "upload")]
+
+
+@each_kind()
+@pytest.mark.parametrize("write", ["put", "delete", "delete_primary"])
+def test_a_write_of_a_record_a_reading_waits_for_runs_a_deadlock_victim_once_more(
+    desk: Desk, subscription_kind: str, monkeypatch: pytest.MonkeyPatch, *, write: str
+) -> None:
+    """A push may hold the lock of the audit chain and wait for the record the write holds: one more attempt."""
+    kind, stage, admin = subscription_kind, Stage.of(desk, subscription_kind), desk.scene.admin
+    if write == "delete_primary":
+        assert _upload(desk, admin, REF, kind).status_code == 200
+    else:
+        stage.hold(stage.studio.scene.admin)
+        admin = stage.studio.scene.admin
+    name = {"put": "put_identity", "delete": "delete_identity", "delete_primary": "delete_record"}[write]
+    written, attempts = getattr(records, name), list[int]()
+
+    def deadlocked_once(*args: Any, **options: Any) -> Any:
+        attempts.append(1)
+        change = written(*args, **options)
+        if len(attempts) == 1:
+            raise psycopg.errors.DeadlockDetected("deadlock detected")
+        return change
+
+    monkeypatch.setattr(records, name, deadlocked_once)
+    if write == "put":
+        answer = stage.put(admin, stage.own(admin, 2), 1)
+    elif write == "delete":
+        answer = admin.browser.delete(f"/v1/subscriptions/{stage.record}")
+    else:
+        answer = admin.browser.delete(f"/v1/me/credentials/{kind}")
+    assert (answer.status_code, len(attempts)) == (200, 2), answer.text
 
 
 @each_kind()

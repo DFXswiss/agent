@@ -113,7 +113,7 @@ NAME = (
     " AND ((%(id)s::uuid IS NULL AND c.is_primary) OR c.id = %(id)s::uuid)"
     " AND CASE WHEN %(version)s::integer IS NULL"
     f" THEN c.version = 1 OR NOT {RELEASABLE.format(c='c')} OR %(at)s::timestamptz >= c.updated_at + {SETTLED}"
-    " ELSE c.version = %(version)s::integer END"
+    " ELSE c.version = %(version)s::integer END FOR SHARE OF c"
     " ON CONFLICT (credential_id) DO UPDATE SET account_ref = EXCLUDED.account_ref, seen_at = EXCLUDED.seen_at,"
     " source = EXCLUDED.source"
     " WHERE (%(version)s::integer IS NOT NULL OR hub.subscription_account.seen_at <= EXCLUDED.seen_at)"
@@ -128,7 +128,9 @@ record that moved to an organization is named by its measurements as every other
 A reading that names the record version it measured counts for exactly that version, whatever the device's clock says:
 one of another version names nothing, and `seen_at` is the hub's time of the version, so the naming ends with the next
 write that may change the login. Of a reading without it (an older runner) only the device's time is known: for a record
-that can be an organization's subscription it names nothing within `SETTLED` of a new version; the newer one wins."""
+that can be an organization's subscription it names nothing within `SETTLED` of a new version; the newer one wins.
+The record is held for share, so a reading beside a write of the record waits for it and is judged by the version it
+left. The record's row comes before its naming's row, here and in every write (`hold`)."""
 
 
 def org_holds(connection: Connection, user: UUID, ref: str, kind: str = FIRST) -> bool:
@@ -161,6 +163,14 @@ is ahead of the hub's: `same` compares it with the hub's time of the next write 
 def uploaded(connection: Connection, owner: UUID, ref: str | None, now: datetime, kind: str = FIRST) -> None:
     """The naming of the owner's primary record by its upload (module docstring, `UPLOADED`)."""
     connection.execute(UPLOADED, {"owner": owner, "ref": ref, "at": now, "kind": kind})
+
+
+def hold(connection: Connection, owner: UUID, kind: str = FIRST) -> None:
+    """Lock the owner's primary record before an upload reads or keeps its naming (`same`, `login_kept`): a measurement
+    takes the record's row first and the naming's row second (`NAME`). The caller holds the owner's lock."""
+    connection.execute(
+        "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary FOR UPDATE", (owner, kind)
+    )
 
 
 KEPT = (
@@ -237,8 +247,8 @@ kept current by a rotation, `agent_hub.credentials.records._NAMED_SINCE`). A mea
 which cannot be compared with the hub's write, so it never makes a login the same account. The naming row stays locked
 until the upload commits: a measurement of another account waits for it, or commits first and makes this read find
 nothing (`NAME` locks the row too), so the upload never keeps the marks on a naming a measurement replaced since. The
-row is taken before the write's audit rows, the reverse of an outbox push; the route runs a deadlock victim once
-more."""
+upload holds the record before it (`hold`). Both rows are taken before the write's audit rows, the reverse of an outbox
+push; the route runs a deadlock victim once more."""
 
 
 def same(connection: Connection, owner: UUID, ref: str | None, kind: str = FIRST) -> bool:
