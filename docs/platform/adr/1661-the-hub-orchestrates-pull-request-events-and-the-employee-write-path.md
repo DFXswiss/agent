@@ -539,6 +539,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     Where the rows do not show every part of that state, the planner's status estimates the rest; a job from before a part they do show answers nothing and is excused by nothing.
   - Without an intent a stay at a head has one case for each attempt of an order (`parity._attempt`): the fix of a red check, the one for missing rows and the fix of each review are looked at on their own.
   - `start_repeated` (`explained`): a start whose write ended refused or failed and every light workflow of which was started within the hour it could run is one case with that start; without one it stays `unexplained`.
+    An attempt of which nothing was carried out and that the hub therefore plans again (`refused:unsent_<code>`, and `refused:limited_<code>` of GitHub's rate limit) is explained as well once a later start of the same head, open cycle and reason was carried out, however long after it.
+    Without such a start each of these attempts stays `unexplained`, and a start of another reason explains none of them.
   - `event_not_kept` (`not_judged`): the mirror does not keep the event of runs from before #2801, so nobody knows whether such a run was dispatched; it proves no agreement, no difference and no cancel.
     A dispatched run is no case of a cancel, whoever ended it.
   - `send_back_not_kept` (`not_judged`): a return to draft at a held head without an intent; no row keeps whether the pull request was to go back for the hold.

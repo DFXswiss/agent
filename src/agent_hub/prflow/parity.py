@@ -59,7 +59,9 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
 the first fact after it, and for the planner's own record of the same step. One that ended otherwise (`stale`, refused
 or failed) never stands for a fact, whoever did the same afterwards: it is judged by its own outcome. A start whose
 write failed and the start given again after it are one case: explained where every light workflow was started within
-the hour the intent could run (`start_repeated`), else a difference. Every other
+the hour the intent could run (`start_repeated`), else a difference. One of which nothing was carried out (`REPEATS`)
+the hub plans again, also hours later: it is explained as well once a later start of the same head, open cycle and
+reason was carried out (`_given_again`), whose own case says what followed it. Every other
 intent, a record of the planner nobody ran or one without a recorded end, stands for a remaining fact (`matched`). So a
 write that failed for the hub but reached GitHub all the same shows as a difference, never as an agreement.
 
@@ -186,7 +188,8 @@ EXPLAINED: Mapping[str, tuple[str, str]] = {
     "start_repeated": (
         f"{ADR} step 5",
         "The hub's own start was refused or failed, and every light workflow was started at the head within the hour"
-        " the intent could still run: the head got its light checks by the start given again.",
+        " the intent could still run; or nothing of it was carried out, the hub planned it again, and a later one of"
+        " the same head, open cycle and reason was carried out.",
     ),
     "coordinator_waited": (
         "ADR-1417 section 3",
@@ -1355,6 +1358,24 @@ def _since(intents: Sequence[Intent], intent: Intent) -> datetime:
     return min(i.sent - (CLOCKS if i.claimed is None else CLAIM_CLOCKS) for i in tried)
 
 
+REPEATS = ("refused:unsent_", "refused:limited_")
+"""How the outcome of a start begins of which nothing was carried out, so that the planner records it again: it never
+left the hub, or GitHub's rate limit refused all of it. The text of the kept row, whatever this version writes."""
+
+
+def _reason(intent: Intent) -> str | None:
+    """Why the start was planned: None for one of a head without light checks, else what it starts once more."""
+    return intent.detail.get("reason")
+
+
+def _given_again(intents: Sequence[Intent], intent: Intent) -> bool:
+    """Nothing of the start `intent` was carried out, and a later one among the `intents` of its head and open cycle
+    was, for the same reason; a dispatch and its recovery are one start here, as the planner counts them."""
+    if _done(intent) or not any(outcome.startswith(REPEATS) for outcome in intent.outcomes):
+        return False
+    return any(_done(i) and i.sent > intent.sent and _reason(i) == _reason(intent) for i in intents)
+
+
 def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
     """The starts of the light checks of each head and open cycle."""
     planned: dict[tuple[str, str], list[Intent]] = {}
@@ -1370,24 +1391,31 @@ def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
     for key in dict.fromkeys([*planned, *begun]):
         head, intents, started, unsure = key[0], planned.get(key, []), begun.get(key, []), unknown.get(key, [])
         free, results = list(started), dict[int, tuple[str, str]]()
+        taken: list[tuple[str | None, Run]] = []
         marked = any(intent.detail.get("records") == "true" for intent in intents)
         for intent, since, until in _spans(history, intents):
             ended = _lost(intent)
-            own = _begun_in(history, intent, started if ended else free, since, until) if ended != STALE else {}
+            # a start of another reason is no repetition of one that failed
+            others = [run for reason, run in taken if reason != _reason(intent)]
+            begun_then = [run for run in started if run not in others] if ended else free
+            own = _begun_in(history, intent, begun_then, since, until) if ended != STALE else {}
             free = [run for run in free if run not in own.values()]
+            taken += [(_reason(intent), run) for run in own.values() if not ended]
             # while the review records decide, the marked intent of the same start is the one that counts
             if own or not marked or intent.detail.get("records") == "true":
                 maybe = _begun_in(history, intent, unsure, since, until)
-                results[id(intent)] = _start(history, intent, own.keys(), maybe.keys())
+                result = _start(history, intent, own.keys(), maybe.keys())
+                again = _given_again(intents, intent)
+                results[id(intent)] = (EXPLAINED_RESULT, "start_repeated") if again else result
         cases += [i.case(*results[id(i)]) for i in intents if id(i) in results]
         for at in _first_times(free):
-            again = at > _began(started[0])
-            if not again and any(i.sent <= at and _lost(i) == (UNEXPLAINED, WRITE_FAILED) for i in intents):
+            further = at > _began(started[0])
+            if not further and any(i.sent <= at and _lost(i) == (UNEXPLAINED, WRITE_FAILED) for i in intents):
                 continue  # the start given again after one whose write failed is of its case
-            result = _unplanned_start(history, head, at, intents, again=again)
+            result = _unplanned_start(history, head, at, intents, again=further)
             if result[0] == UNEXPLAINED and any(_began(run) <= at for run in unsure):  # it may be a further start
                 result = NOT_JUDGED_RESULT, "event_not_kept"
-            cases.append(Case("ci_recover" if again else "ci_dispatch", head, at, *result))
+            cases.append(Case("ci_recover" if further else "ci_dispatch", head, at, *result))
     return cases
 
 

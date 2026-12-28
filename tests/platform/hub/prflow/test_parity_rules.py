@@ -1474,6 +1474,7 @@ def test_a_start_is_the_planners_only_where_its_write_was_lost_before_it(outcome
 
 FAILED = ("unexplained", "write_failed")
 REPEATED = ("explained", "start_repeated")
+OWN_START = ("agree", "own_write")
 
 
 def _late(minutes: float, step: int, files: int = 2, **more: Any) -> Rows:
@@ -1508,6 +1509,60 @@ def test_a_refused_start_the_hub_repeats_is_explained_by_the_start_of_the_next_i
     history = _history("ci_dispatch", refused, second, _late(10, 1))
     assert _judged("ci_dispatch", history) == [REPEATED, ("agree", "own_write")]
     assert _judged("ci_dispatch", replace(history, runs=())) == [FAILED, ("unexplained", "nothing_followed")]
+
+
+def _attempt(minutes: float, outcome: str = "", kind: str = "ci_dispatch", cycle: str = "0", **detail: str) -> Intent:
+    """An attempt of a start: claimed a second after its record, or without an outcome a record nobody ran."""
+    given = {"cycle": cycle, "records": "true", **detail}
+    claimed = _at(minutes + 1 / 60) if outcome else None
+    return Intent(kind, A, _at(minutes), "live", given, frozenset({outcome} - {""}), claimed)
+
+
+LIMITED, UNSENT = "refused:limited_github_403", "refused:unsent_throttled"
+AGAIN: dict[str, tuple[tuple[Intent, ...], list[tuple[str, str]]]] = {
+    "carried out more than an hour later": (
+        (_attempt(0, LIMITED), _attempt(2, UNSENT), _attempt(95, "done")),
+        [REPEATED, REPEATED, OWN_START],
+    ),
+    "carried out as the recovery": ((_attempt(0, LIMITED), _attempt(95, "done", "ci_recover")), [REPEATED, OWN_START]),
+    "never carried out": ((_attempt(0, LIMITED), _attempt(2, UNSENT), _attempt(6, LIMITED)), [FAILED] * 3),
+    "carried out before the last attempt": (
+        (_attempt(0, UNSENT), _attempt(95, "done"), _attempt(150, LIMITED)),
+        [REPEATED, OWN_START, FAILED],
+    ),
+    "refused for good, which nobody plans again": (
+        (_attempt(0, "refused:github_422"), _attempt(95, "done")),
+        [FAILED, OWN_START],
+    ),
+    "carried out for another reason": (
+        (_attempt(90, LIMITED), _attempt(95, "done", "ci_recover", reason="time_limit")),
+        [FAILED, OWN_START],
+    ),
+    "carried out for the same other reason": (
+        tuple(_attempt(at, said, "ci_recover", reason="time_limit") for at, said in ((0, LIMITED), (95, "done"))),
+        [REPEATED, OWN_START],
+    ),
+    "carried out in the next open cycle": (
+        (_attempt(0, LIMITED), _attempt(95, "done", cycle="1")),
+        [FAILED, OWN_START],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", AGAIN)
+def test_an_attempt_the_hub_plans_again_is_explained_only_by_a_later_start_it_carried_out(name: str) -> None:
+    """One head of a day had several attempts while the hourly quota was used up: each of them was a difference."""
+    intents, expected = AGAIN[name]
+    started = [intent for intent in intents if "done" in intent.outcomes]
+    rows = _late((started[0].sent - AT).total_seconds() / 60, 5) if started else {}
+    reopened = (Change("closed", _at(80), "open", "closed"), Change("reopened", _at(85), "closed", "open"))
+    history = _history("ci_dispatch", {"intents": intents}, rows)
+    if name.endswith("open cycle"):
+        history = replace(history, changes=reopened)
+    assert _judged("ci_dispatch", history) == expected
+    # what the hub carried out has a case of its own, so a start nothing followed still shows
+    silent = _judged("ci_dispatch", replace(history, runs=()))
+    assert silent == [("unexplained", "nothing_followed") if case == OWN_START else case for case in expected]
 
 
 @pytest.mark.parametrize("name", parity.STARTS)

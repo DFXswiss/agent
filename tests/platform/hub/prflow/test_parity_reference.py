@@ -235,6 +235,55 @@ def starts(told: Told) -> None:
         recorded = at + told.some(1, PASS)
 
 
+def refusals(told: Told) -> None:
+    """A start the hub gives again after attempts of which nothing was carried out, or that ended for good, until one is
+    carried out, a person starts the checks or nobody does; the pull request may be closed in between, and the last one
+    may be for another reason. Only a start of the same open cycle and reason gives an attempt what it was for."""
+    told.kinds, told.light = parity.STARTS, FILES[:2]
+    told.reviews.append(Review(1, A, _at(-3000)))
+    told.status(-3000, "light_missing")
+    if told.odds(0.3):
+        gone = told.some(100, 7000)
+        told.leave(gone, gone + told.some(120, 600), "closed")
+    tries, at, waits = told.some(1, 6), 0, 60
+    failed: list[tuple[str, int, int, bool]] = []
+    for _ in range(tries):
+        at = _open_from(told, at)
+        kind, sent = told.chance.choice(parity.STARTS), at + told.some(1, 30)
+        outcome = told.chance.choice(("limited_github_403", "limited_github_429", "unsent_throttled", "github_422"))
+        told.intent(kind, at, {NO}, "live", f"refused:{outcome}", sent, {"cycle": told.cycle(at), "records": "true"})
+        failed.append((kind, at, sent, outcome != "github_422"))
+        at, waits = sent + waits + told.some(0, PASS), min(2 * waits, 1800)
+    how = told.chance.choice(("hub", "hub", "other reason", "person", "nobody"))
+    if how == "nobody":
+        return
+    at = _open_from(told, at + (told.some(0, 5000) if told.odds(0.3) else 0))
+    sent = at + told.some(1, 30)
+    began = [sent + told.some(1, 20) for _ in told.light]
+    for n, (file, since) in enumerate(zip(told.light, began, strict=True)):
+        told.tries.append(Try(n + 1, file, since, since + 300, "success", dispatched=True))
+    if how == "person":
+        told.loose = True  # in an open cycle without an attempt it is a step of its own
+    else:
+        detail = {"cycle": told.cycle(at), "records": "true"} | ({"reason": "time_limit"} if how != "hub" else {})
+        told.intent("ci_recover", at, {YES}, "live", "done", sent, detail)
+    for kind, recorded, _, repeats in failed:
+        if told.cycle(recorded) != told.cycle(at) or how == "other reason":
+            continue
+        # the hub gave it again itself, or the whole start came while the attempt could still run
+        if (how == "hub" and repeats) or max(began) <= recorded + HOUR:
+            told.intents[kind, recorded] = {WHY}
+        elif min(began) <= recorded + HOUR + CLOCKS:
+            told.intents[kind, recorded] = {WHY, NO}
+
+
+def _open_from(told: Told, at: int) -> int:
+    """The first time from `at` on at which the pull request is open for the next two minutes."""
+    while not (told.here(at) and told.gone(at) > at + 2 * PASS):
+        at += PASS
+    return at
+
+
 def _first_runs(told: Told) -> None:
     """The first attempts of up to three light runs; the first one is red before the planner records its re-run."""
     for n, file in enumerate(FILES[: told.some(1, 3)]):
@@ -546,7 +595,10 @@ def reviews(told: Told) -> None:
     told.intent("review_2", recorded, {YES} if how == "right" else {NO})
 
 
-FAMILIES: tuple[Callable[[Told], None], ...] = (starts, reruns, cancels, readies, holds, merges, fixes, reviews)
+FAMILIES: tuple[Callable[[Told], None], ...] = (
+    *(starts, refusals, reruns, cancels),
+    *(readies, holds, merges, fixes, reviews),
+)
 
 
 def wrong(told: Told) -> list[str]:
