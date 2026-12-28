@@ -454,6 +454,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.unattended",
         "pr.note",  # ADR-2925
         "pr.linked",
+        "pr.merge_held",  # `agent_hub.records.outside_merge`
         "pr.outcome",
         "pr.involved",
         "pr.named",
@@ -565,6 +566,8 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.waiting",
         "read.platform.ui_health",
         "read.platform.fleet",
+        "read.platform.fleet_series",
+        "read.platform.fleet_device_series",
         "read.scope.events",
         "read.scope.removed_events",
         "read.session",

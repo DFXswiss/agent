@@ -8,6 +8,8 @@ amends [ADR-854](854-only-lean-checks-run-automatically.md), [ADR-863](863-heavy
 request before a Review 1 comment names its current head; the label `ci` no longer starts anything by itself.
 Amended by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (the owner's decision of 2026-12-21) for rule 4: the platform CI controller starts every heavy check by itself, once per head, on the release pull request `staging` -> `main`.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): that rule never serves `DFXswiss/agent`, where a heavy suite starts only on a person's order.
+Since [ADR-2852](2852-the-hub-measures-develop-every-night.md) the hub's measuring run starts the heavy test runs of `develop` every night by itself, in test VMs and not on GitHub; no check of a pull request starts one.
+Rule 4 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a heavy suite starts by hand only once every light check of the head is green.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

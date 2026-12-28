@@ -7,10 +7,9 @@ another user's record.
 
 - `admin_orgs(connection, user)`: the organizations the user is an active admin of, sorted.
 - `manageable(connection, record_id, user, enabled=..., programs=...)`: the record the caller may manage - its own, or
-  one of an organization it is an active admin of while the switch is on - else `404 not_found`. An organization's
-  subscriptions of the second program (`PROGRAM_KINDS`, the primary one and the further ones, ADR-1882 amendment of
-  2026-12-24) are managed here by the same right; a person's own one is not (`/v1/me/credentials`). Who is an admin is
-  the existing right `rights.ORG_ADMIN` (`rights.can`, `rights.require`), used by every route of this module.
+  one of an organization it is an active admin of while the switch is on - else `404 not_found`. A record of either
+  provider is managed by the same right, a person's own one too (PR-3381). Who is an admin is the existing right
+  `rights.ORG_ADMIN` (`rights.can`, `rights.require`), used by every route of this module.
 - `org_records(connection, org)`: the organization's subscription records of either program, the primary one first, then
   newest change first; `program_rows` the rows of its subscriptions of the second program.
 - Transfer (section 4): `start_transfer`, `put_item`, `transfer_view`, `transfers_of`. A job moves the caller's own
@@ -49,6 +48,7 @@ from agent_hub.credentials import notices, orgkas, records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
+from agent_hub.subscriptions.store import IS_SUBSCRIPTION, provider_of
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
 Connection = psycopg.Connection[Any]
@@ -89,7 +89,7 @@ def manageable(
     """The subscription record the caller manages (module docstring), `404 not_found` otherwise; `programs` False (the
     feature `multi_agent` off): the second program's records are unknown."""
     identity = records.load_subscription(connection, record_id)
-    if identity is None or (identity.kind != KIND and (not programs or identity.owner.kind != records.ORG)):
+    if identity is None or (identity.kind != KIND and not programs):
         raise HubError("not_found")
     if identity.owner.kind == records.USER and identity.owner.id == user:
         return identity
@@ -141,31 +141,12 @@ def program_rows(
     return first, second
 
 
-SEALED = (
-    "SELECT id, header_text, ct, sig FROM hub.credential WHERE owner_id = %s AND owner_kind = 'org' AND kind = %s"
-    " ORDER BY id"
-)
-"""Every subscription record of an organization sealed as stored, one statement over the index of the owner's records
-(at most `records.MAX_SUBSCRIPTIONS` rows)."""
-
-
-def org_sealed(connection: Connection, org: UUID) -> list[dict[str, Any]]:
-    """The organization's first-program subscription records as `{id, record}` by ID (`GET /v1/orgs/{org}/subscriptions`
-    with `records=sealed`, ADR-1892 section 6c): an admin's client opens them with the organization's key in one request
-    to seal their addresses for the members."""
-    rows = connection.execute(SEALED, (org, KIND)).fetchall()
-    return [
-        {"id": str(record_id), "record": records.record_json(text, bytes(ct), bytes(sig))}
-        for record_id, text, ct, sig in rows
-    ]
-
-
 # --- transfer -----------------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Item:
-    """One record of a job: its former and new owner and its state."""
+    """One record of a job: its former and new owner, its state and its kind (None: the record is gone)."""
 
     credential_id: UUID
     from_owner: UUID
@@ -173,10 +154,12 @@ class Item:
     state: str
     reason: str | None
     updated_at: datetime
+    kind: str | None
 
     def json(self) -> dict[str, Any]:
         return {
             "subscription_id": str(self.credential_id),
+            "provider": None if self.kind is None else provider_of(self.kind),
             "from_owner": str(self.from_owner),
             "to_owner": str(self.to_owner),
             "state": self.state,
@@ -536,13 +519,16 @@ def _job_json(row: Sequence[Any]) -> dict[str, Any]:
 
 
 def transfer_view(connection: Connection, org: UUID, transfer_id: UUID) -> dict[str, Any]:
-    """A job with every item (at most `MAX_ITEMS`), for every admin of the organization."""
+    """A job with every item (at most `MAX_ITEMS`) and the provider of its record (null for one that is gone), for
+    every admin of the organization."""
     job = _job(connection, org, transfer_id)
     items = [
-        Item(UUID(str(row[0])), UUID(str(row[1])), UUID(str(row[2])), row[3], row[4], row[5]).json()
+        Item(UUID(str(row[0])), UUID(str(row[1])), UUID(str(row[2])), *row[3:]).json()
         for row in connection.execute(
-            "SELECT credential_id, from_owner, to_owner, state, reason, updated_at FROM hub.subscription_transfer_item"
-            " WHERE transfer_id = %s ORDER BY credential_id",
+            "SELECT i.credential_id, i.from_owner, i.to_owner, i.state, i.reason, i.updated_at, c.kind"
+            " FROM hub.subscription_transfer_item i"
+            f" LEFT JOIN hub.credential c ON c.id = i.credential_id AND {IS_SUBSCRIPTION}"
+            " WHERE i.transfer_id = %s ORDER BY i.credential_id",
             (transfer_id,),
         )
     ]
@@ -923,14 +909,15 @@ def _columns(sealed: Mapping[UUID, tuple[str, int, records.Verified]]) -> tuple[
 
 # --- the same rotation with its records uploaded in parts ----------------------------------------------------------
 
-MAX_ROTATED = records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
-"""The most records of one `rotate_org`: what an organization held before each program got a limit of its own."""
+MAX_ROTATED = 100
+"""The most records of one `rotate_org`, as many as one part holds: with 222 of them a single request took up to 122.3
+ms, none of its statements over 47.6 (ADR-1191, M73), since it checks every signature and writes every record."""
 MAX_ROTATED_CHARS = 1024 * 1024
-"""The most ciphertext of all records of one `rotate_org`, in characters of base64url as they come: `MAX_ROTATED`
-records with 4 MiB took over 100 ms (ADR-1191, ADR-1882 "Built: a limit per program" point 5), and beyond this bound
+"""The most ciphertext of all records of one `rotate_org`, in characters of base64url as they come: 222 records with
+4 MiB took over 100 ms (ADR-1191, ADR-1882 "Built: a limit per program" point 5), and beyond this bound
 they come in parts, whose bodies hold at most as much."""
-MAX_FULL = MAX_ROTATED + records.MAX_SUBSCRIPTIONS
-"""Every record an organization can hold: the further ones of the second program have a limit of their own. The most
+MAX_FULL = 2 * records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
+"""Every record an organization can hold: the further ones of each program have a limit of their own. The most
 records the body of `rotate_org` names, so a longer list is refused before its items are read (ADR-1191)."""
 MAX_PART = 100
 """The most records of one part (`put_rotation_records`)."""

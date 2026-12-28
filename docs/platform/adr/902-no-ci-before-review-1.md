@@ -12,7 +12,8 @@ Amended by [ADR-957](957-fewer-ci-runs-per-head.md) (section
 the runs it reads, one canceller run per push).
 Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` alone names the event `merge_group` of the merge queue of develop, which checks a pull request on its merge result after both reviews, and the canceller leaves the queue's branches alone.
 Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` names the same `merge_group` trigger, and the gate dispatches it for every pull request.
-By the owner's correction of ADR-1921 the merge queue of develop is not applied, so the `merge_group` trigger stays dormant, and no ruleset of `develop` requires a status check.
+By the owner's correction of ADR-1921 the merge queue of develop is not applied, so the `merge_group` trigger stays dormant.
+By the [ADR-1921, amendment on the merges into develop](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) the light checks of a pull request no task leads start without a Review 1, and no ruleset of `develop` requires a check.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none of its rules: the light checks after
 Review 1 cover the light tests a change touches, and the merge of the release pull request `staging` -> `main` has
 conditions of its own.
@@ -25,7 +26,9 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
 That amendment is withdrawn by the amendment "the light checks start only after Review 1" of ADR-1478: the light checks of such a task start only after a Review 1 without a defect as well, and the code of the start on push runs only while that switch is on.
 Amended by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the gate posts a commit status `pending` right before each dispatch, and each light job posts one after its first step and its result in a last step pinned whole, the one later step that runs after a failure.
+Amended by [ADR-2559, amendment "both lists are judged early"](2559-releases-need-fresh-results-of-the-heavy-tests.md): the step of the two lists in `platform tests` runs after a failed consistency test too, only when the static checks passed, which never run after a failed head check.
 Amended by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a Review 1 record the hub carried over to a new head names that head, so its light checks start without a new Review 1.
+Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): a heavy run of a pull request starts only once every light check of its current head is green, and no start by hand goes around that order.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -33,8 +36,9 @@ Amended by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop
   The label `ci` does not lift that gate, and a new commit voids it.
   Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner, apart from the five cases of section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push to a branch created before this rule, a push that changes no file);
   a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
-  On feature branches `ci-cancel.yml` cancels older checks immediately, while a push to `develop` replaces only the pending light run in each group.
+  On feature branches `ci-cancel.yml` cancels older checks immediately, while the light run of every head of `develop` goes on to its end.
   Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a measuring run wrote gets them from the hub without a review ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17).
+  A pull request no task leads gets them from the hub without a review as well ([ADR-1921, amendment](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), point 7).
   A task in the working mode `coordinator` is no exception (ADR-1478, amendment "the light checks start only after Review 1").
   In GitHub Actions the gate is the workflow `ci after review 1`, which dispatches only the missing light workflows for the verified head; in the CI controller every check of a head is held until that head's Review 1 comment exists.
   Two limits hold for every claim of this rule.
@@ -62,14 +66,16 @@ review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v
 pull request through the API, check out no code of it and build or test nothing.
 The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
 = the repository), which by the repository's rule get no review comments; they keep only light checks automatically.
-Since [ADR-2852](2852-the-hub-measures-develop-every-night.md) the head a measuring run wrote is a second exception, on the owner's order of 2026-12-26: it changes values of the two lists alone, no model may take part in it, and the hub dispatches its light checks itself.
-A task in the working mode `coordinator` is no second exception (ADR-1478, amendment "the light checks start only after Review 1").
+The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the head it wrote itself, without any review ([ADR-2852](2852-the-hub-measures-develop-every-night.md) points 16 and 17).
+That head changes values of the two lists alone, and no model may take part in it.
+A pull request no task leads is the third exception: nobody orders its review, so the hub dispatches the light checks of its head without one ([ADR-1921, amendment on the merges into develop](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), point 7).
+A task in the working mode `coordinator` is no exception (ADR-1478, amendment "the light checks start only after Review 1").
 
 Combined with ADR-889: draft or not, no CI until the Review 1 comment for the head; then only light checks
 automatically (a draft additionally needs the label `ci`); heavy suites only by manual start; a newer commit cancels
 everything of the older one at once (apart from the five cases of section 1 point 3; a heavy suite a person started by
 hand on develop, staging or main runs to its end); the deploy workflows keep their serialization.
-For light checks on `develop`, a push keeps the running check and replaces only the pending run in each group.
+For light checks on `develop`, every head keeps its own run to its end ([ADR-957](957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result").
 
 Before this change, a pull request that was no draft started `platform-static` and `platform-pr-check` on every push,
 `a38 pr event` ran on every pull request event of every pull request, and each of its completions started a guard job;
@@ -129,7 +135,9 @@ and the pull request through the API, check out no code of it and build or test 
    `actions/setup-python` in the parts of platform-pr-check, `actions/setup-node` in its part for web checks, and `actions/cache/restore` and `actions/cache/save` for the caches of ADR-2775, while the job `static` of platform-static uses none since ADR-2775; none has a `pre` hook),
    and every other `uses:` - another action or ref, a local `./` action, a `docker://` image or a called workflow - is refused.
    The first step is compared whole, its `run` text included, so no line may be added, removed or changed (an early `exit 0` on GitHub or a replaced `exit 1` would make it green), and each light job runs on exactly `runs-on: ubuntu-latest` (no self-hosted runner, label list, group or expression).
-   The one exception to the rule on later steps is the last step of each light job ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)): it posts the result of a dispatched run as a commit status with `if: always() && github.event_name == 'workflow_dispatch'`, runs no code of the head, and is allowed only compared whole and as the last step.
+   Beside the step of the two lists ([ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md), amendment "both lists are judged early"), the rule on later steps has two exceptions, each pinned whole and allowed only at its place.
+   The step of the job `check` that posts the light result of a head of `develop` is one ([ADR-957](957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result").
+   The other is the last step of each light job ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)): it posts the result of a dispatched run as a commit status with `if: always() && github.event_name == 'workflow_dispatch'`, runs no code of the head, and is allowed only compared whole and as the last step.
    The second step, before the checkout, posts that status `pending` for a dispatched run; it names no status function, so it runs only after the first step passed.
    Since ADR-2775 the part `platform` of platform-pr-check also posts the status of its static checks, `pending` in its third step before the checkout and their result in its last step, and platform-static posts none.
 
@@ -149,8 +157,8 @@ and the pull request through the API, check out no code of it and build or test 
    Second, the stale merge commit of an older branch: the `pull_request` runs of a pull request use the workflow files of the merge commit GitHub computed for it, which can still hold the old workflow files for a while after this rule reached `develop`,
    so an event of a pull request from a branch created before this rule can start the old workflows on a runner before any review until GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in); remedy: take `develop` into such a branch once.
 
-   The concurrency group of each light workflow is `<workflow name>-${{ github.ref }}`.
-   A push to `develop` keeps a running check and replaces only the pending run.
+   The concurrency group of each light workflow is `<workflow name>-${{ github.ref }}`, and for a push to `develop` that name with the head's commit after it.
+   So no later merge replaces or cancels the run of a head of `develop`.
    Other events keep `cancel-in-progress: true`, including the feature branch canceller of point 3.
 2. **The gate** `ci-after-review-1.yml` (name `ci after review 1`, job `dispatch light checks`) runs on
    `issue_comment` (`created`) and by hand (`workflow_dispatch` with `pr`).
@@ -174,6 +182,7 @@ and the pull request through the API, check out no code of it and build or test 
    Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once; the new head needs its own dispatch".
    There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.
    **Order on a draft (binding):** a draft without `ci` gets nothing, and the label alone starts nothing later - no `labeled` trigger (it would take a runner when the label comes before Review 1) and no schedule sweep (it would run all day).
+   The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
    On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
    If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
    The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
@@ -231,7 +240,7 @@ and the pull request through the API, check out no code of it and build or test 
    and `gh-readonly-queue/**`), so it shows no cancel check and cancels nothing
    through a canceller, because the push runs of these branches are the light checks themselves and a heavy suite a
    person started there runs to its end and reports on the commit it started on.
-   On a push to `develop`, each light workflow finishes the running check and replaces its pending run with the newest one in that group.
+   On a push to `develop`, each light workflow has a group of its own per head, so every head gets a finished result and no later merge replaces or cancels its run.
    Only the release head's own results count.
    New pushes to `staging` and `main` still cancel their older light runs, and a manual heavy run still replaces the older run of the same suite on the same branch.
    On a release
@@ -253,8 +262,8 @@ and the pull request through the API, check out no code of it and build or test 
    missing check blocks the merge until the conflict is resolved and a newer commit starts a run; a missing required
    check never passes.
    The light
-   checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` replaces the pending
-   run and a push on `staging` cancels the older run.
+   checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, the run of every head of `develop` goes on to its end
+   and a push on `staging` cancels the older run.
    A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it;
    the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files.
    The gate dispatches nothing for such a branch.
@@ -436,7 +445,8 @@ open pull request by head repository, branch and SHA) and change only their two 
 - Settings outside this repository (a person): branch protection or rulesets of `develop` that require `check` or
   `static` keep working (the dispatched run's check runs land on the head commit); a rule that requires a check of
   `a38 pr event` (`event`) must drop it, since an ordinary pull request has none.
-  Since the owner's correction of [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) no ruleset or branch rule of `develop` requires a status check, and none is applied.
+  Corrected later: GitHub does not count the check runs of a dispatched run for a required check ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)), so a rule that names `check` or `static` blocks every pull request.
+  No ruleset of `develop` requires a check, so the commit statuses of the dispatched runs only show the result there ([ADR-1921, amendment on the merges into develop](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
 - Not verified on GitHub before the merge: that a completed run dispatched with `GITHUB_TOKEN` starts the guard's
   `workflow_run` (the schedule covers it if not).
 
@@ -527,7 +537,7 @@ The decision text, one sentence per line:
 - The hub admits such a dispatch only for a task in the mode and only on the head branch of an open pull request of the task in the repository itself (check H4c), so no pull request from a fork gets one, and every other session's light dispatch is refused.
 - The light workflows' fail-closed first step stays: a dispatch runs only for the head that is the branch's tip.
 - After the Review 1 comment the pinned gate script reuses matching dispatches, including running or finished coordinator checks, and dispatches only missing light workflows as described in section 1.
-- Heavy suites start only after Review 1, by hand (ADR-655, ADR-863).
+- Heavy suites start only by hand, after Review 1 and once every light check of the head is green (ADR-655, ADR-863, [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 - A task outside coordinator mode still waits for Review 1 before its light checks start.
 
 ## Addendum: the CI controller dispatches the light checks of repositories without the gate

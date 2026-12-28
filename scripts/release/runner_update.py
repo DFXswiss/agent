@@ -81,7 +81,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   pin the package installs as well), downloaded, checked against its SHA-256 and installed root-owned at
   `HOST_TOOLS/bin/codex`, the runner's fixed login command (`config.PROGRAM_LOGIN_ARGV`, no device setting); and on a
   Mac the update service (`update_service`, ADR-1821 section 14), the script `self_update.py` of the release beside
-  this one, once a release command named the approval keys (`RELEASE_APPROVERS`); a failure is exit 4. A `workvm
+  this one with a Python of its own that only root can change (`install_python`), once a release command named the
+  approval keys (`RELEASE_APPROVERS`); a failure is exit 4. A `workvm
   install` that is due here, beside a runner that runs on, and changes the slot accounts runs while that runner is
   stopped (`restart`, line `release.restart`; not with `--exact`, which refuses such a change). Last, on a device
   with work VMs, the runner proves that its network boundary holds and that a real work VM starts (`workvm_proof`,
@@ -241,6 +242,23 @@ UPDATE_SCRIPT = "scripts/release/self_update.py"
 UPDATE_URL = "https://raw.githubusercontent.com/DFXswiss/agent/{sha}/" + UPDATE_SCRIPT
 """Where the script comes from: this repository at the release commit, never the runner account's clone."""
 UPDATE_LOG = "/var/log/agent-runner-update.log"
+UPDATE_PYTHON = (
+    "https://releases.astral.sh/github/python-build-standalone/releases/download/20261123/"
+    "cpython-3.12.16%2B20261123-aarch64-apple-darwin-install_only.tar.gz",
+    "4068a8a2355083e29f84138c1c6ce70654e5833424bbe79e63289031a11fd8b2",
+)
+"""The update service's own Python (`install_python`): address and SHA-256 of the build the runner's package ships
+(`scripts/macos-package/lock.json` `python`, a test keeps both equal), here from the server of its publisher: a device
+gets nothing but its own release from GitHub (KONZEPT E-93 point 11). It stands in this script, which the release
+command takes from the release commit itself: the device's clone is the runner account's and could name another."""
+UPDATE_PYTHON_CHECK = (
+    "import argparse, base64, binascii, contextlib, dataclasses, datetime, errno, fcntl, hashlib, io, json, os, "
+    "pathlib, platform, plistlib, posixpath, pwd, re, shutil, signal, ssl, stat, struct, subprocess, sys, tarfile, "
+    "tempfile, time, typing, urllib.parse, urllib.request, zlib; sys.exit(sys.version_info < (3, 11))"
+)
+"""What the service needs of its interpreter (`python_fault`): Python 3.11, the lowest version of this package
+(`requires-python`), whose `workvm install` it runs as well, and these modules of the standard library, all that this
+script and `self_update.py` import (a test compares them); no other package."""
 UPDATE_EVERY_S = 60
 ADMIN_GROUPS = (0, 80)
 """`wheel` and `admin` of macOS: whoever is in them is root by `sudo` anyway (`foreign_python`)."""
@@ -377,6 +395,8 @@ which waits `DRAIN_WAIT_S` longer, and `workvm install` (`WORKVM_INSTALL_S`): on
 other, and the switch starts the old runner again. As much as `MARGIN_S` plans for the clone, the link and the start
 together."""
 KILLED_S = 5
+NOT_LOADED = 113
+"""What `launchctl print` answers for a service launchd does not know (`update_loaded`)."""
 TIMED_OUT = 124
 """The return code of a command that gave no answer: it did not end in time or could not start (`_probe`, `_run`)."""
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -485,12 +505,17 @@ def _account(name: str) -> dict[str, str]:
     return {"HOME": entry.pw_dir, "USER": entry.pw_name, "LOGNAME": entry.pw_name, "SHELL": entry.pw_shell}
 
 
+FETCH_AGENT = "release-installer/1"
+"""The name a download gives itself: the server of `UPDATE_PYTHON` answers `urllib`'s own name with 403."""
+
+
 def _fetch(url: str, limit: int) -> bytes:
     """The body of an `https` download of at most `limit` bytes; anything else is red `program_download` (exit 4)."""
     if not url.startswith("https://"):
         raise Red("program_download", EXIT_IMAGES)
     try:
-        with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as response:  # https only (above)
+        asked = urllib.request.Request(url, headers={"User-Agent": FETCH_AGENT})  # https only (above)
+        with urllib.request.urlopen(asked, timeout=FETCH_TIMEOUT_S) as response:
             body: bytes = response.read(limit + 1)
     except (OSError, ValueError):
         raise Red("program_download", EXIT_IMAGES) from None
@@ -640,6 +665,9 @@ class System:
     workvm_wrapper: Path = WORKVM_WRAPPER
     update_base: Path = UPDATE_BASE
     update_plist: Path = UPDATE_PLIST
+    update_python: tuple[str, str] = UPDATE_PYTHON
+    python: Callable[[], str] = lambda: sys.executable
+    """The Python this script runs with (`service_python`)."""
     foreign_python: Callable[[str, Path, str | None], bool] = foreign_python
     foreign_path: Callable[[str, Path, str | None], bool] = foreign_path
     executable: Callable[[Path], bool] = lambda path: os.path.isfile(path) and os.access(path, os.X_OK)
@@ -651,7 +679,8 @@ class Conf:
     base: Path | None
     """`RELEASE_BASE`; none: from the installed LaunchDaemon (`load_device`)."""
     python: str | None
-    """`PYTHON`; none: the interpreter of the running daemon's venv (`venv_python`)."""
+    """`PYTHON`, for the venvs of new releases alone (the update service has its own, `service_python`); none: the
+    interpreter of the running daemon's venv (`venv_python`)."""
     repo_url: str
     extras: str
     images: list[str]
@@ -2559,9 +2588,147 @@ def update_path(device: Device) -> str:
     return device.env.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
 
 
+def python_folder(device: Device) -> Path:
+    """Where the update service's own Python goes: a directory of root's, named by the digest of its build."""
+    return device.system.update_base / f"python-{device.system.update_python[1][:12]}"
+
+
+def service_python(device: Device) -> str:
+    """The Python of the update service: its own (`python_folder`), the same on every Mac, never the one of the release
+    venvs (`Device.python`), which may belong to the runner account. A device that updates itself keeps the one that
+    runs this script: it gets nothing but its own release from GitHub (KONZEPT E-93 point 11), so a newer build comes
+    with the next release command."""
+    return device.system.python() if device.exact else str(python_folder(device) / "bin/python3")
+
+
+def python_fault(device: Device, python: str) -> str | None:
+    """Why this Python is none for the service, None when it is one: root may start it (`not_trusted` otherwise,
+    `foreign_python`, asked first) and it has what the service needs (`UPDATE_PYTHON_CHECK`, `plan_cause`)."""
+    home = Path(device.env["AGENT_RUNNER_HOME"])
+    if not device.system.foreign_python(python, home, device.system.admin()):
+        return "not_trusted"
+    done = device.system.run([python, "-I", "-c", UPDATE_PYTHON_CHECK])
+    return None if done.returncode == 0 else plan_cause(done)
+
+
+def prove_python(device: Device, python: str) -> None:
+    """Red `update_python` for a Python that is none for the service, after the line that says why."""
+    fault = python_fault(device, python)
+    if fault is not None:
+        device.system.out(f"release.host update_python_output {fault}")
+        raise Red("update_python", EXIT_IMAGES)
+
+
+def unpack(tarball: bytes, folder: Path) -> None:
+    """The files and links of a gzip tarball below `folder`, without its owners and its modes for others; anything else
+    in it, or a name or a link that leads out of `folder`, is a `TarError`. Of its own, because the filters of
+    `tarfile` are missing before Python 3.11.4 and this package takes 3.11."""
+    with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as archive:
+        for member in archive:
+            parts = (*Path(member.name).parts, *Path(member.linkname).parts)
+            if not (member.isreg() or member.issym() or member.isdir()) or any(
+                part.startswith("/") or part == ".."
+                for part in parts  # `//` stays a part of its own
+            ):
+                raise tarfile.TarError("member")
+            place = folder / member.name
+            place.parent.mkdir(parents=True, exist_ok=True)
+            content = archive.extractfile(member) if member.isreg() else None
+            if member.issym():
+                place.symlink_to(member.linkname)
+            elif content is not None:
+                place.write_bytes(content.read())
+                place.chmod(0o755 if member.mode & 0o100 else 0o644)
+                os.utime(place, (member.mtime, member.mtime))  # the compiled files beside it name this time
+
+
+def install_python(device: Device) -> bool:
+    """The service's own Python as root from its pinned build, refused unless its SHA-256 is the pin's
+    (`update_python_digest`), there in one step and writable by root alone: the archive's owners and its modes for
+    others are not taken over. Only below a directory nobody else can write (`update_python`). It is proven beside the
+    one of the same build that is there, if any; that one is replaced only once the service is stopped, and comes back
+    when the replacement fails. Whether it stopped the service."""
+    base, target = device.system.update_base, python_folder(device)
+    if not device.system.foreign_path(str(base), Path(device.env["AGENT_RUNNER_HOME"]), device.system.admin()):
+        device.system.out("release.host update_python_output not_trusted")
+        raise Red("update_python", EXIT_IMAGES)
+    url, digest = device.system.update_python
+    try:
+        tarball = device.system.fetch(url, MAX_TARBALL)
+    except Red:
+        raise Red("update_python_download", EXIT_IMAGES) from None
+    if hashlib.sha256(tarball).hexdigest() != digest:
+        raise Red("update_python_digest", EXIT_IMAGES)
+    try:
+        base.mkdir(mode=0o755, parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=base, prefix=".python.") as folder:
+            unpack(tarball, Path(folder))
+            fresh = Path(folder) / "python"
+            for place, _folders, _files in os.walk(fresh):
+                os.chmod(place, 0o755)
+            prove_python(device, str(fresh / "bin/python3"))
+            former, stopped = Path(folder) / "former", os.path.lexists(target)
+            if stopped:
+                unload_service(device)
+                target.rename(former)
+            try:
+                fresh.rename(target)
+            except OSError:
+                if os.path.lexists(former):
+                    former.rename(target)
+                raise
+    except (OSError, EOFError, tarfile.TarError, zlib.error):
+        raise Red("update_install", EXIT_IMAGES) from None
+    return stopped
+
+
+def ready_python(device: Device) -> bool:
+    """The service's Python, installed first by a release command when it is not there, does not work or the service
+    cannot trust its own files (`update_damaged`); red `update_python` when it still does not work. Whether that stopped
+    the service (`install_python`)."""
+    stopped = False
+    if not device.exact and (update_damaged(device) or python_fault(device, service_python(device)) is not None):
+        stopped = install_python(device)
+    prove_python(device, service_python(device))
+    return stopped
+
+
+def update_loaded(device: Device) -> bool | None:
+    """Whether launchd has the update service loaded; None when its answer says neither (no answer in time, a fault of
+    `launchctl`): only launchd's own "not found" is a service that is not loaded."""
+    asked = device.system.probe(["launchctl", "print", f"system/{UPDATE_LABEL}"], PROBE_S)
+    if asked.returncode == 0:
+        return True
+    absent = asked.returncode == NOT_LOADED or "Could not find service" in asked.stdout + asked.stderr
+    return False if absent else None
+
+
+def unload_service(device: Device) -> None:
+    """Stop the update service before anything of it changes, so a loaded one always is the one its LaunchDaemon on the
+    disk names, also after a run that ended half-way. launchd answers before the service is gone: unless
+    launchd says within `STOP_S` that it is not loaded, red `update_bootout`, with its files and its Python as they
+    were, and the next run tries again."""
+    # one not loaded yet is no failure
+    device.system.probe(["launchctl", "bootout", f"system/{UPDATE_LABEL}"], STEP_S)
+    until = device.system.clock() + STOP_S
+    while update_loaded(device) is not False:
+        if device.system.clock() >= until:
+            raise Red("update_bootout", EXIT_IMAGES)
+        device.system.sleep(1)
+
+
+def drop_pythons(device: Device) -> None:
+    """Remove the Pythons of earlier releases and what a run that was killed left, once the service is loaded with its
+    current one. One that cannot be removed is tried again by the next run that installs the service."""
+    base = device.system.update_base
+    for left in (*base.glob("python-*"), *base.glob(".python.*")):
+        if left != python_folder(device):
+            shutil.rmtree(left, ignore_errors=True)
+
+
 def update_plist(device: Device) -> bytes:
-    """The LaunchDaemon of the update service: root, once a minute, with a Python the runner account cannot change and
-    the environment `runner_update.py` needs (`PATH`, and `SUDO_USER` for Claude Code on the host, `System.admin`)."""
+    """The LaunchDaemon of the update service: root, once a minute, with its own Python (`service_python`) and the
+    environment `runner_update.py` needs (`PATH`, and `SUDO_USER` for Claude Code on the host, `System.admin`)."""
     env = {"PATH": update_path(device)}
     admin = device.system.admin()
     if admin and ACCOUNT.fullmatch(admin):
@@ -2569,7 +2736,7 @@ def update_plist(device: Device) -> bytes:
     return plistlib.dumps(
         {
             "Label": UPDATE_LABEL,
-            "ProgramArguments": [device.python, "-I", str(device.system.update_base / "self_update.py")],
+            "ProgramArguments": [service_python(device), "-I", str(device.system.update_base / "self_update.py")],
             "EnvironmentVariables": env,
             "StartInterval": UPDATE_EVERY_S,
             "RunAtLoad": True,
@@ -2619,7 +2786,8 @@ def update_wanted(device: Device, sha: str) -> bool:
         or update_damaged(device)
         or not same(base / "config.json", config)
         or not same(device.system.update_plist, update_plist(device))
-        or device.system.run(["launchctl", "print", f"system/{UPDATE_LABEL}"]).returncode != 0
+        or python_fault(device, service_python(device)) is not None
+        or update_loaded(device) is not True
     )
 
 
@@ -2675,9 +2843,11 @@ def update_service(device: Device, sha: str) -> str:
     """The update service of a Mac at the release (ADR-1821 section 14): `not_configured` until a release command names
     the approval keys (`RELEASE_APPROVERS`), `current` when nothing differs, else its script - downloaded as root at
     exactly this commit and refused unless its checksum is the one the commit names (`update_checksum`) -, its
-    configuration and its LaunchDaemon are written and the service is loaded. A loaded one is
-    loaded again only when the release command names the keys: a run the service started would end itself. Its new
-    script counts from its next run on, a changed LaunchDaemon from the next start of the Mac. Red is exit 4."""
+    configuration and its LaunchDaemon are written and the service is loaded. A release command first gives the service
+    its own Python when it lacks the release's or that one does not work (`ready_python`). A loaded service is stopped
+    first (`unload_service`) and loaded again only when the release command names the keys or changes the LaunchDaemon:
+    a run the service started would end itself. Its new script counts from its next run on, a LaunchDaemon such a run
+    changed from the next start of the Mac. Red is exit 4."""
     if device.systemd:
         return "not_configured"
     config = update_config(device)
@@ -2686,8 +2856,6 @@ def update_service(device: Device, sha: str) -> str:
     if not update_wanted(device, sha):
         return "current"
     home, admin = Path(device.env["AGENT_RUNNER_HOME"]), device.system.admin()
-    if not device.system.foreign_python(device.python, home, admin):
-        raise Red("update_python", EXIT_IMAGES)
     if not device.system.foreign_path(update_path(device), home, admin):
         raise Red("update_path", EXIT_IMAGES)
     try:
@@ -2697,7 +2865,10 @@ def update_service(device: Device, sha: str) -> str:
     named = release_git(device, "rev-parse", f"{sha}:{UPDATE_SCRIPT}")
     if named.returncode != 0 or named.stdout.strip() != blob_id(script):
         raise Red("update_checksum", EXIT_IMAGES)
+    stopped = ready_python(device)
     base, plist = device.system.update_base, device.system.update_plist
+    if not (device.exact or stopped) and (device.conf.approvers or not same(plist, update_plist(device))):
+        unload_service(device)
     try:
         base.mkdir(mode=0o755, parents=True, exist_ok=True)
         replace_file(base / "self_update.py", script, 0o644)
@@ -2709,11 +2880,10 @@ def update_service(device: Device, sha: str) -> str:
             (base / UPDATE_NOT_READY).unlink(missing_ok=True)
     except OSError:
         raise Red("update_install", EXIT_IMAGES) from None
-    service = f"system/{UPDATE_LABEL}"
-    if device.conf.approvers:
-        device.system.run(["launchctl", "bootout", service])  # one not loaded yet is no failure
-    if device.system.run(["launchctl", "print", service]).returncode != 0:
+    if update_loaded(device) is not True:
         device.must(["launchctl", "bootstrap", "system", str(plist)], "update_bootstrap", EXIT_IMAGES)
+    if not device.exact:
+        drop_pythons(device)
     return "installed"
 
 

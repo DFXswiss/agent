@@ -45,11 +45,13 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 | Hub | the hub itself, only `coordinator` (`hub_leads_pulls`, below) | none (`agent_hub.coordinator.enrol`) | `hub` |
 
 - While the switch `hub_leads_pulls` is on, the hub switches `coordinator` on for the responsible task of every open pull request in a core repository, unless a person switched it off there ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The hub leads every pull request").
+  It then drives every open pull request of the task by that pull request's own facts and in parallel ([ADR-3486](../adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
 - An agent whose pairing belongs to a session, other than the hosted orchestrator, gets `403 mode_needs_instruction`
   on the person routes for anything else.
   A mode whose `needs` are off is `409 mode_needs` with `detail.modes`; modes named together satisfy each other.
 - Switching off: `DELETE /v1/tasks/{task}/modes/{mode}` (every writer and every agent of a writer, also a session's
   agent) or `task.mode {on: false}` (any session, no quote).
+  One exception: no session switches `coordinator` off while the task has an open pull request, by neither way (`403 mode_stays_on`, `modes.routes.stays_on`; [ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A session leaves the mode on").
   Off takes effect at once: the device state no longer
   lists the mode, the driver stops at its next step boundary, the brief is gone from the session's next start or
   resume (as a session notice of a resumed conversation).
@@ -63,8 +65,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   session whose verified author is the operation's acting user (the person of the turn) is opened into memory, and
   the quote must be a part of it with white space collapsed and case folded.
   Otherwise `rejected`
-  `mode_not_instructed` ("Only a person's instruction can switch on a mode: work on without it and name in your last
-  answer, as a remaining point, that a person switches it on in the task page."; ADR-2194: the session asks no question
+  `mode_not_instructed` ("Only a person's instruction can switch on a mode: work on without it and say in your last
+  answer that it stayed off."; ADR-2194: the session asks no question
   for it).
   A child
   session, a turn of several persons, an unreadable prompt and a turn of text typed into the session's window
@@ -80,7 +82,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   accepts it only for an `accepted`/`executing` `task.mode` of that task registered by the calling device; switching
   on needs the operation's `triggered_by` to hold `wg:write` (`403`), who becomes `chosen_by`.
   Refusals become the
-  operation's error (`not_found`, `rights_denied`, `mode_needs`).
+  operation's error (`not_found`, `rights_denied`, `mode_needs`); `mode_stays_on` is `rights_denied` with the text "work on" (`agent_runner.modes.executors.STAYS_ON`).
   The quote never reaches the hub.
 
 ## 4. Record, audit, visibility
@@ -98,12 +100,15 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   Its reason is one of auto-merge's reasons of a link without facts, or `not_named` (the hub cannot name the pull request).
   It names `job` and `head` on the row of every new job, also when the step stays the same, and writes one row with
   `reason` `undelivered` (with `job`, `head`) for a job that stays unconfirmed and one with `reason` `session_ended`
-  when it started a main session for a job (ADR-1417, addendum of 2026-12-21).
+  each time it started a main session for a job (ADR-1417, addendum of 2026-12-21).
+  A job that stays unconfirmed is told to the device again after 15, 45 and 105 minutes and then every 120, without a
+  further row; after one hour a resting session that did not take it ends `stopped` (`stalled`) and the task's next one
+  starts (ADR-3370).
   A `hand_back` job that stays unconfirmed gets its `undelivered` row too (ADR-1417, "The hand-back").
   The row of the job `hand_back` names `head` only where the hub keeps its pull request's head (ADR-1417, "The hand-back").
   While it waits in a step without a job it writes `reason` once per new reason or code (`checks_pending`, `checks_held`,
-  `light_missing`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, or in `checks` auto-merge's read reason with the
-  failed read; ADR-1417, addendum "Every silent wait names its reason").
+  `light_missing`, `fork_head`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, or in `checks` auto-merge's read
+  reason with the failed read; ADR-1417, addendum "Every silent wait names its reason").
   A head that adds nothing to its base waits in `observe` with the reason `no_change_yet` (ADR-1417, addendum of
   2026-12-22).
   The reason `merge_unknown` names a wait without a review job while GitHub's merge state of the head is not current,

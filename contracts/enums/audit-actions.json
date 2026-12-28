@@ -582,6 +582,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.merge_held",
+      "group": "pr"
+    },
+    {
       "action": "model.provider_outside_allowlist",
       "group": "runner"
     },
@@ -1107,6 +1111,14 @@
     },
     {
       "action": "read.platform.fleet",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.fleet_series",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.fleet_device_series",
       "group": "read"
     },
     {

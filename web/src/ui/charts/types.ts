@@ -38,6 +38,23 @@ export interface ChartProps {
    *  values below it, so two charts one below the other begin and end at the same x there too (the two charts of the
    *  subscriptions; ADR-1189 §11); absent, the small sparkline beside its label. */
   readonly fullSpark?: boolean | undefined;
+  /** The height of the plot on the wide screens in CSS pixels (a compact chart beside others, the platform overview);
+   *  absent, `HEIGHT` of the uPlot chart. The sparkline of a phone keeps its own size. */
+  readonly height?: number | undefined;
+  /** false: the wide chart draws no legend below its plot (a chart of one line whose name repeats its title, the
+   *  platform overview; the tooltip and the data table still name the line); absent, the legend. */
+  readonly legend?: boolean | undefined;
+  /** Figures of the hub per point the data table names after the series (and after `totals`), each with its own
+   *  format, without a line in the drawing (the devices behind the platform's load); absent, none. */
+  readonly columns?: readonly ChartColumn[] | undefined;
+}
+
+/** A column of the data table without a line of its own (`ChartProps.columns`): its values in the order of
+ *  `ChartData.x`, null where the hub has none (written "–"). */
+export interface ChartColumn {
+  readonly label: string;
+  readonly values: readonly (number | null)[];
+  readonly format: (value: number) => string;
 }
 
 /** The total of every point as the hub sums it, in the order of `ChartData.x`; null where the hub has none (an hour

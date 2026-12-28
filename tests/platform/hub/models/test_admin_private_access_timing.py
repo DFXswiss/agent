@@ -66,10 +66,11 @@ from tests.platform.hub.capacity.test_work_start import PATH as WORK_START
 from tests.platform.hub.capacity.test_work_start_disk import MINI_FULL, ROOMY, sized
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
+from tests.platform.hub.models.candidate_support import pin as _pin
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
 from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, _restart
-from tests.platform.hub.models.test_admin_private_access import _holds_key, _pin, _program_record
+from tests.platform.hub.models.test_admin_private_access import _holds_key, _program_record
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
@@ -460,7 +461,7 @@ def test_a_new_task_of_the_private_organization_beside_a_private_only_device_is_
 ) -> None:
     """#2397: `POST /v1/tasks` in the private organization's workgroup while the scene's other device - which acts in
     the private organization only, in none of the admin organizations - is online beside the scene's device. The
-    placement judges both candidates by the one rule of the decision (`agent_hub.scheduler.reach.admin_subscriptions`:
+    placement judges both candidates by the one rule of the decision (`agent_hub.scheduler.reach.subscriptions`:
     the rule per device, the volume bound over each device's set and the releases of the private organization and its
     admin organizations at the volume bound of 180 candidates) and places every new main session on the scene's
     device, where its decision has the source `shared` (`_each_decided_shared`); none is placed on the other device.
@@ -574,8 +575,6 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     capacity = {
         **CAPACITY,
         "vm_memory_budget_mib": 1 << 20,
-        "vm_slots_total": 4 * TRIES,
-        "vm_slots_free": 4 * TRIES,
         "memory_free_mib": int(2 * TRIES * placement.CHILD_MIB),
     }
     # the test's own work - the signed prompt events, the operation bodies, the device's heartbeat - is done before the
@@ -633,8 +632,6 @@ def test_the_placement_after_the_answer_of_the_private_organization(
     capacity = {
         **CAPACITY,
         "vm_memory_budget_mib": 1 << 20,
-        "vm_slots_total": 4 * TRIES,
-        "vm_slots_free": 4 * TRIES,
         "memory_free_mib": 1 << 20,
     }
     desk.online(keys.device, capacity)
@@ -679,7 +676,7 @@ def _followed_beside(
     """`POST /v1/tasks/{task}/prompts` to each of `tasks` (their main session stopped, so each starts a new main
     session) while the scene's other device - which acts in the private organization only - is online beside the scene's
     device: every placement has both as candidates, so `agent_hub.scheduler.load._reached` reads `PRIVATE_ORG_OF` and
-    judges them by the one rule (`reach.admin_subscriptions`). The hub's and the client's seconds of each request
+    judges them by the one rule (`reach.subscriptions`). The hub's and the client's seconds of each request
     (`_hub_each`) and the main sessions of `tasks` by device."""
     writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
     # the signed prompt events and both devices' heartbeats are made before the timed calls
@@ -759,22 +756,21 @@ def test_a_second_program_follow_up_beside_a_private_only_device_is_measured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#2397 (V6): the follow-up of the test before for a task pinned to the second program's subscription
-    (`PROGRAM_ORGS`): its placement judges both candidates by the
-    one rule and reads the records of the organizations served (`shared.admin_records`, bound and fail closed) and the
-    primary records of the private organization and the owner (`reach._PRIMARY`) - `reach._further_admin` once per
-    request. Every new main session lands on the scene's device and orders the record of the first free organization
-    (`_each_ordered`). Every one of `TRIES` requests by the hub's own measure, held to `BOUND` each."""
+    (`PROGRAM_ORGS`): its placement judges both candidates by the one rule and reads the records of the private
+    organization and of the organizations served (`reach._records`, `shared.admin_records` bound and fail closed) once
+    per request. Every new main session lands on the scene's device and orders the record of the first free
+    organization (`_each_ordered`). Every one of `TRIES` requests by the hub's own measure, held to `BOUND` each."""
     scene, record, tasks = program_ended_tasks
     judged = _judged(monkeypatch)
     further: list[int] = []
-    original = reach._further_admin
+    original = reach.subscriptions
 
     def counted(*args: Any, **options: Any) -> reach.Subscriptions:
         found = original(*args, **options)
         further.append(len(found.released))
         return found
 
-    monkeypatch.setattr(reach, "_further_admin", counted)
+    monkeypatch.setattr(reach, "subscriptions", counted)
     found, placed = _followed_beside(keys, tasks, caplog, _each_ordered(keys, record))
     figure = max(hub for hub, _client in found)
     print(

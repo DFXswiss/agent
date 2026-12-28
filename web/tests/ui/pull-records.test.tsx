@@ -8,11 +8,13 @@
 // the earlier heads folded, paged and bounded; and a new record as a line that offers to show it without moving the
 // page.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { PullRef } from '../../src/core/pulls/address';
 import type { DeepLinkHit } from '../../src/core/pulls/deeplink';
 import { pullPath } from '../../src/core/records/api';
+import { putTasks } from '../../src/core/store/slices/tasks';
 import { EARLIER_MAX, FRESH_MS, PullRecords } from '../../src/ui/records/PullRecords';
 import {
   AT,
@@ -29,6 +31,7 @@ import {
   pullAnswer,
   putTodoText,
   putVerdict,
+  putVerified,
   R1,
   R2,
   R3,
@@ -37,6 +40,7 @@ import {
   reviewRecord,
   reviewTodo,
   TASK,
+  TASK2,
   TODO1,
   TODO2,
   todoRow,
@@ -44,7 +48,7 @@ import {
   writtenAnswer,
 } from '../core/records/fixtures';
 import todosEmpty from '../core/records/contract/todos-empty.json';
-import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { held } from './task-page/kit';
 import { explained } from './explained';
@@ -193,6 +197,41 @@ describe('the records of the head', () => {
     expect(screen.getByTestId('records.counts')).toHaveTextContent('Open merge blockers: 1 · To-dos left: 0');
     expect(screen.getAllByTestId('records.review').map((item) => item.getAttribute('data-record'))).toEqual([R1]);
     expect(screen.queryByTestId('records.decision')).toBeNull();
+    expect(screen.queryByTestId('records.hold')).toBeNull();
+  });
+
+  it.each([
+    ['not_admin', 'person', 'A person merges it', 'not from an admin: the hub merges only the pull requests'],
+    ['no_checks', 'hub', 'The hub merges it once nothing is missing', 'this head has no checks'],
+    ['review2', 'hub', 'The hub merges it once nothing is missing', 'the second review is missing or found defects'],
+    ['new_code', 'hub', 'The hub merges it once nothing is missing', 'a reason this page does not know yet: new_code'],
+  ])('names why the hub does not merge outside the core repositories: %s', async (reason, by, who, words) => {
+    const t = await taskWorld();
+    t.client.on(PULL_ROUTE(t), () => {
+      throw new HubError('not_found', 404);
+    });
+    t.client.on(`${PULL_ROUTE(t)}/records`, () => ({
+      records: [],
+      next: null,
+      pull: {
+        repo: REPO.toLowerCase(),
+        number: NUMBER,
+        head_sha: HEAD,
+        task_id: TASK,
+        counts: { open_blockers: 0, todos_left: 0 },
+        created_at: AT,
+        updated_at: AT,
+        hold: { reason, merged_by: by, at: AT },
+      },
+      head_records: [reviewRecord(R1, 1, {})],
+    }));
+    features(t, { pull_records: true, pull_records_all_repositories: true });
+    show(t);
+    const hold = await screen.findByTestId('records.hold');
+    expect(hold).toHaveAttribute('data-reason', reason);
+    expect(hold).toHaveAttribute('data-merged-by', by);
+    expect(within(hold).getByTestId('records.hold.merged_by')).toHaveTextContent(who);
+    expect(within(hold).getByTestId('records.hold.reason')).toHaveTextContent(words);
   });
 
   it('keeps a pull request outside the core repositories as not kept while the switch is off', async () => {
@@ -362,6 +401,138 @@ describe('the records of the head', () => {
   });
 });
 
+describe('what the records name', () => {
+  it('names the organization of each section while several link the pull request', async () => {
+    const t = await taskWorld();
+    const other = '0190f000-0000-7000-8000-0000000000f2';
+    putVerified(t, 'org.profile', {}, { name: 'Example Labs' }, t.org);
+    t.client.on(eventsRoute(other), () => NO_EVENTS);
+    features(t, { pull_records: true });
+    show(t, [hit(t), { ...hit(t), org: other }]);
+    const sections = await screen.findAllByTestId('records.section');
+    expect(sections.map((section) => section.dataset.org)).toEqual([t.org, other]);
+    expect(screen.getAllByTestId('records.org').map((name) => name.textContent)).toEqual([
+      'Example Labs',
+      'Unnamed organization',
+    ]);
+  });
+
+  it('opens the text of a review whose task the browser knows without a link, and of no unknown one', async () => {
+    const t = await taskWorld();
+    const [known, unknown] = [TASK2, '0190f000-0000-7000-8000-000000000003'];
+    putTasks(t.store, [taskRow(t, { task_id: known }) as never]);
+    putVerdict(t, 'Nothing is left', { run: 1, task: known });
+    putVerdict(t, 'Never shown', { run: 2, task: unknown });
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({
+        head_records: [
+          reviewRecord(R1, 1, {}, { task_id: known }),
+          reviewRecord(R2, 2, {}, { task_id: unknown }),
+          reviewRecord(R3, 2, {}, { task_id: null }),
+        ],
+      }),
+    );
+    features(t, { pull_records: true });
+    show(t);
+    const [first, second] = await screen.findAllByTestId('records.review');
+    fireEvent.click(within(first!).getByTestId('records.review.summary.toggle'));
+    expect(within(first!).getByTestId('records.review.summary.text')).toHaveTextContent('Nothing is left');
+    expect(within(second!).getByTestId('records.review.sealed')).toBeVisible();
+    expect(document.body.textContent).not.toContain('Never shown');
+  });
+
+  it('says a single pass of a review, and a local CI run that passed', async () => {
+    const t = await taskWorld();
+    const record = reviewRecord(R1, 1, {});
+    const local_ci = {
+      base_sha: 'e'.repeat(40),
+      ran_at: AT,
+      runner_version: 47,
+      private: true,
+      omitted: null,
+      passed: true,
+      counts: { pass: 2, fail: 0, error: 0, timeout: 0, not_applicable: 0 },
+      jobs: ['ruff', 'pytest-unit'].map((id) => ({
+        id,
+        result: 'pass',
+        exit_code: 0,
+        duration_ms: 4200,
+        timeout_ms: 600000,
+      })),
+    };
+    const head_records = [
+      { ...record, review: { ...record.review, passes: 1 } },
+      otherRecord(R3, 'local_ci', { local_ci }),
+    ];
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records }));
+    features(t, { pull_records: true });
+    show(t);
+    expect((await screen.findByTestId('records.review.passes')).textContent).toBe('1 complete pass');
+    expect(screen.getByTestId('records.record.local_ci')).toHaveTextContent(
+      'Passed · 2 jobs: 2 passed, 0 failed, 0 not applicable',
+    );
+  });
+
+  it('says what a notice reports, with the person it waits for where the hub names one', async () => {
+    const t = await taskWorld();
+    const notice = (id: string, codes: string[], login: string | null) => otherRecord(id, 'notice', { codes, login });
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({
+        head_records: [
+          notice(R1, ['finished', 'waits_for_person'], 'example-person'),
+          notice(R2, ['waits_for_person'], null),
+        ],
+      }),
+    );
+    features(t, { pull_records: true });
+    show(t);
+    const words = await screen.findAllByTestId('records.record.codes');
+    expect(words.map((one) => one.textContent)).toEqual([
+      ' · Process finished at this head · Waits for example-person',
+      ' · Waits for a person',
+    ]);
+  });
+
+  it('names a linked task by the number the browser knows', async () => {
+    const t = await taskWorld();
+    putTasks(t.store, [taskRow(t, { task_id: TASK, number: 17 }) as never]);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosEmpty);
+    features(t, { task_todos: true });
+    show(t);
+    expect(await screen.findByTestId('records.task.link')).toHaveTextContent('Task #17');
+  });
+
+  it('shows no answer for the pull request the page has left', async () => {
+    const t = await taskWorld();
+    const next: PullRef = { repo: REPO, number: NUMBER + 1 };
+    const slow = held<unknown>();
+    t.client.on(PULL_ROUTE(t), () => slow.promise);
+    t.client.on(`GET ${pullPath(t.org, next)}`, () => ({
+      ...pullAnswer({ head_records: [reviewRecord(R2, 1, {}, { number: next.number })] }),
+      number: next.number,
+    }));
+    for (const scope of [t.org, t.wg]) t.client.on(eventsRoute(scope), () => NO_EVENTS);
+    features(t, { pull_records: true });
+    const hits = [hit(t)];
+    function Page() {
+      const [pull, setPull] = useState(PULL);
+      return (
+        <>
+          <button type="button" onClick={() => setPull(next)}>
+            Next
+          </button>
+          <PullRecords pull={pull} hits={hits} />
+        </>
+      );
+    }
+    mount(t, [{ path: '/', element: <Page /> }], '/');
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByTestId('records.review')).toHaveAttribute('data-record', R2);
+    await act(async () => slow.resolve(pullAnswer({ head_records: [reviewRecord(R1, 1, {})] })));
+    expect(screen.getByTestId('records.review')).toHaveAttribute('data-record', R2);
+  });
+});
+
 describe('the stored decision', () => {
   it('words a stored merge as the pull request rules passing, never as "can merge"', async () => {
     const t = await taskWorld();
@@ -481,6 +652,70 @@ describe('the tasks and their to-dos', () => {
       head_sha: HEAD,
     });
     expect(t.client.of(PULL_ROUTE(t))).toHaveLength(1);
+  });
+
+  it('keeps the text, the sending and the refusal of a new to-do while its list is folded', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosEmpty);
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.wg, scope_seq: 900 }] }));
+    const answer = held<void>();
+    t.client.on(`POST /v1/tasks/${TASK}/todos`, async () => {
+      await answer.promise;
+      throw new HubError('quota_exceeded', 413, { reason: 'open_todos_limit' });
+    });
+    features(t, { task_todos: true });
+    show(t);
+    const toggle = await screen.findByTestId('todos.folded.toggle');
+    const fold = () => {
+      fireEvent.click(toggle);
+      expect(screen.queryByTestId('todos.add')).toBeNull();
+      fireEvent.click(toggle);
+    };
+    fireEvent.click(toggle);
+    fireEvent.change(screen.getByTestId('todos.add.text'), { target: { value: 'One more' } });
+    fold();
+    expect(screen.getByTestId('todos.add.text')).toHaveValue('One more');
+    fireEvent.click(screen.getByTestId('todos.add.submit'));
+    fold();
+    // still on its way: a second send is not possible
+    expect(screen.getByTestId('todos.add.submit')).toBeDisabled();
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/todos`)).toHaveLength(1));
+    // the refusal comes while the list is folded, and stands there with the text when it is opened again
+    fireEvent.click(toggle);
+    await act(async () => answer.resolve());
+    fireEvent.click(toggle);
+    expect(await screen.findByTestId('todos.add.error')).toHaveTextContent('The task already has 200 open to-dos.');
+    expect(screen.getByTestId('todos.add.text')).toHaveValue('One more');
+    expect(screen.getByTestId('todos.add.submit')).toBeEnabled();
+  });
+
+  it('keeps a text written while the to-do before it is still being added, also after folding the list', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosEmpty);
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.wg, scope_seq: 900 }] }));
+    const answer = held<void>();
+    t.client.on(`POST /v1/tasks/${TASK}/todos`, async (body) => {
+      await answer.promise;
+      return writtenAnswer(todoRow((body as { todo_id: string }).todo_id, 1, { created_by: t.me.id }), 1);
+    });
+    features(t, { task_todos: true });
+    show(t);
+    const toggle = await screen.findByTestId('todos.folded.toggle');
+    fireEvent.click(toggle);
+    fireEvent.change(screen.getByTestId('todos.add.text'), { target: { value: 'The first' } });
+    fireEvent.click(screen.getByTestId('todos.add.submit'));
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    fireEvent.change(screen.getByTestId('todos.add.text'), { target: { value: 'The second' } });
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/todos`)).toHaveLength(1));
+    await act(async () => answer.resolve());
+    await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(1));
+    expect(screen.getByTestId('todos.text')).toHaveTextContent('The first');
+    expect(screen.getByTestId('todos.add.text')).toHaveValue('The second');
+    // sent without a change meanwhile, the field is empty again
+    fireEvent.click(screen.getByTestId('todos.add.submit'));
+    await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(2));
+    expect(screen.getByTestId('todos.add.text')).toHaveValue('');
   });
 
   it('shows ten linked tasks and leads to the full list of every link for the others', async () => {

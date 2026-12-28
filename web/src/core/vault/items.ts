@@ -499,7 +499,17 @@ export async function loadVault(context: RequestsContext, collection: Collection
   return entriesOf(context, collection, await listItems(context, collection));
 }
 
-async function entriesOf(context: RequestsContext, collection: Collection, items: Meta[]): Promise<VaultEntry[]> {
+/** One item, opened and checked (`GET /v1/vault/items/{id}`). */
+export async function readVaultItem(context: RequestsContext, id: string): Promise<VaultEntry> {
+  const meta = await fetchItem(context, id);
+  return (await entriesOf(context, meta, [meta]))[0]!;
+}
+
+async function entriesOf(
+  context: RequestsContext,
+  collection: Pick<Collection, 'scope'>,
+  items: Meta[],
+): Promise<VaultEntry[]> {
   const keys = items.length === 0 ? { cred: [] } : await openers(context, collection);
   const entries: VaultEntry[] = [];
   for (const meta of items) {

@@ -3,17 +3,18 @@ at a volume like production's - `GET /v1/me/subscriptions/summary` (without a co
 24 hours in its variant) and `GET /v1/me/attention/summary` (the tile "Needs a decision"), both of which read the
 caller's own subscription login of the second agent program while `multi_agent` is on
 (`agent_hub.subscriptions.summary.program_rows`) - and so do that read's own statements (`store.family_records`, one
-joined read of the records and their readings, the hub's verdict of the record, `verdict.verdicts`, and `program_rows`
-with that verdict and the limits of the family's key). Also the device's push of a reading of the
+joined read of the records, their readings and their needs, the hub's verdict of the record, `verdict.verdicts`, and
+`program_rows` with that verdict and the limits of the family's key). Also the device's push of a reading of the
 second program's login (`POST /v1/device/outbox`, `quota` with `family`, with windows and `unavailable`), which with
-this change keeps a sample of it (`history.record_family_reading`, timed on its own as well).
+this change keeps a sample of it (`history.record_family_reading`, timed on its own as well), and its push of what a
+login of either program needs (`quota` with `subscription_id`, with `need` and without).
 
 The volume is the one of `test_program_limits_timing.volume` (many sessions of many owners, most of them ended, a long
 log of decisions, limits and observations, the history under the writer's keys of both programs) plus stored records of
-other owners of both programs (`hub.credential`), a reading kept for each of them (`hub.subscription_quota`), the
-samples of `SAMPLED` of them over `SAMPLE_DAYS` days and the writer's own records of both programs with their readings
-and 90 days of samples (`hub.subscription_sample`). It is an estimate of production's: no production row was
-read.
+other owners of both programs (`hub.credential`), a reading and a need kept for each of them (`hub.subscription_quota`,
+`hub.subscription_need`), the samples of `SAMPLED` of them over `SAMPLE_DAYS` days and the writer's own records of both
+programs with their readings, their needs and 90 days of samples (`hub.subscription_sample`). It is an estimate of
+production's: no production row was read.
 
 Every call is timed, the first one of each route and query included: the summary's first request is the first the
 hub answers on that route, and the first of each query writes the read log's first row of its key. The test client's
@@ -32,6 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -76,6 +78,12 @@ FROM hub.credential c WHERE c.kind IN ('claude_subscription', 'openai_subscripti
 ON CONFLICT (credential_id) DO NOTHING
 """
 """A reading kept for every subscription record of the other owners: the table the joined read probes."""
+_NEEDS = """
+INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)
+SELECT c.id, c.owner_id, 'token_refused', 'manual', %(now)s - interval '1 hour', %(now)s - interval '1 hour', %(device)s
+FROM hub.credential c WHERE c.kind IN ('claude_subscription', 'openai_subscription')
+"""
+"""A need of every subscription record, the writer's of both programs included: the other table that read joins."""
 _WRITER_READING = """
 INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)
 VALUES (%(id)s, %(writer)s, %(windows)s, false, %(now)s, %(device)s)
@@ -144,6 +152,7 @@ def _bulk(keys: Keys, owner: psycopg.Connection[Any], session: str, values: dict
     with keys.hub.pool.connection() as connection, connection.transaction():
         clone(connection, "credential", PROGRAM, CREDENTIALS, _RECORD)
         connection.execute(_READINGS, values)
+        connection.execute(_NEEDS, values)
         newest = bucket_start(clock) - timedelta(minutes=5)
         sample: dict[str, Any] = {
             "reading": Jsonb(
@@ -170,7 +179,7 @@ def _bulk(keys: Keys, owner: psycopg.Connection[Any], session: str, values: dict
             "writer": writer.id,
         }
         connection.execute(_SAMPLES.format(which="owner_id = %(writer)s"), own)
-    owner.execute("ANALYZE hub.credential, hub.subscription_quota, hub.subscription_sample")
+    owner.execute("ANALYZE hub.credential, hub.subscription_quota, hub.subscription_need, hub.subscription_sample")
 
 
 def _get(actor: Any, path: str, **params: str) -> Any:
@@ -185,7 +194,7 @@ def estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase)
     (`tests/platform/hub/statement_budget.py`): they are the test's own SQL, reported with the test, not hub work."""
     _estate(keys, owner)
     # the seed's checkpoints and autovacuum before the first timed call
-    quiet(migrated_db, *SEEDED, "hub.subscription_quota", "hub.subscription_sample")
+    quiet(migrated_db, *SEEDED, "hub.subscription_quota", "hub.subscription_need", "hub.subscription_sample")
 
 
 @pytest.mark.timing
@@ -210,11 +219,17 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
     figures = {
         f"GET {SUMMARY}": _slowest(lambda: answers.append(_get(writer, SUMMARY))),
         f"GET {SUMMARY} (24 h course, variant general)": _slowest(lambda: _get(writer, SUMMARY, **course)),
+        # the one list of both providers (PR-3381)
+        f"GET {SUMMARY}?list=one": _slowest(lambda: answers.append(_get(writer, SUMMARY, list="one"))),
+        f"GET {SUMMARY}?list=one (24 h course, variant general)": _slowest(
+            lambda: _get(writer, SUMMARY, list="one", **course)
+        ),
         f"GET {ATTENTION}": _slowest(lambda: _get(writer, ATTENTION)),
     }
     keys_of = [item["key"] for item in answers[0]["general"]["subscriptions"]]
     # the second program's login is a row only where the source reads it
     assert keys_of == ([PRIMARY] if BEFORE else [PRIMARY, PROGRAM]), keys_of
+    assert {item["key"] for item in answers[-1]["general"]["subscriptions"]} == {PRIMARY, PROGRAM}
     figures.update(_pushes(keys, monkeypatch))
     if not BEFORE:  # this change's own statements (module docstring)
         figures.update(_after_only(keys))
@@ -243,7 +258,6 @@ def _pushes(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[float
     announces the measurement before each push, outside the measure (`test_program_quota_timing.py` does the same)."""
     meter = keys.bill.meter
     writer = meter.scene.writer.id
-    meter.desk.online(meter.low)
     as_central(keys, monkeypatch, meter.low)
     start = keys.hub.clock() - timedelta(minutes=1)
     later = format_time(keys.hub.clock() + timedelta(hours=2))
@@ -261,7 +275,20 @@ def _pushes(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[float
             body["windows"] = [window("five_hour", 40, later)]
         assert meter.status("quota", body, meter.low) == ("ok", None)
 
+    def report(record: str, need: dict[str, str] | None) -> None:
+        body: dict[str, Any] = {
+            "owner_id": writer,
+            "subscription_id": record,
+            "unavailable": True,
+            "fetched_at": format_time(start + timedelta(milliseconds=next(sent))),
+            **({} if need is None else {"need": need}),
+        }
+        assert meter.status("quota", body, meter.low) == ("ok", None)
+
     def announced() -> None:
+        # online before every push, as a device that sends heartbeats is: each push moves the hub's clock, and all of
+        # them together move it past the hub's online window
+        meter.desk.online(meter.low)
         announce(keys, meter.low)
 
     made = _samples(keys)
@@ -269,6 +296,11 @@ def _pushes(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[float
         "POST /v1/device/outbox (quota with family, windows)": _slowest_prepared(announced, lambda: push(False)),
         "POST /v1/device/outbox (quota with family, unavailable)": _slowest_prepared(announced, lambda: push(True)),
     }
+    wanted = {"cause": "renewal_failed", "blocker": "manual"}
+    for name, record in (("first", PRIMARY), ("second", PROGRAM)):  # a login of either program needs its owner
+        for what, need in (("a need", wanted), ("no need", None)):
+            label = f"POST /v1/device/outbox (quota of the {name} program's record by ID, {what})"
+            figures[label] = _slowest_prepared(announced, partial(report, record, need))
     # the readings of one minute share one bucket: this change keeps one sample of them, the base none
     assert _samples(keys) - made == (0 if BEFORE else 1), _samples(keys) - made
     return figures

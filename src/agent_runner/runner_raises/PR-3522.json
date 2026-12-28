@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner binds the one renewal after a refused token to the record instead of the version of its login, loses that mark at a restart, and never renews a person's own login of the first program; this one keeps it per version and renews both programs' logins alike."}

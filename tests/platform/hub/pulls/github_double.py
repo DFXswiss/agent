@@ -276,7 +276,8 @@ class GitHub:
                 branch, _, path = variables[f"entries{index}"].removeprefix("refs/heads/").partition(":")
                 held = repo.folder(branch, path)
                 file = repo.files.get((branch, path))
-                data[f"entries{index}"] = {"oid": tree_id(held)} if held else file and {"oid": blob_id(file)}
+                oid = tree_id(held) if held else None if file is None else blob_id(file)
+                data[f"entries{index}"] = None if oid is None else {"oid": oid}
                 index += 1
             index = 0
             while f"list{index}" in variables:

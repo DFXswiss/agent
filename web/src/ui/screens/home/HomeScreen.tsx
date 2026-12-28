@@ -30,7 +30,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { FIRST_TILE, isTile, type Tile, tileList } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
-import { adminOrgIds } from '../../../core/subscriptions/orgs';
+import { adminOrgIds, orgRequests } from '../../../core/subscriptions/orgs';
 import type { WaitingPlaces } from '../../../core/subscriptions/overview-view';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
@@ -40,6 +40,7 @@ import { FullListPage } from '../../calm/FullListPage';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { Composer } from '../../composer/Composer';
 import { AnalysisButton } from '../../analysis/AnalysisButton';
 import { useAppEnv } from '../../shell/context';
@@ -156,12 +157,20 @@ export function HomeScreen() {
   const writable = writableWorkgroups(state, userId);
   const wg = chosen !== null && writable.includes(chosen) ? chosen : writable[0];
   const wgName = (id: string) => workgroupLabel(t, directory, state, id);
+  const use = () => {
+    if (empty) setUsed(true);
+  };
   const compose = (
     <section
       className="flex flex-col gap-2"
       // a change of any control of the composer while it stands open by itself: the person uses it (`used`)
-      onChange={() => {
-        if (empty) setUsed(true);
+      onChange={use}
+      // a searched choice (`PickerSelect`) is made by a click or a key, without a change event
+      onClick={(event) => {
+        if ((event.target as Element).closest('[role="option"]') !== null) use();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && (event.target as Element).getAttribute('role') === 'combobox') use();
       }}
       data-testid="attention.compose"
     >
@@ -173,19 +182,15 @@ export function HomeScreen() {
             <label htmlFor={selectId} className="sr-only">
               {t('home.wg.label')}
             </label>
-            <select
+            <PickerSelect
               id={selectId}
               className="min-h-11 rounded border border-gray-300 px-2"
+              options={writable.map((id) => ({ value: id, label: wgName(id) }))}
               value={wg}
-              onChange={(event) => setChosen(event.target.value)}
-              data-testid="home.wg"
-            >
-              {writable.map((id) => (
-                <option key={id} value={id}>
-                  {wgName(id)}
-                </option>
-              ))}
-            </select>
+              onChange={setChosen}
+              testId="home.wg"
+              overlay
+            />
             {!empty && (
               <button
                 type="button"
@@ -282,8 +287,9 @@ export function HomeScreen() {
  * of the situation's tasks here (nothing while the counters are unknown). The other organizations with tasks of it
  * stand in the overview's own list (`ElsewhereList`). For "Needs a decision" the link to the user's subscriptions that
  * need their owner with the hub's number of them, and the one to those of the organizations that need the user as their
- * admin (`waiting`, each number the hub's own). While one of the two is not known (its read failed, or an older hub
- * names none) and the tile counts some (`requests`), the plain way there stands without a number.
+ * admin (`waiting`, each number the hub's own; the latter only for such an admin, `orgRequests`). While one of the two
+ * is not known (its read failed, or an older hub names none) and the tile counts some (`requests`), the plain way there
+ * stands without a number.
  */
 function SituationScope({
   org,
@@ -306,7 +312,7 @@ function SituationScope({
 }) {
   const { t, locale } = useI18n();
   const across = useAcross();
-  const { line, here } = tileScope(t, locale, show, org, across, true);
+  const { line, here } = tileScope(t, locale, show, org, across);
   const text = line ?? (here === null ? null : t('mainagent.situation.here', { count: formatNumber(here, locale) }));
   const { own, orgs } = show === 'decision' ? waiting : { own: 0, orgs: 0 };
   const some = requests > 0;
@@ -385,12 +391,13 @@ function SituationPage({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const across = useStore((store) => store.attention.across, app.store);
   const admin = useStore((store) => adminOrgIds(store).length > 0, app.store);
+  const orgs = useStore(orgRequests, app.store);
   // the open deploy requests that lead "Needs a decision" (ADR-849 section 7), as `DeployApprovalList` read them
   const [deploys, setDeploys] = useState(0);
   // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
   // summary, the token files of an operator (`withFiles`)
   const subscriptions = useSubscriptions();
-  const summary = useSummary(subscriptions.rows, null, null, true, subscriptions.error);
+  const summary = useSummary(subscriptions.rows, null, null, subscriptions.error);
   const owned = useMemo(
     () => (subscriptions.rows === null ? null : withFiles(subscriptions.rows, summary.summary)),
     [subscriptions.rows, summary.summary],
@@ -430,7 +437,6 @@ function SituationPage({ org }: { readonly org: string }) {
             org={org}
             show={show}
             onShow={choose}
-            by="situation"
             onBy={(by) => {
               if (by === 'person') navigate(`/o/${encodeURIComponent(org)}/people`);
             }}
@@ -443,7 +449,8 @@ function SituationPage({ org }: { readonly org: string }) {
             waiting={{
               // the number of an earlier read is not the one of now, neither to count them nor to say that none waits
               own: summary.failed ? null : (summary.summary?.requests ?? null),
-              orgs: across?.org_subscription_requests ?? null,
+              // the hub's number for an admin alone, and only while its newest read is there
+              orgs,
             }}
             requests={requests}
             admin={admin}

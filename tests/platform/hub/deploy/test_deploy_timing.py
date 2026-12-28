@@ -153,6 +153,11 @@ def test_every_route_of_the_deploy_targets_and_the_mailbox_stays_below_100_ms(
                 f"/v1/deploy-targets/{target}/entries", params={"after": str(OWN - 60), "limit": "50"}
             )
         ),
+        "GET /v1/deploy-targets/{id}/entries (newest first)": lambda: ok(
+            scene.reader.browser.get(
+                f"/v1/deploy-targets/{target}/entries", params={"before": str(2**53 - 1), "limit": "50"}
+            )
+        ),
     }
     timed.resets = {
         "POST /v1/workgroups/{wg}/deploy-targets": create_reset,

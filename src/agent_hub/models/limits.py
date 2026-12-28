@@ -182,7 +182,7 @@ session has an order without an access, which neither of them finds.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -350,14 +350,23 @@ the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATI
 
 def active(connection: Connection, keys: Iterable[str], now: datetime) -> dict[str, list[Limit]]:
     """The limits of `keys` that hold at `now` (module docstring), oldest first per key."""
+    return active_sent(connection, keys, now)()
+
+
+def active_sent(connection: Connection, keys: Iterable[str], now: datetime) -> Callable[[], dict[str, list[Limit]]]:
+    """`active` in two steps, as `rate_limited_sent`: its statement is sent now, the call of the result reads it."""
     wanted = sorted(set(keys))
-    found: dict[str, list[Limit]] = {}
     if not wanted:
+        return dict
+    answer = connection.execute(_ACTIVE, {"keys": wanted, "now": now, "record": RECORD_RE.pattern})
+
+    def read() -> dict[str, list[Limit]]:
+        found: dict[str, list[Limit]] = {}
+        for key, kind, at, until, model, device, session in answer.fetchall():
+            found.setdefault(key, []).append(Limit(key, kind, at, until, model, device, session))
         return found
-    values = {"keys": wanted, "now": now, "record": RECORD_RE.pattern}
-    for key, kind, at, until, model, device, session in connection.execute(_ACTIVE, values).fetchall():
-        found.setdefault(key, []).append(Limit(key, kind, at, until, model, device, session))
-    return found
+
+    return read
 
 
 def state(found: Sequence[Limit]) -> Limit | None:
@@ -379,6 +388,15 @@ def states_in(held: dict[str, list[Limit]]) -> dict[str, Limit]:
     """`states` over the limits that hold, as `active` reads them (one read serves the states and the marks)."""
     found = {key: state(limits) for key, limits in held.items()}
     return {key: limit for key, limit in found.items() if limit is not None}
+
+
+def states_of(connection: Connection, keys: Mapping[str, Sequence[str]], now: datetime) -> dict[str, Limit]:
+    """`state` of each subscription of `keys` over the limits of every access key it is kept under (one read for all of
+    them): a record of an organization under its ID, the primary one of a further program under the family's key of the
+    organization as well (`own_key` with the family), as the access decision joins them."""
+    held = active(connection, [key for named in keys.values() for key in named], now)
+    found = {name: state([limit for key in named for limit in held.get(key, [])]) for name, named in keys.items()}
+    return {name: limit for name, limit in found.items() if limit is not None}
 
 
 def of(connection: Connection, key: str, now: datetime) -> Limit | None:
@@ -967,11 +985,17 @@ def probation(connection: Connection, keys: Iterable[str], now: datetime) -> dic
     A later block needs no clause of its own: while it holds the record is `blocked` (which wins over a deferral), and
     once a reading or an answered request ended it, its end is the newer one; a block of an older version is no fact
     about the current one."""
+    return probation_sent(connection, keys, now)()
+
+
+def probation_sent(connection: Connection, keys: Iterable[str], now: datetime) -> Callable[[], dict[str, datetime]]:
+    """`probation` in two steps, as `rate_limited_sent`: its statement is sent now, the call of the result reads it."""
     wanted = sorted({key for key in keys if RECORD_RE.fullmatch(key)})
     if not wanted:
-        return {}
+        return dict
     values = {"keys": wanted, "now": now, "within": CONFIRMED_WITHIN, "record": RECORD_RE.pattern}
-    return {row[0]: row[1] for row in connection.execute(_PROBATION, values).fetchall()}
+    answer = connection.execute(_PROBATION, values)
+    return lambda: {row[0]: row[1] for row in answer.fetchall()}
 
 
 def _proven(

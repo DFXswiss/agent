@@ -53,8 +53,6 @@ const FIGURE_ROWS = figures.devices as unknown as readonly HubDevice[];
 const CAPACITY: Capacity = {
   vm_memory_budget_mib: 8192,
   vm_memory_used_mib: 0,
-  vm_slots_total: 8,
-  vm_slots_free: 6,
   pool_ready: 1,
 };
 
@@ -63,7 +61,6 @@ const FIGURES = {
   capacity_reasons: [],
   memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
   load: null,
-  session_limit: null,
 } as const;
 
 /** The retirement mark of a device a platform operator retired (ADR-1006). */
@@ -171,21 +168,20 @@ describe('labels, the command and capacity', () => {
     expect(capacityDetails({ capacity: CAPACITY })).toEqual([]);
     const full = {
       ...CAPACITY,
-      vms_max: 0,
       cpus: 8,
       memory_total_mib: 16384,
       disk_free_mib: -1,
       vms_running: 2,
       sessions_active: 3,
-      sessions_per_vm: 16,
     } as Capacity;
     expect(capacityDetails({ capacity: full })).toEqual([
       ['cpus', 8],
       ['vms_running', 2],
       ['sessions_active', 3],
-      ['sessions_per_vm', 16],
-      ['vms_max', 0],
     ]);
+    // the VM counters of an older hub are no detail: a device has no number of VM places (VM-SLOTS)
+    const older = { ...full, vm_slots_total: 8, vm_slots_free: 7, sessions_per_vm: 16, vms_max: 0 } as Capacity;
+    expect(capacityDetails({ capacity: older })).toEqual(capacityDetails({ capacity: full }));
     // the CPU bar of the card shows the use of the whole device in percent and names no cores (ADR-819), so the
     // cores of a device with a load are a detail as well
     const [busy] = FIGURE_ROWS;
@@ -206,7 +202,6 @@ describe('labels, the command and capacity', () => {
     expect(figures).toEqual({
       memory_use: row!.memory_use,
       load: row!.load,
-      session_limit: null,
     });
     expect(row!.load).toEqual({
       score_pct: 100,
@@ -234,12 +229,11 @@ describe('labels, the command and capacity', () => {
       { load: { ...row!.load, fresh: 1 } },
       { load: [] },
       { load: undefined },
-      { session_limit: 0 },
-      { session_limit: undefined },
     ]) {
       expect(capacityFigures({ ...record, ...broken }), JSON.stringify(broken)).toBeNull();
     }
-    expect(capacityFigures({ ...record, session_limit: 16 })!.session_limit).toBe(16);
+    // the session limit of an older hub is read over
+    expect(capacityFigures({ ...record, session_limit: 16 })).toEqual(figures);
     // a device that never reported a measurement: null; the figures of a score the hub cannot read: null each
     expect(capacityFigures({ ...record, load: null })!.load).toBeNull();
     const bare = { ...row!.load, cpu_pct: null, memory_pct: null };
@@ -302,7 +296,11 @@ describe('labels, the command and capacity', () => {
     // the reason `cpu` ended with E-71: a hub that still names it is read without it
     expect(capacityReasons(['cpu', 'queued'])).toEqual(['queued']);
     expect(hostShort(['memory', 'promised'])).toBe(true);
-    expect(hostShort(['slots'])).toBe(true);
+    // a runner that reports no free memory: nobody knows whether the host is short, so amber
+    expect(capacityReasons(['unreported'])).toEqual(['unreported']);
+    expect(hostShort(['unreported'])).toBe(false);
+    // the reason `slots` ended with VM-SLOTS: a hub that still names it is read without it
+    expect(capacityReasons(['slots'])).toEqual([]);
   });
 });
 

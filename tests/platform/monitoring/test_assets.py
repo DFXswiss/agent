@@ -37,6 +37,7 @@ LABELS = {
     "event",
     "method", "statement", "sql",  # the durations of hub requests and statements (08 section 3.1, ADR-1191)
     "hook", "reason", "closed_by",  # the ledger of GitHub's deliveries (08 section 2, ADR-2032 S1)
+    "mode", "mountpoint",  # node_exporter's CPU and disk of the host (contracts/changes/VM-SLOTS.md)
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -236,7 +237,7 @@ def rules(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def spec_metrics() -> set[str]:
-    """The metric names of the table of 08 section 3 (`/ _suffix` shorthands expanded, ADR-042 applied)."""
+    """The metric names of the table of 08 section 3 (`/ _suffix` shorthands expanded)."""
     text = SPEC.read_text(encoding="utf-8")
     section = text[text.index("## 3. Sink A") : text.index("## 4. Sink B")]
     names: set[str] = set()
@@ -253,8 +254,6 @@ def spec_metrics() -> set[str]:
                 name = "_".join(parts[: len(parts) - token.count("_")]) + token
             names.add(name)
             previous = name
-    names.discard("agent_runner_device_vm_slots_total")
-    names.add("agent_runner_device_vm_slots")
     return names
 
 
@@ -302,7 +301,7 @@ def test_dashboards_cover_the_levels_of_section_5() -> None:
         return set().union(*(assets.metric_names(q) for q in assets.dashboard_queries(assets.dashboard(uid))))
 
     assert {
-        "agent_runner_device_vm_slots", "agent_runner_device_vm_slots_free", "agent_runner_device_pool_ready",
+        "agent_runner_device_pool_ready",
         "agent_runner_device_vm_memory_budget_bytes", "agent_runner_device_vm_memory_used_bytes",
         "agent_runner_vm_state", "agent_runner_device_outbox_backlog", "agent_runner_device_hub_connected",
         "agent_runner_device_sync_fatal", "agent_runner_device_capacity_low",
@@ -324,6 +323,16 @@ def test_dashboards_cover_the_levels_of_section_5() -> None:
     } <= metrics("agent-platform-sessions")  # fmt: skip
     vm_var = next(v for v in assets.dashboard("agent-platform-vms")["templating"]["list"] if v["name"] == "vm")
     assert vm_var["query"] == 'label_values(agent_runner_vm_state{server=~"$server"}, vm)'
+
+
+def test_the_devices_dashboard_shows_free_ram_cpu_and_disk_and_no_number_of_vms() -> None:
+    """contracts/changes/VM-SLOTS.md: a device's room is its RAM, CPU and disk."""
+    data = assets.dashboard("agent-platform-devices")
+    shown = {panel["title"]: " ".join(target["expr"] for target in panel["targets"]) for panel in data["panels"]}
+    assert "agent_runner_device_vm_memory_budget_bytes" in shown["Free RAM for VMs"]
+    assert "node_cpu_seconds_total" in shown["Idle CPU cores"]
+    assert "node_filesystem_avail_bytes" in shown["Free disk"]
+    assert "device_vm_slots" not in "".join(asset_queries())
 
 
 def test_dashboard_files_are_canonical_json() -> None:
@@ -651,7 +660,6 @@ def test_every_metric_used_exists_in_the_metric_table() -> None:
     assert used, "no metric found"
     assert used <= spec_metrics()
     assert used <= runner_metrics()
-    assert "agent_runner_device_vm_slots_total" not in "".join(asset_queries())  # ADR-042
 
 
 def test_every_label_used_exists() -> None:

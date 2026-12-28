@@ -36,8 +36,8 @@ In this order, before you write the first file:
 
 - When the account may only read the repository, branch, commit and push go to its fork by themselves.
   Keep naming the original repository.
-- `repo_read_only` means that no fork can be used either: finish what needs no write, then the main session records
-  an open step (`person.request`) with the reason `missing_access`; a subagent reports it to its main agent.
+- `repo_read_only` means that no fork can be used either: finish what needs no write, then say in your answer what
+  you did not do and why.
 
 ## Work on top of another pull request
 
@@ -49,7 +49,7 @@ read as true; otherwise do only the part that does not need it, and name what mu
   Name the lower one under `Depends on`, with which commits are its own and the order `after <repo>#<n>`.
 - Keep yours a draft until the lower one is merged and your branch is brought over.
   What it may not get before, and what you answer a platform job that asks for it, says the topic `reviews`.
-- Write and push your own change, then end the turn and name the wait as a remaining point: nothing wakes you.
+- Write and push your own change, then end the turn and say what it waits for: nothing wakes you.
 - After it merged, also squashed, bring the base in with `github.merge_base`, never with a rebase: take the base's
   side for the lower one's content and yours only for your own change.
   Check that the diff against the base shows only your change, and drop the `Depends on`.

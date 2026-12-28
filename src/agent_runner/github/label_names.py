@@ -28,6 +28,11 @@ module only tells what a request is, so the runner can name it to the hub (`labe
 - `adds_ci_text(method, path, text)`: the same for a body given as text (`web.request`): JSON is judged as JSON; a
   body that is no JSON, or names a key of an object twice (which one a server keeps is unknown), counts as naming `ci`
   on every such path (fail closed).
+- `names_person(labels)`, `person_text(method, path, text, query)`: the same two facts for a label `waits-for:<login>`
+  (any case, with surrounding whitespace), which no operation sets (#3317). A write request on a route that writes
+  labels (`_LABEL_ROUTE`, in any reading of the path) counts when it sends such a name as a label or as a label's name,
+  in JSON, a form or the query string; a GraphQL request when it creates or renames a label with such a name. A comment
+  or a search that mentions `waits-for:` does not count.
 """
 
 from __future__ import annotations
@@ -38,6 +43,8 @@ from collections.abc import Mapping
 from urllib.parse import parse_qsl, unquote
 
 CI = "ci"
+PERSON_PREFIX = "waits-for:"
+"""The start of a label that names who waits for whom: it stands only on agent.dfx.swiss (#3317)."""
 WRITES = frozenset({"POST", "PUT", "PATCH"})
 DECODE_ROUNDS = 8
 """Percent escapes are decoded at most this often; a path still escaped after that counts as a label path."""
@@ -45,11 +52,16 @@ DECODE_ROUNDS = 8
 _TARGETS = re.compile(r"issues|labels", re.IGNORECASE)
 """Every route that puts a label on an issue or pull request names one of them (under `/repos/{o}/{r}` and
 `/repositories/{id}` alike)."""
+_LABEL_ROUTE = re.compile(r"(?:import/)?issues|issues/[^/]+(?:/labels)?|labels(?:/.+)?", re.IGNORECASE)
+"""The REST routes below a repository that write the labels of an issue or the name of a label: a new or an imported
+issue, an issue itself, its labels, a new label and a label itself."""
 GRAPHQL = re.compile(r"graphql", re.IGNORECASE)
 """A path that names GraphQL in any reading (`readings`): the GraphQL endpoint (also of `review_once.web_facts`)."""
 _MUTATION = re.compile(r"mutation", re.IGNORECASE)
 _LABEL = re.compile(r"label|template", re.IGNORECASE)
 """A label, or an issue template, which assigns its labels (`CreateIssueInput.issueTemplate`)."""
+_LABEL_NAMED = re.compile(r"(?:create|update)label", re.IGNORECASE)
+"""The GraphQL mutations that give a label its name (`createLabel`, `updateLabel`)."""
 
 
 def is_ci(name: object) -> bool:
@@ -67,6 +79,11 @@ def names(labels: object) -> list[object]:
 def has_ci(labels: object) -> bool:
     """The label list names `ci` (`is_ci`)."""
     return any(is_ci(name) for name in names(labels))
+
+
+def names_person(labels: object) -> bool:
+    """The label list names a person to wait for (`PERSON_PREFIX`, any case, with surrounding whitespace)."""
+    return any(isinstance(name, str) and name.strip().casefold().startswith(PERSON_PREFIX) for name in names(labels))
 
 
 def _item_ci(item: object) -> bool:
@@ -269,3 +286,89 @@ def adds_ci_text(method: str, path: str, text: str, query: str = "") -> bool:
     except (ValueError, RecursionError):
         body = UNREADABLE
     return adds_ci(method, path, body, query)
+
+
+def _person_label(item: object) -> bool:
+    """A label a request sends names a person to wait for: a name, a label object by its `name`, or a list of them. A
+    name is read as a whole, since a label's name may hold a comma."""
+    if isinstance(item, Mapping):
+        item = item.get("name")
+    if isinstance(item, list | tuple):
+        return any(_person_label(entry) for entry in item)
+    return isinstance(item, str) and item.strip().casefold().startswith(PERSON_PREFIX)
+
+
+def _person_nested(value: object) -> bool:
+    """Some object at any depth of `value` sends such a label under a key of `LABEL_KEYS` or `NAME_KEYS`."""
+    if isinstance(value, Mapping):
+        return any(
+            (str(key).casefold() in LABEL_KEYS | NAME_KEYS and _person_label(item)) or _person_nested(item)
+            for key, item in value.items()
+        )
+    return isinstance(value, list | tuple) and any(_person_nested(item) for item in value)
+
+
+def _person_pairs(text: str) -> bool:
+    """A query string or a form sends such a label: a key that names `label`, whose value may list names split by
+    commas, or `name` or `new_name`."""
+    return any(
+        (key.strip().casefold() in NAME_KEYS and _person_label(value))
+        or (_LABEL_KEY.search(key) and _person_label(value.split(",")))
+        for reading in readings(text)[0]
+        for key, value in params(reading)
+    )
+
+
+def _person_graphql(text: str, query: str) -> bool:
+    """A GraphQL request names such a label: a mutation that creates or renames a label (`_LABEL_NAMED`; every other one
+    takes labels by their opaque ID) with `waits-for:` in one of its texts, or in the text as sent when it does not read
+    to the end."""
+    try:
+        texts = graphql_texts(load(text) if text else None, query)
+    except (ValueError, RecursionError):
+        texts = None
+    found = " ".join([text, *readings(query)[0]] if texts is None else texts)
+    return bool(_MUTATION.search(found) and _LABEL_NAMED.search(found)) and PERSON_PREFIX in found.casefold()
+
+
+def _person_body(text: str) -> bool:
+    """The body of a request on a label path, JSON or a form, sends such a label; JSON that does not read to the end
+    counts when `waits-for:` stands anywhere in it."""
+    try:
+        body = load(text) if text else None
+    except json.JSONDecodeError:
+        return _person_pairs(text)
+    except (ValueError, RecursionError):
+        return PERSON_PREFIX in text.casefold()
+    if too_deep(body):
+        return PERSON_PREFIX in text.casefold()
+    return _person_nested(body) or (not isinstance(body, Mapping) and _person_label(body))
+
+
+def _route(path: str) -> str:
+    """What a REST path names below its repository (`/repos/{o}/{r}` or `/repositories/{id}`), without empty and dot
+    segments; empty for any other path. So no name of an owner, a repository or a file counts as a route."""
+    parts: list[str] = []
+    for part in re.split(r"[?#]", path, maxsplit=1)[0].split("/"):
+        if part == "..":
+            del parts[-1:]
+        elif part not in ("", "."):
+            parts.append(part)
+    for index, part in enumerate(parts):
+        taken = {"repos": 3, "repositories": 2}.get(part.casefold())
+        if taken is not None:
+            return "/".join(parts[index + taken :])
+    return ""
+
+
+def person_text(method: str, path: str, text: str, query: str = "") -> bool:
+    """Whether a write request sends a label `waits-for:<login>` (module docstring). Only what the request sends as a
+    label or as a label's name counts, so a comment, a text or a search that mentions `waits-for:` is none."""
+    if method.upper() not in WRITES:
+        return False
+    paths = readings(path)[0]
+    # a REST path may name GraphQL as well, in the name of its owner or repository: then both readings count
+    if any(GRAPHQL.search(reading) for reading in paths) and _person_graphql(text, query):
+        return True
+    labelled = any(_LABEL_ROUTE.fullmatch(_route(reading)) for reading in paths)
+    return labelled and (_person_pairs(query) or _person_body(text))

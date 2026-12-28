@@ -6,6 +6,8 @@ import asyncio
 import contextlib
 import dataclasses
 import gc
+import json
+import threading
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -23,6 +25,7 @@ from agent_hub.config import HubConfig
 from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool
 from agent_hub.device import decisions as device_decisions
 from agent_hub.device import state as device_state
+from agent_hub.events import notify
 from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.http.context import CurrentPrincipal
 from agent_hub.http.routing import HubRouter
@@ -37,8 +40,10 @@ from agent_hub.registry import (
     RegistryError,
     discover,
 )
+from agent_hub.stream.service import StreamService
 from tests.platform.hub.conftest import FixedClock, HubHarness, SigningKey, start_hub
 
+NO_ORG = "01a20000-0000-7000-8000-000000000001"
 ws_router = HubRouter()
 
 
@@ -141,6 +146,36 @@ def test_lifespan_opens_and_closes_its_own_pool(hub_config: HubConfig, clock: Fi
     assert ran == ["ran"]
     assert pool.closed
     assert general.closed
+
+
+def test_the_bus_sends_what_a_job_stores_while_the_hub_stops(
+    hub_config: HubConfig, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The live streams end first, then the jobs, and the bus last (HUB-07, decision 5): the notification of an event a
+    job commits in between still leaves."""
+    ids = {"org_id": NO_ORG, "scope": "org", "scope_id": NO_ORG}
+    text = json.dumps({**ids, "scope_seq": 1, "kind": "org.profile", "session": None})
+    running, closed = threading.Event(), threading.Event()
+    end_channels = StreamService.end_channels
+
+    async def ending(service: StreamService) -> None:
+        await end_channels(service)
+        closed.set()
+
+    def last(context: Any) -> None:
+        running.set()
+        assert closed.wait(30)
+        with context.pool.connection() as connection:
+            assert notify.carried(connection)
+            connection.hold([text])
+
+    monkeypatch.setattr(StreamService, "end_channels", ending)
+    app = create_app(hub_config, clock=clock, jobs=[Job("test.last", 3600, last)])
+    with psycopg.connect(**hub_config.database.connect_kwargs(), autocommit=True) as listener:
+        listener.execute(f"LISTEN {notify.CHANNEL}")
+        with TestClient(app, base_url=hub_config.public.origin):
+            assert running.wait(30)
+        assert [found.payload for found in listener.notifies(timeout=5, stop_after=1)] == [text]
 
 
 @pytest.mark.parametrize("on", [True, False])

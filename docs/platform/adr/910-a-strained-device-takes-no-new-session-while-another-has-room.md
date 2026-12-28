@@ -6,6 +6,7 @@ Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): whe
 Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-12-16, rule E-71 as changed): the order after this point is the occupancy once the device takes the work, then the score, then the devices in turn.
 Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14): "A work VM still starts on its session's device" below is today's state, an open deviation, never a rule; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end it.
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26): no free slot, pool VM or number of waiting VMs makes a device strained.
+Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): the point applies to the devices left after a running session VM the session can join was looked for, so a strained device still takes a session that joins a VM there.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no

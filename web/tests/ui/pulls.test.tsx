@@ -29,7 +29,8 @@ import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
 import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
-import { PULLS_MAX_ROWS, PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
+import { PULLS_MAX_ROWS } from '../../src/ui/pulls/LinkList';
+import { PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
 import { PullsObligationsScreen } from '../../src/ui/screens/pulls/PullsObligationsScreen';
 import { PullsPeopleScreen } from '../../src/ui/screens/pulls/PullsPeopleScreen';
 import { PullsScreen } from '../../src/ui/screens/pulls/PullsScreen';
@@ -352,6 +353,8 @@ describe('Pull requests screen', () => {
     const row = await screen.findByTestId('pulls.item');
     expect(row).toHaveAttribute('data-state', 'merged');
     expect(within(row).queryByTestId('pulls.conflict')).toBeNull();
+    // the row's menu opts in to opening above where below it would be covered (`flipUp`)
+    expect(within(row).getByTestId('pulls.actions')).toHaveAttribute('data-flips-up', 'true');
     // no device serves the workgroup: the read fails with its reason
     menu(row);
     fireEvent.click(within(row).getByTestId('pulls.recheck'));
@@ -430,6 +433,15 @@ describe('Pull requests screen', () => {
     fireEvent.submit(screen.getByTestId('pulls.filter.search').closest('form')!);
     await waitFor(() => expect(router.state.location.pathname).toBe(all));
     expect(router.state.location.hash).toBe('#q=Org%2FApp%237');
+    // "All" is no filter: it opens nothing; a search without words opens the full list as it is
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls`));
+    fireEvent(await screen.findByTestId('pulls.filter.state'), new Event('change', { bubbles: true }));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls`);
+    fireEvent.change(screen.getByTestId('pulls.filter.search'), { target: { value: '  ' } });
+    fireEvent.submit(screen.getByTestId('pulls.filter.search').closest('form')!);
+    await waitFor(() => expect(router.state.location.pathname).toBe(all));
+    expect(router.state.location.search).toBe('');
+    expect(router.state.location.hash).toBe('');
   });
 
   it('shows a reader the rows without controls', async () => {
@@ -922,16 +934,7 @@ describe('paste a pull-request address', () => {
     expect(screen.queryByTestId('pulls.link.invalid')).toBeNull();
     await waitFor(() => expect(within(screen.getByTestId('pulls.link.task')).getAllByRole('option')).toHaveLength(2));
     expect(screen.getByRole('option', { name: 'Release notes' })).toBeInTheDocument();
-    // the search over the titles narrows the choice; a chosen task stays a choice
-    const options = () => within(screen.getByTestId('pulls.link.task')).getAllByRole('option').length;
-    const search = screen.getByTestId('pulls.link.task.search');
-    fireEvent.change(search, { target: { value: 'nothing like it' } });
-    expect(options()).toBe(1);
-    fireEvent.change(search, { target: { value: 'RELEASE' } });
-    expect(options()).toBe(2);
     fireEvent.change(screen.getByTestId('pulls.link.task'), { target: { value: TASK } });
-    fireEvent.change(search, { target: { value: 'nothing like it' } });
-    expect(options()).toBe(2);
     expect(screen.getByTestId('pulls.link.task')).toHaveValue(TASK);
     fireEvent.click(submit);
     expect(await screen.findByTestId('pulls.link.invalid')).toBeInTheDocument();
@@ -2140,6 +2143,26 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(shown()).toHaveLength(PULLS_MAX_ROWS);
     expect(screen.getByTestId('pulls.all.rows')).toHaveAttribute('data-shown', String(PULLS_MAX_ROWS));
     // 150 sealed links and a window of 100 rendered rows per move take longer than the default bound in jsdom
+  }, 30_000);
+
+  it('renders at most PULLS_MAX_ROWS rows of the task tab as well (KOR-35)', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items: Record<string, unknown>[] = [];
+    for (let number = 1; number <= PULLS_MAX_ROWS + 50; number += 1)
+      items.push({ ...(await sealedRow(t, { task: TASK, ref: ref(number) })), watch: kept('clean') });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+    await waitFor(() => expect(shown().length).toBeGreaterThan(0));
+    let moves = 0;
+    while (screen.queryByTestId('pulls.list.older') !== null && moves < 10) {
+      readOn('pulls.list');
+      moves += 1;
+      expect(shown().length).toBeLessThanOrEqual(PULLS_MAX_ROWS);
+    }
+    expect(moves).toBeGreaterThan(0);
+    expect(screen.getByTestId('pulls.list')).toHaveAttribute('data-shown', String(PULLS_MAX_ROWS));
+    // as above: longer than the default bound in jsdom
   }, 30_000);
 
   it('reads every page for "Oldest first"', async () => {

@@ -3,8 +3,10 @@
 // capture in (the writable ones, the default first) – and sends it with `POST /v1/tasks` without a prompt: no agent
 // starts. The sealed request is kept while the input is unchanged, so "Capture task" after a lost answer repeats the
 // same request (same task ID). After the capture the form closes and links the new task. Once a topic is chosen the
-// form shows the topic's custom fields, and the organization's labels (ADR-455): set ones follow the capture as the
-// task's first `task.fields` (a unique text another task of the topic holds is refused before the capture).
+// form shows the topic's custom fields - at most ten at a time, beyond that they are searched and the line of the
+// chosen ones names every field that holds a value -, and the organization's labels (ADR-455): set ones follow the
+// capture as the task's first `task.fields` (a unique text another task of the topic holds is refused before the
+// capture).
 // While the hub has the feature `task_handling` on (ADR-1012, `HandlingChoice`), the form offers how the task is
 // handled, preselected with the organization's choice: "To-do only" captures it as before, with `handling: "todo"`; "One
 // session" and "Orchestrator session" send it with its first prompt (title and description) and `handling`, so its
@@ -21,6 +23,7 @@ import { Link } from 'react-router-dom';
 import {
   EMPTY_SET,
   checkUnique,
+  type FieldDef,
   inputValue,
   sameSet,
   type TaskFieldSet,
@@ -39,6 +42,9 @@ import { HandlingChoice, useHandling } from '../../composer/HandlingChoice';
 import { useStore } from '../../hooks/useStore';
 import { Info, InfoRow } from '../../calm/Info';
 import { useI18n } from '../../i18n';
+import { Picker } from '../../lists/Picker';
+import { PickerSelect } from '../../lists/PickerSelect';
+import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useWorkOn } from '../../work/hooks';
 import {
@@ -58,6 +64,38 @@ import '../../../core/i18n/lazy/tickets';
 import '../../../core/i18n/lazy/worknav';
 
 const NO_OWN: Readonly<Record<string, OwnType>> = {};
+
+/** One custom field of the chosen topic with its value in the form (a row of the shared `Picker`). */
+interface CustomField {
+  readonly def: FieldDef;
+  readonly value: RawValue;
+  readonly onChange: (value: RawValue) => void;
+  readonly disabled: boolean;
+  readonly id: string;
+}
+
+const fieldKey = (field: CustomField): string => field.def.id;
+const fieldText = (field: CustomField): string => field.def.name;
+/** The name of a field that holds a value: it stays in view while the search hides the field. */
+const fieldFilled = (field: CustomField): string | null => (field.value.length > 0 ? field.def.name : null);
+
+function CustomFieldRow({ item: { def, value, onChange, disabled, id } }: RowProps<CustomField>) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-testid="tickets.capture.field" data-field={def.id}>
+      <FieldLabel multi={def.type === 'multi'} id={id} className="text-sm">
+        {def.name}
+      </FieldLabel>
+      <FieldInput
+        def={def}
+        value={value}
+        onChange={onChange}
+        disabled={disabled}
+        id={id}
+        testId="tickets.capture.field.input"
+      />
+    </div>
+  );
+}
 
 interface Kept {
   readonly input: string;
@@ -653,24 +691,19 @@ export function CaptureForm({
             <label htmlFor={wgId} className="text-sm font-medium">
               {t('tickets.field.workgroup')}
             </label>
-            <select
+            <PickerSelect
               id={wgId}
               className={INPUT}
+              options={wgs.map((id) => ({ value: id, label: name(id) }))}
               value={wg}
               disabled={fixed}
-              onChange={(event) => {
-                setChosen(event.target.value);
+              onChange={(next) => {
+                setChosen(next);
                 // a tree lives in one workgroup: a parent of another workgroup does not fit
                 if (work.parent !== null) setWork({ ...work, parent: null });
               }}
-              data-testid="tickets.capture.wg"
-            >
-              {wgs.map((id) => (
-                <option key={id} value={id}>
-                  {name(id)}
-                </option>
-              ))}
-            </select>
+              testId="tickets.capture.wg"
+            />
           </div>
         )}
         <TicketForm
@@ -703,23 +736,29 @@ export function CaptureForm({
           </p>
         )}
         {fields.length > 0 && (
-          <fieldset className="grid grid-cols-1 gap-4 sm:grid-cols-2" data-testid="tickets.capture.custom">
+          // the rows stand in two columns; the search, the line of the filled fields and the note span both
+          <fieldset
+            className="grid grid-cols-1 gap-4 sm:grid-cols-2 [&>*]:col-span-full"
+            data-testid="tickets.capture.custom"
+          >
             <legend className="text-sm font-medium">{t('ticketing.custom.heading')}</legend>
-            {fields.map((def) => (
-              <div key={def.id} className="flex flex-col gap-1" data-testid="tickets.capture.field" data-field={def.id}>
-                <FieldLabel multi={def.type === 'multi'} id={`${wgId}-${def.id}`} className="text-sm">
-                  {def.name}
-                </FieldLabel>
-                <FieldInput
-                  def={def}
-                  value={custom[def.id] ?? rawOf(def, undefined)}
-                  onChange={(raw) => setCustom({ ...custom, [def.id]: raw })}
-                  disabled={busy}
-                  id={`${wgId}-${def.id}`}
-                  testId="tickets.capture.field.input"
-                />
-              </div>
-            ))}
+            <Picker
+              // the search belongs to the fields of one topic: another topic starts without it
+              key={shown.topic}
+              items={fields.map((def): CustomField => ({
+                def,
+                value: custom[def.id] ?? rawOf(def, undefined),
+                onChange: (raw) => setCustom({ ...custom, [def.id]: raw }),
+                disabled: busy,
+                id: `${wgId}-${def.id}`,
+              }))}
+              getKey={fieldKey}
+              text={fieldText}
+              Row={CustomFieldRow}
+              testId="tickets.capture.fields"
+              label={t('ticketing.custom.search')}
+              chosen={fieldFilled}
+            />
           </fieldset>
         )}
         {known.some((label) => !label.archived) && (

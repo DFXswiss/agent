@@ -76,6 +76,9 @@ decides
 - whenever the access of a live session must change (section 6) - of a running session and of a suspended one
   alike: every session that is not stopped or failed.
 
+*Amended 2026-12-27 by #3318: the second point holds for a child on its parent's device.
+For a child its registration places on another device the hub decides right after the answer, and for one that waits without a device in the transaction that places it (section 5).*
+
 **A resume and a continuation make no decision of their own.**
 The runner provisions the order that is current when
 the session resumes or continues (section 14, steps 3 to 5); the hub is not asked at that moment.
@@ -305,6 +308,13 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   announced it (the rule of the task's model, ADR-641 amendment 2026-12-12): such a runner gets no `child_model` and
   would start the child on another model.*
 
+  *Amended 2026-12-27 by #3318 (ADR-1191 section 4): a child the hub places on another device than its parent's starts
+  from that device's state, never from the registration's answer.
+  The hub therefore decides its access right after the answer, on the notification worker
+  (`agent_hub.models.pending`, `agent_hub.sessions.child_retry.begin`).
+  For a child that waits without a device it decides in the transaction that places it (`agent_hub.sessions.child_retry.place`).
+  The first answer names `child_access: null` for either, a repeated registration the order as it stands then, and the state of its device lists the child only once the order exists.*
+
   *Amended 2026-12-23 with the Review 2 fallback of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md):
   the model the hub decides for may differ from the request's - the hub puts the base's `review2_model` in place of
   a preferred one it cannot use -, and `child_model` then names the hub's model.
@@ -416,6 +426,8 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The `wait.until` of every order is the release plus an offset of the session's own of up to 120 s (`agent_hub.models.access.SPREAD`), derived from its ID, so the sessions of one release resume one after the other; a decision made after the release and before the session's offset keeps its waiting order.
   The release the order names for the access it leaves (`cause.former`) stays the true one.
   When a session waits while every subscription of its organization is used up as a whole or exhausted or blocked by a limit the hub keeps, every admin of the organization gets the notification `model.access_none` once per outage, with the earliest true release or none (`agent_hub.models.access.org_outage`, `agent_hub.notifications.rules.no_access_rule`).
+  Every subscription means those of both agent programs: one that is usable, of either program, is no outage, the release named is the earliest of all, and an organization that holds subscriptions of one program only is told alike.
+  A subscription of the second program counts while sessions can run on it: while the switch `multi_agent` is on, and one that is not the primary record while a device of the organization opens it.
   The hub asks it with every decision that waits and, once per organization with a waiting session, in every pass of the periodic job, in a short transaction per organization (`agent_hub.models.occasions.outage`), so an outage that shows only after the orders were made is told within a minute.
   The job asks the session's own organization; a waiting session of the hosted orchestrator, whose decision asks the organization it uses, adds nothing to the job's check of that organization: an outage there that shows later is told within a minute while one of its own sessions waits, else with the next decision that waits on its subscriptions.
   Two writers of one organization's notice take the lock of the audit chain and then the lock of that organization in turn (`agent_hub.notifications.rules.NOTICE_LOCK`), so a decision and the job never write it twice and never wait for each other in a cycle.

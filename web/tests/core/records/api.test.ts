@@ -201,6 +201,28 @@ describe('readOutside', () => {
     expect(view).toMatchObject({ headSha: HEAD, state: null, outside: true, served: true, decision: null });
     expect(view.counts).toEqual({ open_blockers: 1, todos_left: 2 });
     expect(view.head.map((row) => row.record.id)).toEqual([R1, R2, R4]);
+    expect(view.hold).toBeNull(); // an older hub names none
+  });
+
+  it('takes the hold the hub names and refuses one that is not of the contract', async () => {
+    const t = await taskWorld();
+    const hold = { reason: 'not_admin', merged_by: 'person', at: '2026-12-23T21:30:00.000Z' };
+    const answer = (value: unknown) => () => ({
+      records: [],
+      next: null,
+      pull: outsideRow({ hold: value }),
+      head_records: [],
+    });
+    t.client.on(`GET ${pullPath(t.org, REF)}/records`, answer(hold));
+    expect((await readOutside(t.context, t.org, REF)).hold).toEqual(hold);
+    for (const wrong of [
+      { ...hold, merged_by: 'admin' },
+      { ...hold, reason: 'Not a code' },
+      { ...hold, at: 'now' },
+    ]) {
+      t.client.on(`GET ${pullPath(t.org, REF)}/records`, answer(wrong));
+      expect(await rejects(readOutside(t.context, t.org, REF))).toBe('unavailable');
+    }
   });
 
   it('rejects as not found without the row and refuses a row of another pull request', async () => {
@@ -325,6 +347,11 @@ describe('readPull', () => {
     const view = await readPull(t.context, t.org, FIXTURE_REF);
     expect(view.head[0]!.record.review!.carried).toEqual(carried.head_records[0]!.review.carried);
     expect(view.carry).toEqual(pullReviewCarried.review_carry);
+    // a carry out of contract is no carry: the whole answer is refused
+    const [first, ...others] = carried.head_records;
+    const broken = { ...first!, review: { ...first!.review, carried: { ...first!.review.carried, proof: 'other' } } };
+    t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => ({ ...carried, head_records: [broken, ...others] }));
+    await expect(readPull(t.context, t.org, FIXTURE_REF)).rejects.toMatchObject({ code: 'unavailable' });
     t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => pullReviewLapsed);
     const lapsed = await readPull(t.context, t.org, FIXTURE_REF);
     expect(lapsed.head).toEqual([]);

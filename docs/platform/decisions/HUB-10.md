@@ -71,7 +71,8 @@ ADR-030 (receipts, handler chains).
     push `400`); every item body is checked when its item is processed (`outbox/bodies.py`, strict pydantic models with
     the contract patterns), so one malformed body is a poison item, not a blocked stream.
     `integer` columns cap
-    `memory_mib`, `disk_gib`, `free_vm_slots` at 2^31 - 1 (contract: 2^53 - 1).
+    `memory_mib`, `disk_gib` at 2^31 - 1 (contract: 2^53 - 1).
+    The `free_vm_slots` of an older runner is checked by the contract's bound and dropped, not stored (`contracts/changes/VM-SLOTS.md`).
 11. **Rate.**
     One push per device per 250 ms (`outbox/pacing.py`, per hub process like the pipeline's limiter),
     otherwise `429 rate_limited` with `Retry-After: 1` (the header has whole seconds); only admitted pushes count.

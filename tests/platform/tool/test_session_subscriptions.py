@@ -1,4 +1,4 @@
-"""Which Claude subscription served each session, with every detail (ADR-103 section 5; the owner's bug of 2026-12-04),
+"""Which subscription served each session, with every detail (ADR-103 section 5; the owner's bug of 2026-12-04),
 against the hub double: `session show` and `task usage` name the subscriptions that served each session (an own record
 as `subscriptions list` names it, another person's by its owner, one that does not verify with its code), the one in
 use now or `none` with the access, and the tokens no subscription holds; `subscriptions usage` lists per person every
@@ -12,14 +12,15 @@ from typing import Any
 
 import pytest
 
-from agent_platform import orgsubs, subaddresses, subscriptions
+from agent_platform import subaddresses, subscriptions
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
 from .fakes.consumption import consumption, empty
+from .fakes.onelist import FORMS
 from .fakes.sessions import add_session
 from .fakes.sessions import state_of as sessions_of
-from .fakes.subscriptions import add, state_of
+from .fakes.subscriptions import add, second, state_of
 from .hubfake import HubFake, Json, User
 from .seeding import default_wg, new_task
 from .test_orgsubs import _jwt
@@ -30,9 +31,9 @@ SPAN = {"first_at": "2026-12-04T10:00:00.000Z", "last_at": "2026-12-04T10:05:00.
 FIGURES = {"requests": 2, "input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 80, "cache_write_tokens": 5}
 
 
-def _served(record: str, owner: str, share: float, *, primary: bool = False) -> Json:
-    return {"subscription_id": record, "owner_id": owner, "primary": primary, **SPAN, **FIGURES, "tokens": 100,
-            "token_share": share}  # fmt: skip
+def _served(record: str, owner: str, share: float, *, primary: bool = False, provider: str = "claude") -> Json:
+    named = {"subscription_id": record, "owner_id": owner, "primary": primary, "provider": provider}
+    return {**named, **SPAN, **FIGURES, "tokens": 100, "token_share": share}
 
 
 def _block(access: str | None, current: Json | None, *served: Json, unattributed: int = 0) -> Json:
@@ -40,7 +41,7 @@ def _block(access: str | None, current: Json | None, *served: Json, unattributed
 
 
 def _now(entry: Json) -> Json:
-    return {key: entry[key] for key in ("subscription_id", "owner_id", "primary")}
+    return {key: entry[key] for key in ("subscription_id", "owner_id", "primary", "provider")}
 
 
 def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: HubFake, account: User) -> None:
@@ -49,7 +50,7 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     colleague = uuid7()
     task = new_task(tool, default_wg(hub, account))
     session = add_session(hub, task)
-    theirs = {**_served(uuid7(), colleague, 0.25), "address": {"sealed": None, "missing": "owner"}}
+    theirs = {**_served(uuid7(), colleague, 0.25, provider="openai"), "address": {"sealed": None, "missing": "owner"}}
     mine = _served(own, account.id, 0.5)
     odd = _served(stranger, account.id, 0.25)
     sessions_of(hub).served[session] = _block("subscription", _now(theirs), theirs, mine, odd, unattributed=40)
@@ -66,6 +67,8 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     assert found["now"] == {**now, "own": False, "name": None, "label": label, **title}
     assert "address" not in found["served"][0]
     first, second, third = found["served"]
+    # each names its provider as the hub does, also another owner's
+    assert [item["provider"] for item in (found["now"], first, second, third)] == ["openai"] * 2 + ["claude"] * 2
     assert (first["own"], first["name"], first["tokens"], first["first_at"]) == (False, None, 100, SPAN["first_at"])
     assert (second["own"], second["name"], second["token_share"]) == (True, "Team", 0.5)
     assert (third["name"], third["status"], third["code"]) == (None, "unverifiable", "author_not_writer")
@@ -74,6 +77,12 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     sessions_of(hub).served[session] = _block("api_key", None, mine)
     moved = tool.run("session", "show", "--session", session)[1]["subscriptions"]
     assert (moved["now"], moved["access"], moved["served"][0]["name"]) == ("none", "api_key", "Team")
+    # a hub that names no provider yet: null, never a guess
+    nameless = {key: value for key, value in mine.items() if key != "provider"}
+    current = {key: value for key, value in _now(mine).items() if key != "provider"}
+    sessions_of(hub).served[session] = _block("subscription", current, nameless)
+    unnamed = tool.run("session", "show", "--session", session)[1]["subscriptions"]
+    assert (unnamed["now"]["provider"], unnamed["served"][0]["provider"]) == (None, None)
     # an older hub sends none
     sessions_of(hub).served[session] = None
     assert tool.run("session", "show", "--session", session)[1]["subscriptions"] is None
@@ -85,6 +94,8 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
         _block("subscription", {"owner_id": account.id}),
         _block("subscription", {"subscription_id": own}),
         _block("subscription", {"subscription_id": own, "owner_id": account.id}),
+        _block("subscription", {**_now(mine), "provider": 7}),
+        _block("subscription", None, {**mine, "provider": None}),
         _block(7, None),  # type: ignore[arg-type]
         _block("subscription", None, unattributed=-1),
         _block("subscription", None, "x"),  # type: ignore[arg-type]
@@ -305,6 +316,27 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
 
 
+def test_session_show_names_the_provider_of_every_subscription_of_a_decision(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-1882 as amended on 2026-12-27: each names its provider as the hub does, also one without a name; null where
+    the hub names none (an older one, a record that is gone), never a guess."""
+    session = add_session(hub, new_task(tool, default_wg(hub, account)))
+    decision = _decision(
+        _candidate(72.0, subscription_id=uuid7(), provider="openai"),
+        _candidate(40.0, source="file", label="max-01", provider="claude"),
+        _candidate(provider="openai"),
+        _candidate(12.0, subscription_id=uuid7(), provider=None),
+        _candidate(source="file", label="max-02"),
+    )
+    sessions_of(hub).served[session] = {**_block("subscription", None), "decision": decision}
+    code, found = tool.run("session", "show", "--session", session)
+    assert code == 0, found
+    shown = found["subscriptions"]["decision"]
+    assert shown["chosen"]["provider"] == "openai"
+    assert [item["provider"] for item in shown["candidates"]] == ["claude", "openai", None, None]
+
+
 def test_session_show_lists_the_owners_own_subscription_as_a_candidate_without_a_name(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
@@ -382,6 +414,7 @@ def test_session_show_says_why_a_session_waits_and_when_starts_in_flight_decided
 
 MALFORMED_CANDIDATE: tuple[tuple[str, object], ...] = (
     ("source", "pool"),
+    ("provider", 7),
     ("subscription_id", 7),
     ("label", 7),
     ("reason", 7),
@@ -559,20 +592,21 @@ PROGRAM_LOGINS: dict[str, tuple[Json, str | None]] = {
 """The user's own login of the second program by case, and the reason its answers name for a stored address."""
 
 
-def _own_program(monkeypatch: pytest.MonkeyPatch, case: str) -> tuple[str, str | None]:
-    """The user holds the login `case` of the second program: its ID, and the reason of `PROGRAM_LOGINS`."""
+def _own_program(hub: HubFake, account: User, case: str, form: str) -> tuple[str, str | None]:
+    """The user holds the login `case` of the second program at a hub of `form`: its ID, and the reason of
+    `PROGRAM_LOGINS`."""
+    state_of(hub).older = form == "older-hub"
     login, reason = PROGRAM_LOGINS[case]
-    program = uuid7()
-    monkeypatch.setattr(orgsubs, "_own_program_record", lambda _account: (program, 1, "A" * 86, dict(login)))
-    return program, reason
+    return second(hub, account, login), reason
 
 
+@pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize("case", PROGRAM_LOGINS)
 def test_usage_names_the_reason_of_a_stored_address(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, case: str
+    tool: Tool, hub: HubFake, account: User, case: str, form: str
 ) -> None:
     """Review 1 of #3011: the answer of `subscriptions usage` itself carries `address_fallback`, for no other row."""
-    program, reason = _own_program(monkeypatch, case)
+    program, reason = _own_program(hub, account, case, form)
     own = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
     entries = [_entry(record, account.id, _person(account.id)) for record in (program, own)]
     state_of(hub).usage = {"period": "week", "subscriptions": entries}
@@ -585,13 +619,14 @@ def test_usage_names_the_reason_of_a_stored_address(
     assert "pasted-token" not in json.dumps(found)
 
 
+@pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize("case", PROGRAM_LOGINS)
 def test_the_decision_names_the_reason_of_a_stored_address(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, case: str
+    tool: Tool, hub: HubFake, account: User, case: str, form: str
 ) -> None:
     """Review 1 of #3011: the chosen subscription, the candidates and the line of the decision of `session show` name
     the reason as `now` and `served` of the same answer do."""
-    program, reason = _own_program(monkeypatch, case)
+    program, reason = _own_program(hub, account, case, form)
     own = add(hub, account.id, sealed(hub, account, body()), reading(40.0))
     session = add_session(hub, new_task(tool, default_wg(hub, account)))
     served = _served(program, account.id, 1.0)
@@ -610,7 +645,8 @@ def test_the_decision_names_the_reason_of_a_stored_address(
         assert ("address_fallback" in row) == (reason is not None)
     [other] = decision["candidates"]
     assert (other["title"], "address_fallback" in other) == ("team@example.com", False)
-    name = "seat@example.com" if reason is None else "seat@example.com [address_fallback: token_unreadable]"
+    # the use of the own sessions stands beside the address, as for the first provider's login
+    name = "seat@example.com (own sessions)" + ("" if reason is None else " [address_fallback: token_unreadable]")
     assert decision["text"] == f"Runs on {name} \N{EN DASH} 40% free, the most of the subscriptions it may use."
     # as a candidate that was not chosen; the line names the other one and no reason
     decision = shown(_decision(_candidate(40.0, subscription_id=own), _candidate(12.0, subscription_id=program)))[
@@ -650,6 +686,7 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
     assert found["now"] == {
         "subscription_id": pooled,
         "primary": False,
+        "provider": "claude",
         "own": False,
         "name": None,
         "label": label,

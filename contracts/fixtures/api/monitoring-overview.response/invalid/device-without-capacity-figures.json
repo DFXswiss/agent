@@ -6,8 +6,6 @@
       "capacity": {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": 8192,
-        "vm_slots_total": 8,
-        "vm_slots_free": 6,
         "pool_ready": 2
       },
       "capacity_low": false,
@@ -23,7 +21,6 @@
         "uptime_seconds": 120,
         "reachable": true,
         "state": "running",
-        "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": null,
         "net_tx_rate": null,
@@ -52,7 +49,6 @@
         "uptime_seconds": 120,
         "reachable": true,
         "state": "running",
-        "free_vm_slots": null,
         "free_mem_bytes": null,
         "net_rx_rate": null,
         "net_tx_rate": null,

@@ -63,6 +63,17 @@ describe('a collapsible monitoring section', () => {
     expect(isOpen()).toBe(false);
   });
 
+  it('shows an aside of the open state on the heading line only while the section is open', async () => {
+    const user = userEvent.setup();
+    const locks = prefsCollapseLocks(new Prefs(memory()), 'user-a');
+    mount(<Section locks={locks} defaultOpen aside={(open) => open && <button type="button">Range</button>} />);
+    expect(isOpen()).toBe(true);
+    expect(screen.getByRole('button', { name: 'Range' })).toBeVisible();
+    await user.click(toggle());
+    expect(isOpen()).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Range' })).toBeNull();
+  });
+
   it('keeps the chevron choice over routine updates and opens again on a new warning', async () => {
     const user = userEvent.setup();
     const locks = prefsCollapseLocks(new Prefs(memory()), 'user-a');
@@ -311,6 +322,14 @@ describe('a collapsible monitoring section', () => {
     // a heading of level 3, without aside
     view.update(<Section locks={locks} heading={3} />);
     expect(within(screen.getByRole('heading', { level: 3 })).getByTestId('sec.toggle')).toBeVisible();
+  });
+
+  it('tells a lead that asks whether the section is open', () => {
+    const lead = (open: boolean) => <p data-testid="lead">{open ? 'all of them below' : 'the first three'}</p>;
+    mount(<Section locks={null} lead={lead} />);
+    expect(screen.getByTestId('lead')).toHaveTextContent('the first three');
+    fireEvent.click(toggle());
+    expect(screen.getByTestId('lead')).toHaveTextContent('all of them below');
   });
 });
 

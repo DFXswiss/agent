@@ -167,6 +167,8 @@ TABLES = {
         "held_backfilled",
         # 20261227103522_session_served_record (ADR-103, ADR-1882 amendment): the record the session's order runs it on
         "served_record",
+        # 20261227150500_session_held_records (ADR-103): the subscription records the session may have been served by
+        "held_records",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at
@@ -269,6 +271,8 @@ TABLES = {
     "workvm_pool": ["lima_name", "slot", "image", "memory_mib", "state", "created_at", "ready_at", "disk_gib"],
     # 0042 (ADR-059 addendum 4): the requests that wait for a work VM slot
     "workvm_wait": ["ticket", "seq", "kind", "slot", "since", "until"],
+    # 20261227132219_workvm_placement_end (ML-18): the ends of placements without a VM row, until the hub took them
+    "workvm_placement_end": ["placement", "reason", "given_up_at"],
     # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
     "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at"],
     # 0006 (RUN-09): the last response number of a device request
@@ -713,6 +717,8 @@ TABLES = {
     "test_run_files": ["run_id", "task_id", "bytes", "kept_at", "kept_until"],
     # 20261224224035_program_renewal: the same for an organization's further records, one row per record (ADR-1882)
     "program_renewal": ["id", "owner_id", "base_version", "base_record", "record", "created_at"],
+    # 20261227214605_login_refusal: what a 401 of the usage endpoint already led to, per version of a login
+    "login_refusal": ["id", "renewed_version", "refused_version", "refused_at"],
     # 20261216230556_central_kept (ADR-538 section 4b point 3): a central executor's sealed copies and pre-check items
     "central_kept_copy": [
         "operation_id",

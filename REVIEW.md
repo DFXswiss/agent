@@ -120,7 +120,10 @@ How a review reads an ignored row of the two lists ([ADR-2777](docs/platform/adr
 
 - A row of `docs/platform/test-results.csv` or `docs/platform/measurements/response-times.csv` whose `ignored_until` lies ahead, at most 30 days, is no finding, whatever it says, and no pull request waits for it.
   A row stands in the CSV file or in an entry of the folder beside it, and the newest run counts ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
+  Whether a new time of a test run names a repair task or an overrun of 100 ms and is short enough, the check `heavy test rows` and the hub judge, not the review ([ADR-3374](docs/platform/adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)).
 - A failure the pull request causes itself and ignores is a `merge_blocker` with the harm `regression`.
+- So is a functional failure the pull request ignores as an overrun: no check can see that, because a row says only that its run failed.
+  An overrun that a later commit of CSV files alone names comes after the review; the next review that reads the row judges it.
 - A row the pull request ignores without naming its time, its evidence and who repairs it in the text is a `task_todo`.
 
 Where a reviewer cannot decide between `merge_blocker` and `task_todo`, the harms `security`, `data` and `money` decide for the merge blocker and every other case for the to-do.
@@ -252,6 +255,7 @@ For a change of the web client each of these is a defect:
   The same holds, by the owner's order of 2026-12-15, for the device charts on that start page while the feature switch `start_device_capacity` is on ([ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6, ADR-796 section 9).
   These are the chart "Net free over time" of the devices and the two hourly charts of the used device capacity below it, open, and that page may be higher than C2 allows; that is no defect.
   The same holds, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" open at the top of the open pull request overview (ADR-796 section 10, ADR-1516 section 8); that is no defect.
+  The same holds, by the owner's order of 2026-12-26, for the two charts of the platform overview `/platform/fleet` open at load ([ADR-3035](docs/platform/adr/3035-the-fleet-page-shows-one-state-and-one-load-figure.md) point 4, ADR-796 amendment "the charts of the platform overview"); that is no defect, the page keeps the height of C2, and the chart of one device's page stays closed.
 - A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
   the exact time is reachable by hover only (C7).
 - A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead

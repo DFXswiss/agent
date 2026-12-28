@@ -73,8 +73,9 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   or parameter; written in the admitting transaction and sent after its commit (also as a push notification).
 - `model.access_none` (`no_access_rule`, 2026-12-14): to every admin of an organization when the hub's access decision
   orders a session a wait, or the periodic job finds a session of the organization waiting
-  (`agent_hub.models.occasions.outage`), while every subscription of the organization (its further subscriptions and
-  the token files of its pool) is used up as a whole or exhausted or blocked by a limit the hub keeps
+  (`agent_hub.models.occasions.outage`), while every subscription of the organization of every agent program (its
+  further subscriptions, the further programs' subscriptions it holds and the token files of its pool) is used up as a
+  whole or exhausted or blocked by a limit the hub keeps
   (`agent_hub.models.access.org_outage`, the organization's state alone) - `ref` the earliest true release, none while
   one of them has no known release (a time of the next try is no release). Once per outage: not again for an
   admin while no session of the organization got an order on one of its subscriptions without a wait since the
@@ -110,7 +111,7 @@ import psycopg
 
 from agent_hub.agents.store import acting_user
 from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION, OCCASIONS, QUESTION_TYPES, WG_WIDE
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import pings, view
@@ -573,17 +574,18 @@ _SERVED = (
     "SELECT d.decided_at FROM hub.access_decision d WHERE d.org_id = %s AND d.source IN ('shared', 'file')"
     " AND d.wait IS NULL ORDER BY d.decided_at DESC LIMIT 1"
 )
-"""The newest order of a session of the organization on one of its subscriptions without a wait: one row read
-backwards from the end of the partial index `access_decision_served`, at any size of the log (rule E-87)."""
+"""The newest order of a session of the organization on one of its subscriptions, of any agent program, without a wait:
+one row read backwards from the end of the partial index `access_decision_served`, at any size of the log (rule
+E-87)."""
 _TOLD = (
     "SELECT 1 FROM hub.notification n WHERE n.recipient_id = %(admin)s AND n.kind = %(kind)s AND n.org_id = %(org)s"
     " AND n.created_at >= %(since)s"
 )
 """An earlier notice of the same outage: no session of the organization got an order on one of its subscriptions
 without a wait (`_SERVED`; `hub.access_decision`, `agent_hub.models.access.record`) since it was written. The
-candidates of a decision (`agent_hub.models.access._shared`, `_files`) read the same whole-subscription rule
-(`agent_hub.models.quotas.subscription_state`) and the same limits the hub keeps as the state of the organization
-(`agent_hub.models.access.org_outage`; a token file on several devices by its newest reading in both,
+candidates of a decision (`agent_hub.models.access._shared`, `_files`, `org_program_steps`) read the same
+whole-subscription rule (`agent_hub.models.quotas.subscription_state`) and the same limits the hub keeps as the state of
+the organization (`agent_hub.models.access.org_outage`; a token file on several devices by its newest reading in both,
 `agent_hub.subscriptions.summary.newest_files`), and a used-up or blocked candidate gives no such order. So while
 that state is an outage no new one is recorded, and the next one marks a moment the organization's subscriptions
 served again.
@@ -601,7 +603,7 @@ def no_access_rule(connection: Connection, org_id: UUID, until: datetime | None,
     # comes first, as in every placing transaction (a decision that reached `pool` holds it already; a waiting
     # decision that did not - the second program's own step - and the job take it here), so every transaction takes
     # them in one order: audit, then the organization's notice; nothing takes a lock after it (`_write` only inserts)
-    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    wait_audit_lock(connection)
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (NOTICE_LOCK, str(org_id)))
     ref = None if until is None else format_time(until)
     written: list[Notification] = []

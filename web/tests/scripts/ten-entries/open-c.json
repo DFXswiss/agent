@@ -67,12 +67,7 @@
     "what": "WindowedList",
     "count": 1
   },
-  {
-    "file": "src/ui/screens/wg-settings/ProfilesSection.tsx",
-    "kind": "limit",
-    "what": "(list?.profiles ?? []).length",
-    "count": 1
-  },
+  { "file": "src/ui/screens/wg-settings/ProfilesSection.tsx", "kind": "limit", "what": "profiles.length", "count": 1 },
   { "file": "src/ui/screens/workgroups/WorkgroupsScreen.tsx", "kind": "control", "what": "WindowMoves", "count": 1 },
   {
     "file": "src/ui/screens/workgroups/WorkgroupsScreen.tsx",
@@ -92,7 +87,6 @@
     "what": "list-markup.test.ts",
     "count": 1
   },
-  { "file": "src/ui/settings/ReleaseChoice.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/settings/sections/agents/index.tsx", "kind": "limit", "what": "entries.length", "count": 1 },
   {
     "file": "src/ui/settings/sections/agents/SecurityActivity.tsx",

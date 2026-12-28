@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-26), on the owner's order that the endpoint of the bar chart and each of its statements stay within 100 ms on every single request, for the longest range too.
 It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 and §8 in how the figures are read; the figures stay the same.
 Amended by #3097 (2026-12-27): the first pass tries again what is held, beside requests a step sums one hour of the past, use reported long after its time is summed as well, and a request that asks for it gets an answer from a bounded read, which says when hours are missing.
+Amended by #3305 (2026-12-27): the figures are ordered and fetched (point 9), every answer comes from bounded statements, and only a past that is not summed is left out (point 5).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -47,13 +48,18 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
 4. **No row twice, none left out.**
    A writer holds the shared transaction lock of its slot's hour and reads the mark after it; the job sums an hour only under the exclusive lock, which it only tries.
    A step also leaves an hour, or the late rows, when a request holds one of their subscriptions: the job waits for nobody.
-5. **One statement reads everything**: the day rows, the five-minute rows of the hours that are not summed, the late rows, and the five-minute rows of the hour the span's end cuts.
-   So the answer equals the sum of the five-minute rows of one moment, in every state of the job.
-   The more hours are not summed, the longer that read takes; it has no bound of its own.
-   A request with `partial=true` gets a bounded read instead (`usagedays.BOUNDED`): the day rows, the cut hour, at most the newest three hours after the summed ones (`RAW_HOURS`), at most 1,000 late rows (`LATE_READ`), and nothing of a past that is not summed.
-   When that leaves something of the span out, the answer says so: `prepared` is false (`contracts/changes/SUB-HOURS-PREPARED.md`), as the course of "net free" says it ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md)).
-   The web always asks this way and names the state above the bars; it ends by itself with the passes of the job.
-   Every other client gets the whole answer, because it would show a part as the whole: an older web client that is still open, and `agent-platform`.
+5. **Every statement is bounded, and all of them read one moment.**
+   One statement reads the day rows, the five-minute rows of the hour the span's end cuts, at most the newest three hours after the summed ones (`RAW_HOURS`) and at most 1,000 late rows (`LATE_READ`, `usagedays.BOUNDED`); while the job keeps up, that is everything.
+   When the job left more, further statements read the rest, each three hours or 10,000 late rows (`LATE_PAGE`, `usagedays.rest`), in the same `REPEATABLE READ` snapshot: what the job sums between two of them counts once.
+   Until #3305 such a rest was left out and made `prepared` false for every reader, so another organization's late rows changed an answer that held none of them.
+   The read lies outside the request (point 9), so it may take several statements; it is longer the more the job left (Measured), and the orders behind it wait that long.
+   Only a past that is not summed is still left out, because a whole one can hold millions of rows.
+   Only use that counts in the answer itself decides that, by the rule of its sums ([ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §2); neither other use nor how far back the job has still to sum does.
+   When the past holds such use, the answer says so: `prepared` is false (`contracts/changes/SUB-HOURS-PREPARED.md`), as the course of "net free" says it ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md)).
+   Otherwise it equals the sum of the five-minute rows of that moment.
+   The web names the state above the bars and `agent-platform` in a `note`; it ends by itself with the passes of the job.
+   Until #3305 only a request with `partial=true` was read this way, and every other one read all that was not summed, however long that took, because a client from before the field would have shown a part as the whole.
+   Since point 9 such a client gets no figure at all, so it cannot do that; `partial=true` changes nothing, and any other value is refused as before.
 6. **Nothing received is deleted** ([E-66](../KONZEPT.md#e-66)): the five-minute rows stay, and a late row is a derived difference that goes once it is in the day rows.
    A subscription's day rows and late rows go with its record, as its five-minute rows do.
 7. No export carries the seven tables: a restored hub has no mark and sums the five-minute rows again at its first start.
@@ -61,6 +67,29 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
    40 people over 90 days are 86,400 figures; reading, adding and writing them one by one held the hub's process so long that six requests at once took up to 170 ms while no statement took over 57 ms.
    So the database writes the 24 figures of a person's day as text and hands over all days of a person in one row with their sum; the hub reads only the days as numbers that the span cuts or that a single hour is added to (`usagedays.Line`).
    Both answers are made off the event loop.
+9. **The figures are ordered, and their answer is fetched** (#3305, `contracts/changes/SUB-HOURS-ORDER.md`), as [ADR-2721](2721-read-the-course-from-prepared-rows-only.md) point 10 does it for the summary.
+   An answer over 90 days costs the hub's process and the database about 10 ms of processor time for the workspace, so ten made inside their requests at once wait for each other past 100 ms on one core, although no single one is slow.
+   So a request reads no figure: it leaves an order in the same place (`agent_hub.subscriptions.orders`), under the same limits and for the same thread, and answers at once with `order {id, state}` and null figures.
+   The client asks again with that ID until the figures are there.
+   - An order belongs to its user, its route and its organization (`orders.Scope`); named anywhere else it is unknown, and that request leaves an order of its own.
+   - The membership in the organization is checked in every request, when it orders and when it fetches.
+   - What the workspace's answer shows depends on nothing but that membership, because it counts every session whatever it ran on.
+     The caller's answer holds other people's use of the listed subscriptions, so an order keeps which ones it shows (`hours.Shown`).
+     Before a made answer is handed out, `hours.still_shown` checks them again: the records are still the caller's, and each shared one still counts for its organization by the one rule of the workspace (`shared.STILL_USABLE`, beside the rule and held to it by a test).
+     When one is lost, the request leaves a new order, and the figures made before are given to nobody; one that came on top needs none, because the figures are those of the time the work began.
+     That is one statement over the subscriptions shown, which hands over two numbers and no figure, and the head of the platform log before it when a shared one is among them.
+     It runs like the check of the membership on a connection without a transaction around it (`db.pool.single`): ten fetches at once wait for each other at every round trip, and `BEGIN`, `COMMIT` and the reset of the connection are one each (Measured).
+   - An order is one for its span as well: `since`, `until` and `minute` as the request names them.
+     The span is checked when the order is left, and its fetch goes by that check: a start exactly 92 days back would otherwise be too long ago at the first fetch.
+     The same ID with another span is unknown, and that span is checked as any other.
+   - In the read log a fetch repeats the read that left its order (`orders.FETCH`, [ADR-063](063-audit-completeness-and-volume.md) §3, addendum of 2026-12-27), so it stores no audit row and waits for no disk.
+   - The figures are those of the time the work begins; a span without an end ends then.
+   - The statements of the work count under the read's own name (`task org.usage.hours`, `task me.subscriptions.usage.hours`) and hold the same bound of 100 ms.
+   - A reader whose order was dropped or is no longer kept gets a new one and ends with figures.
+   - A web page from before this change reads the null figures as an unreadable answer and shows its error with "reload"; an agent tool from before it reports `response_invalid`.
+     Such a page may keep the bars it already shows beside the error.
+     Neither shows an empty chart, and neither waits.
+   - The kept answers lie in the memory of the hub: at most 64, over 90 days of 40 people about 1 MB each.
 
 ## Rejected
 
@@ -74,8 +103,10 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
 - **Holding up a start only for the hours a request can name** (92 days back): a request may name any end of its span, so older hours count as well.
 - **Removing the day rows of a deleted subscription after the request**: without the foreign key a request would have to leave out the rows of deleted subscriptions in every line, and so would the job, the late rows and the withdrawal of a registration; the deletion would still be far over 100 ms (Measured).
 - **A shorter span, a timeout, an error, a raised limit or an answer in parts that does not say so**: the owner's order rules them out.
-  This decision first ruled out every answer in parts; #3097 allows the one that names itself (`prepared` false), only to a request that asks for it and only while hours are not summed, because no whole answer over that state stays within 100 ms.
-- **An answer in parts for everybody**, as #3097 first had it: a client from before the field `prepared` ignores it and shows partial totals as complete.
+  This decision first ruled out every answer in parts; #3097 allows the one that names itself (`prepared` false), only while hours are not summed, because no whole answer over that state stays within 100 ms.
+- **An answer in parts to a client from before the field `prepared`**, as #3097 first had it: such a client ignores the field and shows partial totals as complete.
+- **Only the lines the chart draws**, with the others left to a request of their own: the answer fell from 970 to 330 KB, but six and more requests at once still took up to 113.1 ms.
+- **A second thread for the hours**: the interpreter runs one thread at a time, so the answers are there no sooner, and the requests beside them wait longer (ADR-2721, Rejected).
 - **Reading all that is not summed for the web too**, as this decision first had it: it kept the figures whole after a first pass that was cut off, but such a request took up to 6,128.7 ms (Measured), and the bound holds for every single request.
 - **Reading the newest hours of a past that is not summed**, as #3097 first had it: they fill none of the gap, and cost every request in that state several ms.
 
@@ -84,10 +115,10 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
 - Each five-minute row costs one more trigger call per write; a write of a summed hour also inserts one row.
 - The day tables hold up to twelve rows per day and line, whatever the number of sessions.
 - The first start of the release takes longer by the first pass (Measured).
-  Only a hub whose past takes more than 30 seconds, or of which something stays held that long, serves requests before it is summed; until then the web's answer over a span that reaches into the older part lacks tokens and says so.
-  The same request without `partial` is whole and far over 100 ms then, as before #3097 (Measured); this stays a violation ([V-PR2880-b](../hub-call-inventory/V-PR2880-b.md)).
+  Only a hub whose past takes more than 30 seconds, or of which something stays held that long, serves requests before it is summed; until then an answer over a span that reaches into the older part lacks tokens and says so.
   Every step is kept, so each later pass and each later start has less to sum, and that state ends by itself.
 - While the job stands still, the hours that end stay in the five-minute rows and leave no late row; only a write of an hour summed before does, one row per write.
+  The answers stay whole then, and each takes longer to make the longer the job stands still.
 - The migration takes `SHARE ROW EXCLUSIVE` on `token_usage`, `subscription_usage` and `credential`: it waits for their open writers and holds new ones until it commits, never a reader.
 - The way back to the code before restores the restore point the release took before the migration, and only then starts the previous image ([platform-release.md](../runbooks/platform-release.md#0-the-hubs-release-step-by-step) §0 step 6).
   That database has neither the day tables nor the triggers, and the next release of this code migrates it and sums the whole past again.
@@ -193,4 +224,100 @@ Slowest single request / slowest single statement in ms over both routes and eve
   So six requests at once share one core: at 17.2 ms each their answers take 103 ms together, which is why this cell lies around the bound on this machine.
   No read of rows that are not summed is part of it.
 - **The same without this change**: a request without `partial` runs the statement of #2880, so its cells are those of the code before #3097 on that machine, except the cell "beside the job and a writer of late rows": there the job ran with the one-hour steps of #3097.
-- The cells still over 100 ms stand as open in [V-PR2880-b](../hub-call-inventory/V-PR2880-b.md).
+- The cells still over 100 ms in this measurement are those point 9 repairs, as the fifth one shows.
+
+A fifth measurement holds for the figures that are ordered and fetched (point 9): on 2026-12-27 with the hub code of commit e43b2a8e, on a work VM of the same size, 1,270,080 rows per source, one core for the database, the hub and the client.
+Slowest single request / slowest single statement in ms over both routes and 24 hours, 7, 30 and 90 days, the statements of the thread that makes the figures among them.
+
+| State | 1 reader | 6 readers | 10 readers | Longest time until the figures, 10 readers |
+|---|---|---|---|---|
+| no hour summed | 7.4 / 2.8 | 27.4 / 10.7 | 35.2 / 28.9 | 298 |
+| first pass cut after 2 s, 78 of 90 days not summed | 8.2 / 7.1 | 23.2 / 9.3 | 31.2 / 12.1 | 303 |
+| all summed | 18.4 / 13.1 | 21.0 / 13.0 | 33.5 / 23.2 | 299 |
+| a job that is late on both ends | 25.8 / 21.1 | 33.6 / 24.5 | 26.9 / 23.8 | 288 |
+| use of 30 days reported after its time was summed | 10.0 / 11.3 | 29.9 / 20.6 | 36.0 / 24.3 | 295 |
+| late rows | 7.2 / 5.3 | 19.1 / 14.9 | 38.5 / 27.4 | 304 |
+| beside the job and a writer of late rows | 9.3 / 7.7 | 28.3 / 22.2 | 30.9 / 19.1 | 295 |
+
+- **Until the figures are there**: 104 to 127 ms at the median in every cell; 100 ms of it are the client's first pause.
+  A client that just misses them asks once more after 150 ms, which is the longest time above.
+- **Beside the job that sums the rest**, 90 days with one reader: none of 9,745 requests over 100 ms (42.1 ms, slowest statement 31.5 ms), and as many with nothing beside them at most 31.9 / 23.8 ms.
+  The 199.4 ms of the fourth measurement did not come back; its cause was not found.
+- **Ten readers of the hours and one of the summary at once**, 90 days, three rounds of 150 requests per route, the same on the code before (99722cfa) and after:
+
+  | | Before | After |
+  |---|---|---|
+  | workspace, slowest request; over 100 ms | 130.4 ms; 37 of 450 | 51.9 ms; none |
+  | caller, slowest request; over 100 ms | 141.5 ms; 89 of 450 | 46.0 ms; none |
+  | summary, slowest request | 68.0 ms | 50.5 ms |
+  | slowest statement | 35.8 ms | 34.5 ms |
+  | figures of the hours, median | 82 to 95 ms | 110 to 121 ms |
+  | figures of the hours, longest | 143 ms | 548 ms |
+  | figures of the summary, median | 128 to 135 ms | 110 to 112 ms |
+  | figures of the summary, longest | 187 to 220 ms | 263 to 286 ms |
+
+  The one thread is no bottleneck of the summary: its figures come sooner at the median, and the longest time is the second question of a client.
+  The longest time of the hours belongs to readers of one user whose order was dropped, because more than eight waited (ADR-2721 point 10); they left a new one and got their figures.
+  With only two readers of the hours their figures were there after 15 to 23 ms at the median before and after 106 to 110 ms now: the chart pays the client's first pause, and no request waits.
+- **The first pass**: 15.5 s, slowest statement 60.2 ms.
+- **Same figures**: 240 questions were answered alike in every state in which the answer is whole, and 6 of 6 equal the sums of the five-minute rows.
+
+A sixth measurement holds for the answers that read all a late job left (point 5): on 2026-12-27 with the hub code of commit 81fdb1cc, by the mode `behind` of `measure.py`, on a work VM of the same size, 1,270,080 rows per source, one core for the database, the hub and the client.
+Slowest single request / slowest single statement in ms over both routes and 24 hours, 7, 30 and 90 days.
+
+| State | 1 reader | 6 readers | 10 readers | Time until the figures, 10 readers, largest median / longest |
+|---|---|---|---|---|
+| all summed | 61.0 / 57.9 | 51.5 / 36.4 | 35.6 / 25.6 | 132 / 310 |
+| a job that is late on both ends | 9.0 / 6.2 | 28.5 / 16.8 | 56.0 / 19.6 | 271 / 1,446 |
+| use of 30 days reported after its time was summed | 8.1 / 6.8 | 38.7 / 16.7 | 53.9 / 25.5 | 134 / 315 |
+| a job that stood still for 30 hours | 5.2 / 6.3 | 20.7 / 18.6 | 38.2 / 23.5 | 279 / 931 |
+| a job that stood still for 7 days | 8.0 / 8.7 | 25.1 / 13.5 | 29.1 / 15.8 | 934 / 3,485 |
+| 422,184 late rows per source of another organization | 10.3 / 16.7 | 18.4 / 15.2 | 37.9 / 19.1 | 1,462 / 4,987 |
+
+- **None of the 14,664 requests over the bound**, nor of 13,153 at 259,200 rows, at most 94.8 / 67.1 ms there (a job that stood still for 30 hours, ten readers).
+- **What the check at the fetch costs** (point 9): while it read the whole list of the shared subscriptions (commit e55fb7a7), 9 of 29,330 requests at 259,200 rows took up to 106.1 ms, all of the caller's route over 30 days with ten readers at once.
+  With the check of the shown pairs alone, that case again, 16,137 requests: none over 73.2 ms.
+- **No answer lacks what the job left**: in the last two states and after 30 hours all 1,392 answers were whole; beside the other organization's late rows all 240 questions were answered with the bytes from before.
+- **What it costs**: the longer the job is behind, the longer the one thread reads, and the orders behind it wait: a reader of the summary beside two of the hours had its figures after 261 ms at the median and 269 ms at most behind a job that stood still for 7 days, 106 and 110 ms at rest.
+  The job moves late rows in steps of 500, so that state ends by itself.
+- **At rest nothing changes**: one statement, as before.
+- **A fetch waited for the disk**: in an earlier run three requests of one moment (the summary and both routes) waited 117.6, 102.0 and 108.7 ms, each at its `COMMIT`.
+  The one commit of these requests that waits for the disk is the audit row of the read log ([ADR-063](063-audit-completeness-and-volume.md) §3), and the name of the order was a part of the read's key, so the first fetch of every order stored a row of its own.
+  Requests beside it waited as long for a connection of the pool.
+  The timing test's case of ten readers at once, repeated on a test VM with 4 cores (run tr-8cd52f0a48b8): 14 of 2,551 requests over 100 ms, up to 140.1 ms, the slowest statements that `COMMIT` with 104.5 and 102.2 ms.
+  With `order` left out of the key (run tr-25f2d4ee0987): none of 5,096 over 100 ms, at most 80.3 / 31.5 ms.
+  The first request of a read still commits its audit row before its answer leaves, as every read of the hub does, so a stall of the disk can still hold that one.
+- **Same figures**: 6 of 6 answers over 90 days equal the sums of the five-minute rows.
+
+A seventh measurement holds for the whole read together with the check of an answer at its fetch (points 5 and 9): on 2026-12-27 with the hub code of commit 81fdb1cc, on a work VM of the same size, 1,270,080 rows per source, one core for the database, the hub and the client, and 200 subscriptions of another member that the caller's answer shows.
+The disk of that VM stood still again and again, for up to 2.9 s, so all of it ran twice: as it is, and with `fsync = off`, where the database never waits for the disk.
+The sixth measurement ran the same code on another VM and had no request over the bound.
+Slowest single request / slowest single statement in ms over both routes and every measured span up to 90 days, and how many requests took over 100 ms.
+
+| State | With the disk, 1 reader | 6 readers | 10 readers | Without its waits, 1 reader | 6 readers | 10 readers |
+|---|---|---|---|---|---|---|
+| no hour summed | 2,938.3 / 2,931.7, 10 of 481 | 736.5 / 724.8, 6 of 963 | 2,096.2 / 1,776.2, 67 of 1,648 | 6.1 / 21.2 | 39.3 / 16.7 | 102.1 / 34.2, 1 of 1,622 |
+| first pass cut after 2 s | 178.8 / 175.4, 1 of 480 | 48.2 / 13.4 | 55.7 / 37.2 | 7.5 / 7.6 | 17.2 / 5.9 | 48.6 / 18.8 |
+| all summed | 145.7 / 142.4, 2 of 480 | 230.7 / 225.8, 6 of 960 | 583.2 / 580.3, 2 of 1,632 | 18.9 / 14.6 | 21.1 / 20.1 | 51.4 / 26.7 |
+| a job that is late on both ends | 104.5 / 100.0, 1 of 481 | 197.6 / 193.2, 6 of 1,038 | 663.1 / 657.5, 10 of 2,086 | 6.9 / 7.8 | 44.1 / 38.9 | 54.9 / 39.6 |
+| use of 30 days reported after its time was summed | 15.1 / 8.0 | 24.2 / 18.8 | 56.4 / 28.0 | 4.9 / 5.8 | 42.1 / 30.1 | 53.7 / 34.2 |
+| a job that stood still for 30 hours | 23.6 / 50.0 | 33.4 / 23.1 | 49.6 / 44.7 | 7.6 / 5.7 | 54.1 / 40.9 | 35.6 / 18.6 |
+| a job that stood still for 7 days | 9.2 / 25.8 | 32.5 / 16.3 | 280.9 / 274.5, 1 of 1,019 | 10.1 / 11.0 | 21.8 / 16.1 | 49.0 / 29.8 |
+| 422,184 late rows per source of another organization | 14.6 / 75.5 | 229.9 / 223.7, 6 of 635 | 70.9 / 39.7 | 8.5 / 63.1 | 25.4 / 22.3 | 73.5 / 41.5 |
+| late rows | 154.6 / 152.1, 1 of 480 | 91.9 / 87.4 | 38.9 / 20.4 | 28.7 / 24.3 | 40.7 / 17.7 | 44.0 / 25.9 |
+| beside the job and a writer of late rows | 649.9 / 645.3, 3 of 480 | 28.0 / 20.8 | 96.1 / 56.1 | 9.5 / 5.3 | 24.3 / 15.3 | 38.1 / 28.2 |
+
+- **Over the bound**: 122 of 27,289 requests with the disk and 1 of 27,000 without its waits.
+  That one took 102.1 ms with ten readers at once, its slowest statement 34.2 ms; its cause was not found.
+- **What waited**: the first row of a read in the read log, which its request commits before the answer leaves ([ADR-063](063-audit-completeness-and-volume.md) §3), and once the row of the request's signature.
+  Outside the requests one statement that makes the figures took 119.5 ms, with no hour summed.
+  No statement of the check at the fetch was over the bound.
+- **The check at the fetch alone**, 24 rounds each with it and without it in turns, without the disk's waits, the caller's route over 24 hours and 90 days with ten readers at once: the slowest request of a round took 41.0 ms at the median with it and 29.5 ms without, at most 171 and 69 ms.
+  The check takes 1.35 ms, of which 0.59 ms are processor time of the hub.
+- **What is repaired of it**: in this measurement the name of an order was part of the read's key, so a chart had two such commits where it had one before #3305.
+  Since then a fetch repeats the read that left its order (point 9; the sixth measurement above gives the figures), so a chart has one again.
+- **Not repaired here**: that one commit, which every read of the hub has.
+- **Beside the job that sums the rest**, 90 days with one reader: with the disk 10 of 11,890 requests over 100 ms (799.3 / 796.6 ms) and 14 of 11,070 at rest (624.0 / 621.0 ms).
+  Without its waits 1 of 11,079 (158.7 ms, of which the row of the read log 154.6 ms) and none of 9,895 at rest (33.5 / 29.5 ms).
+- **Ten readers of the hours and one of the summary at once**, 90 days: with the disk 11 of 2,099 requests over 100 ms (470.4 / 464.5 ms), without its waits none of 2,131 (58.6 / 35.6 ms).
+- **Same figures**: 240 questions were answered alike in every state in which the answer is whole, and 6 of 6 equal the sums of the five-minute rows.

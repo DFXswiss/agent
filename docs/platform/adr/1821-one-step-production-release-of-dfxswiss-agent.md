@@ -413,6 +413,7 @@ The hub starts none by itself: without a person's counting approval of the reque
 - **Who.**
   Only a person whose own stored approval of exactly this request counts now; no session, and one canary per request.
   The hub already answers whether the person has a usable model access (`canary.model_access` of `GET .../release-approvals`), and the page says a missing one in one sentence before the click.
+  It judges the agent program and access kind the canary gets as a new task without a choice of its own - the workgroup's default, else the person's current access - by the same rule for both programs (`agent_hub.release.canary.access`).
 - **Never a second one, and never a harm to the approval.**
   The page keeps the prepared task and sends the same bytes again after a lost answer, so the hub answers the task it created.
   After a reload the page reads from the same answer which requests have their canary (`canary.created`); a second creation in any other way is refused by the hub (`exists`), which the page takes as created.
@@ -560,6 +561,10 @@ There is no feature switch.
   The first device of the rollout updates, runs the canary task of section 13 and only then the next device is ordered.
 - **Installed once by an operator.**
   A device gets the service with the first release command that names the approval keys (`RELEASE_APPROVERS`, [platform-release.md](../runbooks/platform-release.md) section 2.4); a device without it answers `service_missing`, and one whose service cannot read or trust its own files `service_not_ready`.
+  That command also installs the Python the service runs with, a build pinned by its SHA-256 in the command's own script, in the service's root-owned directory (amendment of 2026-12-27, #3362).
+  The build comes from its publisher's server and not from GitHub, because rule [E-93](../KONZEPT.md#e-93) point 11 lets a device get nothing but its own release there.
+  Before, the service took the Python of the runner's release, which on every production device belongs to the runner account, so root refused it and no device could get the service.
+  An update the device installs by itself never downloads a Python; it keeps the one the service runs with.
   Every later release keeps the script current; whom a device trusts changes only with an operator's release command, never with a release the service installs.
   A release command that names no keys keeps the list only from a configuration the service itself would trust (`update_config_untrusted`).
 - **Speed.**
@@ -567,10 +572,11 @@ There is no feature switch.
 - **Limits, stated plainly:**
   - the update runs as root and starts programs of the runner's environment as the runner account, as the operator's command always did; the service adds no new reach, it only starts the same script without a person;
   - what the runner account says about itself (which Claude Code it finds, whether it has a login browser) still decides whether the approved version is installed there;
-  - the environment of the runner's release names the Python of the service's LaunchDaemon, which root takes only when nobody but root or the administrator can change it;
+  - the Python of the service changes only with an operator's release command, so a release that needs a newer one than the devices have goes through that command first; root starts it only while nobody but root or the administrator can change it;
   - a changed LaunchDaemon of the service counts from the next start of the Mac, because the service cannot replace the process it runs in;
   - an operator who takes a device over in the minute after it fetched its order may still see that update run;
   - the exception covers the runner's own software alone: no build, test or session runs on macOS because of it, and the CI controller of one device is not part of it.
+- Not chosen for the service's Python: the one of the Command Line Tools (3.9, below the 3.11 this package needs); a copy of the runner's (the runner account wrote it); one an operator installs on each device (a step by hand, and devices that differ).
 - Not chosen: an SSH key of the hub's host to the devices (one key that opens every device); a dispatcher of the runner account (the account that runs sessions could then install software as root); a signature of the hub as the proof (a hub that was taken over could then install anything).
 
 ## Settled points

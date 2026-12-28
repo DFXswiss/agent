@@ -21,6 +21,8 @@ export type PullState = (typeof PULL_STATES)[number];
 /** The values of the filter by state, in the order the page offers them. */
 export const ENTRY_FILTERS = ['red', 'due', 'never', 'fresh', 'ignored', 'expiring', 'slow', 'invalid'] as const;
 export type EntryFilter = (typeof ENTRY_FILTERS)[number];
+/** Every ignored test: the ignored test runs of `develop` and the tests the code skips by a marker (ADR-3234). */
+export const SKIPPED = 'skipped';
 
 export type CiState = 'success' | 'failure' | 'pending' | 'none';
 export type EntryState = 'red' | 'due' | 'fresh' | 'ignored';
@@ -36,6 +38,29 @@ export interface ListFile {
   readonly counts: EntryCounts | null;
 }
 
+export type CellState = 'none' | 'unread' | 'running' | 'waiting' | 'failed' | 'current';
+
+/** How many entries of one kind a repository ignores: `none` where it keeps nothing that could be ignored, `count` null
+ *  while the hub knows none, else that of `readAt`. */
+export interface IgnoredCell {
+  readonly state: CellState;
+  readonly count: number | null;
+  readonly readAt: string | null;
+}
+
+/** One row of the table of the ignored, which the hub orders. */
+export interface IgnoredRow {
+  readonly repo: string;
+  readonly measurements: IgnoredCell;
+  readonly tests: IgnoredCell;
+}
+
+export const MARKERS = ['skip', 'todo', 'fixme', 'failing'] as const;
+export interface Marker {
+  readonly line: number;
+  readonly kind: (typeof MARKERS)[number];
+}
+
 export type Target =
   | { readonly kind: 'pull'; readonly repo: string; readonly number: number }
   /** `taskId` null: a task of a workgroup the user does not read. */
@@ -43,8 +68,9 @@ export type Target =
 
 export interface Entry {
   readonly repo: string;
-  readonly branch: ListBranch;
+  readonly branch: string;
   readonly list: ListName;
+  /** The name of the row, or the file of a test the code skips (`marker`). */
   readonly entry: string;
   readonly state: EntryState;
   readonly reason: string | null;
@@ -56,6 +82,7 @@ export interface Entry {
   readonly ignoredUntil: string | null;
   readonly dueAt: string | null;
   readonly target: Target | null;
+  readonly marker: Marker | null;
 }
 
 export type Hold =
@@ -115,6 +142,7 @@ export interface OwnerPage {
   /** How many repositories each kind of data is absent or not current for. */
   readonly missing: Readonly<Record<(typeof MISSING)[number], number>>;
   readonly ignored: readonly Entry[];
+  readonly ignoredByRepo: readonly IgnoredRow[];
   readonly repos: readonly OwnerRepo[];
 }
 
@@ -133,7 +161,11 @@ export interface EntryQuery {
 export interface EntryPage {
   readonly branch: ListBranch;
   readonly now: string;
-  readonly repos: readonly (ReadFacts & { readonly lists: Readonly<Partial<Record<ListName, ListFile>>> })[];
+  readonly repos: readonly (ReadFacts & {
+    readonly lists: Readonly<Partial<Record<ListName, ListFile>>>;
+    /** The tests the code skips; null unless `SKIPPED` was asked for. */
+    readonly markers: IgnoredCell | null;
+  })[];
   /** Null while the hub holds none of the lists asked for. */
   readonly total: number | null;
   readonly entries: readonly Entry[];
@@ -187,6 +219,23 @@ function file(value: unknown): ListFile {
   };
 }
 
+const cellState = oneOf<CellState>(['none', 'unread', 'running', 'waiting', 'failed', 'current']);
+
+function cell(value: unknown): IgnoredCell {
+  const found = record(value);
+  return { state: cellState(found.state), count: orNull(found.count, count), readAt: orNull(found.read_at, str) };
+}
+
+function ignoredRow(value: unknown): IgnoredRow {
+  const found = record(value);
+  return { repo: str(found.repo), measurements: cell(found.measurements), tests: cell(found.tests) };
+}
+
+function marker(value: unknown): Marker {
+  const found = record(value);
+  return { line: count(found.line), kind: oneOf(MARKERS)(found.kind) };
+}
+
 function target(value: unknown): Target {
   const found = record(value);
   if (found.kind === 'pull') return { kind: 'pull', repo: str(found.repo), number: count(found.number) };
@@ -197,7 +246,7 @@ function entry(value: unknown): Entry {
   const found = record(value);
   return {
     repo: str(found.repo),
-    branch: listBranch(found.branch),
+    branch: str(found.branch),
     list: listName(found.list),
     entry: str(found.entry),
     state: entryState(found.state),
@@ -210,6 +259,7 @@ function entry(value: unknown): Entry {
     ignoredUntil: orNull(found.ignored_until, str),
     dueAt: orNull(found.due_at, str),
     target: orNull(found.target, target),
+    marker: orNull(found.marker, marker),
   };
 }
 
@@ -284,6 +334,7 @@ export async function loadOwner(context: TasksContext, org: string, owner: strin
     totals: Object.fromEntries(TOTALS.map((name) => [name, orNull(totals[name], count)])) as OwnerPage['totals'],
     missing: counts(body.missing, MISSING),
     ignored: list(body.ignored).map(entry),
+    ignoredByRepo: list(body.ignored_by_repo).map(ignoredRow),
     repos: list(body.repos).map(repo),
   };
 }
@@ -306,7 +357,7 @@ export function entryParams(query: EntryQuery): URLSearchParams {
   };
   put('list', query.list, LISTS);
   put('branch', query.branch, LIST_BRANCHES);
-  put('state', query.state, ENTRY_FILTERS);
+  put('state', query.state, [...ENTRY_FILTERS, SKIPPED]);
   if (query.repo !== undefined && /^[A-Za-z0-9._-]{1,100}$/.test(query.repo)) params.set('repo', query.repo);
   if (query.after !== undefined) params.set('after', String(query.after));
   return params;
@@ -332,6 +383,7 @@ export async function loadEntries(
       return {
         ...facts(found),
         lists: Object.fromEntries(LISTS.filter((name) => name in lists).map((name) => [name, file(lists[name])])),
+        markers: orNull(found.markers, cell),
       };
     }),
     total: orNull(body.total, count),

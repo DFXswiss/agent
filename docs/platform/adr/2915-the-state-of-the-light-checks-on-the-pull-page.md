@@ -28,13 +28,18 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
    Amended on 2026-12-27 on the owner's decision (#3276): a head without a clean Review 1, or with a conflict, gets no entry while its own task works on it or the hub still reads or judges it.
    An entry comes only when it waits for something else, read from the state the coordinator keeps of exactly this head:
    - "Review 1 ordered at HH:MM UTC" and "Review 1 runs since HH:MM UTC", or "Review 1 runs" for a review the task started itself;
-   - "waits for a person";
-   - "no task leads this pull request", from five minutes after its opening on, since the link of its task is stored a little later;
-   - "the coordinator is off for the task of this pull request".
+   - "not started: the reason is on agent.dfx.swiss" for a pull request that waits for a person, one no task leads (from five minutes after its opening on, since the link of its task is stored a little later) and one whose task has the coordinator off.
+     Since the amendment of 2026-12-27 of [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) (point 7) the hub starts the light checks of a pull request no task leads without a Review 1, so the entry names the state of that start instead, for example "the start is due".
+     Without a start to come it says the words above: with a conflict, or when Review 1 found a merge blocker.
+     Who waits for whom and the state of a task are no word about the code, so the entry names none of them (#3317); a draft a person holds gets the same words.
+     The page of the pull request on agent.dfx.swiss, which the entry links, shows the reason.
 
+   A wait for a person shows only once no session of the task works any more, whether or not the coordinator leads the task (#3297).
+   An entry that already says so keeps it during later work while the hub keeps the wait, so it does not change with each turn.
+   A task that handed the pull request back runs it itself: alone it gets no entry but that wait, and beside a task that drives the pull request that one decides (#3297).
    GitHub deletes no commit status, so a head that has an entry when its task works on it again keeps one, with true words ("not started: ...") until the next push.
    A head without the entry is neither merged early nor held: no gate, no merge path and no rule reads the entry (decision 6), and a required light check without a run stays missing by itself.
-   Review 1 still comes before every light check.
+   Review 1 still comes before every light check, except for a pull request no task leads (above).
 4. It belongs to exactly its commit, so a push starts again without an entry.
    No result of the checks is ever carried over; where the hub carries Review 1 to a later head (ADR-1525) the entry says so, and that head still needs its own run.
 5. The runs come from the hub's mirror of GitHub's deliveries (ADR-2032), so a run a person starts by hand shows in the same entry, and nothing polls GitHub.

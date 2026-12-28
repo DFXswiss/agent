@@ -23,9 +23,8 @@ import {
   isAddress,
   joinOutcomes,
   MAX_WRITE,
-  ownProgramAddress,
+  openAddressOf,
   PROFILE_CLAIM,
-  programAddress,
   programEmail,
   reloadAfter,
   tokenAddress,
@@ -52,7 +51,10 @@ const PROGRAM_REC = '0190f000-0000-7000-8000-0000000000a7';
 /** The signature of an opened record a write is bound to (any text of its form; the hub compares it). */
 const SIG = 'A'.repeat(86);
 
-/** How a record of the organization's second program differs from one whose address its admin writes. */
+/** An item of `GET /v1/me/subscriptions`. */
+const listItem = (id: string, provider: string) => ({ id, provider, primary: false, version: 1, reading: null });
+
+/** How a record of the organization's second provider differs from one whose address its admin writes. */
 interface ProgramCase {
   readonly owner?: string;
   readonly kind?: string;
@@ -61,8 +63,8 @@ interface ProgramCase {
   readonly body?: unknown;
 }
 
-/** Every branch of `programAddress` and of `sealedOf` that leaves a record of the second program out: its stored
- *  address stays, even where the body would name one (Review 2 of #2355, finding 3: only a body that passes
+/** Every branch of `openSubscription` that leaves a record of the second provider out: its stored address stays, even
+ *  where the body would name one (Review 2 of #2355, finding 3: only a body that passes
  *  `contracts/credentials/openai_subscription.json` under the signed kind enters the writer's records). */
 const PROGRAM_CASES: [string, ProgramCase][] = [
   ['another organization owns it', { owner: OTHER_ORG }],
@@ -189,38 +191,6 @@ describe('the address of a subscription sealed in its record', () => {
     expect(isAddress('team@example.com\nx@example.com')).toBe(false);
     expect(isAddress(`${'x'.repeat(65)}@example.com`)).toBe(false);
     expect(isAddress(null)).toBe(false);
-  });
-
-  it("opens the owner's own login of the second program at every call, and says why when it cannot", async () => {
-    const t = await credWorld();
-    const record = await seed(t, 'openai_subscription', {
-      token: jwt({ [PROFILE_CLAIM]: { email: 'own-gpt@example.com' } }),
-      account_id: 'acct-2',
-      kind: 'oauth_login',
-      refresh_token: 'refresh-not-real',
-      expires_at: '2026-12-30T00:00:00.000Z',
-    });
-    const { id, version } = record.header as { id: string; version: number };
-    t.client.on('GET /v1/me/credentials/openai_subscription', () => ({ record }));
-    const found = await ownProgramAddress(t.context);
-    // the version of the opened record's verified header and its signature: the record a write of its address names
-    expect(found).toEqual({ id, version, sig: record.sig, email: 'own-gpt@example.com' });
-    expect(programAddress(found, id)).toEqual({ status: 'found', email: 'own-gpt@example.com' });
-    // read again at the next call: nothing is kept
-    await ownProgramAddress(t.context);
-    expect(t.client.of('GET /v1/me/credentials/openai_subscription')).toHaveLength(2);
-    // a token that names no address, a read that fails, no record
-    const addressless = { id, version, sig: SIG, email: null };
-    expect(programAddress(addressless, id)).toEqual({ status: 'missing', reason: 'program' });
-    t.client.on('GET /v1/me/credentials/openai_subscription', () => {
-      throw new HubError('unavailable', 503);
-    });
-    expect(await ownProgramAddress(t.context)).toBe('unopened');
-    expect(programAddress('unopened', id)).toEqual({ status: 'missing', reason: 'unopened' });
-    t.client.on('GET /v1/me/credentials/openai_subscription', () => {
-      throw new HubError('not_found', 404);
-    });
-    expect(await ownProgramAddress(t.context)).toBeNull();
   });
 
   it('reads the entries of the writer as the hub names them, leaving out a malformed one', () => {
@@ -361,6 +331,47 @@ describe('the address of a subscription sealed in its record', () => {
       { id: A, status: 'failed', code: 'forbidden' },
       { id: C, status: 'written' },
     ]);
+  });
+
+  it('writes no address of an organization whose member key the browser does not hold', async () => {
+    const t = await credWorld();
+    const hub = addressesHub(t);
+    hub.take(A);
+    // its log is there and names an epoch, the key of that epoch is not
+    const state = t.store.getState();
+    const keyless = { ...orgEntry(state.orgs, OTHER_ORG), log: { state: { epoch: () => 1 } } };
+    const store = {
+      getState: () => ({ ...state, orgs: { ...state.orgs, byId: { ...state.orgs.byId, [OTHER_ORG]: keyless } } }),
+    };
+    const context = { client: t.context.client, store } as unknown as Parameters<typeof writeAddresses>[0];
+    const write = { id: A, version: 1, sig: SIG, email: 'seat@example.com', orgs: [OTHER_ORG] };
+    expect(await writeAddresses(context, [write], () => true)).toEqual([{ id: A, status: 'unwritable' }]);
+    expect(hub.puts).toEqual([]);
+  });
+
+  it('sends nothing of a record sealed while the load ended', async () => {
+    const t = await credWorld();
+    memberKey(t.store, t.org);
+    const hub = addressesHub(t);
+    hub.take(A);
+    const write = { id: A, version: 1, sig: SIG, email: 'seat@example.com', orgs: [t.org] };
+    // the load is the newest when the record is started and no longer when its address is sealed
+    let asked = 0;
+    expect(await writeAddresses(t.context, [write], () => (asked += 1) === 1)).toEqual([]);
+    expect(asked).toBe(2);
+    expect(hub.puts).toEqual([]);
+  });
+
+  it('names no outcome for a record that did not open and has nothing to write', async () => {
+    const t = await credWorld();
+    const entries = addressEntries([{ id: A, kind: 'claude_subscription', version: 1, sealed: [], due: [] }]);
+    expect(entries).toHaveLength(1);
+    expect(await addressWrites(t.store.getState(), entries, new Map())).toEqual({ writes: [], outcomes: [] });
+  });
+
+  it('shows a row without an address of the hub as not loaded', async () => {
+    const t = await credWorld();
+    expect(await openAddressOf(t.store.getState(), A, null)).toEqual({ status: 'missing', reason: 'unloaded' });
   });
 
   it('ends a stored address only for a verified record that names none, never for one that did not open', async () => {
@@ -565,7 +576,7 @@ describe('the address of a subscription sealed in its record', () => {
     ]);
   });
 
-  it("writes the owner's addresses from the list's own_addresses, the second program's from its record", async () => {
+  it("writes the owner's addresses from the list's own_addresses, those of both providers alike", async () => {
     const t = await credWorld();
     const record = await seed(t, 'openai_subscription', {
       token: jwt({ [PROFILE_CLAIM]: { email: 'own-gpt@example.com' } }),
@@ -575,12 +586,14 @@ describe('the address of a subscription sealed in its record', () => {
       expires_at: '2026-12-30T00:00:00.000Z',
     });
     const programId = (record.header as { id: string }).id;
-    t.client.on('GET /v1/me/credentials/openai_subscription', () => ({ record }));
+    t.client.on(`GET /v1/subscriptions/${programId}`, () => ({ owner_id: t.me.id, primary: true, record }));
     t.client.on('GET /v1/me/subscriptions', () => ({
-      subscriptions: [],
+      subscriptions: [listItem(PERSON_REC, 'claude'), listItem(programId, 'openai')],
       own_addresses: [
         { id: PERSON_REC, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] },
         { id: programId, kind: 'openai_subscription', version: 1, sealed: [], due: [t.org] },
+        // a record the list does not name is written nothing and has no outcome
+        { id: C, kind: 'openai_subscription', version: 1, sealed: [], due: [t.org] },
       ],
     }));
     // the member key of the organization the owner is a member of
@@ -589,9 +602,12 @@ describe('the address of a subscription sealed in its record', () => {
     hub.take(PERSON_REC);
     hub.take(programId);
     const list = await listSubscriptions(t.context);
-    const rows = [own(PERSON_REC, 'mine@example.com')];
-    // the records the load opened (`openSubscriptions`): each write names its record's version and signature
+    // the load opened the second provider's record like every other one: its token names the address
     const opened = new Map([[PERSON_REC, { version: 2, sig: SIG }]]);
+    const second = (await openSubscriptions(t.context, { ...list, listed: list.listed.slice(1) }, opened))[0]!;
+    expect(second).toMatchObject({ key: programId, provider: 'openai', email: 'own-gpt@example.com' });
+    const rows = [own(PERSON_REC, 'mine@example.com'), second];
+    // each write names its record's version and signature
     expect(statuses(await syncOwnAddresses(t.context, list, rows, opened, () => true))).toEqual({
       [PERSON_REC]: 'written',
       [programId]: 'written',
@@ -604,15 +620,28 @@ describe('the address of a subscription sealed in its record', () => {
     hub.puts.length = 0;
     expect(statuses(await syncOwnAddresses(t.context, list, rows, new Map(), () => true))).toEqual({
       [PERSON_REC]: 'unreadable',
-      [programId]: 'written',
+      [programId]: 'unreadable',
     });
-    expect(hub.puts.map((put) => put.id)).toEqual([programId]);
-    // a list without entries writes nothing and reads no record
+    expect(hub.puts).toEqual([]);
+    // nor is a row whose record does not verify or did not open, also when the load names a version for it
+    for (const refused of [{ status: 'unverifiable' }, { code: 'decrypt_failed' }] as const) {
+      for (const [index, unread] of rows.entries()) {
+        hub.puts.length = 0;
+        const shown = rows.map((row) => (row === unread ? { ...row, ...refused } : row));
+        const other = rows[1 - index]!.key;
+        expect(statuses(await syncOwnAddresses(t.context, list, shown, opened, () => true))).toEqual({
+          [unread.key]: 'unreadable',
+          [other]: 'written',
+        });
+        expect(hub.puts.map((put) => put.id)).toEqual([other]);
+      }
+    }
+    // a list without entries writes nothing
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
-    const reads = t.client.of('GET /v1/me/credentials/openai_subscription').length;
     const none = await listSubscriptions(t.context);
     expect(await syncOwnAddresses(t.context, none, [], new Map(), () => true)).toEqual([]);
-    expect(t.client.of('GET /v1/me/credentials/openai_subscription')).toHaveLength(reads);
+    // and so does an answer that is no list
+    expect(await syncOwnAddresses(t.context, { ...none, body: 'no' }, [], new Map(), () => true)).toEqual([]);
   });
 
   it("is written by an admin from the organization's one answer, never by reading a record one by one", async () => {
@@ -628,7 +657,7 @@ describe('the address of a subscription sealed in its record', () => {
     const due = (id: string) => ({ id, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] });
     t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
       ...answer,
-      program_records: [{ kind: 'openai_subscription', record: program }],
+      records: [...answer.records, { id: PROGRAM_REC, record: program }],
       addresses: [due(A), due(B), due(C), due(D), due(GONE), { ...due(PROGRAM_REC), kind: 'openai_subscription' }],
     }));
     const hub = addressesHub(t);
@@ -653,7 +682,7 @@ describe('the address of a subscription sealed in its record', () => {
     });
     // ONE read of the list with every record sealed as stored, no read per record (finding 18 of pull request 2260)
     expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`).map((call) => call.target)).toEqual([
-      `/v1/orgs/${t.org}/subscriptions?records=sealed`,
+      `/v1/orgs/${t.org}/subscriptions?records=sealed&list=one`,
     ]);
     expect(reads).toEqual([]);
     expect(hub.puts.map((put) => put.id).sort()).toEqual([A, B, D, PROGRAM_REC].sort());
@@ -736,33 +765,32 @@ describe('the address of a subscription sealed in its record', () => {
     const { epoch, key: member } = memberKey(w.store, w.org);
     let record: { readonly header: unknown; readonly sig: string };
     // the owner's records of "My subscriptions" (`GET /v1/subscriptions/{id}`, read by `openSubscriptions`)
-    const subs = world === null && !program ? new SubHub(w) : null;
+    const subs = world === null ? new SubHub(w) : null;
     if (world !== null) {
       const options = { id: program ? PROGRAM_REC : B, owner: w.org, kind, body: content, key: world.key };
       record = await sealed(w, options);
       if (!program) world.hub.rows.set(B, { ...world.hub.rows.get(B)!, record });
-    } else if (subs !== null) {
-      await subs.add(PERSON_REC, content);
-      record = subs.rows.get(PERSON_REC)!.record as typeof record;
-    } else record = await seed(w, kind, content);
+    } else {
+      await subs!.add(PERSON_REC, content, { kind });
+      record = subs!.rows.get(PERSON_REC)!.record as typeof record;
+    }
     const id = (record.header as { id: string }).id;
     const stored = await sealedAddress(w.store, w.org, id, 'stored@example.com');
     const entry = { id, kind, version: 1, sealed: [stored.sealed], due: [] };
-    if (program) w.client.on(`GET /v1/me/credentials/${PROGRAM_KIND}`, () => ({ record }));
     const hub = addressesHub(w);
     hub.take(id);
     let written;
     if (world === null) {
-      const listed = subs === null ? { subscriptions: [] } : subs.list();
+      const listed = subs!.list();
       w.client.on('GET /v1/me/subscriptions', () => ({ ...listed, own_addresses: [entry] }));
       const list = await listSubscriptions(w.context);
       const opened = new Map<string, { version: number; sig: string }>();
-      const rows = program ? [] : await openSubscriptions(w.context, list, opened);
+      const rows = await openSubscriptions(w.context, list, opened);
       written = await syncOwnAddresses(w.context, list, rows, opened, () => true);
     } else {
       w.client.on(`GET /v1/orgs/${w.org}/subscriptions`, () => ({
         ...world.answer,
-        program_records: program ? [{ kind, record }] : [],
+        records: [...world.answer.records, ...(program ? [{ id, record }] : [])],
         addresses: [entry],
       }));
       written = await syncOrgAddresses(w.context, await loadOrgSubscriptions(w.context, w.org), () => true);
@@ -793,7 +821,7 @@ describe('the address of a subscription sealed in its record', () => {
     const entry = { id: PROGRAM_REC, kind: 'openai_subscription', version: 1, sealed: [stored.sealed], due: [t.org] };
     t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
       ...answer,
-      program_records: [{ kind: 'openai_subscription', record }],
+      records: [{ id: PROGRAM_REC, record }],
       addresses: [entry],
     }));
     const hub = addressesHub(t);
@@ -852,7 +880,7 @@ describe('the address of a subscription sealed in its record', () => {
     ]);
   });
 
-  it("leaves out an organization's program record without an ID, and an item that is no record", async () => {
+  it("leaves out an organization's record without an ID, and an item that is no record", async () => {
     const { t, key, answer } = await orgWorld();
     const program = await sealed(t, {
       id: PROGRAM_REC,
@@ -861,22 +889,16 @@ describe('the address of a subscription sealed in its record', () => {
       body: { token: jwt({ [PROFILE_CLAIM]: { email: 'org-gpt@example.com' } }) },
       key,
     });
-    const header = { ...(program.header as Record<string, unknown>) };
-    delete header.id;
     t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
       ...answer,
-      program_records: [
-        { kind: 'openai_subscription', record: { ...program, header } },
-        { kind: 'openai_subscription', record: null },
-        'no record',
-      ],
+      records: [{ record: program }, { id: 7, record: program }, 'no record'],
       addresses: [{ id: PROGRAM_REC, kind: 'openai_subscription', version: 1, sealed: [], due: [t.org] }],
     }));
     const hub = addressesHub(t);
     hub.take(PROGRAM_REC);
     memberKey(t.store, t.org);
     const found = await loadOrgSubscriptions(t.context, t.org);
-    expect(found.addresses.sealed.program.size).toBe(0);
+    expect(found.addresses.sealed.size).toBe(0);
     expect(await syncOrgAddresses(t.context, found, () => true)).toEqual([{ id: PROGRAM_REC, status: 'unreadable' }]);
     expect(hub.puts).toEqual([]);
   });

@@ -20,8 +20,6 @@
       "capacity": {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": 16384,
-        "vm_slots_total": 8,
-        "vm_slots_free": 6,
         "pool_ready": 1,
         "cpus": 24
       },
@@ -35,7 +33,6 @@
         "low_below_mib": 6553.6
       },
       "load": null,
-      "session_limit": null,
       "name_hint": "Mac Studio M5 Ultra",
       "latest": {
         "ts": "2026-12-01T21:22:00.000Z",
@@ -49,7 +46,6 @@
         "uptime_seconds": 86400,
         "reachable": true,
         "state": "active",
-        "free_vm_slots": 6,
         "free_mem_bytes": 51539607552,
         "net_rx_rate": null,
         "net_tx_rate": null,
@@ -103,7 +99,6 @@
         "uptime_seconds": 3600,
         "reachable": true,
         "state": "running",
-        "free_vm_slots": null,
         "free_mem_bytes": null,
         "cpus": 4,
         "guest_mem_total_bytes": 8321499136,

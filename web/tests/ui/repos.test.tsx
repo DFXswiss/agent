@@ -221,6 +221,52 @@ describe('the repository overview', () => {
     expect(screen.getByTestId('repos.blocked')).toHaveTextContent('dfxswiss/x');
   });
 
+  it('narrows the table by a tile until it is pressed again, orders it by its columns and leads to every repository', async () => {
+    const t = await taskWorld();
+    const id = (n: number) => `0190f000-0000-7000-8000-00000000a0${String(n).padStart(2, '0')}`;
+    // eleven repositories: one is known only by its alias, one was never read (no open issues), one has a superseded one
+    serveSummary(t, () =>
+      summary(
+        Array.from({ length: 11 }, (_, index) =>
+          summaryRepo({
+            id: id(index),
+            ...(index === 3 ? { repo: null, alias: 'aaa' } : { repo: `dfxswiss/r${index}` }),
+            blocked: false,
+            counts: { ...ZERO, open: index === 7 ? 40 : index, superseded: index === 5 ? 2 : 0, open_issues: null },
+          }),
+        ),
+      ),
+    );
+    mount(t, `/o/${t.org}/repos`);
+    const rows = () => screen.queryAllByTestId('repos.table.row').map((row) => row.dataset.repo);
+    await waitFor(() => expect(rows()).toHaveLength(10));
+    // the table holds ten rows: the way to all of them with their number
+    const all = screen.getByTestId('repos.overview.show-all');
+    expect(all).toHaveTextContent('Show all 11');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/repos/all`);
+    const tile = screen.getByTestId('repos.filter.superseded');
+    fireEvent.click(tile);
+    expect(rows()).toEqual([id(5)]);
+    fireEvent.click(tile);
+    expect(tile).toHaveAttribute('aria-pressed', 'false');
+    expect(rows()).toHaveLength(10);
+    // the search applies while typing: Enter keeps the page and the search
+    const search = screen.getByTestId('repos.filter.search');
+    fireEvent.change(search, { target: { value: 'r7' } });
+    expect(fireEvent.submit(search.closest('form')!)).toBe(false);
+    expect(rows()).toEqual([id(7)]);
+    fireEvent.change(search, { target: { value: '' } });
+    // a column orders by what it shows: a name by its text (an alias too), a count by its number, a dash last
+    const sortBy = (column: string) =>
+      fireEvent.click(screen.getAllByTestId('repos.table.sort').find((button) => button.dataset.column === column)!);
+    sortBy('repo');
+    expect(rows().slice(0, 3)).toEqual([id(3), id(0), id(1)]);
+    sortBy('open');
+    expect(rows().slice(0, 3)).toEqual([id(7), id(10), id(9)]);
+    sortBy('open');
+    expect(rows().slice(0, 3)).toEqual([id(0), id(1), id(2)]);
+  });
+
   it('shows the empty landing page', async () => {
     const t = await taskWorld();
     serveSummary(t, () => summary([]));
@@ -702,6 +748,14 @@ describe('the routes and navigation', () => {
     ]);
     expect(routes.every((route) => route.handle === undefined)).toBe(true);
     expect(nav[0]).not.toHaveProperty('hidden');
+  });
+
+  it('lead from the overview to the measuring runs of the same organization', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    mount(t, `/o/${t.org}/repos`);
+    const link = await screen.findByRole('link', { name: 'Measuring runs' });
+    expect(link).toHaveAttribute('href', `/o/${t.org}/repos/measuring`);
   });
 
   it('leave every address of two segments to the repository of that name', () => {

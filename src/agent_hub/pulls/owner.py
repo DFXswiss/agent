@@ -7,7 +7,9 @@ everyone else, and for an owner without a listed and coordinated repository of t
 - `overview`: the head's figures (`totals`), the ignored entries that count again first (`IGNORED_MAX`), and per
   repository its open pull requests, its branches, its open release pull requests with what holds each of them
   (`_holds`), and its lists of test runs and response times on `develop` and `staging`.
-- `entries`: one page (`PAGE`) of the rows of the lists on one branch, filtered by list, repository and state.
+- `entries`: one page (`PAGE`) of the rows of the lists on one branch, filtered by list, repository and state. The
+  state `skipped` answers every ignored test: the ignored test runs of `develop` and the tests the code skips by a
+  marker (`agent_hub.pulls.skips`), each with its file, line and kind (`marker`).
 
 **The open pull requests** are counted once each, by the first of `PULL_STATES` that holds: `conflict`, `red` (the CI of
 the head failed), `ready` (the stored `merge_ready` as `review_source.SHOWN` answers it), `review` (no draft, or a draft
@@ -32,6 +34,15 @@ A figure of the head sums the repositories that have it, and is null while none 
 data is absent or not current, so an incomplete or older sum is named as one. A repository that keeps no list is none of
 them. `total` of `entries` is null while the hub holds none of the lists asked for.
 
+**The table of the ignored** (`_table`, ADR-3234): per repository how many response times and how many tests are
+ignored, the most first. A cell's `state` is `none` where the repository keeps nothing that could be ignored, neither
+a list nor a marker, `unread` until the hub knows it, `running`, `waiting` or `failed` while a figure is that of an
+older read (`read_at`, never the time of a read that failed), else `current`; the tests' figure is the sum of `runs` and
+`markers` as far as they are known.
+The number of the markers was counted by the read itself (`hub.core_skip_read.markers`), never by a request; it is
+`waiting` once the branch has a newer head. The rows of a list whose file is gone are ignored nowhere: neither the table
+nor `skipped` counts or shows them.
+
 Every statement of an answer reads the same state of the database: the caller opens the transaction as `REPEATABLE READ`
 (`agent_hub.pulls.routes`), so a list written meanwhile never makes a count differ from its rows.
 """
@@ -39,7 +50,7 @@ Every statement of an answer reads the same state of the database: the caller op
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
@@ -50,7 +61,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy.inputs import declared
 from agent_hub.pulls import overview as pull_overview
-from agent_hub.pulls import review_source
+from agent_hub.pulls import review_source, skips
 from agent_hub.pulls.lists import BRANCHES, LISTS, TESTS, TIMES
 from agent_hub.release import exception
 
@@ -69,7 +80,8 @@ PULL_STATES = ("conflict", "red", "ready", "review", "progress")
 ROW_STATES = ("red", "due", "fresh", "ignored")
 FLAGS = ("never", "slow", "expiring", "invalid")
 FILTERS = (*ROW_STATES, *FLAGS)
-"""The values of the filter `state` of `entries`."""
+"""The values of the filter `state` of `entries`, beside `SKIPPED`."""
+SKIPPED = "skipped"
 GATE = "release gate"
 """The commit status of a release (`.github/workflows/platform-release-gate.yml`); its items are `release gate / …`."""
 GATE_LISTS = {TESTS: ("heavy test runs", "heavy results"), TIMES: ("response times",)}
@@ -110,7 +122,9 @@ REPOS: LiteralString = (
     " p.mergeable_current) ORDER BY p.number DESC), '[]'::jsonb) FROM hub.core_pull p WHERE p.repo_id = r.id"
     " AND p.state = 'open' AND p.release),"
     " (SELECT count(*) FROM hub.core_repo u WHERE u.org_id = %(org)s AND u.unlisted_at IS NULL AND u.coordinated"
-    " AND u.full_name IS NULL)"
+    " AND u.full_name IS NULL),"
+    " EXISTS (SELECT 1 FROM hub.core_merge_rule mr WHERE mr.org_id = r.org_id AND mr.repo = lower(r.full_name)"
+    " AND mr.base = 'main' AND mr.merge_after = 'release_gate')"
     " FROM listed r LEFT JOIN counted c ON c.repo_id = r.id ORDER BY r.listed_at, r.id"
 )
 
@@ -121,6 +135,7 @@ JUDGED: LiteralString = (
     " NOT j.ignored AND j.list = '" + TIMES + "' AND coalesce(j.duration > %(bound)s, false) AS slow,"
     " CASE WHEN j.ignored THEN j.ignored_until WHEN j.reason IS NULL THEN j.at + %(age)s END AS due_at"
     " FROM (SELECT r.full_name, e.repo_id, e.branch, e.list, e.entry, e.at, e.duration, e.cores, e.result,"
+    " NULL::integer AS line, NULL::text AS kind,"
     " e.ignored_until, e.ignored_unreadable OR coalesce(e.ignored_until > %(now)s + %(ahead)s, false) AS invalid,"
     " coalesce(e.ignored_until > %(now)s AND e.ignored_until <= %(now)s + %(ahead)s, false) AS ignored,"
     " CASE WHEN e.result = 'fail' THEN 'failed' WHEN e.state = 'never' THEN 'never' WHEN e.state = 'unreadable'"
@@ -148,7 +163,7 @@ LIST_COUNTS: LiteralString = (
 
 _ENTRY: LiteralString = (
     "j.full_name, j.branch, j.list, j.entry, j.verdict, j.reason, j.at, j.duration, j.cores, j.result, j.slow,"
-    " j.invalid, j.ignored_until, j.due_at, a.task_id, a.number, a.wg_id"
+    " j.invalid, j.ignored_until, j.due_at, a.task_id, a.number, a.wg_id, j.line, j.kind"
 )
 _TARGET: LiteralString = (
     " LEFT JOIN LATERAL (SELECT q.task_id, q.number, t.wg_id FROM hub.entry_repair q"
@@ -170,6 +185,26 @@ IGNORED: LiteralString = (
     + " LIMIT %(limit)s)"
     " SELECT " + _ENTRY + " FROM page j" + _TARGET + " ORDER BY " + _SOONEST.replace("ignored_until", "j.ignored_until")
 )
+
+SKIPS: LiteralString = (
+    "WITH " + LISTED + " SELECT s.repo_id, s.read_at, s.started_at, s.failed_at, s.markers,"
+    " coalesce(b.head_sha <> s.head_sha, false) FROM listed r JOIN hub.core_skip_read s ON s.repo_id = r.id"
+    " LEFT JOIN LATERAL " + skips.BRANCH + " b ON true"
+)
+"""The hub's read of the markers of each repository, with their number and whether the branch has a newer head."""
+
+IGNORED_TESTS: LiteralString = (
+    ", skipped AS MATERIALIZED (SELECT full_name, repo_id, branch, list, entry, verdict, reason, at, duration, cores,"
+    " result, slow, invalid, ignored_until, due_at, line, kind FROM judged j WHERE ignored AND EXISTS (SELECT 1"
+    " FROM hub.core_list f WHERE f.repo_id = j.repo_id AND f.branch = j.branch AND f.list = j.list"
+    " AND (f.seen_sha IS NOT NULL OR f.failed_at IS NOT NULL)) UNION ALL"
+    " SELECT r.full_name, r.id, s.branch, '" + TESTS + "', k.path, 'ignored', NULL::text, NULL::timestamptz,"
+    " NULL::double precision, NULL::integer, NULL::text, false, false, NULL::timestamptz, NULL::timestamptz, k.line,"
+    " k.kind FROM listed r JOIN hub.core_skip_read s ON s.repo_id = r.id"
+    " JOIN hub.core_skip k ON k.repo_id = r.id AND k.gone_at IS NULL"
+    " WHERE %(repo)s::text IS NULL OR r.full_name = %(repo)s)"
+)
+"""The rows of `SKIPPED` (module docstring); a list that is gone (`_list_state`) has none."""
 
 CHECKS: LiteralString = (
     "SELECT h.repo_id, c.head_sha, c.kind, c.workflow, c.name, c.status, c.conclusion, c.github_id"
@@ -242,6 +277,92 @@ def _list(row: Sequence[Any] | None, listed: bool) -> dict[str, Any]:
     }
 
 
+# --- the table of the ignored ---
+
+
+Cell = dict[str, Any]
+_STATES = ("failed", "running", "unread", "waiting", "current")
+"""The states of a cell, the one that matters most first; `none` counts only where no other does."""
+
+
+def _list_cell(item: Mapping[str, Any], problem: str | None, read_at: str | None) -> Cell:
+    """The ignored rows of a list on `develop`; `read_at` is the last good read of the repository (`_last_good`). A list
+    that is not current, also one GitHub failed on alone, has the time its rows were taken over."""
+    state, counts = item["state"], item["counts"]
+    if state in ("none", "gone"):
+        return {"state": "none", "count": None, "read_at": None}
+    if state in ("refused", "failed") or (state == "current" and problem not in (None, "stale")):
+        shown = "failed"
+    elif counts is None:
+        shown = "unread"
+    else:
+        shown = "waiting" if state == "waiting" or problem is not None else "current"
+    count = None if counts is None else counts["ignored"]
+    # `seen_at` is when GitHub first named this file, so a later good read confirmed it
+    at = item["written_at"] if state != "current" else max(filter(None, (item["seen_at"], read_at)), default=None)
+    return {"state": shown, "count": count, "read_at": None if counts is None else at}
+
+
+def _last_good(row: Sequence[Any]) -> str | None:
+    """When GitHub last answered for a repository of `REPOS`, as far as the hub knows. A read error moves `read_at` to
+    its own time (`store.set_read_error`); the start of the last complete reconciliation stays. Any other failure leaves
+    `read_at` as it was (`store.set_read_failure`)."""
+    return _time(row[3] if row[4] is None else row[6])
+
+
+def _skip_cell(row: Sequence[Any] | None, now: datetime) -> Cell:
+    """The markers of a repository by its row of `SKIPS`; one whose code has none keeps none."""
+    if row is None:
+        return {"state": "unread", "count": None, "read_at": None}
+    read_at, started_at, failed_at, count, newer = row[1:6]
+    ended = max((at for at in (read_at, failed_at) if at is not None), default=None)
+    if ended is None or ended < started_at:
+        state = "running" if now - started_at < skips.GIVE_UP else "failed"
+    else:
+        state = "failed" if failed_at is not None else "waiting" if newer else "current" if count else "none"
+    # no marker found is no 0 while a newer read is still to say whether there is one
+    return {"state": state, "count": count if count or state == "none" else None, "read_at": _time(read_at)}
+
+
+def _joined(cells: Sequence[Cell]) -> Cell:
+    """Several cells as one: their sum, the state that matters most and the oldest read."""
+    states = {cell["state"] for cell in cells}
+    state = next((name for name in _STATES if name in states), "none")
+    if state == "none":
+        read = [cell["read_at"] for cell in cells if cell["read_at"]]
+        return {"state": state, "count": None, "read_at": max(read, default=None)}
+    known = [cell for cell in cells if cell["count"] is not None]
+    return {
+        "state": state,
+        "count": sum(cell["count"] for cell in known) if known else None,
+        "read_at": min((cell["read_at"] for cell in known if cell["read_at"]), default=None),
+    }
+
+
+def _table(
+    repos: Sequence[Mapping[str, Any]], good: Mapping[str, str | None], markers: Mapping[str, Cell]
+) -> list[dict[str, Any]]:
+    """The table of the ignored (module docstring); `good` is the last good read of each repository, by its name."""
+    rows = []
+    for repo in repos:
+        held = repo["lists"]["develop"]
+        times, runs = (_list_cell(held[name], repo["problem"], good[repo["repo"]]) for name in (TIMES, TESTS))
+        found = markers[repo["repo"]]
+        tests = {**_joined((runs, found)), "runs": runs["count"], "markers": found["count"]}
+        rows.append({"repo": repo["repo"], "measurements": times, "tests": tests})
+
+    def most(row: Mapping[str, Any]) -> tuple[int, str]:
+        return -(row["measurements"]["count"] or 0) - (row["tests"]["count"] or 0), row["repo"]
+
+    return sorted(rows, key=most)
+
+
+def _markers(connection: Connection, rows: Sequence[Sequence[Any]], params: Mapping[str, Any]) -> dict[str, Cell]:
+    """The cell of the markers of each repository of `REPOS`, by its name."""
+    held = {row[0]: row for row in connection.execute(SKIPS, params).fetchall()}
+    return {row[1]: _skip_cell(held.get(row[0]), params["now"]) for row in rows}
+
+
 # --- what holds a release ---
 
 
@@ -288,13 +409,15 @@ def _list_holds(lists: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str, 
     return holds, known
 
 
-def _gate_holds(repo: str, checks: Checks, known: set[str]) -> list[dict[str, Any]]:
+def _gate_holds(gated: bool, checks: Checks, known: set[str]) -> list[dict[str, Any]]:
     """What the release gate says beside what the hub names itself (`known`): each item that did not pass by its name.
     The gate and its items are commit statuses; a check run of that name is the gate's own job and no item.
     A gate that did not pass and names no such item stands for itself, whatever else holds the release: only the gate
-    knows all it waits for, for example the review comments of a release, which the hub does not judge."""
+    knows all it waits for, for example the review comments of a release, which the hub does not judge.
+    Where a release waits for the gate (`gated`: `declared`, or the organization's setting `hub.core_merge_rule`), a
+    gate without a status is `missing`, as the merge assessment judges it."""
     states = {check.name: check.state for check in checks if check.run is None and _of_gate(check.name)}
-    whole = states.pop(GATE, "missing" if GATE in declared(repo, "main") else None)
+    whole = states.pop(GATE, "missing" if gated else None)
     if whole == "passed":
         return []
     items = {name.removeprefix(f"{GATE} / "): state for name, state in states.items() if state != "passed"}
@@ -305,7 +428,7 @@ def _gate_holds(repo: str, checks: Checks, known: set[str]) -> list[dict[str, An
 
 
 def _holds(
-    repo: str, pull: Mapping[str, Any], checks: Checks, lists: Mapping[str, Mapping[str, Any]]
+    gated: bool, pull: Mapping[str, Any], checks: Checks, lists: Mapping[str, Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
     """Everything the hub knows that holds a release pull request, the pull request's own reasons first; the lists and
     the gate only for one into `main`, which both judge."""
@@ -325,7 +448,7 @@ def _holds(
     if pull["base"] != "main":
         return holds
     found, named = _list_holds(lists)
-    return [*holds, *found, *_gate_holds(repo, checks, known | named)]
+    return [*holds, *found, *_gate_holds(gated, checks, known | named)]
 
 
 # --- the answers ---
@@ -356,6 +479,7 @@ def _entry(row: Sequence[Any], readable: Collection[UUID]) -> dict[str, Any]:
         "ignored_until": _time(row[12]),
         "due_at": _time(row[13]),
         "target": target,
+        "marker": None if row[17] is None else {"line": int(row[17]), "kind": row[18]},
     }
 
 
@@ -367,10 +491,11 @@ def _repo(
     if row[6] is not None:
         by_state = {state: int((row[7] or {}).get(state, 0)) for state in PULL_STATES}
         counts = {"open": sum(by_state.values()), **by_state}
+    gated = bool(row[11]) or GATE in declared(row[1], "main")
     releases = [
         {
             **{name: pull[name] for name in ("number", "title", "head", "base")},
-            "holds": _holds(row[1], pull, heads[(row[0], pull["head_sha"])], lists["staging"]),
+            "holds": _holds(gated, pull, heads[(row[0], pull["head_sha"])], lists["staging"]),
         }
         for pull in row[9]
     ]
@@ -457,12 +582,14 @@ def overview(
     repos = [_repo(row, lists[row[0]], heads, now) for row in rows]
     readable = pull_overview.readable(connection, org, user)
     totals, missing = _totals(repos)
+    good = {row[1]: _last_good(row) for row in rows}
     return {
         "owner": owner,
         "now": format_time(now),
         "totals": totals,
         "missing": {"repos": int(rows[0][10]), **missing},
         "ignored": [_entry(row, readable) for row in connection.execute(IGNORED, params).fetchall()],
+        "ignored_by_repo": _table(repos, good, _markers(connection, rows, params)),
         "repos": repos,
     }
 
@@ -470,7 +597,8 @@ def overview(
 @dataclass(frozen=True)
 class Filter:
     """The filters of `entries`: one of `LISTS` or both, a repository of the owner by its name in lower case, one of
-    `BRANCHES`, one of `FILTERS`; `after` is the position of the last row of the page before."""
+    `BRANCHES`, one of `FILTERS` or `SKIPPED` (of the test runs on `develop` alone); `after` is the position of the last
+    row of the page before."""
 
     list: str | None = None
     repo: str | None = None
@@ -481,7 +609,7 @@ class Filter:
 
 def _where(found: Filter) -> LiteralString:
     """The condition of the filter `state` on the judged rows."""
-    if found.state is None:
+    if found.state in (None, SKIPPED):
         return "true"
     if found.state in ROW_STATES:
         return "verdict = %(state)s"
@@ -496,6 +624,9 @@ def entries(
     `state` `ignored` and `expiring` the ones whose time ends first. `repos` names the owner's repositories with the
     state of the lists asked for, so a repository without rows says why; `not_found` for a repository that is none of
     them, the same answer as for an unknown owner."""
+    skipped = found.state == SKIPPED
+    if skipped:
+        found = replace(found, list=TESTS, branch="develop")
     params = {
         **_params(org, owner, now),
         **review_source.params(records),
@@ -513,37 +644,39 @@ def entries(
     where: LiteralString = "AND e.branch = %(branch)s AND e.list = ANY(%(lists)s)"
     if found.repo is not None:
         where += " AND r.full_name = %(repo)s"
-    order: LiteralString = "due_at, " + _SOONEST if found.state in ("ignored", "expiring") else _WORST
+    order: LiteralString = "due_at, " + _SOONEST if found.state in ("ignored", "expiring", SKIPPED) else _WORST
+    source: LiteralString = "judged"
+    judged = JUDGED.replace("{where}", where)
+    if skipped:
+        order, source, judged = order + ", line", "skipped", judged + IGNORED_TESTS
     query: LiteralString = (
         "WITH "
         + LISTED
         + ", "
-        + JUDGED.replace("{where}", where)
+        + judged
         + ", picked AS MATERIALIZED (SELECT *, row_number() OVER (ORDER BY "
         + order
-        + ") AS position FROM judged"
-        " WHERE " + _where(found) + "), page AS (SELECT * FROM picked WHERE position > %(after)s ORDER BY position"
+        + ") AS position FROM "
+        + source
+        + " WHERE "
+        + _where(found)
+        + "), page AS (SELECT * FROM picked WHERE position > %(after)s ORDER BY position"
         " LIMIT %(limit)s) SELECT " + _ENTRY + ", j.position FROM page j" + _TARGET + " ORDER BY j.position"
     )
-    count: LiteralString = (
-        "WITH "
-        + LISTED
-        + ", "
-        + JUDGED.replace("{where}", where)
-        + " SELECT count(*) FROM judged WHERE "
-        + _where(found)
-    )
-    total = connection.execute(count, params).fetchone()
     page = connection.execute(query, params).fetchall()
     readable = pull_overview.readable(connection, org, user)
     more = len(page) > PAGE
     names = LISTS if found.list is None else (found.list,)
-    held = any(
-        lists[row[0]][found.branch][name]["counts"] is not None
-        for row in rows
-        if found.repo is None or row[1] == params["repo"]
-        for name in names
-    )
+    markers = _markers(connection, rows, params) if skipped else {}
+    chosen = [row for row in rows if found.repo is None or row[1] == params["repo"]]
+    total: int | None = None
+    if skipped:  # the sum of the numbers already kept, as the table of the ignored shows it
+        runs = [_list_cell(lists[row[0]][found.branch][TESTS], None, None) for row in chosen]
+        total = _sum([cell["count"] for cell in (*runs, *(markers[row[1]] for row in chosen))])
+    elif any(lists[row[0]][found.branch][name]["counts"] is not None for row in chosen for name in names):
+        count: LiteralString = "WITH " + LISTED + ", " + judged + " SELECT count(*) FROM judged WHERE " + _where(found)
+        counted = connection.execute(count, params).fetchone()
+        total = None if counted is None else int(counted[0])
     return {
         "owner": owner,
         "now": format_time(now),
@@ -554,10 +687,11 @@ def entries(
                 "read_at": _time(row[3]),
                 "problem": _problem(row, now),
                 "lists": {name: lists[row[0]][found.branch][name] for name in names},
+                "markers": markers.get(row[1]),
             }
             for row in rows
         ],
-        "total": int(total[0]) if held and total is not None else None,
+        "total": total,
         "entries": [_entry(row, readable) for row in page[:PAGE]],
-        "next": int(page[PAGE - 1][17]) if more else None,
+        "next": int(page[PAGE - 1][19]) if more else None,
     }

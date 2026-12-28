@@ -264,6 +264,8 @@ class Details:
     """The required checks without a run, and whether a run of their workflow is going."""
     helpers: frozenset[str] = frozenset()
     time_limit: frozenset[int] = frozenset()
+    ignores: tuple[tuple[str, str], ...] = ()
+    """The rows of the list of test runs the pull request ignores and may not, each with the reason (ADR-3374)."""
 
 
 @dataclass(frozen=True)
@@ -421,9 +423,9 @@ DRIVER_JOBS = (
 )  # fmt: skip
 """The jobs of the coordinator (`machine.KINDS` but the hand-back, whose pull request it leads no more)."""
 DRIVER_WAITS = (
-    "checks_pending", "checks_held", "light_missing", "auto_fix", "conflict_list", "rerun_pending", "turn_open",
-    "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running", "other_job",
-    "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
+    "checks_pending", "checks_held", "light_missing", "fork_head", "auto_fix", "conflict_list", "rerun_pending",
+    "turn_open", "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running",
+    "other_job", "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
     "review2_unread", "silent", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
@@ -453,6 +455,7 @@ FOUND: frozenset[str] = frozenset(
         "check_passed", "check_failed", "check_running", "check_running_since", "check_running_usual",
         "check_queued", "check_queued_since", "check_skipped", "check_cancelled", "check_timed_out", "check_ignored",
         "not_started_review1", "not_started_waits", "not_started_sent", "not_started_refused", "not_started_step",
+        "ignore_unnamed", "ignore_too_far", "ignore_task_closed", "ignore_own_task", "ignore_unread",
         "gate_passed", "gate_failed", "gate_pending", "gate_missing", "gate_none",
         "migrations_ok", "migrations_untouched", "migrations_failed", "migrations_pending", "migrations_missing",
         "paths_free", "paths_protected",
@@ -676,7 +679,7 @@ class Tree:
             judged=judged,
             now=self.source.now,
             details=self.source.details,
-            missing=missing,
+            missing=[*missing, *self.ignores()],
         )
         if overall.state == RUNNING and missing and not any(node.found.startswith(GOING) for node in alone):
             # the rule's word for a required check without a run is "pending", but nothing runs
@@ -717,6 +720,22 @@ class Tree:
             for name, waits in source.details.not_started
             # not one that has started since the facts were built
             if not any(check_rules.check_matches(check.name, name) for check in source.checks)
+        ]
+
+    def ignores(self) -> list[Node]:
+        """The rows of the list of test runs the pull request ignores and may not (`agent_hub.automerge.ignores`)."""
+        details = self.source.details
+        return [
+            Node(
+                "check",
+                OPEN,
+                reason if reason in FOUND else "check_failed",
+                key=_slug("ignored", "", name),
+                name=name,
+                read_at=self.source.facts_at,
+                link=FILES,
+            )
+            for name, reason in (() if details is None else details.ignores)
         ]
 
     def gate(self) -> Node:

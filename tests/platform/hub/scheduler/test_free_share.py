@@ -152,7 +152,7 @@ def test_the_size_is_a_capacity_counter_of_the_contract() -> None:
     assert DISK_SIZE == "disk_container_size_mib"
     assert DISK_SIZE in OPTIONAL_CAPACITY_KEYS
     assert DISK_SIZE in OPTIONAL_KEYS
-    assert Capacity.of({**disk(1, 1), "vm_slots_total": 1}).json()[DISK_SIZE] == SIZE
+    assert Capacity.of(disk(1, 1)).json()[DISK_SIZE] == SIZE
     defs = json.loads((ROOT / "contracts" / "common.json").read_text())["$defs"]
     capacity = defs["capacity"]
     assert capacity["properties"][DISK_SIZE]["$ref"] == "#/$defs/count"

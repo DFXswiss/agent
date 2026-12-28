@@ -1,0 +1,7 @@
+{
+  "summary": "A credential names the subscription record it was opened from and every usage record the one that served its request, so usage that arrives after a move to another subscription counts for the right one.",
+  "parts": [
+    "contracts/guest/journal/record.json",
+    "contracts/guest/session-credential.request.json"
+  ]
+}

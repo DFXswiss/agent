@@ -10,8 +10,9 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import { historyRange } from '../../src/core/subscriptions/summary';
 import { HOUR_MS, hoursTarget, hoursWindow, zoneMinute } from '../../src/core/subscriptions/hours';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { COMPUTED_PALETTE } from '../../src/ui/screens/costs/palette';
 import { HoursChart } from '../../src/ui/subscriptions/HoursChart';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -38,10 +39,12 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
     bars?: number;
     formatAxis?: (value: number) => string;
     axis?: { span: readonly [number, number]; ahead?: { from: number; now: string } };
+    palette?: readonly { name: string }[];
   }) => (
     <p
       data-testid="uplot"
       data-bars={props.bars}
+      data-palette={props.palette?.map((token) => token.name).join(' ')}
       data-span={props.axis?.span.join(' ')}
       data-ahead={props.axis?.ahead === undefined ? undefined : `${props.axis.ahead.from} ${props.axis.ahead.now}`}
       data-points={props.data.x.length}
@@ -62,8 +65,13 @@ const DAY = hoursWindow(historyRange('24h'), NOW, zoneMinute(NOW));
 
 /** The hub's hours of `span`: per line of the course (the page lists one subscription, in "DFX Workspace") the tokens
  *  of the hour at each index, 0 for the others, and, when it has any, the user's own use of other subscriptions; every
- *  hour the sum of its lines. */
-function hours(span = DAY, used: Record<number, number> = { 0: 1250, 2: 37 }, other: Record<number, number> = {}) {
+ *  hour the sum of its lines; all of `provider`. */
+function hours(
+  span = DAY,
+  used: Record<number, number> = { 0: 1250, 2: 37 },
+  other: Record<number, number> = {},
+  provider = 'claude',
+) {
   const count = Math.ceil((span.until - span.since) / HOUR_MS);
   const values = (found: Record<number, number>) => Array.from({ length: count }, (_, index) => found[index] ?? 0);
   return {
@@ -76,9 +84,9 @@ function hours(span = DAY, used: Record<number, number> = { 0: 1250, 2: 37 }, ot
     })),
     lines: [
       ...(Object.keys(used).length > 0 || Object.keys(other).length === 0
-        ? [{ category: 'workspace', provider: 'claude', tokens: values(used) }]
+        ? [{ category: 'workspace', provider, tokens: values(used) }]
         : []),
-      ...(Object.keys(other).length > 0 ? [{ category: 'other', provider: 'claude', tokens: values(other) }] : []),
+      ...(Object.keys(other).length > 0 ? [{ category: 'other', provider, tokens: values(other) }] : []),
     ],
   };
 }
@@ -353,6 +361,26 @@ describe('the token use per hour', () => {
     expect(screen.queryByTestId('subscriptions.hours')).toBeNull();
   });
 
+  it.each(['result', 'failure'])('keeps the newer bars when the %s of the read before comes later', async (late) => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const t = await world();
+    const open: { resolve: (value: unknown) => void; reject: (failure: unknown) => void }[] = [];
+    t.client.on(HOURS, () => new Promise((resolve, reject) => open.push({ resolve, reject })));
+    mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions');
+    const section = await screen.findByTestId('subscriptions.hours');
+    await waitFor(() => expect(open).toHaveLength(1));
+    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    await waitFor(() => expect(open).toHaveLength(2));
+    await act(async () => open[1]!.resolve(hours(DAY, { 0: 99 })));
+    const first = async () => (await within(section).findByTestId('uplot')).getAttribute('data-values')!.split(',')[0];
+    expect(await first()).toBe('99');
+    await act(async () =>
+      late === 'result' ? open[0]!.resolve(hours(DAY, { 0: 11 })) : open[0]!.reject(new HubError('unavailable', 503)),
+    );
+    expect(await first()).toBe('99');
+    expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
+  });
+
   it('keeps the positions and colours of the lines of the course', async () => {
     const t = await world();
     t.client.on(HOURS, () => hours(DAY, { 0: 1250 }, { 1: 5 }));
@@ -369,6 +397,54 @@ describe('the token use per hour', () => {
     expect(view!.split(',').map(Number)).toEqual(zeros(25));
     expect(workspace!.split(',').map(Number)).toEqual([1250, ...zeros(24)]);
     expect(other!.split(',').map(Number)).toEqual([0, 5, ...zeros(23)]);
+  });
+
+  it.each([
+    ['claude', 'Claude'],
+    ['openai', 'ChatGPT'],
+    ['another', 'another'], // a provider the page does not know yet: by its ID
+  ])('names the provider %s on the lines the hub sends for it', async (provider, name) => {
+    const t = await world();
+    t.client.on(HOURS, () => hours(DAY, { 0: 1250 }, { 1: 5 }, provider));
+    mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions');
+    const chart = await within(await screen.findByTestId('subscriptions.hours')).findByTestId('uplot');
+    expect(chart).toHaveTextContent(
+      `Token use per hour: DFX Workspace · ${name}, Other subscriptions (your use) · ${name} |`,
+    );
+  });
+
+  it('draws a line of its own for each provider of a category, each in a colour of its own', async () => {
+    const t = await world();
+    const found = hours(DAY, { 0: 21 }, {});
+    const tokens = (first: number) => found.hours.map((_hour, index) => (index === 0 ? first : 0));
+    const lines = ['workspace', 'view', 'other'].flatMap((category, place) => [
+      { category, provider: 'claude', tokens: tokens(2 * place + 1) },
+      { category, provider: 'openai', tokens: tokens(2 * place + 2) },
+    ]);
+    t.client.on(HOURS, () => ({ ...found, lines }));
+    const course = ['workspace:claude', 'workspace:openai', 'view:claude', 'view:openai'];
+    const element = <HoursChart range={historyRange('24h')} course={course} />;
+    mount(t, [{ path: '/subscriptions', element }], '/subscriptions');
+    const section = await screen.findByTestId('subscriptions.hours');
+    const chart = await within(section).findByTestId('uplot');
+    const names = [
+      'DFX Workspace · Claude',
+      'DFX Workspace · ChatGPT',
+      'View only · Claude',
+      'View only · ChatGPT',
+      'Other subscriptions (your use) · Claude',
+      'Other subscriptions (your use) · ChatGPT',
+    ];
+    expect(chart).toHaveTextContent(`Token use per hour: ${names.join(', ')} |`);
+    const values = chart.getAttribute('data-values')!.split(';');
+    expect(values.map((line) => Number(line.split(',')[0]))).toEqual([1, 2, 3, 4, 5, 6]);
+    // six parts, six colours
+    const palette = chart.getAttribute('data-palette')!.split(' ');
+    expect(palette).toEqual(COMPUTED_PALETTE.map((token) => token.name));
+    expect(new Set(palette).size).toBe(names.length);
+    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
+    const headers = within(section).getAllByRole('columnheader');
+    expect(headers.map((cell) => cell.textContent)).toEqual([expect.any(String), ...names]);
   });
 
   it('writes the hours in the language of the page', async () => {

@@ -655,78 +655,108 @@ def store(path: Path, rows: Sequence[Row], every: bool = False) -> None:
     put(path, text_of(rows, apart(text), every or full(text)))
 
 
-class Added(NamedTuple):
-    """An entry a branch added."""
-
-    text: str
-    parents: tuple[str, ...]
-    """The commits before its own one, `HEAD` for an entry that is not committed yet."""
+Reads = Callable[[dict[str, Any], Mapping[str, str]], Any]
+"""`with_entries` of the list: ValueError for an entry it cannot read."""
 
 
-def is_entry(form: Any, root: Path, name: str, text: str) -> bool:
-    """Whether the file `name` has the name and the form of an entry; one of another name or form that is still there is
-    an error for whoever reads it, and one that was removed is no entry any more."""
+def entry_at(git: Callable[..., str], root: Path, commit: str, name: str, reads: Reads) -> str | None:
+    """The text of the entry `name` of the repository `root` at `commit`, None for a removed one that `reads` cannot
+    read: it is no entry any more, while one that is still there is an error for whoever reads it. Nobody changes an
+    entry, so one that is still here is read here: the light check has the history without the contents of its files."""
     try:
-        entries.merged(form, {}, {Path(name).name: text})
-    except ValueError:
-        return (root / name).is_file()
-    return True
+        return (root / name).read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        pass  # also when a file took the place of the folder, or a folder the one of the entry
+    try:
+        text = git("show", f"{commit}:{name}")
+        reads({}, {Path(name).name: text})
+    except ValueError:  # also a text that is no UTF-8
+        return None
+    return text
 
 
-def entries_at(git: Callable[..., str], root: Path, file: Path, commit: str, form: Any = None) -> dict[str, str]:
-    """The entries the list `file` of the repository `root` had at `commit`, with a `form` without the removed ones of
-    another form (`is_entry`). Nobody changes an entry, so one that is still here is read here: the light check has the
-    history without the contents of its files."""
+def entries_at(git: Callable[..., str], root: Path, file: Path, commit: str, reads: Reads) -> dict[str, str]:
+    """The entries the list `file` of the repository `root` had at `commit` (`entry_at`)."""
     listed = git("ls-tree", "--name-only", commit, "--", f"{entries.folder(file).as_posix()}/").splitlines()
-    texts = {
-        name: here.read_text(encoding="utf-8") if here.is_file() else git("show", f"{commit}:{name}")
-        for name in listed
-        if name.endswith(".csv")
-        for here in [root / name]
-    }
-    return {Path(name).name: text for name, text in texts.items() if form is None or is_entry(form, root, name, text)}
+    texts = {name: entry_at(git, root, commit, name, reads) for name in listed if name.endswith(".csv")}
+    return {Path(name).name: text for name, text in texts.items() if text is not None}
 
 
 def branch_entries(
-    git: Callable[..., str], root: Path, file: Path, form: Any, *, start: str, base: str
-) -> dict[str, Added]:
+    git: Callable[..., str], root: Path, file: Path, reads: Reads, *, start: str, base: str
+) -> dict[str, str]:
     """The entries of the list `file` this branch added since `start`, also one that is not committed yet and one it
-    removed again; none that `base` ever had, however it came here. A removed one of another form than `form` is no
+    removed again; none that `base` ever had, however it came here. A removed one that `reads` cannot read is no
     entry any more, so a wrong file holds the branch only as long as it is there."""
     place = f"{entries.folder(file).as_posix()}/"
-    added = ("-c", "--no-renames", "--diff-filter=A", "--format=@%H %P", "--name-only", f"{start}..HEAD")
-    found: dict[str, Added] = {}
-    commit, parents = "", [""]
+    added = ("-c", "--no-renames", "--diff-filter=A", "--format=@%H", "--name-only", f"{start}..HEAD")
+    found: dict[str, str | None] = {}
+    commit = ""
     for line in git("log", "--full-history", *added, "--", place).splitlines():
         if line.startswith("@"):
-            commit, *parents = line[1:].split()
+            commit = line[1:]
         elif line.endswith(".csv"):
-            found[line] = Added(git("show", f"{commit}:{line}"), tuple(parents))
+            found[line] = entry_at(git, root, commit, line, reads)
     committed = set(git("ls-tree", "--name-only", "HEAD", "--", place).splitlines())
     here = {place + name: text for name, text in entries.held(root / file).items()}
-    found |= {name: Added(text, ("HEAD",)) for name, text in here.items() if name not in committed}
+    found |= {name: text for name, text in here.items() if name not in committed}
     return {
-        Path(name).name: added
-        for name, added in found.items()
-        if is_entry(form, root, name, added.text)
-        and not git("log", "-1", "--full-history", "--format=%H", base, "--", name)
+        Path(name).name: text
+        for name, text in found.items()
+        if text is not None and not git("log", "-1", "--full-history", "--format=%H", base, "--", name)
     }
 
 
-def runs_in(form: Any, added: Mapping[str, Added], rows_at: Callable[[str], Mapping[str, Sequence[str]]]) -> list[Any]:
-    """The runs these entries bring, as pairs of name and values. A line that sets or takes back `ignored_until` repeats
-    the run of its row, so it brings one only when that is newer than the row was before the entry, in each commit
-    before its own (`rows_at`). What the branch took in since then says nothing about it."""
-    found = []
-    for file, entry in sorted(added.items()):
-        for name, values in entries.read(form, file, entry.text).items():
-            at = entries.moment(values[form.time])
-            if at is None or values[-1] == entries.GONE:
-                continue
-            before = [rows_at(commit).get(name) for commit in entry.parents] if values[-1] else []
-            if all(old is None or at > (entries.moment(old[form.time]) or entries.FIRST) for old in before):
-                found.append((name, values))
+def since(ran: datetime) -> str:
+    """The option of `git log` that leaves out the commits from before a run of the time `ran`, none of which holds it.
+    The clock of the run may be `CLOCKS` ahead of the one of the commit (`list_entries`)."""
+    return f"--since={(ran - entries.CLOCKS).replace(microsecond=0).isoformat()}"
+
+
+def fetch(git: Callable[..., str], blobs: Iterable[str]) -> None:
+    """Fetch these blobs at once into a clone without the contents of its files, as `read_blobs` of the check of the
+    runner raises does: git fetches each one it lacks on its own."""
+    wanted = sorted(set(blobs))
+    if wanted and git("config", "--default", "false", "--get", "remote.origin.promisor").strip() == "true":
+        negotiation = ("-c", "fetch.negotiationAlgorithm=noop")
+        git(*negotiation, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", *wanted)
+
+
+def held_by(
+    git: Callable[..., str], file: Path, form: Any, base: str, runs: Iterable[tuple[str, str]]
+) -> set[tuple[str, str]]:
+    """Those of the `runs`, each a name and a time, that the list `file` held at any time in the history of `base`, in
+    the file or in an entry. No commit from before a run holds it (`since`), so only the later ones are read."""
+    ran = {run: at for run in runs if (at := entries.moment(run[1])) is not None}
+    if not ran:
+        return set()
+    places = (file.as_posix(), f"{entries.folder(file).as_posix()}/")
+    every = ("--full-history", "-m", "--no-renames")
+    changed = git("log", "--format=", "--raw", "--no-abbrev", *every, since(min(ran.values())), base, "--", *places)
+    fetch(git, (blob for line in changed.splitlines() if line for blob in line.split()[2:4] if blob.strip("0")))
+    found = set()
+    for run, moment in ran.items():
+        name, at = map(re.escape, run)
+        lines = rf'^("?{name}"?,([^,]*,){{{form.time}}}{at}|[0-9a-f]{{8}},{at},(.*,)?"?{name}"?$)'
+        search = (*every, "--text", since(moment), f"-G{lines}")
+        if git("log", "-1", "--format=%H", *search, base, "--", *places):
+            found.add(run)
     return found
+
+
+def runs_in(
+    form: Any, added: Mapping[str, str], of_base: Callable[[set[tuple[str, str]]], set[tuple[str, str]]]
+) -> list[Any]:
+    """The runs these entries bring, as pairs of name and values. A line that sets or takes back `ignored_until` repeats
+    the run of its row, so it brings none that the base ever held (`of_base`), whatever the lists between say."""
+    lines = [
+        (name, values)
+        for file, text in sorted(added.items())
+        for name, values in entries.read(form, file, text).items()
+        if entries.moment(values[form.time]) is not None and values[-1] != entries.GONE
+    ]
+    repeated = of_base({(name, values[form.time]) for name, values in lines if values[-1]})
+    return [(name, values) for name, values in lines if not values[-1] or (name, values[form.time]) not in repeated]
 
 
 def save(path: Path, rows: Sequence[Row], now: datetime | None = None) -> None:

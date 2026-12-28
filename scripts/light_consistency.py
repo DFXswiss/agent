@@ -42,8 +42,11 @@ history without file contents into the job's shallow checkout, so every pull req
 elsewhere it checks the clone as it is and fetches nothing. Its findings fail the run.
 
 After that guard `platform` runs `scripts/response_times_touched.py` and `scripts/due_tests.py check` (`touched_guard`)
-against the same history: an endpoint the change touches and did not measure again fails the run, and so does a heavy
-test run it touches that is not renewed or did not pass. Neither starts a test or a hub.
+against the same history: an endpoint the change touches and did not measure again fails the run. A heavy test run it
+touches that is not renewed or did not pass fails it on develop, staging and main alone; on a pull request the check
+`heavy test rows` judges it, which is no light check (ADR-3478). Neither starts a test or a hub.
+`scripts/inventory_additions.py` runs with them: an existing entry of the hub call inventory the change makes longer
+fails the run (ADR-3427).
 """
 
 from __future__ import annotations
@@ -74,8 +77,11 @@ RAISE_GUARD = ("scripts/runner_raises.py",)
 TOUCHED_GUARDS = {
     "endpoints": ("scripts/response_times_touched.py",),
     "heavy test runs": ("scripts/due_tests.py", "check"),
+    "inventory entries": ("scripts/inventory_additions.py",),
 }
 """The checks of what the change touches that `platform` runs after it (`touched_guard`)."""
+PUSHED = frozenset({"refs/heads/develop", "refs/heads/staging", "refs/heads/main"})
+"""The branches whose light checks also run the guard of the heavy test runs."""
 LAUNCHER_GUARD = (
     "tests/platform/launcher/test_no_directory_lookup.py::test_the_built_binary_imports_no_directory_function"
 )
@@ -311,9 +317,14 @@ def raise_guard() -> int:
 def touched_guard(what: str) -> int:
     """What this change touches, each measured or run again (`TOUCHED_GUARDS`). It reads the history `raise_guard`
     fetched. Without that history (exit 2) a run outside GitHub Actions goes on, as there. A merge queue tests one
-    squashed commit, which no longer shows the rows the branch entered, so the heavy test runs are judged on the head of
-    the pull request only."""
-    if what == "heavy test runs" and os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
+    squashed commit, which no longer shows the rows the branch entered nor where the branch began, so the inventory
+    entries are judged on the head of the pull request only. The rows of the heavy test runs are judged here on develop,
+    staging and main alone (`PUSHED`): a heavy run starts only after fully green light checks, so no light check of a
+    pull request asks for its row; the check `heavy test rows` does (`scripts/list_checks.py --rows`, ADR-3478)."""
+    if what == "heavy test runs" and os.environ.get("GITHUB_REF") not in PUSHED:
+        print(f"touched {what}: no light check; the check `heavy test rows` of the pull request judges their rows")
+        return 0
+    if what == "inventory entries" and os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
         print(f"touched {what}: judged on the head of the pull request")
         return 0
     done = subprocess.run([sys.executable, *TOUCHED_GUARDS[what]], cwd=ROOT, check=False)

@@ -12,12 +12,16 @@ import hashlib
 from datetime import timedelta
 from typing import Any
 from unittest import mock
+from uuid import UUID
 
 import httpx
 
+from agent_hub.attention import store as attention_store
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.operations import register
 from agent_hub.operations.placement import CHILD_MIB
+from agent_hub.scheduler import sessionvms
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -89,6 +93,14 @@ class Ops:
         """A task of `writer` and its `working` main session on the device."""
         return self.outbox.session(device)
 
+    def unawaited(self) -> None:
+        """The sessions placed so far wait longer for their VM than others wait to join it (`sessionvms.AWAIT`,
+        ADR-3028): the next one asks for a VM of its own, while theirs stay booked."""
+        self.desk.execute(
+            "UPDATE hub.session SET placed_at = %s WHERE vm_id IS NULL AND device_id IS NOT NULL",
+            self.hub.clock() - sessionvms.AWAIT - timedelta(seconds=1),
+        )
+
     def occupy(self, device: Actor, count: int) -> None:
         """`count` working main sessions of other tasks on the device (ADR-1452): it counts that much more occupied, so
         a child stays with a parent on a less occupied device as the scene intends."""
@@ -123,6 +135,7 @@ class Ops:
         merge_target: Json | object | None = LABELS_UNTOUCHED,
         ready_target: Json | object | None = LABELS_UNTOUCHED,
         pull_page: Json | None = None,
+        mirror_target: str | None = None,
         **header: Any,
     ) -> Json:
         task, wg = self.scene.sessions[session]
@@ -169,9 +182,9 @@ class Ops:
             ready_target = {"wanted": False} if wanted else None
         if ready_target is not None:
             body["ready_target"] = ready_target
-        if pull_page is not None:  # PR-2279: only where a test names it
-            body["pull_page"] = pull_page
-        return body
+        # PR-2279 and ADR-2032 S9: only where a test names them
+        named = {"pull_page": pull_page, "mirror_target": mirror_target}
+        return body | {key: value for key, value in named.items() if value is not None}
 
     def register(self, body: Json, device: Actor | None = None, **options: Any) -> httpx.Response:
         if body.get("type") == "subagent.request":
@@ -201,7 +214,7 @@ class Ops:
     def asked(self, session: str, op_type: str = "human.question") -> str:
         """A question of the session as a hub before ADR-2911 accepted it (check H4a refuses every new one): such rows
         exist, are shown and can be answered."""
-        with mock.patch.object(register, "QUESTIONS", frozenset()):
+        with mock.patch.object(register, "HUMAN_TYPES", frozenset()):
             operation, answer = self.decide(session, op_type)
         assert answer == {"state": "accepted"}
         return operation
@@ -276,3 +289,35 @@ class Ops:
 
     def _step(self, operation: str, state: str, **extra: Any) -> Json:
         return {"operation_id": operation, "state": state, "at": self.outbox.now(-0.01), **extra}
+
+
+def open_step(ops: Ops, session: str, person: str, *, urgency: str = "normal") -> str:
+    """The task of an open step `session` recorded for `person` with `person.request` before the hub refused that
+    (ADR-2911 as amended by #3282), as the hub kept it: captured for the owner of the asking task, waiting for the
+    person, who is told."""
+    operation, _answer = ops.decide(session, "github.comment")
+    ops.desk.execute("UPDATE hub.operation SET type = 'person.request' WHERE id = %s", operation)
+    task, now = new_id(), ops.hub.clock()
+    ops.desk.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, assignee_id, state, status, urgency, handling, created_at,"
+        " state_at, last_activity_at, request_operation_id) SELECT %s, org_id, wg_id, owner_id, %s, 'idle', 'todo', %s,"
+        " 'todo', %s, %s, %s, %s FROM hub.task WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)",
+        task,
+        person,
+        urgency,
+        now,
+        now,
+        now,
+        operation,
+        session,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id)"
+        " SELECT id, 1, 'idle', NULL, created_at, owner_id FROM hub.task WHERE id = %s",
+        task,
+    )
+    effects = Effects()
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        attention_store.refresh(connection, UUID(task), now, effects)
+    effects.flush()
+    return task

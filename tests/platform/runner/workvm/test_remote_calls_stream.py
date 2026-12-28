@@ -25,7 +25,7 @@ import json
 from collections import deque
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 from uuid import UUID
 
 import pytest
@@ -41,8 +41,8 @@ from agent_runner.runplace.source import Keys
 from agent_runner.workvm import calls, jobs, remote
 from tests.platform.forward_loop import forward
 from tests.platform.forward_loop import run as run_forward
-from tests.platform.runner.workvm.test_remote_processes import AGENT, ECHO, FLOOD, STREAM, Program, drive, until
-from tests.platform.runner.workvm.test_remote_shell import JOBS, SimVm, ran_once, tar_of, work
+from tests.platform.runner.workvm.test_remote_processes import AGENT, DEAF, ECHO, FLOOD, STREAM, Program, drive, until
+from tests.platform.runner.workvm.test_remote_shell import JOBS, SimVm, ran_once, sealed_scratch, tar_of, work
 
 PLACEMENT = "0193002d-0000-7000-8000-0000000000d1"
 SESSION = "0193002d-0000-7000-8000-0000000000c1"
@@ -78,7 +78,10 @@ class Device:
         frame = json.loads(text)
         await self.hub.channels.frame(self, frame, admit=self.hub.admit, audit=self.hub.audit, calls=True)
 
-    def offer_data(self, text: str) -> bool:
+    def drop_refusals(self, start: str) -> None:
+        """None waits: the frames are on their way at once."""
+
+    def offer_data(self, text: str, lane: object = None) -> bool:
         """A frame of the hub to this device's socket, read by its runner in order."""
         assert len(text.encode()) <= MAX_FRAME_BYTES
         self.coming.append(json.loads(text))
@@ -146,10 +149,14 @@ class Hub:
             return source.keys if (device, org) == (str(source.device_id), ORG) else None
 
         self.target.calls = calls.Calls(self.target.channel, kem=self.target.kem, peer_keys=peer)
-        self.target.calls.add(self.fields(), org=ORG, shell=vm, scratch=scratch / "kept", spawn=spawn)
-        key = remote.new_key()
+        kept = sealed_scratch(scratch / "kept")
+        self.target.calls.add(self.fields(), org=ORG, shell=vm, scratch=kept, spawn=spawn)
+        return self.shell(remote.new_key(), idle=idle)
+
+    def shell(self, key: bytes, *, idle: float | None = None) -> remote.RemoteShell:
+        """A source's shell of the placement whose streams hand the target `key`."""
         opener = calls.source_opener(
-            source.channel, self.fields(), key, target_kem=self.target.keys.kem, signing=source.signing
+            self.source.channel, self.fields(), key, target_kem=self.target.keys.kem, signing=self.source.signing
         )
         return remote.RemoteShell(opener, remote.RecordSeal(key, PLACEMENT), idle=idle)
 
@@ -193,6 +200,77 @@ def test_the_work_over_the_device_sockets_equals_the_vms_own_shell(tmp_path: Pat
     seen = _plain(hub)
     for clear in (b"bin/run.sh", b"hello", b"not committed yet", b"out-one", b"sleep 30", jobs.HELPER.encode()):
         assert clear not in seen
+
+
+def test_the_end_of_a_placement_the_target_does_not_hold_changes_nothing(tmp_path: Path) -> None:
+    """`Calls.remove` of a placement the target never held leaves the one it holds alone; the end of that one drops its
+    kept answers, and a repeated end finds nothing."""
+
+    async def scene() -> None:
+        hub = Hub()
+        shell = hub.placed(SimVm(tmp_path / "vm"), tmp_path)
+        held = hub.target.calls
+        assert held is not None
+        await held.remove(SESSION)  # an ID no placement has
+        version = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
+        server = held.server(PLACEMENT)
+        assert server is not None
+        assert len(server.kept) == 1
+        await held.remove(PLACEMENT)
+        assert server.kept == {}
+        await held.remove(PLACEMENT)
+        assert held.placed == {}
+        await shell.close()
+        await asyncio.sleep(0.05)
+
+    asyncio.run(scene())
+
+
+def test_the_end_of_a_placement_ends_what_still_runs_in_its_vm(tmp_path: Path) -> None:
+    """`Calls.remove` alone: a call that hangs, a process that runs and one whose start hangs are over when it
+    returns."""
+
+    async def scene() -> None:
+        hub = Hub()
+        deaf = Program(DEAF)
+        hung: list[str] = []
+
+        async def hang(name: str) -> Any:
+            hung.append(name)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                hung.remove(name)
+
+        async def call(_argv: Any, **_options: Any) -> Any:
+            await hang("call")
+
+        async def spawn(argv: Any) -> Any:
+            return await (deaf(argv) if list(argv) == AGENT else hang("start"))
+
+        shell = hub.placed(cast(SimVm, call), tmp_path, spawn=spawn)
+        relay = await shell.spawn(AGENT)
+        waiting = [
+            asyncio.ensure_future(shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)),
+            asyncio.ensure_future(shell.spawn(STREAM)),
+        ]
+        await until(lambda: sorted(hung) == ["call", "start"])
+        held = hub.target.calls
+        assert held is not None
+        server = held.server(PLACEMENT)
+        assert server is not None
+        assert (len(server.running), server.processes) == (1, 2)
+        await held.remove(PLACEMENT)
+        assert (hung, server.running, server.processes) == ([], {}, 0)
+        assert await asyncio.wait_for(relay.wait(), 10.0) == remote.LOST
+        await until(lambda: deaf.processes[0].returncode is not None)
+        for task in waiting:
+            task.cancel()
+        await asyncio.gather(*waiting, return_exceptions=True)
+        await shell.close()
+
+    asyncio.run(scene())
 
 
 def test_a_workspace_larger_than_a_fragment_arrives_byte_for_byte(tmp_path: Path) -> None:
@@ -462,8 +540,8 @@ def test_an_answer_that_travels_longer_than_the_call_may_run_keeps_the_stream(
     monkeypatch.setattr(remote, "MARGIN", 0.9)
     output = bytes(range(256)) * (32 << 10)
 
-    async def pack(_argv: Any, *, out: Path, **_options: Any) -> jobs.ShellResult:
-        out.write_bytes(output)
+    async def pack(_argv: Any, *, out: BinaryIO, **_options: Any) -> jobs.ShellResult:
+        out.write(output)
         return jobs.ShellResult(0, b"", False)
 
     async def scene() -> None:
@@ -595,6 +673,46 @@ def test_a_key_the_source_did_not_sign_reaches_no_vm(tmp_path: Path) -> None:
         return vm
 
     assert asyncio.run(scene()).calls == []
+
+
+def test_a_source_with_a_new_key_is_refused_for_good(tmp_path: Path) -> None:
+    """The target took the placement's call key with its first stream and takes only that key again: every stream that
+    brings another one, signed by the right source, ends at once with `key_changed`, also each repetition of its call,
+    and the VM sees none of them. The server and what it ran stay, and the first key is served as before."""
+    logs: list[str] = []
+
+    async def scene() -> tuple[SimVm, Hub, remote.RemoteServer, remote.RemoteServer | None]:
+        hub = Hub()
+        vm = SimVm(tmp_path / "vm")
+        shell = hub.placed(vm, tmp_path)
+        held = hub.target.calls
+        assert held is not None
+        held.log = logs.append
+        await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        await shell.close()
+        await asyncio.sleep(0.05)
+        first = held.server(PLACEMENT)
+        assert first is not None
+        changed = hub.shell(remote.new_key())
+        with pytest.raises(remote.LinkBroken):
+            await changed(jobs.version_argv(), stdin=None, timeout=5.0, limit=64)
+        await changed.close()
+        await asyncio.sleep(0.05)
+        again = hub.shell(first.seal.key)
+        version = await again(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
+        await again.close()
+        await asyncio.sleep(0.05)
+        return vm, hub, first, held.server(PLACEMENT)
+
+    vm, hub, first, last = asyncio.run(scene())
+    assert last is first
+    assert first.executions == 2
+    assert [call[3] for call in vm.calls] == ["version", "version"]
+    refused = logs.count(f"runner.workvm calls_ended placement={PLACEMENT} reason=key_changed")
+    assert refused > 0
+    assert refused == hub.hints - 2  # each stream of the new key, none of the two with the first one
+    assert hub.channels.transfers == {}
 
 
 def test_the_call_key_opens_only_for_its_placement_and_target() -> None:

@@ -2193,7 +2193,7 @@
             "This path is protected in agent.dfx.swiss sessions and cannot be written.",
             "The orchestrator changes no files. Create a task for the change and instruct it through the orchestrator tools.",
             "Read, Glob and Grep are allowed only inside the session workspace and the session harness file.",
-            "AskUserQuestion was not passed to a person: a session asks no question. Decide it yourself: evaluate how the repository and the platform already solve the same kind of thing, decide by the principle 'consistent with what exists, and professional' - your recommendation is the decision -, record it with its reason (in the pull request text, or in your answer when there is no pull request) and go on. What only a person can do (a login, a missing right or secret, a reserved approval, spending money, an irreversible step, a contradiction to an explicit order, a security message) is an open step: do everything else first, then record it with request_operation type person.request for that person (the task owner is task.owner.id of get_context), naming what to do, why only a person can do it and the link or command."
+            "AskUserQuestion was not passed to a person: a session asks no question, hands nothing to a person and waits for none. Do the work: evaluate how the repository and the platform already solve the same kind of thing, decide by the principle 'consistent with what exists, and professional' - your recommendation is the decision, so carry it out -, record it with its reason (in the pull request text, or in your answer when there is no pull request) and go on. What is technically impossible for you (a merge into main, a passkey, a right you lack) stays undone: finish everything else and say in your last answer in one plain sentence what you did not do and why. Never look for a way around a protection."
           ]
         },
         {
@@ -4243,7 +4243,6 @@
             "net_tx_bytes",
             "uptime_seconds",
             "reachable",
-            "free_vm_slots",
             "free_mem_bytes",
             "cpu_busy_ratio",
             "cpu_job_busy_ratio",
@@ -4326,7 +4325,6 @@
             "net_tx_bytes",
             "uptime_seconds",
             "reachable",
-            "free_vm_slots",
             "free_mem_bytes",
             "cpu_busy_ratio",
             "cpu_job_busy_ratio",

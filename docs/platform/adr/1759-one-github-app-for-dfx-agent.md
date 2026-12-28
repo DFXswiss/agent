@@ -99,6 +99,7 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
     Amended on 2026-12-26 (#2889): `status.release` (coordinator), metadata at read and statuses at write, writes the results of the two reviews of a release on its head and nothing else ([pull request records](../pull-request-records.md), "How a release gate learns the result").
     Amended on 2026-12-27 (#3152): `measuring.results` (coordinator), metadata at read, contents and pull requests at write, writes the commit and the pull request of a measuring run ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 15).
     Amended on 2026-12-27 (#3205): `measuring.source` (reader), metadata and contents at read, asks for GitHub's download link of the commits a measuring run needs (ADR-2852 point 19).
+    Amended on 2026-12-27 (#3234): the job `pulls.skips` uses the same operation for the archive of a private core repository whose skipped tests it counts ([ADR-3234](3234-ignored-measurements-and-tests-per-repository.md)).
     `provider.RELEASE_CONTEXTS` names the two statuses; the client refuses every other name, state or field (`body_refused`), and `status.hub` refuses these two names (`release_forgery`).
   - `approval.check` (approval): checks at write with contents, pull requests and statuses at read.
 - `pull.lifecycle` holds contents at write because GitHub refuses `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without it; its client sends no REST write at all and no mutation but these two.

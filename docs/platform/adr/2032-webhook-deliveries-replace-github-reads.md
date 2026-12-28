@@ -337,14 +337,39 @@ Counted requests per hour, before and after.
 | `ci` | 381 | comments 1 → 0 per poll, missing file 1 → 0 | not derivable | `test_absent.py` |
 | `github.list_pull_requests` | not measured | 1 → 0 | 0 | `test_mirror.py` |
 | the hub, rebuild of a draft | not measured | 6 → 0 | not derivable | `test_hubfacts_requests.py` |
-| the hub, first build of any pull request (#3107) | not measured | 25 → 23 | not derivable | `test_mirrored.py` |
+| the hub, first build of any pull request (#3107) | not measured | 25 → 23 | not derivable | `test_hubfacts_unchanged.py` |
 
 The 586 of `github.get_pull_request` are its 128 file reads and 38 others of the 17 minutes, and the 558 of `keeper` everything but its 173 pull request reads.
 The six measured callers are 1405 of the 4277 counted requests, so this change alone can never save more than a third; the rest is Git data (#3055), writes, and reads this section does not name.
 Amended on 2026-12-27 (#3107), on the owner's order: every build of the facts of a merge takes comments, reviews, draft events and checks from the mirror, no longer only the checks of a draft.
 [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md), section "Requests of a build", names what proves the mirror complete for each fact; without the proof GitHub is asked.
 A gap of the ledger now names the repository of its delivery (`gh_delivery_gap.repository_id`), and `gh_hook_health.unlisted_until` keeps the end of the newest pause longer than GitHub's list, so a loss stays known after its gap closed.
+Amended on 2026-12-27 (intern#800): the webhook route refuses a delivery whose owner it cannot read as malformed (`400`, counted `owner_unread`) and no longer with `403`, so the ledger keeps it as `request` and never as a refusal of another owner.
+A push refused for its size is a loss only until the reader's next complete reconciliation.
+[ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md), section "Requests of a build", names exactly which gaps are left out and why.
 There is no comparison phase (section 3.7): tests prove that the same rows give the same facts, and the read of section 3.11 stays.
+
+Amended on 2026-12-26 (#3069), after a review of #3054: the hub sends five more cases to GitHub, in which its answer could be older than GitHub's.
+
+- A list with an edited review: GitHub keeps the submission time of an edited review, so no order of its texts is known (`gh_review.edited`).
+- A read whose event GitHub lists as delivered for its repository, or for none it names, and the hub never stored (`hub.gh_delivery_gap`), since a later delivery hides the gap from the comparison of the times.
+  The ledger compares about every 30 seconds, and only while the switch `github_delivery_ledger` is on; so a pull request, its comments and its reviews are answered only once it compared after their newest delivery arrived.
+- The runs of a head without any check run: a run that waits for an approval or failed before its first job has none.
+- The checks of a branch or a pull request while a delivery that moves its head waits for the reader.
+- A change up to 5 seconds after a delivered one: the slack between GitHub's clock and the hub's is 1 second now.
+
+- A commit whose checks run again, or whose workflow runs without an unfinished check run held: the old green result would stand, and both witnesses follow the same deliveries.
+
+A draft whose Review 1 is clean, also by the visual carry, takes its checks from GitHub, since the hub may take it out of draft next.
+Where the mirror proves the whole pull request ([ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md), #3107), that proof decides alone; this rule and the lost checks above hold for the drafts it cannot prove.
+
+Amended on 2026-12-27 (#3069), after Review 2 of #3054: the hub answers an operation only with two proofs more.
+
+- The right: that an account sees a repository says nothing about its pull requests, checks or workflow runs, so GitHub's own answer to the replaced read, at most 600 seconds old, is the proof (`agent_runner.github.rights`).
+  The owner's aim is kept: one read per account, repository and kind of read in ten minutes stays at GitHub, and an unchanged one costs nothing of the quota.
+- The object: the registration of the operation names the digest of what it reads (`hub.operation.mirror_target`), and the mirror answers it for that alone.
+
+The comparison of two commits needs the right to the `contents`, which the list of a pull request's files does not; an identity without it reads that list as before.
 
 Not built: `github.list_commits` (R-093), the reads of one issue and of issues, one commit, one run, the jobs of a run, and the controller's other poll reads, most of which GitHub answers `304`.
 

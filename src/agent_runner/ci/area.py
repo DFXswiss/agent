@@ -136,7 +136,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   names in `fixed_tasks` (CI-04) and that this device runs; any other `owner` is refused `owner_not_fixed`.
 
 **A device short of room** (ML-20, spec 16 section 18.1a, `agent_runner.ci.placed`): `capacity` answers `fits` when
-the admission would start a CI VM now, and otherwise what keeps it (`reason`: no ready image, no free slot, the
+the admission would start a CI VM now, and otherwise what keeps it (`reason`: no ready image, no room, the
 admission's reason or the disk room). While the hub names `ci_place` true in the device state (only while the switch
 `ci_check_anywhere` is on; `ci_placements` alone also comes while it is off and placements here are open) and the
 controller names the owner, a device without room asks the hub whether another device of the owner's workgroup has room
@@ -705,14 +705,15 @@ class Area:
         return await handler(body)
 
     async def hub_starts(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        """The hub's open starts of heavy checks (`ci.starts.HubStarts.open`); `unknown_op` while the device is not
-        enrolled, `hub_unavailable` when the hub did not answer. `action`: whether the hub offers the starts (its switch
+        """The members' open starts of checks and, as `automatic`, the hub's own starts of the light checks
+        (`ci.starts.HubStarts.open`); `unknown_op` while the device is not enrolled, `hub_unavailable` when the hub did
+        not answer. `action`: whether the hub offers the starts (its switch
         `ci_start_action`), from which the controller ends the comment command (`Controller.comments_end`); `fresh`
         true asks the hub also while the read rests."""
         if self.starts is None:
             raise LinkRefused("unknown_op")
         found = await self.starts.open(fresh=body.get("fresh") is True)
-        return {"starts": found, "action": self.starts.on}
+        return {"starts": found, "automatic": self.starts.automatic, "action": self.starts.on}
 
     async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and

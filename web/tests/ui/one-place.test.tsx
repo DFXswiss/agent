@@ -62,6 +62,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/tests': 'the test runs behind the figures of that page',
   '/github/:owner/endpoints': 'the endpoints behind the figures of that page',
   '/github/:owner/ignored': 'the ignored entries of both lists, below that page: "Show all {n}"',
+  '/github/:owner/ignored/repositories': 'how much each repository ignores, below that page: "Show all {n}"',
   '/deploy/:target/:request':
     'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
   '/deploy/:target/:request/keys':
@@ -85,7 +86,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
-  // the subscriptions of one organization of both agent programs, for its admins (ADR-1882 as amended on 2026-12-25):
+  // the subscriptions of one organization of both providers, for its admins (ADR-1882 as amended on 2026-12-27):
   // below the own ones on "Manage subscriptions", with the one form that adds one; the full list is its sub-page
   OrgManager: 'src/ui/subscriptions/SubscriptionManager.tsx',
   AddOrgSubscription: 'src/ui/subscriptions/OrgManager.tsx',
@@ -112,6 +113,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   WorkLogsPage: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  // ADR-3234: how many measurements and tests each repository ignores, on the overview page of a GitHub owner only; the
+  // card of a repository below it names the ignored rows of one list beside its other states, by the owner's order
+  IgnoredTable: 'src/ui/screens/github-owner/OwnerScreen.tsx',
   // ADR-1516: GitHub's open pull requests per repository of the organization's setting, on its own page only - a
   // figure of its own, not the count "Open" of the repositories page, so no second rendering and no exception to E-61
   // (owner decision of 2026-12-18) -, and the setting on its page of the category "Organization"
@@ -220,9 +224,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // tab "Pull requests" (`/o/:org/t/:task/pulls`, which the tab's table links as the way to the cards), the hub's facts of the core pull requests that no other
   // view shows (branches, the A38 review comments on the head, CI, ready to merge, stages on the release branches,
   // revert), around the identity of the pull request that its row renders (`PullName`, `KEPT`); the cards are the one
-  // place of the state word and the conflict state of the pull requests they list - their rows leave both out
-  // (`GlanceListed`) - and the tab stays the one place of the task's review verdict, the actions, the migration check
-  // and the responsible person
+  // place of the state word and the conflict state of the pull requests they list on that sub-page, and the tab stays
+  // the one place of the task's review verdict, the actions, the migration check and the responsible person
   GlanceWaiting: 'src/ui/screens/task/TaskScreen.tsx',
   PullCard: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
 };
@@ -359,6 +362,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/monitoring/RunnerHoursChart.tsx',
       // the open pull requests over time at the top of the Pull Requests page (ADR-1516 section 8)
       'src/ui/screens/open-pulls/OpenPullHistory.tsx',
+      // the load of the platform and of one device over time on the platform overview (06-web.md section 7.6)
+      'src/ui/screens/platform-fleet/FleetCharts.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       // the GitHub quota over time of the organization's page
       'src/ui/subscriptions/GitHubQuotaChart.tsx',
@@ -484,14 +489,6 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'one filter of the handling of the task overview: in "More filters" or in the header of the column ' +
       '"Handling", never both at once',
   },
-  // the load score of a device (ADR-819 section 10, E-71): one figure, one component
-  LoadFigure: {
-    modules: ['src/ui/screens/devices/Capacity.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
-    reason:
-      'the load score of a device: on its device card (its one place, with the CPU and the RAM use as its two ' +
-      "bars), and named on the device page of the platform operator's fleet beside the capacity warning, read from " +
-      'the same field `load` through this one component - no further card, list or page shows the score',
-  },
   // the usage strip (`usage-strip.tsx`), mounted through its slot
   UsageSlot: {
     modules: ['src/ui/task-tabs/chat/ChatTab.tsx'],
@@ -529,14 +526,6 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       'the subscriptions that served one session in its detail page; the tab "Consumption" is the task\'s account ' +
       'of all its sessions (ADR-103 section 5)',
-  },
-  // KONZEPT E-89, ADR-1299: "Outdated" of a device whose runner is below the minimum runner version
-  RunnerBelow: {
-    modules: ['src/ui/screens/devices/DeviceCard.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
-    reason:
-      "the one state badge of a device's `runner_version`, shown where the state of that device is shown: beside " +
-      "the other badges of its device card and beside its presence on the platform operator's fleet, read from the " +
-      'same field through this one component; each page shows it once',
   },
   // ADR-1153: "merged, review pending" / "merged, fix pending" of a link
   MergeObligation: {
@@ -674,6 +663,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the login of a row, on the list itself (`loginPath`)
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // `loginPath` as well; the card links only the subscription of the own sessions, whose place is "Model access"
+    'src/ui/subscriptions/SubscriptionCard.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -701,6 +692,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // the subscription of the own sessions of either provider on "Manage subscriptions"
+    'src/ui/subscriptions/SubscriptionCard.tsx',
     // the way back of the full list of the organizations' KAS logins
     'src/ui/settings/sections/credentials/OrgKas.tsx',
   ],
@@ -726,6 +719,14 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/pulls': [
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
     'src/ui/screens/pull-overview/PullOverviewScreen.tsx',
+  ],
+  // the measuring runs (ADR-2852): from the head of the repository overview, and the way back of their full list; the
+  // page itself builds the address of that list from its own, and `parts.tsx` holds the address
+  '/o/:org/repos/measuring': [
+    'src/ui/screens/repos/AllMeasuringScreen.tsx',
+    'src/ui/screens/repos/MeasuringScreen.tsx',
+    'src/ui/screens/repos/ReposScreen.tsx',
+    'src/ui/screens/repos/parts.tsx',
   ],
   // the full to-do list of a task: "Show all" of the compact list, on the task page and on the page of a pull request
   '/o/:org/t/:task/todos': ['src/ui/records/TodoList.tsx'],
@@ -800,13 +801,11 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/home/Overview.tsx',
   ],
   // every person with open main agents: "By person" of the situations and Home's redirect of `?by=person`
-  // (`HomeScreen.tsx`, `NetFreeScreen.tsx`), the other organizations of the situations' overview (`Overview.tsx`) and
-  // of its own sub-page (`PeopleScreen.tsx`), and, while the start page of net free is on (ADR-1189), the link "By
-  // person" of the Tasks page
+  // (`HomeScreen.tsx`, `NetFreeScreen.tsx`), the other organizations of its own sub-page (`PeopleScreen.tsx`), and,
+  // while the start page of net free is on (ADR-1189), the link "By person" of the Tasks page
   '/o/:org/people': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
-    'src/ui/screens/home/Overview.tsx',
     'src/ui/screens/home/people/PeopleScreen.tsx',
     'src/ui/screens/tasks/OverviewScreen.tsx',
   ],
@@ -866,6 +865,11 @@ const SUB_PAGES: Readonly<
   '/settings/connections/vault': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
+  },
+  // every workgroup one item of the vault may be used in, from the item's "Details"
+  '/settings/connections/vault/workgroups': {
+    landing: '/settings/connections/vault',
+    module: 'src/ui/settings/sections/vault/VaultWorkgroupsScreen.tsx',
   },
   // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
   // section 6.3)
@@ -1115,6 +1119,11 @@ const SUB_PAGES: Readonly<
     landing: '/github/:owner',
     module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
   },
+  // every row of its table "Ignored per repository" (ADR-3234)
+  '/github/:owner/ignored/repositories': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/IgnoredReposScreen.tsx',
+  },
   // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
   '/deploy/:target/:request/keys': {
     landing: '/deploy/:target/:request',
@@ -1160,6 +1169,7 @@ const LINK_HELPERS: Readonly<Record<string, string>> = {
   notificationTarget: 'src/core/notifications/text.ts',
   conversationPath: 'src/ui/screens/messages/paths.ts',
   approvalPath: 'src/core/deploy/openRequest.ts',
+  measuringPath: 'src/ui/screens/repos/parts.tsx',
 };
 
 /** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section

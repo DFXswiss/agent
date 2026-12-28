@@ -185,6 +185,7 @@ The owner's addition of the same day: the capacity view also shows the consumpti
   The source is the one counter of the hub's requests, ADR-2032 S0's (`github_calls.Calls.told_by_caller`), so nothing is counted a second time; the hub has its own fixed endpoint set there (`github_calls.endpoint_of`).
   The job `github_budgets.hub_meter` adds what came since its last pass every 10 seconds, in the transaction it writes anyway; no request path runs a statement for it, and the table and its constraints stay as they are.
   The type of a caller of the hub begins with `hub.` (`github_calls.kind_of`): `hub.<job>` for a job, for example `hub.pulls.read`, `hub.signal.<area>`, `hub.thread.<name>` and `hub.task.<name>` for other work, `hub.none` without an owner; so it never equals a type of an executor.
+  Since 2026-12-27 the builds of merge facts also carry why they ran: `hub.pulls.read.<trigger>` and `hub.pulls.ready.<trigger>` ([ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md), "What a build cost and why it ran"); all requests of such a job are the sum of `hub.<job>` and of every type that begins with `hub.<job>.`.
   Kept are the outcomes `counted` and `not_modified`; a refusal for the rate limit and a request without an answer have no outcome in the table and stay in the textfile counter alone, and so does a request without a named credential.
   A restart of the hub loses at most the last 10 seconds.
   Still open: the hub's requests name no task, so they count as `untasked`.

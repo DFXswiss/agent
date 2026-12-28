@@ -5,7 +5,8 @@ Switching a mode on needs the quote of the person's instruction: `quote.instruct
 operation's own stamp of a typed turn (`Operation.actor_typed`, set at its receipt; ADR-636); anything
 else is refused locally with `mode_not_instructed` and the sentence of ADR-098 (registered `rejected`, never
 executed). Switching off needs no quote: every mode fails safe when it stops. The hub decides the rest bindingly at the
-device route (the mode is offered, the chooser holds `wg:write`, the needs are on).
+device route (the mode is offered, the chooser holds `wg:write`, the needs are on, the coordinator stays on while the
+task has an open pull request).
 """
 
 from __future__ import annotations
@@ -19,11 +20,11 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.sync.runtime import SyncRuntime, runtime
 
 NOT_INSTRUCTED = (
-    "Only a person's instruction can switch on a mode: work on without it and name in your last answer, as a remaining"
-    " point, that a person switches it on in the task page."
+    "Only a person's instruction can switch on a mode: work on without it and say in your last answer that it"
+    " stayed off."
 )
-"""The refusal `mode_not_instructed` (ADR-098 section 3): the session works on and names the point instead of asking
-(ADR-2194, images/harness/topics/working-modes.md)."""
+"""The refusal `mode_not_instructed` (ADR-098 section 3): the session works on and says that the mode stayed off
+instead of asking (ADR-2194, images/harness/topics/working-modes.md)."""
 
 
 async def mode_check(request: PrecheckRequest) -> PrecheckResult:

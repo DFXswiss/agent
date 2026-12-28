@@ -44,8 +44,10 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
 5. **What is kept lies sealed on the device.**
    `<runner home>/run-files` holds, per operation and sealed with the task's key, the workspace with its digest, the note of the run that began, the end of its output, and the result or the lost output.
    The workspace is kept with the result files of earlier runs in it ([ADR-2488](2488-a-test-run-hands-over-result-files.md)), whose archives may go meanwhile; one that is gone or whose digest is not the kept one is exported anew, and the result says so when that is another state.
+   Where the kept digest is gone, the record of the operation's first run names it.
+   Whether the result says so follows from the state the answering run itself ran on, not from what is kept at the end.
    The end of the output is kept every 30 seconds and when the runner stops, so a lost run whose VM cannot be asked any more still tells its last lines.
-   They go with the end of the operation.
+   They go with the end of the operation, never before the runner has judged the runs of the process before it.
 6. **A subagent's start and instruction are repeated.**
    Both are the same step when repeated: a child that started is answered, a start cut off goes on (on another VM when a guest may hold a half-made session), and an instruction is registered under the same prompt ID.
    The access of a child comes from the device state of the hub: the attempt waits for the first one after the restart, and one that does not name the child fails the attempt, which the pipeline repeats.
@@ -57,7 +59,19 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    The runner keeps the ticket of a placed run ([ADR-1776](1776-placed-test-runs.md)) before it first asks the hub, and neither cancels the attempt nor closes the ticket when it stops.
    The next one asks with the same ticket, which the hub answers with the same attempt, also when the run ended meanwhile, and takes its result.
    A workspace that still has to be sent is sent only while its digest is the kept one; otherwise the attempt fails once its target asks for it, and the next one exports it anew.
-   An attempt nobody can follow any more is cancelled at the hub: the operation ended meanwhile, the record cannot be read, or the hub places no run of this device any more.
+   An attempt nobody can follow any more is cancelled at the hub and its ticket closed: the operation ended meanwhile, the record cannot be read, or the hub places no run of this device any more.
+9. **A placed run goes on over a restart of the device it runs on.**
+   That device keeps the order, the VM and the job of a run it carries, sealed as in point 5 and named by the attempt, right before the job starts.
+   A runner that stops leaves the VM and the job and renews the attempt's lease once more; the next one follows the job from there and seals its result as if nothing had happened.
+   The hub needs no word of it: the attempt runs for it all the time, and a lease of 90 seconds covers a restart.
+   So the next one renews that lease without waiting for its judgement of the device's own runs, which may take longer.
+   A stopping runner leaves these runs in a shutdown hook, before its hub client closes, and settles there one whose command had ended.
+   A run whose settling takes longer than the hook waits (3 seconds) is settled by the next runner: from the job while its VM is there, and from the end of the run, which is kept before that VM goes.
+   A disk that does not answer holds that VM for 10 seconds at most, and never into the time its lifetime leaves for the deletion.
+   A kept attempt no target takes up has its VM deleted by the end of its lifetime as well (ADR-1849).
+   A run cut off before its command began ends `error` (`start_failed`) with a sentence that names the restart, also when the job was noted but never began.
+   The end of its output is kept with the record as in point 5, for a VM that does not answer after the restart.
+   A kept file that cannot be read is tried again for two seconds before the run is given up, here and in point 5.
 
 ## Rejected
 
@@ -67,6 +81,9 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
 ## Limits
 
 - The first rollout of this release still ends the runs on each device, because the old process ends them when it stops; the new one starts them again.
-- A restart of the device a placed run was placed on still ends it once it has started (`vm_lost`): the hub gives its one authorization to a run that is there, and the target takes up no attempt that runs (ADR-1776 section 3).
+- A placed run whose VM does not outlive the restart of its device, or whose device stays away longer than the lease, still ends `vm_lost` once it has started: the hub gives its one authorization to a run once (ADR-1776 section 3).
+  In the first case its device reports that end at once, with the output kept last; in the second the hub ends it without output.
+- A placed run cut off after the hub's authorization and before its job was noted also ends `vm_lost` when the deletion of its VM takes longer than the stop of the runner.
+- A placed run settled by the next runner from its kept end has no result files; the session's device says so.
 - The start of a child placed here for a parent on another device still fails `device_shutdown` when it is cut off.
 - A device that fails or is reinstalled loses its runs as before ([ADR-087](087-device-failure.md) section 3.3).
