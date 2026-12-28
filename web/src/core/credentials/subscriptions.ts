@@ -179,6 +179,9 @@ export interface Subscription {
   readonly mailbox: string | null;
   /** What only a subscription of an organization carries (`core/subscriptions/orgmanage.ts`); absent for an own one. */
   readonly owned?: OrgOwned;
+  /** When the read of the list that brought this record was started (`subscriptions/order.ts`); a copy of the row keeps
+   *  it. Absent where nobody asks for it, which then proves nothing about a write. */
+  readonly readAt?: number;
 }
 
 /** The provider of a subscription (`providerName`): one of the two whose logins the platform keeps. */
@@ -473,12 +476,14 @@ function keptNeed(item: Subscription, before: Subscription | undefined): Subscri
  *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a login needs that an
  *  older hub names in its figures alone (`needIn`) is read beside the records and holds back none: until it is there
  *  that login is opened and has the verdict of `shown` (`keptNeed`) or none (`needCode`), and `all` says that every
- *  record is read and only such a need was still to come. The figures are asked for only while `live`. */
+ *  record is read and only such a need was still to come. The figures are asked for only while `live`.
+ *  `readAt`: when this read was started (`Subscription.readAt`). */
 export async function loadSubscriptions(
   context: RequestsContext,
   onPart: (rows: readonly Subscription[], all: boolean) => void = () => undefined,
   shown: readonly Subscription[] = [],
   live: () => boolean = () => true,
+  readAt?: number,
 ): Promise<Subscription[]> {
   const listed = await listSubscriptions(context);
   const { userId, identity } = context.store.getState().me;
@@ -504,7 +509,9 @@ export async function loadSubscriptions(
       // a record that cannot be read is no verdict on it, and no reason to hide the others
       return { ...baseOf(meta), ...BLANK, status: 'unchecked', code: requestErrorCode(error) };
     }
-    return answer === null ? null : (await entryFrom(context, meta, answer, keys, incomplete)).item;
+    if (answer === null) return null;
+    const { item } = await entryFrom(context, meta, answer, keys, incomplete);
+    return readAt === undefined ? item : { ...item, readAt };
   };
   const waiting = listed.filter((meta) => meta.need_code === NEED_LOADING);
   const needs = new Map<string, NeedFound>();

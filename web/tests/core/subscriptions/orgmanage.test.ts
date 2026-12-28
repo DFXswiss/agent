@@ -67,6 +67,13 @@ describe("the organization's subscriptions of both providers", () => {
     for (const secret of [PROGRAM_TOKEN, TOKEN]) expect(JSON.stringify(found)).not.toContain(secret);
   });
 
+  it('says of each row when the read that brought it was started', async () => {
+    const w = await manageWorld();
+    await fill(w);
+    const { items } = await loadOrgManaged(w.t.context, w.t.org, 3);
+    expect(items.map((item) => item.readAt)).toEqual([3, 3, 3, 3]);
+  });
+
   it('lists the same from a hub before the one list, which is asked once more without it', async () => {
     const [now, older] = [await manageWorld(), await manageWorld({ older: true })];
     const listed = [];

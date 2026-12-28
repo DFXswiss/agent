@@ -18,6 +18,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { PROGRAMS } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { attention, MANAGE_STATUSES, manageCounts, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
+import { nextInOrder } from '../../core/subscriptions/order';
 import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
 import { providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
@@ -61,7 +62,10 @@ function useManaged(): {
   readonly ended: boolean;
 } {
   const { app } = useAppEnv();
-  const load = useCallback((reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, reading), [app]);
+  const load = useCallback(
+    (reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, { ...reading, readAt: nextInOrder() }),
+    [app],
+  );
   const loaded = useLoaded<OwnManaged>(load);
   useListReload(OWNERS, loaded.reload);
   return loaded;

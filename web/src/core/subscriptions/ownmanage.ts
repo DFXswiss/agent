@@ -21,6 +21,8 @@ export interface Reading<T> {
   readonly onPart: (part: T, whole?: boolean) => void;
   /** Whether the page still waits for this read: false once it is left or reads again. */
   readonly live: () => boolean;
+  /** When this read was started (`Subscription.readAt`). */
+  readonly readAt?: number;
 }
 
 export interface OwnManaged {
@@ -46,7 +48,7 @@ const ONCE: Reading<OwnManaged> = { shown: null, onPart: () => undefined, live: 
 /** Every own subscription of both providers (module comment), most room first; `unauthorized` without an identity. */
 export async function loadOwnManaged(
   context: RequestsContext,
-  { shown, onPart, live }: Reading<OwnManaged> = ONCE,
+  { shown, onPart, live, readAt }: Reading<OwnManaged> = ONCE,
 ): Promise<OwnManaged> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) throw new RequestError('unauthorized');
@@ -66,6 +68,7 @@ export async function loadOwnManaged(
       },
       items,
       live,
+      readAt,
     );
     return { items, whole: true, failed: null };
   } catch (error) {

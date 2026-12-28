@@ -105,8 +105,9 @@ export function orgRows(body: Record<string, unknown>): OrgRow[] {
   );
 }
 
-/** The organization's subscriptions of both providers as its admin manages them (module comment). */
-export async function loadOrgManaged(context: RequestsContext, org: string): Promise<OrgManaged> {
+/** The organization's subscriptions of both providers as its admin manages them (module comment); `readAt`: when this
+ *  read was started (`Subscription.readAt`). */
+export async function loadOrgManaged(context: RequestsContext, org: string, readAt?: number): Promise<OrgManaged> {
   const body = await orgList(context, org);
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || typeof body.rotation_due !== 'boolean')
     throw new HubError('unavailable', 200);
@@ -124,7 +125,7 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
       sameAs = accounts.find((known) => sameAccount(known.account, account))?.title ?? null;
       if (item.email !== null) accounts.push({ title: item.name ?? item.email, account });
     }
-    items.push({ ...item, owned: { org, sameAs } });
+    items.push({ ...item, owned: { org, sameAs }, ...(readAt !== undefined && { readAt }) });
   }
   return { org, items, rotationDue: body.rotation_due };
 }

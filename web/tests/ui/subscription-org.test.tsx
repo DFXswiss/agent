@@ -834,6 +834,20 @@ describe("the actions of the organization's subscriptions", () => {
     expect(await d.opened(3)).toMatchObject({ subscription_id: A, owner: t.org });
   });
 
+  it('logs the primary one in by its ID once it was named, also before the list is read again', async () => {
+    const { t, d } = await page();
+    const found = await act(P1, 'edit');
+    const request = t.client.request.bind(t.client);
+    t.client.request = async (...sent: Parameters<typeof request>) =>
+      sent[0] === 'GET' && /\/subscriptions(\?|$)/.test(sent[1]) ? new Promise(() => undefined) : request(...sent);
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'The main one' } });
+    fireEvent.click(found.getByTestId('subcard.save'));
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    await act(P1, 'login');
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    expect(d.sent[0]!.posted).toMatchObject({ slot: P1 });
+  });
+
   it('changes name and note; one that never had a name may stay without', async () => {
     const { opened, owner } = await page();
     const found = await act(P1, 'edit');

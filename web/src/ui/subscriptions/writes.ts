@@ -11,18 +11,28 @@
 // - `useListReload`: the lists that are shown are read again after every write that was done, and after every one that
 //   ended without an answer (`unanswered`), as the hub may have done it - also when no card of the subscription is there.
 // - `outcome`: what failed since the last write was started. Whichever card is there shows it.
-// - `labels`: what was written since the record shown was read.
 //
-// No subscription is kept (CONTRIBUTING.md "The frontend shows what the database holds"): a read is known by an opaque
-// mark (`Read`), which goes with the list that holds the read. A subscription is forgotten once no card shows it, no
-// write of it runs or waits and no failure is left to say; all of it once the keys change, also with no card there: the
-// write that runs is aborted then and every one is over at once, so nothing of what they were to store stays either.
+// A record on the screen may be older than the last write: the list read after it hangs or fails. So one rule stands
+// before every comparison with a record (`proves`): it says something about a write only when it opened and its read was
+// started after that write had ended (`core/subscriptions/order.ts`). Until then the last write says what the hub holds
+// (`Left`): what it stored, or that nobody knows, because it got no answer.
+//
+// - `labels`, `changes`: what the form "Name and note" opens with, and what a save has to write, decided at its turn.
+// - `useNow`, `chooseUse`: the same for the form "Use".
+// - `rest`: what of a failure is still to say.
+//
+// No subscription is kept (CONTRIBUTING.md "The frontend shows what the database holds"): what a write left goes with the
+// first record that proves more, and at the latest with the last list and card of its owner. A subscription is forgotten
+// once no card shows it, no write of it runs or waits and nothing is left to say; all of it once the keys change, also
+// with no card there: the write that runs is aborted then and every one is over at once, so nothing of what they were to
+// store stays either.
 import { useEffect, useSyncExternalStore } from 'react';
-import type { Labels, Subscription } from '../../core/credentials/subscriptions';
+import { type Labels, type Subscription, type SubscriptionUse, UseChanged } from '../../core/credentials/subscriptions';
 import { HubError, type RequestOptions } from '../../core/net/signedFetch';
 import { HEARTBEAT_TIMEOUT_MS } from '../../core/net/sse';
 import type { RequestsContext } from '../../core/requests/client';
 import type { Store } from '../../core/store/store';
+import { nextInOrder } from '../../core/subscriptions/order';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 import { failureCode } from './refusal';
@@ -46,6 +56,8 @@ export type MailboxWrite = 'mailbox' | 'mailbox-remove';
 export interface Failure {
   readonly code: string;
   readonly what: 'logout' | 'remove' | 'use' | MailboxWrite | Partial<Labels>;
+  /** When it ended (`nextInOrder`). */
+  readonly at: number;
 }
 
 interface Outcome {
@@ -54,10 +66,50 @@ interface Outcome {
 
 const NOTHING: Outcome = { failures: [] };
 
-/** The mark of one read of a subscription: the labels written since, with which the form opens until the next read
- *  arrives. It names nothing of what was read. */
-interface Read {
-  labels: Partial<Labels>;
+const FIELDS = ['name', 'note'] as const;
+
+/** What the last write of a label left: at its end (`at`) the hub held `value`, or, without an answer (`sure` false),
+ *  `value` or what was sent. */
+interface Left {
+  readonly at: number;
+  readonly value: string;
+  readonly sure: boolean;
+}
+
+/** The choices of the form "Use" whose write got no answer: nobody knows whether the hub holds the one before or after. */
+export interface Doubt {
+  readonly pool: boolean;
+  readonly orgs: readonly string[];
+}
+
+export const NO_DOUBT: Doubt = { pool: false, orgs: [] };
+
+/** What the form "Use" starts from. */
+export interface UseStart {
+  readonly use: SubscriptionUse;
+  readonly doubt: Doubt;
+}
+
+/** Whether the record of `item` was read and opened: any other one says nothing of what it holds. */
+export const isOpened = (item: Subscription): boolean =>
+  item.status !== 'unverifiable' && (item.status !== 'unchecked' || item.needCode !== undefined);
+
+/** Whether `item` says what the hub holds after a write that ended `at` (module comment). */
+const proves = (item: Subscription, at: number): boolean => isOpened(item) && (item.readAt ?? 0) > at;
+
+/** Whether `value` is another text than `held`: a stored one is never written again, also one with spaces around it, and
+ *  neither is a change that is stored as `held` (it is stored trimmed). */
+const edited = (value: string, held: string): boolean => value !== held && value.trim() !== held;
+
+/** What of `failure` is still to say beside `item`: of a write without an answer not what the record holds all the same;
+ *  null when nothing is left. */
+export function rest(failure: Failure, item: Subscription): Failure | null {
+  const { code, what, at } = failure;
+  if (!unanswered(code) || !proves(item, at)) return failure;
+  if (typeof what === 'string') return what === 'logout' && item.status === 'not_logged_in' ? null : failure;
+  const open = FIELDS.filter((field) => what[field] !== undefined && what[field] !== (item[field] ?? ''));
+  if (open.length === Object.keys(what).length) return failure;
+  return open.length === 0 ? null : { ...failure, what: Object.fromEntries(open.map((field) => [field, what[field]])) };
 }
 
 /** The owner of the person's own subscriptions, beside the IDs of the organizations. */
@@ -66,8 +118,6 @@ export const OWN = '';
 /** What is kept while the browser is unlocked with the same keys. */
 class Unlocked {
   private readonly writes = new Map<string, Writes>();
-  /** By the object a list holds, which is not held here: the mark goes with it. */
-  private readonly reads = new WeakMap<Subscription, Read>();
   /** What reads each list that is shown again, with the owners whose subscriptions it holds. */
   private readonly lists = new Map<() => void, readonly string[]>();
   private readonly over = new AbortController();
@@ -88,12 +138,6 @@ class Unlocked {
     return found;
   }
 
-  read(item: Subscription): Read {
-    const found = this.reads.get(item) ?? { labels: {} };
-    this.reads.set(item, found);
-    return found;
-  }
-
   /** Keeps the writes `name`, or forgets them (`needed` false). */
   hold(name: string, writes: Writes, needed: boolean): void {
     const kept = this.writes.get(name);
@@ -104,7 +148,15 @@ class Unlocked {
   /** `read` reads a list of the subscriptions of `owners` again, until the returned function is called. */
   show(owners: readonly string[], read: () => void): () => void {
     this.lists.set(read, owners);
-    return () => void this.lists.delete(read);
+    return () => {
+      this.lists.delete(read);
+      for (const writes of [...this.writes.values()]) writes.keep();
+    };
+  }
+
+  /** Whether a list shows the subscriptions of `owner` now. */
+  shows(owner: string): boolean {
+    return [...this.lists.values()].some((owners) => owners.includes(owner));
   }
 
   /** Reads every list again that shows the subscriptions of `owner` now. */
@@ -124,7 +176,11 @@ class Unlocked {
 export class Writes {
   private last: Promise<unknown> = Promise.resolve();
   private current: Outcome = NOTHING;
-  private shown: Read | null = null;
+  /** What the last write of a label and of the use left, until a record proves more. */
+  private left: Partial<Record<keyof Labels, Left>> = {};
+  private leftUse: (UseStart & { readonly at: number }) | null = null;
+  /** When each write that failed ended, by its error. */
+  private readonly ends = new WeakMap<object, number>();
   /** The writes that run or wait. */
   private pending = 0;
   private readonly listeners = new Set<() => void>();
@@ -135,12 +191,19 @@ export class Writes {
     private readonly owner: string,
   ) {}
 
-  /** Kept while a card shows them, a write runs or waits, or a failure is left to say. The labels written stay with the
-   *  read they were written over alone, once there is neither a card nor a write: they go with the list that holds it. */
-  private keep(): void {
-    if (this.listeners.size === 0 && this.pending === 0) this.shown = null;
-    const needed = this.listeners.size > 0 || this.pending > 0 || this.current.failures.length > 0;
-    this.unlocked.hold(this.name, this, needed);
+  /** Kept while a card shows them, a write runs or waits, or a failure is left to say. What a write left stays as long as
+   *  a card or a list may show a record read before it, also a list that hides the card now: a list shown later reads
+   *  the record anew. */
+  keep(): void {
+    const used = this.listeners.size > 0 || this.pending > 0;
+    if (!used && !this.unlocked.shows(this.owner)) this.drop();
+    const left = Object.keys(this.left).length > 0 || this.leftUse !== null;
+    this.unlocked.hold(this.name, this, used || left || this.current.failures.length > 0);
+  }
+
+  private drop(): void {
+    this.left = {};
+    this.leftUse = null;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -163,7 +226,7 @@ export class Writes {
 
   forget(): void {
     this.current = NOTHING;
-    this.shown = null;
+    this.drop();
   }
 
   /** Counts `work` as a write that runs until it is done, and reads the lists again when the record may hold something
@@ -185,7 +248,11 @@ export class Writes {
 
   /** Runs the requests of `write` once the ones before are over, through the `context` it is given. */
   inTurn<T>(context: RequestsContext, write: (context: RequestsContext) => Promise<T>): Promise<T> {
-    const turn = this.last.then(() => this.bounded(context, write));
+    return this.turn(() => this.bounded(context, write));
+  }
+
+  private turn<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.last.then(work);
     const over = () => undefined;
     this.last = turn.then(over, over);
     return this.track(turn);
@@ -222,6 +289,10 @@ export class Writes {
     this.unlocked.ended.addEventListener('abort', giveUp);
     try {
       return await Promise.race([write({ store: context.store, now: () => context.now(), client }), givenUp]);
+    } catch (error) {
+      // before the lists are read again (`track`)
+      if (error instanceof Error) this.ends.set(error, nextInOrder());
+      throw error;
     } finally {
       clearTimeout(timer);
       this.unlocked.ended.removeEventListener('abort', giveUp);
@@ -239,28 +310,108 @@ export class Writes {
   }
 
   failed(what: Failure['what'], error: unknown): void {
-    this.set([...this.current.failures, { code: failureCode(error), what }]);
+    this.set([...this.current.failures, { code: failureCode(error), what, at: this.endOf(error) }]);
   }
 
-  /** What counted as failed was done all the same, as the record read again shows. */
-  done(landed: readonly Failure[]): void {
-    this.set(this.current.failures.filter((failure) => !landed.includes(failure)));
+  private endOf(error: unknown): number {
+    return (error instanceof Error ? this.ends.get(error) : undefined) ?? nextInOrder();
   }
 
-  /** A card shows the record as `item` read it: what was written over an earlier read is over. */
+  /** A card shows the record as `item` read it: what it proves is over. */
   show(item: Subscription): void {
-    const read = this.unlocked.read(item);
-    if (this.shown !== null && this.shown !== read) this.shown.labels = {};
-    this.shown = read;
+    const left = Object.entries(this.left).filter(([, { at }]) => !proves(item, at));
+    this.left = Object.fromEntries(left);
+    if (this.leftUse !== null && proves(item, this.leftUse.at)) this.leftUse = null;
+    const { failures } = this.current;
+    const open = failures.map((failure) => rest(failure, item));
+    if (open.some((failure, index) => failure !== failures[index]))
+      this.set(open.filter((failure) => failure !== null));
   }
 
-  wrote(labels: Partial<Labels>): void {
-    if (this.shown !== null) this.shown.labels = { ...this.shown.labels, ...labels };
+  /** What the last write of `field` left, null when `item` proves more or there was none. */
+  private leftOf(item: Subscription, field: keyof Labels): Left | null {
+    const left = this.left[field];
+    return left === undefined || proves(item, left.at) ? null : left;
   }
 
-  /** What was written since `item` was read. */
-  labels(item: Subscription): Partial<Labels> {
-    return this.unlocked.read(item).labels;
+  /** The name and the note as they are known now, with which the form opens. */
+  labels(item: Subscription): Labels {
+    const [name, note] = FIELDS.map((field) => this.leftOf(item, field)?.value ?? item[field] ?? '');
+    return { name: name!, note: note! };
+  }
+
+  /** Whether the subscription surely has neither a name nor a note. */
+  unlabelled(item: Subscription): boolean {
+    return FIELDS.every((field) => (this.leftOf(item, field)?.sure ?? true) && this.labels(item)[field] === '');
+  }
+
+  /** What of `typed`, the fields the person typed in, is to be written: what is not surely held already. */
+  changes(item: Subscription, typed: Partial<Labels>): Partial<Labels> {
+    const known = this.labels(item);
+    const open = FIELDS.filter((field) => {
+      const value = typed[field];
+      if (value === undefined) return false;
+      const left = this.leftOf(item, field);
+      return !(left === null ? isOpened(item) : left.sure) || edited(value, known[field]);
+    });
+    return Object.fromEntries(open.map((field) => [field, typed[field]!.trim()]));
+  }
+
+  /** Writes with `send` what `typed` changes of the record, decided at its turn against the newest `item` and the writes
+   *  before; says what failed itself. */
+  saveLabels(
+    context: RequestsContext,
+    typed: Partial<Labels>,
+    item: () => Subscription,
+    send: (context: RequestsContext, labels: Partial<Labels>) => Promise<void>,
+  ): Promise<void> {
+    return this.turn(async () => {
+      const labels = this.changes(item(), typed);
+      if (Object.keys(labels).length === 0) return;
+      const before = this.labels(item());
+      const leave = (values: Partial<Labels>, at: number, sure: boolean) => {
+        if (!this.unlocked.open()) return;
+        const fields = FIELDS.filter((field) => labels[field] !== undefined);
+        const left = Object.fromEntries(fields.map((field) => [field, { at, value: values[field]!, sure }]));
+        this.left = { ...this.left, ...left };
+      };
+      try {
+        await this.bounded(context, (bound) => send(bound, labels));
+        leave(labels, nextInOrder(), true);
+      } catch (error) {
+        if (unanswered(failureCode(error))) leave(before, this.endOf(error), false);
+        this.failed(labels, error);
+        throw error;
+      }
+    });
+  }
+
+  /** What the form "Use" starts from, `read` being the use the record was last read with. */
+  useNow(item: Subscription, read: SubscriptionUse): UseStart {
+    return this.leftUse === null || proves(item, this.leftUse.at) ? { use: read, doubt: NO_DOUBT } : this.leftUse;
+  }
+
+  /** Writes a use with `send`, which returns the one the record then holds; `seen` is the one its form started from and
+   *  `doubt` what nobody knows of it when this write gets no answer. */
+  chooseUse(
+    context: RequestsContext,
+    { use: seen, doubt }: UseStart,
+    send: (context: RequestsContext) => Promise<SubscriptionUse>,
+  ): Promise<SubscriptionUse> {
+    return this.turn(async () => {
+      const leave = (start: UseStart, at: number) => {
+        if (this.unlocked.open()) this.leftUse = { ...start, at };
+      };
+      try {
+        const use = await this.bounded(context, send);
+        leave({ use, doubt: NO_DOUBT }, nextInOrder());
+        return use;
+      } catch (error) {
+        if (error instanceof UseChanged) leave({ use: error.use, doubt: NO_DOUBT }, this.endOf(error));
+        else if (unanswered(failureCode(error))) leave({ use: seen, doubt }, this.endOf(error));
+        throw error;
+      }
+    });
   }
 }
 

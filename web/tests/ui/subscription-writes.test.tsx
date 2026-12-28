@@ -4,13 +4,15 @@
 // neither the failures nor the labels of the ones before; and the focus is back where it was after a save that failed.
 // Nothing opened is kept once the cards are gone. "how a write ends" has one test for each end a write can have, the lines
 // of the table in pull request 3719: what becomes of the queue, the labels, the form, the message, the list and what is
-// kept. The form "Use" is locked while it is saved and says when there are too
-// many organizations.
+// kept. "a record whose read started before a write ended" holds every comparison with a record to one that was read
+// later. The form "Use" is locked while it is saved and says when there are too many organizations.
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MAX_ORGS, type Subscription } from '../../src/core/credentials/subscriptions';
 import { HubError, type RequestOptions } from '../../src/core/net/signedFetch';
 import { setIdentity } from '../../src/core/store/slices/me';
+import { nextInOrder } from '../../src/core/subscriptions/order';
 import { SubscriptionCard } from '../../src/ui/subscriptions/SubscriptionCard';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
 import { Writes } from '../../src/ui/subscriptions/writes';
@@ -366,7 +368,8 @@ describe('how a write ends', () => {
         );
       if (what === 'logout') expect(await found.findByTestId('subcard.revoke')).toBeVisible();
     }
-    expect(screen.queryByTestId('subcard.failed')).toBeNull();
+    // a list read before the write ended may show it already; the message goes with the one read after it
+    await waitFor(() => expect(screen.queryByTestId('subcard.failed')).toBeNull());
   };
   /** The list says what the hub still holds after the write `what` was not done. */
   const saysNotDone = async ({ id, name }: Seat, code: string) => {
@@ -685,6 +688,251 @@ describe('how a write ends', () => {
     await w.back();
     await saysDone(id, what);
   });
+});
+
+// merge_blocker of the review of 315bd25d: the record on the screen was read before the write that is compared with it
+describe('a record whose read started before a write ended says nothing of that write', () => {
+  type Seat = (typeof LABELLED)[number];
+  type Lists = 'arrives' | 'hangs' | 'fails';
+  /** `stored`: written, answered. `unanswered`: written, the connection dropped. `lost`: dropped before the hub had it. */
+  type Put = 'stored' | 'unanswered' | 'lost';
+
+  /** The hub's connection: how each write of the record `id` ends, in their order, and what becomes of the lists that are
+   *  read; `before` a write ends something else may happen. */
+  function connection(
+    w: ManageWorld,
+    id: string,
+    puts: Put[],
+    before: (put: number) => Promise<void> = async () => {},
+  ) {
+    const request = w.t.client.request.bind(w.t.client);
+    const found = { lists: 'arrives' as Lists, puts: 0, asked: 0 };
+    w.t.client.request = async (method: string, target: string, options?: RequestOptions) => {
+      if (method === 'GET' && /\/subscriptions(\?|$)/.test(target)) {
+        found.asked += 1;
+        if (found.lists === 'hangs') return new Promise(() => undefined);
+        if (found.lists === 'fails') throw new HubError('unavailable', 503);
+      }
+      if (method !== 'PUT' || !target.endsWith(`/${id}`)) return request(method, target, options);
+      const put = puts[found.puts] ?? 'stored';
+      found.puts += 1;
+      const number = found.puts;
+      const answer = put === 'lost' ? undefined : await request(method, target, options);
+      await before(number);
+      if (put !== 'stored') throw new HubError('unavailable', 0);
+      return answer;
+    };
+    return found;
+  }
+  /** Another device stores `labels`. */
+  const byAnother = async (w: ManageWorld, { id, own }: Seat, labels: { name: string; note: string }) => {
+    const { email } = await w.opened(id);
+    const content = { ...labels, email };
+    await w.put(id, own ? body(content) : programBody(content), own ? { own: true } : { program: true });
+  };
+  const again = async (w: { leave: () => Promise<void> | void; back: () => Promise<void> | void }) => {
+    await w.leave();
+    await w.back();
+  };
+
+  it.each(
+    LABELLED.flatMap((seat) =>
+      (['stored', 'unanswered'] as const).flatMap((first) =>
+        (['hangs', 'fails'] as const).map((lists) => ({ ...seat, first, lists })),
+      ),
+    ),
+  )(
+    'the message stays until a later read holds the value ($provider, first write $first, the read after it $lists)',
+    async ({ first, lists, ...seat }) => {
+      const { id, name, note } = seat;
+      const w = await page();
+      await card(id);
+      const hub = connection(w, id, [first, 'lost']);
+      hub.lists = lists;
+      const found = await change(id, 'name', 'Renamed');
+      if (first === 'stored') {
+        await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+        await change(id, 'name', name);
+      } else {
+        await found.findByTestId('subcard.failed');
+        fireEvent.change(found.getByTestId('subcard.name'), { target: { value: name } });
+        fireEvent.click(found.getByTestId('subcard.save'));
+      }
+      await waitFor(() => expect(hub.puts).toBe(2));
+      await settle();
+      // the row still shows the record of before both writes, which has the name that was not stored
+      expect(found.getByTestId('subcard.detail')).toHaveTextContent(new RegExp(`^${name}$`));
+      expect(found.getByTestId('subcard.failed')).toHaveTextContent(`Not saved (name “${name}”): `);
+      expect(await w.opened(id)).toMatchObject({ name: 'Renamed', note });
+      // read again, the record holds the other name
+      hub.lists = 'arrives';
+      await again(w);
+      const next = await card(id);
+      await waitFor(() => expect(next.getByTestId('subcard.detail')).toHaveTextContent(/^Renamed$/));
+      expect(next.getByTestId('subcard.failed')).toHaveTextContent(`Not saved (name “${name}”): `);
+      await byAnother(w, seat, { name, note });
+      await again(w);
+      const last = await card(id);
+      await waitFor(() => expect(last.getByTestId('subcard.detail')).toHaveTextContent(new RegExp(`^${name}$`)));
+      await waitFor(() => expect(last.queryByTestId('subcard.failed')).toBeNull());
+    },
+  );
+
+  it.each(LABELLED)('also when no row showed it as it failed ($provider)', async (seat) => {
+    const { id, own, name } = seat;
+    const w = await page(undefined, 'en', fullList(own));
+    await card(id);
+    let drop: () => void = () => undefined;
+    const dropped = new Promise<void>((resolve) => (drop = resolve));
+    const hub = connection(w, id, ['stored', 'lost'], (put) => (put === 2 ? dropped : Promise.resolve()));
+    hub.lists = 'hangs';
+    await change(id, 'name', 'Renamed');
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    const found = await change(id, 'name', name);
+    await waitFor(() => expect(hub.puts).toBe(2));
+    fireEvent.click(found.getByTestId('subcard.cancel'));
+    const search = (value: string) =>
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Search subscriptions' }), { target: { value } });
+    search('no such subscription');
+    await waitFor(() => expect(screen.queryByTestId(`subcard.${id}`)).toBeNull());
+    drop();
+    await settle();
+    search('');
+    const next = await card(id);
+    expect(next.getByTestId('subcard.detail')).toHaveTextContent(new RegExp(`^${name}$`));
+    expect(await next.findByTestId('subcard.failed')).toHaveTextContent(`Not saved (name “${name}”): `);
+    // the form opens with what the hub was last known to hold
+    await act(id, 'edit');
+    expect(next.getByTestId('subcard.name')).toHaveValue('Renamed');
+  });
+
+  it.each(LABELLED)('nor does one already under way, only one started after it ($provider)', async (seat) => {
+    const w = await manageWorld();
+    await fill(w);
+    const item = (labels: Partial<Subscription>): Subscription => ({
+      id: seat.id,
+      provider: seat.provider,
+      primary: false,
+      status: 'logged_in',
+      code: null,
+      name: seat.name,
+      note: seat.note,
+      email: 'seat@example.com',
+      use: null,
+      reading: null,
+      mailbox: null,
+      ...(!seat.own && { owned: { org: w.t.org, sameAs: null } }),
+      ...labels,
+    });
+    let read: (next: Subscription) => void = () => undefined;
+    function Row() {
+      const [shown, setShown] = useState(item({ readAt: nextInOrder() }));
+      read = setShown;
+      return <SubscriptionCard item={shown} onChanged={() => undefined} />;
+    }
+    mount(w.t, [{ path: '/s', element: <Row /> }], '/s');
+    connection(w, seat.id, ['lost']);
+    const underWay = nextInOrder();
+    const found = await change(seat.id, 'name', 'Written');
+    await found.findByTestId('subcard.failed');
+    flush(() => read(item({ name: 'Written', readAt: underWay })));
+    expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^Written$/);
+    expect(found.getByTestId('subcard.failed')).toHaveTextContent('Not saved (name “Written”): ');
+    // one that could not be opened says nothing either
+    flush(() => read(item({ name: 'Written', status: 'unchecked', code: 'unavailable', readAt: nextInOrder() })));
+    expect(found.getByTestId('subcard.failed')).toBeVisible();
+    flush(() => read(item({ name: 'Written', readAt: nextInOrder() })));
+    expect(found.queryByTestId('subcard.failed')).toBeNull();
+  });
+
+  it.each(
+    LABELLED.flatMap((seat) => [
+      { ...seat, held: 'name' as const, message: 'Not saved (note “written too”): ' },
+      { ...seat, held: 'note' as const, message: 'Not saved (name “Written”): ' },
+    ]),
+  )('names only what the record does not hold ($provider, it holds the $held)', async ({ held, message, ...seat }) => {
+    const { id, name, note } = seat;
+    const w = await page();
+    await card(id);
+    // the save is lost, and another device stores one of the two texts
+    const others = held === 'name' ? { name: 'Written', note } : { name, note: 'written too' };
+    connection(w, id, ['lost'], () => byAnother(w, seat, others));
+    const found = await act(id, 'edit');
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'Written' } });
+    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'written too' } });
+    fireEvent.click(found.getByTestId('subcard.save'));
+    await waitFor(() => expect(found.getByTestId('subcard.failed').textContent?.startsWith(message)).toBe(true));
+  });
+
+  it.each(LABELLED)('a name typed back while the save before still runs is written ($provider)', async (seat) => {
+    const { id, name, note } = seat;
+    const w = await page();
+    await card(id);
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const hub = connection(w, id, ['stored'], (put) => (put === 1 ? answered : Promise.resolve()));
+    const found = await change(id, 'name', 'Renamed');
+    await waitFor(() => expect(hub.puts).toBe(1));
+    fireEvent.click(found.getByTestId('subcard.cancel'));
+    await act(id, 'edit');
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'x' } });
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: name } });
+    fireEvent.click(found.getByTestId('subcard.save'));
+    answer();
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    expect(await w.opened(id)).toMatchObject({ name, note });
+    expect(hub.puts).toBe(2);
+  });
+
+  // an organization's subscription and a person's primary one have no use to choose
+  it.each(
+    [
+      { provider: 'claude', id: SEAT },
+      { provider: 'openai', id: SECOND },
+    ].flatMap((one) =>
+      (['arrives', 'hangs'] as const).flatMap((lists) =>
+        (['the organization unticked', 'only measured', 'only measured, opened again'] as const).map((choice) => ({
+          ...one,
+          lists,
+          choice,
+        })),
+      ),
+    ),
+  )(
+    'a release stored without an answer is withdrawn ($provider, $choice, the read after it $lists)',
+    async ({ provider, id, lists, choice }) => {
+      const program = provider === 'openai';
+      const w = await page((world) =>
+        world.put(id, (program ? programBody : body)({ name: 'Shared', email: 'shared@example.com' }), {
+          own: true,
+          program,
+        }),
+      );
+      await card(id);
+      const hub = connection(w, id, ['unanswered']);
+      hub.lists = lists;
+      const found = await act(id, 'use');
+      fireEvent.click(found.getByTestId('subuse.shared'));
+      fireEvent.click(found.getByTestId(`subuse.org.${w.t.org}`));
+      const before = hub.asked;
+      fireEvent.click(found.getByTestId('subuse.save'));
+      expect(await found.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'unavailable');
+      expect(await w.opened(id)).toMatchObject({ use: { orgs: [w.t.org] } });
+      await waitFor(() => expect(hub.asked).toBeGreaterThan(before));
+      await settle();
+      if (choice === 'the organization unticked') fireEvent.click(found.getByTestId(`subuse.org.${w.t.org}`));
+      else {
+        if (choice === 'only measured, opened again') {
+          fireEvent.click(found.getByTestId('subcard.use.close'));
+          await act(id, 'use');
+        }
+        fireEvent.click(found.getByTestId('subuse.measure'));
+      }
+      fireEvent.click(found.getByTestId('subuse.save'));
+      await found.findByTestId('subuse.saved');
+      expect(await w.opened(id)).not.toHaveProperty('use');
+    },
+  );
 });
 
 describe('a logout or a removal that never ends', () => {

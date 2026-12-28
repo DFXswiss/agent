@@ -7,6 +7,7 @@
 // (`useAdminOrgs`); with several organizations one is chosen first, in a line that opens on request, and only that one
 // is read.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { nextInOrder } from '../../core/subscriptions/order';
 import { loadOrgManaged, type OrgManaged } from '../../core/subscriptions/orgmanage';
 import { CopyButton } from '../calm/CopyButton';
 import { Disclosure } from '../calm/Disclosure';
@@ -31,7 +32,7 @@ export function useOrgManaged(
   round = 0,
 ): { readonly state: Loaded<OrgManaged>; readonly reload: () => void } {
   const { app } = useAppEnv();
-  const load = useCallback(() => loadOrgManaged(app.tasks, org), [app, org]);
+  const load = useCallback(() => loadOrgManaged(app.tasks, org, nextInOrder()), [app, org]);
   const { state, reload } = useLoaded(load);
   const owners = useMemo(() => [org], [org]);
   useListReload(owners, reload);
