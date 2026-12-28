@@ -43,7 +43,7 @@
     "tasks": {
       "type": "array",
       "maxItems": 20000,
-      "description": "every task the answers of the places name, in their order",
+      "description": "every task the answers of the places name, in their order; in the answer to a request with before or limit the tasks of the page",
       "items": {
         "type": "object",
         "properties": {
@@ -137,6 +137,22 @@
       "items": {
         "$ref": "../common.json#/$defs/uuid"
       }
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "only in the answer to a request with before or limit: the before of the next page, null at the end"
+    },
+    "total": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "only in the answer to a request with before or limit: the tasks that took part, each once, whatever the page; null: more than the hub counts (LISTS-TOOK-PART)"
     }
   },
   "required": [

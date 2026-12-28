@@ -6,6 +6,8 @@ Red on the old state: the hub refused every parameter, and no list named how man
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -13,7 +15,7 @@ import pytest
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.events import paging
-from agent_hub.merging import pages
+from agent_hub.merging import pages, requests
 from agent_hub.support import store as support
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.merging.support import (
@@ -26,6 +28,7 @@ from tests.platform.hub.merging.support import (
     requests_path,
 )
 from tests.platform.hub.orgs.support import World
+from tests.platform.hub.seeding import seeding
 
 GRANT = (
     "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at, revoked_by,"
@@ -60,6 +63,14 @@ def _seed(checkpoints: Checkpoints, live: int, ended: int, first: int = 0) -> No
         values = (admin, uuid7(), f"seeded-{index:04d}", state, reason, blockers, at, at, until)
         desk.execute(REQUEST, uuid7(), desk.org, desk.wg, "dfxswiss/agent", index + 1, *values)
     clock.advance(1)
+
+
+def _passed(plan: dict[str, Any]) -> int:
+    """The rows every scan of the merge requests below `plan` read, also those a filter removed."""
+    own = 0
+    if plan.get("Relation Name") == "merge_request":
+        own = round((plan["Actual Rows"] + plan.get("Rows Removed by Filter", 0)) * plan["Actual Loops"])
+    return own + sum(_passed(part) for part in plan.get("Plans", ()))
 
 
 Case = tuple[Callable[[Checkpoints], str], str, str, str]
@@ -156,6 +167,58 @@ def test_a_first_page_and_its_total_are_one_snapshot(
     assert (len(late), body[rows], body["total"]) == (1, before[:2], 3)
     body = _read(checkpoints, path, limit="2", state=live)
     assert (body[rows][1]["id"], body["total"]) == (before[0]["id"], 4)
+
+
+@pytest.mark.parametrize("name", LISTS)
+def test_every_page_is_read_with_the_settings_of_its_index(
+    checkpoints: Checkpoints, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first page and every later one, never the whole list: without the settings the planner may leave the order of
+    the index on a table without statistics (`pages.ORDERED`). Red on the old state: only the first page had them."""
+    path_of, rows, _live, _ended = LISTS[name]
+    _seed(checkpoints, 2, 3)
+    path, original = path_of(checkpoints), pages.read
+    seen: list[tuple[str, str]] = []
+
+    def noted(connection: pages.Connection, *args: Any) -> Any:
+        row = connection.execute("SELECT current_setting('enable_sort'), current_setting('jit')").fetchone()
+        assert row is not None
+        seen.append((str(row[0]), str(row[1])))
+        return original(connection, *args)
+
+    monkeypatch.setattr(pages, "read", noted)
+    _read(checkpoints, path)
+    assert seen == []
+    found, _total = _walk(checkpoints, path, rows, limit="2")
+    assert (len(found), seen) == (5, [("off", "off")] * 3)
+
+
+def test_the_live_request_of_one_pull_request_passes_no_other_one(checkpoints: Checkpoints) -> None:
+    """3,000 newer live requests of other pull requests on a table without statistics: the first and a later page of the
+    one pull request read only its own row. Red on the old state: they passed every live request of the workgroup."""
+    _seed(checkpoints, 1, 0)
+    desk, admin, at = checkpoints.outbox.desk, checkpoints.scene.admin.id, checkpoints.outbox.hub.clock()
+    with seeding(checkpoints.outbox.hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
+        connection.execute(
+            "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id,"
+            " origin, grant_id, policy_version, idempotency_key, state, created_at, updated_at)"
+            " SELECT gen_random_uuid(), %s, %s, 'dfxswiss/api', n, 'develop', repeat('a', 40), 'user', %s, 'api', %s,"
+            " 'v1', 'many-key-' || n, 'queued', %s::timestamptz - n * interval '1 millisecond', %s"
+            " FROM generate_series(1, 3000) n",
+            (desk.org, desk.wg, admin, uuid7(), at, at),
+        )
+    only = requests.only_pull("DFXswiss/agent", 1)
+    first = pages.asked(None, "10", "live", requests.STATES, only=only)
+    assert first is not None
+    later = replace(first, window=replace(first.window, before=(at + timedelta(days=1), uuid7())))
+    for page, settings in ((first, pages.SNAPSHOT), (later, pages.ORDERED)):
+        values: dict[str, Any] = {"scope": desk.wg, "rows": 11, "at": at + timedelta(days=1), "id": uuid7()}
+        with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(settings)
+            statement = f"EXPLAIN (ANALYZE, FORMAT JSON) {pages._page(requests.ONE_PULL, page)}"
+            row = connection.execute(statement, {**values, **page.params}).fetchone()
+        assert row is not None
+        assert _passed(row[0][0]["Plan"]) == 1, (settings, row)
 
 
 @pytest.mark.parametrize("name", ["grants", "requests"])
@@ -271,6 +334,8 @@ def test_a_person_needs_an_id_and_the_open_grants(checkpoints: Checkpoints) -> N
     for params, pointer in (
         ({"state": "open", "person": "alice"}, "/person"),
         ({"state": "open", "person": ""}, "/person"),
+        ({"state": "open", "person": "6f1c2d3e-4b5a-4c6d-8e7f-0123456789ab"}, "/person"),  # version 4
+        ({"state": "open", "person": str(reader.id).upper()}, "/person"),
         ({"person": reader.id}, "/state"),
         ({"state": "revoked", "person": reader.id}, "/state"),
     ):

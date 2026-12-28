@@ -378,8 +378,8 @@ async def bind(context: Any, pool: Pool, session_id: str, name: str) -> None:
 
 async def unbind(context: Any, session_id: str) -> None:
     """The session no longer uses the pool (its order names another access). Without a pool - none is made while the
-    desired state lists no shared subscription - the row of an earlier daemon goes all the same: the session's usage
-    would else be taken for that entry's (`model.served.subscription` reads the row)."""
+    desired state lists no shared subscription - the row of an earlier daemon goes all the same: a pool made later
+    would else load the stale binding (`load`) and take the session for one of that entry."""
     pool = pool_for(context)
     if pool is not None:
         await load(context, pool)

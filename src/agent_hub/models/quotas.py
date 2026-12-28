@@ -12,6 +12,10 @@ checks `org:member`):
 - `platform.available`: an online, active platform device is an active member of the organization, or one of the
   organization's devices holds a live per-device DFX key.
 
+With `limit` at most that many of `own.windows` with `windows_total`, and `subscriptions_total`; with
+`part=subscriptions` the page of the operator's subscriptions alone with `next_before` and `total`: empty like the
+list, so both totals are 0.
+
 There is no count here (ADR-091 section 3b): the one count of the subscriptions is the hub's `GET
 /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`, ADR-091 section 3e), over every own subscription, by
 the states below.
@@ -45,6 +49,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT, admin_reading
@@ -266,6 +271,11 @@ def _own(connection: Connection, user: UUID) -> dict[str, Any]:
     }
 
 
+PARTS = ("subscriptions",)
+"""The list of the answer a request with `part` reads page by page, always empty (module docstring); the own windows
+have their pages in `GET /v1/me/quotas`."""
+
+
 def whole_used_up(windows: list[dict[str, Any]], now: datetime) -> tuple[bool, datetime | None]:
     """Whether a reading shows the whole subscription used up, and until when: by `subscription_state` without a
     family (a window of the whole subscription at 100 % or more, released when the last of them resets), None for an
@@ -295,8 +305,10 @@ def org_quotas(
     window: int,
     platform: PlatformState | None,
     admin: bool = False,
+    wanted: ordered.Wanted | None = None,
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/quotas` (module docstring). For the owner of an admin's private organization
+    """The answer of `GET /v1/orgs/{org}/quotas` (module docstring); `wanted`: the request of `limit`, `part` and
+    `before`. For the owner of an admin's private organization
     while the switch `admin_private_accesses` is on (`admin`, ADR-1907) the operator's subscriptions are granted when
     one of the organizations its sessions are served for is granted (`shared.admin_orgs`), as the decision places its
     sessions; never the other way, and nobody else's answer changes. While the rule names such organizations the answer
@@ -306,9 +318,18 @@ def org_quotas(
     reading = admin_reading(connection, org, user, on=admin)
     served = [org, *(UUID(found) for found in reading.orgs)]
     granted = platform is not None and any(platform.operator_subscribed(str(found)) for found in served)
+    if wanted is not None and wanted.part is not None:
+        if wanted.before is not None:
+            ordered.parsed(wanted.before, (str, str))  # one no hub wrote stays `400 request_invalid`
+        return {"part": wanted.part, "subscriptions": [], **ordered.Page([], None, 0).extra()}
+    own = _own(connection, user)
+    operator: dict[str, Any] = {"granted": granted, "subscriptions": []}
+    if wanted is not None:
+        own = {**own, "windows": own["windows"][: wanted.limit], "windows_total": len(own["windows"])}
+        operator["subscriptions_total"] = 0
     answer: dict[str, Any] = {
-        "own": _own(connection, user),
-        "operator": {"granted": granted, "subscriptions": []},
+        "own": own,
+        "operator": operator,
         "platform": {"available": platform_available(connection, org, now, window)},
     }
     if reading.paired:

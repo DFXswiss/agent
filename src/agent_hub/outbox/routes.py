@@ -14,9 +14,10 @@ items left is counted in memory (`agent_hub.outbox.parts`). After the last commi
 signals go out through `agent_hub.stream.publish` and `agent_hub.signals`, also in a worker thread (subscribers may do
 I/O); then the work an item left for after the commit runs, each call on a connection of its own (`Outcome.follow`). A
 part that PostgreSQL aborts as a deadlock victim (the global audit lock meets row locks of other writers,
-decision HUB-10 25) is run once more, and so is one whose items' common rows the database refused as data, then item by
-item (`agent_hub.outbox.process.RowsRefused`), and one that cannot store its events beside its items after all, then
-with both apart (`agent_hub.outbox.base.EventsFirst`).
+decision HUB-10 25) is run once more, and so is one that cannot store its events beside its items after all, then with
+both apart (`agent_hub.outbox.base.EventsFirst`). One whose items' common rows the database refused as data is run again
+with half of its new items until the one at fault is alone and rejected (`agent_hub.outbox.process.RowsRefused`); what
+is behind it follows in the next part or, after the last one, with the runner's next push.
 """
 
 from __future__ import annotations
@@ -54,7 +55,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
         raise HubError("rate_limited", headers={"Retry-After": str(retry_after)})
     now, root = context.clock(), context.config.platform_root_key
 
-    def attempt(before: Outcome | None, *, together: bool, apart: bool) -> Outcome:
+    def attempt(before: Outcome | None, *, apart: bool, limit: int | None, refused: tuple[int, ...]) -> Outcome:
         with context.pool.connection() as connection, connection.transaction():
             return process(
                 connection,
@@ -65,23 +66,30 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 online_seconds=context.config.device_online_seconds,
                 read_log=context.read_log,
                 admin=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
-                together=together,
                 apart=apart,
+                limit=limit,
+                refused=refused,
                 before=before,
             )
 
     def part(before: Outcome | None) -> Outcome:
-        """The next part of the push, run again at most once for each reason."""
-        together, apart, repeated = True, False, False
+        """The next part of the push, run again at most once as a deadlock's victim and once with its events apart, and
+        with half of its new items each time the database refuses their common rows."""
+        apart, repeated = False, False
+        limit: int | None = None
+        refused: tuple[int, ...] = ()
         while True:
             try:
-                return attempt(before, together=together, apart=apart)
+                return attempt(before, apart=apart, limit=limit, refused=refused)
             except psycopg.errors.DeadlockDetected:
                 if repeated:
                     raise
                 repeated = True
-            except RowsRefused:
-                together = False
+            except RowsRefused as rows:
+                if len(rows.origin_seqs) > 1:
+                    limit = len(rows.origin_seqs) // 2
+                else:
+                    limit, refused = 1, rows.origin_seqs
             except EventsFirst:
                 apart = True
 

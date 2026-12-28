@@ -79,6 +79,11 @@ Every figure comes twice: `general` and `fable` (the switch "Fable" of the page,
 left for Fable counts). With `variant` (SUB-VARIANT) only the one asked for is computed and the other one is null: the
 page shows one at a time (06-web.md section 12.2a). Times are those of the hub's clock (`at`).
 
+With `limit` (1 to 200), `sort` (`least_free`, the default, or `usable_again`) or `before` each variant lists only the
+subscriptions of one page in that order (`_listed`), with `next_before`; every figure, `total` too, stays
+the one of all of them. A cursor holds the figures of one variant, so `before` goes only with `variant`.
+With `part` the answer is one page of one list instead (`PARTS`, `part_page`), made from the same rows.
+
 **The figure of an organization** (ADR-1148 section 1): beside the figure per viewer, the same headline "net free" of
 `workspace` over the subscriptions the sessions of one organization may use - `org_rows` gives the rows, `org_figure`
 the headline of a variant (`OrgFigure`, None without a figure). The rows are the further subscriptions the one rule
@@ -94,7 +99,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -107,6 +112,7 @@ from agent_hub import collector
 from agent_hub.credentials.records import SUBSCRIPTION, Identity
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
+from agent_hub.events import ordered as paging
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, unopened
@@ -142,6 +148,8 @@ WINDOW_RE = re.compile(r"^(five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64})$")
 WORKSPACE, VIEW = "workspace", "view"
 CATEGORIES = (WORKSPACE, VIEW)
 PROVIDER = "claude"
+FAMILIES = ("claude", "openrouter", "openai", "google")
+"""Every provider family of the contract (ADR-1027): the values of `provider`."""
 PREVIEW_MS = 7 * 86_400_000
 MARKS = (50, 75, 100)
 REACHED = 1e-9
@@ -175,6 +183,30 @@ def when(at: int | None) -> str | None:
 
 
 @dataclass(frozen=True)
+class Page:
+    """At most `limit` subscriptions in the order `sort` (`orders`) after the cursor `before`."""
+
+    limit: int
+    sort: str
+    before: str | None
+
+
+@dataclass(frozen=True)
+class Part:
+    """One page of one list of the summary (`part`), without its other figures: at most `limit` entries after the cursor
+    `before`; `fable` the variant of the lists that depend on it; `category` and `provider` name the total whose
+    `parts` are asked for, `provider` also narrows `subscriptions`, listed in the order `sort`."""
+
+    name: str
+    limit: int
+    before: str | None
+    fable: bool = False
+    category: str | None = None
+    provider: str | None = None
+    sort: str = "least_free"
+
+
+@dataclass(frozen=True)
 class Query:
     """The span of the course (None: no course) and the variants."""
 
@@ -186,6 +218,10 @@ class Query:
     the other one is null in the answer."""
     open_end: bool = False
     """A span asked for without `until` ends when its work begins (`begun`)."""
+    page: Page | None = None
+    """The rows of a variant's `subscriptions` the answer lists (`limit`, `sort`, `before`), None: every one."""
+    part: Part | None = None
+    """The one list the answer is a page of, None: the summary."""
 
     def begun(self, now: datetime) -> Query:
         """The query whose work begins at `now`, after the request that asked for it (`agent_hub.subscriptions.orders`).
@@ -215,7 +251,62 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
     course of an earlier hub page by page: every answer holds the whole course."""
     since, until, step = params.get("since"), params.get("until"), params.get("step")
     span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
-    return Query(span, _ahead(params.get("ahead"), span), _variants(params.get("variant")), until is None)
+    ahead, variants = _ahead(params.get("ahead"), span), _variants(params.get("variant"))
+    part = _part_of(params, spanned=span is not None)
+    return Query(span, ahead, variants, until is None, None if part is not None else _page(params), part)
+
+
+PARTS: dict[str, tuple[type[paging.Scalar], ...]] = {
+    "owner_requests": (int, str),
+    "urgency_holds": (int, str),
+    "parts": (int, float, str),
+    "subscriptions": (int, float, str),
+}
+"""The lists of the summary that are read page by page (`part`), each with the types of its places (`part_page`):
+`owner_requests` the longest waiting first, `urgency_holds` the organization with the most held tasks first, `parts`
+(the subscriptions of one total) and `subscriptions` by their figure."""
+
+
+def _part_of(params: Mapping[str, str | None], *, spanned: bool) -> Part | None:
+    """`part` with `section`, `provider`, `sort`, `before` and `limit`; `400 request_invalid` at the first one that is
+    unknown, missing or no matter of the list."""
+    name, variant, provider = params.get("part"), params.get("variant"), params.get("provider")
+    section, sort, before = params.get("section"), params.get("sort"), params.get("before")
+    judged = name in ("parts", "subscriptions")
+    wrong = {
+        "/part": name is not None and name not in PARTS,
+        "/since": name is not None and spanned,
+        "/variant": judged and variant is None,
+        "/section": (name == "parts") != (section is not None) or section not in (None, *CATEGORIES),
+        "/provider": provider is not None and (not judged or provider not in FAMILIES),
+        "/sort": name is not None and sort is not None and (name != "subscriptions" or sort not in SORTS),
+    }
+    for pointer, found in wrong.items():
+        if found:
+            raise HubError("request_invalid", detail={"pointers": [pointer]})
+    if name is None:
+        return None
+    if before is not None:
+        paging.parsed(before, PARTS[name])  # refused at the request, not by the work of its order
+    return Part(name, paging.size(params.get("limit")), before, variant == "fable", section, provider, sort or SORTS[0])
+
+
+PLACE = (int, float, str)
+"""The types of the place of a row in `orders`, for the cursor of a page: its rank value and its key."""
+
+
+def _page(params: Mapping[str, str | None]) -> Page | None:
+    """`limit`, `sort` and `before`: a cursor holds figures of one variant, so it goes only with `variant`."""
+    limit, sort, before = params.get("limit"), params.get("sort"), params.get("before")
+    if limit is None and sort is None and before is None:
+        return None
+    if sort is not None and sort not in SORTS:
+        raise HubError("request_invalid", detail={"pointers": ["/sort"]})
+    if before is not None:
+        if params.get("variant") is None:
+            raise HubError("request_invalid", detail={"pointers": ["/before"]})
+        paging.parsed(before, PLACE)  # refused at the request, not by the work of its order
+    return Page(paging.size(limit), sort or SORTS[0], before)
 
 
 VARIANTS = {"general": (False,), "fable": (True,)}
@@ -274,6 +365,8 @@ class Row:
     """It asks the caller to act (`owner_keys`): an own record the hub verifies whose need names a blocker
     (`store.need_of`: a login or the provider's check for humans, also the login a record the provider refuses needs;
     one the platform logs in itself has none); a subscription of another owner never asks the caller."""
+    asks_since: int | None = None
+    """Since when it asks: the time of its need, None without one."""
     provider: str = PROVIDER
     """The provider family it is a subscription of: `PROVIDER` for the first program's, the family of the second
     agent program's own subscription login (`program_rows`)."""
@@ -965,6 +1058,7 @@ def _records(
                 fable_usage=usage_of(item["fable_state"], fable=True) if known else None,
                 blocked=_blocked(held),
                 asks=known and item["need"] is not None and item["need"]["blocker"] is not None,
+                asks_since=None if item["need"] is None else ms_text(item["need"]["since"]),
                 provider=item["provider"],
             )
         )
@@ -1028,6 +1122,7 @@ def program_rows(
                 fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True) if known else None,
                 blocked=_blocked(limit),
                 asks=wanted is not None and wanted["blocker"] is not None,
+                asks_since=None if wanted is None else ms_text(wanted["since"]),
                 provider=item.family,
                 program={"need": wanted},
             )
@@ -1156,7 +1251,16 @@ def orders(rows: Sequence[Row], now: int) -> dict[str, list[dict[str, Any]]]:
     - `least_free`: by the one figure ascending, one without a figure last;
     - `usable_again`: the ones usable now first, then the not usable ones by the time they are usable again (soonest
       first, an unknown time after them), one without a figure last."""
-    figures = [(row.key, account_free(row, now)) for row in rows]
+    values = _rank_values(rows, now)
+    return {sort: _ranks([(row.key, each[sort]) for row, each in zip(rows, values, strict=True)]) for sort in SORTS}
+
+
+SORTS = ("least_free", "usable_again")
+"""The orders of `orders`, the first one the order of a page without `sort`."""
+
+
+def _rank_values(rows: Sequence[Row], now: int) -> list[dict[str, tuple[int, float]]]:
+    """Per row the value each order of `orders` ranks it by."""
 
     def free(figure: Figure | None) -> tuple[int, float]:
         return (1, 0.0) if figure is None else (0, figure.free)
@@ -1168,10 +1272,8 @@ def orders(rows: Sequence[Row], now: int) -> dict[str, list[dict[str, Any]]]:
             return (0, 0)
         return (2, 0) if figure.at is None else (1, figure.at)
 
-    return {
-        "least_free": _ranks([(key, free(figure)) for key, figure in figures]),
-        "usable_again": _ranks([(key, again(figure)) for key, figure in figures]),
-    }
+    figures = [account_free(row, now) for row in rows]
+    return [{"least_free": free(figure), "usable_again": again(figure)} for figure in figures]
 
 
 def lines_of(rows: Sequence[Row]) -> list[tuple[str, str]]:
@@ -1182,21 +1284,122 @@ def lines_of(rows: Sequence[Row]) -> list[tuple[str, str]]:
 
 
 def variant(
-    rows: Sequence[Row], fable: bool, now: int, course: dict[str, Any] | None, ahead: int | None = None
+    rows: Sequence[Row],
+    fable: bool,
+    now: int,
+    course: dict[str, Any] | None,
+    ahead: int | None = None,
+    *,
+    page: Page | None = None,
 ) -> dict[str, Any]:
     """Every figure of the page with the switch "Fable" off or on (`course`: its course, None without a span; `ahead`:
-    the length of the chart's preview in ms, None without one)."""
+    the length of the chart's preview in ms, None without one; `page`: the rows to list, `_listed`)."""
     shown = for_fable(rows, fable)
     lines = lines_of(rows)
-    return {
-        "total": len(shown),
+    listed: dict[str, Any] = {
         "subscriptions": [subscription(row, now) for row in shown],
         "orders": orders(shown, now),
         "sections": sections(shown, now),
+    }
+    found = {
+        "total": len(shown),
+        **(listed if page is None else _listed(listed, shown, now, page)),
         "preview": preview(shown, lines, now),
         "ahead": None if ahead is None else preview(shown, lines, now, ahead),
         "history": course,
     }
+    if page is not None:
+        for name in ("preview", "ahead"):
+            found[name] = found[name] and _first_held(found[name], page.limit)
+    return found
+
+
+def _first_held(shown: dict[str, Any], limit: int) -> dict[str, Any]:
+    """A preview with at most `limit` keys per reason in the `held` of its lines; their `count` stays the number of
+    all."""
+    lines = [
+        {**line, "held": [{**item, "subscriptions": item["subscriptions"][:limit]} for item in line["held"]]}
+        for line in shown["lines"]
+    ]
+    return {**shown, "lines": lines}
+
+
+def _place(values: Mapping[str, tuple[int, float]], key: str) -> tuple[int, float, str]:
+    group, value = values[key]
+    return group, float(value), key
+
+
+def _part_place(item: dict[str, Any]) -> tuple[int, float, str]:
+    """The place of a part in its total, by its figure as `least_free`: the least free first, what is left out last."""
+    free = item["free_percent"]
+    return (1, 0.0, item["key"]) if free is None else (0, float(free), item["key"])
+
+
+def _listed(whole: dict[str, Any], rows: Sequence[Row], now: int, page: Page) -> dict[str, Any]:
+    """The lists of a variant for the subscriptions of one page: `subscriptions` in the order asked for, with
+    `next_before`, in `orders` only the ranks of these subscriptions, and in every total of
+    `sections` its first `limit` parts (`_part_place`); every figure, `total` too, as in the whole answer."""
+    values = {row.key: value[page.sort] for row, value in zip(rows, _rank_values(rows, now), strict=True)}
+    found = paging.page(
+        whole["subscriptions"], lambda item: _place(values, item["key"]), PLACE, before=page.before, limit=page.limit
+    )
+    kept = {item["key"] for item in found.rows}
+
+    def cut(part: dict[str, Any]) -> dict[str, Any]:
+        parts = part["subscriptions"]
+        shown = {
+            **part,
+            "subscriptions": sorted(parts, key=_part_place)[: page.limit],
+        }
+        return {**shown, "groups": [cut(group) for group in part["groups"]]} if "groups" in part else shown
+
+    return {
+        "subscriptions": found.rows,
+        "next_before": found.next_before,
+        "orders": {name: [item for item in ranks if item["key"] in kept] for name, ranks in whole["orders"].items()},
+        "sections": [cut(section) for section in whole["sections"]],
+    }
+
+
+def _asks(row: Row) -> bool:
+    return row.asks
+
+
+def _waiting(row: Row) -> tuple[int, str]:
+    """The place of a subscription that asks the caller to act: the longest waiting first."""
+    since = row.asks_since if row.asks_since is not None else None if row.reading is None else row.reading.at
+    return (ms_of(EPOCH) if since is None else since), row.key
+
+
+def part_page(part: Part, rows: Sequence[Row], holds: Mapping[str, Any] | None, now: datetime) -> dict[str, Any]:
+    """The answer to `part`: `at`, the page's `entries` with `next_before` and `total`, and the two variants null, as in
+    an answer without figures. An entry has the form of its list in the summary; `holds` is `urgency_holds`, None while
+    the switch is off."""
+    at, forms = ms_of(now), PARTS[part.name]
+
+    def page[T](items: Sequence[T], place: Callable[[T], paging.Key]) -> dict[str, Any]:
+        found = paging.page(items, place, forms, before=part.before, limit=part.limit)
+        return {"entries": found.rows, **found.extra()}
+
+    if part.name == "urgency_holds":
+        orgs = [] if holds is None else holds["orgs"]
+        listed = page(orgs, lambda item: (-int(item["held"]), str(item["org_id"])))
+    elif part.name == "owner_requests":
+        listed = page(list(filter(_asks, rows)), _waiting)
+        listed["entries"] = [row.key for row in listed["entries"]]
+    else:
+        shown = [
+            row
+            for row in for_fable(rows, part.fable)
+            if part.category in (None, row.category) and part.provider in (None, row.provider)
+        ]
+        if part.name == "parts":
+            listed = page(totals(shown, at)["subscriptions"], _part_place)
+        else:
+            values = {row.key: value[part.sort] for row, value in zip(shown, _rank_values(shown, at), strict=True)}
+            listed = page(shown, lambda row: _place(values, row.key))
+            listed["entries"] = [subscription(row, at) for row in listed["entries"]]
+    return {"at": when(at), "general": None, "fable": None, "part": part.name, **listed}
 
 
 @dataclass(frozen=True)
@@ -1428,12 +1631,14 @@ def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
         charts = {**charts, **coursepages.charts(inputs.course, query.variants)}
         paged = coursepages.answer(inputs.course)
     # the same for both variants: in every answer, also one that computes only one variant (SUB-VARIANT)
-    asking = owner_keys(rows)
+    page = query.page
+    # a page names the longest waiting ones, the whole answer all of them in the order of the rows
+    asking = owner_keys(rows) if page is None else [row.key for row in sorted(filter(_asks, rows), key=_waiting)]
     found: dict[str, Any] = {
         "at": when(at),
-        "owner_requests": {"count": len(asking), "subscriptions": asking},
-        "general": variant(rows, False, at, charts[False], query.ahead) if False in query.variants else None,
-        "fable": variant(rows, True, at, charts[True], query.ahead) if True in query.variants else None,
+        "owner_requests": {"count": len(asking), "subscriptions": asking if page is None else asking[: page.limit]},
+        "general": variant(rows, False, at, charts[False], query.ahead, page=page) if False in query.variants else None,
+        "fable": variant(rows, True, at, charts[True], query.ahead, page=page) if True in query.variants else None,
     }
     if paged is not None:
         found["history_page"] = paged

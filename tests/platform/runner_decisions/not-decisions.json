@@ -614,6 +614,8 @@
       "POLL_AFTER_MIN": "transport",
       "QUEUE_POLL": "transport",
       "READY_POLL_S": "transport",
+      "SILENT_HUB_S": "transport",
+      "START_TIMEOUT": "transport",
       "SYNC_TIMEOUT": "transport",
       "WAIT_LOG_S": "format",
       "_budget": "transport"

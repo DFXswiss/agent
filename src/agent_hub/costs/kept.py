@@ -506,10 +506,13 @@ _NEXT_KEPT = ", ".join(
 )
 _NEXT_DAY = (
     "SELECT least((SELECT min(c.hour) FROM hub.cost_hour c WHERE c.org_id = %(org)s AND c.hour >= %(from)s),"
+    " (SELECT min(d.hour) FROM hub.cost_day_delta d WHERE d.org_id = %(org)s AND d.hour >= %(from)s),"
     f" least({_NEXT_KEPT})::timestamp AT TIME ZONE 'UTC')"
 )
-"""The next day with an hour row or a row of any kept table: a wrong row that stands in one of them alone is found too.
-One probe of an index that starts with the organization and the time per table, however many rows they hold."""
+"""The next day with an hour row, a difference not folded yet or a row of any kept table: a wrong row that stands in one
+of them alone is found too. A day whose hour rows were deleted before the backfill came to it has the negative
+difference alone; passed over, its sums would be negative once that is folded. One probe of an index that starts with
+the organization and the time per table, however many rows they hold."""
 _TAKE = (
     "SELECT org_id, state, cursor_day FROM hub.cost_day_org"
     " WHERE state = 'building' OR cursor_day IS NOT NULL OR checked_at IS NULL OR checked_at < %s"
@@ -534,8 +537,8 @@ def fold(connection: Connection) -> int:
 
 
 def _day_from(connection: Connection, org: UUID, start: datetime) -> date | None:
-    """The first UTC day from `start` on with an hour row or a row of any kept table of the organization, None without
-    one."""
+    """The first UTC day from `start` on with an hour row, a difference or a row of any kept table of the organization,
+    None without one (`_NEXT_DAY`)."""
     found = connection.execute(_NEXT_DAY, {"org": org, "from": start, "day": start.date()}).fetchone()
     return None if found is None or found[0] is None else found[0].astimezone(UTC).date()
 

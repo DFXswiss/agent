@@ -27,7 +27,9 @@ grants of the sessions (`grants`, `loop`) and never touches them:
   store takes no write the withdrawal is kept in memory (`Runs.steady`): a run that was out of a list this daemon saw
   gets nothing back when it is listed again. Only a daemon that ends before the store took it forgets it.
 - **The usage** (`Runs.flush`): every request that was sent becomes part of the outbox item `run_usage`, one per model
-  and access, with what its answer said it used.
+  and access, with what its answer said it used. Its list price is taken at its end (`Meter.finish`), before it is
+  summed with others, because a model's price can rise with the length of one request (`long_context_price`); an item
+  that cannot be written keeps the sum.
 - **The restart** (`Runs._reserve`, `Runs.close`): the store holds a run's whole limit as used before its grant is
   served, so a request needs no write of its own and none waits for the store. Only a daemon that stops in order writes
   what was really used, and only for a run without a request under way. After any other end - a crash, a request that
@@ -174,12 +176,15 @@ class Used:
     counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(COUNTS, 0))
     provider_cost: float = 0.0
     at: str = ""
+    list_cost: int = 0
+    """The sum of the list prices of the single requests in micro-USD (`Meter.finish`), never a price of the sums."""
 
     def add(self, other: Used) -> None:
         self.requests += other.requests
         for name in COUNTS:
             self.counts[name] += other.counts[name]
         self.provider_cost += other.provider_cost
+        self.list_cost += other.list_cost
         self.at = max(self.at, other.at)
 
 
@@ -188,13 +193,18 @@ def tokens_of(used: Used) -> int:
     return sum(used.counts[name] for name in COUNTS if name != "thinking_tokens")
 
 
+Cost = Callable[[str, Mapping[str, int]], int]
+"""The list price in micro-USD of one request by its model and its tokens (`agent_runner.model.catalog`)."""
+
+
 class Meter:
     """The limits of one run and what it used, shared by the HTTP threads and the loop (module docstring)."""
 
-    def __init__(self, models: tuple[str, ...], max_tokens: int, *, used: int, until: datetime) -> None:
+    def __init__(self, models: tuple[str, ...], max_tokens: int, *, used: int, until: datetime, cost: Cost) -> None:
         self.models = frozenset(models)
         self.max_tokens = max_tokens
         self.until = until
+        self.cost = cost
         self._lock = threading.Lock()
         self._used = used
         self._running = 0
@@ -216,12 +226,14 @@ class Meter:
             return None
 
     def finish(self, model: str, access: Access, used: Used | None, *, unread: bool = False) -> None:
-        """Give the slot back and count what the answer used; None: the request never reached the provider."""
+        """Give the slot back, count what the answer to this one request used and price it; None: the request never
+        reached the provider."""
         with self._lock:
             self._running -= 1
             if used is not None:
                 self._used = self.max_tokens if unread else self._used + tokens_of(used)
-                self._pending.setdefault((model, access), Used()).add(used)
+                priced = replace(used, list_cost=self.cost(model, used.counts))
+                self._pending.setdefault((model, access), Used()).add(priced)
 
     def close(self) -> int | None:
         """Let no request begin any more; what the run used, None while one is under way (what it uses is not known)."""
@@ -295,12 +307,11 @@ class Reading(guest_gateway.UsageMeter):
         read = self.said and "input_tokens" in self.tokens and not self.unread
         return read and (self.ended or not self.streaming)
 
-    def _event(self, raw: bytes) -> None:
-        if not any(name.encode() in raw for name in METERING):
+    def _event(self, name: bytes, data: bytes | None) -> None:
+        if not any(kind.encode() in name or kind.encode() in (data or b"") for kind in METERING):
             return
-        lines = [line[5:].lstrip(b" ") for line in raw.split(b"\n") if line.startswith(b"data:")]
         try:
-            event = parse_json(b"\n".join(lines))
+            event = parse_json(data or b"")
         except ValueError:
             event = None
         if not isinstance(event, dict) or not isinstance(event.get("type"), str):
@@ -478,10 +489,8 @@ class Runs:
     hub: Any
     store: Any
     enqueue: Callable[[Any, str, Mapping[str, Any]], Awaitable[Any]]
-    cost: Callable[[str, Mapping[str, int]], int]
-    """The list price of the used tokens in micro-USD (`agent_runner.model.catalog`). The counts are summed over the
-    requests of an item, so a model whose price rises with the length of a request (`long_context_price`) must not run
-    here; no model a run may use has one."""
+    cost: Cost
+    """What the meters price each request with (`Meter.finish`)."""
     log: Callable[[str], None] = lambda _text: None
     meters: dict[str, Meter] = field(default_factory=dict)
     unposted: dict[str, Issued] = field(default_factory=dict)
@@ -582,7 +591,9 @@ class Runs:
                 await conn.execute(RESERVE, (run.max_tokens, grant.grant_id))
         for run, grant in begun:
             until = grant.issued_at + LIFETIME
-            self.meters[run.placement_id] = Meter(run.models, run.max_tokens, used=grant.used, until=until)
+            self.meters[run.placement_id] = Meter(
+                run.models, run.max_tokens, used=grant.used, until=until, cost=self.cost
+            )
 
     async def close(self) -> None:
         """The daemon stops in order: refuse every new request, write what the runs used, and put the real count in the
@@ -660,7 +671,7 @@ class Runs:
 
     def _body(self, placement: str, model: str, access: Access, used: Used) -> dict[str, Any]:
         basis = COST_BASIS[access.kind]
-        cost = round(used.provider_cost * 1_000_000) if basis == "provider" else self.cost(model, used.counts)
+        cost = round(used.provider_cost * 1_000_000) if basis == "provider" else used.list_cost
         return {
             "placement_id": placement,
             "model": model,

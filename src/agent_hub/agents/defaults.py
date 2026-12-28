@@ -12,10 +12,10 @@ Each workgroup has a default combination of agent program, provider family, acce
   preference (`hub.user_settings.model_access`, default `auto`) starts on now: `platform` is DFX access (family
   `openrouter`), `subscription` and `api_key` themselves; `auto` the own subscription when the creator holds one, else
   the own API key when they hold one, else the organization's subscriptions when the one rule releases one for the
-  organization or the verified platform log grants it the operator's (`subscriptions.shared.released_in`), else DFX
-  access when the organization holds a live DFX key (`hub.dfx_key`), else `subscription`. The task stores that kind
-  and keeps it (the owner's decision 6 holds per task); a DFX access user's task is `claude-code`/`openrouter`/
-  `platform`.
+  organization (`subscriptions.shared.released_in`; the grant of the operator's subscriptions in the platform log alone
+  makes none), else DFX access when the organization holds a live DFX key (`hub.dfx_key`), else `subscription`. The
+  task stores that kind and keeps it (the owner's decision 6 holds per task); a DFX access user's task is
+  `claude-code`/`openrouter`/`platform`.
 - `for_creator(...)`: the combination and model a new task of the creator takes (`of`, the migrated default resolved
   by `current_access`); `within(..., programs)` the same for a task that runs only some programs (ADR-1027 section
   13 and the owner's decision of 2026-12-14: a captured task and an analysis the first and the second program, a window

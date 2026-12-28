@@ -173,7 +173,7 @@ class ResponsesUpstream:
     """The provider of the second program (a Responses endpoint): answers only a request that carries exactly the
     injected credential - `Authorization: Bearer <secret>`, and for a login exactly one `chatgpt-account-id` of the
     login - and no session token; `ok` turns False on any other request, as the model double's `state.ok` does. For a
-    login it names no `Content-Type`, as the provider's endpoint for logins does."""
+    login it names no `Content-Type`, as inferred of the provider's endpoint (`agent_guest.responses_usage`)."""
 
     def __init__(self, kind: str) -> None:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: PLC0415
@@ -364,13 +364,15 @@ class RawUpstream:
     up first (``closed`` is set); a test that clears ``finish`` holds the final events after the pings until it sets
     ``finish`` again. ``hold_cut``: as ``hold``, but instead of the final events a chunk shorter than
     announced, then the connection drops. ``hold_late``: as ``hold``, but the headers only after ``answer``.
+    ``responses``: the held events are those of the second program's wire, whose usage only the last one names.
     ``cut``: a chunk shorter than announced, then the connection drops.
     ``silent``: reads the request and closes without an answer. ``plain``: a JSON answer without ``Content-Type`` and
-    ``request-id``, with a repeated header, a cookie and a cache header.
+    ``request-id``, with a repeated header, a cookie and a cache header. ``empty``: an event stream without a byte.
     """
 
-    def __init__(self, mode: str) -> None:
+    def __init__(self, mode: str, *, responses: bool = False) -> None:
         self.mode = mode
+        self.responses = responses
         self.requests: list[bytes] = []
         self.released = threading.Event()
         self.closed = threading.Event()
@@ -428,8 +430,13 @@ class RawUpstream:
         self._hold(connection)
 
     def _hold(self, connection: socket.socket, *, final: bool = True) -> None:
-        start = {"type": "message_start", "message": {"usage": {"input_tokens": 5, "output_tokens": 1}}}
-        event = f"event: message_start\ndata: {json.dumps(start)}\n\n".encode()
+        start: dict[str, Any] = {
+            "type": "message_start",
+            "message": {"usage": {"input_tokens": 5, "output_tokens": 1}},
+        }
+        if self.responses:
+            start = {"type": "response.created", "response": {"usage": None}}
+        event = f"event: {start['type']}\ndata: {json.dumps(start)}\n\n".encode()
         connection.sendall(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nrequest-id: req_raw_1\r\n"
             b"Transfer-Encoding: chunked\r\n\r\n" + b"%x\r\n%s\r\n" % (len(event), event)
@@ -439,6 +446,9 @@ class RawUpstream:
         delta = {"type": "message_delta", "usage": {"output_tokens": 7, "cost": HOLD_COST}}
         stop = {"type": "message_stop"}
         end = f"event: message_delta\ndata: {json.dumps(delta)}\n\nevent: message_stop\ndata: {json.dumps(stop)}\n\n"
+        if self.responses:
+            completed = {"type": "response.completed", "response": {"usage": RESPONSES_USAGE}}
+            end = f"event: response.completed\ndata: {json.dumps(completed)}\n\n"
         end_bytes = end.encode()
         try:
             for _ in range(40):
@@ -462,6 +472,11 @@ class RawUpstream:
     def _silent(self, connection: socket.socket) -> None:
         return
 
+    def _empty(self, connection: socket.socket) -> None:
+        connection.sendall(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+
     def _plain(self, connection: socket.socket) -> None:
         body = json.dumps({"type": "message", "usage": {"input_tokens": 3}}).encode()
         connection.sendall(
@@ -482,6 +497,8 @@ def raw_upstream() -> Iterator[Callable[..., RawUpstream]]:
         cut: bool = False,
         silent: bool = False,
         plain: bool = False,
+        empty: bool = False,
+        responses: bool = False,
     ) -> RawUpstream:
         modes = (
             ("hold", hold),
@@ -490,9 +507,10 @@ def raw_upstream() -> Iterator[Callable[..., RawUpstream]]:
             ("cut", cut),
             ("silent", silent),
             ("plain", plain),
+            ("empty", empty),
         )
         mode = next(name for name, on in modes if on)
-        upstream = RawUpstream(mode)
+        upstream = RawUpstream(mode, responses=responses)
         started.append(upstream)
         return upstream
 

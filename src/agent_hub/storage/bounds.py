@@ -1265,6 +1265,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " the ledger compares",
         ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
+        "github_hub_word": ("latest", "one row per GitHub identity and resource the hub's own clients use (ADR-1914)"),
+        "github_quota_identity": ("latest", "one row per GitHub identity and resource with an hour (ADR-1914)"),
+        "github_quota_scarcest": ("latest", "one row per resource the quota chart shows, today core alone (ADR-1914)"),
+        "github_held_total": (
+            "record",
+            "the held GitHub requests of all identities: one row per resource and hour or minute with one - at most 24"
+            " and 1 440 rows a day per resource, whatever the number of identities, kept (ADR-1914, E-66)",
+        ),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
         "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),
         "github_budget_count": (

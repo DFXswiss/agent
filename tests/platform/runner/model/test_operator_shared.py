@@ -792,7 +792,7 @@ def test_a_move_off_the_pool_interrupted_before_its_delivery_withdraws_the_sessi
 
 def test_an_unbind_without_a_pool_deletes_the_binding_an_earlier_daemon_stored(store_dsn: str) -> None:
     """`operator.unbind` on a fresh daemon that has no pool, over the real store: the row of an earlier daemon goes all
-    the same - the session's usage would else be taken for that entry's -, its origin on the pool stays
+    the same - a pool made later would else load the stale binding (`operator.load`) -, its origin on the pool stays
     (`operator.used_pool`), and no pool is made for it."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
