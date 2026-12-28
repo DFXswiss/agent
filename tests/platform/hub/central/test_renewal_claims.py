@@ -42,10 +42,14 @@ def _primary(kind: str) -> Store:
     return store
 
 
+def _further(kind: str) -> Store:
+    return lambda desk, owner: further(desk, owner, kind)
+
+
 EVERY_LOGIN = pytest.mark.parametrize(
     ("store", "primary"),
-    [(_primary(KIND), True), (further, False), (_primary(PROGRAM_KIND), True)],
-    ids=["first-primary", "first-further", "second-primary"],
+    [(_primary(KIND), True), (_further(KIND), False), (_primary(PROGRAM_KIND), True), (_further(PROGRAM_KIND), False)],
+    ids=["first-primary", "first-further", "second-primary", "second-further"],
 )
 
 

@@ -310,6 +310,9 @@
     "agent_runner.relay.secrets": {
       "/v1/device/central-secrets": "credential"
     },
+    "agent_runner.quota.claims": {
+      "/v1/device/renewal-claims": "credential"
+    },
     "agent_runner.requests.service": {
       "/v1/device/requests/{}": "execution:support",
       "/v1/device/requests/{}/{}": "execution:support"

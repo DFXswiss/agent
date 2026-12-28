@@ -4073,7 +4073,8 @@ An entry under `models` opens no access: the second program's models are listed 
   CLAUDE_TOKEN_URL` (JSON `{grant_type: "refresh_token", refresh_token, client_id: CLAUDE_OAUTH_CLIENT_ID, scope}`,
   30 s, no redirects).
   The answer is sealed as the next record version and stored in `runner.subscription_renewal`
-  (with the sealed record it replaces) **before** it is written with `PUT /v1/device/subscriptions/{id}` without a
+  (with the sealed record it replaces) before anything else happens - the key is read before the request, and the storing ends also when the daemon stops meanwhile, since the row is the only copy of the new login (`cache.sealer`, `renewal.to_end`) -
+  and **before** it is written with `PUT /v1/device/subscriptions/{id}` without a
   request; the row is written again on every tick (the token endpoint is not asked again for the record meanwhile)
   until the hub confirmed it, the record is gone (after `403` or `404` the owner's list does not name it;
   the hub answers a write with `403` and a read by ID with `404` also to a device that lost the owner's key, so without a list the row stays) or a newer login replaced it (after a `version_conflict` the
@@ -4116,6 +4117,7 @@ An entry under `models` opens no access: the second program's models are listed 
   After a `401` the login is renewed once before the refusal counts (§10.6a).
   After a `429` of a session on such a subscription, a person's own or an organization's, its record is read at once (`quota/after_limit.py`, `key_of`).
 - A record of either program the elected device cannot open is tried again with its rounds (`quota/unopened.py`).
+  A record it refuses while it fetches it (an author it does not know, a signature that does not verify) is never cached; it is fetched again every 900 s, and each refused fetch counts as a failure to open it, also while an older version is cached (`credentials/cache.py`, `refused`).
   When it still does not open 300 s after its first failure, the device reports it once per hour towards a hub with `subscriptions.renewal_claims`: `quota {owner_id, subscription_id, unopened: <version>, fetched_at}`, no reading.
   The hub then elects a candidate that opens it (03-api.md §6.1, ADR-1027); the failures are forgotten when the record opens or has a new version.
   The hub refuses an item of either program from a device it did not elect with `403 forbidden` and keeps nothing of it (03-api.md §6.1).

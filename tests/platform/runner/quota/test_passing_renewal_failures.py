@@ -19,8 +19,8 @@ import httpx
 import pytest
 
 from agent_runner.credentials import cache, subscriptions
-from agent_runner.quota import need, program_quota, program_renewal
-from agent_runner.quota.further import FurtherPoller
+from agent_runner.quota import need, program_quota, program_renewal, unopened
+from agent_runner.quota.further import FurtherPoller, owners
 from agent_runner.quota.renewal import EARLY_RETRY_S, RETRY_S
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S, SubscriptionPoller
 from agent_runner.sessions.records import time_text
@@ -176,12 +176,12 @@ class Scene:
         desired = {"quota_poll_owners": [self.owner] if self.named else [], "subscriptions": section}
         if self.kind == PRIMARY:
             await self.first.tick(desired, at)
-            return
-        if self.kind == KIND:
+        elif self.kind == KIND:
             await self.further.tick(desired, at)
-            return
-        await self.renewing.tick(desired, at)
-        await self.program.tick(desired, at)
+        else:
+            await self.renewing.tick(desired, at)
+            await self.program.tick(desired, at)
+        await unopened.refused(self.env.context, desired, owners(desired), at)
 
     async def items(self) -> list[tuple[bool, str | None]]:
         """`(it carries windows, the cause of its need)` of every item sent, all of this record."""

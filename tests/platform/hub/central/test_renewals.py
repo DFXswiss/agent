@@ -53,9 +53,9 @@ def polls(desk: Desk, device: Actor) -> list[str]:
     return list(response.json()["quota_poll_owners"])
 
 
-def further(desk: Desk, owner: Actor) -> Json:
+def further(desk: Desk, owner: Actor, kind: str = KIND) -> Json:
     """A further subscription of the owner, written by the owner under the current epoch."""
-    record = desk.record(owner, KIND, record_id=uuid7())
+    record = desk.record(owner, kind, record_id=uuid7())
     response = owner.browser.put(
         f"/v1/subscriptions/{record['header']['id']}", json={"record": record, "expected_version": 0}
     )

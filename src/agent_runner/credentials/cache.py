@@ -89,6 +89,7 @@ Listener = Callable[[str, str], Awaitable[None]]
 PurgeListener = Callable[[str, str, str | None], Awaitable[None]]
 Sleep = Callable[[float], Awaitable[None]]
 Slot = Callable[[], Awaitable[tuple[int, str, Mapping[str, object]]]]
+Seal = Callable[[Mapping[str, object]], dict[str, Any]]
 
 
 class CredentialUnavailable(Exception):
@@ -399,6 +400,7 @@ async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None)
             if refusal.status != 404:
                 raise
             purged = await _delete(context, owner, kind)
+            refused(context).pop((owner, kind), None)
         else:
             record = cast(dict[str, Any], answer.get("record"))
             await _fetched(context, sync, owner, kind, record, gone=gone)
@@ -431,15 +433,17 @@ async def _fetched(
                 raise RecordRefused("version_conflict")
             else:
                 await _store(conn, owner, kind, version, record)
-    except RecordRefused as refused:
-        _line(context, f"record_refused owner={owner} kind={kind} code={refused.code}")
+        refused(context).pop((owner, kind), None)
+    except RecordRefused as failure:
+        _line(context, f"record_refused owner={owner} kind={kind} code={failure.code}")
+        note_refused(context, owner, owner, kind, record, failure.code)
         async with session(context.pool) as conn, conn.transaction():
             await audit.reject(
                 context,
                 sync,
                 conn,
                 source="credential",
-                code=refused.code,
+                code=failure.code,
                 target_kind="credential",
                 target_id=f"{owner}:{kind}",
             )
@@ -451,6 +455,51 @@ ORG_KINDS = ("openai_subscription",)
 `records.ORG_PRIMARY_KINDS`): the organization's subscription of the second agent program, read like an owner's record
 under the organization's credential key. Its further records of the kind are kept by record ID
 (`subscriptions.PROGRAM_KIND`, `program_records`)."""
+
+
+REFUSED = "credentials_refused"
+
+
+@dataclass
+class Refusal:
+    """A record the hub answered and this device refused (`RecordRefused`): never cached, so only this names it."""
+
+    owner: str
+    id: str
+    version: int
+    counted: bool = False
+    """`quota.unopened.refused` counted this try."""
+
+
+def refused(context: Any) -> dict[tuple[str, str], Refusal]:
+    """`(owner, kind)` of a primary record or `(record ID, kind)` of a further one -> its last fetch that was refused,
+    until one is not. Kept in memory: a restart of the runner forgets it."""
+    found = getattr(context, REFUSED, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, REFUSED, found)
+    return cast(dict[tuple[str, str], Refusal], found)
+
+
+def note_refused(context: Any, key: str, owner: object, kind: str, record: object, code: str) -> None:
+    """Keep the refused record under `key` (`refused`) with the ID and the version its header names. Not one that is
+    older than the cached one (`version_conflict`): that verifies, and this device holds a newer one."""
+    if code == "version_conflict":
+        return
+    try:
+        header = credential_format.check_header(record.get("header") if isinstance(record, dict) else None)
+    except CryptoError:
+        return
+    if (header["owner"], header["kind"]) == (owner, kind):
+        refused(context)[key, kind] = Refusal(str(owner), str(header["id"]), cast(int, header["version"]))
+
+
+async def again(context: Any, owner: str, kind: str) -> tuple[int, dict[str, Any]] | None:
+    """Fetch the owner's record and answer the cached one (`cached`), None when there is none."""
+    if await fetch(context, owner, kind) is None:
+        return None
+    async with session(context.pool) as conn:
+        return await cached(conn, owner, kind)
 
 
 UNREAD = "credentials_unread"
@@ -585,6 +634,12 @@ async def seal(
     """`body` sealed as version `version + 1` of the record `record_id` of `kind` under the newest `CK` epoch this
     device holds (author this device); `CredentialUnavailable("key_missing")` without one. Used by the writers that
     address a record by its ID (`subscriptions.seal`, `mail.oauth`)."""
+    return (await sealer(context, owner, kind, record_id, version=version))(body)
+
+
+async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version: int) -> Seal:
+    """What seals a body as `seal` does, with the key and the identity read now: a renewal asks for it before its
+    request to the provider, so nothing it needs can be missing once the answer holds the only copy of a new login."""
     sync, identity = _sync(context), context.identity
     epoch = await newest_epoch(context, owner)
     if epoch is None:
@@ -599,8 +654,12 @@ async def seal(
         author=identity.device.device_id,
         ts=time_text(sync.wall()),
     )
-    record = credential_format.seal_credential(key, header, body_json(dict(body)), identity.keys.signing_key())
-    return cast(dict[str, Any], record)
+    signing = identity.keys.signing_key()
+
+    def sealed(body: Mapping[str, object]) -> dict[str, Any]:
+        return cast(dict[str, Any], credential_format.seal_credential(key, header, body_json(dict(body)), signing))
+
+    return sealed
 
 
 async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str]:

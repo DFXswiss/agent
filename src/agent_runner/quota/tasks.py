@@ -20,8 +20,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.model.gateways import running_service
-from agent_runner.quota import after_limit, program_quota, program_renewal
-from agent_runner.quota.further import FurtherPoller
+from agent_runner.quota import after_limit, program_quota, program_renewal, unopened
+from agent_runner.quota.further import FurtherPoller, owners
 from agent_runner.quota.openrouter import spend_poller
 from agent_runner.quota.reader import QuotaOptions, client_of
 from agent_runner.quota.subscription import SubscriptionPoller
@@ -81,6 +81,7 @@ async def tick(context: Any, subscriptions: SubscriptionPoller, wall: Any) -> No
     program.client = subscriptions.client
     program.settle = renewing.usage_settled  # what each login needs, by its readings
     await program.tick(desired, wall())
+    await unopened.refused(context, desired, owners(desired), wall())  # what the fetches of every poller refused
     spend = spend_poller(context, wall)
     if spend is not None:
         spend.client = subscriptions.client

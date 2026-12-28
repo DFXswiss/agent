@@ -11,11 +11,14 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
 2. **Token endpoint.** `POST CLAUDE_TOKEN_URL` with JSON `{grant_type: "refresh_token", refresh_token, client_id:
    CLAUDE_OAUTH_CLIENT_ID, scope}` (the record's scopes), `TIMEOUT_S`, no redirects - the request the pinned Claude
    Code renews with. Neither the request nor the answer is logged; a failure logs its status or error type only.
+   What the sealing needs - the key, the device's identity - is read before it (`cache.sealer`).
 3. **Store first.** A `200` with an access token and `expires_in` gives the next body (new `token`, the new
    `refresh_token` or the old one when the answer has none, `expires_at`, `scopes` when the answer names them;
    `relogin` dropped). It is sealed as the next record version (`subscriptions.seal`) and kept in
-   `runner.subscription_renewal` together with the sealed record it replaces - before anything else happens. Only
-   then is it written (`flush`).
+   `runner.subscription_renewal` together with the sealed record it replaces - before anything else happens, also the
+   end of the connection, and to its end when the task is cancelled meanwhile (`to_end`): from the answer to the row
+   nothing runs that may fail but the storing itself. The mark of a renewal after a `401` (`refusals`) follows in a
+   transaction of its own (`noted`). Only then is it written (`flush`).
 3a. **Hand-over** (HOT-26, ADR-092 section 5): the provider revoked the former access token with this answer. Before
    the write the new token goes to the sessions of this device on the record (`model.gateways.hand_over`: the pool's
    entry `sub-<id>` and the gateways of the sessions bound to it), so they lose as little as possible; sessions on
@@ -75,8 +78,9 @@ gets the refresh token (`model.operator` hands out `token` alone).
 
 from __future__ import annotations
 
+import asyncio
 import re
-from collections.abc import Mapping
+from collections.abc import Coroutine, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -201,9 +205,28 @@ async def pending_primaries(context: Any, owner: str | None = None) -> list[Pend
     return [Pending(str(row[0]), str(row[1]), int(row[2]), row[3], row[4], primary=True) for row in rows]
 
 
-async def _keep(context: Any, item: Pending, *, forced: float | None = None, instead_of: int | None = None) -> None:
-    """Store the row. `forced`: the time of a renewal that followed a `401`, so the version it writes is the renewed one
-    (`refusals`); `instead_of`: the version it was to write before it was merged into a newer one."""
+async def to_end(storing: Coroutine[Any, Any, None]) -> None:
+    """Carry the storing of a new login to its end, also when this task is cancelled meanwhile (the daemon stops): the
+    provider has replaced the refresh token already."""
+    running = asyncio.ensure_future(storing)
+    try:
+        await asyncio.shield(running)
+    except asyncio.CancelledError:
+        await running
+        raise
+
+
+async def noted(context: Any, record_id: str, version: int, now: float) -> None:
+    """Mark `version` as the one a renewal after a `401` writes (`refusals`). A failure is logged alone: the login is
+    stored, and it is written whether the mark is there or not."""
+    try:
+        await refusals.note_renewed(context, record_id, version, now)
+    except Exception as exc:
+        _line(context, f"renewal_not_noted id={record_id} error={type(exc).__name__}")
+
+
+async def _keep(context: Any, item: Pending, *, instead_of: int | None = None) -> None:
+    """Store the row. `instead_of`: the version it was to write before it was merged into a newer one (`refusals`)."""
     values = (item.base_version, Jsonb(dict(item.base_record)), Jsonb(dict(item.record)))
     async with store_session(context.pool) as conn, conn.transaction():
         if item.primary:
@@ -220,9 +243,7 @@ async def _keep(context: Any, item: Pending, *, forced: float | None = None, ins
                 " base_record = EXCLUDED.base_record, record = EXCLUDED.record",
                 (item.id, item.owner, *values),
             )
-        if forced is not None:
-            await refusals.note_renewed(conn, item.id, item.base_version + 1, forced)
-        elif instead_of is not None:
+        if instead_of is not None:
             await refusals.moved(conn, item.id, instead_of, item.base_version + 1)
 
 
@@ -491,6 +512,12 @@ class Renewer:
         return False
 
     async def _exchange(self, current: Subscription, body: dict[str, Any], now: float, *, forced: bool) -> bool:
+        try:
+            seal = await cache.sealer(self.context, current.owner, current.kind, current.id, version=current.version)
+        except CredentialUnavailable as exc:
+            _line(self.context, f"renew_failed id={current.id} stage=key reason={exc.reason}")
+            self._hold(current.id, now)
+            return False
         if not await claims.allowed(
             self.context, self.desired, owner=current.owner, record_id=current.id, version=current.version
         ):
@@ -503,42 +530,39 @@ class Renewer:
             "client_id": config.claude_oauth_client_id,
             "scope": " ".join(body.get("scopes") or []),
         }
+        answer: dict[str, Any] = {}
+        fields: dict[str, Any] | None = None
         try:
             async with self.client() as client:
                 response = await client.post(config.claude_token_url, json=request, timeout=TIMEOUT_S)
+                answer = _json(response)
+                fields = _fields(answer, now) if response.status_code == 200 else None
+                if fields is not None:  # store first: the row is the only copy of the new login
+                    item = _renewed(current, body, fields, seal)
+                    await to_end(_keep(self.context, item))
+            if fields is not None:
+                _line(self.context, f"renewal_stored id={current.id} base={current.version}")
+                if forced:
+                    await noted(self.context, current.id, current.version + 1, now)
+                if not current.primary:
+                    await self._hand_over(current, fields["token"], fields["expires_at"])
+                return await self._flush(item, now)
+            if response.status_code in (400, 401) and answer.get("error") == "invalid_grant":
+                return await self._refused(current, body["refresh_token"], now)
+            _line(self.context, f"renew_failed id={current.id} status={response.status_code}")
+            self._hold(current.id, now, current.version)
+            if response.status_code in REFUSALS:
+                self.denied[current.id] = (current.version, self.retry_at[current.id])
+            return False
         except httpx.HTTPError as exc:
             _line(self.context, f"renew_failed id={current.id} error={type(exc).__name__}")
             self._hold(current.id, now, current.version)
             return False
         finally:
             request.clear()
-        answer = _json(response)
-        try:
-            if response.status_code in (400, 401) and answer.get("error") == "invalid_grant":
-                return await self._refused(current, body["refresh_token"], now)
-            fields = _fields(answer, now) if response.status_code == 200 else None
-            if fields is None:
-                _line(self.context, f"renew_failed id={current.id} status={response.status_code}")
-                self._hold(current.id, now, current.version)
-                if response.status_code in REFUSALS:
-                    self.denied[current.id] = (current.version, self.retry_at[current.id])
-                return False
-            fields.setdefault("refresh_token", body["refresh_token"])
-            token, expires_at = fields["token"], fields["expires_at"]
-            new_body = _merge(body, fields)
-            fields.clear()
-            try:  # the epoch the body was just opened with exists: sealing cannot miss a key
-                sealed = await subscriptions.seal(self.context, current.owner, current.id, current.version, new_body)
-            finally:
-                new_body.clear()
-            item = Pending(current.id, current.owner, current.version, current.record, sealed, primary=current.primary)
-            await _keep(self.context, item, forced=now if forced else None)
-            _line(self.context, f"renewal_stored id={current.id} base={current.version}")
-            if not current.primary:
-                await self._hand_over(current, token, expires_at)
-            return await self._flush(item, now)
-        finally:
             answer.clear()
+            if fields is not None:
+                fields.clear()
 
     async def _hand_over(self, current: Subscription, token: str, expires_at: str | None = None) -> None:
         """The new token to this device's sessions on the record first (module docstring, step 3a), with its end
@@ -584,6 +608,17 @@ def _json(response: httpx.Response) -> dict[str, Any]:
     except ValueError:
         return {}
     return dict(found) if isinstance(found, dict) else {}
+
+
+def _renewed(current: Subscription, body: Mapping[str, Any], fields: Mapping[str, Any], seal: cache.Seal) -> Pending:
+    """The row of a renewal: the body with the new `fields`, sealed; an answer without a refresh token keeps the one of
+    `body`, which `_merge` takes over."""
+    new = _merge(body, fields)
+    try:
+        sealed = seal(new)
+    finally:
+        new.clear()
+    return Pending(current.id, current.owner, current.version, current.record, sealed, primary=current.primary)
 
 
 def _fields(answer: Mapping[str, Any], now: float) -> dict[str, Any] | None:

@@ -624,8 +624,12 @@ def test_the_renewed_body_of_an_answer() -> None:
     assert found["refresh_token"] == OLD_REFRESH  # an answer without a new one keeps the old one
     assert "relogin" not in found
     assert found["expires_at"] == time_text(NOW + PROGRAM_REFRESH_AGE)
-    for exp in (True, NOW - 1, "soon"):  # no usable `exp`: the program's own renewal age
+    # no usable `exp`: the program's own renewal age; the provider has rotated the token, so none of them may raise
+    for exp in (True, NOW - 1, "soon", float("nan"), float("inf"), 10**400, program_renewal.LAST_TIME + 1):
         assert expiry(jwt({"exp": exp})) == time_text(NOW + PROGRAM_REFRESH_AGE)
+    nested = base64.urlsafe_b64encode(b'{"exp":' + b"[" * 2500).decode().rstrip("=")
+    assert expiry(f"h.{nested}.s") == time_text(NOW + PROGRAM_REFRESH_AGE)
+    assert expiry(jwt({"exp": program_renewal.LAST_TIME})) == time_text(program_renewal.LAST_TIME)
     assert expiry(jwt({"exp": EXP})) == time_text(EXP)
     assert program_renewal.renewed(body, {"access_token": 5}, NOW) is None
     assert program_renewal.renewed(body, {"access_token": "a", "refresh_token": 5}, NOW) is None

@@ -422,7 +422,7 @@ class FurtherPoller:
                 self.context, self.desired, owner=item.owner, record_id=item.id, version=item.version, now=now
             )
             return None
-        unopened.opened(self.context, item.id)
+        unopened.opened(self.context, item.id, item.version)
         self.polled[item.id] = item.version
         if not isinstance(token, str) or not token:
             self.over(item)  # settled: a record without token is not read

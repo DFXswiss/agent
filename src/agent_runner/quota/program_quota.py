@@ -318,16 +318,15 @@ class ProgramQuotaPoller:
 
     async def _held(self, owner: str, now: float) -> list[Subscription]:
         """The owner's records this device caches: the one under the owner and the kind, fetched from the hub at most
-        once per `POLL_S` when it is not cached here, and - towards a hub that takes their readings (`by_id`) - every
-        one by its ID (module docstring)."""
+        once per `POLL_S` when it is not cached here or its last fetch was refused, and - towards a hub that takes their
+        readings (`by_id`) - every one by its ID (module docstring)."""
         async with store_session(self.context.pool) as conn:
             current = await cache.cached(conn, owner, KIND)
-        if current is None and now - self.fetched.get(owner, -POLL_S) >= POLL_S:
+        unread = current is None or (owner, KIND) in cache.refused(self.context)
+        if unread and now - self.fetched.get(owner, -POLL_S) >= POLL_S:
             self.fetched[owner] = now
             try:
-                if await cache.fetch(self.context, owner, KIND) is not None:
-                    async with store_session(self.context.pool) as conn:
-                        current = await cache.cached(conn, owner, KIND)
+                current = await cache.again(self.context, owner, KIND)
             except Exception as exc:
                 self.line(f"program_credential_fetch_failed owner={owner} error={type(exc).__name__}")
         found: dict[str, Subscription] = {}
@@ -369,7 +368,7 @@ class ProgramQuotaPoller:
             )
             return None
         state.unopened = None
-        unopened.opened(self.context, item.id)
+        unopened.opened(self.context, item.id, item.version)
         if state.read != item.version:
             state.read, state.failures = item.version, 0
         if token is None or account is None:

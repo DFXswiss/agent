@@ -1,18 +1,23 @@
 """U-RUN-quota (ADR-1027 section 2, 05-runner.md section 10.6; `quota.unopened`): the elected device says which record
 it repeatedly cannot open, so the hub can elect one that opens it. The same for every login of either agent program: its
 key may still arrive (`AFTER_S`), a record that stays closed is named once an hour, and a new version, a record that
-opens and an older hub end it."""
+opens and an older hub end it. A record the device refuses while it fetches it is never cached; it counts the same."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import Any
 
 import pytest
 
+from agent_runner.credentials import cache
+from agent_runner.crypto.ids import uuid7
 from agent_runner.quota import unopened
+from agent_runner.quota.subscription import SubscriptionPoller
 from tests.platform.contracts.harness import Contracts
 
+from ..credentials.kit import ALICE, make_record
 from .test_passing_renewal_failures import EVERY_LOGIN, NOW, Provider, Scene, login_of, run
 from .test_program_quota import quota_items
 
@@ -86,5 +91,90 @@ def test_the_first_failure_counts_per_version(version: int) -> None:
         return unopened._failing(context)["r"].since
 
     assert asyncio.run(failed()) == (NOW if version == 2 else NOW + 5000)
-    unopened.opened(context, "r")
+    asyncio.run(unopened.failed(context, None, owner="o", record_id="r", version=1, now=NOW + 6000))
+    unopened.opened(context, "r", 1)  # the older version this device still caches says nothing about the newer one
+    assert unopened._failing(context)["r"].version == version
+    unopened.opened(context, "r", version)
     assert unopened._failing(context) == {}
+
+
+def refuse(scene: Scene, reason: str) -> None:
+    """The hub's record of the scene is one this device refuses."""
+    record = scene.hub.served[scene.id].record
+    if reason == "signature_invalid":
+        record["sig"] = make_record({"token": "other"})["sig"]
+    else:
+        record["header"] = {**record["header"], "author": uuid7()}
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("reason", ["signature_invalid", "wrap_unauthorized"])
+@pytest.mark.parametrize("held", [False, True], ids=["never-cached", "older-one-cached"])
+def test_a_record_refused_while_it_is_fetched_is_named_as_one_that_stays_closed(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str, reason: str, held: bool
+) -> None:
+    async def refreshed(_poller: SubscriptionPoller) -> bool:
+        return True
+
+    monkeypatch.setattr(SubscriptionPoller, "_refresh_logs", refreshed)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        context = scene.env.context
+        provider.refused = set()
+        scene.claims = True
+        if held:
+            await scene.notice()
+        elif scene.primary:
+            await cache.purge(context, owner, scene.record_kind)
+        scene.store_login(login_of(kind, "0"), 2)
+        refuse(scene, reason)
+        with contextlib.suppress(cache.RecordRefused):
+            await scene.notice()
+        await rounds(scene, NOW, NOW + unopened.AFTER_S)
+        assert await reported(scene) == []
+        end = NOW + unopened.AFTER_S + 1200
+        await rounds(scene, NOW + unopened.AFTER_S, end)
+        [item] = await reported(scene)
+        assert (item["owner_id"], item["subscription_id"], item["unopened"]) == (owner, scene.id, 2)
+        assert f"code={reason}" in scene.env.log()
+        assert set(provider.reads) <= ({"access-0"} if held else set())
+        # a new version that verifies: fetched with the next round, read, and nothing is reported any more
+        scene.store_login(login_of(kind, "new"), 3)
+        await rounds(scene, end, end + 2 * unopened.AGAIN_S)
+        assert provider.reads[-1] == "access-new"
+        assert len(await reported(scene)) == 1
+        assert (cache.refused(context), unopened._failing(context)) == ({}, {})
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_refused_record_of_an_owner_the_hub_names_another_device_for_is_not_counted(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    async def body(scene: Scene, _provider: Provider) -> None:
+        scene.claims, scene.named = True, False
+        scene.store_login(login_of(kind, "0"), 2)
+        refuse(scene, "signature_invalid")
+        for at in (NOW, NOW + 1000):
+            with pytest.raises(cache.RecordRefused):
+                await scene.notice()
+            await scene.tick(at)
+        assert (await reported(scene), unopened._failing(scene.env.context)) == ([], {})
+
+    run(store_dsn, kind, owner, body)
+
+
+@pytest.mark.parametrize(
+    ("record", "code"),
+    [
+        (None, "header_invalid"),
+        ({"header": {"id": "x"}}, "header_invalid"),
+        (make_record({"token": "t"}, owner=uuid7()), "header_invalid"),  # the record of somebody else
+        (make_record({"token": "t"}), "version_conflict"),  # older than the cached one, which opens
+    ],
+)
+def test_a_record_that_names_no_failure_of_this_device_is_not_kept(record: object, code: str) -> None:
+    context = type("Context", (), {})()
+    cache.note_refused(context, ALICE, ALICE, "github", record, code)
+    assert cache.refused(context) == {}

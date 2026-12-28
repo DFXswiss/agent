@@ -5,9 +5,11 @@ After a `401` a login is renewed once, and only a `401` for the renewed login se
 (`quota.renewal`, step 5a). Both marks belong to one version of the record, never to the record: a login that replaced
 the renewed or the refused one gets its own renewal.
 
-- `renewed`: the version a renewal after a `401` writes, and when it was made. It is noted together with the pending
-  renewal, in one transaction (`note_renewed`), so it holds when the hub takes the write later and through a restart. It
-  moves with the row when the row is merged into a newer version (`moved`), and goes when another login won (`dropped`).
+- `renewed`: the version a renewal after a `401` writes, and when it was made. It is noted right after the pending
+  renewal was stored and before it is written (`note_renewed`), so it holds when the hub takes the write later and
+  through a restart. Not in the transaction of that row, the only copy of the new login: a note that fails would take
+  the login with it, while a missing note costs one more renewal after the next `401`. It moves with the row when the
+  row is merged into a newer version (`moved`), and goes when another login won (`dropped`).
 - `refused`: the version whose `401` settled, and when. A `403` for the same version keeps its need, one for another
   version withdraws it.
 - Both hold for `subscription.UNAVAILABLE_S`, the time until the regular reading of a refused login: until then the
@@ -80,13 +82,15 @@ async def known(context: Any, record_id: str) -> Known:
     )
 
 
-async def note_renewed(conn: AsyncConnection[Any], record_id: str, version: int, now: float) -> None:
-    """The renewal after a `401` writes `version` (in the caller's transaction)."""
-    await conn.execute(
-        "INSERT INTO runner.login_refusal (id, renewed_version, renewed_at) VALUES (%s, %s, %s)"
-        " ON CONFLICT (id) DO UPDATE SET renewed_version = EXCLUDED.renewed_version, renewed_at = EXCLUDED.renewed_at",
-        (record_id, version, datetime.fromtimestamp(now, UTC)),
-    )
+async def note_renewed(context: Any, record_id: str, version: int, now: float) -> None:
+    """The renewal after a `401` writes `version`."""
+    async with store_session(context.pool) as conn:
+        await conn.execute(
+            "INSERT INTO runner.login_refusal (id, renewed_version, renewed_at) VALUES (%s, %s, %s)"
+            " ON CONFLICT (id) DO UPDATE SET renewed_version = EXCLUDED.renewed_version,"
+            " renewed_at = EXCLUDED.renewed_at",
+            (record_id, version, datetime.fromtimestamp(now, UTC)),
+        )
 
 
 async def moved(conn: AsyncConnection[Any], record_id: str, version: int, to: int) -> None:

@@ -3748,6 +3748,15 @@ covers that.
     The time limits bound one request or one git call, never a choice of the device.
     No runner device runs it; a runner device only builds what the hub placed on it (`src/agent_runner/ci/central_build.py`).
   - Package: -
+- ID: MQ-56
+  - Risk: low
+  - Verdict: stays
+  - Kind: measure-decide
+  - Where: `src/agent_runner/quota/unopened.py` `failed`, `refused` (`AFTER_S`, `AGAIN_S`); `src/agent_runner/quota/claims.py` `allowed` (`USE_S`)
+  - Decides: when a record of a subscription login that does not open here, or that this device refuses while it fetches it, is a lasting failure (300 s after the first one) and how often it says so (once per hour); that a claim the hub gave more than 60 s ago is not used (#3714).
+    It stays because only the device sees these facts: whether its keys and its copy of the logs open the record, whether a synchronisation it waits for ended that, and how long it slept between the hub's answer and its request to the provider.
+    What follows is the hub's: it elects the device that reads and renews, counts the reports (`src/agent_hub/usage/polling.py`) and gives the claim to one device (`src/agent_hub/credentials/claims.py`).
+  - Package: -
 - ID: RV-04
   - Risk: low
   - Verdict: moves
@@ -6371,6 +6380,8 @@ covers that.
   - Items: MQ-28
 - Module: `src/agent_runner/quota/after_login.py`
   - Items: none - runs the round of `quota` after a login
+- Module: `src/agent_runner/quota/claims.py`
+  - Items: MQ-56
 - Module: `src/agent_runner/quota/further.py`
   - Items: MQ-47, MQ-49, MQ-50, MQ-51, MQ-52
 - Module: `src/agent_runner/quota/need.py`
@@ -6395,6 +6406,8 @@ covers that.
   - Items: MQ-28, MQ-47, MQ-49, MQ-51
 - Module: `src/agent_runner/quota/tasks.py`
   - Items: MQ-47
+- Module: `src/agent_runner/quota/unopened.py`
+  - Items: MQ-56
 - Module: `src/agent_runner/reconcile/__init__.py`
   - Items: none - empty
 - Module: `src/agent_runner/reconcile/connect.py`
