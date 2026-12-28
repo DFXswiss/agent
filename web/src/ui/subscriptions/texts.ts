@@ -5,7 +5,6 @@
 import { untilLabel } from '../../core/calm/time';
 import {
   ageParts,
-  FULLEST,
   opening,
   shownEmail,
   type SubscriptionRow,
@@ -45,10 +44,10 @@ export type { MissingReason };
  */
 export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
   /** Where no address can be shown (function comment): the reason, the ID and the step that repairs it. */
-  const missingText = (reason: MissingReason, id: string, extra: { code?: string; label?: string } = {}): string =>
+  const missingText = (reason: MissingReason, id: string, extra: { code?: string } = {}): string =>
     reason === 'loading'
       ? t('subscriptions.address.loading')
-      : t(`subscriptions.address.missing.${reason}`, { id, code: extra.code ?? '', label: extra.label ?? '' });
+      : t(`subscriptions.address.missing.${reason}`, { id, code: extra.code ?? '' });
   /** The title of a subscription by its ID and the address its row carried (the served subscriptions, the access of a
    *  session, a use the list no longer names): the address, else why there is none. */
   const titleById = (id: string, address: RowAddress): string =>
@@ -57,7 +56,6 @@ export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
   const title = (row: SubscriptionRow): string => {
     if (row.source === 'shared')
       return titleById(row.key, row.shared?.address ?? { status: 'missing', reason: 'unloaded' });
-    if (row.source === 'operator') return missingText('file', row.key, { label: row.name ?? row.key });
     if (opening(row)) return missingText('loading', row.key);
     if (unloaded(row)) return missingText('unloaded', row.key, { code: row.code! });
     return recordTitle(
@@ -107,11 +105,9 @@ export function useTexts() {
     return t(`subscriptions.age.${parts.unit}`, { n: parts.value });
   };
   const windowName = (window: string): string =>
-    window === FULLEST
-      ? t('subscriptions.fullest')
-      : window.startsWith('weekly:')
-        ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
-        : t(`subscriptions.window.${window}`);
+    window.startsWith('weekly:')
+      ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
+      : t(`subscriptions.window.${window}`);
   // the one name of a subscription (`subscriptionNames`), the same functions while the locale stays
   const { missingText, titleById, title, recordTitle, detail, fullName } = useMemo(() => subscriptionNames(t), [t]);
   /** The status of a row in a word, with the code of a record that does not verify here ("not verifiable

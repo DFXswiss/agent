@@ -27,9 +27,9 @@
   admin's private organization while the hub's switch `admin_private_accesses` is on, an organization its owner is an
   active admin of by this executor's verified logs counts as well (`served`, `model.hosted.private_served`, ADR-1907);
   the sealed use must still allow it.
-- `file` (`subscription`): no token file is read at the relay (ADR-538 section 2: the operator's token files are
-  replaced by subscriptions with `use: pool`, which the central executor writes from the operator's central
-  secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
+- `file` (`subscription`): no token file is read at the relay (ADR-538 section 2: a token file is no subscription
+  any more; subscriptions with `use: pool` replaced them, which the central executor writes from the operator's
+  central secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
 - `platform`: the platform key from the operator's central secret (`platform_key`, `relay.secrets`), never a file.
 - ADR-1027 (`program_families.KINDS`): `own` `api_key` of the family `google` - the owner's record sealed only to the
   central executors (`central_models.records`), its provider's base as the upstream.

@@ -1,7 +1,6 @@
 """`subscriptions summary`, the line of `subscriptions list` and `subscriptions history` against the hub double
 (SUB-SUMMARY, ADR-091 sections 3b-3d): the tool prints the figures of the hub as they are - the same the page shows -,
-sends only what the hub cannot know (the records that do not verify, the keys of the names) and sorts as the control
-"Sorted by" of the page does.
+sends the hub neither a verdict nor a name and sorts as the control "Sorted by" of the page does.
 
 The double serves the shared fixture `contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`,
 an answer of the real hub for fixed readings (`tests/platform/hub/models/test_subscription_summary.py`);
@@ -25,21 +24,20 @@ from .fakes.onelist import FORMS
 from .fakes.subscriptions import add, state_of
 from .fakes.subscriptions import second as second_login
 from .hubfake import HubFake, Json, User
+from .seeding import private_org
 from .summary_stubs import (
     ANSWER,
-    FILE,
     FIXTURES,
     NAMED,
-    ORG,
     POOL,
     SERVING,
     SKIPPED,
+    SPENT,
     _settle,
     added,
     assert_hub_order,
     beside,
     hold,
-    operator,
     seed,
 )
 from .test_subscriptions import body, sealed
@@ -50,11 +48,6 @@ SHOWN: Json = json.loads(
 NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 ADDRESS = "team@example.com"
 """The address every record of the stubs names (`body`): the one name of each (owner order of 2026-12-23)."""
-
-
-def _file(label: str) -> str:
-    """The one name of the token file `operator:<label>`, as the page titles it (`file`)."""
-    return str(subaddresses.missing("file", f"operator:{label}", label=label)["title"])
 
 
 def _row(key: str, title: str, missing: str | None = None, *, provider: str = "claude", **extra: Any) -> Json:
@@ -98,37 +91,65 @@ def test_the_tool_shows_exactly_what_the_page_shows(tool: Tool, hub: HubFake, ac
     assert "never compute" in found["note"]
 
 
-def test_the_query_names_only_the_keys_of_the_names_never_a_verdict_of_the_tool(
-    tool: Tool, hub: HubFake, account: User
+def test_the_query_sends_no_verdict_and_no_name(tool: Tool, hub: HubFake, account: User) -> None:
+    """The hub decides itself which records verify (owner rule 2026-12-10) and matches no name: nobody sends a key of
+    one (`names`), not even the holder of the platform role `operator` with a granted organization."""
+    seed(hub, account)
+    grant_inviter(hub, account.id, "operator")
+    platform_entry(hub, type="org_operator_subscriptions", org=private_org(hub, account), granted=True)
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    assert state_of(hub).summary_queries == [{}]
+    code, found = tool.run("subscriptions", "history")
+    assert code == 0, found
+    assert set(state_of(hub).summary_queries[-1]) == {"since", "until", "step"}
+
+
+OLD_FILE = "operator:seat-c"
+"""The key of a token file, as a hub before 2026-12-27 lists one."""
+
+
+def _with_file(answer: Json) -> Json:
+    """`answer` as an older hub sends it to the holder of the role `operator`: with a token file that cannot be read in
+    the rows, the section "DFX Workspace", its preview's `held` and `owner_requests`; the figures as they were."""
+    older: Json = json.loads(json.dumps(answer))
+    entry = {"label": "seat-c", "state": "usable", "readable": False}
+    for variant in (older["general"], older["fable"]):
+        template = next(item for item in variant["subscriptions"] if item["key"] == SPENT)
+        file = {**template, "key": OLD_FILE, "source": "operator", "by_file": True, "entry": entry}
+        variant["subscriptions"].append(file)
+        section = variant["sections"][0]
+        part = {"key": OLD_FILE, "free_percent": 0.0, "left": None}
+        section["subscriptions"].append(part)
+        section["groups"][0]["subscriptions"] = section["subscriptions"]
+        held = {"reason": "unknown_release", "count": 1, "subscriptions": [OLD_FILE]}
+        variant["preview"]["lines"][0]["held"] = [held]
+    older["owner_requests"] = {"count": 1, "subscriptions": [OLD_FILE]}
+    return older
+
+
+@pytest.mark.parametrize("sort", ["name", "least-free", "usable-again"])
+def test_a_token_file_of_an_older_hub_is_not_shown_and_changes_no_figure(
+    tool: Tool, hub: HubFake, account: User, sort: str
 ) -> None:
+    """A row with the source `operator` is no subscription: `summary` and `history` name it nowhere, every other row
+    and every figure is the one of the answer without it, and the hub's own counts stay as the hub sends them."""
     seed(hub, account)
-    operator(hub, account)
-    code, found = tool.run("subscriptions", "summary")
+    code, plain = tool.run("subscriptions", "summary", "--sort", sort)
+    assert code == 0, plain
+    state_of(hub).summary = _with_file(ANSWER)
+    code, found = tool.run("subscriptions", "summary", "--sort", sort)
     assert code == 0, found
-    [query] = state_of(hub).summary_queries
-    # the hub decides itself which records verify (owner rule 2026-12-10): the tool sends no verdict
-    assert "skip" not in query
-    names = dict(item.split(":") for item in query["names"].split(","))
-    # every record by its own sealed name; never the name of one that does not verify
-    assert names[SERVING] == subsummary.name_key("main")
-    assert names[NAMED] == subsummary.name_key("SEAT-A")
-    assert SKIPPED not in names
-    assert "unloaded" not in query
-
-
-def test_no_key_of_a_name_without_token_files(tool: Tool, hub: HubFake, account: User) -> None:
-    """Only the holder of the role `operator` with a granted organization has token files the hub could match: nobody
-    else sends the key of a name (it would tell the hub a guessable name for nothing)."""
-    seed(hub, account)
-    grant_inviter(hub, account.id, "operator")  # the role, but no organization granted
-    code, found = tool.run("subscriptions", "summary")
-    assert code == 0, found
-    assert state_of(hub).summary_queries[-1] == {}
-    # an organization is granted, but the user is not one of its members: the hub lists no token file either
-    platform_entry(hub, type="org_operator_subscriptions", org=ORG, granted=True)
-    code, found = tool.run("subscriptions", "summary")
-    assert code == 0, found
-    assert state_of(hub).summary_queries[-1] == {}
+    assert "seat-c" not in json.dumps(found)
+    figures = ("accounts", "usable", "counted", "net_free", "net_free_percent", "next_release", "free_again")
+    for older, current in zip(found["categories"], plain["categories"], strict=True):
+        assert {name: older[name] for name in figures} == {name: current[name] for name in figures}
+    assert found["categories"][0]["not_recovering"] == [{"reason": "unknown_release", "count": 1, "subscriptions": []}]
+    assert found["owner_requests"] == {"count": 1, "subscriptions": []}
+    assert found["lines"][-1] == "Action needed: 1"
+    code, course = tool.run("subscriptions", "history", "--preview")
+    assert code == 0, course
+    assert "seat-c" not in json.dumps(course)
 
 
 def _order(found: Json) -> list[str]:
@@ -168,12 +189,12 @@ def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
     assert found["categories"][0]["subscriptions"] == len(ANSWER["general"]["sections"][0]["subscriptions"]) + 1
     # as the page lists them: the own ones in the chosen order, then apart the ones of other owners (the orders of
     # `web/tests/ui/subscriptions-parity.test.tsx`); a shared one has no name and sorts by its key among them
-    assert _order(found) == [SERVING, SKIPPED, NAMED, "operator:seat-b", POOL, other]
+    assert _order(found) == [SERVING, SKIPPED, NAMED, SPENT, POOL, other]
     assert subsummary._sort_name(answer["general"]["subscriptions"][-1], {}) == other
     code, found = tool.run("subscriptions", "summary", "--sort", "least-free")
-    assert _order(found) == ["operator:seat-b", POOL, NAMED, SERVING, SKIPPED, other]
+    assert _order(found) == [SPENT, POOL, NAMED, SERVING, SKIPPED, other]
     code, found = tool.run("subscriptions", "summary", "--sort", "usable-again")
-    assert _order(found) == [SERVING, NAMED, POOL, "operator:seat-b", SKIPPED, other]
+    assert _order(found) == [SERVING, NAMED, POOL, SPENT, SKIPPED, other]
     # an older hub's `shared_truncated` is not passed on by `summary` and `history` either
     state_of(hub).raw_list = {"subscriptions": [], "shared": [], "shared_truncated": True}
     code, found = tool.run("subscriptions", "summary")
@@ -183,8 +204,7 @@ def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
 
 
 def test_the_lines_of_the_page(tool: Tool, hub: HubFake, account: User) -> None:
-    """The fixture beside the list the hub sends with it (`beside`): the measured readings of its records and the
-    role `operator` that lets it list the token file `operator:seat-b`."""
+    """The fixture beside the list the hub sends with it (`beside`): the measured readings of its records."""
     seed(hub, account)
     answer = json.loads(json.dumps(ANSWER))
     state_of(hub).summary = answer
@@ -211,7 +231,7 @@ def test_the_lines_of_the_page(tool: Tool, hub: HubFake, account: User) -> None:
     assert names[SKIPPED].startswith(
         f"Address cannot be read: the subscription does not verify (subscription {SKIPPED}"
     )
-    assert names["operator:seat-b"] == _file("seat-b")
+    assert names[SPENT] == ADDRESS
     first = found["categories"][0]
     assert first["free_again"] == general["preview"]["lines"][0]["milestones"]
     serving = next(item for item in first["accounts"] if item["key"] == SERVING)
@@ -223,17 +243,17 @@ def test_sorted_by_name_the_own_subscription_first(tool: Tool, hub: HubFake, acc
     code, found = tool.run("subscriptions", "summary", "--sort", "name")
     assert code == 0, found
     # own sessions first, then by the name in lower case, as the page: the one that does not verify (a5) by its key,
-    # seat-a, the token file seat-b by its label, Zeta
-    assert _order(found) == [SERVING, SKIPPED, NAMED, "operator:seat-b", POOL]
+    # seat-a, seat-b, Zeta
+    assert _order(found) == [SERVING, SKIPPED, NAMED, SPENT, POOL]
 
 
 @pytest.mark.parametrize(
     ("sort", "order"),
     [
         # 0 % (Zeta and seat-b, one rank: by name), 40 % (seat-a), 42 % (own sessions), no figure (by key)
-        ("least-free", ["operator:seat-b", POOL, NAMED, SERVING, SKIPPED]),
+        ("least-free", [SPENT, POOL, NAMED, SERVING, SKIPPED]),
         # usable now (one rank: own sessions first), usable again in 1 h (Zeta), in 2 h (seat-b), no figure
-        ("usable-again", [SERVING, NAMED, POOL, "operator:seat-b", SKIPPED]),
+        ("usable-again", [SERVING, NAMED, POOL, SPENT, SKIPPED]),
     ],
 )
 def test_sorted_by_a_figure_by_the_rank_of_the_hub_and_on_a_tie_by_name(
@@ -379,39 +399,37 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
     tool: Tool, hub: HubFake, account: User
 ) -> None:
     """2026-12-14: the hub names the subscriptions behind every reason of `held` by their keys; the tool names each as
-    its list does - a record by its name, a token file by its label, a shared one by its label and never by its owner,
-    every own one alike - in the hub's order, in `not_recovering`, at the end of the line and in
-    `history --preview`, and gives the command that logs one in again exactly where `subscriptions list` gives it."""
+    its list does - every one by its address, a shared one never by its owner - in the hub's order, in
+    `not_recovering`, at the end of the line and in `history --preview`, and gives the command that
+    logs one in again exactly where `subscriptions list` gives it."""
     seed(hub, account)
     other = "0193002d-0000-7000-8000-00000000b0b0"
-    # in the hub's order of the rows: the records (in the fixture a3, a2, a1), the token file, the shared one - neither
+    # in the hub's order of the rows: the records (in the fixture a7, a3, a2, a1), the shared one - neither
     # alphabetical nor by key, so the test proves the tool keeps the hub's order
-    blocked = [NAMED, POOL, SERVING, "operator:seat-b", other]
-    # the provider refuses seat-a (the hub's need: a login) and the one of the own sessions, which is also a `duplicate`
-    # (its `next` removes it); the device of Zeta stored a need without a blocker, which wins over the block: renewing
+    blocked = [SPENT, NAMED, POOL, SERVING, other]
+    # the provider refuses seat-b and seat-a (the hub's need: a login) and the one of the own sessions, which is also a
+    # `duplicate`
+    # (its `next` removes it); the device of Zeta stored a need without a blocker, which wins over the
+    # block: renewing
     needs, since = state_of(hub).needs, "2026-12-14T08:00:00.000Z"
-    needs[NAMED] = needs[SERVING] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    needs[SPENT] = needs[NAMED] = needs[SERVING] = {"cause": "provider_refused", "blocker": "manual", "since": since}
     needs[POOL] = {"cause": "token_refused", "blocker": None, "since": since}
     state_of(hub).duplicates.add(SERVING)
     answer = json.loads(json.dumps(ANSWER))
     for key in blocked:
         hold(answer, key, source="shared" if key == other else "record", category="workspace")
-    hold(answer, FILE, source="operator", category="workspace")  # a token file: no entry of the list, no command
     for name in ("general", "fable"):
         line = answer[name]["preview"]["lines"][0]
         # every counted subscription of "DFX Workspace" is held: its preview reaches no mark (`milestones`)
         line["milestones"] = [{"mark": mark, "at": None} for mark in (50, 75, 100)]
-        line["held"] = [
-            {"reason": "blocked", "count": 5, "subscriptions": blocked},
-            {"reason": "unknown_release", "count": 1, "subscriptions": [FILE]},
-        ]
-    assert [row["key"] for row in answer["general"]["subscriptions"]][-3:] == ["operator:seat-b", FILE, other]
+        line["held"] = [{"reason": "blocked", "count": 5, "subscriptions": blocked}]
+    assert answer["general"]["subscriptions"][-1]["key"] == other
     state_of(hub).summary = answer
     beside(hub, account, answer)  # the shared row is under `shared` of the list too, usable through the pool
-    # the hub names seat-a and the one of the own sessions as asking their owner - not Zeta (renewing), the token files
-    # (readable) or the shared one
+    # the hub names seat-b, seat-a and the one of the own sessions as asking their owner - not Zeta (renewing) or the
+    # shared one
     assert_hub_order(answer, hub, account)
-    assert answer["owner_requests"]["subscriptions"] == [NAMED, SERVING]
+    assert answer["owner_requests"]["subscriptions"] == [SPENT, NAMED, SERVING]
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     entries = {item["id"]: item for item in listed["subscriptions"]}
@@ -431,28 +449,24 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
             "subscriptions": [
                 # every subscription by its address (owner order of 2026-12-23; the records of this world all name
                 # the same one), another owner's without a stored address by that fact with its ID
+                _row(SPENT, ADDRESS, next=f"agent-platform subscriptions login --id {SPENT}"),
                 _row(NAMED, ADDRESS, next=f"agent-platform subscriptions login --id {NAMED}"),
                 _row(POOL, ADDRESS),
                 _row(SERVING, ADDRESS),
-                # a token file by the sentence of the page that names its label (`file`)
-                _row("operator:seat-b", _file("seat-b"), "file"),
                 _row(other, unstored, "outside"),
             ],
         },
-        # not usable without a known end: a token file has no entry of `subscriptions list`, so no command
-        {"reason": "unknown_release", "count": 1, "subscriptions": [_row(FILE, _file("seat-c"), "file")]},
     ]
     assert [category["not_recovering"] for category in found["categories"]] == [shown, []]
     # Zeta's week is used up and resets at 13:00, after the block's "now": the hub names that its release, the next
     # release of DFX Workspace (`subscription_state`, `totals`)
     assert found["lines"][0] == (
-        "DFX Workspace: 7 subscriptions, usable now: 0 of 6, net 0% free, next release 2026-11-21T13:00:00.123Z,"
+        "DFX Workspace: 6 subscriptions, usable now: 0 of 5, net 0% free, next release 2026-11-21T13:00:00.123Z,"
         " 1 not verifiable, not recovering without an action (left out of the preview): 5 refused by the provider"
-        f" (a new login: {ADDRESS}, {ADDRESS}, {ADDRESS}, {_file('seat-b')}, {unstored}), 1 not usable without a"
-        f" known end ({_file('seat-c')})"
+        f" (a new login: {ADDRESS}, {ADDRESS}, {ADDRESS}, {ADDRESS}, {unstored})"
     )
     assert "not recovering" not in found["lines"][1]
-    assert found["lines"][-1] == f"Action needed: 2 ({ADDRESS}, {ADDRESS})"
+    assert found["lines"][-1] == f"Action needed: 3 ({ADDRESS}, {ADDRESS}, {ADDRESS})"
     code, found = tool.run("subscriptions", "history", "--preview")
     assert code == 0, found
     assert [line["held"] for line in found["preview"]["lines"]] == [shown, []]
@@ -610,14 +624,7 @@ def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login
         assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid"), broken
 
 
-def test_an_unreadable_token_file_that_needs_an_action_is_named_by_its_label() -> None:
-    """A token file that cannot be read asks its operator (`owner_keys`): the tool names it as the page titles it - the
-    sentence that names its label (`file`) - and gives no command, as it has no entry of `subscriptions list`."""
-    key = "operator:seat-b"
-    item: dict[str, Any] = {"key": key, "source": "operator", "provider": "claude", "verdict": "verified"}
-    found = subsummary._owner_requests({"owner_requests": {"count": 1, "subscriptions": [key]}}, {key: item}, {})
-    assert found == {"count": 1, "subscriptions": [_row(key, _file("seat-b"), "file")]}
-    assert subsummary._asking_line(found) == f"Action needed: 1 ({_file('seat-b')})"
+def test_an_answer_without_owner_requests_has_none() -> None:
     assert subsummary._owner_requests({}, {}, {}) is None
 
 

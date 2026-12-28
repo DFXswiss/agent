@@ -26,7 +26,6 @@ from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.metrics.workvm import WorkvmEntry
-from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
 from agent_runner.selfcheck.check import ATTRIBUTE as SELF_CHECK
 from agent_runner.selfcheck.check import COUNTED_REASONS
@@ -668,45 +667,6 @@ def test_device_counters_read_their_sources() -> None:
     assert (
         Counter(counter.name for counter in counters.SESSION_COUNTERS)["agent_runner_session_model_tokens_total"] == 2
     )
-
-
-def test_the_operator_subscriptions_are_listed_by_state_and_file_without_tokens() -> None:
-    """KOR-23 (ADR-052): only while the operator's pool is configured; the label `file` is the file name."""
-    summary = Summary(
-        problem=None,
-        # a file is usable (this device reads a token from it) or ignored: the hub keeps blocks, deferrals and
-        # exhaustion (ADR-818 section 10), so the states `blocked`, `exhausted` and `deferred` have no series any more
-        states={"usable": 2, "ignored": 1},
-        sessions={"b": 2, "a": 0},
-        newest_age_s=12.34567,
-    )
-    text = textfile.render(textfile.metrics_of(snapshot(), operator=summary))
-    assert text.startswith(textfile.render(textfile.metrics_of(snapshot())))
-    tail = text[len(textfile.render(textfile.metrics_of(snapshot()))) :]
-    assert tail.splitlines() == [
-        "# HELP agent_runner_operator_subscription_files Token files of the operator's subscriptions by state.",
-        "# TYPE agent_runner_operator_subscription_files gauge",
-        'agent_runner_operator_subscription_files{state="usable"} 2',
-        'agent_runner_operator_subscription_files{state="ignored"} 1',
-        "# HELP agent_runner_operator_subscription_sessions Sessions bound to a token file of the operator's "
-        "subscriptions.",
-        "# TYPE agent_runner_operator_subscription_sessions gauge",
-        'agent_runner_operator_subscription_sessions{file="a"} 0',
-        'agent_runner_operator_subscription_sessions{file="b"} 2',
-        "# HELP agent_runner_operator_subscription_newest_change_age_seconds Seconds since the newest change of a "
-        "token file of the operator's subscriptions.",
-        "# TYPE agent_runner_operator_subscription_newest_change_age_seconds gauge",
-        "agent_runner_operator_subscription_newest_change_age_seconds 12.346",
-    ]
-    assert 'state="blocked"' not in text
-    assert 'state="exhausted"' not in text
-    assert 'state="deferred"' not in text
-    states = dict.fromkeys(("usable", "ignored"), 0)
-    empty = Summary(problem="mode", states=states, sessions={}, newest_age_s=None)
-    text = textfile.render(textfile.metrics_of(snapshot(), operator=empty))
-    assert "agent_runner_operator_subscription_files" in text
-    assert "agent_runner_operator_subscription_sessions{" not in text
-    assert "agent_runner_operator_subscription_newest_change_age_seconds " not in text
 
 
 def test_the_guest_services_of_a_vm_are_gauges_for_the_alerts() -> None:

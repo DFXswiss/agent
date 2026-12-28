@@ -16,7 +16,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits, occasions, pending
-from agent_hub.models.access import FILE, SHARED, Order
+from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.events.support import Json
@@ -27,7 +27,6 @@ from tests.platform.hub.models.test_access import (
     OPUS,
     _current,
     _decide,
-    _file,
     _further,
     _limit,
     _log,
@@ -135,36 +134,36 @@ def test_a_new_version_of_a_record_serves_the_sessions_without_an_access_of_its_
 
 
 def test_a_reading_that_ends_a_block_serves_the_sessions_without_an_access(keys: Keys) -> None:
-    device = keys.bill.platform(keys.device)
-    _grant_operator_subscriptions(keys)
+    meter, reader = keys.bill.meter, keys.bill.scene.reader.id
+    meter.desk.online(meter.low)
     _settings(keys, "subscription")
+    record = _further(keys, reader, 30, fetched=_now(keys))
+    holder = _session(keys, model_id=OPUS)
 
-    def snapshot(*entries: Json) -> tuple[str, Json]:
-        keys.hub.clock.advance(1)
-        return "operator_quota", {"at": format_time(_now(keys)), "subscriptions": list(entries)}
+    def reading(fetched: datetime) -> tuple[str, Json]:
+        body = meter.quota_body(reader, window("five_hour", 30, format_time(LATER)), fetched=format_time(fetched))
+        return "quota", {**body, "subscription_id": record}
 
-    taken = format_time(_now(keys))
-    assert _report(keys, device, snapshot(_file("max-01", 30, fetched_at=taken))) == [("ok", None)]
-    holder = _session(keys, device, model_id=OPUS)
-    # the provider refused the file: its label is blocked until a reading of it taken after the block
-    _limit(keys, limits.operator_key("max-01"), "blocked", holder, at=_now(keys))
-    session, order = _placed(keys, device)
+    # the provider refused the record's version: it is blocked until a reading of it taken after the block
+    keys.hub.clock.advance(2)
+    refused = _now(keys)
+    _limit(keys, record, "blocked", holder, identity="1", at=refused)
+    session, order = _placed(keys)
     assert order == Order(wait_until=_now(keys) + limits.PROBE, reason=access.UNAVAILABLE)
     settings.unbind()  # the occasion binds the configuration itself
-    # a snapshot that reads nothing new (the reading is older than the block) ends nothing: the session is looked at
-    # without a lock and keeps its order
-    assert _report(keys, device, snapshot(_file("max-01", 30, fetched_at=taken))) == [("ok", None)]
+    # a reading older than the block ends nothing: the session is looked at without a lock and keeps its order
+    assert _report(keys, meter.low, reading(refused - timedelta(seconds=1))) == [("ok", None)]
     assert _current(keys, session)[:2] == (1, None)
-    # a reading taken after the block ends it - the file was read, so its content works - and the session, which no
-    # access key names, gets the file
-    keys.hub.clock.advance(1)
-    fresh = format_time(_now(keys))
-    assert _report(keys, device, snapshot(_file("max-01", 30, fetched_at=fresh))) == [("ok", None)]
-    assert _current(keys, session)[:5] == (2, "subscription", FILE, "operator:max-01", None)
+    # a reading taken after the block ends it - the record was read, so its version works - and the session, which no
+    # access key names, gets the subscription
+    keys.hub.clock.advance(2)
+    fresh = _now(keys) - timedelta(seconds=1)
+    assert _report(keys, meter.low, reading(fresh)) == [("ok", None)]
+    assert _current(keys, session)[:5] == (2, "subscription", SHARED, record, None)
     assert _log(keys, session)[-1][1] == "reading"
     # while no live session is without an access a reading leaves nothing to decide
     before = [len(_log(keys, found)) for found in (holder, session)]
-    assert _report(keys, device, snapshot(_file("max-01", 30, fetched_at=fresh))) == [("ok", None)]
+    assert _report(keys, meter.low, reading(fresh)) == [("ok", None)]
     assert [len(_log(keys, found)) for found in (holder, session)] == before
 
 
@@ -199,12 +198,12 @@ def test_a_reading_of_a_subscription_asks_for_the_sessions_it_may_serve(keys: Ke
     assert _decide(keys, session, _now(keys), applied=True) == Order(wait_until=retry, reason=access.UNAVAILABLE)
     # no session is without an access for these keys' owners and organizations
     assert _unserved(keys) == []
-    assert _unserved(keys, new_id(), limits.operator_key("max-01")) == []
+    assert _unserved(keys, new_id()) == []
     # a subscription serves the organizations it is released for
     assert _unserved(keys, first) == [session]
-    # token files serve the organizations the verified platform log grants the operator's subscriptions
+    # a key of the former token files names no access, also in an organization granted the operator's subscriptions
     _grant_operator_subscriptions(keys)
-    assert _unserved(keys, limits.operator_key("max-01")) == [session]
+    assert _unserved(keys, f"{limits.OPERATOR}max-01") == []
     # the refusal has passed and a reading reaches the hub: the session gets the subscription
     keys.hub.clock.advance(2)
     body = meter.quota_body(reader, window("five_hour", 40, format_time(LATER)), fetched=format_time(_now(keys)))
@@ -213,7 +212,7 @@ def test_a_reading_of_a_subscription_asks_for_the_sessions_it_may_serve(keys: Ke
     assert _current(keys, session)[:5] == (2, "subscription", SHARED, first, None)
     assert _log(keys, session)[-1][1] == "reading"
     # without a session without an access nothing is asked, whatever the keys
-    assert _unserved(keys, first, limits.operator_key("max-01")) == []
+    assert _unserved(keys, first) == []
     now = _now(keys)
     assert (
         left(keys, lambda connection, effects: pending.accesses(connection, effects, [first], access.READING, now))

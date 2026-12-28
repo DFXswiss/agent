@@ -426,10 +426,9 @@ FIRST_PROVIDER = sublist.FIRST_PROVIDER
 UNKNOWN_PROVIDER = "unknown"
 SUMMARY_COUNTS = (
     "a line of `summary` counts a category of the page, not a list of this answer: `DFX Workspace` counts every"
-    " subscription your sessions may use - those under `shared`, the own ones released for sessions and, for an"
-    " operator, the token files, which are in neither list; an own one that does not verify is in the list with its"
-    " `status` and counts in no line -, `View only` the own ones that are only measured;"
-    " `providers` counts exactly the entries listed beside it"
+    " subscription your sessions may use - those under `shared` and the own ones released for sessions; an own one that"
+    " does not verify is in the list with its `status` and counts in no line -, `View only` the own ones that are only"
+    " measured; `providers` counts exactly the entries listed beside it"
 )
 """What the counts of `summary` are, so that nobody compares them with the length of a list."""
 

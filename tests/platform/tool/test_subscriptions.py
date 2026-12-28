@@ -228,7 +228,7 @@ def test_list_names_a_subscription_the_provider_refuses_as_login_needed(
     state_of(hub).needs.clear()
     answer = json.loads(json.dumps(ANSWER))
     state_of(hub).summary = answer
-    beside(hub, account, answer, grant=False)
+    beside(hub, account, answer)
     assert_hub_order(answer, hub, account)
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed

@@ -1004,8 +1004,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check, local-state
-  - Where: `src/agent_runner/model/operator.py` `Pool.allows` (346), `Pool.allowed` (294), `Pool._sealed` (314), `Pool._listed` (310), `Pool.former` (303), `Pool.ended` (323), `Pool.unsettled` (336), `configured` (578)
-  - Decides: an organization gets token files by the verified platform log, else by the device's `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS`; a shared subscription by the hub's `orgs` row and the record's sealed `use`; when a release has ended.
+  - Where: `src/agent_runner/model/operator.py` `Pool.allows`, `Pool.allowed`, `Pool.seals`, `Pool.lists`, `Pool.ended`, `Pool.unsettled`
+  - Decides: an organization gets the pool by the verified platform log alone (until 2026-12-27 also by the device's environment list); a shared subscription by the hub's `orgs` row and the record's sealed `use`; when a release has ended, which for a token file is always.
   - Package: WP-21
 - ID: MQ-25
   - Risk: high
@@ -1018,8 +1018,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: measure-decide, threshold, local-state
-  - Where: `src/agent_runner/model/operator.py` `Pool.state` (346)
-  - Decides: the blocks and deferrals of an entry after `401`, `403` and `429` are kept by the hub (`agent_hub.models.limits`); the device reports what it observed (`access_observation`) and only knows whether a token file is usable or ignored.
+  - Where: `src/agent_runner/model/operator.py` (the state of a token file, `Pool.state`, ended on 2026-12-27)
+  - Decides: the blocks and deferrals of an entry after `401`, `403` and `429` are kept by the hub (`agent_hub.models.limits`); the device reports what it observed (`access_observation`).
     A record the gateway answered itself (`gateway_refusal`, guest change OWN-REFUSAL) is no observation of the provider and is reported as no `access_observation`.
     A `401`, `403` or `402` of a further subscription also names the record version the gateway held (`record_version`, `src/agent_runner/model/orders.py` `provisioned` (491), `version_at` (510)): a measurement, and the hub judges what it means (ADR-818 §6, amendment 2026-12-14).
   - Package: WP-21
@@ -1084,8 +1084,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, measure-decide, local-state
-  - Where: `src/agent_runner/quota/operator.py` `OperatorPoller.tick` (41)
-  - Decides: reads the usage endpoint of each token file and shared entry every 900 s and reports it (`operator_quota`); the hub decides exhaustion and choice on it (ADR-818), the device uses the reading for nothing else.
+  - Where: gone since 2026-12-27 (until then `quota/operator.py` `OperatorPoller.tick`)
+  - Decides: nothing any more: a token file is no subscription (ADR-538 section 5a) and no device reads or reports one; the entries of the pool are measured like every further subscription (MQ-47).
   - Package: WP-24
 - ID: MQ-50
   - Risk: high
@@ -1485,15 +1485,15 @@ covers that.
   - Risk: high
   - Verdict: removed
   - Kind: choose, admit, threshold, local-state
-  - Where: `src/agent_runner/config.py` `load_config` (417-430, 458-478, 493-496), `_operator` (779), `_operator_github` (819), `_URL_DEFAULTS` (194), `_usd_micro` (760); listed in `doctor/checks.py` `CREDENTIAL_SETTINGS` (168)
-  - Decides: Which provider endpoints and credentials the device uses, which organizations and users may use the operator's subscriptions and GitHub token, and the spend caps of DFX keys (5 USD headroom, 50 per organization, 1000 keys, 500 USD per day).
+  - Where: `src/agent_runner/config.py` `load_config` (417-430, 458-478, 493-496), `_operator_github` (819), `_URL_DEFAULTS` (194), `_usd_micro` (760); listed in `doctor/checks.py` `CREDENTIAL_SETTINGS` (168)
+  - Decides: Which provider endpoints and credentials the device uses, which organizations and users may use the operator's GitHub token, and the spend caps of DFX keys (5 USD headroom, 50 per organization, 1000 keys, 500 USD per day).
   - Package: WP-32
 - ID: MQ-27
   - Risk: high
   - Verdict: removed
   - Kind: local-state, threshold, retry-policy, fallback
-  - Where: `src/agent_runner/model/operator.py` `Pool.scan` (365), `Pool._entry` (409), `_stale` (908), `_fetch` (918), `_shared_entry` (943), `_expired` (987), `refresh_shared` (996), `ensure` (880); `src/agent_runner/model/access.py` `upstream_anthropic` (182)
-  - Decides: which files are tokens, when the device's copy of a shared record is too old to hand out (60 s margin, one fetch per 60 s), and to which upstream URL the credential goes (the device's upstream setting, else the default).
+  - Where: `src/agent_runner/model/operator.py` `_stale`, `_fetch`, `_shared_entry`, `refresh_shared`, `ensure`; `src/agent_runner/model/access.py` `upstream_anthropic` (182)
+  - Decides: when the device's copy of a shared record is too old to hand out (60 s margin, one fetch per 60 s), and to which upstream URL the credential goes (the device's upstream setting, else the default); no token file since 2026-12-27.
   - Package: WP-21
 - ID: MQ-38
   - Risk: high
@@ -4005,8 +4005,8 @@ covers that.
   - Risk: low
   - Verdict: removed
   - Kind: local-state, schedule
-  - Where: `src/agent_runner/metrics/sampler.py` `Sampler.operator` (241), `Sampler.tick` (258-262); `src/agent_runner/metrics/textfile.py` `_operator` (470), `_unmeasurable` (536), `_device` (241); `src/agent_runner/metrics/counters.py` `_operator_connects` (135)
-  - Decides: every 15 s to scan the operator's token directory (`pool.scan()`), and to export the platform key's spend, unmeasurable subscriptions and operator GitHub connects from this device.
+  - Where: `src/agent_runner/metrics/sampler.py` `Sampler.tick` (275-309); `src/agent_runner/metrics/textfile.py` `_unmeasurable` (570), `_device` (181); `src/agent_runner/metrics/counters.py` `_operator_connects` (138)
+  - Decides: every 15 s to export the platform key's spend, unmeasurable subscriptions and operator GitHub connects from this device (until 2026-12-27 also to scan the operator's token directory; a token file is no subscription any more, ADR-538).
   - Package: WP-16
 - ID: EA-04
   - Risk: low
@@ -6377,8 +6377,6 @@ covers that.
   - Items: MQ-49
 - Module: `src/agent_runner/quota/openrouter.py`
   - Items: MQ-47
-- Module: `src/agent_runner/quota/operator.py`
-  - Items: MQ-48
 - Module: `src/agent_runner/quota/parsers.py`
   - Items: none - parsing only
 - Module: `src/agent_runner/quota/program_quota.py`

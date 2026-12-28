@@ -108,6 +108,52 @@ def _notified(keys: Keys, session: str) -> list[tuple[Any, ...]]:
     )
 
 
+def _on_file(keys: Keys, device: Actor, applied: bool = True) -> str:
+    """A session of `device` whose current order is one of before 2026-12-27 on a token file (`access.FILE`)."""
+    session = _session(keys, device, model_id=OPUS)
+    keys.execute(
+        "INSERT INTO hub.session_access (session_id, seq, kind, source, key, cause, applied, decided_at)"
+        " VALUES (%s, 1, 'subscription', 'file', 'operator:max-01', '{}', %s, %s)",
+        session,
+        applied,
+        _now(keys),
+    )
+    return session
+
+
+def test_the_periodic_job_gives_a_session_on_a_token_file_a_new_order(keys: Keys) -> None:
+    """ADR-538 as amended on 2026-12-27: a token file is no access any more. A session whose order still names one gets
+    a new order by the normal walk within one pass of the periodic job - the subscription with the most free quota, or
+    no access where nothing else serves it -, its device reconciles, and the next pass changes nothing more. A leftover
+    snapshot that reads the file free keeps no session on it."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    keys.execute(
+        "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s, %s)",
+        device.id,
+        _now(keys),
+        '[{"name": "max-01", "state": "usable", "readable": true, "windows": [], "limited_at": null, "until": null,'
+        ' "fetched_at": null}]',
+        _now(keys),
+    )
+    # nothing else serves it: no access, and a session of a runner that carries out no order is not touched
+    alone, idle = _on_file(keys, device), _on_file(keys, device, applied=False)
+    assert occasions.review(keys.hub) == 1
+    assert _current(keys, alone)[:4] == (2, None, None, None)
+    assert _current(keys, idle)[:4] == (1, "subscription", "file", "operator:max-01")
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = ANY(%s)", [alone, idle])
+    # a subscription of the organization serves it: a new order on that one, once
+    record = _further(keys, writer, 20)
+    session = _on_file(keys, device)
+    assert occasions.review(keys.hub) == 1
+    assert _current(keys, session)[:5] == (2, "subscription", SHARED, record, None)
+    [row] = _log(keys, session)
+    assert row[:5] == (2, "timer", "subscription", SHARED, record)
+    occasions.review(keys.hub)
+    assert _current(keys, session)[0] == 2
+
+
 def _waits(keys: Keys, session: str) -> tuple[Any, ...]:
     """`(wait_until, dfx_choice, wait_at)` of the session."""
     return keys.rows("SELECT wait_until, dfx_choice, wait_at FROM hub.session WHERE id = %s", session)[0]

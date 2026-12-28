@@ -42,7 +42,6 @@ def read(
     connection: psycopg.Connection[Any],
     user: UUID,
     rows: Sequence[Any],
-    orgs: Sequence[UUID],
     *,
     lines: list[tuple[str, str]],
     span: Any,
@@ -52,7 +51,7 @@ def read(
     (`stepcourse.held`), page by page; one empty page without a row."""
     held = stepcourse.held(span, now)
     pages = [list(rows[start : start + PAGE]) for start in range(0, len(rows), PAGE)] or [[]]
-    return Course([(stepcourse.read(connection, user, page, orgs, span=held, now=now), page) for page in pages], lines)
+    return Course([(stepcourse.read(connection, user, page, span=held, now=now), page) for page in pages], lines)
 
 
 def charts(course: Course, variants: tuple[bool, ...]) -> dict[bool, dict[str, Any]]:

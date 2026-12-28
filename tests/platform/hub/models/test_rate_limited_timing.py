@@ -21,6 +21,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from agent_hub.models import limits
 from agent_hub.notifications import signals
@@ -82,7 +83,7 @@ def estate(keys: Keys) -> tuple[str, list[str]]:
         reader = keys.bill.scene.reader.id
         first, _second = _further(keys, reader, 10), _further(keys, reader, 20)
         session, _order = _placed(keys)
-        candidates = [first, *(f"operator:file-{number}" for number in range(CANDIDATES - 1))]
+        candidates = [first, *(uuid7() for _ in range(CANDIDATES - 1))]
         values = {"org": keys.org, "device": keys.device.id, "now": _now(keys), "session": session}
         with keys.hub.pool.connection() as connection:
             with connection.transaction():

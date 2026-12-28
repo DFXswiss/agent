@@ -1,11 +1,11 @@
 """U-HUB-subscriptions (the steps one request writes, migration 20261226092037_subscription_step_gap; ADR-1191: every
 hub call within 100 ms): a kept sample writes in its request only the steps of each length near it (`steps.LIVE` on
-each side of the step that holds it), whatever the gap before it, and names itself in `hub.subscription_step_gap` or
-`hub.operator_step_gap` when it changes more; the job `subscriptions.fill_gaps` (`steps.fill_gap`) then writes every
-step of it with the write path's own function. Every test compares what the request wrote with the computation from
-every stored sample, and the table after the job with that computation and with the rows the write path gave before
-the bound (`steps.record_rows`, `steps.file_rows` without it: the one function). The pruning of old samples
-(`history.prune`) waits for the job: it keeps the samples of a record or token file with a gap row."""
+each side of the step that holds it), whatever the gap before it, and names itself in `hub.subscription_step_gap`
+when it changes more; the job `subscriptions.fill_gaps` (`steps.fill_gap`) then writes every step of it with the write
+path's own function. Every test compares what the request wrote with the computation from every stored sample, and the
+table after the job with that computation and with the rows the write path gave before the bound (`steps.record_rows`
+without it: the one function). The pruning of old samples (`history.prune`) waits for the job: it keeps the samples of a
+record with a gap row."""
 
 from __future__ import annotations
 
@@ -22,28 +22,22 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub.auth import jobs as auth_jobs
-from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, jobs, steps, summary
-from tests.platform.hub.models.steps_support import FILE_STEPS, RECORD_STEPS, drained
+from tests.platform.hub.models.steps_support import RECORD_STEPS, drained
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.models.test_subscription_history import _further
 from tests.platform.hub.models.test_subscription_steps import (
     Steps,
-    _file_reference,
-    _file_table,
     _kept,
     _kept_from,
     _record_sample,
     _reference,
     _store,
-    _store_file,
     _table,
 )
-from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.usage.support import Meter, window
+from tests.platform.hub.usage.support import Meter
 
 BOUND = len(steps.STEPS) * steps.LIVE
 """The rows a sample without a later one writes in its request at most: 48."""
@@ -62,7 +56,7 @@ def _changed(before: Steps, after: Steps) -> set[tuple[int, int]]:
 
 
 def _rows(found: dict[str, list[Any]]) -> Steps:
-    """The rows of `steps.record_rows` / `steps.file_rows` in the form of the table."""
+    """The rows of `steps.record_rows` in the form of the table."""
     return {
         (step, summary.ms_of(ts)): (summary.ms_of(at), general, fable)
         for step, ts, at, general, fable in zip(
@@ -72,17 +66,7 @@ def _rows(found: dict[str, list[Any]]) -> Steps:
 
 
 def _gaps(meter: Meter) -> int:
-    rows = meter.rows(
-        "SELECT (SELECT count(*) FROM hub.subscription_step_gap) + (SELECT count(*) FROM hub.operator_step_gap)"
-    )
-    return int(rows[0][0])
-
-
-def _entry(rng: random.Random, label: str, moment: datetime) -> dict[str, Any]:
-    """A read entry of a token file of a snapshot, its resets spread over the next hours."""
-    resets = format_time(moment + timedelta(minutes=rng.randint(5, 300)))
-    windows = [window("five_hour", rng.randint(0, 100), resets), window("seven_day", rng.randint(0, 100))]
-    return _subscription(label, "usable", windows=windows, fetched_at=format_time(moment))
+    return int(meter.rows("SELECT count(*) FROM hub.subscription_step_gap")[0][0])
 
 
 def test_a_record_sample_after_90_days_writes_at_most_the_bound_and_the_job_the_rest(keys: Keys) -> None:
@@ -158,75 +142,6 @@ def test_the_pruning_keeps_the_sample_before_a_record_gap_until_the_job_wrote_it
     assert _table(meter, record, writer.id) == found
 
 
-def test_the_pruning_keeps_the_sample_before_a_token_file_gap_until_the_job_wrote_its_steps(keys: Keys) -> None:
-    """The same of a device's token file (`history.PRUNE_OPERATOR`): its samples stay while it has a gap row."""
-    meter = keys.bill.meter
-    rng = random.Random(27922)
-    device, label = new_id(), "seat-a"
-    clock = meter.hub.clock()
-    # whole seconds: the snapshot names its time as text (`fetched_at`), which the hub keeps as the sample's time
-    first = bucket_start(clock) - history.RETENTION - timedelta(days=1) + timedelta(seconds=20)
-    second = bucket_start(clock) - timedelta(seconds=290)
-    old, new = _entry(rng, label, first), _entry(rng, label, second)
-    with transaction(keys.hub.pool) as connection:
-        history.record_operator(connection, UUID(device), [old], first)
-    drained(keys.hub)
-    with transaction(keys.hub.pool) as connection:
-        history.record_operator(connection, UUID(device), [new], second)
-    assert _gaps(meter) == 1
-    reference = _file_reference(meter, device, label)
-    assert _pruned(keys, clock) == 0
-    samples = "SELECT at FROM hub.operator_sample WHERE device_id = %s AND label = %s ORDER BY at"
-    assert meter.rows(samples, device, label) == [(first,), (second,)]
-    assert drained(keys.hub) > 0
-    found = _file_table(meter, device, label)
-    unbounded = _rows(steps.file_rows((first, old), (first, old), second, new, None, horizon=second))
-    assert len(unbounded) > 10 * BOUND
-    assert {key: found[key] for key in unbounded} == unbounded
-    assert found == _kept(reference, second)
-    assert _gaps(meter) == 0
-    # the next pass takes the old sample, the new one is within the retention
-    assert _pruned(keys, clock) == 1
-    assert meter.rows(samples, device, label) == [(second,)]
-    assert _file_table(meter, device, label) == found
-
-
-def test_a_snapshot_of_ten_token_files_after_90_days_writes_at_most_the_bound_per_file(keys: Keys) -> None:
-    """The measured case of the defect: one snapshot of ten token files of a device (`history.record_operator`, the
-    `operator_quota` item of `POST /v1/device/outbox`) 90 days after the one before. Each file writes at most `BOUND`
-    rows in the request and names its sample; the job completes every file as the write path gave it before."""
-    meter = keys.bill.meter
-    rng = random.Random(2448)
-    device = new_id()
-    labels = [f"seat-{index}" for index in range(10)]
-    clock = meter.hub.clock()
-    # whole seconds: the snapshot names its time as text (`fetched_at`), which the hub keeps as the sample's time
-    first = bucket_start(clock) - timedelta(days=90) + timedelta(seconds=20)
-    second = bucket_start(clock) - timedelta(seconds=290)
-    snapshots = {moment: [_entry(rng, label, moment) for label in labels] for moment in (first, second)}
-    with transaction(keys.hub.pool) as connection:
-        history.record_operator(connection, UUID(device), snapshots[first], first)
-    drained(keys.hub)
-    before = {label: _file_table(meter, device, label) for label in labels}
-    with transaction(keys.hub.pool) as connection:
-        history.record_operator(connection, UUID(device), snapshots[second], second)
-    for label in labels:
-        live = _file_table(meter, device, label)
-        changed = _changed(before[label], live)
-        assert 0 < len(changed) <= BOUND, label
-        reference = _file_reference(meter, device, label)
-        assert {key: live[key] for key in changed} == {key: reference[key] for key in changed}, label
-    assert _gaps(meter) == len(labels)
-    drained(keys.hub)
-    for index, label in enumerate(labels):
-        found = _file_table(meter, device, label)
-        old, new = snapshots[first][index], snapshots[second][index]
-        unbounded = _rows(steps.file_rows((first, old), (first, old), second, new, None, horizon=second))
-        assert {key: found[key] for key in unbounded} == unbounded, label
-        assert found == _kept(_file_reference(meter, device, label), second), label
-    assert _gaps(meter) == 0
-
-
 def test_a_late_sample_writes_at_most_the_bound_on_both_sides_and_the_job_the_rest(keys: Keys) -> None:
     """A sample between two that lie 60 days apart: it changes the steps from the one before it to the one after it;
     the request writes those near it on both sides, at most `LATE_BOUND`, the job the rest."""
@@ -278,12 +193,8 @@ def test_a_pass_of_the_job_completes_at_most_its_samples_each_with_a_pause(keys:
         assert _table(meter, record, writer.id) == _kept(_reference(meter, record, writer.id), newest)
     gone = bucket_start(clock) - timedelta(days=200)
     meter.execute("INSERT INTO hub.subscription_step_gap (credential_id, bucket) VALUES (%s, %s)", records[0], gone)
-    meter.execute(
-        "INSERT INTO hub.operator_step_gap (device_id, label, bucket) VALUES (%s, 'seat-a', %s)", new_id(), gone
-    )
-    for _ in range(2):
-        with transaction(keys.hub.pool) as connection:
-            assert steps.fill_gap(connection) == 0
+    with transaction(keys.hub.pool) as connection:
+        assert steps.fill_gap(connection) == 0
     assert _gaps(meter) == 0
     with transaction(keys.hub.pool) as connection:
         assert steps.fill_gap(connection) is None
@@ -309,11 +220,6 @@ def _keep_record(record: str, owner: str, at: datetime, values: tuple[dict[str, 
         )
 
     return keep
-
-
-def _keep_file(device: str, label: str, at: datetime, entry: dict[str, Any]) -> Callable[[Any], bool]:
-    """The same of a device's token file (`history.store_file_sample`)."""
-    return lambda connection: history.store_file_sample(connection, UUID(device), label, at, entry)
 
 
 def _step_during_a_push(keys: Keys, first: Callable[[Any], bool], then: Callable[[Any], bool] | None = None) -> bool:
@@ -363,31 +269,24 @@ def _step_during_a_push(keys: Keys, first: Callable[[Any], bool], then: Callable
 
 
 def test_a_step_of_the_job_leaves_its_gap_to_a_request_that_replaces_the_sample_of_its_bucket(keys: Keys) -> None:
-    """Review 2 of #2792 (merge blocker, harm data): a request replaces a read sample whose steps wait for the job with
-    one never read of the same bucket and resets the steps that held it, while a step of the job is about to write the
-    steps of that bucket; the step upserted the read sample's rows over the reset ones and deleted the gap row. The
-    request holds the file's lock of the steps (`steps.lock_file`), so the step writes nothing and leaves its gap row;
-    the next pass writes the replacing sample's steps."""
+    """Review 2 of #2792 (merge blocker, harm data): a request replaces a sample whose steps wait for the job with a
+    later one of the same bucket, while a step of the job is about to write the steps of that bucket; the step upserted
+    the former sample's rows over the request's and deleted the gap row. The request holds the record's lock of the
+    steps (`steps.lock_record`), so the step writes nothing and leaves its gap row; the next pass writes the replacing
+    sample's steps."""
     meter = keys.bill.meter
+    writer = meter.scene.writer
+    record = _further(meter, writer)
     rng = random.Random(2793)
-    device, label = new_id(), "seat-a"
-    clock = meter.hub.clock()
-    first = bucket_start(clock) - timedelta(days=90) + timedelta(seconds=20)
-    second = bucket_start(clock) - timedelta(seconds=290)
-    replacing = second + timedelta(seconds=60)
+    _, second = _made_gaps(keys, rng, [record])
+    replacing = second + timedelta(seconds=10)
     assert bucket_start(replacing) == bucket_start(second)
-    with transaction(keys.hub.pool) as connection:
-        history.record_operator(connection, UUID(device), [_entry(rng, label, first)], first)
-    drained(keys.hub)
-    with transaction(keys.hub.pool) as connection:
-        history.record_operator(connection, UUID(device), [_entry(rng, label, second)], second)
-    assert _gaps(meter) == 1
-    unread = _subscription(label, "usable", windows=[window("five_hour", 40.0), window("seven_day", 50.0)])
-    assert _step_during_a_push(keys, _keep_file(device, label, replacing, unread))
+    values = _record_sample(rng, replacing, meter.low.id)
+    assert _step_during_a_push(keys, _keep_record(record, writer.id, replacing, values))
     assert _gaps(meter) == 1
     drained(keys.hub)
     assert _gaps(meter) == 0
-    assert _file_table(meter, device, label) == _kept(_file_reference(meter, device, label), replacing)
+    assert _table(meter, record, writer.id) == _kept(_reference(meter, record, writer.id), replacing)
 
 
 def test_a_push_that_replaces_the_samples_before_and_of_a_record_gap_never_waits_in_a_circle(keys: Keys) -> None:
@@ -419,122 +318,68 @@ def test_a_push_that_replaces_the_samples_before_and_of_a_record_gap_never_waits
     assert _table(meter, record, writer.id) == _kept(_reference(meter, record, writer.id), second)
 
 
-def test_a_push_that_replaces_the_samples_before_and_of_a_token_file_gap_never_waits_in_a_circle(keys: Keys) -> None:
-    """The same of a device's token file (`steps.lock_file`), with read samples: the push replaces the read sample
-    before the gap's at the same time with other figures, then the gap's sample."""
-    meter = keys.bill.meter
-    rng = random.Random(29812)
-    device, label = new_id(), "seat-a"
-    clock = meter.hub.clock()
-    # whole seconds: the snapshot names its time as text (`fetched_at`), which the hub keeps as the sample's time
-    first = bucket_start(clock) - timedelta(days=90) + timedelta(seconds=20)
-    second = bucket_start(clock) - timedelta(seconds=290)
-    with transaction(keys.hub.pool) as connection:
-        history.record_operator(connection, UUID(device), [_entry(rng, label, first)], first)
-    drained(keys.hub)
-    with transaction(keys.hub.pool) as connection:
-        history.record_operator(connection, UUID(device), [_entry(rng, label, second)], second)
-    assert _gaps(meter) == 1
-    later = second + timedelta(seconds=60)
-    assert bucket_start(later) == bucket_start(second)
-    replace_before = _keep_file(device, label, first, _entry(rng, label, first))
-    replace_gap = _keep_file(device, label, later, _entry(rng, label, later))
-    assert _step_during_a_push(keys, replace_before, replace_gap)
-    drained(keys.hub)
-    assert _gaps(meter) == 0
-    assert _file_table(meter, device, label) == _kept(_file_reference(meter, device, label), later)
-
-
-def _made_gaps(
-    keys: Keys, rng: random.Random, records: list[str], devices: list[str]
-) -> tuple[datetime, datetime, datetime]:
-    """Each record of the writer and each device's token file `seat-a` gets a first sample, which the job completes,
-    then a second one 90 days later, which leaves a gap row; the times of the records' two samples and of the files'
-    second sample."""
+def _made_gaps(keys: Keys, rng: random.Random, records: list[str]) -> tuple[datetime, datetime]:
+    """Each record of the writer gets a first sample, which the job completes, then a second one 90 days later, which
+    leaves a gap row; the times of the two samples."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     clock = meter.hub.clock()
     first, second = bucket_start(clock) - timedelta(days=90) + timedelta(seconds=40), clock - timedelta(seconds=30)
-    # whole seconds: the snapshot names its time as text (`fetched_at`), which the hub keeps as the sample's time
-    file_first = bucket_start(clock) - timedelta(days=90) + timedelta(seconds=20)
-    file_second = bucket_start(clock) - timedelta(seconds=290)
-    for moment, file_moment, drain in ((first, file_first, True), (second, file_second, False)):
+    for moment, drain in ((first, True), (second, False)):
         for record in records:
             assert _store(keys, record, writer.id, moment, _record_sample(rng, moment, meter.low.id), drain=False)
-        for device in devices:
-            with transaction(keys.hub.pool) as connection:
-                entries = [_entry(rng, "seat-a", file_moment)]
-                history.record_operator(connection, UUID(device), entries, file_moment)
         if drain:
             drained(keys.hub)
-    assert _gaps(meter) == len(records) + len(devices)
-    return first, second, file_second
+    assert _gaps(meter) == len(records)
+    return first, second
 
 
-def _record_gap(keys: Keys, rng: random.Random) -> tuple[str, datetime, datetime]:
-    """A record of the writer whose second sample, 90 days after its first, left a gap row; the record and the times of
-    its two samples."""
-    meter = keys.bill.meter
-    record = _further(meter, meter.scene.writer)
-    first, second, _ = _made_gaps(keys, rng, [record], [])
-    return record, first, second
-
-
-def test_a_pass_of_the_job_goes_on_past_the_records_and_token_files_a_request_holds(keys: Keys) -> None:
+def test_a_pass_of_the_job_goes_on_past_the_records_a_request_holds(keys: Keys) -> None:
     """Review 2 of #2981 at 585f5a9f (merge blocker, harm regression): a step that found the first gap's record held
     by a request ended the whole pass, so a record a device pushes again and again held up the gaps of every other
-    record and token file. The step passes a held record (token file) over and goes on with the next one, and the
-    pass's later steps skip it as well (`steps.Busy`); the next pass takes it once the request committed."""
+    record. The step passes a held record over and goes on with the next one, and the pass's later steps skip it as well
+    (`steps.Busy`); the next pass takes it once the request committed."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     rng = random.Random(29813)
-    held, free = sorted((_further(meter, writer) for _ in range(2)), key=UUID)
-    first_file, second_file = sorted((new_id() for _ in range(2)), key=UUID)
-    _, at, file_at = _made_gaps(keys, rng, [held, free], [first_file, second_file])
+    held, *free = sorted((_further(meter, writer) for _ in range(3)), key=UUID)
+    _, at = _made_gaps(keys, rng, [held, *free])
     pauses: list[float] = []
-    with transaction(keys.hub.pool) as holding:  # a request of the first record and the first file, not committed
+    with transaction(keys.hub.pool) as holding:  # a request of the first record, not committed
         steps.lock_record(holding, UUID(held))
-        steps.lock_file(holding, UUID(first_file), "seat-a")
-        assert jobs.fill_gaps(keys.hub, sleep=pauses.append) > 0  # waits for neither lock, or it would never return
+        assert jobs.fill_gaps(keys.hub, sleep=pauses.append) > 0  # waits for no lock, or it would never return
         assert pauses == [jobs.FILL_PAUSE_SECONDS] * 2
         assert meter.rows("SELECT credential_id::text FROM hub.subscription_step_gap") == [(held,)]
-        assert meter.rows("SELECT device_id::text FROM hub.operator_step_gap") == [(first_file,)]
-    assert _table(meter, free, writer.id) == _kept(_reference(meter, free, writer.id), at)
-    free_reference = _file_reference(meter, second_file, "seat-a")
-    assert _file_table(meter, second_file, "seat-a") == _kept(free_reference, file_at)
+    for record in free:
+        assert _table(meter, record, writer.id) == _kept(_reference(meter, record, writer.id), at), record
     pauses.clear()
     assert jobs.fill_gaps(keys.hub, sleep=pauses.append) > 0
-    assert pauses == [jobs.FILL_PAUSE_SECONDS] * 2
+    assert pauses == [jobs.FILL_PAUSE_SECONDS]
     assert _gaps(meter) == 0
     assert _table(meter, held, writer.id) == _kept(_reference(meter, held, writer.id), at)
-    held_reference = _file_reference(meter, first_file, "seat-a")
-    assert _file_table(meter, first_file, "seat-a") == _kept(held_reference, file_at)
 
 
 def test_a_pass_of_the_job_goes_on_past_more_held_records_than_one_step_tries(keys: Keys) -> None:
     """Review 2 of #2981 at 3c393783 (merge blocker, harm regression): a step whose `steps.GAP_TRIES` tries all met a
     record a request held returned None, so the pass ended and dropped its `steps.Busy`, and a free gap behind more held
     records than one step tries waited for a pass in which fewer were held. Such a step writes nothing and returns 0,
-    and the pass goes on with the same `Busy`: its next step passes the held records over and completes the free record
-    and the free token file; once the requests committed, the job completes the held records as well."""
+    and the pass goes on with the same `Busy`: its next step passes the held records over and completes the free record;
+    once the requests committed, the job completes the held records as well."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     rng = random.Random(29815)
     records = sorted((_further(meter, writer) for _ in range(steps.GAP_TRIES + 2)), key=UUID)
     held, free = records[:-1], records[-1]  # the free record's gap row comes after every held one
-    device = new_id()
-    _, at, file_at = _made_gaps(keys, rng, records, [device])
+    _, at = _made_gaps(keys, rng, records)
     pauses: list[float] = []
     with transaction(keys.hub.pool) as holding:  # requests of the first GAP_TRIES + 1 records, not committed
         for record in held:
             steps.lock_record(holding, UUID(record))
         assert jobs.fill_gaps(keys.hub, sleep=pauses.append) > 0  # waits for no lock, or it would never return
-        assert pauses == [jobs.FILL_PAUSE_SECONDS] * 3  # every try held, then the free record, then the free file
+        assert pauses == [jobs.FILL_PAUSE_SECONDS] * 2  # every try held, then the free record
         left = meter.rows("SELECT credential_id::text FROM hub.subscription_step_gap ORDER BY credential_id")
         assert left == [(record,) for record in held]
-        assert meter.rows("SELECT count(*) FROM hub.operator_step_gap") == [(0,)]
     assert _table(meter, free, writer.id) == _kept(_reference(meter, free, writer.id), at)
-    assert _file_table(meter, device, "seat-a") == _kept(_file_reference(meter, device, "seat-a"), file_at)
     assert drained(keys.hub) > 0
     assert _gaps(meter) == 0
     for record in held:
@@ -549,7 +394,8 @@ def test_a_push_during_a_step_of_the_job_waits_for_it_and_then_replaces_the_samp
     meter = keys.bill.meter
     writer = meter.scene.writer
     rng = random.Random(29814)
-    record, first, second = _record_gap(keys, rng)
+    record = _further(meter, writer)
+    first, second = _made_gaps(keys, rng, [record])
     stepped, release = threading.Event(), threading.Event()
     errors: list[BaseException] = []
     results: list[int | None] = []
@@ -659,28 +505,21 @@ def test_the_deletion_of_a_former_owner_meets_a_step_of_the_job_in_progress(keys
     assert _table(meter, record, reader.id) == {}
 
 
-def _stale(meter: Meter, now: datetime, records: list[str], devices: list[str]) -> tuple[set[str], set[str]]:
-    """Those of `records` and `devices` with a step older than its length keeps at `now`: what the sweep removes."""
-    found = (
-        meter.rows(f"SELECT credential_id::text, step, ts FROM {RECORD_STEPS} s"),
-        meter.rows(f"SELECT device_id::text, step, ts FROM {FILE_STEPS} s"),
-    )
-    old = [{row[0] for row in rows if summary.ms_of(row[2]) < _kept_from(row[1], now)} for rows in found]
-    return old[0] & set(records), old[1] & set(devices)
+def _stale(meter: Meter, now: datetime, records: list[str]) -> set[str]:
+    """Those of `records` with a step older than its length keeps at `now`: what the sweep removes."""
+    rows = meter.rows(f"SELECT credential_id::text, step, ts FROM {RECORD_STEPS} s")
+    return {row[0] for row in rows if summary.ms_of(row[2]) < _kept_from(row[1], now)} & set(records)
 
 
-def _old_course(keys: Keys, rng: random.Random, records: list[str], devices: list[str]) -> datetime:
-    """A sample of each record of the writer and of each device's token file `seat-a` two days before the clock, and
-    none after: their steps of 300 s are older than that length keeps now, so only the sweep removes them; the clock."""
+def _old_course(keys: Keys, rng: random.Random, records: list[str]) -> datetime:
+    """A sample of each record of the writer two days before the clock, and none after: their steps of 300 s are older
+    than that length keeps now, so only the sweep removes them; the clock."""
     meter = keys.bill.meter
     clock: datetime = meter.hub.clock()
-    gone = bucket_start(clock) - timedelta(days=2)
+    moment = bucket_start(clock) - timedelta(days=2) + timedelta(seconds=40)
     for record in records:
-        moment = gone + timedelta(seconds=40)
         assert _store(keys, record, meter.scene.writer.id, moment, _record_sample(rng, moment, meter.low.id))
-    for device in devices:
-        assert _store_file(keys, device, "seat-a", gone, _entry(rng, "seat-a", gone))
-    assert _stale(meter, clock, records, devices) == (set(records), set(devices))
+    assert _stale(meter, clock, records) == set(records)
     return clock
 
 
@@ -688,31 +527,28 @@ def test_a_pass_of_the_sweep_waits_for_no_request_and_leaves_what_it_holds_to_th
     """Review 2 of #3046 at b1b14b44 (merge blocker, harm regression): the sweep of the job `subscriptions.prune_steps`
     (`steps.prune`) updated and deleted the packed rows of a batch outside the lock of every request, so a pass that
     locked the row of 1800 s of a record before the one of 300 s could wait in a circle with a request that locks them
-    the other way. A pass tries the lock of each record and token file (`steps.STEP_LOCK`) and waits for none: while a
-    request holds the lock and the packed rows of a record and of a token file, the pass prunes every other record and
-    token file and leaves the held ones, and its next pass after the request's commit prunes them."""
+    the other way. A pass tries the lock of each record (`steps.STEP_LOCK`) and waits for none: while a request holds
+    the lock and the packed rows of a record, the pass prunes every other record and leaves the held one, and its next
+    pass after the request's commit prunes it."""
     meter = keys.bill.meter
     rng = random.Random(30461)
     held, free = sorted((_further(meter, meter.scene.writer) for _ in range(2)), key=UUID)
-    held_device, free_device = sorted((new_id() for _ in range(2)), key=UUID)
-    records, devices = [held, free], [held_device, free_device]
-    clock = _old_course(keys, rng, records, devices)
+    records = [held, free]
+    clock = _old_course(keys, rng, records)
     results: list[steps.Pruned] = []
     errors: list[BaseException] = []
 
     def sweep() -> None:
         try:
             with transaction(keys.hub.pool) as connection:
-                results.append(steps.prune(connection, clock, None, None))
+                results.append(steps.prune(connection, clock, None))
         except BaseException as error:  # handed to the test's thread
             errors.append(error)
 
     waited = False
-    with transaction(keys.hub.pool) as holding:  # a request of the first record and the first file, not committed
+    with transaction(keys.hub.pool) as holding:  # a request of the first record, not committed
         steps.lock_record(holding, UUID(held))
-        steps.lock_file(holding, UUID(held_device), "seat-a")
         holding.execute("SELECT 1 FROM hub.subscription_course WHERE credential_id = %s FOR UPDATE", (UUID(held),))
-        holding.execute("SELECT 1 FROM hub.operator_course WHERE device_id = %s FOR UPDATE", (UUID(held_device),))
         worker = threading.Thread(target=sweep)
         worker.start()
         for _ in range(5000):  # until the pass ends, or waits for a lock the request holds
@@ -723,18 +559,18 @@ def test_a_pass_of_the_sweep_waits_for_no_request_and_leaves_what_it_holds_to_th
                 break
             time.sleep(0.002)
         ended = not worker.is_alive()
-        during = _stale(meter, clock, records, devices)
+        during = _stale(meter, clock, records)
     worker.join(timeout=30)
     assert not worker.is_alive()
     assert errors == []
     assert not waited
     assert ended
-    assert during == ({held}, {held_device})
+    assert during == {held}
     assert results[0].removed > 0
-    assert (results[0].credential, results[0].file) == (None, None)  # the batch reached the end: from the first again
+    assert results[0].credential is None  # the batch reached the end: from the first again
     with transaction(keys.hub.pool) as connection:
-        assert steps.prune(connection, clock, None, None).removed > 0
-    assert _stale(meter, clock, records, devices) == (set(), set())
+        assert steps.prune(connection, clock, None).removed > 0
+    assert _stale(meter, clock, records) == set()
 
 
 class _HeldStep:
@@ -805,18 +641,18 @@ def test_a_request_during_a_pass_of_the_sweep_waits_for_one_step_of_it_and_then_
     keys: Keys, monkeypatch: Any
 ) -> None:
     """The other order (Review 1 of #3046 at 959f4cd2, merge blocker, harm rule): a step of the sweep holds the locks of
-    the records and token files it prunes to its commit, and a request of such a record waits for that one step - its
-    own transaction of at most `steps.BATCH` records and token files, which waits for no lock - not for the pass: the
-    request stores its sample and writes its steps while the pass waits in its pause before the next step, which waits
-    here until the request committed (it would wait in vain, and fail, if the request waited for the whole pass). How
-    long a step holds its locks at the worst volume, and so how long a request waits at most, measures
-    `test_subscription_step_sweep_timing.py`; neither waits in a circle."""
+    the records it prunes to its commit, and a request of such a record waits for that one step - its own transaction of
+    at most `steps.BATCH` records, which waits for no lock - not for the pass: the request stores its sample and writes
+    its steps while the pass waits in its pause before the next step, which waits here until the request committed (it
+    would wait in vain, and fail, if the request waited for the whole pass). How long a step holds its locks at the
+    worst volume, and so how long a request waits at most, measures `test_subscription_step_sweep_timing.py`; neither
+    waits in a circle."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     rng = random.Random(30462)
     records = sorted((_further(meter, writer) for _ in range(steps.BATCH + 1)), key=UUID)
     record = records[0]  # in the pass's first step; the last record is left to its second step
-    clock = _old_course(keys, rng, records, [])
+    clock = _old_course(keys, rng, records)
     recent = bucket_start(clock) - timedelta(seconds=260)
     values = _record_sample(rng, recent, meter.low.id)
     monkeypatch.setattr(jobs, "SWEEP_STEPS", 2)
@@ -829,7 +665,7 @@ def test_a_request_during_a_pass_of_the_sweep_waits_for_one_step_of_it_and_then_
     assert run.commits == [1, 2]  # the request committed between the pass's two steps
     assert run.removed[0] > 0
     drained(keys.hub)
-    assert _stale(meter, recent, records, []) == (set(), set())
+    assert _stale(meter, recent, records) == set()
     assert max(value[0] for value in _table(meter, record, writer.id).values()) == summary.ms_of(recent)
 
 

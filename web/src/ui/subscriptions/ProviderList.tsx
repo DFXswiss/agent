@@ -20,10 +20,10 @@
 //    for the organization's members, ADR-1892 section 6c), has "Copy ID" in its menu (no ID on the page, ADR-796 C9)
 //    and offers no change; its details link to "Who used how much", the one place of the user's own use and tasks on it
 //    (rule E-61).
-// 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week; a token
-//    file its binding one), each with what is left, a bar and its reset as time of day and time to it, and the source
-//    and age of its measurement; also its facts, each once: status, note, use, listed, plan and changed, and
-//    the way to the page where it is renamed, noted, its use set, logged out and removed ("Manage subscriptions",
+// 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week),
+//    each with what is left, a bar and its reset as time of day and time to it, and the source
+//    and age of its measurement; also its facts, each once: status, note, use, listed and changed, and the
+//    way to the page where it is renamed, noted, its use set, logged out and removed ("Manage subscriptions",
 //    ADR-642).
 // Every figure has its (i) (`Why`): how exactly it is computed, with the numbers of its line. A row opens and closes
 // with a button (`aria-expanded`), so the buttons of a line – its (i), its login, its menu – are not nested in another
@@ -116,7 +116,7 @@ export function NeedLine({
   if (need === null) return null;
   const action = row.status === 'check_needed' ? 'check' : 'login';
   const label = t(`subscriptions.action.${action}`);
-  // a token file is replaced by the operator on the device: no login here (an own record logs in)
+  // an own record logs in
   const asking = asksOwner(row.status) && row.source === 'record';
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
@@ -314,7 +314,7 @@ export function Account({
   const { row, account } = entry;
   const figure = account.figure;
   const windows = account.factors;
-  // the reading the hub computed the figure from (a record measured by a token file of its name: the file's)
+  // the reading the hub computed the figure from
   const read = account.measuredAt;
   // the one name of a subscription, its address (`title`), and its second line: the own name or use (`detail`)
   const name = title(row);
@@ -458,7 +458,7 @@ export function Account({
                 data-old={old ? 'yes' : 'no'}
               >
                 {t('subscriptions.recorded', { age: age(read, now) })}
-                {row.source === 'operator' ? ` · ${t('subscriptions.by.file')}` : ` · ${t('subscriptions.by.device')}`}
+                {` · ${t('subscriptions.by.device')}`}
               </span>
             )}
             <dl
@@ -470,7 +470,6 @@ export function Account({
               <Fact name="note">{row.note ?? '—'}</Fact>
               <Fact name="use">{sharing({ t, locale }, row)}</Fact>
               <Fact name="listed">{t(`subscriptions.source.${row.source}`)}</Fact>
-              <Fact name="plan">{row.state ?? '—'}</Fact>
               <Fact name="changed">{row.changedAt === null ? '—' : age(row.changedAt, now)}</Fact>
             </dl>
             {row.source === 'shared' && (
@@ -635,7 +634,6 @@ function TotalLine({
               <WhyTotal
                 name={label}
                 totals={totals}
-                found={view.found}
                 headline={totals.headline}
                 view={only}
                 fable={view.fable}

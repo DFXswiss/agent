@@ -1,7 +1,7 @@
 // U-WEB-ui-subscriptions (owner order of 2026-12-23: every subscription shows its e-mail address, a placeholder name
 // is not allowed; ADR-1892 section 6c as amended on 2026-12-23): the one name of a
 // subscription (`subscriptionNames` of `texts.ts`) for every kind of row - one the organization owns, one a person
-// shares, one of the operator's pool, an own record, one of the second provider, a token file - as a plain member sees
+// shares, one of the operator's pool, an own record, one of the second provider - as a plain member sees
 // it: its e-mail address, which the hub returns with the row sealed for the reader's organization and the load opens
 // with that organization's member key; where none can be shown, exactly why with the ID and the step that repairs it,
 // never a person's name or "Name not known yet". A sealed address opens only for its organization, epoch and record.
@@ -111,7 +111,6 @@ describe('the one name of every subscription', () => {
         use: { pool: false, orgs: [] },
       } as SubscriptionRow,
       second('my-gpt@example.com'),
-      { ...base, key: 'operator:seat-file', source: 'operator', name: 'seat-file', use: { pool: true, orgs: [] } } as SubscriptionRow, // prettier-ignore
     ];
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
     await waitFor(() => expect(titleOf(ORG_OWNED)).toBe('org-seat@example.com'));
@@ -136,9 +135,6 @@ describe('the one name of every subscription', () => {
     expect(titleOf(PROGRAM)).toBe('my-gpt@example.com');
     expect(screen.getAllByTestId('title').find((node) => node.dataset.key === PROGRAM)).toHaveTextContent(
       'own sessions',
-    );
-    expect(titleOf('operator:seat-file')).toContain(
-      'Token file seat-file (subscription operator:seat-file) – it has no address',
     );
     expect(document.body).not.toHaveTextContent('Name not known yet');
     expect(document.body).not.toHaveTextContent('Subscription of');
@@ -239,14 +235,13 @@ describe('the one name of every subscription', () => {
       expect(hubAddress(malformed)).toBeNull();
   });
 
-  it('says why a row that lacks its part names no address: another owner, a file, a login, a record', async () => {
+  it('says why a row that lacks its part names no address: another owner, a login, a record', async () => {
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
     const row = (key: string, extra: Partial<SubscriptionRow>) =>
       ({ ...base, key, source: 'record', ownSessions: true, use: null, ...extra }) as SubscriptionRow;
     const rows = [
       row(ORG_OWNED, { source: 'shared' }),
-      row('operator:seat-file', { source: 'operator' }),
       // its record is still being opened
       { ...second(null), opening: true } as SubscriptionRow,
       row(OWN, { status: 'unverifiable' }),
@@ -255,8 +250,6 @@ describe('the one name of every subscription', () => {
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(`Address not loaded (subscription ${ORG_OWNED}) – reload the page.`),
     );
-    // a token file without a label is named by its key
-    expect(titleOf('operator:seat-file')).toContain('Token file operator:seat-file');
     expect(titleOf(PROGRAM)).toBe('Loading the address …');
     expect(titleOf(OWN)).toBe(
       `Address cannot be read: the subscription does not verify (subscription ${OWN}) – log it in again.`,

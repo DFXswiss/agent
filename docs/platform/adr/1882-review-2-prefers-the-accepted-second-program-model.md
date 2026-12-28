@@ -397,7 +397,7 @@ It must work in production as it is now, without the relay.
    The row keeps the access kind with the holder (`runner.session.held_access`, written in one statement with `held_holder`); a subagent's in-place switch of the kind of the same holder writes no known kind ahead, and a purge decides such a subagent on both kinds of its gateway until one is confirmed (`gateways._kinds_now`).
    A binding to the organization's pool is no installed holder, since an order writes it before its delivery.
    Without an order the renewal renews only the entry installed or kept on the row (`gateways.Holding.entry`), and the pool's refresh opens the shared record a row keeps as its holder whatever the binding says (`operator.refresh_shared`, Review 2 of #2349).
-   A bound session without an order whose holder is unknown is withdrawn only for an ended release or a revoked approval of the bound entry, with that cause, and otherwise keeps what it holds: only an order or a verified end of a release takes an access away (owner decision on #2371).
+   A bound session without an order whose holder is unknown is withdrawn only for an ended release of the bound entry, with that cause, and otherwise keeps what it holds: only an order or a verified end of a release takes an access away (owner decision on #2371; a grant taken back in the platform log ends the release, ADR-538 section 5a).
    A subagent whose order waits tests the entry its gateway holds, never the binding; for an unknown holder it tests the bound entry, or with only its origin the end of every release, and otherwise keeps it (`gateways._waiting`).
    A daemon restarted without a pool makes one for the complete list, also an empty one, when a session holds or is bound to a shared entry by its persisted state, so an ended release is still seen (`gateways._pool_evidence`, Review 2 of #2371).
    A row that holds an entry of the pool is renewed as such whatever its stored kind says, and a session of unknown holder that was bound to the pool once (`operator.used_pool`) is withdrawn once the complete list releases nothing for its organizations (`operator.Pool.releases_nothing`), since an interrupted move off the pool may have left an entry with the guest.
@@ -854,7 +854,6 @@ A list that holds subscriptions of both programs must say which entry is which; 
    It names it a second time per subscription of a person (`people[].subscriptions[]`), so a client that lists a person's subscriptions needs no lookup.
    The subscriptions the decision of a session looked at (`subscriptions.decision` of `GET /v1/sessions/{session}`) name it too, also those the reader sees without a name: the provider says nothing about whose record it is.
    The parts of a category and of its providers in `GET /v1/me/subscriptions/summary` (`sections[].subscriptions[]`, `sections[].groups[].subscriptions[]`) name it too, so nobody needs to join them by key for the provider; the other facts of a part still come from the item with its key.
-   The operator's subscriptions of `GET /v1/orgs/{org}/quotas` name it as well: every token file of a platform device is the first program's.
 3. **The agent tool.**
    `subscriptions list` and `subscriptions org` name `provider` per entry and `providers`, the count per provider of exactly the entries listed beside it.
    The counts of `summary` are those of the page's categories, which hold more than one of these lists; the answer says so in `summary_counts`, and a line names its count per provider when it has several.
@@ -864,9 +863,9 @@ A list that holds subscriptions of both programs must say which entry is which; 
    `subscriptions mailbox --from-kas` names the subscriptions that do not open here with it in `unverifiable_subscriptions`; the bare IDs of `unverifiable` stay for earlier readers.
 4. **The web** names the provider in the line of every subscription of the full list; the count per provider stands in its line of the overview ([ADR-796](796-calm-pages.md) section 13).
    So do the rows of "Who used how much" per subscription and of the counted subscriptions of the AI value overview.
-   So does the section "Model access of the organization" per subscription of the operator.
    So do the rows of the organizations' waiting subscriptions (`/subscriptions/orgs`), also one listed only because its address could not be stored: the web takes the provider from the `kind` that `addresses` names for the record, and guesses none for a kind it does not know.
    So do the subscriptions that need their owner in the list "Needs a decision" of the home page, and the rows of the progress of "Add several subscriptions".
+   `GET /v1/orgs/{org}/quotas` and the section "Model access of the organization" list no subscription of the operator any more: a token file of a platform device is none (ADR-538 §5a).
 5. **No default provider** (added on 2026-12-27).
    Every subscription of another owner a caller's sessions may use names the kind of its record inside the hub (`shared.Shared.kind`), and each list derives the provider from it.
    Before, one of the first program named none, and each reader filled it in.

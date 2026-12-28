@@ -1,13 +1,9 @@
 """Outbox items of model access with fallback (ADR-081, KOR-50; ADR-027 section 4 `<area>/outbox.py:HANDLERS`, base
 handlers claimed with `BASE_KINDS`, ADR-037).
 
-- `operator_quota` (platform devices only, else `403 forbidden`): the complete snapshot of the device's operator
-  subscriptions replaces the stored one unless the stored one was taken later (`hub.operator_quota`, one row per
-  device; `GET /v1/orgs/{org}/quotas` reads it), and every token file of a kept snapshot keeps its sample for the
-  course of "net free" (`agent_hub.subscriptions.history.record_operator`, ADR-091 section 3c; an older snapshot
-  changes no sample either). Each file the snapshot shows read is a new reading of its label (`_read`, ADR-818
-  section 6): it ends the limits a newer fact ends, and the hub decides again for the sessions on a label it shows
-  used up ("Deciding again" below).
+- `operator_quota` (platform devices only, else `403 forbidden`): accepted and dropped. A runner of an earlier version
+  reports with it the token files of its device, which are no subscriptions and no access any more (ADR-538, amended
+  2026-12-27): nothing of the item is stored or read, and it is answered as done so that runner's outbox goes on.
 - `access_observation` (ADR-818 section 6; `device:session`, else `404 not_found` / `403 forbidden`; `404 not_found`
   also for an order `seq` the hub never made for the session): what the gateway of a session observed of the access
   of that order, a `429` with the provider's `Retry-After` (`retry_after`, FIX-02 amendment 2026-12-11), a `401`,
@@ -29,7 +25,7 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   new order is announced with the hint `reconcile {}`, as for every order the hub changes from an outbox item of this
   area.
 - `quota` (an extension after the usage area's handler): a stored reading of a subscription is a new reading of its
-  record, as a token file's (`_read`). A reading that the usage endpoint refused (`unavailable`: a setup token above
+  record (`_read`). A reading that the usage endpoint refused (`unavailable`: a setup token above
   all) is no reading of it, but the
   windows read before it no longer count, so the sessions that wait on it are decided again. A reading of the second
   program's login
@@ -72,7 +68,7 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   (`relay_key`), and the address of a valid central executor's archive channel (`central_channel`, any other device
   `403 forbidden`, `agent_hub.central.channel`); both appended, never changed (E-66).
 
-**Deciding again** (`access_observation`, `access_refused`, `quota`, `operator_quota`). The handler keeps the fact and
+**Deciding again** (`access_observation`, `access_refused`, `quota`). The handler keeps the fact and
 its limit in the push and finds the sessions concerned (`limits.sessions_on`), but it does not decide in the push: a
 decision made again locks the task rows of those sessions, and the push may hold the lock of the audit chain already
 - from its events, which are stored first (`agent_hub.outbox.process` rule 2, `agent_hub.events.store`), or from the
@@ -94,12 +90,11 @@ that fails there is logged and leaves the stored fact. What decides again then:
   make. The next reading of the access decides again as well.
 
 **A session without an access** has an order that names none: it is no placement (`access.applies`) and has no access
-key, so `limits.sessions_on` never finds it. A reading may end what left it without an access (the block of a token
-file or of a record, a subscription used up without a known release), so every reading - and every success that ended
-a block - also leaves the decision for the live
-sessions without an access that its access may serve (`_serve`, `occasions.serving`: the sessions of the owner a
-subscription serves, those of the organizations it is released for or the operator's token files
-are granted to) - only while such a session exists, and after a look without locks.
+key, so `limits.sessions_on` never finds it. A reading may end what left it without an access (the block of a record, a
+subscription used up without a known release), so every reading - and every success that ended a block - also leaves the
+decision for the live sessions without an access that its access may serve (`_serve`, `occasions.serving`: the sessions
+of the owner a subscription serves and those of the organizations it is released for) - only while such a session
+exists, and after a look without locks.
 """
 
 from __future__ import annotations
@@ -108,8 +103,6 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
-
-from psycopg.types.json import Jsonb
 
 from agent_hub.central import channel, relay
 from agent_hub.central import store as central_store
@@ -133,7 +126,7 @@ from agent_hub.outbox.bodies import (
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 from agent_hub.stream.publish import hint
-from agent_hub.subscriptions import history, ownuse, store
+from agent_hub.subscriptions import ownuse, store
 from agent_hub.usage import binding
 
 RENEWED = "renewed"
@@ -147,11 +140,6 @@ KEPT_APART: Mapping[str, tuple[str, str]] = {
 LIVE_ONLY = " AND state NOT IN ('stopped', 'failed')"
 """SQL: the condition under which a `model_retry` report changes the session - only while it has not ended (module
 docstring): whether a failed main session owed a continuation is a fact of its failure, which no later report undoes."""
-UPSERT_SNAPSHOT = (
-    "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s, %s)"
-    " ON CONFLICT (device_id) DO UPDATE SET at = EXCLUDED.at, snapshot = EXCLUDED.snapshot,"
-    " received_at = EXCLUDED.received_at WHERE hub.operator_quota.at <= EXCLUDED.at"
-)
 
 
 Reading = tuple[str, list[dict[str, Any]], datetime]
@@ -167,7 +155,7 @@ def _again(item: ItemContext, trigger: str, sessions: Sequence[UUID]) -> None:
 
 def _read(item: ItemContext, readings: list[Reading]) -> None:
     """New readings of some accesses (ADR-818 section 6): each ends the limits a newer fact ends (`limits.read`: the
-    block of a token file, the block of a record that works again, and a streak mark once the reading shows the whole
+    block of a record that works again, and a streak mark once the reading shows the whole
     subscription used up; at the reading's time, never later than the hub's), and the hub
     decides again for the sessions on an access a reading shows used up - a window at 100 % or more, also the week of
     one model - or freed of a limit, else only for the sessions that wait on it; and for the live sessions without an
@@ -197,26 +185,9 @@ def _serve(item: ItemContext, keys: Sequence[str], *, trigger: str = access.READ
         pending.accesses(item.connection, item.effects, keys, trigger, item.now)
 
 
-def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
-    """Keep the newest snapshot of the device (module docstring)."""
+def operator_quota(item: ItemContext, _body: OperatorQuotaBody) -> None:
+    """Accept and drop the snapshot of an earlier runner (module docstring)."""
     dfx.require_platform(item)
-    snapshot = [entry.model_dump() for entry in body.subscriptions]
-    at = moment(body.at)
-    kept = item.connection.execute(UPSERT_SNAPSHOT, (item.device, at, Jsonb(snapshot), item.now))
-    # a snapshot older than the stored one changes nothing, not even the samples: with the same read it would replace
-    # the newer entry (state, limit) of a file in its bucket
-    if not kept.rowcount:
-        return
-    _read(
-        item,
-        [
-            (limits.operator_key(entry["name"]), entry["windows"], moment(entry["fetched_at"]))
-            for entry in snapshot
-            if entry["readable"] and entry["fetched_at"] is not None
-        ],
-    )
-    # the samples hold the state every reader saw then: the device's, with the limits the hub keeps centrally
-    history.record_operator(item.connection, item.device, quotas.limited_files(item.connection, snapshot, at), at)
 
 
 def quota_read(item: ItemContext, body: QuotaBody) -> None:

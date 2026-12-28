@@ -145,7 +145,6 @@ describe('the need of a subscription', () => {
     expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);
     // every record's login by its ID on the list, whatever it is used for
     expect(loginPath({ key: 'a b', source: 'record', provider: 'claude' })).toBe('/subscriptions/all?login=a%20b');
-    expect(loginPath({ key: 'operator:x', source: 'operator', provider: 'claude' })).toBe('/subscriptions/all');
     // every login of the second provider stands on "Model access"
     expect(loginPath({ key: 'p', source: 'record', provider: 'openai' })).toBe(
       '/subscriptions/access#settings-credentials',

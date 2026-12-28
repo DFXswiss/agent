@@ -41,7 +41,7 @@ from .kit import (
     store_record,
     subscription_body,
 )
-from .test_operator import pool_dir, token
+from .test_operator import token
 from .test_usage import TOKENS, consume, immediate_usage, record, run, started
 
 USAGE_API: dict[str, Any] = {"subscriptions": {"api": 2, "shared": []}}
@@ -50,9 +50,9 @@ SHARED = orders.SHARED_PREFIX + RECORD
 __all__ = ["immediate_usage"]  # one `usage` item per record (KOR-35): the autouse fixture of test_usage.py
 
 
-def case(store_dsn: str, tmp_path: Path, body: Any) -> None:
+def case(store_dsn: str, _tmp_path: Path, body: Any) -> None:
     async def main() -> None:
-        async with model_env(store_dsn) as env, fallback_kit(env, pool_dir(tmp_path)) as found:
+        async with model_env(store_dsn) as env, fallback_kit(env) as found:
             await body(found)
 
     asyncio.run(main())
@@ -69,7 +69,7 @@ def stamp(**fields: Any) -> access.Stamp:
         (stamp(record=RECORD), RECORD),  # a login of the second program, the owner's or the organization's
         (stamp(operator=(SHARED, (0, 0, 1, 0))), RECORD),  # a shared subscription of the pool
         (stamp(operator=("sub-x", (0, 0, 1, 0))), served.UNKNOWN),
-        (stamp(operator=("team", (0, 0, 1, 0)), opened=RECORD), served.NONE),  # a token file of the operator
+        (stamp(operator=("team", (0, 0, 1, 0)), opened=RECORD), served.NONE),  # a token file of an earlier runner
         (stamp(opened="own-a"), served.UNKNOWN),
         (stamp(), served.UNKNOWN),
         (stamp(access="api_key", opened=RECORD), served.NONE),
@@ -195,7 +195,7 @@ def shares(found: FKit, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(operator, "_shared_entry", read)
     monkeypatch.setattr(ordered, "_org_opened", org_opened)
-    found.pool.shared[SHARED] = Entry((0, 0, 1, 0), token(7), None)
+    found.pool.shared[SHARED] = Entry((0, 0, 1, 0), token(7))
     found.pool.uses[SHARED] = Use(ALICE, False, frozenset({ORG}), 1)
     row = {"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}
     return {"api": 6, "shared": [row], "usage_unknown": True}
@@ -344,7 +344,7 @@ CREATED = datetime(2025, 1, 1, tzinfo=UTC)
         (order(), OLDER, None, {"subscription_id": OLDER}),
         # the login was replaced after the start: the record the session began on is not known any more
         (order(), NEWER, None, {"subscription_id": None, "subscription_unknown": True}),
-        (on_file("a"), OLDER, None, {"subscription_id": None}),  # a token file of the operator has no record
+        (on_file("a"), OLDER, None, {"subscription_id": None}),  # a token file, ordered by an older hub
         (
             order(),
             OLDER,
@@ -373,8 +373,10 @@ def test_the_first_record_of_a_session_from_before_the_set_was_kept(
 
     async def body(found: FKit) -> None:
         env, sid = found.kit.session_env, session_id()
-        found.set_desired(state(listed(1, given), subscriptions={"api": 6, "shared": [], "usage_unknown": True}))
-        assert (await found.start(1, access=orders.parse(given))).started
+        hub = {"api": 6, "shared": [], "usage_unknown": True}
+        found.set_desired(state(listed(1, order()), subscriptions=hub))
+        assert (await found.start(1, access=orders.parse(order()))).started
+        found.set_desired(state(listed(1, given), subscriptions=hub))
         async with found.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET held_records = NULL, created_at = %s", (CREATED,))
             await conn.execute(

@@ -112,7 +112,8 @@ A rotation is a planned act of the operator; the requests of that window are mea
 
 ### 5. What stays in the request
 
-The decision reads at selection time, never from a row: the session's device's eligibility for the owners (`agent_hub.credentials.eligibility.eligible_owners`), the placements on each candidate, the limits that hold for it and for the session only (a refused model, a refusal of the device's runner), the probation of a record, and the token files of the device.
+The decision reads at selection time, never from a row: the session's device's eligibility for the owners (`agent_hub.credentials.eligibility.eligible_owners`), the placements on each candidate, the limits that hold for it and for the session only (a refused model, a refusal of the device's runner) and the probation of a record.
+Until 2026-12-27 it also read the token files of the device, which are no access any more ([ADR-538](538-a-runner-is-only-hardware.md) section 5a).
 The membership and the admin role a release depends on enter the list's versions through the organization's log head, and the release rule is judged again when it moved.
 The selection figure, the release of a used-up subscription and the deferral are computed from the live reading and limit with the request's time (`product`, `quotas.subscription_state`).
 The row of "My subscriptions" of a candidate (`summary.shared_row`) is made only for the log of a candidate that ends up excluded, as the log shows its figure.
