@@ -6,6 +6,7 @@ fake guest (`kit.py`)."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -392,6 +393,56 @@ def test_the_default_limit_of_the_device_holds_no_test_run(
     assert result["resources"]["cpus"] == cpus
     assert recorded == [(cpus, memory_mib)]
     assert other == "limit_exceeded"
+
+
+@pytest.mark.parametrize(("vm_class", "cpus", "memory_mib"), [("M6", 12, 24_576), ("M5", 16, 49_152)])
+def test_the_default_limit_of_the_device_holds_no_ci_check(
+    world: World, vm_class: str, cpus: int, memory_mib: int
+) -> None:
+    """The VM of a CI check is no work VM either (ADR-2054): a check of the former size `xlarge` starts on a device that
+    has the cores, although the device's default for work VMs is 8 (2026-12-28: it ended `limit_exceeded`)."""
+    sized(world, vm_class=vm_class, run_max_cpus=cpus)
+
+    async def body(vms: WorkVms) -> tuple[int, list[tuple[int, int]]]:
+        vm = await vms.obtain(session(), scope=CI_SCOPE, cpus=vm_size.from_old_name("xlarge", vm_class), kind="ci")
+        return vm.cpus, await sizes(vms)
+
+    assert world.run(body) == (cpus, [(cpus, memory_mib)])
+
+
+@pytest.mark.parametrize(
+    ("scope", "largest"),
+    [("task", 8), ("session", 8), (BROWSER_SCOPE, 8), (LOGIN_SCOPE, 8), (RUN_SCOPE, 16), (CI_SCOPE, 16)],
+)
+def test_only_a_work_vm_is_held_to_the_limit_of_work_vms(scope: str, largest: int) -> None:
+    """The test VM and the CI VM have the bound of the hardware; without one of its own (None) the limit holds all."""
+    settings = manager_module.Settings(
+        slots=1,
+        max_cpus=8,
+        idle_seconds=60,
+        queue_seconds=60,
+        ssh_port_base=1,
+        test_mode=True,
+        vm_class=vm_size.M5,
+        run_max_cpus=16,
+    )
+    assert settings.largest(scope) == largest
+    assert replace(settings, run_max_cpus=None).largest(scope) == 8
+
+
+def test_a_ci_check_above_the_device_is_refused_with_its_largest_size(world: World) -> None:
+    """More cores than the device has, or than a person limited it to, start no VM."""
+    sized(world, run_max_cpus=4)
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        with pytest.raises(OperationFailed) as caught:
+            await vms.obtain(session(), scope=CI_SCOPE, cpus=8, kind="ci")
+        return caught.value
+
+    failed = world.run(body)
+    assert failed.code == "limit_exceeded"
+    assert failed.message == f"{manager_module.TEST_SIZE_LIMIT} It gives one at most 4 CPU cores."
+    assert world.started == []
 
 
 @pytest.mark.parametrize("largest", [8, 4])  # what the device has, or what a person limited it to

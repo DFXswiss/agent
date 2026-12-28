@@ -37,7 +37,6 @@
   "filter.missing": "Still missing",
   "filter.missing.prs": "Only those not merged",
   "filter.missing.items": "Only open items",
-  "filter.sort": "Sort",
   "filter.card": "Filter milestones",
   "tiles.label": "Show the milestones of a state",
   "tiles.clear": "Clear",

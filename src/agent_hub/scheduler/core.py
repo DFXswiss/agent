@@ -33,7 +33,8 @@ that fails one point is no candidate, whatever its score:
    waits for room there rather than fail on a device that opens none; the placement log names it `subscriptions`. The
    point is the same for both agent programs and every kind of organization; for a session of an admin's private
    organization, while the switch `admin_private_accesses` is on, the subscriptions of the admin organizations served
-   on a device count there as well (`agent_hub.scheduler.reach`, "An admin's private organization", ADR-1907);
+   on a device count there as well (`agent_hub.scheduler.reach`, "An admin's private organization", ADR-1907), and for
+   a hosted orchestrator those of the organization of its owner that serves it there ("The hosted orchestrator");
 3. **paid** (`Candidate.unpaid`: a platform device of an org whose credit is used up is never chosen, KOR-31, ADR-062);
    **runs the task's model** (`Candidate.runs_model`, ADR-641 section 2 as amended 2026-12-12): a task whose model is
    chosen goes only to a device that announced `task.model` - an older runner reads past `model_required` and would

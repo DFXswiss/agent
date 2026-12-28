@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner may say that the command of a lost placed test run ran on a changed workspace although it is not known which run started it"}
