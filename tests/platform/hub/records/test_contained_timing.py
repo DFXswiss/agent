@@ -8,11 +8,12 @@ request's (ADR-1191 section 3). Seeded: `MERGED` merged pull requests of one rep
 `staging` and `main`, `OUTSTANDING` of them not yet in `main` (half of those not yet in `staging` either), each
 linked to one of `TASKS` tasks with open to-dos; `OPEN` open pull requests; two open release pull requests
 (`develop` into `staging`, `staging` into `main`); and `QUEUED` more repositories with a row of the queue, half of them
-open. Measured, every call and never an average: the three statements of the queue (a task, a repository, a device's
-link), the job's read of the open rows, its claim, its count - unchanged, and after a change of a contained task's
-count, so it writes - and its mark, on a row a request opened again before each call, so each mark writes. The plans of
-the count and of the job's read must use the partial indexes `core_pull_open_release`, `core_pull_stage_outstanding`
-and `release_todos_due_open`, and the queue of a task the index `core_pull_task_task`,
+open, `NEIGHBOURS` of them with the same two releases and `NEAR` outstanding pull requests of their own. Measured,
+every call and never an average: the three statements of the queue (a task, a repository, a device's link), the job's
+read of the open rows, its claim, its count - unchanged, and after a change of a contained task's count, so it writes -
+and its mark, on a row a request opened again before each call, so each mark writes. The plans of the count and of the
+job's read must use the partial indexes `core_pull_open_release`, `core_pull_stage_outstanding` and
+`release_todos_due_open`, and the queue of a task the index `core_pull_task_task`,
 each entered by its key columns (`Index Cond`); the job's read walks its index of the open rows up to its limit.
 
 The test marked `timing` holds the bound. The test of every run (ADR-3753) makes the same calls beside the smaller
@@ -52,6 +53,9 @@ OUTSTANDING = 600
 """The merged pull requests not yet in `main`: the first half not in `staging` either, the second half in `staging`."""
 TASKS = 2_000
 QUEUED = 1_000
+NEIGHBOURS = 40
+NEAR = 10
+"""The queued repositories with releases of their own, and the merged pull requests of each (`_seed_neighbours`)."""
 PLANNED = {"CALLS": 3, "MERGED": 5_000, "OPEN": 750, "OUTSTANDING": 150, "TASKS": 500, "QUEUED": 1_000}
 """The volume of the test of every run: enough rows that the planner takes the indexes it takes at the volume above."""
 Times = list[tuple[str, float]]
@@ -135,8 +139,54 @@ def _seed(owner: psycopg.Connection[Any], now: Any) -> None:
         " FROM hub.core_repo WHERE full_name LIKE 'invented-org/queued-%%'",
         (now, now),
     )
+    _seed_neighbours(owner, now)
     owner.execute(
         "ANALYZE hub.core_repo, hub.core_pull, hub.core_pull_stage, hub.core_pull_task, hub.task, hub.release_todos_due"
+    )
+
+
+def _seed_neighbours(owner: psycopg.Connection[Any], now: Any) -> None:
+    """The same rows in `NEIGHBOURS` of the queued repositories: the two open releases under the same numbers, and
+    `NEAR` merged pull requests outstanding at `main`, every other one also at `staging`, each linked to a task that no
+    release of `REPO` contains. So a count that reads the stages of another repository gets another number, and one that
+    reads its releases writes more rows."""
+    params = {
+        "org": ORG,
+        "now": now,
+        "sha": SHA,
+        "staging": INTO_STAGING,
+        "main": INTO_MAIN,
+        "names": [f"invented-org/queued-{n}" for n in range(1, NEIGHBOURS + 1)],
+        "near": NEAR,
+    }
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, merged_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %(org)s, q.id, p.number, 'Invented change', 'dev-one', false, p.state, p.base,"
+        " p.head, %(sha)s, %(now)s, %(now)s, CASE WHEN p.state = 'merged' THEN %(now)s::timestamptz END,"
+        " CASE WHEN p.state = 'merged' THEN 'waiting' ELSE 'release' END, true, false, p.state = 'open', %(now)s,"
+        " 'reconcile' FROM hub.core_repo q, (SELECT n, 'merged', 'develop', 'feature'"
+        " FROM generate_series(1, %(near)s::integer) AS n UNION ALL VALUES"
+        " (%(staging)s::integer, 'open', 'staging', 'develop'), (%(main)s::integer, 'open', 'main', 'staging'))"
+        " AS p (number, state, base, head) WHERE q.full_name = ANY(%(names)s)",
+        params,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at, carrier_sha,"
+        " checked_at) SELECT gen_random_uuid(), %(org)s, q.id, n, b.branch, s.state,"
+        " CASE WHEN s.state = 'reached' THEN 'ancestor' END, CASE WHEN s.state = 'reached' THEN %(now)s::timestamptz"
+        " END, CASE WHEN s.state = 'reached' THEN %(sha)s END, %(now)s"
+        " FROM hub.core_repo q, generate_series(1, %(near)s::integer) AS n,"
+        " (VALUES ('staging'), ('main')) AS b (branch), LATERAL (SELECT CASE WHEN b.branch = 'staging' AND n %% 2 = 0"
+        " THEN 'reached' ELSE 'outstanding' END AS state) s WHERE q.full_name = ANY(%(names)s)",
+        params,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %(org)s, q.id, n, (lpad(to_hex(n), 8, '0')"
+        " || '-0000-7000-8000-000000000000')::uuid, 'title', %(now)s FROM hub.core_repo q,"
+        " generate_series(1, %(near)s::integer) AS n WHERE q.full_name = ANY(%(names)s)",
+        params,
     )
 
 
