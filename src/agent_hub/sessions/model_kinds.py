@@ -38,6 +38,7 @@ from agent_hub.models import access
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from agent_hub.sessions.taskstate import TaskRow
+from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import shared
 
 Connection = psycopg.Connection[Any]
@@ -105,23 +106,25 @@ class Waiting:
 
 
 FURTHER = (
-    "SELECT k.id, c.id FROM unnest(%s::uuid[], %s::uuid[]) k(id, owner) JOIN hub.session s ON s.id = k.id"
-    f" JOIN hub.credential c ON c.owner_id = k.owner AND c.kind = '{shared.FIRST_PROGRAM}'"
+    "SELECT k.id, c.id, c.kind FROM unnest(%s::uuid[], %s::uuid[]) k(id, owner) JOIN hub.session s ON s.id = k.id"
+    " JOIN hub.credential c ON c.owner_id = k.owner AND c.kind = ANY(%s)"
     " WHERE NOT %s OR c.updated_at > s.created_at"
 )
-"""Of each session with its task's owner the owner's records of the kind the rule releases; with the last value true
+"""Of each session with its task's owner the owner's records of the asked subscription kinds; with the last value true
 only those stored after the session was created."""
 
 
 def released(connection: Connection, waiting: Mapping[UUID, Waiting], *, since_start: bool = False) -> set[UUID]:
     """The sessions of `waiting` whose task's owner holds a subscription that the release rule gives the task's
     organization (module docstring); with `since_start` one stored after the session was created. A few statements for
-    all of them, one while no owner holds such a record, none while no session takes one."""
-    asked = {session: item for session, item in waiting.items() if shared.FIRST_PROGRAM in item.kinds}
+    all of them, one while no owner holds a subscription that serves the session, none while no session takes one."""
+    asked = {session: item for session, item in waiting.items() if item.kinds & SUBSCRIPTION_KINDS}
     if not asked:
         return set()
     owners = [item.owner for item in asked.values()]
-    held = connection.execute(FURTHER, (list(asked), owners, since_start)).fetchall()
+    kinds = sorted({kind for item in asked.values() for kind in item.kinds & SUBSCRIPTION_KINDS})
+    rows = connection.execute(FURTHER, (list(asked), owners, kinds, since_start)).fetchall()
+    held = [(session, record) for session, record, kind in rows if kind in asked[session].kinds]
     if not held:
         return set()
     known = settings.access()

@@ -16,6 +16,7 @@ from agent_hub.scheduler import settings
 from agent_hub.sessions import model_kinds
 from agent_hub.subscriptions import shared
 from agent_hub.subscriptions.shared import FIRST_PROGRAM, Release
+from tests.platform.kind_cases import KINDS, each_kind
 
 UNPINNED, PINNED = model_kinds.REASONS
 FIRST = set(model_kinds.FIRST_KINDS)
@@ -100,10 +101,10 @@ FIRST_ONLY = frozenset({FIRST_PROGRAM})
 
 
 class _Records:
-    """A connection whose owners hold `held`: each session with a record of its task's owner."""
+    """A connection whose owners hold `held`: each session with a record of its task's owner, of the kind `kind`."""
 
-    def __init__(self, *held: tuple[UUID, UUID]) -> None:
-        self.held = list(held)
+    def __init__(self, *held: tuple[UUID, UUID], kind: str = FIRST_PROGRAM) -> None:
+        self.held = [(session, record, kind) for session, record in held]
         self.asked: list[tuple[Any, ...]] = []
 
     def execute(self, statement: str, params: tuple[Any, ...]) -> Any:
@@ -141,19 +142,35 @@ def _waiting(org: str = ORG, kinds: frozenset[str] = FIRST_ONLY) -> model_kinds.
     return model_kinds.Waiting(UUID(org), OWNER, kinds)
 
 
+@each_kind()
 @pytest.mark.parametrize("since_start", [False, True])
 def test_a_further_subscription_counts_only_where_the_release_rule_gives_it(
-    monkeypatch: pytest.MonkeyPatch, since_start: bool
+    monkeypatch: pytest.MonkeyPatch, since_start: bool, subscription_kind: str
 ) -> None:
     """Named, through the operator's pool, only to another organization, to nobody: the rule is read once for all."""
     named, pooled, elsewhere, nobody = (uuid4() for _ in range(4))
     rule = _rule(monkeypatch, _release(named, ORG), _release(pooled, pooled=(POOLED,)), _release(elsewhere, ELSEWHERE))
     held = [(session, session) for session in (named, pooled, elsewhere, nobody)]
-    connection: Any = _Records((named, nobody), *held)
-    waiting = {named: _waiting(), pooled: _waiting(POOLED), elsewhere: _waiting(), nobody: _waiting()}
+    connection: Any = _Records((named, nobody), *held, kind=subscription_kind)
+    kinds = frozenset({subscription_kind})
+    waiting = {session: _waiting(POOLED if session == pooled else ORG, kinds) for session, _record in held}
     assert model_kinds.released(connection, waiting, since_start=since_start) == {named, pooled}
     assert rule == [(sorted([ORG, POOLED]), "verified")]
-    assert connection.asked == [(list(waiting), [OWNER] * 4, since_start)]
+    assert connection.asked == [(list(waiting), [OWNER] * 4, [subscription_kind], since_start)]
+
+
+@each_kind()
+def test_a_released_subscription_of_another_kind_does_not_serve_the_session(
+    monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """Two sessions of one owner, each pinned to another kind: a record serves only the session of its kind."""
+    session, other, record = (uuid4() for _ in range(3))
+    _rule(monkeypatch, _release(record, ORG))
+    connection: Any = _Records((session, record), (other, record), kind=subscription_kind)
+    rest = frozenset(KINDS) - {subscription_kind}
+    waiting = {session: _waiting(kinds=frozenset({subscription_kind})), other: _waiting(kinds=rest)}
+    assert model_kinds.released(connection, waiting) == {session}
+    assert connection.asked == [([session, other], [OWNER] * 2, sorted(KINDS), False)]
 
 
 @pytest.mark.parametrize("admin_on", [True, False])
@@ -175,12 +192,15 @@ def test_before_the_first_binding_no_pool_and_no_admin_organization_counts(monke
     assert rule == [([ORG], None)]
 
 
-def test_the_rule_is_read_only_for_a_record_it_may_release(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A session no first-program subscription serves reads nothing, an owner without one only that."""
+@each_kind()
+def test_the_rule_is_read_only_for_a_record_it_may_release(
+    monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """A session no subscription serves reads nothing, an owner without one only that."""
     rule = _rule(monkeypatch)
     connection: Any = _Records()
-    others = [frozenset({kind}) for kind in model_kinds.MODEL_KINDS if kind != FIRST_PROGRAM]
+    others = [frozenset({kind}) for kind in model_kinds.MODEL_KINDS if kind not in KINDS]
     assert model_kinds.released(connection, {uuid4(): _waiting(kinds=kinds) for kinds in others}) == set()
     assert connection.asked == []
-    assert model_kinds.released(connection, {uuid4(): _waiting()}) == set()
+    assert model_kinds.released(connection, {uuid4(): _waiting(kinds=frozenset({subscription_kind}))}) == set()
     assert (len(connection.asked), rule) == (1, [])
