@@ -13,7 +13,6 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub import features
 from agent_hub.automerge import conditions
 from agent_hub.coordinator import finish, machine, texts
 from agent_hub.coordinator.machine import Facts, State
@@ -33,10 +32,7 @@ HOUR = machine.HUB_WAIT
 DONE = State(step="done", repo=REPO, number=7, head=HEAD, since=NOW, closed_head=True)
 
 
-@pytest.fixture
-def switches() -> features.Switches | None:
-    """Every feature on, `hub_leads_pulls` too (`tests/platform/feature_switches.py`)."""
-    return None
+pytestmark = pytest.mark.usefixtures("leads")
 
 
 hands_over = rows.hands_over

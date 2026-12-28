@@ -21,6 +21,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.modes import device_state
 from tests.platform import feature_switches
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_coordinator import _now, _on, _session
 from tests.platform.hub.coordinator.test_coordinator_timing import BOUND_S, CALLS, LINKS, _timed
 from tests.platform.hub.operations.support import Ops
@@ -167,6 +168,7 @@ def test_the_hand_back_ordered_again_stays_below_100_ms(
     tables = ("pr_involvement", "core_pull_task", "core_repo", "core_pull", "task_mode", "pr_link", "operation")
     quiet(migrated_db, *(f"hub.{table}" for table in tables))
     # past the wait of a job nobody works on, but below `machine.CHECKS_WAIT`, so the reads of the task's work run too
+    lead(ops.desk)  # the hub leads the pull requests of the workgroup: the hand-backs it orders again
     pool, task_id, before = ops.hub.pool, UUID(task), _now(ops)
     now, on = before + timedelta(hours=3), feature_switches.without()
     with transaction(pool) as connection:

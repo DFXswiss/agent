@@ -1516,10 +1516,10 @@ def hand_backs(
     link names it - and drops out once its link has an outcome or the hub keeps it closed (`_held_backs` keeps one whose
     job may still run).
 
-    While the hub leads the pull requests of the task's workgroup (`leads`, `hubleads`; ADR-3398) a hand-back lasts only as long as the machine cannot drive the pull request: once it
-    can (`_DRIVABLE`: the reader read it, its repository is coordinated or a link ties it), every place of it drops out
-    here, and the next pass drives it as every other one. One that stays is ordered again when nobody works on it
-    (`_offered_back`).
+    While the hub leads the pull requests of the task's workgroup (`leads`, `hubleads`; ADR-3398) a hand-back lasts
+    only as long as the machine cannot drive the pull request: once it can (`_DRIVABLE`: the reader read it, its
+    repository is coordinated or a link ties it), every place of it drops out here, and the next pass drives it as every
+    other one. One that stays is ordered again when nobody works on it (`_offered_back`).
 
     One pull request gets one job, whatever the order its places come in (the task's rows of it may lie under several
     key epochs, each its own place), decided in three steps from one view of the pass:

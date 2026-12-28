@@ -10,8 +10,8 @@ jobs too (ADR-3486), for sessions whose turn runs, also when the report comes on
 beside `HISTORY` transitions of each session (`store._TRANSITIONS`). `delivered` is measured from an undelivered job
 each time: the reset sets it undelivered again outside the timer. The reason of `start` is measured per statement and
 per decision of the sweep (its own test), and so are the statements and the decision of a task with several open pull
-requests (the addendum's own test) and the closing record a pass writes, the enrolment of `hub_leads_pulls` and what a
-hub that leads reads (their own tests)."""
+requests (the addendum's own test) and the closing record a pass writes, the enrolment of the workgroups that lead
+their pull requests (`hub.wg_hub_leads`) and what a hub that leads reads (their own tests)."""
 
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ from agent_hub.prflow.facts import time_limited
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
@@ -625,9 +626,11 @@ def test_the_closing_record_of_a_pass_stays_below_100_ms(
 def test_the_enrolment_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The hub leads every pull request (switch `hub_leads_pulls`, `agent_hub.coordinator.enrol`): the statement that
-    finds the tasks to lead beside `LINKS` links and `LINKS` closed pull requests of other tasks and `JOBS` open ones
-    whose task has the mode, and the whole transaction that switches it on for one task, each in every one of `CALLS`
+    """The hub leads every pull request of a workgroup whose setting is on (`hub.wg_hub_leads`,
+    `agent_hub.coordinator.enrol`): the statement that finds the tasks to lead beside `LINKS` links and `LINKS` closed
+    pull requests of other tasks and `JOBS` open ones whose task has the mode - while no workgroup leads (every pass of
+    the sweep runs it), while `WORKGROUPS` other workgroups have a row, every second one on, and while the task's
+    workgroup leads - and the whole transaction that switches the mode on for one task, each in every one of `CALLS`
     calls. The mode is removed outside the timer before each measured switch-on."""
     _jobs(ops)
     task, _session_id = ops.session()
@@ -655,15 +658,30 @@ def test_the_enrolment_stays_below_100_ms(
         with transaction(pool) as connection:
             assert enrol.wanted(connection) == [task_id]
 
+    def nobody() -> None:
+        with transaction(pool) as connection:
+            assert enrol.wanted(connection) == []
+
     def switched() -> None:
         assert enrol._switch_on(context, task_id, mode, Effects())
 
     def removed() -> None:
         ops.desk.execute("DELETE FROM hub.task_mode WHERE task_id = %s", task)
 
+    _timed((("wanted (no workgroup leads)", nobody, lambda: None),))
+    owner.execute(
+        "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at)"
+        " SELECT gen_random_uuid(), %s, n %% 2 = 0, %s, now() FROM generate_series(1, %s) n",
+        (ops.desk.org, ops.desk.scene.admin.id, WORKGROUPS),
+    )
+    quiet(migrated_db, "hub.wg_hub_leads")
+    _timed((("wanted (other workgroups lead)", nobody, lambda: None),))
+    lead(ops.desk)
     _timed((("wanted", found, lambda: None), ("switch on", switched, removed)))
 
 
+WORKGROUPS = 10_000
+"""Other workgroups with the setting `hub.wg_hub_leads`, every second one on (the enrolment's timing test)."""
 RED = 30_000
 """Red check runs of other heads, orders of auto-fix for other pull requests and ended operations of other tasks beside
 the measured ones (the timing test of what a hub that leads reads)."""
@@ -683,8 +701,10 @@ def _read_links(pool: HubPool, task_id: UUID) -> None:
 def test_what_a_hub_that_leads_reads_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    """The statements of `hub_leads_pulls` the machine runs for each pull request (`store._led`) and auto-fix asks
-    before each order (`store.leading`), each in every one of `CALLS` calls: beside `LINKS` links and `LINKS` pull
+    """The statements of a hub that leads the pull requests of the workgroup (`hub.wg_hub_leads`) the machine runs for
+    each pull request (`store._led`) and auto-fix asks before each order (`store.leading`), and the mode's row of a
+    decision that reads the setting (`store.STEP_ROW`), each in every one of `CALLS` calls, `leading` and `STEP_ROW`
+    also once the workgroup leads no longer: beside `LINKS` links and `LINKS` pull
     requests of other tasks, `RED` red check runs of other heads and `RED_OF_HEAD` of the measured one, `RED` orders of
     auto-fix for other pull requests and 200 earlier ones of the measured one, `RED` ended operations of other tasks and
     `OPERATIONS` of the measured one with as many pushes, and `JOBS` other tasks in the mode; the measured task keeps
@@ -752,14 +772,25 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
     kept = {store.key_of(REPO, 100 + n): {"repo": REPO, "number": 100 + n, "head": f"{n:040x}"} for n in range(KEPT)}
     own = {"repo": REPO, "number": NUMBER, "head": HEAD, "step": "review_1", store.OTHERS: kept}
     ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(own), task)
+    lead(ops.desk)
     tables = ("core_pull_task", "core_repo", "core_pull", "task_mode", "core_check", "pr_fix", "operation", "task")
-    quiet(migrated_db, *(f"hub.{table}" for table in tables))
+    quiet(migrated_db, *(f"hub.{table}" for table in (*tables, "wg_hub_leads")))
     pool, task_id, repo_id = ops.hub.pool, UUID(task), UUID(repo)
     built = {"check_details": {"time_limit": list(range(1, RED_OF_HEAD + 1)), "helpers": []}}
 
     def leading() -> None:
         with transaction(pool) as connection:
             assert store.leading(connection, task_id, pull_id)
+
+    def led_not() -> None:
+        with transaction(pool) as connection:
+            assert not store.leading(connection, task_id, pull_id)
+
+    def step_row(leads: bool) -> None:
+        with transaction(pool) as connection:
+            row = connection.execute(store.STEP_ROW, (task_id, store.MODE)).fetchone()
+        assert row is not None
+        assert row[7] is leads
 
     def limited() -> None:
         with transaction(pool) as connection:
@@ -796,5 +827,13 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
             ("working_of and work_on", worked, unchanged),
             ("the links of what the task's reviews read", partial(_read_links, pool, task_id), unchanged),
             ("the task's pull request (_PULL, one task alone)", pulls, unchanged),
+            ("the mode's row with the setting (STEP_ROW)", partial(step_row, True), unchanged),
+        )
+    )
+    lead(ops.desk, enabled=False)
+    _timed(
+        (
+            ("leading (the workgroup leads no longer)", led_not, unchanged),
+            ("STEP_ROW (the workgroup leads no longer)", partial(step_row, False), unchanged),
         )
     )

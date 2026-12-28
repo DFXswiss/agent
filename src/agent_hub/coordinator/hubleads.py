@@ -10,8 +10,8 @@ switched on already stays on until a person switches it off.
 - `answer`, `GET /v1/workgroups/{wg}/hub-leads` (`wg:read`): `{enabled, set_by, set_at}`, without a row false, null
   and null.
 - `put`, `PUT /v1/workgroups/{wg}/hub-leads` (an admin of the organization, never on an archived workgroup, never an
-  agent that acts as a session: `403 mode_needs_instruction`, `agent_hub.coordinator.routes`): a new value is written and audited
-  `workgroup.hub_leads {enabled}` with the workgroup as its target; the same value again writes nothing
+  agent that acts as a session: `403 mode_needs_instruction`, `agent_hub.coordinator.routes`): a new value is written
+  and audited `workgroup.hub_leads {enabled}` with the workgroup as its target; the same value again writes nothing
   (`unchanged`), and off without a row is the same value. Switching off keeps the row (rule E-66), and its history
   keeps every earlier value (`hub.keep_row`).
 - `on`: the SQL condition that the setting of a workgroup is on, which every reader puts into a statement it runs

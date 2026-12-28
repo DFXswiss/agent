@@ -109,6 +109,17 @@ def lead(owner: psycopg.Connection[Any], scene: Scene) -> None:
     )
 
 
+def led(owner: psycopg.Connection[Any], scene: Scene, *, enabled: bool = True) -> None:
+    """The scene's task is responsible for the pull request, and its workgroup leads its pull requests (`enabled`) or
+    not (`hub.wg_hub_leads`, `store.Pull.leads`)."""
+    owner.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE repo_id = %s", (scene.task, scene.repo))
+    owner.execute(
+        "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, %s, %s, now())"
+        " ON CONFLICT (wg_id) DO UPDATE SET enabled = EXCLUDED.enabled",
+        (scene.wg, scene.org, enabled, uuid7()),
+    )
+
+
 def _passes(
     pool: Pool, begin: datetime, monkeypatch: pytest.MonkeyPatch, dispatcher: Dispatching, *, first: int, last: int
 ) -> dict[UUID, int]:
@@ -347,6 +358,28 @@ def _pull(owner: psycopg.Connection[Any], scene: Scene) -> store.Pull:
     return pull
 
 
+def test_a_pull_request_is_led_only_while_the_workgroup_of_its_responsible_task_leads(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    """`store.Pull.leads` (the owner's order of 2026-12-28, `hub.wg_hub_leads`): the setting of the workgroup of the
+    pull request's responsible task; a pull request without a responsible task is not led, whatever any workgroup
+    says."""
+    scene = _scene(writer, owner, AGENT)
+    owner.execute("UPDATE hub.core_pull SET responsible_task = NULL WHERE repo_id = %s", (scene.repo,))
+    owner.execute(
+        "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, now())",
+        (scene.wg, scene.org, uuid7()),
+    )
+    assert _pull(owner, scene).leads is False  # no responsible task
+    led(owner, scene)
+    assert _pull(owner, scene).leads is True
+    led(owner, scene, enabled=False)
+    assert _pull(owner, scene).leads is False
+    led(owner, scene)
+    owner.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", (uuid7(), scene.task))
+    assert _pull(owner, scene).leads is False  # its task's workgroup has no row: off
+
+
 def test_the_kept_facts_answer_only_what_cannot_go_out_of_date(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
 ) -> None:
@@ -517,15 +550,15 @@ def test_a_run_its_time_limit_ended_is_started_exactly_once_more(
     monkeypatch: pytest.MonkeyPatch,
     repo: str,
 ) -> None:
-    """The start on kept facts and the second start after a time limit (`plan.TIME_LIMIT`, switch `hub_leads_pulls`)
-    together: the second start waits while the facts are out of date instead of being spent as stale, goes out once with
-    the next fresh facts, and no later pass starts the head again, on fresh facts or on kept ones."""
-    on = features.Switches(
-        "local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION, features.HUB_LEADS_PULLS})
-    )
+    """The start on kept facts and the second start after a time limit (`plan.TIME_LIMIT`, while the workgroup of the
+    responsible task leads its pull requests, `hub.wg_hub_leads`) together: the second start waits while the facts are
+    out of date instead of being spent as stale, goes out once with the next fresh facts, and no later pass starts the
+    head again, on fresh facts or on kept ones."""
+    on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
     monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
     now = datetime.now(UTC)
     scene = _scene(writer, owner, repo)
+    led(owner, scene)
     _facts(owner, scene)
     decide(writer, review(scene, at=now), on, now=now)
     dispatcher = Dispatching(listed=LISTED)

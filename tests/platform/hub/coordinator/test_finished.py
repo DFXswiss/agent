@@ -12,7 +12,6 @@ from typing import Any, cast
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub import features
 from agent_hub.coordinator import machine
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -44,10 +43,7 @@ KEPT = {name: value for name, value in PASSING.items() if name not in ("head_key
 """The facts of a head on which every condition holds, as a build of the hub keeps them."""
 
 
-@pytest.fixture
-def switches() -> features.Switches | None:
-    """Every feature on, `hub_leads_pulls` too (`tests/platform/feature_switches.py`)."""
-    return None
+pytestmark = pytest.mark.usefixtures("leads")
 
 
 @pytest.fixture(autouse=True)
