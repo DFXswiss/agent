@@ -149,7 +149,7 @@ def walked(scene: Scene, user: str, asked: dict[str, Any], window: Window, limit
 def narrow(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every bound small and no time for a second step, so nearly every page ends before it is full."""
     bounds = {"PAGE_SECONDS": 0, "ENTRIES": 120, "ROWS": 40, "ROWS_MIN": 5, "RANGE_MIN": 3, "EDGE": 4}
-    for name, value in bounds.items():
+    for name, value in {**bounds, "PLACE": 10, "PLACES": 8}.items():
         monkeypatch.setattr(walk, name, value)
 
 
@@ -194,6 +194,47 @@ def test_a_page_takes_steps_until_its_time_has_passed(
     assert cursors
     monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
     assert walked(scene, watch.admin.id, asked, window, 200) == (expected, [])
+
+
+def test_the_first_step_is_small_and_a_task_is_searched_before_the_days(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The entries double from step to step up to their bound. A window is looked for by its days first, but with a
+    task or a session only after a step of theirs without a row."""
+    scene = Scene(watch, owner)
+    for name, value in {"FIRST_ENTRIES": 50, "ENTRIES": 200, "PAGE_SECONDS": 60}.items():
+        monkeypatch.setattr(walk, name, value)
+    steps, scan, jump = list[int | str](), walk.scan_statement, walk.jump_statement
+
+    def scanned(asked: walk.Asked, runs: list[walk.Run], at: int, entries: int) -> tuple[str, dict[str, Any]]:
+        steps.append(entries)
+        return scan(asked, runs, at, entries)
+
+    def jumped(asked: walk.Asked, at: int) -> tuple[str, dict[str, Any]]:
+        steps.append("days")
+        return jump(asked, at)
+
+    monkeypatch.setattr(walk, "scan_statement", scanned)
+    monkeypatch.setattr(walk, "jump_statement", jumped)
+    everything, *_others, before_all = scene.windows()
+
+    def taken(asked: dict[str, Any], window: Window) -> list[int | str]:
+        steps.clear()
+        walked(scene, watch.admin.id, asked, window, 200)
+        return steps.copy()
+
+    assert taken({"actor": UUID(watch.admin.id)}, everything)[:3] == [50, 100, 200]
+    task, session = scene.tasks[0]
+    assert taken({"task": UUID(task)}, before_all) == [50, "days"]
+    assert taken({"session": UUID(session)}, before_all) == [50, "days"]
+    assert taken({"actor": UUID(watch.admin.id)}, before_all) == ["days"]
+
+
+def test_a_step_reads_rows_of_a_few_places_of_the_table() -> None:
+    near, far = list(range(5000, 0, -1)), [n * walk.PLACE for n in range(400, 0, -1)]
+    assert [walk._reads(found, 201) for found in (near, near[:7], far, [])] == [201, 7, walk.PLACES, 0]
+    whole = [(0, 1000, 400, far[-1], far)]
+    assert walk._merged(whole, 201) == (far[walk.PLACES - 1], far[: walk.PLACES])
 
 
 def _spread(scene: Scene, table: list[tuple[Any, ...]]) -> set[int]:
@@ -332,7 +373,7 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
                 assert {name for name, _read in found} <= {index, "audit_pkey"}, (analyzed, mode, found)
                 assert sum(read for _name, read in found) <= 3, (analyzed, mode, found)
                 for at in (SEQ_MAX, BASE + 20_000):
-                    statement = walk.scan_statement(asked, walk.runs_of(asked, ranges), at)
+                    statement = walk.scan_statement(asked, walk.runs_of(asked, ranges), at, walk.ENTRIES)
                     for index, read in explained(walk.PINNED, statement, mode):
                         assert read <= walk.ENTRIES, (analyzed, mode, index, read)
                         named.add(index)
