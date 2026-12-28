@@ -1263,7 +1263,8 @@ describe('the open deploy requests at the head of "Waiting for me" (ADR-849 sect
   it('lists them first and counts them as entries, so the list does not say nothing waits', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/orgs/${t.org}/attention`, () => ({ items: [], next_before: null }));
-    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({ items: [deployItem(t.wg)], next_before: null }));
+    const answer = { items: [deployItem(t.wg)], next_before: null, total: 1 };
+    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => answer);
     mount(t, 'en', '?situation=mine&filters=1');
     const row = await screen.findByTestId('tasks.situation.deploys.list.item');
     expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', deployItem(t.wg).link);

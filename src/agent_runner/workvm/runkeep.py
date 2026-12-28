@@ -28,11 +28,12 @@ One more is named by an attempt instead of an operation, since its operation is 
 
 Every file is sealed with the task's key and named by the task, so the task's wipe removes it and no copy opens
 afterwards (`taskwipe`, `sealfile`); the hub gets none. A file of an operation goes once that is not `executing` any
-more (`Folder.sweep`). Keeping is help, never a condition: a file that cannot be written or read is logged and the run
-goes on without it."""
+more (`Folder.sweep`). Keeping is help, never a condition: a file that cannot be written, or not be read a few times
+(`_again`), is logged and the run goes on without it."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
@@ -58,6 +59,9 @@ PLACED = "placed"
 PART = ".part"
 _NAME_RE = re.compile(r"^[0-9a-f-]{36}\.([0-9a-f-]{36})\.(?:workspace|snapshot|begun|tail|result|lost)(?:\.part)?$")
 _PLACED_RE = re.compile(r"^([0-9a-f-]{36})\.([0-9a-f-]{36})\.placed(?:\.part)?$")
+AGAIN_SECONDS = (0.1, 0.4, 1.5)
+"""The pauses before a read that failed is tried again (`_again`): a passing failure, for example `EMFILE` right after a
+start, loses no run, and a disk that stays broken holds the others for no more than their sum."""
 
 
 def _names(root: Path, wanted: re.Pattern[str] = _NAME_RE) -> list[str]:
@@ -84,6 +88,15 @@ def _read(source: Path, task_id: str) -> bytes | None:
         return sealfile.read_bytes(source, sealfile.task_seal(task_id))
     except FileNotFoundError:
         return None
+
+
+async def _again[T](read: Callable[..., T], *args: Any) -> T:
+    """`read(*args)` in the pool, tried again after each pause of `AGAIN_SECONDS`; the last failure is raised."""
+    for pause in AGAIN_SECONDS:
+        with contextlib.suppress(OSError):
+            return await bulkio.run(read, *args)
+        await asyncio.sleep(pause)
+    return await bulkio.run(read, *args)
 
 
 def _remove(root: Path, names: Sequence[str]) -> None:
@@ -166,7 +179,7 @@ class Folder:
     async def get(self, kind: str, task_id: str, operation_id: str) -> dict[str, Any] | None:
         """The kept record of the operation, None without one."""
         try:
-            data = await bulkio.run(_read, self.path(task_id, operation_id, kind), task_id)
+            data = await _again(_read, self.path(task_id, operation_id, kind), task_id)
             found = None if data is None else json.loads(data)
         except (OSError, RunnerError, CryptoError, ValueError) as error:
             self._failed(kind, operation_id, error)
@@ -183,7 +196,7 @@ class Folder:
             return []
 
     async def _attempts(self) -> list[tuple[str, str]]:
-        names = await bulkio.run(_names, self.directory, _PLACED_RE)
+        names = await _again(_names, self.directory, _PLACED_RE)
         return sorted({(found.group(1), found.group(2)) for name in names if (found := _PLACED_RE.fullmatch(name))})
 
     async def retire(self, placement_id: str) -> bool:

@@ -52,6 +52,7 @@ import {
   unpairPlan,
 } from '../../../core/org/devices';
 import { keyRing } from '../../../core/org/batch';
+import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
 import { pullOnce } from '../../../core/tasks/pull';
 import { Card } from '../../calm/Card';
 import { Info } from '../../calm/Info';
@@ -332,7 +333,10 @@ export function DevicesScreen() {
   const monitoring = useMonitoringData();
   const ready = state !== null;
   useEffect(() => {
-    if (ready) pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
+    if (!ready) return;
+    pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
+    // an admin's client labels the devices without a label here, once per org and sign-in
+    void labelUnnamedDevicesOnce(app.tasks, org);
   }, [app, org, ready]);
   // the platform log is verified by the log job of an org; a fresh session may not have run it yet
   const platformMissing = ready && verified === null;

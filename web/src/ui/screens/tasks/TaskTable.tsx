@@ -484,9 +484,11 @@ export function TaskTable({
       void loadTaskFields(app.tasks, view.merged);
     }
   }, [app, columns, groupedBySealed, readsFields, view.merged]);
+  // the first rows of a landing page (`limit`) ask the hub for those alone (ADR-796), a full list for its pages
+  const pageRows = limit ?? PAGE_SIZE;
   useEffect(() => {
-    void loadOverview(app.tasks, lists, state);
-  }, [app, lists, state]);
+    void loadOverview(app.tasks, lists, state, false, pageRows);
+  }, [app, lists, state, pageRows]);
   // a list by overview of the open tasks, and "My tasks", load again when a row of their workgroups appears or changes
   // its state, status, urgency or person (a row does not carry its attention record, and whose task it is the hub
   // decides for the reader, so the store cannot move it between such lists itself; ADR-108, `hubDecides`)
@@ -499,9 +501,9 @@ export function TaskTable({
   useEffect(() => {
     if (signature === seen.current) return;
     seen.current = signature;
-    void loadOverview(app.tasks, lists, state, true);
-  }, [app, lists, state, signature]);
-  useLiveReload(app.store, () => void loadOverview(app.tasks, query.wgs, query.state, true));
+    void loadOverview(app.tasks, lists, state, true, pageRows);
+  }, [app, lists, state, signature, pageRows]);
+  useLiveReload(app.store, () => void loadOverview(app.tasks, query.wgs, query.state, true, pageRows));
   const filtering = clientFiltered(query);
   const scan = useSearchScan(app.tasks, query, view, filtering);
   const unnamed = t('tasks.wg.unnamed');
@@ -579,7 +581,7 @@ export function TaskTable({
           <button
             type="button"
             className="min-h-11 underline"
-            onClick={() => void loadOverview(app.tasks, view.failed, query.state)}
+            onClick={() => void loadOverview(app.tasks, view.failed, query.state, false, pageRows)}
           >
             {t('tasks.reload')}
           </button>
