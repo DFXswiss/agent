@@ -422,6 +422,7 @@ The sub-pages built here:
 - Landing page: `/subscriptions/manage`
   - Sub-page: `/subscriptions/manage/all`
   - What it is: the full list of the user's subscriptions (search, order, filters by use and state)
+    Amended 2026-12-27: it holds the subscriptions of both providers, with a third filter by provider
 - Landing page: `/platform/fleet`
   - Sub-page: `/platform/fleet/all`
   - What it is: the full list of the devices (search, order, filters by state, kind and "needs attention")
@@ -689,6 +690,7 @@ That is an exception to C6 for these two charts on this one page, as on "My subs
 Every other criterion of the page stays, the height of C2 at both sizes included: the volume check measures it with the charts drawn.
 The chart of one device on its page `/platform/fleet/:device` has no exception: it stays closed until asked for (C6).
 
+## Consequences
 
 - A person who opens a page sees its answer within one and a half screens; the long list is one click away and has a
   search.

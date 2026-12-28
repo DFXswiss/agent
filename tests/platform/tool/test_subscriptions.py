@@ -331,10 +331,15 @@ def test_the_address_write_names_the_version_of_the_opened_header_never_the_newe
         lambda _account, _opener, _record, email, orgs: ([_written(org, email) for org in orgs], {}),
     )
     found = subaddresses.store(opened_account, type("Args", (), {"org": None})(), None)
-    assert found["written"] == [{"id": newer, "orgs": [ORG]}, {"id": first, "orgs": [ORG]}]
+    assert found["written"] == [{"id": rid, "provider": "claude", "orgs": [ORG]} for rid in (newer, first)]
     # the record that does not verify is never written
     assert found["skipped"] == [
-        {"id": stranger, "reason": "unreadable", "next": subaddresses.STEPS["unreadable"]},
+        {
+            "id": stranger,
+            "provider": "claude",
+            "reason": "unreadable",
+            "next": subaddresses.STEPS["unreadable"],
+        },
     ]
     assert puts == [
         (newer, {"version": 3, "sig": newer_record["sig"], "addresses": [_written(ORG, "team@example.com")]}),
@@ -1037,6 +1042,33 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     for broken in ({"period": "week"}, {"period": "week", "subscriptions": [{"subscription_id": own}]}):
         state_of(hub).usage = broken
         assert tool.run("subscriptions", "usage", "--period", "week")[1]["reason"] == "response_invalid"
+
+
+def test_usage_names_the_provider_the_hub_names_and_null_for_an_older_hub(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-1882: every entry and every subscription of a person has `provider`; null when the hub names none."""
+    span = {"since": "2026-11-26T10:00:00.000Z", "until": "2026-11-26T13:00:00.000Z"}
+    named, silent = uuid7(), uuid7()
+    row: Json = {"owner_id": uuid7(), "primary": False, "own": False, **span, "measured": None, "total": None}
+    row["people"] = []
+    uses = [{"subscription_id": named, "provider": "openai"}, {"subscription_id": silent}]
+    state_of(hub).usage = {
+        "period": "week",
+        "subscriptions": [
+            {**row, "subscription_id": named, "provider": "openai"},
+            {**row, "subscription_id": silent},
+        ],
+        "people": [{"user_id": account.id, "subscriptions": uses}, {"user_id": uuid7()}],
+    }
+    code, found = tool.run("subscriptions", "usage", "--period", "week")
+    assert code == 0, found
+    assert {item["subscription_id"]: item["provider"] for item in found["subscriptions"]} == {
+        named: "openai",
+        silent: None,
+    }
+    assert [use["provider"] for use in found["people"][0]["subscriptions"]] == ["openai", None]
+    assert "subscriptions" not in found["people"][1]  # an answer without them gets none
 
 
 RANGE = ("subscriptions", "usage", "--period", "range", "--since", "2026-11-01T00:00:00.000Z")

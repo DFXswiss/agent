@@ -21,6 +21,11 @@ name: Auto Release PR
 # (`actions: write`), and whose run judges the pull request's head by the facts GitHub has then. The check's result
 # stands on the head before anybody marks the draft ready for review, which starts no further run. A dispatch that fails
 # fails this run, which names how to start the check by hand.
+#
+# On a push to develop the job then posts the commit status `light checks of develop` as `pending` on the pushed commit,
+# the head of the release pull request develop -> staging (ADR-957, addendum "Every head of develop gets its light
+# result"). Only the finished run of platform-pr-check.yml for that commit replaces it, so a light run that is missing,
+# waiting or cancelled shows on the release pull request as not passed instead of not at all. No ruleset requires it.
 on:
   push:
     branches: [develop, staging]
@@ -41,6 +46,12 @@ jobs:
     # Release pull requests develop -> staging -> main: only here, never in a fork (ADR-061).
     if: github.repository == 'DFXswiss/agent'
     runs-on: ubuntu-latest
+    # statuses: the light checks of a head of develop, `pending` until their run ended (the last step)
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: write
+      statuses: write
     # the job takes seconds; the wait for a runner and for the run before it in the group is not counted here
     timeout-minutes: 1
     env:
@@ -147,3 +158,33 @@ jobs:
             echo "::error::The release step failed for:$failed (see above)"
             exit 1
           fi
+
+      # After the release pull requests, so they still open within seconds, and also when that step failed. The job
+      # `check` of platform-pr-check.yml posts the result over it; a status that is there already stays, so a later run
+      # of this workflow never opens a finished result again.
+      - name: Show the light checks of this head of develop as open
+        if: always() && github.ref == 'refs/heads/develop'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          CONTEXT: light checks of develop
+        run: |
+          set -euo pipefail
+          for try in 1 2 3; do
+            if known=$(gh api "repos/$REPO/commits/$SHA/statuses?per_page=100" \
+              --jq '[.[] | select(.context == env.CONTEXT)] | length'); then
+              if [ "$known" != 0 ]; then
+                echo "$SHA has the status '$CONTEXT' already"
+                exit 0
+              fi
+              if gh api -X POST "repos/$REPO/statuses/$SHA" -f state=pending -f context="$CONTEXT" \
+                -f description="no finished run of platform-pr-check for this commit yet" \
+                -f target_url="$GITHUB_SERVER_URL/$REPO/actions/workflows/platform-pr-check.yml" > /dev/null; then
+                exit 0
+              fi
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          echo "::error::the commit status '$CONTEXT' (pending) was not posted on $SHA"
+          exit 1

@@ -255,3 +255,21 @@ def test_the_refusal_comes_after_the_rights_and_before_the_limits_and_the_slot(o
 )
 def test_the_rule(op_type: str, label_ci: labels.LabelFacts | None, refused: bool) -> None:
     assert labels.refused(op_type, label_ci) is refused
+
+
+@pytest.mark.parametrize("op_type", [*LABEL_TYPES, "web.request"])
+def test_a_label_that_names_who_waits_for_whom_is_refused(ops: Ops, op_type: str) -> None:
+    """DFXswiss/agent#3240, `waits-for:owner-login` (#3317): refused whatever the facts of `ci` say, also after a
+    defect-free Review 1, and recorded as every refusal."""
+    _task, session = ops.session()
+    for others in (facts(requested=False, present=None, review1=None), facts(present=True, review1=True)):
+        operation, answer = decide(ops, session, op_type, {**others, "person": True})
+        assert answer == {"state": "rejected", "error_code": "label_forbidden"}
+        assert ops.operation(operation)[:2] == ("rejected", "label_forbidden")
+
+
+def test_labels_that_name_no_person_are_taken(ops: Ops) -> None:
+    _task, session = ops.session()
+    for op_type in LABEL_TYPES:
+        named = {**facts(requested=False, present=None, review1=None), "person": False}
+        assert decide(ops, session, op_type, named)[1] == {"state": "accepted"}, op_type

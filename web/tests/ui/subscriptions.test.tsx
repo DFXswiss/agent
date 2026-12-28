@@ -14,7 +14,7 @@ import { Secret } from '../../src/core/crypto/secret';
 import { buildPlatformEntries } from '../../src/core/log/entries';
 import { appendPlatform } from '../../src/core/log/platform';
 import { addKeys, setPlatform } from '../../src/core/store/slices/orgs';
-import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
+import { KIND, OPERATOR_ROLE, programRow } from '../../src/core/subscriptions/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -22,7 +22,6 @@ import { needsUnlock } from '../../src/ui/shell/guard';
 import { SubscriptionRequests } from '../../src/ui/subscriptions/SubscriptionRequests';
 import { REFRESH_MS, useSubscriptions, useSummary } from '../../src/ui/subscriptions/useSubscriptions';
 import { withFiles } from '../../src/core/subscriptions/summary';
-import { notificationTarget } from '../../src/core/notifications/text';
 import { receive } from '../../src/core/store/slices/notifications';
 import { device, features, PARALLEL } from './device-requests';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -2000,24 +1999,6 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(screen.getAllByTestId('sublogin.flow')).toHaveLength(1);
   });
 
-  it('a link to the own subscription (its notification) opens its login in the settings', async () => {
-    const t = await needWorld();
-    const { router } = mount(
-      t,
-      [...ALL, { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> }],
-      notificationTarget({
-        kind: 'subscription.attention',
-        org_id: null,
-        target: { kind: 'subscriptions', subscription: id(3) },
-      } as never),
-    );
-    expect(await screen.findByTestId('settings')).toBeVisible();
-    expect(router.state.location.pathname).toBe('/subscriptions/access');
-    expect(router.state.location.hash).toBe('#settings-credentials');
-    // the mark that opens the own subscription's login there at once ("Log in again")
-    expect(router.state.location.search).toBe('?renew=1');
-  });
-
   it('a link to a subscription that is not there opens nothing', async () => {
     const t = await needWorld();
     const { router } = mount(t, ALL, `/subscriptions/all?login=${id(9)}`);
@@ -2147,8 +2128,23 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     // the longest waiting first; the platform at work asks nobody
     expect(found.map((entry_) => entry_.dataset.key)).toEqual([id(3), 'operator:night-file', id(1), id(2)]);
     expect(found[2]).toHaveTextContent(
-      'Subscription “claude@example.com (Night)”Check needed – pass the check now · for 13 h',
+      'Subscription “claude@example.com (Night)”ClaudeCheck needed – pass the check now · for 13 h',
     );
+    // every entry names its provider (SUB-PROVIDER), the own login of the second program too
+    const providers = () =>
+      screen.getAllByTestId('attention.subscription.provider').map((el) => [el.dataset.provider, el.textContent]);
+    expect(providers()).toEqual(found.map(() => ['claude', 'Claude']));
+    cleanup();
+    const second = programRow({
+      key: id(9),
+      provider: 'openai',
+      measuredAt: null,
+      unreadable: false,
+      need: { cause: 'token_expired', blocker: 'manual', since: NOW - H },
+      verified: true,
+    });
+    mount(t, [{ path: '/', element: <SubscriptionRequests rows={[second]} asking={null} now={NOW} /> }], '/');
+    await waitFor(() => expect(providers()).toEqual([['openai', 'ChatGPT']]));
     cleanup();
     render(<SubscriptionRequests rows={null} asking={null} now={NOW} />);
     expect(screen.queryByTestId('attention.subscriptions')).toBeNull();

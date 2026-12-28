@@ -25,9 +25,10 @@ from agent_hub.urgency import rule, store
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further
 from tests.platform.hub.urgency.support import (
+    PROGRAMS,
     Figures,
     audits,
-    figure_at,
+    figures_of,
     holds,
     now,
     recorded,
@@ -36,14 +37,15 @@ from tests.platform.hub.urgency.support import (
 )
 
 
-def test_a_hold_is_written_audited_and_logged_once(keys: Keys, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize("variant", rule.VARIANTS)
+def test_a_hold_is_written_audited_and_logged_once(keys: Keys, caplog: pytest.LogCaptureFixture, variant: str) -> None:
     task, session = started(keys)
-    found = subject(keys, session, task, urgency="high", fable=True)
+    found = subject(keys, session, task, urgency="high", **PROGRAMS[variant])
     with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
         verdict = recorded(keys, found, 2.979)
     assert verdict.hold
     [row] = holds(keys, session)
-    assert row[:3] == ("high", 3.0, "fable")
+    assert row[:3] == ("high", 3.0, variant)
     assert row[3] == pytest.approx(2.979)
     assert row[4:] == (found.now, None, None, None)
     assert audits(keys, session) == [
@@ -52,10 +54,11 @@ def test_a_hold_is_written_audited_and_logged_once(keys: Keys, caplog: pytest.Lo
             "hub",
             task,
             session,
-            {"urgency": "high", "threshold": 3, "variant": "fable", "free_percent": "2.97"},
+            {"urgency": "high", "threshold": 3, "variant": variant, "free_percent": "2.97"},
         )
     ]
-    assert f"urgency.held session={session} task={task} urgency=high threshold=3 variant=fable free=2.97" in caplog.text
+    line = f"urgency.held session={session} task={task} urgency=high threshold=3 variant={variant} free=2.97"
+    assert line in caplog.text
     # judged again while it holds: nothing new
     assert recorded(keys, found, 1.0).hold
     assert len(holds(keys, session)) == 1
@@ -64,7 +67,7 @@ def test_a_hold_is_written_audited_and_logged_once(keys: Keys, caplog: pytest.Lo
         opened = store.open_hold(connection, session)
     assert opened is not None
     assert (opened.session_id, opened.task_id, opened.org_id) == (UUID(session), UUID(task), UUID(keys.org))
-    assert (opened.urgency, opened.variant) == ("high", "fable")
+    assert (opened.urgency, opened.variant) == ("high", variant)
     assert opened.held_at == opened.measured_at == found.now
 
 
@@ -140,7 +143,9 @@ def test_a_figure_in_the_audit_is_cut_off_text(value: float, text: str) -> None:
 
 def test_the_audit_details_fit_their_schemas() -> None:
     held = {"urgency": "normal", "threshold": 6, "variant": "general", "free_percent": "5.97"}
-    assert detail_violation("session.urgency_held", held) is None
+    for variant in rule.VARIANTS:
+        assert detail_violation("session.urgency_held", {**held, "variant": variant}) is None
+    assert detail_violation("session.urgency_held", {**held, "variant": "other"}) == "variant"
     assert detail_violation("session.urgency_held", {**held, "urgency": "urgent"}) == "urgency"
     assert detail_violation("session.urgency_held", {**held, "free_percent": 5.97}) == "free_percent"
     released = {"cause": "ended", "free_percent": None, "held_seconds": 3}
@@ -294,21 +299,20 @@ def _computing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rule, "org_figures", computed)
 
 
-def _keep(keys: Keys, general: float | None, fable: float | None, at: Any) -> None:
-    """A pass of the job that kept the organization's figures of both variants, measured and computed at `at`
-    (`store.keep_figures`; None: no figure)."""
-    first = None if general is None else figure_at(general, at)
-    second = None if fable is None else figure_at(fable, at)
+def _keep(keys: Keys, at: Any, **free: float | None) -> None:
+    """A pass of the job that kept the organization's figures by variant, measured and computed at `at`
+    (`store.keep_figures`; a variant not named: no figure)."""
     with keys.hub.pool.connection() as connection, connection.transaction():
-        store.keep_figures(connection, [(UUID(keys.org), first, second)], at)
+        store.keep_figures(connection, [(UUID(keys.org), figures_of(at, **free))], at)
 
 
-def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("variant", "other"), [("fable", "general"), ("openai", "general"), ("general", "openai")])
+def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch, variant: str, other: str) -> None:
     task, session = started(keys)
     _computing(monkeypatch)
     with keys.hub.pool.connection() as connection:
         assert store.task_hold(connection, task, now(keys)) is None
-    held = subject(keys, session, task, fable=True)
+    held = subject(keys, session, task, **PROGRAMS[variant])
     recorded(keys, held, 5.0)
     with keys.hub.pool.connection() as connection:
         found = store.task_hold(connection, task, now(keys))
@@ -317,31 +321,31 @@ def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None
         "session_id": session,
         "urgency": "normal",
         "threshold": 6.0,
-        "variant": "fable",
+        "variant": variant,
         "held_since": format_time(held.now),
         "figure": None,
     }
     assert keys.rows("SELECT count(*) FROM hub.urgency_figure") == [(0,)]
-    _keep(keys, None, 5.0, held.now)
+    _keep(keys, held.now, **{variant: 5.0})
     with keys.hub.pool.connection() as connection:
         shown = store.task_hold(connection, task, now(keys))
     assert shown is not None
     assert shown["figure"] == {"free_percent": 5.0, "measured_at": format_time(held.now)}
     later = held.now + timedelta(minutes=1)
     # the other variant's figure is not the hold's; a newer computation without a figure shows none
-    _keep(keys, 1.0, None, later)
+    _keep(keys, later, **{other: 1.0})
     with keys.hub.pool.connection() as connection:
         assert store.task_hold(connection, task, now(keys))["figure"] is None  # type: ignore[index]
     # an older computation changes nothing, a newer one replaces the stored figure
-    _keep(keys, 9.0, 9.0, held.now)
+    _keep(keys, held.now, general=9.0, fable=9.0, openai=9.0)
     with keys.hub.pool.connection() as connection:
         assert store.task_hold(connection, task, now(keys))["figure"] is None  # type: ignore[index]
-    _keep(keys, 1.0, 4.5, later)
+    _keep(keys, later, **{other: 1.0, variant: 4.5})
     with keys.hub.pool.connection() as connection:
         again = store.task_hold(connection, task, now(keys))
     assert again is not None
     assert again["figure"] == {"free_percent": 4.5, "measured_at": format_time(later)}
-    assert keys.rows("SELECT count(*) FROM hub.urgency_figure") == [(2,)]
+    assert keys.rows("SELECT count(*) FROM hub.urgency_figure") == [(3,)]
     # the urgency and the threshold of the task's current urgency, the one that decides the release; the row keeps the
     # urgency it was held at, and a task that is `urgent` now names no hold
     for urgency, threshold in (("low", 10.0), ("high", 3.0), ("urgent", None)):
@@ -372,11 +376,11 @@ def test_the_holds_of_my_subscriptions(keys: Keys, monkeypatch: pytest.MonkeyPat
     with keys.hub.pool.connection() as connection:
         one = store.summary_holds(connection, writer, now(keys))
     # no figure stored yet (the job stores it), then each variant as stored
-    assert one["orgs"] == [{"org_id": keys.org, "held": 1, "general": None, "fable": None}]
-    _keep(keys, 5.0, 5.5, now(keys))
+    assert one["orgs"] == [{"org_id": keys.org, "held": 1, "general": None, "fable": None, "openai": None}]
+    _keep(keys, now(keys), general=5.0, fable=5.5, openai=2.5)
     with keys.hub.pool.connection() as connection:
         both = store.summary_holds(connection, writer, now(keys))
-    assert both["orgs"] == [{"org_id": keys.org, "held": 1, "general": 5.0, "fable": 5.5}]
+    assert both["orgs"] == [{"org_id": keys.org, "held": 1, "general": 5.0, "fable": 5.5, "openai": 2.5}]
     task, first = _hold_of(keys)
     # a second held session of the same task counts the task once
     second = str(uuid7())
@@ -463,7 +467,7 @@ def test_my_subscriptions_name_the_most_held_organizations_first(keys: Keys, mon
 def test_the_figures_are_computed_for_the_organizations_with_an_open_hold(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`live_figures` and `keep_figures` (the sweep): both variants of every organization with a live main session on
+    """`live_figures` and `keep_figures` (the sweep): every variant of every organization with a live main session on
     its subscriptions or an open hold of a live session, with the one computation of the summary; the reads then name
     them."""
     _further(keys, keys.bill.scene.writer.id, 95.0)
@@ -476,6 +480,7 @@ def test_the_figures_are_computed_for_the_organizations_with_an_open_hold(
     assert keys.rows("SELECT variant, computed_at FROM hub.urgency_figure ORDER BY variant") == [
         ("fable", later),
         ("general", later),
+        ("openai", later),
     ]
     with keys.hub.pool.connection() as connection:
         found = store.task_hold(connection, task, now(keys))
@@ -486,19 +491,21 @@ def test_the_figures_are_computed_for_the_organizations_with_an_open_hold(
     [org] = mine["orgs"]
     assert (org["org_id"], org["held"]) == (keys.org, 1)
     assert org["general"] == org["fable"] == pytest.approx(5.0)
+    assert org["openai"] is None
     # each variant keeps its own figure
-    monkeypatch.setattr(rule, "org_figures", lambda *_args: (figure_at(5.0, later), figure_at(7.0, later)))
+    monkeypatch.setattr(rule, "org_figures", lambda *_args: figures_of(later, general=5.0, fable=7.0, openai=2.0))
     assert _sweep(keys, later) == 1
     assert keys.rows("SELECT variant, free_percent FROM hub.urgency_figure ORDER BY variant") == [
         ("fable", 7.0),
         ("general", 5.0),
+        ("openai", 2.0),
     ]
     monkeypatch.undo()
-    # an organization without any subscription figure: both variants stored as none
+    # an organization without any subscription figure: every variant stored as none
     keys.execute("UPDATE hub.urgency_hold SET org_id = %s", uuid7())
     assert _sweep(keys, later) == 1
     assert keys.rows("SELECT count(*) FROM hub.urgency_figure WHERE free_percent IS NULL AND measured_at IS NULL") == [
-        (2,)
+        (3,)
     ]
     # the hold of a session that ended counts no more
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
@@ -534,7 +541,7 @@ def test_a_stale_figure_is_never_shown(keys: Keys, monkeypatch: pytest.MonkeyPat
     task, session = _hold_of(keys)
     first = now(keys)
     # the job's pass in the first period of holds
-    _keep(keys, 1.0, 5.0, first)
+    _keep(keys, first, general=1.0, fable=5.0)
     keys.hub.clock.advance(rule.HOLD_MIN.total_seconds())
     assert recorded(keys, replace(subject(keys, session, task), now=now(keys)), 9.0).cause == rule.FIGURE
     # days later a new period of holds begins: the rows of the earlier period are not shown
@@ -545,9 +552,9 @@ def test_a_stale_figure_is_never_shown(keys: Keys, monkeypatch: pytest.MonkeyPat
         mine = store.summary_holds(connection, writer, now(keys))
     assert shown is not None
     assert (shown["session_id"], shown["figure"]) == (held, None)
-    assert mine["orgs"] == [{"org_id": keys.org, "held": 1, "general": None, "fable": None}]
+    assert mine["orgs"] == [{"org_id": keys.org, "held": 1, "general": None, "fable": None, "openai": None}]
     # the job's pass of the new period counts
-    _keep(keys, 1.0, 5.0, now(keys))
+    _keep(keys, now(keys), general=1.0, fable=5.0)
     with keys.hub.pool.connection() as connection:
         shown = store.task_hold(connection, again, now(keys))
         mine = store.summary_holds(connection, writer, now(keys))

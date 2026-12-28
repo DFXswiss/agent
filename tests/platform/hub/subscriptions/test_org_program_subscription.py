@@ -423,7 +423,7 @@ def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any
     with studio.hub.pool.connection() as connection:
         assert shared.usable_by(connection, UUID(uuid7()), None) == []
         found = shared.usable_by(connection, UUID(studio.scene.writer.id), None)
-    assert [(str(item.id), item.family) for item in found if item.family is not None] == [(record_id, "openai")]
+    assert [(str(item.id), item.kind) for item in found] == [(record_id, "openai_subscription")]
 
 
 def test_the_families_of_the_shared_list_are_those_of_the_store() -> None:
@@ -985,6 +985,17 @@ def test_a_release_ends_only_an_item_that_is_still_pending(desk: Any) -> None:
     # the item names the provider of its record (SUB-PROVIDER), and none once the record is gone
     assert [item["provider"] for item in view["items"]] == ["openai"]
     studio.execute("DELETE FROM hub.credential WHERE id = %s", record_id)
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert [(item["subscription_id"], item["provider"]) for item in view["items"]] == [(record_id, None)]
+    # also while a record of another kind has its ID
+    studio.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, 'github', 1, 1, 'h', %s, %s, now(), now(), false)",
+        record_id,
+        admin.id,
+        bytes(40),
+        bytes(64),
+    )
     view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
     assert [(item["subscription_id"], item["provider"]) for item in view["items"]] == [(record_id, None)]
 

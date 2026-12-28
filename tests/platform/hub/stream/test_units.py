@@ -476,6 +476,43 @@ def test_gaps_during_a_check_of_the_keys_lead_to_one_more_check(
     assert not service._keys_checking
 
 
+def test_gaps_during_a_successful_check_lead_to_one_more_with_the_keys_open_then(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gaps during a lookup that succeeds are not forgotten: exactly one more lookup takes the keys open by then,
+    and ends the stream of one that ended meanwhile."""
+    service = StreamService(hub.app.state.hub)
+    monkeypatch.setattr(TUNNELS, "gap_at", None)  # the gaps and the ended key of this test end with it
+    monkeypatch.setattr(TUNNELS, "ended", {})
+    first, late = _stream(), _stream()
+    first.key_id, late.key_id = "agent.first", "agent.late"
+    service.by_user[USER] = {first}
+    asked: list[set[str]] = []
+    release = threading.Event()
+
+    def look_up(_context: Any, keys: Any) -> set[str]:
+        asked.append(set(keys))
+        assert release.wait(10)
+        return set(keys) & {"agent.late"}
+
+    monkeypatch.setattr(service_module, "ended_keys", look_up)
+
+    async def main() -> None:
+        service._gap()
+        async with asyncio.timeout(10):
+            while not asked:
+                await asyncio.sleep(0.005)
+        service.by_user[USER].add(late)
+        for _ in range(3):
+            service._gap()
+        release.set()
+        await asyncio.wait_for(asyncio.gather(*service._tasks), 10)
+
+    asyncio.run(main())
+    assert asked == [{"agent.first"}, {"agent.first", "agent.late"}]
+    assert (first.finished, late.finished) == (False, True)
+
+
 def test_only_a_refusal_of_the_key_itself_ends_what_it_opened(hub: HubHarness) -> None:
     """A key counts as ended when its resolver does not know it, or refuses it as revoked or expired; another error is
     no answer about the key, so the lookup fails and is repeated."""

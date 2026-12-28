@@ -92,7 +92,10 @@ page shows one at a time (06-web.md section 12.2a). Times are those of the hub's
 the headline of a variant (`OrgFigure`, None without a figure). The rows are the further subscriptions the one rule
 releases for the organization (`agent_hub.subscriptions.shared.released_in`: named by their use, or the operator's
 pool while the verified platform log grants it), built by `shared_rows`, and, while the log grants it the operator's
-subscriptions, the token files of `operator_subscriptions` (`file_row`, once per label by `newest_files`). No own
+subscriptions, the token files of `operator_subscriptions` (`file_row`, once per label by `newest_files`), and the
+subscriptions of a further program's family the organization holds (`shared.org_programs`, their family as provider).
+The headline is one per program (`provider`): a session draws only on its own program's subscriptions, so the mean over
+both would judge it by a quota it cannot use (`agent_hub.urgency.rule.VARIANTS`). No own
 subscription of a member counts: it serves only its owner's sessions. No other module computes this figure.
 """
 
@@ -120,13 +123,22 @@ from agent_hub.models.quotas import further_state, is_fable, operator_subscripti
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import coursepages, history, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
+from agent_hub.subscriptions.shared import (
+    Shared,
+    admin_orgs_of,
+    admin_within_bound,
+    org_programs,
+    records_devices,
+    released_in,
+    usable_by,
+)
 from agent_hub.subscriptions.store import (
     FamilyRecord,
     blocked_since,
     family_records,
     need_of,
     owner_records,
+    provider_of,
     readings_of,
     rows_for,
 )
@@ -1217,17 +1229,14 @@ def shared_rows(
     (`limits.states` of the records' IDs at `now`) and the newest readings (`readings_of`) of exactly these records when
     the caller read them already in its transaction - the access decision needs them besides the rows
     (`agent_hub.models.access._org_reads`, ADR-1191: no second read of the same rows); None reads them here. The
-    organization's subscription login of a further program's family (`Shared.family`, ADR-1882 as amended on
-    2026-12-23) is such a row with that family as its provider, verified by the rule of both programs' subscription
-    kinds (`verdict_rule.KINDS`); a further one no device of the organization runs sessions on is not usable
+    organization's subscription login of a further program's family (`Shared.kind`, ADR-1882 as amended on
+    2026-12-23) is such a row; every row names the provider of its record's kind and is verified as a record of
+    that kind; a further one no device of the organization runs sessions on is not usable
     (`Shared.opened`, `quotas.unopened`)."""
     if held is None:
         held = limits.states(connection, [str(shared.id) for shared in usable], now)
     pairs = [(shared.id, shared.owner) for shared in usable]
-    if any(shared.family is not None for shared in usable):
-        verdicts = verdict_rule.of_records(connection, pairs, platform, kinds=verdict_rule.KINDS)
-    else:
-        verdicts = verdict_rule.of_records(connection, pairs, platform)
+    verdicts = verdict_rule.of_records(connection, pairs, platform, kinds={shared.kind for shared in usable})
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
@@ -1261,7 +1270,7 @@ def shared_row(
         name=None,
         entry=None,
         blocked=_blocked(limit),
-        provider=shared.family or PROVIDER,
+        provider=provider_of(shared.kind),
     )
 
 
@@ -1559,8 +1568,9 @@ def org_rows(
 ) -> list[Row]:
     """The rows of the subscriptions the sessions of `org` may use (module docstring): the token files while the
     verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
-    for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike.
-    `devices`: only the further subscriptions whose owner's records one of these devices opens
+    for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike -, then the
+    subscriptions of a further program's family it holds (`_org_programs`), each with the limits of every key it is
+    kept under (`limits.states_of`). `devices`: only the subscriptions whose owner's records one of these devices opens
     (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
     session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the
     subscriptions the sessions on these devices may actually run on; None: all of them. For an admin's private
@@ -1570,24 +1580,45 @@ def org_rows(
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
     private = str(org) if len(served) > 1 else None
     releases = released_in(connection, [str(found) for found in served], platform, private=private)
+    programs = _org_programs(connection, org, served)
     if devices is not None:
         # imported here: only the urgency figure asks for it, and the summary's import graph stays as it was
         from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415
 
-        opened = eligible_owners_of(connection, devices, {str(release.owner) for release in releases})
+        owners = {str(release.owner) for release in releases} | {str(item.owner) for item in programs}
+        opened = eligible_owners_of(connection, devices, owners)
         releases = [release for release in releases if UUID(str(release.owner)) in opened]
-    usable = [
-        Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled) for release in releases
-    ]
+        # a further record needs a device that keeps those records by ID as well (ADR-1882)
+        further = {str(item.owner) for item in programs if not item.primary}
+        by_id = eligible_owners_of(connection, records_devices(connection, devices), further) if further else set()
+        programs = [item for item in programs if item.owner in (opened if item.primary else by_id)]
+    usable = [*(Shared.of(release) for release in releases), *programs]
+    keys = {str(item.id): [str(item.id)] for item in usable}
+    for item in programs:
+        if item.primary:
+            keys[str(item.id)].append(limits.own_key(item.owner, provider_of(item.kind)))
     granted = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
     files = [file_row(entry) for entry in _files(connection, granted, now)]
-    return [*files, *shared_rows(connection, usable, now, platform)]
+    return [*files, *shared_rows(connection, usable, now, platform, held=limits.states_of(connection, keys, now))]
 
 
-def org_figure(rows: Sequence[Row], now: datetime, *, fable: bool) -> OrgFigure | None:
-    """The headline of `workspace` (`totals`) over `rows` as the switch "Fable" counts them (`for_fable`); None when no
-    subscription has a figure."""
-    shown = [row for row in for_fable(rows, fable) if row.category == WORKSPACE]
+def _org_programs(connection: Connection, org: UUID, served: Sequence[UUID]) -> list[Shared]:
+    """The subscriptions of a further program's family of the organizations `served` (`shared.org_programs`) that count
+    for the figure of `org` (`org_rows`): one that no device of its organization opens counts as none
+    (`Shared.opened`). For an admin's private organization the volume bound is held on what was read
+    (`shared.admin_within_bound`, ADR-1907 section 7a): above it only those of `org` itself."""
+    found = [item for item in org_programs(connection, [str(holder) for holder in served]) if item.opened]
+    others = [item for item in found if item.owner != org]
+    if others and not admin_within_bound(connection, str(org), [str(holder) for holder in served], served=len(found)):
+        return [item for item in found if item.owner == org]
+    return found
+
+
+def org_figure(rows: Sequence[Row], now: datetime, *, fable: bool, provider: str = PROVIDER) -> OrgFigure | None:
+    """The headline of `workspace` (`totals`) over the rows of one program (`provider`: the first one, or the family of
+    a further one) as the switch "Fable" counts them (`for_fable`); None when no subscription has a figure."""
+    own = [row for row in rows if row.provider == provider]
+    shown = [row for row in for_fable(own, fable) if row.category == WORKSPACE]
     headline = totals(shown, ms_of(now))["headline"]
     if headline is None:
         return None

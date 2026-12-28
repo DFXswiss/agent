@@ -8,7 +8,9 @@ import type { RequestsContext } from '../requests/client';
 
 /** The pauses before the figures are asked for again in ms, the last one for every later time. */
 const ORDER_PAUSES: readonly number[] = [100, 150, 250, 400, 500];
-/** How often the figures are asked for again: for about a minute. */
+/** How long the figures are asked for again in ms, from the first request on, however long the answers take. */
+const ORDER_MS = 60_000;
+/** How often they are asked for again at most: the pauses of about a minute. */
 const ORDER_ASKS = 120;
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const unavailable = (): never => {
@@ -24,9 +26,9 @@ function orderOf(body: unknown): string | null {
 
 /** The answer with the figures of `target`: the hub makes them after the request and names an order until they are
  *  there, by which they are asked for again - with every answer's own one, as the hub starts a new order for one it no
- *  longer keeps; `unavailable` after `ORDER_ASKS` times or once the read was replaced (`live`, asked before and after
- *  every pause, so a replaced read sends nothing more). `first`: the `order` of the first request, for a route that is
- *  ordered only when asked to. An older hub names no order: its first answer holds the figures. */
+ *  longer keeps; `unavailable` after `ORDER_MS` or `ORDER_ASKS` times, or once the read was replaced (`live`, asked
+ *  before and after every pause, so a replaced read sends nothing more). `first`: the `order` of the first request, for
+ *  a route that is ordered only when asked to. An older hub names no order: its first answer holds the figures. */
 export async function ordered(
   context: RequestsContext,
   target: string,
@@ -34,13 +36,16 @@ export async function ordered(
   first: string | null = null,
 ): Promise<unknown> {
   const named = (order: string) => `${target}${target.includes('?') ? '&' : '?'}order=${order}`;
+  const end = Date.now() + ORDER_MS;
   let body = await context.client.request('GET', first === null ? target : named(first));
   for (let turn = 0; ; turn += 1) {
     const order = orderOf(body);
     if (order === null) return body;
-    if (turn === ORDER_ASKS || !live()) return unavailable();
-    await pause(ORDER_PAUSES[Math.min(turn, ORDER_PAUSES.length - 1)]!);
-    if (!live()) return unavailable();
+    const wait = ORDER_PAUSES[Math.min(turn, ORDER_PAUSES.length - 1)]!;
+    if (turn === ORDER_ASKS || Date.now() + wait > end || !live()) return unavailable();
+    await pause(wait);
+    // a pause may end late, as in a tab in the background
+    if (Date.now() > end || !live()) return unavailable();
     body = await context.client.request('GET', named(order));
   }
 }

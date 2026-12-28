@@ -25,6 +25,8 @@ export interface MergeRule {
   readonly mergeAfter: MergeAfter;
   /** For whose pull requests `review1` holds; `all` with every other value. */
   readonly pulls: Pulls;
+  /** Whether a test run a pull request ignores must name its repair or its overrun (ADR-3374). */
+  readonly repairIgnores: boolean;
 }
 
 export interface StoredRule extends MergeRule {
@@ -53,6 +55,7 @@ function rule(value: unknown): StoredRule {
     !isRecord(value) ||
     typeof value.repo !== 'string' ||
     typeof value.base !== 'string' ||
+    typeof value.repair_ignores !== 'boolean' ||
     typeof value.set_at !== 'string'
   )
     invalid();
@@ -61,6 +64,7 @@ function rule(value: unknown): StoredRule {
     base: value.base,
     mergeAfter: one(MERGE_AFTER, value.merge_after),
     pulls: one(PULLS, value.pulls),
+    repairIgnores: value.repair_ignores,
     setAt: value.set_at,
   };
 }
@@ -79,6 +83,12 @@ export async function loadMergeRules(context: TasksContext, org: string, limit?:
 
 /** Saves one rule (an admin); the rules as the hub stored them. */
 export async function saveMergeRule(context: TasksContext, org: string, value: MergeRule): Promise<MergeRules> {
-  const body = { repo: value.repo, base: value.base, merge_after: value.mergeAfter, pulls: value.pulls };
+  const body = {
+    repo: value.repo,
+    base: value.base,
+    merge_after: value.mergeAfter,
+    pulls: value.pulls,
+    repair_ignores: value.repairIgnores,
+  };
   return answer(await context.client.request('PUT', path(org), { body }));
 }

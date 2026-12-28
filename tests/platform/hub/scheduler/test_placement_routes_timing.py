@@ -6,8 +6,9 @@ request - `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts` when it creates a
 The estate: the one of `test_runner_version_timing.py` (`DEVICES` online devices assigned to the workgroup, 100,000
 tasks, 500,000 ended and 20,000 resting main sessions), and the writer's own subscription and API key with
 `OWN_LIMITS` refused orders of them over a week and `REFUSALS` refusals of their fetches over the last two hours by
-`REFUSING` devices (the rows the subscription reach of the placement reads, `agent_hub.scheduler.reach`). Only tables
-and columns the hub had before #1992 are written, so the file runs on the base unchanged.
+`REFUSING` devices (the rows the subscription reach of the placement reads, `agent_hub.scheduler.reach`). The writer's
+own subscription of the second program, a primary and `FURTHER` further ones of the organization, whose key every
+device holds, and as many refusals of them stand beside them, and both routes are measured for a task of each program.
 
 Measured at the hub as ADR-1191 section 2 says (`HubTime`), `TRIES` calls each: `POST /v1/tasks` (a new task and its
 main session, placed by the scheduler's worker right after the answer since ADR-2431 decision 9 as amended, #2763),
@@ -42,6 +43,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db import pool as pool_module
+from agent_hub.device.features import AGENT_CODEX, PROGRAM_RECORDS
 from agent_hub.http import timing
 from agent_hub.orgs import logs
 from agent_hub.scheduler import diskroom
@@ -51,6 +53,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_reach import FIRST, SECOND, by_default
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, TRIES, V7, HubTime, _at_hub, _estate, _ok
 from tests.platform.hub.tasks.support import Desk
 
@@ -60,20 +63,34 @@ STATEMENTS = 25
 """The statements printed behind the two calls, those with the most time in all first."""
 OWN_LIMITS = 5_000
 REFUSING = 10
+FURTHER = 200
+"""The further records of the second program's subscription the organization holds."""
 REFUSALS = REFUSING * 12 * 120
 """The refusals of the own records by `REFUSING` devices at the incident's rate (12 a minute each) over two hours."""
 _OWN = f"""
 INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,
-  is_primary)
-SELECT {V7}, %(owner)s, k, 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'hex'), %(now)s - interval '1 day',
-  %(now)s - interval '1 day', true
-FROM unnest(ARRAY['claude_subscription', 'anthropic_api_key']) k
+  is_primary, owner_kind)
+SELECT {V7}, o, k, 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'hex'), %(now)s - interval '1 day',
+  %(now)s - interval '1 day', n = 0, CASE WHEN o = %(org)s THEN 'org' ELSE 'user' END
+FROM (VALUES (%(owner)s::uuid, 'claude_subscription', 0), (%(owner)s, 'anthropic_api_key', 0),
+  (%(owner)s, 'openai_subscription', 0), (%(org)s, 'openai_subscription', %(further)s)) x(o, k, most),
+  generate_series(0, x.most) n
 ON CONFLICT DO NOTHING
 """
+_ACCESS = (
+    "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %(org)s, 1, %(now)s)"
+    " ON CONFLICT DO NOTHING",
+    "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+    " SELECT 'cred', %(org)s, 1, w.device_id, '\\x00', %(admin)s, decode(repeat('00', 64), 'hex'), %(now)s"
+    " FROM hub.wg_device w WHERE w.wg_id = %(wg)s AND w.unassigned_seq IS NULL ON CONFLICT DO NOTHING",
+    "UPDATE hub.device SET features = features || %(features)s::text[]"
+    " WHERE id IN (SELECT device_id FROM hub.wg_device WHERE wg_id = %(wg)s AND unassigned_seq IS NULL)",
+)
+"""Every candidate holds the organization's credential key, runs the second program and opens its further records."""
 _LIMITS = f"""
 WITH d AS (SELECT array_agg(id) AS a FROM hub.device)
 INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id, created_at)
-SELECT {V7}, CASE WHEN i %% 2 = 0 THEN 'own:' ELSE 'apikey:' END || %(owner)s, 'runner_refused', 'unreadable',
+SELECT {V7}, (ARRAY['own:', 'apikey:', 'own:openai:'])[1 + i %% 3] || %(owner)s, 'runner_refused', 'unreadable',
   %(now)s - make_interval(secs => i * 120), %(now)s - make_interval(secs => i * 120) + interval '5 minutes', %(org)s,
   {V7}, d.a[1 + i %% cardinality(d.a)], %(now)s
 FROM d, generate_series(1, %(count)s) i
@@ -85,7 +102,8 @@ INSERT INTO hub.audit (seq, at, actor_kind, actor_id, device_id, action, result,
 SELECT %(head)s + i,
   date_trunc('milliseconds', %(at)s - make_interval(secs => %(count)s - i) * 7200 / %(count)s), 'device',
   d.a[1 + i %% cardinality(d.a)], d.a[1 + i %% cardinality(d.a)], 'runner.inbound_rejected', 'rejected', 'credential',
-  %(owner)s || CASE WHEN i %% 2 = 0 THEN ':claude_subscription' ELSE ':anthropic_api_key' END,
+  CASE WHEN i %% 4 = 3 THEN %(org)s ELSE %(owner)s END || (ARRAY[':claude_subscription', ':anthropic_api_key',
+    ':openai_subscription', ':openai_subscription'])[1 + i %% 4],
   '{"source": "credential", "code": "wrap_unauthorized"}'::jsonb,
   CASE WHEN i = 1 THEN %(hash)s ELSE encode(sha256(convert_to((%(head)s + i - 1)::text, 'UTF8')), 'hex') END,
   encode(sha256(convert_to((%(head)s + i)::text, 'UTF8')), 'hex')
@@ -180,38 +198,23 @@ def _seed(desk: Desk, owner: psycopg.Connection[Any]) -> None:
     """The writer's own records and their refusals (module docstring), through the test's own owner connection."""
     now = desk.hub.clock()
     values: dict[str, Any] = {"now": now, "owner": desk.scene.writer.id, "org": desk.org}
+    access = {"org": desk.org, "wg": desk.wg, "now": now, "admin": desk.scene.admin.id}
     with owner.transaction():
-        owner.execute(_OWN, values)
+        owner.execute(_OWN, {**values, "further": FURTHER})
+        for statement in _ACCESS:
+            owner.execute(statement, {**access, "features": [AGENT_CODEX, PROGRAM_RECORDS]})
         owner.execute(_LIMITS, {**values, "count": OWN_LIMITS})
         found = owner.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
         assert found is not None
         head = {"head": int(found[0]), "hash": str(found[1]), "at": max(found[2], now)}
-        owner.execute(_REFUSALS, {**values, **head, "count": REFUSALS, "devices": REFUSING})
+        owner.execute(_REFUSALS, {**values, **head, "count": 2 * REFUSALS, "devices": REFUSING})
         owner.execute("ANALYZE hub.credential, hub.access_limit, hub.audit")
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(1200)
-def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_volume(
-    world: World,
-    *,
-    fleet: Fleet,
-    migrated_db: HubDatabase,
-    owner: psycopg.Connection[Any],
-    monkeypatch: pytest.MonkeyPatch,
-    central_images: Switched,
-) -> None:
-    desk = Desk(org_device_scene(world))
-    hub = desk.hub
-    _estate(desk, owner)
-    _seed(desk, owner)
-    quiet(migrated_db, *SEEDED, "hub.credential", "hub.access_limit", "hub.audit")
-    central_images.seed(migrated_db)  # ML-05: the run with the switch on counts the live image builds too
-    stack = hub.app.middleware_stack
-    assert stack is not None
-    hub_time = HubTime(stack)
-    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
-    writer = desk.scene.writer
+def _measured(desk: Desk, hub_time: HubTime) -> dict[str, list[float]]:
+    """The two routes for new tasks of the workgroup's default program, then the first after each restart; every main
+    session is placed after its answer, with one read of the disk reservations per placement."""
+    hub, writer = desk.hub, desk.scene.writer
     tasks: list[str] = []
 
     def created() -> None:
@@ -249,6 +252,38 @@ def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_
         first, _first_client = _at_hub_once(hub_time, created)
         after_restart.append(first)
     figures["POST /v1/tasks (first call after a restart)"] = after_restart
+    print(f"E-87 disk reservation reads per {TRIES} calls: {reads}")
+    # one read of the disk reservations per placement, after its lock (V7), on the scheduler's worker after each answer
+    # (ADR-2431 decision 9 as amended): the read before it was replaced unread
+    assert reads == {CREATE: TRIES, PROMPT: TRIES}, reads
+    return figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
+def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_volume(
+    world: World,
+    *,
+    fleet: Fleet,
+    migrated_db: HubDatabase,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    central_images: Switched,
+) -> None:
+    desk = Desk(org_device_scene(world))
+    hub = desk.hub
+    _estate(desk, owner)
+    _seed(desk, owner)
+    quiet(migrated_db, *SEEDED, "hub.credential", "hub.access_limit", "hub.audit")
+    central_images.seed(migrated_db)  # ML-05: the run with the switch on counts the live image builds too
+    stack = hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
+    figures: dict[str, list[float]] = {}
+    for name, walk in (("first program", FIRST), ("second program", SECOND)):
+        by_default(desk, walk)
+        figures.update({f"{route} ({name})": found for route, found in _measured(desk, hub_time).items()})
     print(
         "\n".join(
             f"E-87 {name}: {max(values) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in values]}"
@@ -265,10 +300,6 @@ def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_
             f"E-87 statement {item.owner}: {item.count} runs, {item.seconds * 1000:.1f} ms in all, slowest"
             f" {item.largest * 1000:.1f} ms: {item.shape.digest} {item.shape.text[:100]}"
         )
-    print(f"E-87 disk reservation reads per {TRIES} calls: {reads}")
     over = {name: max(values) for name, values in figures.items() if max(values) > BOUND}
     assert not over, over
-    # one read of the disk reservations per placement, after its lock (V7), on the scheduler's worker after each answer
-    # (ADR-2431 decision 9 as amended): the read before it was replaced unread
-    assert reads == {CREATE: TRIES, PROMPT: TRIES}, reads
     central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
