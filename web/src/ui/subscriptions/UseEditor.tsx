@@ -149,8 +149,9 @@ export function UseEditor({
       if (shown.current) setState({ kind: 'error', code: failureCode(error) });
       else writes.failed('use', error);
       returnFocus();
-      if (!(error instanceof UseChanged)) return;
-      start(error.use);
+      if (error instanceof UseChanged) start(error.use);
+      // too many with what another device added: the choices stay, and the form opens with the current use next time
+      else if (failureCode(error) !== 'invalid_argument') return;
       onSaved();
     }
   };
@@ -198,7 +199,7 @@ export function UseEditor({
       )}
       {state.kind === 'error' && (
         <p role="alert" data-testid="subuse.failed" data-code={state.code}>
-          {t('subscription-login.save-failed', { reason: reason(state.code) })}
+          {t('subscription-login.save-failed', { reason: reason(state.code, 'use') })}
         </p>
       )}
     </fieldset>

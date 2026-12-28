@@ -254,6 +254,7 @@
     "subscription-login.status.login_needed": "state",
     "subscription-login.status.unchecked": "state",
     "subscription-login.status.unverifiable": "error",
+    "subscription-login.use.too-many": "error",
     "subscriptions.address.missing.absent": "error",
     "subscriptions.address.missing.admins": "error",
     "subscriptions.address.missing.admins_login": "error",

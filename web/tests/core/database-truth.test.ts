@@ -134,4 +134,18 @@ describe('the frontend shows what the database holds', () => {
       'ui/subscriptions/addressBook.ts',
     );
   });
+
+  it('keeps no opened subscription beside the lists: the writes of one know a read by a mark alone', () => {
+    // `writes.ts` keeps the pending writes and what failed above the rows; until Review 2 of #3685 it kept the opened
+    // subscription of every card with them, its address and note, also after the page was left
+    const kept = files(join(ROOT, 'ui/subscriptions')).flatMap((path) =>
+      [...readFileSync(path, 'utf8').matchAll(MAP_RE)].map((match) => `${relative(ROOT, path)}:${match[1]!}`),
+    );
+    expect(kept).toEqual(['ui/subscriptions/writes.ts:kept']);
+    const writes = readFileSync(join(ROOT, 'ui/subscriptions/writes.ts'), 'utf8');
+    // no field, constant or value of a map holds one; as the key of a `WeakMap` it is not held
+    expect(writes).not.toMatch(/^\s*(?:(?:private|readonly|static|const|let) )*\w+\??:[^()=;\n]*\bSubscription\b/m);
+    expect(writes).not.toMatch(/\bMap<[^<>\n]*,\s*Subscription\b|\bSet<Subscription\b/);
+    // what is held in use: `tests/ui/subscription-writes.test.tsx`
+  });
 });

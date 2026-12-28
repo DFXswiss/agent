@@ -5,8 +5,12 @@
 // - `inTurn`: the saves of name and note, use and mailbox run one after the other, in the order they were sent, so an
 //   older one - its read, its write and its second try - never writes over a later one. A write that is not done in
 //   time is given up (`WRITE_MS`), so none holds the later ones back for ever, and none starts under other keys.
-// - `outcome`: what failed since the last write was started, and the labels written since the record shown was read.
-//   Whichever card is there shows them.
+// - `outcome`: what failed since the last write was started. Whichever card is there shows it.
+// - `labels`: what was written since the record shown was read.
+//
+// No subscription is kept (CONTRIBUTING.md "The frontend shows what the database holds"): a read is known by an opaque
+// mark (`Read`), which goes with the list that holds the read. A subscription is forgotten once no card shows it, no
+// write of it runs or waits and no failure is left to say; all of it once the keys change, also with no card there.
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
 import { HubError, type RequestOptions } from '../../core/net/signedFetch';
@@ -41,37 +45,117 @@ export interface Failure {
 
 interface Outcome {
   readonly failures: readonly Failure[];
-  /** What was written since the record `over` was read: the form opens with it until the next one arrives. */
-  readonly written: { readonly over: Subscription | null; readonly labels: Partial<Labels> } | null;
+}
+
+const NOTHING: Outcome = { failures: [] };
+
+/** The mark of one read of a subscription: the labels written since, with which the form opens until the next read
+ *  arrives. It names nothing of what was read. */
+interface Read {
+  labels: Partial<Labels>;
+}
+
+/** What is kept while the browser is unlocked with the same keys. */
+class Unlocked {
+  private readonly writes = new Map<string, Writes>();
+  /** By the object a list holds, which is not held here: the mark goes with it. */
+  private readonly reads = new WeakMap<Subscription, Read>();
+  private ended = false;
+
+  constructor(private readonly same: () => boolean) {}
+
+  /** Whether the browser is still unlocked with these keys. */
+  open(): boolean {
+    return !this.ended && this.same();
+  }
+
+  of(name: string): Writes {
+    const found = this.writes.get(name) ?? new Writes(this, name);
+    this.writes.set(name, found);
+    return found;
+  }
+
+  read(item: Subscription): Read {
+    const found = this.reads.get(item) ?? { labels: {} };
+    this.reads.set(item, found);
+    return found;
+  }
+
+  /** Keeps the writes `name`, or forgets them (`needed` false). */
+  hold(name: string, writes: Writes, needed: boolean): void {
+    const kept = this.writes.get(name);
+    if (needed && kept === undefined && !this.ended) this.writes.set(name, writes);
+    if (!needed && kept === writes) this.writes.delete(name);
+  }
+
+  end(): void {
+    this.ended = true;
+    for (const writes of this.writes.values()) writes.forget();
+    this.writes.clear();
+  }
 }
 
 export class Writes {
   private last: Promise<unknown> = Promise.resolve();
-  private current: Outcome = { failures: [], written: null };
-  private item: Subscription | null = null;
+  private current: Outcome = NOTHING;
+  private shown: Read | null = null;
+  /** The writes that run or wait. */
+  private pending = 0;
   private readonly listeners = new Set<() => void>();
   private readonly readers = new Set<() => void>();
 
-  /** `unlocked`: whether the browser is still unlocked with the keys these writes were sent under. */
-  constructor(private readonly unlocked: () => boolean) {}
+  constructor(
+    private readonly unlocked: Unlocked,
+    private readonly name: string,
+  ) {}
+
+  /** Kept while a card shows them, a write runs or waits, or a failure is left to say. */
+  private keep(): void {
+    const needed = this.listeners.size > 0 || this.pending > 0 || this.current.failures.length > 0;
+    this.unlocked.hold(this.name, this, needed);
+  }
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.keep();
+    return () => {
+      this.listeners.delete(listener);
+      this.keep();
+    };
   };
 
   readonly outcome = (): Outcome => this.current;
 
-  private set(change: Partial<Outcome>): void {
-    this.current = { ...this.current, ...change };
+  private set(failures: Outcome['failures']): void {
+    if (!this.unlocked.open()) return;
+    this.current = { failures };
+    this.keep();
     for (const listener of this.listeners) listener();
+  }
+
+  forget(): void {
+    this.current = NOTHING;
+    this.shown = null;
+  }
+
+  /** Counts `work` as a write that runs until it is done, for one that takes no turn. */
+  track<T>(work: Promise<T>): Promise<T> {
+    this.pending += 1;
+    this.keep();
+    const done = () => {
+      this.pending -= 1;
+      this.keep();
+    };
+    work.then(done, done);
+    return work;
   }
 
   /** Runs `write` once the ones before are over, with the `context` its requests go through. */
   inTurn<T>(context: RequestsContext, write: (context: RequestsContext) => Promise<T>): Promise<T> {
     const turn = this.last.then(() => this.bounded(context, write));
-    this.last = turn.catch(() => undefined);
-    return turn;
+    const over = () => undefined;
+    this.last = turn.then(over, over);
+    return this.track(turn);
   }
 
   /** `write` for at most `WRITE_MS`: then its request is aborted, no further one is sent, and it failed as
@@ -79,7 +163,7 @@ export class Writes {
    *  reads the record anew as every one does. No request is sent once the keys changed. */
   private async bounded<T>(context: RequestsContext, write: (context: RequestsContext) => Promise<T>): Promise<T> {
     const abort = new AbortController();
-    const sends = () => !abort.signal.aborted && this.unlocked();
+    const sends = () => !abort.signal.aborted && this.unlocked.open();
     if (!sends()) throw unavailable();
     const client = {
       request: async (method: string, target: string, options?: RequestOptions) => {
@@ -104,22 +188,27 @@ export class Writes {
 
   /** A write is started: the failures of the ones before are over. One that waits for its turn leaves theirs. */
   start(): void {
-    this.set({ failures: [] });
+    this.set([]);
   }
 
   failed(what: Failure['what'], error: unknown): void {
-    this.set({ failures: [...this.current.failures, { code: failureCode(error), what }] });
+    this.set([...this.current.failures, { code: failureCode(error), what }]);
   }
 
-  /** The record a card shows now. */
+  /** A card shows the record as `item` read it: what was written over an earlier read is over. */
   show(item: Subscription): void {
-    this.item = item;
+    const read = this.unlocked.read(item);
+    if (this.shown !== null && this.shown !== read) this.shown.labels = {};
+    this.shown = read;
   }
 
   wrote(labels: Partial<Labels>): void {
-    const { written } = this.current;
-    const over = this.item;
-    this.set({ written: { over, labels: { ...(written?.over === over && written.labels), ...labels } } });
+    if (this.shown !== null) this.shown.labels = { ...this.shown.labels, ...labels };
+  }
+
+  /** What was written since `item` was read. */
+  labels(item: Subscription): Partial<Labels> {
+    return this.unlocked.read(item).labels;
   }
 
   /** `read` reads the list of a card that is there again, until the returned function is called. */
@@ -135,17 +224,24 @@ export class Writes {
   }
 }
 
-/** By the store of the app and the keys it is unlocked with: nothing of a person is kept for the next one. */
-const kept = new WeakMap<object, WeakMap<object, Map<string, Writes>>>();
+/** By the store of the app: nothing of a person is kept for the next one. */
+const kept = new WeakMap<Store, { readonly keys: object; readonly unlocked: Unlocked }>();
 
-function writesOf(store: Store, keys: object, name: string): Writes {
-  const unlocked = kept.get(store) ?? new WeakMap<object, Map<string, Writes>>();
-  kept.set(store, unlocked);
-  const found = unlocked.get(keys) ?? new Map<string, Writes>();
-  unlocked.set(keys, found);
-  const writes = found.get(name) ?? new Writes(() => (store.getState().me.identity ?? store) === keys);
-  found.set(name, writes);
-  return writes;
+function unlockedOf(store: Store): Unlocked {
+  const keysNow = (): object => store.getState().me.identity ?? store;
+  const keys = keysNow();
+  const found = kept.get(store);
+  if (found?.keys === keys) return found.unlocked;
+  const unlocked = new Unlocked(() => keysNow() === keys);
+  const entry = { keys, unlocked };
+  kept.set(store, entry);
+  const stop = store.subscribe(() => {
+    if (unlocked.open()) return;
+    stop();
+    unlocked.end();
+    if (kept.get(store) === entry) kept.delete(store);
+  });
+  return unlocked;
 }
 
 /** The writes of the subscription `id` of the organization `org`, or of the person without one; `read` reads the list
@@ -156,8 +252,9 @@ export function useWrites(
   read: () => void,
 ): Outcome & { readonly writes: Writes; readonly changed: () => void } {
   const { app } = useAppEnv();
-  const identity = useStore((state) => state.me.identity, app.store);
-  const writes = writesOf(app.store, identity ?? app.store, `${org ?? ''}/${id}`);
+  // other keys are other writes
+  useStore((state) => state.me.identity, app.store);
+  const writes = unlockedOf(app.store).of(`${org ?? ''}/${id}`);
   const outcome = useSyncExternalStore(writes.subscribe, writes.outcome);
   useEffect(() => writes.join(read), [writes, read]);
   const changed = useCallback(() => writes.changed(read), [writes, read]);

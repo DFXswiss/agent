@@ -54,7 +54,7 @@ const edited = (value: string, seen: string): boolean => value !== seen && value
 /** What failed and why, so a late failure below a form opened after it says which write it was. */
 function CardFailure({ code, what }: Failure) {
   const { t } = useI18n();
-  const reason = useRefusal()(code);
+  const reason = useRefusal()(code, what);
   const text = () => {
     if (typeof what === 'string') return t(`subscription-login.${what}-failed`, { reason });
     const labels = [
@@ -183,7 +183,7 @@ export function SubscriptionCard({
   const adminOf = useAdminOrgs();
   const { id, owned } = item;
   // the writes go on and are told when a search or another page has taken this card away
-  const { writes, failures, written, changed } = useWrites(id, owned?.org, onChanged);
+  const { writes, failures, changed } = useWrites(id, owned?.org, onChanged);
   useEffect(() => writes.show(item), [writes, item]);
   const [open, setOpen] = useState<Open>('none');
   const busy = open !== 'none';
@@ -213,7 +213,7 @@ export function SubscriptionCard({
   if (item.use !== null && item.use !== lastUse) setLastUse(item.use);
   const edit = () => {
     setForm(form + 1);
-    const labels = { name: item.name ?? '', note: item.note ?? '', ...(written?.over === item && written.labels) };
+    const labels = { name: item.name ?? '', note: item.note ?? '', ...writes.labels(item) };
     setSeen(labels);
     setName(labels.name);
     setNote(labels.note);
@@ -227,7 +227,7 @@ export function SubscriptionCard({
   ) => {
     writes.start();
     try {
-      await work();
+      await writes.track(work());
       after();
       changed();
     } catch (error) {
