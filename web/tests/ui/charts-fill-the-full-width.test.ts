@@ -27,9 +27,11 @@
 //   child the chart stands in, in a grid `justify-items-…`/`place-items-…` or `justify-self-…`/`place-self-…`, unless
 //   that child takes the full width (`w-full`, or `self-stretch` in a column); in a row `items-*` and `self-*` align
 //   heights only and are allowed;
-// - an indentation between the chart and its content area: a margin or padding on one side across the width (`ml-*`,
-//   `mr-*`, `ms-*`, `me-*`, `pl-*`, `pr-*`, `ps-*`, `pe-*`, also `auto`); the insets of both sides (the card's, the page's)
-//   are allowed.
+// - an indentation between the chart and the page's content column: a horizontal margin (`ml-*`, `mr-*`, `ms-*`,
+//   `me-*`, `mx-*`, also `auto`) on any element around it. Only horizontal spacing counts. Horizontal padding is not
+//   read: the own padding of a container that spans the full width (a card, a section, the `Disclosure` panel's `pl-6`,
+//   a dialog, a table row across every column) is allowed, padding on a plain wrapper is not, and telling them apart is
+//   left to the review.
 //
 // Every class is read with or without a variant (`lg:grid-cols-2` fails as `grid-cols-2` does), from the strings of
 // `className` or `class`, also in a template, a condition or a constant string of the same file. Each offending
@@ -368,10 +370,12 @@ const NARROWS = {
   },
 } as const;
 
-/** A margin or padding on one side across the width (`ml-4`, `pl-4`, `ms-2`, `mr-auto`): an indentation between a
- *  chart and its content area. The insets of both sides (`px-4`, `p-4`, the card's and the page's) are not one, and a
- *  negative margin indents nothing. */
-const INDENT = /^(ml|mr|ms|me|pl|pr|ps|pe)-(?!0$)/;
+/** A horizontal margin (`ml-4`, `sm:ml-8`, `mx-4`, `ms-2`, `mr-auto`): an indentation between a chart and the page's
+ *  content column, forbidden on every element between them. A negative margin indents nothing. Horizontal padding is
+ *  not read: the own padding of a container that spans the full width (a card, a section, the `Disclosure` panel's
+ *  `pl-6`, a dialog, a table row across every column) is allowed, and whether a padded wrapper is such a container is
+ *  left to the review. */
+const INDENT = /^(ml|mr|ms|me|mx)-(?!0$)/;
 
 /** Why the element `outer` puts the chart `chart` beside other content, per kind; `child` is the child of `outer` the
  *  chart stands in (null when the chart is given to `outer` as a prop), `repeated` whether a callback between them
@@ -622,12 +626,12 @@ describe('every chart fills the full width (ADR-3757)', () => {
         'function Panel() { return <div className="flex w-full flex-col"><Chart id="a" {...props} /></div>; }\n<div className="flex flex-col items-start"><button type="button">Open</button><Panel /></div>',
         '<Panel> stands in a flex column that narrows it (items-start)',
       ],
-      // an indentation between the chart and its content area: a subagent's chat row, a padding on one side
+      // an indentation between the chart and the page's content column: a subagent's chat row, a margin of both sides
       [
         '<li className="ml-4 border-l-2 border-gray-200 pl-4 sm:ml-8"><Chart id="a" {...props} /></li>',
         'an indentation (ml-4)',
       ],
-      ['<div className="pl-6"><LineChart title="t" series={[]} xLabels={[]} /></div>', 'an indentation (pl-6)'],
+      ['<div className="sm:mx-4"><LineChart title="t" series={[]} xLabels={[]} /></div>', 'an indentation (sm:mx-4)'],
     ];
     for (const [text, what] of offenders) {
       const found = placeFindings(path, text);
@@ -658,13 +662,16 @@ describe('every chart fills the full width (ADR-3757)', () => {
       'function Row() { return <div className="grid grid-cols-2"><span /><span /></div>; }\n<div className="grid lg:grid-cols-2"><Row /><Row /></div>\n<Chart id="a" {...props} />',
       '<div className="grid grid-cols-2"><Chartist /><ChartOf /></div>',
       // a column that aligns its items but the chart's child takes the full width; the alignment of a row; a grid's
-      // block axis; the insets of both sides (a card's); a negative margin; an indentation beside the chart
+      // block axis; the own padding of a container (a card's, a panel's `pl-6`, a table row's `md:px-4`: not read); a
+      // negative margin; a vertical margin; an indentation beside the chart
       '<div className="flex flex-col items-start"><button type="button">Open</button><div className="w-full"><Chart id="a" {...props} /></div></div>',
       '<div className="flex flex-col items-start"><button type="button">Open</button><div className="self-stretch"><Chart id="a" {...props} /></div></div>',
       '<div className="flex items-center"><Chart id="a" {...props} /></div>',
       '<div className="grid items-center"><Chart id="a" {...props} /></div>',
       '<section className="rounded-lg border border-gray-200 px-4 py-2"><Chart id="a" {...props} /></section>',
       '<div className="-ml-4 pl-0"><Chart id="a" {...props} /></div>',
+      '<div className="min-w-0 pb-2 pl-6"><Chart id="a" {...props} /></div>',
+      '<div className="mt-4 mb-2 md:px-4"><Chart id="a" {...props} /></div>',
       '<div className="flex flex-col"><span className="ml-auto self-end">x</span><Chart id="a" {...props} /></div>',
     ];
     for (const text of alike) expect(placeFindings(path, text), text).toEqual([]);
