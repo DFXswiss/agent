@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import cast
 
+from agent_hub.automerge.rules import database_notice
 from agent_hub.automerge.rules.checks import HEAVY_ROWS
 
 from . import light, machine
@@ -453,7 +454,10 @@ FIX_CHECKS_STEPS = (
     f" on GitHub is red, or {HEAVY_ROWS} alone, look first at the test runs this change ignores: the hub refuses one"
     " whose time lies too far ahead, or whose entry names a task that is closed, missing or this pull request's own."
     " Name a task that may repair it, or the overrun of 100 ms when the run is red for that alone, as your rules say,"
-    " or take the ignored time back.",
+    " or take the ignored time back. In DFXswiss/backend the hub judges the check Database change notice itself and"
+    " no run of it lies on GitHub: when the change touches a migration (migration/*.js, not migration/seed/), or its"
+    f" list of files may be cut, put the exact line {database_notice.MARKER} on its own line into the visible"
+    " text of the pull request (not into details, a comment or code); that edit needs no push.",
     BASE_STEP,
     ROWS_STEP,
     "2. Fix the cause on the pull request's branch, run the targeted tests, commit and push to the same branch.",
