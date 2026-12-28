@@ -35,7 +35,7 @@ PULLS = list(range(1900, 1875, -1))
 HUB = [f"202612240930{n:02d}_name" for n in range(12)]
 RUNNER = ["0001_a", "0002_b"]
 SWITCHES = [f"switch_{n:02d}" for n in range(11)]
-CONFIRMED = ("checks_state", "open", "exception", "lock")
+CONFIRMED = ("checks_state", "open", "exception", "lock", "own")
 COUNTS = ("checks_total", "checks_not_passed", "open_total")
 
 

@@ -404,7 +404,7 @@ function OrgActs({
           />
         </div>
       )}
-      <Disclosure summary={t('acts.runs')} testId="acts.runs.toggle">
+      <Disclosure summary={t('acts.runs')} testId="acts.branch">
         <Runs
           key={newest[0]?.id}
           org={org}

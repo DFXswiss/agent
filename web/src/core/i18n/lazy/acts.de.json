@@ -31,7 +31,6 @@
   "method.rebase": "Rebase und Merge",
   "reason.conditions_changed": "Es ist mehr offen, als die Liste zeigte. Sieh sie nochmals an.",
   "failed": "Die Aktionen deines Kontos konnten nicht gelesen werden.",
-  "retry": "Erneut versuchen",
   "newest": "Neueste Aktionen",
   "passed": "Übergangene offene Bedingungen: {count}",
   "state.waiting": "Wird geschrieben",

@@ -31,7 +31,6 @@
   "method.rebase": "Rebase and merge",
   "reason.conditions_changed": "More is open than the list showed. Look at it again.",
   "failed": "The acts of your account could not be read.",
-  "retry": "Try again",
   "newest": "Newest acts",
   "passed": "Open conditions passed over: {count}",
   "state.waiting": "Being written",

@@ -29,10 +29,15 @@ describe('the devices of a purpose', () => {
     expect(capabilities([...logins, 'login.cli_missing', 'login.program'])).toEqual(['program_login']);
     // the GitHub approval of a release (ADR-1821 section 7)
     expect(capabilities(['github.ways', 'github.release_review'])).toEqual(['release_review']);
+    // an act of a person on GitHub (ADR-3726)
+    expect(capabilities(['github.ways', 'github.person_act'])).toEqual(['person_act']);
   });
 
-  it('name central executors only for the GitHub approval of a release (test_purposes.py)', () => {
-    const row = (id: string, online = true, features = ['github.release_review']) => ({
+  it.each([
+    ['release_review', 'github.release_review'],
+    ['person_act', 'github.person_act'],
+  ])('name central executors only for %s (test_purposes.py)', (purpose, feature) => {
+    const row = (id: string, online = true, features = [feature]) => ({
       device_id: id,
       org_id: 'o',
       wg_ids: [WG],
@@ -41,7 +46,7 @@ describe('the devices of a purpose', () => {
     });
     const devices = [row('a'), row('c', false), row('d'), row('e', true, [])];
     const ask = (central?: string[]) => {
-      const found = hubDevices({ devices, ...(central && { central }) }, '/v1/me/devices?purpose=release_review');
+      const found = hubDevices({ devices, ...(central && { central }) }, `/v1/me/devices?purpose=${purpose}`);
       const { devices: rows, preferred, ...rest } = found as { devices: { device_id: string }[]; preferred: unknown };
       expect(rest).toEqual({});
       return [rows.map((item) => item.device_id), preferred];

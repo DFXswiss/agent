@@ -114,7 +114,8 @@ export function useReleaseRight(
 ): ReleaseRead & { readonly held: boolean | null; readonly granted: boolean } {
   const { app } = useAppEnv();
   const grant = useReleaseGrant(wg, on);
-  const asks = own && grant.held === false;
+  // a failed read of the grant is said as such
+  const asks = own && grant.held === false && grant.code === null;
   const [found, setFound] = useState<{ readonly held: boolean; readonly code: string | null } | null>(null);
   const [round, setRound] = useState(0);
   useEffect(() => {
