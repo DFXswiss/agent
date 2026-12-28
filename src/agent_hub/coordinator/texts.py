@@ -288,6 +288,12 @@ HAND_BACK_STEPS = (
     "4. While the hub drives no other pull request of this task, it also answers an early end of your turn as for a"
     " task without the mode; while it drives one, its jobs for that one continue the task.",
 )
+HAND_BACK_STEP_AGAIN = (
+    "3. Wait for what you start inside your turn (a subagent's answer, an operation, checks with github.get_checks and"
+    " wait_seconds): the pull request stays yours until it is merged or closed or the hub can lead it. The hub reminds"
+    " this task of it while nobody works on it, and once it can lead the pull request its own jobs follow."
+)
+"""Step 3 of a hand-back while the hub leads (ADR-3398)."""
 HAND_BACK_END = (
     "Never open another pull request for it; decide an open point yourself, consistent with what exists and"
     " professionally, and record it in the pull request; ask nothing and hand nothing to a person: what is"
@@ -390,8 +396,11 @@ def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bo
     reason = cast(str, order.reason)
     first = HAND_BACK_STEPS[0].format(reason=reason, why=HAND_BACK_REASON.get(reason, reason))
     head = HAND_BACK_HEAD.format(what=what, id=order.id)
-    steps = (*_outside_steps(hub), *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
-    return "\n".join((head, first, *steps, HAND_BACK_END))
+    steps: tuple[str, ...] = (*_outside_steps(hub), *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
+    if order.leads:  # the job comes again and ends (ADR-3398)
+        steps = tuple(HAND_BACK_STEP_AGAIN if step == HAND_BACK_STEPS[2] else step for step in steps)
+    again = (AGAIN,) if order.leads and order.reoffered else ()
+    return "\n".join((head, *again, first, *steps, HAND_BACK_END))
 
 
 FIX_REVIEW_STEPS = (
