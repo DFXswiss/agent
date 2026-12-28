@@ -568,6 +568,8 @@ def test_the_tests_of_an_endpoint_the_timed_ones_first(tmp_path: Path) -> None:
     (directory / "test_b.py").write_text(HUB_TEST, "utf-8")
     (directory / "test_a.py").write_text('def test_plain(client):\n    client.get("/v1/things/7/parts")\n', "utf-8")
     (directory / "test_c.py").write_text('def test_none(client):\n    client.get("/v2")\n', "utf-8")
+    (tmp_path / measure.VOLUME).mkdir()  # a scene needs the machine alone: only `--volume` runs it
+    (tmp_path / measure.VOLUME / "test_scene.py").write_text(HUB_TEST, "utf-8")
     here = "tests/platform/hub"
     assert measure.candidates("GET /v1/things/{thing}/parts", tmp_path) == [
         f"{here}/test_b.py::TestThings::test_through_a_helper",
@@ -844,6 +846,59 @@ def test_a_machine_without_the_user_postgres_measures_nothing(
     monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
     assert measure.main(["GET /a", "--file", str(tmp_path / "times.csv")]) == 2
     assert "GET /a: not measured: no such user" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_the_volume_scenes_enter_the_slowest_request_of_every_route_they_answered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], code: int
+) -> None:
+    """One measuring run of the scenes; a scene that failed (an overrun is judged there) ends the run with 1, after the
+    rows were entered, and a production value over the bound stays unless the scene was slower."""
+    file = tmp_path / "times.csv"
+    file.write_text(f"{HEADER}GET /a,0,0\nGET /b,0,0\nGET /c,300.0,{OLD}\n", "utf-8")
+    production = f"endpoint,duration_ms,measured_at\nGET /c,300.0,{OLD}\n"
+    file.with_name(measure.times.PRODUCTION).write_text(production, "utf-8")
+    ran: list[tuple[list[str], tuple[str, ...]]] = []
+    slow, fast = request(OLD, "/a", "120.0"), request(NEW, "/b", "1.0")
+
+    def run_test(test: list[str], postgres: str, log: Path, options: tuple[str, ...] = ()) -> int:
+        ran.append((test, options))
+        lines = [request(OLD, "/a", "7.5"), slow, request(NEW, "/a", "7.5"), fast, request(NEW, "/c", "9.0")]
+        log.write_text("\n".join(lines) + "\n", "utf-8")
+        return code
+
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a", "GET /b", "GET /c"})
+    assert measure.main(["--volume", "--file", str(file)]) == code
+    assert ran == [([str(measure.VOLUME)], measure.VOLUME_OPTIONS)]
+    assert file.read_text("utf-8") == f"{HEADER}GET /a,120.0,{NEW},\nGET /b,1.0,{NEW},\nGET /c,300.0,{OLD},\n"
+    said = capsys.readouterr()
+    kept = "production value kept: GET /c: 300.0 ms, test VM 9.0 ms"
+    assert said.out == f"{kept}\n{slow}\n{fast}\n{request(NEW, '/c', '9.0')}\n"
+    assert "over 100 ms: GET /a: 1 of 3 requests, the slowest 120.0 ms" in said.err
+    assert ("the scenes failed (pytest ended with 1)" in said.err) == bool(code)
+
+
+def test_the_volume_scenes_are_named_and_nothing_else_is_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = tmp_path / "times.csv"
+    scene = f"{measure.VOLUME}/test_boards_at_volume.py::test_boards"
+    assert measure.main(["--volume", scene, "--dry-run"]) == 0
+    assert measure.main(["--volume", "--dry-run"]) == 0
+    assert capsys.readouterr().out == f"{scene}\n{measure.VOLUME}\n"
+    assert measure.main(["--volume", "tests/platform/hub/calls", "--file", str(file)]) == 2
+    assert "the volume scenes: not measured: no scene of" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        measure.main(["GET /a", "--volume"])
+    with pytest.raises(SystemExit):
+        measure.main([])
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", lambda test, postgres, log, options=(): 5)
+    assert measure.main(["--volume", "--file", str(file)]) == 2
+    assert "answered no request with success (pytest ended with 5)" in capsys.readouterr().err
+    assert not file.exists()
 
 
 def test_the_recorder_writes_only_successful_answers_in_the_form_the_file_takes(
