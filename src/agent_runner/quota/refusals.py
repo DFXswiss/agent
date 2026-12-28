@@ -10,18 +10,18 @@ the renewed or the refused one gets its own renewal.
   moves with the row when the row is merged into a newer version (`moved`), and goes when another login won (`dropped`).
 - `refused`: the version whose `401` settled, and when. A `403` for the same version keeps its need, one for another
   version withdraws it.
-- Both hold for `subscription.UNAVAILABLE_S`, the time until the regular reading of a refused login: until then the login
-  is not renewed again, whatever reads it earlier (a restart, the end of the platform's own login); a `401` after that
-  renews it once more. So a login first read again days after its renewal, because another device measured it meanwhile,
-  is not called refused for a day without a try.
+- Both hold for `subscription.UNAVAILABLE_S`, the time until the regular reading of a refused login: until then the
+  login is not renewed again, whatever reads it earlier (a restart, the end of the platform's own login); a `401` after
+  that renews it once more. So a login first read again days after its renewal, because another device measured it
+  meanwhile, is not called refused for a day without a try.
 - `failed`: the version the platform's last own login failed for, its blocker and when it may be tried again
-  (`quota.further`). It is no mark of a reading: it stays with windows of the same version, whose token may only be about
-  to end.
+  (`quota.further`). It is no mark of a reading: it stays with windows of the same version, whose token may only be
+  about to end.
 
 A settled reading of a version ends the marks up to that version (`settled`): windows, and a `403` of a version that no
-`401` refused, end both; a refusal that stands (a settled `401`, a `403` of the refused version) ends `renewed` and sets
-`refused`. A document without windows settles nothing. The mark of a renewal that still waits for its write names a later
-version and stays: a late answer for the login it replaces says nothing about it.
+`401` refused, end both; a refusal that stands (a settled `401`, a `403` of the refused version) ends `renewed` and
+sets `refused`. A document without windows settles nothing. The mark of a renewal that still waits for its write names a
+later version and stays: a late answer for the login it replaces says nothing about it.
 """
 
 from __future__ import annotations

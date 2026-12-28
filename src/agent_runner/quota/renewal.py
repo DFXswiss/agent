@@ -44,10 +44,10 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    24 h later; one whose access token ends before that is still renewed `RENEW_BEFORE_S` before its end. All of this
    belongs to one version of the record (`refusals`; `tried` and `denied` below): another login that takes its place
    gets its own renewal, and only after a `401` of its own: the record fetched for the renewal is renewed before its
-   time only when it still is the refused version. A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any
-   other answer, a hub that is not reached, a newer login that won) says nothing about the login: nothing is reported,
-   what was reported stays, only the monitoring counts the time (`need.Watch.waits`), and the reading is tried again
-   soon (`EARLY_RETRY_S`), once per outage, then with every round.
+   time only when it still is the refused version. A renewal that failed for any other reason (a network error, a
+   timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) says nothing about the
+   login: nothing is reported, what was reported stays, only the monitoring counts the time (`need.Watch.waits`), and
+   the reading is tried again soon (`EARLY_RETRY_S`), once per outage, then with every round.
 
 6. **Central measurement** (ADR-538 section 6, step P2; `central.renewals`): once the hub says the measurement runs
    centrally, a runner device no longer writes a pending row itself but hands it sealed to the central executor,
