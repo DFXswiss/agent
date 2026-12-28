@@ -27,7 +27,7 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.lock_waits import until_waiting
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_order, own_record
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
     FABLE,
@@ -147,13 +147,20 @@ def test_the_device_state_carries_the_order_of_every_session(keys: Keys) -> None
             "cause": start,
         },
         on_file: {"seq": 1, "kind": "subscription", "source": "file", "file": "max-01", "wait": None, "cause": start},
-        own: {"seq": 1, "kind": "subscription", "source": "own", "wait": None, "cause": start},
+        own: {
+            "seq": 1,
+            "kind": "subscription",
+            "source": "own",
+            "subscription_id": own_record(keys, writer),
+            "wait": None,
+            "cause": start,
+        },
         platform: {"seq": 1, "kind": "platform", "wait": None, "cause": start},
         none: {"seq": 1, "kind": None, "wait": None, "cause": {"trigger": "start", "reason": access.UNAVAILABLE}},
         undecided: None,
     }
     # a session that waits on a used-up access: the order names the access it starts on and the wait
-    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND is_primary", writer)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", own_record(keys, writer))
     keys.execute("DELETE FROM hub.operator_quota WHERE device_id = %s", device.id)
     _settings(keys, "subscription")
     full = _further(keys, writer, 100)
@@ -442,11 +449,10 @@ def test_what_an_adopted_session_runs_on_is_read_from_what_its_runner_reported(k
     writer = keys.bill.scene.writer.id
     _record(keys, writer, "claude_subscription")
     _record(keys, writer, "anthropic_api_key")
-    own_record = "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
-    [(primary,)] = keys.rows(own_record, writer, "claude_subscription")
-    # on the owner's own subscription: its primary record served the session
+    mine = own_record(keys, writer)
+    # on the owner's own subscription: its record served the session
     own = _session(keys)
-    _served(keys, own, primary, writer)
+    _served(keys, own, mine, writer)
     # on the owner's API key: the walk alone would put it on the own subscription, which comes first
     on_key = _session(keys)
     keys.execute("UPDATE hub.session SET model_access = 'api_key' WHERE id = %s", on_key)
@@ -454,9 +460,9 @@ def test_what_an_adopted_session_runs_on_is_read_from_what_its_runner_reported(k
     unknown = _session(keys)
     keys.execute("UPDATE hub.session SET model_access = 'subscription' WHERE id = %s", unknown)
     assert _connect(keys, keys.device, MODEL_ACCESS_ORDER) is not None
-    assert _current(keys, own)[1:4] == ("subscription", "own", None)
+    assert _current(keys, own)[1:4] == ("subscription", "own", mine)
     assert _current(keys, on_key)[1:4] == ("api_key", "own", None)
-    assert _current(keys, unknown)[1:4] == ("subscription", "own", None)
+    assert _current(keys, unknown)[1:4] == ("subscription", "own", mine)
     assert all(_current(keys, session)[6] is True for session in (own, on_key, unknown))
 
 
@@ -565,10 +571,10 @@ def test_a_refused_own_record_and_a_refused_dfx_access(keys: Keys) -> None:
     _record(keys, writer, "anthropic_api_key")
     _settings(keys, "auto", own_to_dfx=True)
     session, order = _placed(keys, device)
-    assert order == Order("subscription", "own")
+    assert order == own_order(keys)
     # the own subscription does not open on the device: the own API key follows
     assert _refuse(keys, session, "unreadable") == ("ok", None)
-    assert [row[0] for row in _refusals(keys, limits.own_key(writer))] == ["unreadable"]
+    assert [row[0] for row in _refusals(keys, own_record(keys, writer))] == ["unreadable"]
     assert _current(keys, session)[:3] == (2, "api_key", "own")
     # the API key neither: nothing of the session's provider family is left. Its first order bound it to the Claude
     # family (ADR-791, ADR-818 section 11), so DFX access, which the owner's setting allows, is not its next access:
@@ -723,12 +729,12 @@ def test_a_refusal_of_the_model_keeps_the_owners_own_record_for_the_other_sessio
     refused, kept = _bound(keys, UNSERVED, device), _bound(keys, SERVED, device)
     assert _current(keys, refused)[1:3] == _current(keys, kept)[1:3] == ("subscription", "own")
     assert _refuse(keys, refused, "model_not_served", device=device) == ("ok", None)
-    own = limits.own_key(writer)
+    own = own_record(keys, writer)
     until = _now(keys) + timedelta(seconds=300)
     assert _refusals(keys, own) == [("model_not_served", device.id, until, None)]
     assert _current(keys, refused)[:2] == (2, None)
     assert _again(keys, kept)[:3] == (1, "subscription", "own")
-    assert _placed(keys, device)[1] == Order("subscription", "own")
+    assert _placed(keys, device)[1] == own_order(keys)
     with keys.hub.pool.connection() as connection:
         assert limits.refused(connection, own, UUID(device.id), _now(keys), UUID(refused)) == until
         assert limits.refused(connection, own, UUID(device.id), _now(keys), UUID(kept)) is None
@@ -773,7 +779,8 @@ def test_the_registration_answers_the_order_of_the_child(keys: Keys) -> None:
     answer = ops.decide(parent, "subagent.request")[1]
     old = answer["child_session_id"]
     assert answer == {"state": "accepted", "child_session_id": old}
-    assert (_current(keys, old)[1:4], _current(keys, old)[6]) == (("subscription", "own", None), False)
+    own = ("subscription", "own", own_record(keys, writer))
+    assert (_current(keys, old)[1:4], _current(keys, old)[6]) == (own, False)
     # a runner that obeys: the order of the child comes with the answer, and it counts
     _obeys(keys, parent)
     answer = ops.decide(parent, "subagent.request")[1]
@@ -782,6 +789,7 @@ def test_the_registration_answers_the_order_of_the_child(keys: Keys) -> None:
         "seq": 1,
         "kind": "subscription",
         "source": "own",
+        "subscription_id": own_record(keys, writer),
         "wait": None,
         "cause": {"trigger": "child", "reason": None},
     }

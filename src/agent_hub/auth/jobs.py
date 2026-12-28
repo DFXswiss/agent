@@ -40,6 +40,8 @@ USER_ROWS = (
     "DELETE FROM hub.key_wrap WHERE recipient_id = %(user)s OR (scope = 'cred' AND scope_id = %(user)s)",
     "DELETE FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %(user)s",
     "DELETE FROM hub.subscription_quota WHERE owner_id = %(user)s",
+    "DELETE FROM hub.subscription_limit WHERE owner_id = %(user)s",
+    "DELETE FROM hub.subscription_own_use WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_use WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_account WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_need WHERE owner_id = %(user)s",

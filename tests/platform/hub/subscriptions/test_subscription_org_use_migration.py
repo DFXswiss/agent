@@ -3,9 +3,9 @@ subscriptions of both agent programs follow the same rules.
 
 It applies on the schema before it with data and changes no stored record. An organization's record of the second
 program gets the use mirror that names its organization, as it served it before; no record of the first program gets
-one, since one without a mirror is measured only, and no record of a person does. Afterwards a person may own further
-records of the second program, and a record of either program that becomes an organization's - stored new or moved to it
-- has that mirror unless it has one already; a backup restore writes none."""
+one, since one without a mirror is measured only, and no record of a person does. Afterwards a record of the second
+program that becomes an organization's - stored new or moved to it - has that mirror unless it has one already; a backup
+restore writes none."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ def test_it_applies_on_the_previous_schema_and_names_the_organization_of_its_pro
         _mirror(writer, 4, ORG, "[]")
         _record(writer, 5, PERSON, "user", PROGRAM, primary=True)
         _record(writer, 6, PERSON, "user", FIRST, primary=False)
-        # before it, a person has one record of the second program and no further one
+        # until `20261227182400_subscription_own_use` a person has one record of the second program and no other one
         with pytest.raises(psycopg.errors.CheckViolation, match="credential_primary_check"):
             _record(writer, 7, PERSON, "user", PROGRAM, primary=False)
         stored = writer.execute(ROWS).fetchall()

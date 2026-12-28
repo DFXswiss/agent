@@ -499,7 +499,7 @@ def test_a_new_subscription_of_the_second_program_reaches_the_list_of_its_organi
         assert candidate_rows.rebuild_record(connection, record, keys.hub.clock()) == 1
     assert record in _rows(keys)
     found = _read(keys)
-    assert (len(found.releases), [(held.id, held.family, held.primary) for held in found.programs]) == (
+    assert (len(found.releases), [(held.id, held.family, held.unnamed) for held in found.programs]) == (
         1,
         [(record, "openai", True)],
     )

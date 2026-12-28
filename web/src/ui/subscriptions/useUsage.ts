@@ -141,8 +141,7 @@ export interface UsageNames {
 export function nameOrgs(known: readonly string[], rows: readonly SubscriptionRow[]): string[] {
   const found = new Set(known);
   for (const row of rows) {
-    if (row.source === 'shared' && row.use !== null && row.use !== 'own')
-      for (const org of row.use.orgs) found.add(org);
+    if (row.source === 'shared' && row.use !== null) for (const org of row.use.orgs) found.add(org);
   }
   return [...found].sort();
 }
@@ -173,7 +172,7 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
     // name: a row of the list as the list titles it (a shared row with the address its record carries, opened by the
     // load of the list); one the list no longer holds (removed, or no longer shared with the reader) says that with its
     // ID - the reader may no longer see its address
-    const shared = (usage: SubscriptionUsage) => !usage.own && !usage.primary;
+    const shared = (usage: SubscriptionUsage) => !usage.own;
     return {
       shared,
       title: (usage) => {

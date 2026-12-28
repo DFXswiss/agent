@@ -24,7 +24,7 @@ from agent_hub.models.limits import Limit
 from agent_hub.outbox import bodies
 from agent_hub.scheduler import settings
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_order, own_record
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
     FABLE,
@@ -331,7 +331,7 @@ def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Key
     assert meter.usage(plain, keys.device, output_tokens=7) == ("ok", None)
     _settings(keys, "api_key")
     keys.bill.meter.subscribe(keys.bill.scene.writer)
-    keys.execute("UPDATE hub.credential SET kind = 'anthropic_api_key' WHERE owner_id = %s AND is_primary", writer)
+    keys.execute("UPDATE hub.credential SET kind = 'anthropic_api_key' WHERE id = %s", own_record(keys, writer))
     keyed, order = _placed(keys)
     assert order == Order("api_key", "own")
     assert meter.usage(keyed, keys.device, output_tokens=7) == ("ok", None)
@@ -348,29 +348,28 @@ def test_a_refusal_of_a_first_placement_counts_within_the_grace(keys: Keys) -> N
     keeps the grace, and so does a `429`; a record written just before the refusal (a renewal race) is not blocked."""
     writer = keys.bill.scene.writer
     keys.bill.meter.subscribe(writer)
-    own = limits.own_key(writer.id)
+    own = own_record(keys, writer.id)
     pooled = _further(keys, keys.bill.scene.reader.id, 20)
     _wait(keys, 120)
     # a renewal race: the record is written 10 s before a first placement's refusal - the request may still have
     # carried the token the renewal revoked, so the refusal blocks nothing, also within the grace
     racer, order = _placed(keys)
-    assert order == Order("subscription", "own")
-    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s AND is_primary", _now(keys), writer.id)
+    assert order == own_order(keys)
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", _now(keys), own)
     _wait(keys, 9)
     assert _observe(keys, racer, "401") == ("ok", None)
     assert (_effects(keys, racer), _held(keys, own)) == (["none"], [])
     _wait(keys, 120)  # the records were written long before: no renewal race
     child, order = _placed(keys)
-    assert order == Order("subscription", "own")
+    assert order == own_order(keys)
     _wait(keys, 15)
     assert _observe(keys, child, "401") == ("ok", None)
     assert _effects(keys, child) == ["blocked"]
     assert _held(keys, own) == [("blocked", None, None)]
     # the next child is not placed on the refused record: the organization's free subscription serves it
     assert _placed(keys)[1] == Order("subscription", SHARED, pooled)
-    # the owner sees it on "My subscriptions": the primary record needs a login
-    [(primary,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
-    assert _mine(keys, primary)["need"]["cause"] == "provider_refused"
+    # the owner sees it on "My subscriptions": the record needs a login
+    assert _mine(keys, own)["need"]["cause"] == "provider_refused"
     # a record of the organization is blocked by a first placement's refusal the same way
     first, _order = _placed(keys, keys.issuer)
     assert _current(keys, first)[3] == pooled
@@ -400,8 +399,8 @@ def test_a_session_that_moved_keeps_the_grace_for_a_refusal(keys: Keys) -> None:
     assert _effects(keys, session)[-1] == "grace"
     assert _held(keys, second) == []
     with keys.hub.pool.connection() as connection:
-        found = [limits.ordered_before(connection, UUID(session), seq) for seq in (1, 2, 3)]
-    assert [None if item is None else (item[0], item[2]) for item in found] == [
+        found = [limits.ordered(connection, UUID(session), seq) for seq in (1, 2, 3)]
+    assert [None if item is None else (item.key, item.before) for item in found] == [
         (first, False),
         (second, True),
         None,
@@ -432,8 +431,8 @@ def test_a_session_that_moved_keeps_the_grace_for_a_refusal(keys: Keys) -> None:
                 _now(keys),
             )
         with keys.hub.pool.connection() as connection:
-            found = limits.ordered_before(connection, UUID(fresh), len(rows))
-        return None if found is None else found[2]
+            found = limits.ordered(connection, UUID(fresh), len(rows))
+        return None if found is None else found.before
 
     # an earlier order without a kind (no access, a wait) provisioned nothing; the same access is no other one
     assert orders((None, None, True), ("subscription", second, True)) is False
@@ -1314,16 +1313,16 @@ def test_an_answered_request_on_a_token_file_ends_nothing(keys: Keys) -> None:
 
 
 def test_a_refusal_of_an_own_subscription_is_judged_by_the_record_version_its_gateway_held(keys: Keys) -> None:
-    """ADR-818 amendment 2026-12-16 (`limits._own_replaced`): a `401`/`403` of the owner's own subscription that names
-    another version than the owner's primary record holds now blocks nothing - also a late refusal of a token a
-    rotation replaced, long after the time guard; the current version blocks; without a primary record the refusal is
+    """ADR-818 amendment 2026-12-16 (`limits._replaced`): a `401`/`403` of the owner's own subscription that names
+    another version than the record holds now blocks nothing - also a late refusal of a token a
+    rotation replaced, long after the time guard; the current version blocks; without the record the refusal is
     judged by the time guard as before."""
     meter, writer = keys.bill.meter, keys.bill.scene.writer
     meter.subscribe(writer)
-    own = limits.own_key(writer.id)
+    own = own_record(keys, writer.id)
     session, order = _placed(keys)
-    assert order == Order("subscription", "own")
-    [(version,)] = keys.rows("SELECT version FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    assert order == own_order(keys)
+    [(version,)] = keys.rows("SELECT version FROM hub.credential WHERE id = %s", own)
     _wait(keys, 200)  # beyond `REACH` of the record's write
     # a version the hub does not hold: nothing
     assert _observe(keys, session, "401", record_version=version + 1) == ("ok", None)
@@ -1336,26 +1335,26 @@ def test_a_refusal_of_an_own_subscription_is_judged_by_the_record_version_its_ga
     # guard of `GRACE`, blocks nothing
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", _now(keys), own)
     keys.execute(
-        "UPDATE hub.credential SET version = %s, updated_at = %s WHERE owner_id = %s AND is_primary",
+        "UPDATE hub.credential SET version = %s, updated_at = %s WHERE id = %s",
         version + 1,
         _now(keys),
-        writer.id,
+        own,
     )
     _wait(keys, 400)
     assert _observe(keys, session, "401", record_version=version) == ("ok", None)
     assert _effects(keys, session)[-1] == "none"
     assert [row for row in _held(keys, own) if row[2] is None] == []
     # the current version within `REACH` of its write: nothing; later: blocked
-    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s AND is_primary", _now(keys), writer.id)
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", _now(keys), own)
     _wait(keys, 60)
     assert _observe(keys, session, "401", record_version=version + 1) == ("ok", None)
     assert _effects(keys, session)[-1] == "none"
     _wait(keys, 200)
     assert _observe(keys, session, "401", record_version=version + 1) == ("ok", None)
     assert _effects(keys, session)[-1] == "blocked"
-    # the owner holds no primary record any more: the version names nothing, the time guard judges
+    # the owner removed the record: the version names nothing, the time guard judges
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", _now(keys), own)
-    keys.execute("UPDATE hub.credential SET is_primary = false WHERE owner_id = %s AND is_primary", writer.id)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", own)
     _wait(keys, 200)
     assert _observe(keys, session, "401", record_version=version) == ("ok", None)
     assert _effects(keys, session)[-1] == "blocked"
@@ -1368,15 +1367,14 @@ def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by
     request, the untrusted guest's word, ends nothing."""
     meter, writer = keys.bill.meter, keys.bill.scene.writer
     meter.subscribe(writer)
-    own = limits.own_key(writer.id)
+    own = own_record(keys, writer.id)
     session, order = _placed(keys)
-    assert order == Order("subscription", "own")
+    assert order == own_order(keys)
     _wait(keys, 120)
     assert _observe(keys, session, "401") == ("ok", None)
     assert _held(keys, own) == [("blocked", None, None)]
-    [(primary,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
     _answered(keys, session, keys.device, _wait(keys, 5))
-    _answered(keys, session, keys.device, _wait(keys, 5), primary)
+    _answered(keys, session, keys.device, _wait(keys, 5), own)
     assert _held(keys, own) == [("blocked", None, None)]
     # a reading taken before the block ends nothing
     meter.desk.online(meter.low)
@@ -1393,17 +1391,17 @@ def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by
 
 def test_a_confirmed_block_of_an_own_subscription_ends_only_by_the_next_version(keys: Keys) -> None:
     """Bounded flapping of an own subscription (Review 2 of #1426, the rule of a record of the organization,
-    `limits._OWN_WORKS`): a block of the same version made within `CONFIRMED_WITHIN` after an end by a reading - an end
+    `limits._WORKS`): a block of the same version made within `CONFIRMED_WITHIN` after an end by a reading - an end
     since the record's current version was written - by a session placed since that end is confirmed; a reading does
     not end it, the next version does. Each condition decides one step below."""
     meter, writer = keys.bill.meter, keys.bill.scene.writer
     meter.subscribe(writer)
-    own = limits.own_key(writer.id)
+    own = own_record(keys, writer.id)
 
     def placed() -> str:
         """A session placed on the own subscription now, past `GRACE` of its order."""
         found, order = _placed(keys)
-        assert order == Order("subscription", "own")
+        assert order == own_order(keys)
         _wait(keys, 120)
         return found
 
@@ -1437,16 +1435,16 @@ def test_a_confirmed_block_of_an_own_subscription_ends_only_by_the_next_version(
     refused(placed())
     reading()
     assert _held(keys, own)[-1] == ("blocked", None, None)
-    # the next version (a renewal): its stored record ends the block (an end without a cause), and a block of the new
+    # the next version (a renewal): its stored record ends the block, and a block of the new
     # version by a session placed since the renewal is ended by a reading again - neither the ends by readings before
     # the version was written nor the end by the renewal itself confirm anything of the new version
     keys.execute(
-        "UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE owner_id = %s AND is_primary",
+        "UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE id = %s",
         _wait(keys, 1),
-        writer.id,
+        own,
     )
     with keys.hub.pool.connection() as connection, connection.transaction():
-        limits.renewed(connection, writer.id, _now(keys))
+        limits.renewed(connection, own, _now(keys))
     assert all(row[2] is not None for row in _held(keys, own))
     refused(placed(), "403")
     fresh = reading()
@@ -1633,12 +1631,12 @@ def test_the_own_subscription_a_streak_a_refused_model_and_a_reading(keys: Keys)
     meter, writer = keys.bill.meter, keys.bill.scene.writer
     meter.subscribe(writer)
     meter.desk.online(meter.low)
-    own = limits.own_key(writer.id)
+    own = own_record(keys, writer.id)
     later = format_time(LATER)
     assert meter.quota(writer.id, window("five_hour", 20, later), fetched=format_time(_now(keys))) == ("ok", None)
     pooled = _further(keys, keys.bill.scene.reader.id, 20)
     session, order = _placed(keys)
-    assert order == Order("subscription", "own")
+    assert order == own_order(keys)
     _wait(keys, 60)
     # a `402` of a subscription means nothing; three `429` use the subscription up
     assert _observe(keys, session, "402") == ("ok", None)
@@ -1652,11 +1650,10 @@ def test_the_own_subscription_a_streak_a_refused_model_and_a_reading(keys: Keys)
         2,
         "subscription",
         "own",
-        None,
+        own,
         {"until": format_time(until), "dfx_choice": True},
     )
-    [primary] = [row for row in writer.browser.get("/v1/me/subscriptions").json()["subscriptions"] if row["primary"]]
-    assert primary["state"] == {"usable": False, "binding": "five_hour", "release": format_time(until)}
+    assert _mine(keys, own)["state"] == {"usable": False, "binding": "five_hour", "release": format_time(until)}
     assert _picker(keys, "subscription") == (False, "quota_used_up", format_time(until))
 
     # a reading that does not show it used up leaves the streak mark its probe time: the figures may lag
@@ -1680,7 +1677,7 @@ def test_the_own_subscription_a_streak_a_refused_model_and_a_reading(keys: Keys)
     reading(30)
     _settings(keys, "auto", FABLE)
     other, order = _placed(keys)
-    assert order == Order("subscription", "own")
+    assert order == own_order(keys)
     _wait(keys, 60)
     assert _observe(keys, other, "model_not_in_plan", model=FABLE) == ("ok", None)
     refused = _now(keys) + timedelta(hours=6)
@@ -1689,11 +1686,11 @@ def test_the_own_subscription_a_streak_a_refused_model_and_a_reading(keys: Keys)
         2,
         "subscription",
         "own",
-        None,
+        own,
         {"until": format_time(refused), "dfx_choice": True},
     )
     _settings(keys, "auto", OPUS)
-    assert _placed(keys)[1] == Order("subscription", "own")
+    assert _placed(keys)[1] == own_order(keys)
     assert pooled in _candidates(keys, other)
 
 
@@ -1916,7 +1913,7 @@ def test_the_state_of_a_subscription_is_its_strongest_limit(keys: Keys) -> None:
     assert limits.state([limit("exhausted", later), limit("blocked", None)]) == limit("blocked", None)
     assert limits.state([limit("exhausted", soon), limit("exhausted", later)]) == limit("exhausted", later)
     assert limits.state([limit("blocked", soon), limit("blocked", None)]) == limit("blocked", None)
-    assert (limits.own_key("a"), limits.operator_key("b"), limits.dfx_key("c")) == ("own:a", "operator:b", "dfxkey:c")
+    assert (limits.operator_key("b"), limits.dfx_key("c")) == ("operator:b", "dfxkey:c")
     # what holds for one session only: a refusal of its device's runner before a model the access refused
     record = _further(keys, keys.bill.scene.writer.id, 20)
     session = _session(keys)

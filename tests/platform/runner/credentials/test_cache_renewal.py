@@ -241,6 +241,50 @@ def test_another_record_of_the_login_at_a_lower_version_takes_the_cached_ones_pl
     run(store_dsn, body)
 
 
+def test_another_record_of_the_first_program_at_a_lower_version_becomes_the_one_meant(store_dsn: str) -> None:
+    """Review 1 of #3322: the owner took the own use from the subscription A of version 12 and gave it to another one, B
+    of version 2. The guard of the form without an ID compares versions of the same record only: B is another record
+    and becomes the one meant here, and A, which still exists, stays cached under its ID. An older version of either
+    record stays refused, and A in its cached version is taken again."""
+    kind = "claude_subscription"
+
+    def body_of(token: str) -> dict[str, Any]:
+        return {"token": token}
+
+    async def body(env: Env) -> None:
+        async def refused(record: dict[str, Any]) -> str:
+            env.hub.records[(ALICE, kind)] = record
+            with pytest.raises(RecordRefused) as failed:
+                await cache.fetch(env.context, ALICE, kind)
+            return failed.value.code
+
+        async def versions() -> dict[str, int]:
+            return dict(await env.rows("SELECT id::text, version FROM runner.subscription_cache"))
+
+        await env.add_ck()
+        former = make_record(body_of("token-a"), kind=kind, version=12)
+        other = make_record(body_of("token-b"), kind=kind, version=2)
+        former_id, other_id = former["header"]["id"], other["header"]["id"]
+        env.hub.records[(ALICE, kind)] = former
+        assert await cache.fetch(env.context, ALICE, kind) == former
+        env.hub.records[(ALICE, kind)] = other
+        assert await cache.fetch(env.context, ALICE, kind) == other
+        assert _ids(await env.cache_rows()) == [(2, other_id)]
+        assert await versions() == {former_id: 12, other_id: 2}
+        assert f"runner.credentials record_changed owner={ALICE} kind={kind} version=2" in env.log()
+        older = make_record(body_of("token-b"), kind=kind, version=1, record_id=other_id)
+        assert await refused(older) == "version_conflict"
+        older = make_record(body_of("token-a"), kind=kind, version=11, record_id=former_id)
+        assert await refused(older) == "version_conflict"
+        assert _ids(await env.cache_rows()) == [(2, other_id)]
+        assert await versions() == {former_id: 12, other_id: 2}
+        env.hub.records[(ALICE, kind)] = former
+        assert await cache.fetch(env.context, ALICE, kind) == former
+        assert _ids(await env.cache_rows()) == [(12, former_id)]
+
+    run(store_dsn, body)
+
+
 def test_a_write_of_another_record_replaces_the_cached_one_whose_move_was_missed(store_dsn: str) -> None:
     """The same with the device's own write: the cache holds the former login of version 12 and the hub another one of
     version 2 this device has not fetched; the write of that record's version 3 (`put_renewal`, as `put`) is cached in

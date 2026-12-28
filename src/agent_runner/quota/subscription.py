@@ -1,5 +1,9 @@
-"""Quota polling of Claude subscriptions (05-runner.md section 10.6, 03-api.md section 6.1 `quota` and
-`quota_poll_owners`; ADR-010).
+"""Quota polling of Claude subscriptions towards a hub that takes a reading without a record ID (05-runner.md section
+10.6, 03-api.md section 6.1 `quota` and `quota_poll_owners`; ADR-010).
+
+A hub of `subscriptions.BY_ID_API` takes every reading by record ID: `further.FurtherPoller` measures them all, and this
+poller polls nothing. Towards an older one it reads the one record of an owner the forms without an ID mean
+(`credentials.own_order`), because that hub refuses its reading by ID.
 
 `SubscriptionPoller.tick(now)` (task `quota`) polls the usage endpoint `AGENT_RUNNER_ANTHROPIC_USAGE_URL` for every
 owner that is due:
@@ -28,20 +32,20 @@ owner that is due:
   is followed by one read of the profile endpoint with the same token per record version (`quota.account`); the
   windows item then carries `account_ref`, so the hub recognises an own subscription whose account is already an
   organization's subscription. A failed read is tried again at the next poll.
-- **need** (2026-12-01, `quota.need`): towards a hub with `subscriptions.api >= 4` every item of a primary record that
+- **need** (2026-12-01, `quota.need`): towards a hub with `subscriptions.api >= 4` every item of a record that
   is not measurable, or whose token without refresh token ends within `need.EXPIRING_S`, carries `need {cause,
   blocker: "manual"}` - its owner logs it in; a `403` alone names no need (`quota.need`), so the record stays in
   service, and only withdraws the need of another version (`quota.refusals`); `need.Watch` keeps since when it cannot be
   measured (monitoring).
 - **renewal** (`renewal.Renewer`, its steps 5a and 7): only a central executor (`central.role.acting`; KONZEPT E-62,
   E-95) and only towards a hub that takes the write (`accepts_renewal`); a full login with a refresh token is renewed
-  `renewal.RENEW_BEFORE_S` before its end and once after a `401`, before anything is reported, exactly as the further
-  records and the second program's logins. While that renewal fails for a passing reason nothing is reported and what
-  was reported stays; the record is read again after `renewal.EARLY_RETRY_S`, once until a reading settles, then with
-  its round. A login without a refresh token, and every login on an ordinary runner or towards an older hub, is
-  reported at its first `401`. A renewal this device stored is written whatever its role is now: the row is the only
-  copy of the rotated refresh token. A record the provider refused to renew holds no token any more: its need is
-  reported once per version and day.
+  `renewal.RENEW_BEFORE_S` before its end and once after a `401`, before anything is reported, exactly as the records
+  renewed by their ID and the second program's logins. While that renewal fails for a passing reason nothing is
+  reported and what was reported stays; the record is read again after `renewal.EARLY_RETRY_S`, once until a reading
+  settles, then with its round. A login without a refresh token, and every login on an ordinary runner or towards an
+  older hub, is reported at its first `401`. A renewal this device stored is written whatever its role is now: the row
+  is the only copy of the rotated refresh token. A record the provider refused to renew holds no token any more: its
+  need is reported once per version and day.
 """
 
 from __future__ import annotations
@@ -54,7 +58,7 @@ from typing import Any
 import httpx
 
 from agent_runner.central import role
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model.provision import owner_secret
 from agent_runner.orgs.book import book_for
@@ -93,7 +97,7 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 
 def accepts_renewal(desired: Mapping[str, Any] | None) -> bool:
-    """The hub takes the renewal write of a primary record of this kind without a request
+    """The hub takes the renewal write of this kind through the form without an ID and without a request
     (`subscriptions.primary_renewal` of the device state); an older one refuses it."""
     found = None if desired is None else desired.get("subscriptions")
     return isinstance(found, Mapping) and found.get("primary_renewal") is True
@@ -125,6 +129,29 @@ class OwnerState:
         return True
 
 
+def _line(context: Any, text: str) -> None:
+    context.log.write(f"runner.quota {text}\n")
+    context.log.flush()
+
+
+async def refresh_logs(context: Any) -> bool:
+    """The desired state and the logs up to the hub's heads before an unprompted record is judged: a newly elected
+    owner may be ahead of the device's log copy, and a record judged against a stale copy would be refused and
+    audited although it is rightful (decisions/KOR-17.md, decisions/ACC-FINAL.md #10)."""
+    sync = runtime(context)
+    if sync is None:  # not enrolled: no hub to ask
+        return False
+    run = Run(context=context, sync=sync, book=book_for(context))
+    try:
+        await state.fetch_state(run)
+        if run.halted is None:
+            await logs.sync_logs(run)
+    except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
+        _line(context, f"logs_refresh_failed error={type(exc).__name__}")
+        return False
+    return run.halted is None
+
+
 @dataclass
 class SubscriptionPoller:
     context: Any
@@ -143,8 +170,7 @@ class SubscriptionPoller:
     """Whether this installation is a central executor now, the only device that renews (module docstring)."""
 
     def line(self, text: str) -> None:
-        self.context.log.write(f"runner.quota {text}\n")
-        self.context.log.flush()
+        _line(self.context, text)
 
     def hasten(self, owner: str, now: float) -> bool:
         """The owner's subscription is read in the next round (`quota.after_limit`); False when this device does
@@ -167,7 +193,7 @@ class SubscriptionPoller:
         )
         for owner in [name for name in self.fetched if name not in named]:
             del self.fetched[owner]
-        if not named:
+        if not named or subscriptions.every(desired):  # every record is measured by its ID (module docstring)
             return []
         polled: list[tuple[str, int]] = []
         refreshed: bool | None = None
@@ -176,7 +202,7 @@ class SubscriptionPoller:
                 current = await cache.cached(conn, owner, KIND)
             if current is None and now - self.fetched.get(owner, -POLL_S) >= POLL_S:
                 if refreshed is None:
-                    refreshed = await self._refresh_logs()
+                    refreshed = await refresh_logs(self.context)
                 if not refreshed:
                     continue
                 self.fetched[owner] = now
@@ -190,23 +216,6 @@ class SubscriptionPoller:
                 polled.append((owner, current[0]))
         return polled
 
-    async def _refresh_logs(self) -> bool:
-        """The desired state and the logs up to the hub's heads before an unprompted record is judged: a newly elected
-        owner may be ahead of the device's log copy, and a record judged against a stale copy would be refused and
-        audited although it is rightful (decisions/KOR-17.md, decisions/ACC-FINAL.md #10)."""
-        sync = runtime(self.context)
-        if sync is None:  # not enrolled: no hub to ask
-            return False
-        run = Run(context=self.context, sync=sync, book=book_for(self.context))
-        try:
-            await state.fetch_state(run)
-            if run.halted is None:
-                await logs.sync_logs(run)
-        except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
-            self.line(f"logs_refresh_failed error={type(exc).__name__}")
-            return False
-        return run.halted is None
-
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
         self.desired = desired
         polled = await self.eligible(desired, now)
@@ -214,7 +223,7 @@ class SubscriptionPoller:
             del self.owners[owner]
             self.refs.pop(owner, None)
             self.facts.pop(owner, None)
-        need.watch_for(self.context, "primary").keep({known[1] for known in self.facts.values()})
+        need.watch_for(self.context, "unnamed").keep({known[1] for known in self.facts.values()})
         for owner, version in polled:
             state = self.owners.setdefault(owner, OwnerState())
             if await self.renew_due(owner, version, now):
@@ -230,7 +239,7 @@ class SubscriptionPoller:
 
     def renewals(self) -> renewal.Renewer:
         if self.renewer is None:
-            self.renewer = renewal.Renewer(context=self.context)
+            self.renewer = renewal.Renewer(context=self.context, every=False)  # the form without an ID
         self.renewer.client = self.client
         return self.renewer
 
@@ -248,13 +257,14 @@ class SubscriptionPoller:
         return Subscription(known[0], owner, True, version, current[1]), known[1]
 
     async def renew_due(self, owner: str, version: int, now: float) -> bool:
-        """Write a renewal the hub has not confirmed, or renew the login when it is due; True when the record may have a
-        new version."""
+        """Write a renewal the hub has not confirmed, or renew the login when it is due; True when the owner's record
+        may have a new version or be another one."""
         if not accepts_renewal(self.desired):
             return False
-        waiting = await renewal.pending_primary(self.context, owner)
+        waiting = await renewal.pending_unnamed(self.context, owner)
         if waiting is not None:
-            return await self.renewals().write(waiting, now)
+            written = await self.renewals().write(waiting, now)
+            return written or await renewal.pending_unnamed(self.context, owner) is None
         found = await self.renewable(owner, version)
         if found is None:
             return False
@@ -345,7 +355,7 @@ class SubscriptionPoller:
             if self.renewals().waits(item, now):
                 self.line(f"renewal_waits owner={owner}")
                 if need.api(self.desired):
-                    need.watch_for(self.context, "primary").waits(item.id, now)
+                    need.watch_for(self.context, "unnamed").waits(item.id, now)
                 if state.tries < len(renewal.EARLY_RETRY_S):
                     state.next_at = now + renewal.EARLY_RETRY_S[state.tries]
                     state.tries += 1
@@ -390,8 +400,8 @@ class SubscriptionPoller:
             self.line(f"reported owner={owner} windows={len(windows)}")
 
     async def facts_of(self, owner: str, version: int) -> tuple[str, need.Facts] | None:
-        """The primary record's ID and what the judgement of its need reads, opened once per record and version (None
-        when it does not open)."""
+        """The record's ID and what the judgement of its need reads, opened once per record and version (None when it
+        does not open)."""
         async with store_session(self.context.pool) as conn:
             current = await cache.cached(conn, owner, KIND)
         header = None if current is None else current[1].get("header")
@@ -412,7 +422,7 @@ class SubscriptionPoller:
     async def with_need(
         self, owner: str, version: int, item: dict[str, Any], now: float, *, refused: bool, read: bool
     ) -> dict[str, Any]:
-        """The item with the primary record's need towards a hub that takes it (`quota.need`, module docstring);
+        """The item with the record's need towards a hub that takes it (`quota.need`, module docstring);
         `refused`: the endpoint answered `401` for this version, `read`: it answered with windows."""
         if not need.api(self.desired):
             return item
@@ -420,8 +430,8 @@ class SubscriptionPoller:
         if known is None:
             return item
         record_id, found = known
-        wanted = need.judge_primary(found, now, refused=refused)
-        need.watch_for(self.context, "primary").mark(record_id, wanted or need.UNREADABLE, now, measured=read)
+        wanted = need.judge_manual(found, now, refused=refused)
+        need.watch_for(self.context, "unnamed").mark(record_id, wanted or need.UNREADABLE, now, measured=read)
         if wanted is None:
             return item
         self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")

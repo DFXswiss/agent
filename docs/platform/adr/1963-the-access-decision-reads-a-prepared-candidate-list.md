@@ -37,7 +37,7 @@ A 100 ms repair is never behind a feature switch (ADR-1191 section 6, CONTRIBUTI
 - the versions it was built from (section 2) and the time it was built.
 
 A subscription of the second agent program has a row like every other one, released by its use; the database writes the use of one an organization holds ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-27).
-Its kind and whether it is the primary record are read live with the row (`candidate_rows.Program`), and it is never among the releases the first program's walk ranks.
+Its kind and whether a form without an ID means it are read live with the row (`candidate_rows.Program`), and it is never among the releases the first program's walk ranks.
 
 No name, no reading, no text of a record and no secret is stored.
 `hub.access_candidate_list` holds one row per organization and mode with the versions of the organization's release set and the number of its rows, under a MAC of the hub's key (section 2), so a release that is missing from the table, or a row removed behind the hub's back, is seen as well.

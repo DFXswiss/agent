@@ -5,8 +5,9 @@ timeout, `429`, `5xx` - reports nothing, so the record stays in service, and wha
 monitoring counts the time, the login is read and renewed again soon, and the first reading after that withdraws a
 need. A `403` of the usage endpoint proves no dead login: it reports no need.
 
-Every test runs the pollers of the task `quota` for the subscriptions of the first program, a person's primary one
-(`PRIMARY`) and the further ones, and for the records of the second one, of a person and of an organization, against one
+Every test runs the pollers of the task `quota` for the subscriptions of the first program, the one an older hub renews
+through the form without an ID (`PRIMARY`) and those measured by their ID, and for the records of the second one, a
+person's (the one a form without an ID means and another one, `PROGRAM_FURTHER`) and an organization's, against one
 transport that plays both provider endpoints."""
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from dataclasses import dataclass, field
 import httpx
 import pytest
 
-from agent_runner.credentials import cache, subscriptions
+from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.quota import need, program_quota, program_renewal
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.quota.renewal import EARLY_RETRY_S, RETRY_S
@@ -33,7 +34,11 @@ from .test_program_quota import USAGE, quota_items
 NOW = 1_000_000.0
 DAY = 86_400.0
 PRIMARY = "first-primary"
-"""The `kind` of a scene for a person's primary record of the first program."""
+"""The `kind` of a scene for the record of the first program a form without an ID means for a person, towards a
+hub below `subscriptions.BY_ID_API`."""
+PROGRAM_FURTHER = "second-further"
+"""The `kind` of a scene for a person's record of the second program no form without an ID means, towards a hub that
+lists several of them (`program_records.PERSONAL_API`)."""
 USAGE_URL = "https://usage.example.test/api/oauth/usage"
 FIRST_WINDOWS = {
     "five_hour": {"utilization": 12.0, "resets_at": "2027-01-01T00:00:00+00:00"},
@@ -105,7 +110,7 @@ class Scene:
     id: str
     api: int = program_quota.RECORDS_API
     takes: bool = True
-    """The hub takes the renewal of a first-program primary login."""
+    """The hub takes the renewal of a first-program login through the form without an ID."""
     central: bool = True
     """This device is a central executor."""
     first: SubscriptionPoller = field(init=False)
@@ -120,7 +125,7 @@ class Scene:
         """A start of the daemon: only the store stays."""
         context, client = self.env.context, self.provider.client
         need.watch_for(context, "further").since.clear()
-        need.watch_for(context, "primary").since.clear()
+        need.watch_for(context, "unnamed").since.clear()
         need.watch_for(context, "program").since.clear()
         self.first = SubscriptionPoller(context=context, url=USAGE_URL, client=client)
         self.further = FurtherPoller(context=context, url=USAGE_URL, client=client)
@@ -131,7 +136,7 @@ class Scene:
 
     @property
     def record_kind(self) -> str:
-        return PROGRAM_KIND if self.kind == PROGRAM_KIND else KIND
+        return record_kind(self.kind)
 
     @property
     def primary(self) -> bool:
@@ -155,8 +160,7 @@ class Scene:
         desired = {"quota_poll_owners": [self.owner], "subscriptions": section}
         if self.kind == PRIMARY:
             await self.first.tick(desired, at)
-            return
-        if self.kind == KIND:
+        if self.record_kind == KIND:
             await self.further.tick(desired, at)
             return
         await self.renewing.tick(desired, at)
@@ -165,7 +169,7 @@ class Scene:
     async def items(self) -> list[tuple[bool, str | None]]:
         """`(it carries windows, the cause of its need)` of every item sent, all of this record."""
         found = await quota_items(self.env)
-        # an item without an ID is one of the owner's primary record
+        # an item without an ID is one of the record the form without an ID means
         assert {item.get("subscription_id", self.id) for item in found} <= {self.id}
         return [("windows" in item, item["need"]["cause"] if "need" in item else None) for item in found]
 
@@ -176,8 +180,22 @@ class Scene:
 Body = Callable[[Scene, Provider], Awaitable[None]]
 EVERY_LOGIN = pytest.mark.parametrize(
     ("kind", "owner"),
-    [(PRIMARY, ALICE), (KIND, ALICE), (KIND, ORG_A), (PROGRAM_KIND, ALICE), (PROGRAM_KIND, ORG_A)],
-    ids=["first-primary", "first-person", "first-organization", "second-person", "second-organization"],
+    [
+        (PRIMARY, ALICE),
+        (KIND, ALICE),
+        (KIND, ORG_A),
+        (PROGRAM_KIND, ALICE),
+        (PROGRAM_FURTHER, ALICE),
+        (PROGRAM_KIND, ORG_A),
+    ],
+    ids=[
+        "first-primary",
+        "first-person",
+        "first-organization",
+        "second-primary",
+        "second-person",
+        "second-organization",
+    ],
 )
 PASSING = pytest.mark.parametrize(
     "failure",
@@ -194,8 +212,14 @@ PASSING = pytest.mark.parametrize(
 
 
 def is_primary(kind: str, owner: str) -> bool:
-    """Of the second program these tests give a person the primary record alone."""
+    """A form without an ID means the record: a person's of the second program unless the scene is
+    `PROGRAM_FURTHER`."""
     return kind == PRIMARY or (kind == PROGRAM_KIND and owner == ALICE)
+
+
+def record_kind(kind: str) -> str:
+    """The kind of the record a scene of `kind` measures."""
+    return PROGRAM_KIND if kind in (PROGRAM_KIND, PROGRAM_FURTHER) else KIND
 
 
 def login_of(kind: str, label: str) -> dict[str, object]:
@@ -205,7 +229,7 @@ def login_of(kind: str, label: str) -> dict[str, object]:
         "refresh_token": f"refresh-{label}",
         "expires_at": time_text(NOW + 30 * DAY),
         "kind": "oauth_login",
-        **({"email": None, "scopes": ["user:profile"]} if kind != PROGRAM_KIND else {"account_id": "acct-1"}),
+        **({"email": None, "scopes": ["user:profile"]} if record_kind(kind) == KIND else {"account_id": "acct-1"}),
     }
 
 
@@ -216,11 +240,12 @@ def run(dsn: str, kind: str, owner: str, body: Body, *, login: dict[str, object]
             env.hub.renewers.add(owner)
             env.context.config.claude_token_url = "https://token.example.test/oauth/token"
             env.context.config.claude_oauth_client_id = "client"
-            hub = SubscriptionHub(env.hub, state_api=program_quota.RECORDS_API).install()
-            stored = PROGRAM_KIND if kind == PROGRAM_KIND else KIND
-            record = hub.add(login or login_of(kind, "0"), owner=owner, kind=stored, primary=is_primary(kind, owner))
+            api = program_records.PERSONAL_API if kind == PROGRAM_FURTHER else program_quota.RECORDS_API
+            hub = SubscriptionHub(env.hub, state_api=api).install()
+            stored, primary = record_kind(kind), is_primary(kind, owner)
+            record = hub.add(login or login_of(kind, "0"), owner=owner, kind=stored, primary=primary)
             provider = Provider(refused={"access-0"})
-            scene = Scene(env, hub, provider, kind, owner, record)
+            scene = Scene(env, hub, provider, kind, owner, record, api)
             if kind == PRIMARY:
                 await scene.notice()
             await body(scene, provider)
@@ -310,7 +335,7 @@ def test_a_403_of_the_usage_endpoint_reports_no_need_and_asks_for_no_renewal(
             await scene.tick(float(at))
         assert (provider.asked, provider.reads) == (0, ["access-0"])
         items = await scene.items()  # the renewal of the second program reports the need with an item of its own
-        assert (set(items), len(items)) == ({(False, None)}, 2 if kind == PROGRAM_KIND else 1)
+        assert (set(items), len(items)) == ({(False, None)}, 2 if scene.record_kind == PROGRAM_KIND else 1)
         [(record, since, wanted)] = need.unmeasurable(scene.env.context)
         assert (record, since, wanted.cause) == (scene.id, NOW, "token_refused")
         provider.forbidden.clear()

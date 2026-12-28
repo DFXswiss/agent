@@ -616,7 +616,8 @@ class QuotaBody(Strict):
 
     owner_id: Uuid7
     subscription_id: Uuid7 | None = None
-    """A further subscription of the owner (KOR-69, ADR-090 section 4); absent: the owner's primary record."""
+    """The subscription of the owner the item is about (KOR-69, ADR-090 section 4); absent (an older runner): the one
+    `agent_hub.subscriptions.ownuse.unnamed` names."""
     windows: list[QuotaWindow] = Field(default_factory=list, max_length=16)
     unavailable: Literal[True] | None = None
     fetched_at: Time

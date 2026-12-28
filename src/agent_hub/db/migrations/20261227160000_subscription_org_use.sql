@@ -1,11 +1,6 @@
--- 20261227160000_subscription_org_use: a person holds further subscriptions of both programs, and an organization's serve it by their use mirror (ADR-1882)
+-- 20261227160000_subscription_org_use: an organization's subscriptions of the second program serve it by their use mirror (ADR-1882)
 -- requires: 20261224093007_org_program_subscriptions
 -- requires: 20261221110000_subscription_transfer
---
--- `credential_primary_check`: a person's `openai_subscription` record may be primary or not, like its
--- `claude_subscription` records; until now only an organization held further ones. The check only admits more than
--- before, so every stored row passes, and the previous hub code runs on this schema unchanged: it writes no such record.
--- It is replaced in one statement, so the table is read once. No stored record changes its mark.
 --
 -- ADR-1882 as amended on 2026-12-27 (owner order: both programs alike): one statement releases the subscriptions of both
 -- programs by their use mirror `hub.subscription_use` (`agent_hub.subscriptions.shared.RELEASED`). An organization's
@@ -26,13 +21,6 @@
 -- no use, so a mirror nobody sealed would order sessions on it that such a runner cannot serve. The clients and the
 -- logins seal the use of an organization's record of the first program themselves and the hub mirrors what they sealed.
 -- Every runner opens an organization's record of the second program without one.
-
-ALTER TABLE hub.credential
-  DROP CONSTRAINT credential_primary_check,
-  ADD CONSTRAINT credential_primary_check CHECK (
-    is_primary
-    OR kind IN ('github', 'claude_subscription', 'openai_subscription', 'mailbox', 'personal_rules')
-  );
 
 INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)
   SELECT c.id, c.owner_id, false, jsonb_build_array(c.owner_id::text), now() FROM hub.credential c

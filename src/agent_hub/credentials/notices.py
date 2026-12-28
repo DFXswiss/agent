@@ -1,6 +1,7 @@
 """Credential-change notices for devices (`hub.credential_notice`, migration 0003, ADR-035).
 
-After a committed change of an owner's credentials (`PUT`, `DELETE`, CK rotation, primary mark) every device eligible
+After a committed change of an owner's credentials (`PUT`, `DELETE`, CK rotation, the primary mark of a GitHub
+identity) every device eligible
 for the owner's credential key (`agent_hub.credentials.eligibility.holder_ids`: the user's `CK`, or for a company
 record the org credential key, ADR-078) - except the device that made the change - gets
 
@@ -10,9 +11,8 @@ record the org credential key, ADR-078) - except the device that made the change
 - after the commit the content-free hint `credentials {owner_id}` (`hint_devices`; online devices only, the hub never
   queues hints, 03-api.md section 6.2).
 
-An organization's primary record of the second program's subscription kind (`records.ORG_PRIMARY_KINDS`, ADR-1882 as
-amended on 2026-12-23) is read by every device that holds the organization's key, as its first-program subscriptions
-(`GET /v1/device/credentials/{org}/{kind}`), so it is noticed to every holder like every other kind.
+An organization's subscriptions of either agent program are read by every device that holds the organization's key
+(ADR-1882 as amended on 2026-12-23), so they are noticed to every holder like every other kind.
 
 A device's fetch of the owner's record of a kind (`GET /v1/device/credentials/{owner}/{kind}`, also a `404` after a
 deletion) clears its notice of that kind (of kind `github` the list of every record of the owner,

@@ -156,6 +156,7 @@ describe('the record before its login', () => {
       email: null,
       kind: 'oauth_login',
       name: 'Team',
+      own_sessions: false,
     });
     expect(
       newRecordBody({ name: 'Team', note: 'n', email: 'a@example.com', mailbox: MAILBOX, orgs: [ORG, ORG] }),
@@ -164,6 +165,7 @@ describe('the record before its login', () => {
       kind: 'oauth_login',
       name: 'Team',
       note: 'n',
+      own_sessions: false,
       mailbox: MAILBOX,
       use: { pool: false, orgs: [ORG] },
     });
@@ -176,7 +178,12 @@ describe('the record before its login', () => {
     expect(hub.puts.at(-1)!.body).toMatchObject({ expected_version: 0, use: { pool: false, orgs: [ORG] } });
     await createSubscription(t.context, B, { name: 'Other' });
     expect(hub.puts.at(-1)!.body.use).toEqual({ pool: false, orgs: [] });
-    expect(await hub.opened(B)).toEqual({ email: null, kind: 'oauth_login', name: 'Other' });
+    expect(await hub.opened(B)).toEqual({
+      email: null,
+      kind: 'oauth_login',
+      name: 'Other',
+      own_sessions: false,
+    });
     // a retry after the write went through leaves the record as it is
     const writes = hub.puts.length;
     await createSubscription(t.context, B, { name: 'Changed' });

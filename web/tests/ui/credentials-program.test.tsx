@@ -2,7 +2,7 @@
 // its API key and its subscription login are records under the user's `CK` in the same list and flow as the first
 // program's - sealed in the browser (`core/crypto/credential.ts`), stored with `PUT /v1/me/credentials/{kind}`, listed
 // with version and "Delete", never shown again - and offered only while the hub has `multi_agent` on.
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { openRecord, ownKeys, programSubscriptionBody, validBody } from '../../src/core/credentials/records';
@@ -129,7 +129,7 @@ describe('the second agent program’s subscription login', () => {
     noSecrets();
   });
 
-  it('replaces a stored login that does not open', async () => {
+  it('writes nothing over a stored login that does not open', async () => {
     const t = await shown();
     const record = await seed(t, 'openai_subscription', { token: 'test-program-login-before', name: 'Seat' });
     t.hub.records.set('openai_subscription', {
@@ -138,8 +138,10 @@ describe('the second agent program’s subscription login', () => {
     });
     fireEvent.change(await screen.findByTestId('openai-subscription.input'), { target: { value: TOKEN } });
     fireEvent.click(screen.getByTestId('openai-subscription.save'));
-    expect(await screen.findByTestId('openai-subscription.saved')).toBeVisible();
-    expect(await opened(t, 'openai_subscription')).toEqual({ token: TOKEN });
+    // what the person set on it would be lost with nobody told
+    await waitFor(() => expect(screen.getByTestId('openai-subscription.save')).toBeEnabled());
+    expect(screen.queryByTestId('openai-subscription.saved')).toBeNull();
+    expect(t.client.of('PUT /v1/me/credentials/openai_subscription')).toHaveLength(0);
   });
 
   it('keeps the token and shows the reason when the hub refuses the save', async () => {

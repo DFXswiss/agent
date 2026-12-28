@@ -87,7 +87,7 @@ FAMILY_API = 8
 `agent_hub.subscriptions.device_state`)."""
 RECORDS_API = 10
 """`subscriptions.api` from which the hub accepts `quota.family` together with the `subscription_id` of the record."""
-ACCOUNT_API = 11
+ACCOUNT_API = 12
 """`subscriptions.api` from which the hub accepts `quota.family` together with `quota.account_ref`."""
 ACCOUNT_HEADER = "ChatGPT-Account-Id"
 """The header name the pinned client sends the account with (`codex_http_client::CHATGPT_ACCOUNT_ID_HEADER`); HTTP
@@ -349,7 +349,7 @@ class ProgramQuotaPoller:
         again at the next tick, logged once per version) or is no login that can be read (no token or no account)."""
         try:
             async with subscriptions.opened(self.context, item) as body:
-                token = provision.owner_secret(KIND, body)
+                token = provision.record_secret(KIND, body)
                 account = provision.owner_account(KIND, body)
                 state.ref = program_account.ref_of(body)
         except cache.CredentialUnavailable as exc:

@@ -41,9 +41,10 @@ used it in the span, also one the caller held at the use and gave away since, wi
 (`HOLDERS`). `token_share` is always over the tokens of
 everybody on the subscription. Numbers only: no content, no name, no address (the clients name the people by the
 organization's member list; the owner's client opens its own records for names; another person's subscription is named
-by its owner, one of `shared` of `GET /v1/me/subscriptions` by its ID instead - ADR-703 section 6: every further one of
-another owner, which the clients tell by its `primary` flag alone, also one that list does not hold; the flag
-means the same for both programs, `FOREIGN`). All of it is read in one snapshot (`answer`).
+by its owner, one of `shared` of `GET /v1/me/subscriptions` by its ID instead - ADR-703 section 6 -, which the clients
+tell by the field `primary`: true for the record of another person a form without an ID means,
+`agent_hub.subscriptions.ownuse`, the same for both programs and never for one an organization holds (`FOREIGN`); also
+for one that list does not hold). All of it is read in one snapshot (`answer`).
 
 Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first, those of the
 further agent programs after the first program's), then the
@@ -73,7 +74,7 @@ of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.
 provider family of its agent program, as in the summary; ADR-1882 amendment of 2026-12-25), `via`, `owner_id`
 (ADR-754: the owner's ID when `via` names an organization - the caller and the owner are both active members of it -,
 null when only the operator's pool makes it usable; `Shared.owner_shown`), its newest
-reading without the measuring device, the hub's `state` and `fable_state` by the rule of a further subscription
+reading without the measuring device, the hub's `state` and `fable_state` by the rule of every subscription
 (`agent_hub.models.quotas.further_usage`; not usable while no device runs sessions on it, `unopened`), `mine`: per
 running window (`five_hour`, `week`, as above) the caller's requests, tokens, sessions, `token_share` and
 `estimated_percent` (the caller's row; zero without use, `estimated_percent` null without a measured window),
@@ -113,7 +114,7 @@ from agent_hub.orgs import rights
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.shared import KINDS, LOG, SHARED_ANSWER, Shared, usable_by, without_device
-from agent_hub.subscriptions.store import family_records, owner_records, provider_of, readings_for, readings_of
+from agent_hub.subscriptions.store import family_records, owner_records, provider_of, readings_of
 from agent_hub.subscriptions.usagehours import LISTED_SPANS, SPAN_PARTS, USED_SPANS, hour_of, whole_from
 
 Connection = psycopg.Connection[Any]
@@ -194,15 +195,16 @@ looked up, not all of them."""
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
 FOREIGN = (
-    "SELECT DISTINCT u.credential_id, c.owner_id, c.is_primary AND c.owner_kind = 'user', c.kind"
+    "SELECT DISTINCT u.credential_id, c.owner_id, c.owner_kind = 'user'"
+    " AND (c.id = hub.subscription_unnamed(c.owner_id, c.kind)) IS TRUE, c.kind"
     " FROM hub.subscription_usage u"
     " JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.user_id = %s AND NOT u.credential_id = ANY(%s::uuid[]) AND u.slot >= %s AND u.slot < %s"
 )
 """The subscriptions the caller used in the widest span of the answer beyond the ones listed already, each once with its
-present holder; `HOLDERS` finds the one its entry names. `primary` is true for a person's own subscription of either
-program and false for every other one: the clients name a subscription of the workspace by its ID (ADR-703 section
-6)."""
+present holder; `HOLDERS` finds the one its entry names. `primary` is true for the record of a person, of either
+program, that a form without an ID means, and false for every other one: the clients name a subscription of the
+workspace by its ID (ADR-703 section 6)."""
 HOLDERS = (
     "WITH p AS MATERIALIZED (SELECT w.k, w.id, w.holder, w.since, w.orgs::uuid[] AS orgs"
     " FROM unnest(%(ids)s::uuid[], %(holders)s::uuid[], %(sinces)s::timestamptz[], %(orgs)s::text[])"
@@ -562,8 +564,8 @@ def answer(
         spans = [fixed] * len(wanted)
     else:
         named = {record.identity.id: record.reading for record in further}
-        read = [(item.record, item.owner, item.kind, item.primary) for item in wanted if item.record not in named]
-        readings: dict[UUID, dict[str, Any] | None] = {**named, **readings_for(connection, read)}
+        read = [item.record for item in wanted if item.record not in named]
+        readings: dict[UUID, dict[str, Any] | None] = {**named, **readings_of(connection, read)}
         spans = [window_span(name, readings.get(item.record), now) for item in wanted]
     # the readings went by the present holder; the entries name the owner at the use
     wanted, spans = _under_holders(connection, wanted, spans, caller)

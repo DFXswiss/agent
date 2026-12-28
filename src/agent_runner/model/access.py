@@ -15,9 +15,9 @@ What `model.ordered` and the renewal (`model.gateways`) build an ordered access 
   it opens on this device (`credentials.cache.opened_header`: cached record, else fetched on demand; verified,
   decrypted for this call only) - `MISSING` without such a record, `UNUSABLE` for a record this device cannot open (no
   `CK`), a malformed body or a hub/transport failure while fetching. An own `claude_subscription` record with the body
-  of a further subscription (measured only, or shared) is no own access: it counts as missing, not as unusable;
+  of a subscription (measured only, or shared) is no own access: it counts as missing, not as unusable;
 - `on_entry(env, desired, base, name, held)`: the provisioning of a subscription of the organization - a token file
-  of the operator or a further subscription (`model.operator`, KOR-23, ADR-052). It is reported as `subscription`
+  of the operator or a subscription (`model.operator`, KOR-23, ADR-052). It is reported as `subscription`
   like the owner's own; the session is bound to the entry (`operator.bind`) and the stamp carries the entry's name
   and identity, so the renewal follows the file;
 - `platform_body(env, org_id, key)`: the provisioning of DFX access with the organization's daily platform budget
@@ -48,12 +48,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
-from agent_runner.credentials import cache, program_records
+from agent_runner.credentials import cache, own_order, program_records
 from agent_runner.errors import RunnerError
 from agent_runner.loki import reads as log_reads
 from agent_runner.model import limits, operator, policy, provision, selection, uncounted
@@ -170,15 +170,15 @@ class Stamp:
     """The session grant of the central model relay the provisioning carried (ADR-538 section 3a, `model.relay`): a
     provisioning in the relay form holds no secret and is renewed when the hub lists another grant."""
     record: str | None = None
-    """The ID of the record a direct login of a further program's family was opened from (`ordered._program_own`,
-    `ordered._program_org`, `model.gateways._opened_target`): two records of one owner and version - a login moved away
-    and another one moved in - are two provisionings (ADR-1882 amendment). None for every other access."""
+    """The ID of the record a direct subscription of either program, or an API key of a further program's family, was
+    opened from (`ordered._own`, `ordered._program_own`, `ordered._program_org`, `model.gateways._opened_target`): two
+    records of one owner and version are two provisionings (ADR-1882 amendment). None for every other access."""
     opened: str | None = field(default=None, compare=False)
-    """The ID of the owner's own first-program record the provisioning was opened from (`ordered._own`,
+    """The ID of the record the provisioning of a first-program access of the owner was opened from (`ordered._own`,
     `model.gateways._opened_target`, `cache.opened_header`), read by `record_present` - a resume delivers it only while
     this very record is cached, never a record of the same kind cached after its purge (Review 2 of #2365) - and by
     `model.served.record_of`, which names it to the guest for the usage of the requests it serves. Neither compared by
-    the refresh nor part of the holder (`holder_of`)."""
+    the refresh nor part of the holder (`holder_of`), which take `record`."""
 
 
 @dataclass
@@ -333,7 +333,7 @@ def own_body(env: Any, desired: Desired, kind: str, opened: Opened, family: str 
 class Opened:
     """An owner's credential as it opened on this device: the secret, the record version (`owner_opened`), for an
     `openai_subscription` the login's account (`provision.owner_account`), the ID of the record it opened from for a
-    further program's family (`record`, the stamp's) and for every family (`source`, `cache.opened_header`)."""
+    kind of `by_record` (`record`, the stamp's) and for every kind (`source`, `cache.opened_header`)."""
 
     secret: str
     version: int
@@ -345,33 +345,43 @@ class Opened:
         return f"Opened(version={self.version!r}, secret=<redacted>)"
 
 
-async def owner_opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
+async def owner_opened(env: Any, owner: str, credential_kind: str, record: str | None = None) -> Opened | str:
     """The owner's credential when it opens on this device (`Opened`), `MISSING` when the owner has no such record, when
-    the record carries the body of a further subscription (measured only, or shared: never the owner's own access) or
-    when there is no daemon context to ask, else `UNUSABLE` (no `CK`, another malformed body, the hub or the transport
-    failed while fetching). The version of a first-program record is the cached one before and after opening; when they
+    its body does not serve the owner's own sessions (`provision.further`) or when there is no daemon context to ask,
+    else `UNUSABLE` (no `CK`, another malformed body, the hub or the transport failed while fetching). `record`: exactly
+    that subscription of the owner, the one an order names; None: the one the forms without an ID mean (`own_order`),
+    and every other kind. The version of a first-program record is the cached one before and after opening; when they
     differ (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the stamp never claims a version the gateway
     does not hold."""
     if env.context is None:
         return MISSING
-    return await _opened(env, owner, credential_kind)
+    return await _opened(env, owner, credential_kind, record)
 
 
-def _by_record(credential_kind: str) -> bool:
-    """A record of a further program's family (`openai_subscription`, `openai_api_key`): its provisioning's stamp names
+def by_record(credential_kind: str) -> bool:
+    """A subscription of either program, or an API key of a further program's family: its provisioning's stamp names
     the record (`Stamp.record`), so its ID and version are those of the very record the secret opened from."""
     found = provision.family_of_kind(credential_kind)
-    return found is not None and found[0] != provision.CLAUDE
+    return credential_kind in own_order.KINDS or (found is not None and found[0] != provision.CLAUDE)
 
 
-async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
+def _read(
+    context: Any, owner: str, credential_kind: str, record: str | None
+) -> AbstractAsyncContextManager[tuple[dict[str, Any], dict[str, Any]]]:
+    """`(header, body)` of the owner's record `record`, or of the one the forms without an ID mean."""
+    if record is None:
+        return cache.opened_header(context, owner, credential_kind)
+    return program_records.opened(context, owner, credential_kind, record)
+
+
+async def _opened(env: Any, owner: str, credential_kind: str, named: str | None) -> Opened | str:
     context = env.context
     record: str | None = None
     try:
-        if _by_record(credential_kind):
+        if by_record(credential_kind):
             # the header of the very record the body was opened from (`cache.opened_header`, as
             # `ordered._program_org`): a fetch that replaces the cached record meanwhile never lends its ID or version
-            async with cache.opened_header(context, owner, credential_kind) as (header, body):
+            async with _read(context, owner, credential_kind, named) as (header, body):
                 further = provision.further(credential_kind, body)
                 secret = provision.owner_secret(credential_kind, body)
                 account = provision.owner_account(credential_kind, body)
@@ -401,8 +411,8 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
         _line(env, f"credential_fetch_failed owner={owner} kind={credential_kind} error={type(exc).__name__}")
         return UNUSABLE
     if secret is None:
-        # a further subscription (measured, or shared with organizations) never serves its owner's own sessions: it
-        # is no own subscription at all, not an unusable one
+        # a subscription its owner only measures or shares with organizations never serves the owner's own sessions:
+        # it is no own subscription at all, not an unusable one
         if not further:
             _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
         return MISSING if further else UNUSABLE
@@ -508,8 +518,8 @@ HELD_NONE = ""
 
 def holder_of(stamp: Stamp) -> str:
     """The holder a provisioning names, as the session's row keeps it (`keep_held`, never a secret): an entry of the
-    organization's pool by its name, the relay form (no secret on the device), else the owner and - for a further
-    family's login - its record."""
+    organization's pool by its name, the relay form (no secret on the device), else the owner and - for a kind of
+    `by_record` - its record."""
     if stamp.grant is not None:
         return "relay"
     if stamp.operator is not None:
@@ -568,6 +578,15 @@ Held = tuple[str | None, str | None]
 """`(held_holder, held_access)` of a session's row (`before_delivery`, `after_refusal`)."""
 
 
+def _same_owner(kept: str | None, holder: str) -> bool:
+    """Both name the same owner's credential and not two different records of it: the same holder, or a move between an
+    owner's API key and subscription, of which only the subscription names its record (`holder_of`)."""
+    owner = owner_held(kept, "")
+    if kept is None or not holder.startswith("owner:") or owner != owner_held(holder, ""):
+        return kept == holder
+    return None in (record_held(kept), record_held(holder)) or kept == holder
+
+
 async def before_delivery(env: Any, session_id: str, holder: str, kind: str) -> Held:
     """The write-ahead of every delivery of a credential (the start's and the resume's, `sessions.start.Starter`, a
     renewal and a reprovisioning, `model.gateways._deliver`): the holder and access kind the session's row keeps are
@@ -582,7 +601,7 @@ async def before_delivery(env: Any, session_id: str, holder: str, kind: str) -> 
         return before
     if before[0] == HELD_NONE:
         await keep_held(env, session_id, holder, kind)
-    elif before[0] == holder:
+    elif _same_owner(before[0], holder):
         await keep_held(env, session_id, holder, None, confirmed=False)
     else:
         await keep_held(env, session_id, None, None, confirmed=False)
@@ -632,7 +651,7 @@ async def record_present(env: Any, stamp: Stamp | None, program: str | None) -> 
     leaves no row or, once another record of the kind was cached after it, another ID at any version, and the purge's
     listener skips a session whose installed holder is another one (a pool entry, an empty holder, another access kind),
     so only this check sees it (Review 2 of #2349 and of #2365); such a stamp without that ID is never delivered. An
-    organization's further record of the second program is looked up by its ID as well (`program_records.held`). A
+    organization's record of the second program is looked up by its ID as well (`program_records.held`). A
     local read of the cache only: no fetch, no purge. False without a stamp; True for the pool's entries and the relay,
     which their own rules decide, and for an access kind without an owner's record (DFX access)."""
     if stamp is None:

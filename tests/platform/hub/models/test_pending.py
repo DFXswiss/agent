@@ -27,10 +27,10 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import real_decisions
 from tests.platform.hub.models.pending_support import drained, left, open_count
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_access import _current, _further, _log
 from tests.platform.hub.models.test_choice import _record
-from tests.platform.hub.models.test_occasions import OWN, SUBSCRIPTION, _mark, _placed
+from tests.platform.hub.models.test_occasions import SUBSCRIPTION, _mark, _placed
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main, _review
 from tests.platform.hub.tasks.support import frames, hints
 
@@ -55,7 +55,7 @@ def _waiting(keys: Keys) -> tuple[str, str]:
     _record(keys, writer, SUBSCRIPTION)
     pooled = _further(keys, keys.bill.scene.reader.id, 20)
     session, _order = _placed(keys)
-    _mark(keys, OWN(writer), "exhausted", session, until=_now(keys) + timedelta(hours=2))
+    _mark(keys, own_record(keys, writer), "exhausted", session, until=_now(keys) + timedelta(hours=2))
     left(
         keys,
         lambda connection, effects: pending.sessions(connection, effects, [UUID(session)], "observation", _now(keys)),
@@ -292,7 +292,7 @@ def test_a_retried_store_keeps_a_block_made_after_it(keys: Keys, monkeypatch: py
     writer = keys.bill.scene.writer.id
     _record(keys, writer, SUBSCRIPTION)
     session, _order = _placed(keys)
-    _mark(keys, OWN(writer), "blocked", session)  # before the store: the store ends it
+    _mark(keys, own_record(keys, writer), "blocked", session)  # before the store: the store ends it
     stored = _now(keys)
 
     def refused(*_args: Any, **_options: Any) -> list[UUID]:
@@ -305,12 +305,12 @@ def test_a_retried_store_keeps_a_block_made_after_it(keys: Keys, monkeypatch: py
             lambda connection, effects: pending.credential(connection, effects, UUID(writer), SUBSCRIPTION, stored),
         )
     open_blocks = "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND ended_at IS NULL"
-    assert keys.rows(open_blocks, OWN(writer)) == [(0,)]
+    assert keys.rows(open_blocks, own_record(keys, writer)) == [(0,)]
     keys.hub.clock.advance(5)
-    _mark(keys, OWN(writer), "blocked", session)  # a refusal of the new record, after the store
+    _mark(keys, own_record(keys, writer), "blocked", session)  # a refusal of the new record, after the store
     keys.hub.clock.advance(pending.RETRY_SECONDS)
     assert drained(keys) == [session]
-    assert keys.rows(open_blocks, OWN(writer)) == [(1,)]
+    assert keys.rows(open_blocks, own_record(keys, writer)) == [(1,)]
 
 
 def test_a_device_report_and_a_reading_are_served_to_the_person_they_concern(keys: Keys) -> None:
@@ -320,10 +320,11 @@ def test_a_device_report_and_a_reading_are_served_to_the_person_they_concern(key
     writer = keys.bill.scene.writer.id
     session, _pooled = _waiting(keys)
     record = _further(keys, writer, 20)
-    keys_read = [OWN(writer), record, "operator:max-01"]
+    own = own_record(keys, writer)
+    keys_read = [own, record, "operator:max-01"]
     with keys.hub.pool.connection() as connection, connection.transaction():
         assert pending.owners(connection, keys_read) == {
-            OWN(writer): UUID(writer),
+            own: UUID(writer),
             record: UUID(writer),
             "operator:max-01": None,
         }
@@ -335,7 +336,7 @@ def test_a_device_report_and_a_reading_are_served_to_the_person_they_concern(key
     assert sorted(rows) == sorted(
         [
             ("session", session, writer),
-            ("access", OWN(writer), writer),
+            ("access", own, writer),
             ("access", record, writer),
             ("access", "operator:max-01", None),
         ]

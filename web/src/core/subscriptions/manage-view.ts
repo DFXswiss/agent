@@ -39,16 +39,19 @@ export function shortList<T extends { readonly item: Pick<Subscription, 'id'> }>
   return { shown: rows.filter((row) => isOpen(row) || others.has(row)), limit };
 }
 
-/** What a subscription is used for: `own` the record of the user's own sessions, `shared` one the pool or
- *  organizations may use, `measure` one that is only measured; null where the page cannot read it (a record that does
- *  not open). */
+/** What a subscription is used for: `own` the user's own sessions, `shared` the pool or organizations, `measure`
+ *  neither: it is only measured. */
 export type UseKind = 'own' | 'shared' | 'measure';
 export const USE_KINDS: readonly UseKind[] = ['own', 'shared', 'measure'];
 
-export function kindOfUse(item: Pick<Subscription, 'primary' | 'use'>): UseKind | null {
-  if (item.primary) return 'own';
-  if (item.use === null) return null;
-  return item.use.pool || item.use.orgs.length > 0 ? 'shared' : 'measure';
+/** The uses of a subscription, one or both; none where the page cannot read them (a record that does not open). */
+export function usesOf(item: Pick<Subscription, 'ownSessions' | 'use'>): readonly UseKind[] {
+  if (item.use === null) return [];
+  const found: UseKind[] = [
+    ...(item.ownSessions ? (['own'] as const) : []),
+    ...(item.use.pool || item.use.orgs.length > 0 ? (['shared'] as const) : []),
+  ];
+  return found.length === 0 ? ['measure'] : found;
 }
 
 /** The counts the page opens with (rule E-58: numbers of rows only, no rule of the page's own): every listed

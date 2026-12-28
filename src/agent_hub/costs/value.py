@@ -9,14 +9,14 @@ commits; the clients compute nothing (CONTRIBUTING "The frontend shows what the 
 - **Subscription value**: the subscription cost of the span spread over its tokens at one price per token.
   The subscriptions an organization counts are the live subscription records of both programs (`PLANS`) that it owns,
   that the one rule of the shared subscriptions releases for it (`agent_hub.subscriptions.shared.released_in`: a
-  further record whose use mirror names it while its owner is an active member of it, or that the operator's pool
-  reaches it through) or that served one of its sessions in the span (`subscription_usage`), created before the end of
-  their active time; a subscription is active from its record's creation (or the span's start) to the span's end (or
-  the hub's clock, when the span reaches past it). The rule is applied as it stands at the read, also to a span in the
-  past. Its cost is the sum over the prices of its tier in force in its active time of `price x time / 30 days`,
-  rounded once per subscription, half-even; the tier is the newest assignment of the organization's admin
-  (`hub.subscription_tier_assignment`), the prices are `hub.subscription_tier_price` (a tier's first price also applies
-  before it).
+  record whose use mirror names it while its owner is an active member of it, a member's own record included, or that
+  the operator's pool reaches it through) or that served one of its sessions in the span (`subscription_usage`),
+  created before the end of their active time; a subscription is active from its record's creation (or the span's
+  start) to the span's end (or the hub's clock, when the span reaches past it). The rule is applied as it stands at
+  the read, also to a span in the past. Its cost is the sum over the prices of its tier in force in its active time of
+  `price x time / 30 days`, rounded once per subscription, half-even; the tier is the newest assignment of the
+  organization's admin (`hub.subscription_tier_assignment`), the prices are `hub.subscription_tier_price` (a tier's
+  first price also applies before it).
 - A part (task, person, model, bucket) is valued `tokens(part) x cost / tokens`, rounded half-even per part in whole
   numbers (`Whole.subscription`); an order by it computes the same value in SQL (`_spread`), so it is exact.
 
@@ -256,9 +256,9 @@ _KINDS = ", ".join(f"'{kind}'" for kind in PLANS)
 _COUNTED_KIND = f"c.kind IN ({_KINDS})"
 """SQL over the record `c`: a subscription of a counted kind (`PLANS`)."""
 _OWNED = "c.owner_id = %(org)s AND c.owner_kind = 'org'"
-"""SQL over the record `c`: the organization owns it (ADR-1892, ADR-1882), whatever its kind and whether it is its
-primary one. The rule of the shared subscriptions names such a record only while its use mirror names the organization;
-the overview counts what the organization owns by the ownership itself, for every kind."""
+"""SQL over the record `c`: the organization owns it (ADR-1892, ADR-1882), whatever its kind and its uses. The rule of
+the shared subscriptions names such a record only while its use mirror names the organization; the overview counts what
+the organization owns by the ownership itself, for every kind."""
 NO_GENERIC_PLAN = False
 """`prepare` of the statements that find the newest row of a tier or a subscription by its primary key: never a
 prepared statement, so PostgreSQL plans each execution with the table's current size. A generic plan cached while the
@@ -437,11 +437,12 @@ def factor_reason(
 def _released(connection: Connection, org: UUID, root_key: bytes) -> dict[str, list[UUID]]:
     """The records the organization counts by their use mirror (`released`): exactly those the one rule of the shared
     subscriptions releases for it (`agent_hub.subscriptions.shared.released_in` with the verified platform log; ADR-788
-    section 1), and of them those the operator's pool reaches it through (`pooled`). A further record whose mirror names
-    the organization while its owner is an active member of it, or one the operator's pool reaches it through (the
-    owner holds the platform role `operator` and the platform log grants the organization the operator's
-    subscriptions). The mirror is written by the owner's client, so an organization its owner does not belong to -
-    never did or left - never counts by it. The rule is asked for every counted kind (`PLANS`)."""
+    section 1), and of them those the operator's pool reaches it through (`pooled`). Released is a record whose mirror
+    names the organization while its owner is an active member of it, also one that serves the owner's own sessions,
+    or one the operator's pool reaches it through (the owner holds the platform role `operator` and the platform log
+    grants the organization the operator's subscriptions). The mirror is written by the owner's client, so an
+    organization its owner does not belong to - never did or left - never counts by it. The rule is asked for every
+    counted kind (`PLANS`)."""
     releases = released_in(connection, [str(org)], platform_state(connection, root_key), kinds=tuple(PLANS))
     return {
         "released": [release.id for release in releases],
@@ -761,8 +762,8 @@ _COUNTED_EVER = (
 )
 """The subscriptions of `ids` the organization counts in some span (ADR-1164 section 4), each with its kind: released
 for it now by the one rule (`released`, `_released`), owned by it (`_OWNED`) or having served one of its sessions - one
-probe per named subscription that is neither (`_FIRST_SLOT`), whatever the number of its usage rows. A member's own
-primary record is never released by the rule and so is counted only by that probe."""
+probe per named subscription that is neither (`_FIRST_SLOT`), whatever the number of its usage rows. A member's
+record without a release is counted only by that probe."""
 _NEWEST_PRICES = (
     "SELECT t.tier, n.monthly_price_micro_usd, n.valid_from, n.set_by FROM unnest(%(tiers)s::text[]) AS t(tier)"
     " JOIN LATERAL (SELECT p.monthly_price_micro_usd, p.valid_from, p.set_by FROM hub.subscription_tier_price p"

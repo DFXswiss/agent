@@ -187,9 +187,9 @@ class Stage:
         return self.desk.client(device).put(f"/v1/device/subscriptions/{self.record}", json=body)
 
     def hold(self, person: Actor) -> Json:
-        """The person's stored further subscription, written by its ID."""
+        """The person's stored subscription, created by the form without an ID as a login of either program is."""
         record = self.own(person)
-        self.check(self.put(person, record, 0), _put(1, person=self.named(person.id)))
+        self.check(self.desk.put(person, record, 0), _put(1, person=self.named(person.id)))
         return record
 
     def ask(self, title: str) -> tuple[str, Any]:
@@ -471,13 +471,29 @@ def person_login(stage: Stage) -> None:
 
 
 def person_renewal(stage: Stage) -> None:
-    """The elected device renews a person's further subscription without a request."""
+    """The elected device renews a person's subscription by its ID without a request."""
     scene = stage.studio.scene
     device, writer = scene.device, scene.writer
     stage.hold(writer)
     _online(stage.studio, device)
-    renewed = stage.device_put(device, writer.id, stage.own(writer, 2, author=device), 1)
-    stage.check(renewed, _put(2, actor="<device>", person="<writer>"))
+    record = stage.own(writer, 2, author=device)
+    stage.check(stage.device_put(device, writer.id, record, 1), _put(2, actor="<device>", person="<writer>"))
+
+
+def person_record_managed_by_id(stage: Stage) -> None:
+    """A person's stored subscription, whichever form created it, is changed and removed by its ID
+    (`agent_hub.subscriptions.routes`); a stale write, another person and a repeat of the removal are refused."""
+    writer, reader = stage.studio.scene.writer, stage.studio.scene.reader
+    stage.hold(writer)
+    stage.check(stage.put(writer, stage.own(writer, 2, name="Seat"), 1), _put(2, person="<writer>"))
+    stale = stage.put(writer, stage.own(writer, 2, name="Other"), 1)
+    stage.check(stale, _guard("<writer>", f"PUT {BY_ID}", RECORD, refused=STALE), status=409)
+    url = f"/v1/subscriptions/{stage.record}"
+    refused = _guard("<reader>", f"DELETE {BY_ID}", RECORD, refused=GONE)
+    stage.check(reader.browser.delete(url), refused, status=404)
+    stage.check(writer.browser.delete(url), _delete(2, person="<writer>"))
+    gone = _guard("<writer>", f"DELETE {BY_ID}", RECORD, refused=GONE)
+    stage.check(writer.browser.delete(url), gone, status=404)
 
 
 def person_rotation(stage: Stage) -> None:
@@ -497,7 +513,7 @@ def person_rotation(stage: Stage) -> None:
 
 
 def person_record_by_id(stage: Stage) -> None:
-    """A person's further subscription by its ID (`agent_hub.subscriptions.routes._write_owner`)."""
+    """A person's new subscription by its ID (`agent_hub.subscriptions.routes._write_owner`)."""
     writer = stage.studio.scene.writer
     stage.check(stage.put(writer, stage.own(writer), 0), _put(1, person="<writer>"))
     removed = writer.browser.delete(f"/v1/subscriptions/{stage.record}")
@@ -589,6 +605,7 @@ SHARED: tuple[Path, ...] = (
     person_record,
     person_login,
     person_renewal,
+    person_record_managed_by_id,
     person_rotation,
     person_record_by_id,
     use_and_release,
@@ -678,13 +695,14 @@ def test_a_hand_over_without_its_event_is_not_taken_for_the_open_path(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, event: bool
 ) -> None:
     """The proof of the strict failure of `renewal_hand_over`: a hub that hands a renewal of the second program over
-    passes the path with the event, and without it is neither the path nor its entry in `OPEN`."""
+    passes the path with the event, and without it is neither the path nor its entry in `OPEN`. The record of the
+    program is found by its ID, as part B makes it."""
 
-    def further(connection: Any, record_id: UUID, _kind: str) -> records.Identity | None:
+    def either(connection: Any, record_id: UUID, _kind: str) -> records.Identity | None:
         return records.load_identity(connection, record_id, SECOND)
 
     stage = Stage.of(desk, SECOND)
-    monkeypatch.setattr(renewals, "records", SimpleNamespace(load_identity=further, device_key=records.device_key))
+    monkeypatch.setattr(renewals, "records", SimpleNamespace(load_identity=either, device_key=records.device_key))
     if event:
         renewal_hand_over(stage)
         return

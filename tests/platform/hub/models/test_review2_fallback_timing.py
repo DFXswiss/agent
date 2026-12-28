@@ -39,11 +39,10 @@ from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.http import timing
-from agent_hub.models import limits
 from agent_hub.usage import binding
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review_child import _closed
 from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 - the fixtures of the volume
@@ -139,7 +138,7 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
         assert response.status_code == 200, response.text
 
     # `quota`: the owner's own subscription of the family is used up (the volume holds no organization record of it)
-    own = limits.own_key(keys.bill.scene.writer.id, "openai")
+    own = own_record(keys, keys.bill.scene.writer.id, "openai")
     keys.execute(
         "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id,"
         " created_at) VALUES (%s, %s, 'exhausted', 'retry_after', %s, %s, %s, %s, %s, %s)",

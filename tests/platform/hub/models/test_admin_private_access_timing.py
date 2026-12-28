@@ -1113,7 +1113,7 @@ def _exhausted(keys: Keys, orgs: list[str], records: list[str]) -> None:
 
 def _read_up(keys: Keys, orgs: list[str], records: list[str]) -> None:
     """Every record of `records` used up by its newest reading only (no limit kept): the week's window at 100 %,
-    resetting long after the test (`hub.subscription_quota`, read by `subscriptions.store.family_reading`)."""
+    resetting long after the test (`hub.subscription_quota`, read by `subscriptions.store.reading_of`)."""
     now = keys.hub.clock()
     windows = json.dumps(
         [{"window": "seven_day", "used_percent": 100.0, "resets_at": format_time(now + timedelta(days=365))}]

@@ -60,7 +60,7 @@ def _upload(desk: Desk, owner: Actor, ref: str | None, kind: str, *, version: in
 def _named(desk: Desk, owner: Actor) -> list[tuple[Any, ...]]:
     return desk.world.rows(
         "SELECT a.account_ref, a.source FROM hub.subscription_account a JOIN hub.credential c ON c.id = a.credential_id"
-        " WHERE c.owner_id = %s AND c.is_primary",
+        " WHERE c.id = hub.subscription_unnamed(%s, 'claude_subscription')",
         owner.id,
     )
 
@@ -97,7 +97,7 @@ def test_only_a_subscription_of_one_of_the_owners_organizations_counts(desk: Des
     _org_subscription(desk, scene.admin, OTHER, kind, orgs=[])
     _org_subscription(desk, scene.reader, OTHER, kind, orgs=[], pool=True)
     assert _upload(desk, scene.writer, OTHER, kind).status_code == 200
-    # the owner's own primary record never counts against itself
+    # the owner's own record never counts against itself
     assert _upload(desk, scene.writer, OTHER, kind, version=2).status_code == 200
 
 
@@ -116,9 +116,9 @@ def test_an_account_is_compared_within_its_own_program_alone(desk: Desk, kind: s
     refused = _upload(desk, scene.writer, REF, other)
     assert (refused.status_code, refused.json()) == (409, {"error": "subscription_duplicate_account"})
     with desk.hub.pool.connection() as connection:
-        assert accounts.duplicate_owners(connection, None, kind) == []
+        assert accounts.duplicate_owners(connection, kind=kind) == []
         # stored before the organization's one of its own program: found as a duplicate in that program alone
         _org_subscription(desk, scene.admin, REF, kind, orgs=[scene.org])
-        assert accounts.duplicate_owners(connection, None, kind) == [desk.uuid(scene.writer)]
-        assert accounts.duplicate_owners(connection, None, other) == []
-        assert accounts.duplicate_owners(connection, [desk.uuid(scene.reader)], kind) == []
+        assert accounts.duplicate_owners(connection, kind=kind) == [desk.uuid(scene.writer)]
+        assert accounts.duplicate_owners(connection, kind=other) == []
+        assert accounts.duplicate_owners(connection, [desk.uuid(scene.reader)], kind=kind) == []

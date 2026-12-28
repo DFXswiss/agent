@@ -110,7 +110,7 @@ export function MoveToOrg({
   onMoved,
   onClose,
 }: MoveProps & {
-  readonly target: MoveTarget & Pick<Subscription, 'primary'>;
+  readonly target: MoveTarget & Pick<Subscription, 'ownSessions'>;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -122,8 +122,10 @@ export function MoveToOrg({
   const org = orgs.length === 1 ? orgs[0]! : picked;
   return (
     <MoveForm
-      // the one of the own sessions leaves them without a login
-      text={t(target.primary ? 'subscription-login.move.to-org.confirm.own' : 'subscription-login.move.to-org.confirm')}
+      // one of the own sessions serves them no longer
+      text={t(
+        target.ownSessions ? 'subscription-login.move.to-org.confirm.own' : 'subscription-login.move.to-org.confirm',
+      )}
       label={t('subscription-login.move.to-org')}
       ready={org !== null}
       work={() => moveToOrg(app.tasks, org!, target)}

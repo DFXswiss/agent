@@ -18,6 +18,8 @@ from agent_runner.model.provision import (
     platform_budget,
     platform_credential,
     read_platform_key,
+    record_secret,
+    sealed_use,
     withdrawn_credential,
 )
 from agent_runner.model.selection import load_catalog
@@ -141,12 +143,28 @@ def test_withdrawn_credentials_carry_no_secret_and_allow_no_model(kind: str) -> 
 def test_owner_secrets_are_taken_from_the_credential_bodies() -> None:
     assert owner_secret("anthropic_api_key", {"key": KEY}) == KEY
     assert owner_secret("claude_subscription", {"token": KEY, "email": None, "kind": "setup_token"}) == KEY
-    # a further subscription's body served as the primary record is not used for the owner's sessions (KOR-69)
+    # a subscription managed by its ID does not serve its owner's own sessions unless its body says so (KOR-69)
     further = {"token": KEY, "email": None, "kind": "setup_token", "name": "Spare"}
     assert owner_secret("claude_subscription", further) is None
+    # the owner's sealed consent decides (ADR-1882, owner decision of 2026-12-27), whatever the hub orders
+    assert owner_secret("claude_subscription", {**further, "own_sessions": True}) == KEY
+    for refused in (False, None, "true", 1):
+        assert owner_secret("claude_subscription", {"token": KEY, "own_sessions": refused}) is None
     assert owner_secret("anthropic_api_key", {"key": "two words"}) is None
     assert owner_secret("anthropic_api_key", {"key": 5}) is None
     assert owner_secret("claude_subscription", {}) is None
+
+
+def test_a_shared_use_reads_the_secret_whoever_it_serves_and_a_missing_use_by_its_program() -> None:
+    use = {"pool": False, "orgs": [ORG]}
+    for kind in ("claude_subscription", "openai_subscription"):
+        body = {"token": KEY, "account_id": "account-1", "use": use}
+        assert owner_secret(kind, body) is None  # it does not serve its owner's own sessions
+        assert record_secret(kind, body) == KEY
+        assert sealed_use(kind, body) == use
+    # without a use one of the first program is measured only, one of the second serves its owner (`operator._use`)
+    assert sealed_use("claude_subscription", {"token": KEY}) == {"pool": False, "orgs": []}
+    assert sealed_use("openai_subscription", {"token": KEY}) is None
 
 
 def test_budget_exhaustion() -> None:

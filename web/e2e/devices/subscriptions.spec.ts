@@ -693,10 +693,7 @@ test('the readings: the overview without a list, one link to the list, one row t
   await expect(page.getByTestId('subscriptions.account.fact.status')).toHaveText('logged in');
   await expect(page.getByTestId('subscriptions.account.fact.use')).toHaveText('own sessions');
   await expect(page.getByTestId('subscriptions.account.provider')).toHaveText('· Claude');
-  await expect(page.getByTestId('subscriptions.account.manage')).toHaveAttribute(
-    'href',
-    '/subscriptions/access#settings-credentials',
-  );
+  await expect(page.getByTestId('subscriptions.account.manage')).toHaveAttribute('href', '/subscriptions/manage');
   // "Sort by": alphabetical by default, then the hub's order "least free"
   const sort = page.getByRole('combobox', { name: 'Sort by' });
   await expect(sort).toHaveValue('name');

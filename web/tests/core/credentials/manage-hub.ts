@@ -3,7 +3,8 @@
 // between the user and the organization is a change of that owner; the one list of either owner, the newest ID first
 // (every row has the same time of its last change); and the transfer jobs of `/v1/orgs/{org}/subscription-transfers`
 // (one pending item per record, `done` or `failed`). With `older` it is a hub before the one list (PR-3381): it refuses
-// `list=one`, names the organization's records of the second provider in `program_records` with the primary one first,
+// `list=one`, names the organization's records of the second provider in `program_records` with the one the forms
+// without an ID mean first,
 // and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows no `same_login`;
 // what that one needs (`needs`) it names in the figures alone.
 import type { PlatformConfig } from '../../../src/core/config/check';
@@ -23,12 +24,13 @@ import { account, SUMMARY, unchecked, variant } from '../subscriptions/answer';
 import { orgWorld, refuseOneList } from './org-hub';
 import { body, type Row } from './sub-hub';
 
-/** The organization's primary subscription of the second program and two further ones, and the user's own login. */
+/** Three subscriptions of the organization of the second program - the forms without an ID mean the first - and the
+ *  user's own login. */
 export const P1 = '0190f000-0000-7000-8000-0000000000f1';
 export const P2 = '0190f000-0000-7000-8000-0000000000f2';
 export const P3 = '0190f000-0000-7000-8000-0000000000f3';
 export const MINE = '0190f000-0000-7000-8000-0000000000f9';
-/** An own further subscription of the first program. */
+/** An own subscription of the first program. */
 export const SEAT = '0190f000-0000-7000-8000-0000000000fa';
 export const PROGRAM_TOKEN = 'double-program-token-not-real';
 
@@ -139,6 +141,7 @@ export async function manageWorld(options: ManageOptions = {}) {
   /** A row of the one list. */
   const oneRow = (id: string, row: Row) => ({
     ...meta(id, row),
+    own_use: ownerOf(row) === me && (row.own ?? row.primary),
     kind: isProgram(row) ? PROGRAM_KIND : 'claude_subscription',
     provider: isProgram(row) ? 'openai' : 'claude',
     use: {},
@@ -253,6 +256,8 @@ export async function manageWorld(options: ManageOptions = {}) {
     const program = isProgram(row);
     hub.rows.set(subscription!, {
       primary: program && of(target_, true).every(([, item]) => !item.primary),
+      // a move in either direction leaves nothing of the owner's word on the own sessions
+      own: false,
       record,
       version: expected + 1,
       reading: null,
@@ -277,9 +282,9 @@ export async function manageWorld(options: ManageOptions = {}) {
 
 export type ManageWorld = Awaited<ReturnType<typeof manageWorld>>;
 
-/** The organization's subscription of the first provider and three of the second one: the primary one without a name, a
- *  named further one that waits for a login, and one of the same account as the primary one; and the user's own of both
- *  providers. */
+/** The organization's subscription of the first provider and three of the second one: one without a name, which the
+ *  forms without an ID mean, a named one that waits for a login, and one of the same account as the first; and the user's own
+ *  of both providers. */
 export async function fill(w: ManageWorld): Promise<void> {
   await w.put(SEAT, body({ name: 'My seat', email: 'seat@example.com', note: 'the review seat' }), { own: true });
   await w.put(MINE, programBody({ email: 'mine@example.com' }), { program: true, own: true, primary: true });
@@ -291,7 +296,11 @@ export async function fill(w: ManageWorld): Promise<void> {
 }
 
 /** `GET /v1/me/devices` for a login of the organization's subscription of either program; `can` of the one device. */
-export function manageDevices(w: ManageWorld, can: readonly string[] = ['subscription_login', 'program_login']) {
+export function manageDevices(
+  w: ManageWorld,
+  can: readonly string[] = ['subscription_login', 'program_login'],
+  features?: readonly string[],
+) {
   const { t } = w;
   t.client.on('GET /v1/me/devices', () => ({
     devices: [
@@ -303,6 +312,7 @@ export function manageDevices(w: ManageWorld, can: readonly string[] = ['subscri
         online: true,
         last_seen_at: null,
         can,
+        ...(features !== undefined && { features }),
       },
     ],
     preferred: can.length > 0 ? t.device.id : null,

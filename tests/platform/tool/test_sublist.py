@@ -403,7 +403,7 @@ def test_an_older_hub_serves_the_own_login_of_the_second_provider_by_its_kind() 
         assert sublist.fetch(account, RECORD) is None
 
 
-def test_a_record_is_stored_by_its_id_and_the_own_primary_login_by_its_kind() -> None:
+def test_a_record_is_stored_by_its_id_and_the_own_login_without_one_by_its_kind() -> None:
     put = {"record": login(), "expected_version": 3}
     account = at({("PUT", BY_ID): {"version": 4}, ("PUT", sublist.SECOND_PATH): {"version": 5}})
     assert sublist.store(account, RECORD, put) == {"version": 4}

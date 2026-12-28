@@ -109,7 +109,6 @@ export interface ModelRow extends Ai {
 export interface ServedBy {
   readonly subscriptionId: string;
   readonly ownerId: string;
-  readonly primary: boolean;
   /** The provider family (`claude`, `openai`): `providerName` names it; null from an older hub, which names none. */
   readonly provider: string | null;
   readonly firstAt: number;
@@ -225,7 +224,6 @@ function servedBy(value: unknown): ServedBy | null {
   return {
     subscriptionId: value.subscription_id,
     ownerId: value.owner_id,
-    primary: value.primary,
     // an older hub names none, also for a subscription of the second program: never guessed
     provider: typeof value.provider === 'string' ? value.provider : null,
     firstAt,

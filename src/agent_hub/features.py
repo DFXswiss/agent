@@ -279,17 +279,17 @@ subscriptions to the organization (the routes of `agent_hub.subscriptions.orgown
 an organization's `cred` scope for a person, an organization's subscription is neither written nor listed, and the
 routes do not exist; records stored while it was on stay stored."""
 ORG_PROGRAM_SUBSCRIPTIONS = "org_program_subscriptions"
-"""An organization stores further subscriptions of the second agent program beside its primary one (ADR-1882, amendment
-of 2026-12-24). It guards the creation alone: off, no route stores a new further record - the browser's and the device's
+"""An organization stores several subscriptions of the second agent program (ADR-1882, amendment of 2026-12-24). It
+guards the creation alone: off, no route stores another record beside those it holds - the browser's and the device's
 `PUT` of a record by its ID and a `program.login` for a new one refuse it -, while the records stored before are listed,
-renamed, logged in again, renewed, logged out and removed, and the primary record is created as before. It goes on only
+renamed, logged in again, renewed, logged out and removed, and the first record is created as before. It goes on only
 once every device that holds an organization's credential key announces `model.program_records`
-(`agent_hub.device.features.PROGRAM_RECORDS`): an older runner opens the primary record alone. Wherever it
-is on, an organization can reach 422 records. At that volume its key is rotated in parts, the hub checks the signatures
-before its first request, and the list checks none in its request (`agent_hub.subscriptions.checks`): ADR-1882, "Built:
-a limit per program" points 5 to 7. The owner lifted the condition of point 7 for the activation of #2800 (the same
-section); `features.json` holds the current values. Where it was never on, an organization holds at most 222 records, so
-that volume cannot occur. No route is behind it."""
+(`agent_hub.device.features.PROGRAM_RECORDS`): an older runner opens the one record a form without an ID means alone.
+Wherever it is on, an organization can reach 422 records. At that volume its key is rotated in parts, the hub checks the
+signatures before its first request, and the list checks none in its request (`agent_hub.subscriptions.checks`):
+ADR-1882, "Built: a limit per program" points 5 to 7. The owner lifted the condition of point 7 for the activation of
+#2800 (the same section); `features.json` holds the current values. Where it was never on, an organization holds at most
+222 records, so that volume cannot occur. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
 """Once the real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md).
 `GET /v1/config` still names it and `features.json` holds its values, but nothing reads it any more: the hub serves

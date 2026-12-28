@@ -147,8 +147,13 @@ it; a device without it gets the orders it got before.
 
 `model.program_records` (ADR-1882): the runner keeps an organization's subscriptions of the second agent program by
 their record ID and opens each of them (`PROGRAM_RECORDS`). The hub orders a further one only on such a device, and
-stores a `program.login` that names one of them only for such a device; every other device gets the organization's
-primary record and logs that one in, as before.
+stores a `program.login` that names one of them only for such a device; every other device gets the organization's one
+record its requests without an ID mean and logs that one in, as before.
+
+`model.own_records` (ADR-1882, owner decision of 2026-12-27): the runner opens exactly the owner's own subscription an
+order names, and logs in the own one of the second program a `program.login` names (`OWN_RECORDS`). The hub orders any
+of an owner's own subscriptions, and stores such a login, only for such a device; every other device gets the one its
+requests without an ID mean.
 
 `wait.self_pull` (ADR-1191): the runner asks for its own pull wherever it waits for one, so the hub leaves out the
 `events` hint of a kind no device consumes for a connection that announced it (`SELF_PULL`); a device without it gets
@@ -292,23 +297,33 @@ older runner or executor would refuse the order, and its refusal would bar the r
 PROGRAM_RECORDS = "model.program_records"
 """The runner keeps the subscriptions of the second agent program an organization holds by their record ID, renews and
 opens each of them (ADR-1882, "Amendment of 2026-12-24: several subscriptions of the second program per organization").
-An older runner keeps one per organization, the primary one, so the hub judges and orders a further record only for a
-session on a device that announced this (`agent_hub.models.access.org_program_steps`). While no device of the
+An older runner keeps one per organization, the one a request that names only the owner means
+(`hub.subscription_unnamed`), so the hub judges and orders another record only for a session on a device that announced
+this (`agent_hub.models.access.org_program_steps`). While no device of the
 organization did (`agent_hub.subscriptions.shared.taking_further`), it counts none for a reviewer, for the question
 whether a task can start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as
 not usable. A reviewer that needs one, and its next attempt after a refusal, goes only to such a device
 (`agent_hub.operations.placement.device_for`, `agent_hub.sessions.child_retry`). It stores a `program.login` that names
 a subscription only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise). The
-runner renews and reports a further record only towards a hub of `subscriptions.api` 9
+runner renews and reports a record by its ID only towards a hub of `subscriptions.api` 9
 (`agent_hub.subscriptions.device_state.API`), which is raised in the same release."""
 PROGRAM_PERSONAL = "model.program_personal"
 """The runner treats a person's subscriptions of the second agent program like those of the first one (ADR-1882,
 "Amendment of 2026-12-27: both programs alike"): it keeps every record of the person by its ID, logs one in by its ID,
 opens a released one for a session only when the sealed use allows it, and reads `kind` of a row of
-`subscriptions.shared`. An older runner keeps the primary one alone and takes every shared row for a record of the first
-program, so the hub lists releases of the second one only to a device that announced this
-(`agent_hub.subscriptions.store.shared_for`) and stores a `program.login` that names a further subscription of a person
-only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise)."""
+`subscriptions.shared`. An older runner keeps one of a person alone, the one a request that names only the owner means
+(`hub.subscription_unnamed`), and takes every shared row for a record of the first program. So the hub lists releases of
+the second one only to a device that announced this (`agent_hub.subscriptions.store.shared_for`), orders another own
+record of the second program only for a session on it (`agent_hub.models.access.Facts.opens_own`), and stores a
+`program.login` that names such a record or a new one of a person only for it
+(`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise)."""
+OWN_RECORDS = "model.own_records"
+"""The runner opens the record an access order of the source `own` names (`subscription_id`, ADR-1882): several
+subscriptions of one owner may serve the owner's own sessions, none of them a primary one. A runner without it opens the
+one record a request that names only the owner means (`hub.subscription_unnamed`), so the hub decides a session's own
+access on its device for that record alone (`agent_hub.models.access.Facts.opens_own`), and refuses a `program.login`
+that names a person's record, so the hub stores one that names the record of the rule only for a runner with it
+(`agent_hub.requests.store._program_slot`; another one needs `PROGRAM_PERSONAL`)."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
@@ -368,7 +383,7 @@ of ADR-1774): the entry of `sessions` carries `child_prompts` without `parent_el
 child over as one its session requested (`agent_runner.subagents.remote.BESIDE`). With it the parent's device is
 a candidate of a waiting child like every other one (`agent_hub.sessions.child_retry.taking`); a device without it
 refuses such a child (`subagent_not_requested`), so the hub places none there."""
-MAX_FEATURES = 64
+MAX_FEATURES = 68
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -456,10 +471,12 @@ largest valid announcement is 62 tokens and 64 still leaves room for two. The to
 or 48 cuts it beside the tokens it cut before, only of a fully configured central executor: until that hub is updated it
 places no work VM from or to that device.
 
-Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 46, so the
-largest valid announcement is 63 tokens and 64 still leaves room for one. The token sorts early and stays; a hub of 60,
-56, 52 or 48 cuts one more token each, `vnc`, `terminal`, `subscriptions` and `run.placed`, only of a fully configured
-central executor (`tests/platform/hub/device/test_features.py` names them)."""
+68 since `model.own_records` and `model.program_personal` (ADR-1882 as amended on 2026-12-27):
+`agent_runner.sync.ws.FEATURES` holds 47, so the largest valid announcement is 64 tokens, the whole bound of 64 with no
+room left; 68 leaves room for four, at most 2,243 bytes of header value, and `devices[].features` of
+`GET /v1/me/devices` takes as many (`maxItems` 68). Both tokens sort early and stay; a hub of 64 still cuts none, and
+one of 60, 56, 52 or 48 cuts two more tokens each, only of a fully configured central executor
+(`tests/platform/hub/device/test_features.py` names them)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

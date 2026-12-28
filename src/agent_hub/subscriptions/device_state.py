@@ -12,23 +12,26 @@ renews such a login only towards such a hub, and that it accepts `quota.family` 
 and that it lists an organization's subscriptions of the second agent program by their ID, takes the renewal of a
 further one by its ID and keeps what each needs (9, ADR-1882 as amended on 2026-12-24: `kind` of `GET
 /v1/device/subscriptions`, `agent_hub.subscriptions.need`), so a runner asks for them only at such a hub, and that it
-takes the reading of such a login for the record it names (10, `quota.family` with `quota.subscription_id`), and that
-it takes the account of such a reading (11, `quota.family` with `quota.account_ref`)
-- the five only while the feature `multi_agent` is on, else the hub announces 6 (`api_of`);
-`shared` lists the further subscriptions this device may be asked to use, by the one rule of the list
-(`store.shared_for`, `shared.released_in`: their mirrored use names an organization the device is assigned in that their
-owner is an active member of, or - on a platform device - the operator's pool while their owner holds the platform role
-`operator` and the verified platform log grants it to such an organization; and the device holds the owner's `CK`),
-each with `orgs`, the organizations whose sessions may use it. The runner uses one only for a session of an
-organization `orgs` names and the sealed `use` of the record allows (a device that announced `model.program_personal`
-gets the releases of both programs, each row with its `kind`; every other device those of the first one, as before), and
-- a runner that obeys the access orders - only the one the session's order names (ADR-818 section 5).
-`duplicates` lists the owners whose `CK` the device holds and whose own subscription (the primary record) is an account
-that already is a subscription of one of their organizations (`accounts.duplicate_owners`, ADR-081 section 8): the
-hub's walk skips that own subscription when it decides a session's access (`agent_hub.models.access.walk`,
-`duplicate`; ADR-818 section 2), so their sessions use the organization's subscription and no order names the
-duplicate. Only a runner from before ADR-818, which still chooses itself, reads the list and skips it in its own
-selection.
+takes the reading of such a login for the record it names (10, `quota.family` with `quota.subscription_id`),
+that it serves every subscription by its ID alike, also the ones that serve their owner's own sessions (11, ADR-1882
+as amended on 2026-12-27: the list, each record, its renewal and re-seal, its reading, limit, account and need), so a
+runner names an owner without a record only towards an older hub, and that it takes the account of a reading of the
+second program (12, `quota.family` with `quota.account_ref`) - the last six only while the feature `multi_agent` is
+on, else the hub announces 6 (`api_of`); `shared` lists the subscriptions this device may be asked to use, by the one
+rule of the list (`store.shared_for`, `shared.released_in`: their mirrored use names an organization the device is
+assigned in that their owner is an active member of, or - on a platform device - the operator's pool while their owner
+holds the platform role `operator` and the verified platform log grants it to such an organization; and the device holds
+the owner's `CK`), each with `orgs`, the organizations whose sessions may use it. The runner uses one only for a session
+of an organization `orgs` names and the sealed `use` of the record allows (a device that announced
+`model.program_personal` gets the releases of both programs, each row with its `kind`; every other device those of the
+first one, as before), and - a runner that obeys the access orders - only the one the session's order names (ADR-818
+section 5).
+`duplicates` lists the owners whose `CK` the device holds and whose own subscription of the first program (the record a
+form without an ID means, `agent_hub.subscriptions.ownuse`) is an account that already is a subscription of one of their
+organizations (`accounts.duplicate_owners`, ADR-081 section 8): the hub's walk skips that own subscription when it
+decides a session's access (`agent_hub.models.access.walk`, `duplicate`; ADR-818 section 2), so their sessions use the
+organization's subscription and no order names the duplicate. Only a runner from before ADR-818, which still chooses
+itself, reads the list and skips it in its own selection.
 `usage_unknown: true` tells the runner that this hub takes `subscription_unknown` of a `usage` item (ADR-103 section 1),
 on every hub since the field, whatever the switches.
 `primary_renewal: true` tells the runner that this hub takes the renewal of a person's own first-program login without a
@@ -59,10 +62,13 @@ from agent_hub.subscriptions.shared import FIRST_PROGRAM, KINDS, released_read
 from agent_hub.subscriptions.store import shared_for
 
 API = 11
-"""11: the hub takes the account of a reading of the second program's quota (`quota.family` with `quota.account_ref`,
+API = 12
+"""12: the hub takes the account of a reading of the second program's quota (`quota.family` with `quota.account_ref`,
 `agent_hub.subscriptions.accounts`), so a runner names it only towards such a hub
-(`agent_runner.quota.program_quota.ACCOUNT_API`). 10: the hub takes a reading of the second program's quota for exactly
-the record it names (`quota.family` with `quota.subscription_id`), so a runner reads every such record of an owner only
+(`agent_runner.quota.program_quota.ACCOUNT_API`). 11: no subscription is a primary one (the owner decision of
+2026-12-27): the hub serves every record by its ID, so a runner reads, measures, renews and re-seals each record of an
+owner by its ID only towards such a hub. 10: the hub takes a reading of the second program's quota for exactly the
+record it names (`quota.family` with `quota.subscription_id`), so a runner reads every such record of an owner only
 towards such a hub (`agent_runner.quota.program_quota.RECORDS_API`). 9: the hub serves an organization's subscriptions
 of the second program to its devices by record ID - the list with `kind`, each record, its renewal and its need of a
 login - and keeps the need of a person's record by its ID alike (`agent_hub.subscriptions.routes`, ADR-1882) -, so a
@@ -70,9 +76,9 @@ runner lists, renews and reports them by ID only towards such a hub
 (`agent_runner.credentials.program_records.API`)."""
 FIRST_PROGRAM_API = 6
 """`api` while the feature `multi_agent` is off (`api_of`): the renewal of the second program's login (7), the
-readings of its quota (8, 10, 11) and an organization's records by ID (9) belong to it (condition 3 of the owner
-decision of 2026-12-14), so such a hub announces the level before them and a runner neither renews such a login nor
-reads its quota towards it; everything of 1 to 6 stays."""
+readings of its quota (8, 10, 12), an organization's records by ID (9) and every record of either program by ID (11)
+belong to it (condition 3 of the owner decision of 2026-12-14), so such a hub announces the level before them and a
+runner neither renews such a login nor reads its quota towards it; everything of 1 to 6 stays."""
 
 
 def api_of(switches: Switches) -> int:

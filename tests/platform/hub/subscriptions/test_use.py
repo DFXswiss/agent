@@ -93,7 +93,7 @@ def test_a_device_is_told_about_subscriptions_for_its_organizations(desk: Desk, 
         device.id,
     )
     assert _shared(desk, device) == [{**row, "kind": kind}]
-    assert desk.client(device).get("/v1/device/state").json()["subscriptions"]["api"] == 11
+    assert desk.client(device).get("/v1/device/state").json()["subscriptions"]["api"] == 12
     # the operator's pool reaches platform devices only, and only by the rule of the list (owner `operator`, granted
     # organization: `tests/platform/hub/usage/test_subscription_one_rule.py`); a device of an organization never hears
     # of it

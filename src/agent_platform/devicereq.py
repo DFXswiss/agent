@@ -445,19 +445,34 @@ def choose_device(account: Account, device: str | None, purpose: str = REQUEST) 
     return found
 
 
+def _announcing(
+    rows: list[dict[str, Any]], preferred: str | None, purpose: str, feature: str
+) -> tuple[list[dict[str, Any]], str | None]:
+    """`for_purpose` for a request only a runner with `feature` may get: a device without it cannot serve the purpose,
+    and the device is the preferred one while it still can, else the first online one in the hub's order."""
+    kept = [
+        row if feature in _features(row) else {**row, "can": [name for name in row["can"] if name != purpose]}
+        for row in rows
+    ]
+    able = [str(row.get("device_id")) for row in kept if purpose in row["can"] and row.get("online") is True]
+    return kept, preferred if preferred in able else next(iter(able), None)
+
+
 def serving_device(
-    account: Account, device: str | None, purpose: str, *, assign: bool = False
+    account: Account, device: str | None, purpose: str, *, assign: bool = False, feature: str | None = None
 ) -> tuple[str, Keys, list[str]]:
     """The named device when it can serve `purpose`, else the one the hub prefers for it (the default workgroup
-    first, online only), with its keys from the verified logs and the purposes it `can` serve. With `assign` and
-    without any device one is assigned to the default workgroup first (as `choose_device`). Without one: `no_device`
-    with `reason` (`serving_reason`)."""
+    first, online only), with its keys from the verified logs and the purposes it `can` serve; with `feature` only a
+    device whose runner announced it (`_announcing`). With `assign` and without any device one is assigned to the
+    default workgroup first (as `choose_device`). Without one: `no_device` with `reason` (`serving_reason`)."""
     home = home_wg(account)
     rows, preferred = for_purpose(account, purpose, wg=home)
     if assign and device is None and not rows and home is not None:
         print("agent-platform: no device yet; assigning one to the default workgroup", file=sys.stderr)
         device_assign(account, home)
         rows, preferred = for_purpose(account, purpose, wg=home)
+    if feature is not None:
+        rows, preferred = _announcing(rows, preferred, purpose, feature)
     able = {str(row.get("device_id")): row["can"] for row in rows}  # a list of texts (`for_purpose`)
     chosen = preferred if device is None else uuid_argument(device)
     serves = chosen is not None and purpose in able.get(chosen, [])
@@ -489,6 +504,16 @@ def serving_reason(
 def _features(row: dict[str, Any]) -> list[str]:
     found = row.get("features")
     return [name for name in found if isinstance(name, str)] if isinstance(found, list) else []
+
+
+def announces(account: Account, device: str, feature: str, *, org: str | None = None) -> bool:
+    """Whether the runner of `device` announced `feature` on its last connection (`GET /v1/me/devices`); with `org` a
+    device that runs the second program's login of that organization (`for_purpose`)."""
+    if org is None:
+        rows = rows_of(account.call("GET", "/v1/me/devices"), "devices")
+    else:
+        rows, _preferred = for_purpose(account, PROGRAM_LOGIN_PURPOSE, org=org)
+    return any(row.get("device_id") == device and feature in _features(row) for row in rows)
 
 
 # --- requests ---

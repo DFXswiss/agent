@@ -7,9 +7,10 @@ the next poll up to `POLL_S` later: a full window tells it until when the subscr
 brought forward - and nothing else happens here: no access is marked, no session is moved, no order is touched. The
 hub acts on the reading it is sent (`agent_hub.models.outbox.quota_read`).
 
-`observe(env, status, key)` is called by the `usage` journal handler for every record of a session on a subscription
-access (`key` of `model.limits.access_key`: `own:<owner_id>`, `operator:<file>` or `operator:sub-<record ID>`) except
-one the gateway answered itself (`gateway_refusal`: its `429` of the daily budget is no limit of the provider):
+`observe(env, status, key, record)` is called by the `usage` journal handler for every record of a session on a
+subscription access (`key` of `model.limits.access_key`: `own:<owner_id>` - with `record`, the subscription the
+gateway was provisioned from, `own:<owner_id>/<record ID>` here -, `operator:<file>` or `operator:sub-<record ID>`)
+except one the gateway answered itself (`gateway_refusal`: its `429` of the daily budget is no limit of the provider):
 
 - a successful record (`2xx`) ends the repeats for the access;
 - a `429` starts `measure(context, key)` in a task of its own (never inside the journal's transaction).
@@ -18,11 +19,11 @@ one the gateway answered itself (`gateway_refusal`: its `429` of the daily budge
 the task `quota` at once (`quota.tasks.Round`), so the read, its items (`quota`, `operator_quota` - with the need and
 the account the polls report) and its log lines are those of the regular poll:
 
-- the owner's own subscription: `subscription.SubscriptionPoller`, a further subscription the organization shares:
-  `further.FurtherPoller`, one of the second program: `program_quota.ProgramQuotaPoller` - each only on the device the
-  hub named for the owner (`quota_poll_owners`: the hub takes the `quota` item of that device alone); a token file of
-  the operator: `operator.OperatorPoller`. An access no poller of this device measures is not read here: its measuring
-  device polls it;
+- a subscription of the first program: `further.FurtherPoller` by its record ID (the record of an own order an older hub
+  takes no reading by ID of: `subscription.SubscriptionPoller` by its owner), one of the second program:
+  `program_quota.ProgramQuotaPoller` - each only on the device the hub named for the owner (`quota_poll_owners`: the hub
+  takes the `quota` item of that device alone); a token file of the operator: `operator.OperatorPoller`. An access no
+  poller of this device measures is not read here: its measuring device polls it;
 - **limits of the read**: at most one per access per `CHECK_S`; never before the wait the usage endpoint demanded
   after its own `429` (`max(Retry-After, 300 s)`, kept by each poller) and never for a record the endpoint refused
   (`401`/`403`: 24 h, or until a new login) - a refused `hasten` reads nothing;
@@ -86,11 +87,13 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
-def observe(env: Any, status: object, key: str | None) -> None:
+def observe(env: Any, status: object, key: str | None, record: str | None = None) -> None:
     """One `usage` record of a session on the access `key` (module docstring)."""
     context = env.context
     if context is None or key is None or isinstance(status, bool) or not isinstance(status, int):
         return
+    if record is not None and key.startswith(limits.OWN):
+        key = f"{key}/{record}"
     if 200 <= status < 300:
         watch_for(context).pending.pop(key, None)
     elif status == LIMITED and key.startswith((limits.OWN, limits.OPERATOR)):
@@ -120,7 +123,10 @@ async def settle(context: Any) -> None:
 def poller_of(found: Any, key: str) -> tuple[Poller | None, str]:
     """The poller of the round `found` that measures the access `key`, and the name it knows the access by."""
     if key.startswith(limits.OWN):
-        return found.subscriptions, key[len(limits.OWN) :]
+        owner, _, own = key[len(limits.OWN) :].partition("/")
+        further = found.further()
+        measured = further is not None and own in further.records
+        return (further, own) if measured else (found.subscriptions, owner)
     name = key[len(limits.OPERATOR) :]
     if name.startswith(FURTHER):
         record = name[len(FURTHER) :]

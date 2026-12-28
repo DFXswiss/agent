@@ -202,21 +202,51 @@ def _models(catalog: Catalog, kind: str) -> list[dict[str, Any]]:
 
 
 FURTHER_FIELDS = frozenset({"name", "note", "use"})
-"""Fields only a further subscription carries (ADR-090 section 1): such a body served as the owner's primary record is
-not used for the owner's own sessions (a hub cannot make a measure-only subscription serve them)."""
+"""Fields an owner's client seals into a `claude_subscription` it manages by its ID (ADR-090 section 1): such a body
+serves the owner's own sessions only when it says so itself (`OWN_SESSIONS`)."""
+PROGRAM_FURTHER_FIELDS = frozenset({"use"})
+"""The same for an `openai_subscription`: one stored before the field `OWN_SESSIONS` may have a name or a note and serve
+its owner's own sessions, so only the sharing with others tells it apart (ADR-1882)."""
+OWN_SESSIONS = "own_sessions"
+"""The sealed consent of a subscription of either program to serve its owner's own sessions (ADR-1882, owner decision of
+2026-12-27): the hub names the record of an order, and only this field makes it one the owner released for that."""
 
 
 def further(credential_kind: str, body: Mapping[str, Any]) -> bool:
-    """The body of the owner's `claude_subscription` is that of a further subscription (`FURTHER_FIELDS`): measured
-    only or shared with organizations, never the owner's own access."""
-    return credential_kind == "claude_subscription" and bool(FURTHER_FIELDS & set(body))
+    """The body of the owner's subscription, of either program, does not serve the owner's own sessions: it is measured
+    only or shared with organizations. The field `OWN_SESSIONS` decides; a body without it serves them only when it
+    carries none of the fields of its kind (`FURTHER_FIELDS`, `PROGRAM_FURTHER_FIELDS`: a login stored through a form
+    without a record ID). So a hub cannot make a subscription serve sessions its owner did not release it for."""
+    if credential_kind == CREDENTIAL_KINDS[CLAUDE]["subscription"]:
+        fields = FURTHER_FIELDS
+    elif credential_kind == CREDENTIAL_KINDS[OPENAI]["subscription"]:
+        fields = PROGRAM_FURTHER_FIELDS
+    else:
+        return False
+    if OWN_SESSIONS in body:
+        return body[OWN_SESSIONS] is not True
+    return bool(fields & set(body))
+
+
+def sealed_use(credential_kind: str, body: Mapping[str, Any]) -> object:
+    """The use by which a subscription of either program serves organizations. A body of the first program without one
+    is measured only and names nobody; for one of the second program it is None, which allows its owner alone
+    (`operator._use`): an organization's then serves that organization, a person's no organization (ADR-1882)."""
+    if credential_kind == CREDENTIAL_KINDS[CLAUDE]["subscription"] and body.get("use") is None:
+        return {"pool": False, "orgs": []}
+    return body.get("use")
 
 
 def owner_secret(credential_kind: str, body: Mapping[str, Any]) -> str | None:
-    """The secret of a decrypted owner credential, or None when the body does not carry a usable one (or is the body
-    of a further subscription)."""
-    if further(credential_kind, body):
-        return None
+    """The secret of a decrypted owner credential, or None when the body does not carry a usable one (or does not
+    serve the owner's own sessions, `further`)."""
+    return None if further(credential_kind, body) else record_secret(credential_kind, body)
+
+
+def record_secret(credential_kind: str, body: Mapping[str, Any]) -> str | None:
+    """The secret of a decrypted record whoever it serves: for a reading of its quota, and for a session of others,
+    whose sealed `use` the caller checks (`owner_secret` is the one for the owner's own sessions). None when the body
+    does not carry a usable one."""
     value = body.get(SECRET_FIELDS[credential_kind])
     if not isinstance(value, str) or not _TOKEN_RE.fullmatch(value):
         return None

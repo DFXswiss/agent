@@ -863,7 +863,6 @@ def _orphaned(keys: Keys) -> Callable[[Any], None]:
             UUID(record),
             UUID(writer.id),
             kind="claude_subscription",
-            primary=False,
             at=new,
             reading=reading,
             state=state,

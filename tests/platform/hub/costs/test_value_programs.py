@@ -60,7 +60,7 @@ def _refused(pointer: str) -> tuple[int, Any]:
     return 400, {"error": "request_invalid", "detail": {"pointers": [pointer]}}
 
 
-@pytest.mark.parametrize("served", [False, True], ids=["owned by the organization", "a member's primary record"])
+@pytest.mark.parametrize("served", [False, True], ids=["owned by the organization", "a member's own record"])
 def test_the_same_price_and_active_time_cost_the_same(ai: Value, served: bool) -> None:
     top = ai.hour()
     _task, session = ai.costs.session()
@@ -137,7 +137,7 @@ def test_an_organization_counts_the_records_it_owns_and_no_others(ai: Value, kin
         _task, session = ai.costs.session()
         ai.served(own, session, top - 2 * H)
     ai.costs.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", new_id(), foreign)
-    # a member's primary record that never served the organization is the member's alone
+    # a member's own record that never served the organization is the member's alone
     private = ai.record(kind, top - 12 * H, ai.scene.writer)
     body = ai.read(**_span(ai, 24))
     assert [(row["subscription_id"], row["counted_by"], row["owner_id"]) for row in body["subscriptions"]] == [

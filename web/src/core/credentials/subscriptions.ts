@@ -6,29 +6,35 @@
 //   the user, the header the record, the user and one of the two kinds; the author is the user or a device the verified
 //   logs entitle to the user's `CK`; signature, the user's `CK` of the record's epoch, a body of its kind's contract
 //   (`contracts/credentials/claude_subscription.json`, `openai_subscription.json`). Only label, note, address, status,
-//   use and the reading leave this module – never the token. The primary record is `own sessions`; a record that does
-//   not open is `unverifiable` with its code - or `unchecked` when only its author is unknown while a log of the user's
-//   orgs, or the platform log one of them needs, is missing (no verdict yet, ADR-082 section 9.14), or when the hub
-//   does not answer the read of that one record. Each row is handed on as soon as it is read. Most room first, unknown
-//   last.
-// - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
+//   use and the reading leave this module – never the token. Every record is equal:
+//   whether it serves the user's own sessions is one of its uses (`ownSessions`, ADR-1882, owner decision of
+//   2026-12-27); a record that does not open is `unverifiable` with its code - or `unchecked` when only its author is
+//   unknown while a log of the user's orgs, or the platform log one of them needs, is missing (no verdict yet, ADR-082
+//   section 9.14), or when the hub does not answer the read of that one record. Each row is handed on as soon as it is
+//   read. Most room first, unknown last.
+// - `subscriptionDevices`: the devices that may run the login of a subscription – those of `connectDevices`
 //   (a fresh organization gets a device first) the hub says can serve it (`can`), in its order, its preferred one
 //   preselected (E-58). `loginDevices`: the same with the cause when none can (`noDeviceCause`: `login_cli_missing`
 //   when a device announced that its login program is missing, `device_outdated` when no device can run it), for
-//   the primary login of the settings and the flows of "My subscriptions".
+//   the login of the settings and the flows of "My subscriptions". A login that names no record (the settings, both
+//   programs: `plainLoginDevices`, `plainProgramLoginDevices`) goes only to a device that keeps what the record holds
+//   (`OWN_RECORDS`) while an older one would drop something of it, the record written anew (`loginLoses`).
 // - `startSubscriptionLogin`: `claude.login` with `subscription_id` (a new UUIDv7 for `newSubscriptionId`), `name`,
 //   `note` and, automatic only, `email`; the rest of the flow is the relay of `login.ts` (`sendCode`, `loginProgress`).
+//   An own record is logged in by its ID like every other; only a device whose program is older (no
+//   `OWN_RECORDS`) refuses that for the record the forms without an ID mean, so there it is logged in without its ID
+//   while it holds nothing such a form would lose (`plainLogin`).
 // - `changeSubscription`: an own subscription of either provider opened, changed and sealed again under the newest own
 //   `CK` (version + 1, author the user), `PUT /v1/subscriptions/{id}` with the mirror of its sealed use
-//   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of the second provider is written by
-//   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
-//   when the edit left the login alone (`same_login`), so a new name or note never counts as a new login.
-//   `renameSubscription`, `noteSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (`null` =
-//   measure only) build on it. The primary record of the first provider is never changed here (`invalid_argument`), and
-//   no primary one of a person is released to others.
+//   (`mirrorOfUse`); one retry after a concurrent write. The second provider's one a form without an ID means is
+//   written by its kind (`PUT /v1/me/credentials/{kind}`), which every hub takes, while its use stays as it is, and says
+//   there when the edit left the login alone (`same_login`), so a new name or note never counts as a new login; a change
+//   of its use goes by its ID, since only there the mirror is sent. `renameSubscription`, `noteSubscription`,
+//   `logoutSubscription` (drops the token) and `setSubscriptionUse` (`null` = measure only) build on it. Every one of
+//   them seals whether the record serves the owner's own sessions (`own_sessions`, `ownConsent`).
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done; the user's own login of the second
 //   provider is refused at a hub that cannot remove it by its ID, `removeById`).
-// - KOR-73 (ADR-100): a further subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
+// - KOR-73 (ADR-100): a subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
 //   sealed like the rest; only its address leaves this module). A device that announced `subscriptions.parallel`
 //   (`subscriptionDevices().parallel`) gets the new path: `createSubscription` writes the record before its login
 //   (no token, kind `oauth_login`, label, note, mailbox and use with its mirror, `expected_version` 0), the login is
@@ -53,15 +59,19 @@ import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
 import {
   currentKey,
-  isHeaderTime,
+  fetchRecord,
   isProgramSubscriptionBody,
   listOwnKeys,
+  loginLoses,
+  losesWithoutId,
   type OwnKey,
   ownKeys,
   sealingKey,
+  type SubscriptionKind,
 } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
-import { isContractUse, MAX_ORGS, type SubscriptionUse } from './use';
+import { HOST_RE, IMAP_USER_RE, isSubscriptionRecord } from './subscription-body';
+import { MAX_ORGS, type SubscriptionUse } from './use';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -83,7 +93,7 @@ import { meOrgs } from '../account/session';
 import { PROGRAM_KIND, programEmail } from '../subscriptions/addresses';
 import { ownList, readById, removeById, writeSecond } from '../subscriptions/onelist';
 import { inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
-import type { LoginMode } from './login';
+import { type LoginMode, type ProgramLoginTarget, startProgramLogin } from './login';
 
 export { MAX_ORGS, type SubscriptionUse };
 export const KIND = 'claude_subscription';
@@ -93,18 +103,11 @@ export const LOGIN: Capability = 'subscription_login';
 export const PARALLEL: Capability = 'subscription_parallel';
 /** A device that can offer the screen of such a login while its check for humans waits (ADR-106 section 3a). */
 export const SCREEN: Capability = 'subscription_screen';
+export { isSubscriptionRecord };
 /** Where the user revokes a token at the provider (the platform cannot). */
 export const REVOKE_URL = 'https://claude.ai/settings';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const TOKEN_RE = /^[!-~]{1,4096}$/;
-const MAILBOX_KEYS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'];
-const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
-const IMAP_USER_RE = /^[ -~]{1,256}$/;
-const KINDS = ['setup_token', 'login_token', 'oauth_login'];
-const PLAN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
-const SCOPE_RE = /^[a-z_:]{1,64}$/;
-const MAX_SCOPES = 32;
 
 /** The subscription's own mailbox (`contracts/credentials/mailbox.json`, KOR-73). */
 export interface Mailbox {
@@ -151,14 +154,17 @@ export interface Subscription {
   readonly id: string;
   /** Null when the hub names a provider this version does not know (`listedProvider`); never of a record that opened. */
   readonly provider: Program | null;
-  readonly primary: boolean;
+  /** It serves its owner's own sessions (a use, `use.own`); several may. Never true for an organization's. */
+  readonly ownSessions: boolean;
+  /** An older device may log it in without its ID (`loginIsPlain`). */
+  readonly plainLogin: boolean;
   readonly status: SubscriptionStatus;
   /** The crypto or form code of an `unverifiable` record, or why an `unchecked` one has no verdict. */
   readonly code: string | null;
   readonly name: string | null;
   readonly note: string | null;
   readonly email: string | null;
-  /** `null` for the primary record (own sessions) and for an unverifiable one. */
+  /** Which other sessions may use it; `null` for an unverifiable one and an organization's. */
   readonly use: SubscriptionUse | null;
   readonly reading: SubscriptionReading | null;
   /** The address of the subscription's own mailbox (never its password), null without one. */
@@ -190,67 +196,6 @@ export const isUse = (value: unknown): value is SubscriptionUse =>
   value.orgs.every((org) => typeof org === 'string' && UUID_RE.test(org)) &&
   new Set(value.orgs).size === value.orgs.length;
 
-/** The length of a text as JSON Schema counts it (code points). */
-const chars = (value: string): number => [...value].length;
-const matches =
-  (pattern: RegExp) =>
-  (value: unknown): boolean =>
-    typeof value === 'string' && pattern.test(value);
-const isAddress = (value: unknown): boolean => typeof value === 'string' && value.length <= 254 && EMAIL_RE.test(value);
-const isText =
-  (least: number, most: number) =>
-  (value: unknown): boolean =>
-    typeof value === 'string' && chars(value) >= least && chars(value) <= most;
-const isContractLabel =
-  (most: number) =>
-  (value: unknown): boolean =>
-    // eslint-disable-next-line no-control-regex
-    isText(1, most)(value) && !/[\u0000-\u001f]/.test(value as string);
-
-/** `mailbox` of the contract (`$defs/mailbox`): exactly its five fields, each of its form. */
-const isContractMailbox = (value: unknown): boolean =>
-  isRecord(value) &&
-  Object.keys(value).length === MAILBOX_KEYS.length &&
-  MAILBOX_KEYS.every((key) => Object.hasOwn(value, key)) &&
-  matches(HOST_RE)(value.imap_host) &&
-  Number.isSafeInteger(value.imap_port) &&
-  (value.imap_port as number) >= 1 &&
-  (value.imap_port as number) <= 65535 &&
-  matches(IMAP_USER_RE)(value.imap_user) &&
-  isText(1, 1024)(value.imap_password) &&
-  isAddress(value.email);
-
-/** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
- *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */
-const CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
-  token: matches(TOKEN_RE),
-  email: (value) => value === null || isAddress(value),
-  kind: (value) => typeof value === 'string' && KINDS.includes(value),
-  expires_at: isHeaderTime,
-  refresh_token: matches(TOKEN_RE),
-  scopes: (value) => Array.isArray(value) && value.length <= MAX_SCOPES && value.every(matches(SCOPE_RE)),
-  subscription_type: matches(PLAN_RE),
-  rate_limit_tier: matches(PLAN_RE),
-  relogin: (value) => value === 'renewal_refused',
-  name: isContractLabel(64),
-  note: isContractLabel(500),
-  use: isContractUse,
-  mailbox: isContractMailbox,
-};
-const REQUIRED = ['email', 'kind'];
-
-/** A body of `contracts/credentials/claude_subscription.json` (also of a further subscription), every constraint of
- *  it: an object with the required fields, no field the contract does not name and each field as `CONTRACT` checks it
- *  (`expires_at` in the time form of a signed header, `isHeaderTime`). The one check of the contract in this client:
- *  the writers of the addresses admit only such a body. */
-export function isSubscriptionRecord(value: unknown): value is Record<string, unknown> {
-  return (
-    isRecord(value) &&
-    REQUIRED.every((key) => Object.hasOwn(value, key)) &&
-    Object.entries(value).every(([key, found]) => Object.hasOwn(CONTRACT, key) && CONTRACT[key]!(found))
-  );
-}
-
 // --- the list ---
 
 /** A row of the one list as this module reads it. */
@@ -258,7 +203,9 @@ export interface Meta {
   readonly id: string;
   /** The provider as the hub names it; a hub before the providers lists the first one's alone. */
   readonly provider?: unknown;
+  /** The record the forms without an ID mean; an older hub names the one of the own sessions so (`servesOwn`). */
   readonly primary: boolean;
+  readonly own_use?: unknown;
   readonly reading: unknown;
   /** The hub's `need` of the record (`GET /v1/me/subscriptions`), absent from an older hub. */
   readonly need?: unknown;
@@ -272,6 +219,15 @@ const isMeta = (value: unknown): boolean =>
   typeof value.primary === 'boolean' &&
   Number.isSafeInteger(value.version) &&
   (value.reading === null || isRecord(value.reading));
+
+/** Whether a listed record serves its owner's own sessions: `own_use`, from an older hub its `primary`. */
+export const servesOwn = (meta: { readonly own_use?: unknown; readonly primary?: unknown }): boolean =>
+  typeof meta.own_use === 'boolean' ? meta.own_use : meta.primary === true;
+
+/** Whether an older device may log a record in without its ID (module comment): the one the forms without an ID
+ *  mean (`unnamed`, the hub's `primary`) while such a login loses nothing of it (`losesWithoutId`). */
+export const loginIsPlain = (unnamed: boolean, body: Readonly<Record<string, unknown>>, provider: Program): boolean =>
+  unnamed && !losesWithoutId(kindOfProvider(provider), body);
 
 const numberOr = (value: unknown): number | null => (typeof value === 'number' ? value : null);
 const textOr = (value: unknown): string | null => (typeof value === 'string' ? value : null);
@@ -337,7 +293,6 @@ export const emailOf = (provider: Program, body: Readonly<Record<string, unknown
 export interface OpenedSubscription {
   readonly header: Fields;
   readonly provider: Program;
-  readonly primary: boolean;
   readonly body: Record<string, unknown>;
 }
 
@@ -368,17 +323,18 @@ export async function openSubscription(
   const secret = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(secret, record, sigKey));
   if (!isBodyOf(provider, body)) refuse('params_invalid');
-  return { header: checked, provider, primary: found.primary === true, body };
+  return { header: checked, provider, body };
 }
 
 const errorCode = (error: unknown): string =>
   error instanceof RequestError || error instanceof HubError ? error.code : 'unverifiable';
 
 /** What the list itself says of a row, whether or not its record opens. */
-const baseOf = (meta: Meta) => ({
+const baseOf = (meta: Meta, org?: string) => ({
   id: meta.id,
   provider: listedProvider(meta.provider),
-  primary: meta.primary,
+  ownSessions: org === undefined && servesOwn(meta),
+  plainLogin: false,
   reading: readingOf(meta.reading),
 });
 
@@ -395,7 +351,7 @@ export async function entryFrom(
   incomplete: boolean,
   org?: string,
 ): Promise<{ readonly item: Subscription; readonly body: Readonly<Record<string, unknown>> | null }> {
-  const base = baseOf(meta);
+  const base = baseOf(meta, org);
   let opened: OpenedSubscription;
   try {
     opened = await openSubscription(context, meta.id, answer, keys, org);
@@ -419,13 +375,16 @@ export async function entryFrom(
     ...base,
     // the signed kind of an opened record names its provider
     provider: opened.provider,
+    // an organization's first-provider login always names its ID
+    plainLogin:
+      (org === undefined || opened.provider === 'openai') && loginIsPlain(meta.primary, body, opened.provider),
     status,
     code: unread,
     name: textOr(body.name),
     note: textOr(body.note),
     email: emailOf(opened.provider, body),
-    // an organization's subscription serves its own sessions, a primary one the user's own
-    use: meta.primary || org !== undefined ? null : use,
+    // an organization's subscription serves its own sessions
+    use: org === undefined ? use : null,
     mailbox: isMailbox(body.mailbox) ? body.mailbox.email : null,
   };
   return { item, body };
@@ -480,7 +439,7 @@ export const byRoom = (a: Subscription, b: Subscription): number =>
 
 // --- the login on a device ---
 
-/** The devices that may log a further subscription in (module comment) and the preselected one. */
+/** The devices that may log a subscription in (module comment) and the preselected one. */
 export async function subscriptionDevices(context: TasksContext): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
@@ -519,8 +478,8 @@ export async function noDeviceCause(context: RequestsContext, purpose: Capabilit
 }
 
 /** The devices that may run a login (`subscriptionDevices`: never a device whose login program is missing; the agent
- *  tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then). The primary login of
- *  "Connect Claude subscription" and the login of a further subscription use it. */
+ *  tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then). The login of a
+ *  subscription by its ID uses it, and the one of "Connect Claude subscription" by `plainLoginDevices`. */
 export async function loginDevices(context: TasksContext): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
@@ -550,6 +509,64 @@ export async function programLoginDevices(context: TasksContext): Promise<{
   return { devices, preselected: found.preselected, cause: outdated ? 'device_outdated' : null };
 }
 
+/** The devices of `loginDevices` for the login of "Connect Claude subscription", which names no record (`keepingOnly`). */
+export async function plainLoginDevices(context: TasksContext): Promise<Offer> {
+  return keepingOnly(context, KIND, LOGIN, await loginDevices(context));
+}
+
+/** The devices of `programLoginDevices` for the own login, which names no record (`keepingOnly`). */
+export async function plainProgramLoginDevices(context: TasksContext): Promise<Offer> {
+  return keepingOnly(context, PROGRAM_KIND, PROGRAM_LOGIN, await programLoginDevices(context));
+}
+
+/** The devices of `programLoginDevices` for the login of the own record `id`: the one a form without an ID means (also
+ *  without an `id`) as such a form has it (`startRecordLogin` leaves its ID out for an older device), any other one only
+ *  on a device that takes a person's further records (`PROGRAM_PERSONAL`). */
+export async function programRecordDevices(context: TasksContext, id: string | undefined): Promise<Offer> {
+  const found = await programLoginDevices(context);
+  if (found.devices.length === 0) return found;
+  const unnamed = id === undefined ? null : await fetchRecord(context, PROGRAM_KIND);
+  if (id === undefined || (isRecord(unnamed) && isRecord(unnamed.header) && unnamed.header.id === id))
+    return keepingOnly(context, PROGRAM_KIND, PROGRAM_LOGIN, found);
+  return announcing(context, PROGRAM_PERSONAL, PROGRAM_LOGIN, found);
+}
+
+/** Devices for a login, the preselected one and why there is none. */
+interface Offer {
+  readonly devices: readonly DeviceChoice[];
+  readonly preselected: string | null;
+  readonly cause: NoDeviceCause;
+}
+
+/** `found` as it is while a login without the record's ID loses nothing (`loginLoses`); else only its devices that keep
+ *  what the record holds (`OWN_RECORDS`), since an older one writes the whole record anew. */
+async function keepingOnly(
+  context: RequestsContext,
+  kind: SubscriptionKind,
+  purpose: Capability,
+  found: Offer,
+): Promise<Offer> {
+  if (found.devices.length === 0 || !(await loginLoses(context, kind))) return found;
+  return announcing(context, OWN_RECORDS, purpose, found);
+}
+
+/** The devices of `found` that announce `feature`: the preselected one when it is among them, else the first one online,
+ *  and `device_outdated` when no device of the user that can run the login announces it. */
+async function announcing(
+  context: RequestsContext,
+  feature: string,
+  purpose: Capability,
+  found: Offer,
+): Promise<Offer> {
+  const listed = (await eligibleDevices(context)).filter(
+    (item) => item.can.includes(purpose) && item.features?.includes(feature) === true,
+  );
+  const devices = found.devices.filter((item) => listed.some((able) => able.device_id === item.device));
+  const chosen = devices.find((item) => item.device === found.preselected) ?? devices.find((item) => item.online);
+  const cause = chosen === undefined && listed.length === 0 ? 'device_outdated' : null;
+  return { devices, preselected: chosen?.device ?? null, cause };
+}
+
 /** Whether an online eligible device runs logins side by side (KOR-73: the hub prefers one for that purpose), read
  * without assigning a device: the forms of the settings and of "My subscriptions" ask it when they open, which must not
  * place a device (`subscriptionDevices` may, at the start of a login). `null`: no device serves the user yet – the
@@ -568,7 +585,7 @@ export interface Account {
   readonly consents?: readonly Consent[];
 }
 
-/** A further subscription written before its login (KOR-73): label, note, address, own mailbox and use. */
+/** A subscription written before its login (KOR-73): label, note, address, own mailbox and use. */
 export interface NewRecord {
   readonly name: string;
   readonly note?: string;
@@ -589,6 +606,8 @@ export interface LoginInput {
   readonly create?: NewRecord;
   /** KOR-73: the subscription holds its own mailbox – automatic on a parallel device, the relay otherwise. */
   readonly ownMailbox?: boolean;
+  /** An older device logs it in without its ID (`Subscription.plainLogin`). */
+  readonly plain?: boolean;
   /** The device can offer the login's screen (`SCREEN`): an automatic login on a parallel device then asks for it. */
   readonly screen?: boolean;
 }
@@ -605,6 +624,8 @@ export function newRecordBody(input: NewRecord): Record<string, unknown> {
     email: trimmed(input.email) ?? null,
     kind: 'oauth_login',
     name: input.name.trim(),
+    // a new record serves the user's own sessions once the user says so (`setSubscriptionUse`)
+    own_sessions: false,
   };
   const note = trimmed(input.note);
   if (note !== undefined) body.note = note;
@@ -614,7 +635,7 @@ export function newRecordBody(input: NewRecord): Record<string, unknown> {
   return body;
 }
 
-/** Writes a new further subscription without a token (module comment); `PUT` with `expected_version` 0. A record
+/** Writes a new subscription without a token (module comment); `PUT` with `expected_version` 0. A record
  * that exists already (a retry after the write went through) is left as it is. */
 export async function createSubscription(context: RequestsContext, id: string, input: NewRecord): Promise<void> {
   const { userId, identity } = context.store.getState().me;
@@ -678,7 +699,17 @@ export async function orgLoginDevices(
   return { devices, preselected, ...abilities(chosen), cause };
 }
 
-/** Seals and posts `claude.login` for a further subscription to `device` (module comment); with `org` the login of
+/** What a device program announces that keeps every own subscription by its ID (`agent_hub.device.features`). */
+export const OWN_RECORDS = 'model.own_records';
+/** What one announces that takes a person's further subscriptions of the second provider. */
+export const PROGRAM_PERSONAL = 'model.program_personal';
+
+const keepsOwnRecords = async (context: RequestsContext, device: string): Promise<boolean> =>
+  (await eligibleDevices(context)).some(
+    (item) => item.device_id === device && item.features?.includes(OWN_RECORDS) === true,
+  );
+
+/** Seals and posts `claude.login` for a subscription to `device` (module comment); with `org` the login of
  *  that organization's subscription by an active admin (ADR-1892: the request names the organization, its device holds
  *  the organization's key; no record is written here - a new `subscriptionId` is a new subscription of the
  *  organization, which the device stores with its label and note). */
@@ -690,6 +721,11 @@ export async function startSubscriptionLogin(
   org?: string,
 ): Promise<PreparedRequest> {
   if (org !== undefined && (input.create !== undefined || input.account !== undefined)) refuse('invalid_argument');
+  if (input.plain === true && !(await keepsOwnRecords(context, device))) {
+    const plain = await prepareRequest(context, { device, kind: 'claude.login', body: { mode: input.mode } });
+    await submitRequest(context, plain);
+    return plain;
+  }
   // a subscription with its own mailbox, a record written first and a registration need a device that reads them
   const extended = input.ownMailbox === true || input.create !== undefined || input.account !== undefined;
   if (extended && !parallel) refuse('no_device_available');
@@ -709,6 +745,29 @@ export async function startSubscriptionLogin(
   if (input.create !== undefined) await createSubscription(context, input.subscriptionId, input.create);
   await submitRequest(context, prepared);
   return prepared;
+}
+
+/** What a device program announces that keeps an organization's subscriptions of the second provider by their ID
+ *  (`agent_hub.device.features`). */
+export const PROGRAM_RECORDS = 'model.program_records';
+
+/** Seals and posts the login of a subscription of the second provider (`startProgramLogin`) by its ID. Only a `plain`
+ *  one goes without it to a device that takes no ID, an organization's record as the user's own (`_login_program` of
+ *  the agent tool). */
+export async function startRecordLogin(
+  context: RequestsContext,
+  device: string,
+  target: ProgramLoginTarget,
+): Promise<PreparedRequest> {
+  const { org, plain } = target;
+  if (plain !== true) return startProgramLogin(context, device, target);
+  const takesId =
+    org === undefined
+      ? await keepsOwnRecords(context, device)
+      : (await devicesFor(context, PROGRAM_LOGIN, { org })).devices.some(
+          (item) => item.device_id === device && item.features?.includes(PROGRAM_RECORDS) === true,
+        );
+  return startProgramLogin(context, device, takesId ? target : { ...(org !== undefined && { org }) });
 }
 
 function accountBody(account: Account): Record<string, unknown> {
@@ -844,24 +903,43 @@ export function mirrorOfUse(
   return org === undefined ? { use: { pool: false, orgs: [] } } : {};
 }
 
-/** The body fields that are no part of the login: its owner's name, note and use. */
-const OWNERS_WORDS: readonly string[] = ['name', 'note', 'use'];
+/** The body fields that are no part of the login: its owner's name, note, use and word on the own sessions. */
+const OWNER_WORDS: readonly string[] = ['name', 'note', 'use', 'own_sessions'];
 
 /** The login of a body without its owner's words, to tell whether an edit left it alone. */
 const loginOf = (body: Readonly<Record<string, unknown>>): string =>
-  JSON.stringify(Object.entries(body).filter(([name]) => !OWNERS_WORDS.includes(name)));
+  JSON.stringify(Object.entries(body).filter(([name]) => !OWNER_WORDS.includes(name)));
 
-async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?: string): Promise<boolean> {
+/** Whether the sealed body of a person's record lets it serve the owner's own sessions (the runner's rule, `_keep_own`
+ *  of the agent tool): `own_sessions` decides. A body from before that field consents while it holds none of the owner's
+ *  words, one of the second provider while it holds no use - its records with a name or a note served them before. */
+function ownConsent(body: Readonly<Record<string, unknown>>, provider: Program): boolean {
+  if (typeof body.own_sessions === 'boolean') return body.own_sessions;
+  return provider === 'openai' ? body.use === undefined : !OWNER_WORDS.some((key) => Object.hasOwn(body, key));
+}
+
+async function changeOnce(
+  context: RequestsContext,
+  id: string,
+  edit: Edit,
+  org?: string,
+  own?: boolean,
+): Promise<boolean> {
+  // an organization's record serves the organization by its use alone
+  if (org !== undefined && own !== undefined) refuse('invalid_argument');
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const answer = (await fetchSubscription(context, id, org === undefined)) ?? refuse('not_found');
   const keys = await changeKeys(context, userId, identity, org);
   const opened = await openSubscription(context, id, answer, keys.opening, org);
   const { provider } = opened;
-  const primary = (answer as Record<string, unknown>).primary !== false;
-  if (provider === 'claude' && primary) refuse('invalid_argument');
+  // the record the forms without an ID mean, which every hub takes by its kind
+  const unnamed = (answer as Record<string, unknown>).primary !== false;
   const body = { ...opened.body };
-  edit(body, provider, primary);
+  const before = ownConsent(body, provider);
+  edit(body, provider);
+  // an own record always says whether it serves the user's own sessions; an organization's has no such word
+  if (org === undefined) body.own_sessions = own ?? before;
   // an edit the provider's contract does not allow (a mailbox of the second one's login) is never sealed
   if (!isBodyOf(provider, body)) refuse('invalid_argument');
   const latest = keys.latest;
@@ -877,11 +955,15 @@ async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?
   });
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   const put = { record, expected_version: version };
+  const { use } = mirrorOfUse(body, org);
+  // whether the record's use changes: only the route by its ID takes the mirror
+  const shares = own !== undefined || JSON.stringify(body.use) !== JSON.stringify(opened.body.use);
   try {
-    if (org === undefined && primary) await writeSecond(context, put, loginOf(body) === loginOf(opened.body));
+    if (org === undefined && provider === 'openai' && unnamed && !shares)
+      await writeSecond(context, put, loginOf(body) === loginOf(opened.body));
     else
       await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, {
-        body: { ...put, ...mirrorOfUse(body, org) },
+        body: { ...put, ...(use !== undefined && { use: own === undefined ? use : { ...use, own } }) },
       });
     return true;
   } catch (error) {
@@ -890,20 +972,22 @@ async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?
   }
 }
 
-/** Changes an own subscription (module comment), or with `org` one of that organization the user is an
- *  active admin of (ADR-1892: sealed under the organization's newest epoch, the user its author). */
+/** Changes an own subscription (module comment), or with `org` one of that organization the user is an active admin of
+ *  (ADR-1892: sealed under the organization's newest epoch, the user its author). `own` also sets whether the own
+ *  record serves the user's own sessions, sealed and in the mirror of its use; left out it stays as it is. */
 export async function changeSubscription(
   context: RequestsContext,
   id: string,
   edit: Edit,
   org?: string,
+  own?: boolean,
 ): Promise<void> {
-  if (await changeOnce(context, id, edit, org)) return;
-  if (!(await changeOnce(context, id, edit, org))) refuse('version_conflict');
+  if (await changeOnce(context, id, edit, org, own)) return;
+  if (!(await changeOnce(context, id, edit, org, own))) refuse('version_conflict');
 }
 
-/** A change of the sealed body of a provider's subscription; `primary`: it is its owner's primary one. */
-export type Edit = (body: Record<string, unknown>, provider: Program, primary: boolean) => void;
+/** A change of the sealed body of a provider's subscription. */
+export type Edit = (body: Record<string, unknown>, provider: Program) => void;
 
 /** The edit of a new name (both providers' records hold it alike); `invalid_argument` for one the contract refuses. */
 export function nameEdit(name: string): Edit {
@@ -949,7 +1033,7 @@ export const loggedOut: Edit = (body, provider) => {
 
 /** Leaves of a login of the second provider only its owner's words, logged out. */
 export function wordsOnly(body: Record<string, unknown>): void {
-  for (const key of Object.keys(body)) if (!OWNERS_WORDS.includes(key)) delete body[key];
+  for (const key of Object.keys(body)) if (!OWNER_WORDS.includes(key)) delete body[key];
   body.relogin = 'logged_out';
 }
 
@@ -957,7 +1041,7 @@ export function logoutSubscription(context: RequestsContext, id: string, org?: s
   return changeSubscription(context, id, loggedOut, org);
 }
 
-/** Sets the own mailbox of a further subscription, or removes it (`null`); with `org` of that organization's
+/** Sets the own mailbox of a subscription, or removes it (`null`); with `org` of that organization's
  *  subscription (ADR-1892: every active admin changes it alike). */
 export function setSubscriptionMailbox(
   context: RequestsContext,
@@ -979,17 +1063,22 @@ export function setSubscriptionMailbox(
   );
 }
 
-/** The use of a further subscription; `null` or nothing allowed = measure only. */
-export function setSubscriptionUse(context: RequestsContext, id: string, use: SubscriptionUse | null): Promise<void> {
+/** The use of an own subscription for other sessions; `null` or nothing allowed = measure only, sealed as the empty use
+ *  (as the tool's `subscriptions use --measure`): a record without any use would serve the organization it moves to.
+ *  `own`: whether it serves the user's own sessions (several may), left out as it is. */
+export function setSubscriptionUse(
+  context: RequestsContext,
+  id: string,
+  use: SubscriptionUse | null,
+  own?: boolean,
+): Promise<void> {
   const orgs = [...new Set(use?.orgs ?? [])].sort();
   const wanted = { pool: use?.pool ?? false, orgs };
   if (!isUse(wanted)) refuse('invalid_argument');
-  return changeSubscription(context, id, (body, _provider, primary) => {
-    // a person's primary one of either provider serves its owner's sessions alone
-    if (primary) refuse('invalid_argument');
-    delete body.use;
-    if (wanted.pool || wanted.orgs.length > 0) body.use = wanted;
-  });
+  const edit: Edit = (body) => {
+    body.use = wanted;
+  };
+  return changeSubscription(context, id, edit, undefined, own);
 }
 
 /** Removes a subscription (`404` counts as done); `second` as `fetchSubscription` has it. */

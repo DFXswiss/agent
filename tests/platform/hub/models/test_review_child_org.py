@@ -205,8 +205,8 @@ def test_the_subscription_of_another_organization_serves_no_session_of_this_one(
     assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(FABLE,)]
     assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("credential",)]
     with keys.hub.pool.connection() as connection:
-        assert access.org_record(connection, UUID(_desk(keys).org), KIND) is None
-        assert access.org_record(connection, UUID(other), KIND) == UUID(foreign)
+        assert access.own_records(connection, UUID(_desk(keys).org), KIND) == []
+        assert access.own_records(connection, UUID(other), KIND) == [UUID(foreign)]
 
 
 def test_the_release_is_read_once_per_organization_and_device(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -672,12 +672,11 @@ def _org_reading(keys: Keys, *, unavailable: bool = False) -> tuple[str, str | N
 def test_a_reading_of_the_organizations_subscription_ends_a_wrong_block_and_decides_again(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #1979: the measuring device reads the organization's record under the family's key of the
-    organization (`own:openai:<org>`), while the limits of its sessions are kept under the record's ID. A readable
-    reading is applied to the record's key as well (`outbox.quota_read`): it ends a block of the record's current
-    version made of one wrong `401`/`403` (`limits._works`, "A record that works again"), and the hub decides again for
-    the sessions on the record (`limits.sessions_on`); a reading the usage endpoint refused (`unavailable`) ends
-    nothing but decides again for the sessions that wait on the record."""
+    """Review 2 of #1979: the measuring device reads the organization's record, and the limits of its sessions are kept
+    under the record's ID. A readable reading is applied to that key (`outbox.quota_read`): it ends a block of the
+    record's current version made of one wrong `401`/`403` (`limits._works`, "A record that works again"), and the hub
+    decides again for the sessions on the record (`limits.sessions_on`); a reading the usage endpoint refused
+    (`unavailable`) ends nothing but decides again for the sessions that wait on the record."""
     from agent_hub.models import limits, pending  # noqa: PLC0415
     from agent_hub.usage import binding  # noqa: PLC0415
     from tests.platform.hub.models.test_program_quota import as_central  # noqa: PLC0415
@@ -718,8 +717,8 @@ def test_a_reading_of_the_organizations_subscription_ends_a_wrong_block_and_deci
 
 
 def test_two_sessions_of_one_organization_read_its_record_once_in_a_pass(keys: Keys) -> None:
-    """ADR-1191 section 4: a pass of `access.decide_again` reads the organization's record of the family once for
-    every session of the organization pinned to the second program (`org_record` with the pass's kept reads)."""
+    """ADR-1191 section 4: a pass of `access.decide_again` reads the organization's records of the family once
+    for every session of the organization pinned to the second program (`own_records` with the pass's kept reads)."""
     from agent_hub.scheduler import settings  # noqa: PLC0415
     from agent_hub.sessions.effects import Effects  # noqa: PLC0415
 
@@ -727,17 +726,18 @@ def test_two_sessions_of_one_organization_read_its_record_once_in_a_pass(keys: K
     _task, second = _desk(keys).started()
     assert _order(keys, second)[:3] == ("subscription", "shared", record)
     reads: list[bool] = []
-    real = access.org_record
+    real = access.own_records
 
     def counted(connection: Any, org: Any, kind: str, kept: dict[Any, Any] | None = None) -> Any:
-        reads.append(kept is None or ("org_record", org, kind) not in kept)
+        if org == UUID(_desk(keys).org):
+            reads.append(kept is None or ("own_records", org, kind) not in kept)
         return real(connection, org, kind, kept)
 
     settings.bind(keys.hub.config)
     try:
         hub = keys.hub
         with pytest.MonkeyPatch.context() as patch, hub.pool.connection() as connection:
-            patch.setattr(access, "org_record", counted)
+            patch.setattr(access, "own_records", counted)
             with connection.transaction(force_rollback=True):
                 access.decide_again(
                     connection, [UUID(first), UUID(second)], hub.clock(), trigger=access.TIMER, effects=Effects()

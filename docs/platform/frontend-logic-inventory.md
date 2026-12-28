@@ -162,7 +162,7 @@ end tracks them.
   - CLI twin: `cli/subscriptions.py:381`
   - Target: `need.status` per item; hub order
 - Where (web): `core/credentials/quotas.ts:44` `quotaBars`
-  - What: moved by #898: the browser picks no row (the database keeps one row per window, `hub.quota_snapshot`)
+  - What: moved by #898: the browser picks no row (the database keeps the newest reading per subscription, `hub.subscription_quota`)
   - Hub data: `GET /v1/me/quotas`
   - CLI twin: `cli/modelaccess.py:78`, `cli/inbox.py:134`
   - Target: done

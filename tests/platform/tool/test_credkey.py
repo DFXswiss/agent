@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 
 from agent_platform import credentials, credkey
+from agent_platform.account import Account
+from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
@@ -35,6 +37,34 @@ SUBSCRIPTION = {"token": "t", "email": None, "kind": "setup_token"}
 STORED_TOKEN = "test-only.stored~subscription:marker-0001"
 REFUSED_TOKEN = "test-only.refused~subscription:marker-0002"
 REFUSED_KEY = "has space"
+FULL_SUBSCRIPTION = {
+    "token": "test-only-access",
+    "email": "a@b.test",
+    "kind": "oauth_login",
+    "expires_at": "2026-01-01T00:00:00.000Z",
+    "refresh_token": "test-only-refresh",
+    "scopes": ["user:inference", "user:profile"],
+    "subscription_type": "max",
+    "rate_limit_tier": "default_max_20x",
+    "name": "Mine",
+    "note": "Kept",
+    "use": {"pool": True, "orgs": ["0190f0f0-0000-7000-8000-0000000000a1"]},
+    "own_sessions": True,
+    "mailbox": MAILBOX,
+}
+FULL_PROGRAM = {
+    "token": STORED_TOKEN,
+    "refresh_token": "test-only-refresh",
+    "account_id": "acc-1",
+    "expires_at": "2026-01-01T00:00:00.000Z",
+    "kind": "oauth_login",
+    "name": "Second",
+    "note": "Kept",
+    "use": {"pool": False, "orgs": ["0190f0f0-0000-7000-8000-0000000000a1"]},
+    "own_sessions": False,
+    "email": "two@b.test",
+}
+"""A subscription of each program with every field its contract names but `relogin`."""
 
 
 def _token(claims: Any) -> str:
@@ -121,6 +151,13 @@ def holders(hub: HubFake, epoch: int, devices: list[str]) -> None:
         ("claude_subscription", {**SUBSCRIPTION, "kind": "other"}, False),
         ("claude_subscription", {**SUBSCRIPTION, "email": "x"}, False),
         ("claude_subscription", {"token": "t", "kind": "setup_token"}, False),
+        # everything the contract names (`subscriptions.contract_body`), and nothing else
+        ("claude_subscription", FULL_SUBSCRIPTION, True),
+        ("claude_subscription", {"email": None, "kind": "oauth_login", "relogin": "renewal_refused"}, True),
+        ("claude_subscription", {**FULL_SUBSCRIPTION, "extra": 1}, False),
+        ("claude_subscription", {**FULL_SUBSCRIPTION, "own_sessions": "yes"}, False),
+        ("openai_subscription", FULL_PROGRAM, True),
+        ("openai_subscription", {**FULL_PROGRAM, "own_sessions": "yes"}, False),
         # the second agent program's records under `CK` (the owner decision of 2026-12-14)
         ("openai_api_key", API_KEY, True),
         ("openai_api_key", {"key": "has space"}, False),
@@ -186,13 +223,27 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     assert set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"} == {"expires_at"}
     assert login["expires_at"] == "2026-12-31T12:00:00.000Z"
     assert STORED_TOKEN not in json.dumps(listing)
+    # the next login keeps the name and the note its owner set on the record
+    kept = {"name": "Mine", "note": "Kept"}
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        credentials.put_record(opened, "openai_subscription", {**login_body, **kept})
+    finally:
+        opened.close()
+    again = STORED_TOKEN + "b"
+    assert tool.run("credentials", "set-subscription", "--family", "openai", stdin=again)[0] == 0
+    row = hub.credentials[(account.id, "openai_subscription")]
+    login_body = {"token": again, **kept}
+    assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
+    listing = tool.run("credentials", "list")[1]
+    assert again not in json.dumps(listing)
 
     def stored() -> dict[str, str]:
         return {kind: json.dumps(hub.credentials[(account.id, kind)], sort_keys=True) for kind in listed}
 
     before = stored()
     # a login with an expiry out of form and a key out of form are refused and store nothing: both rows stay byte for
-    # byte as they were, the login still opens to its first body, and no refused plaintext is in a row or the listing
+    # byte as they were, the login still opens to its last body, and no refused plaintext is in a row or the listing
     code, _ = tool.run(
         "credentials", "set-subscription", "--family", "openai", "--expires-at", "x", stdin=REFUSED_TOKEN
     )
@@ -280,16 +331,25 @@ def test_every_replaced_agent_handled_is_kept() -> None:
 
 
 def test_force_rotates_and_reencrypts(tool: Tool, hub: HubFake, account: User) -> None:
-    seal(hub, account, "anthropic_api_key", API_KEY)
-    seal(hub, account, "mailbox", MAILBOX)
+    # the subscriptions of both programs keep every field of their contracts
+    records = {
+        "anthropic_api_key": API_KEY,
+        "mailbox": MAILBOX,
+        "claude_subscription": FULL_SUBSCRIPTION,
+        "openai_subscription": FULL_PROGRAM,
+    }
+    for kind, body in records.items():
+        seal(hub, account, kind, body)
+    listing = tool.run("credentials", "list")[1]["credentials"]
+    assert {row["kind"]: row["status"] for row in listing} == dict.fromkeys(records, "verified")
     not_owed = {"ok": True, "status": "not_owed", "lost_devices": [], "vault_resealed": 0}
     assert tool.run("credentials", "rotate")[1] == not_owed
     code, rotated = tool.run("credentials", "rotate", "--force")
     assert code == 0, rotated
-    assert (rotated["status"], rotated["epoch"], rotated["records"], rotated["recipients"]) == ("rotated", 2, 2, 1)
+    assert (rotated["status"], rotated["epoch"], rotated["records"], rotated["recipients"]) == ("rotated", 2, 4, 1)
     assert account.cred_epoch == 2
     key = key_of(hub, account, 2)
-    for kind, body in (("anthropic_api_key", API_KEY), ("mailbox", MAILBOX)):
+    for kind, body in records.items():
         row = hub.credentials[(account.id, kind)]
         assert (row["version"], row["record"]["header"]["epoch"]) == (2, 2)
         assert parse_json(open_credential(key, row["record"], account.identity.sig_public())) == body

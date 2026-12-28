@@ -5,7 +5,7 @@ Nothing here computes a figure: every number comes from `GET /v1/me/subscription
 erwarte nicht von dir, dass du das berechnest. Ich erwarte von dir, dass du das nachguckst."), and depends only on the
 database (2026-12-10: the hub decides itself which records verify). The tool only brings, as the page does (`query`),
 per record with a name the key of its name (`names`: the first 16 hex digits of the SHA-256 of the name in lower
-case; the primary record by its own sealed name), so the hub recognises a token file named like a record - only for
+case), so the hub recognises a token file named like a record - only for
 the holder of the platform role `operator` with an organization the platform log grants (`token_files`): nobody else
 has token files, and the hub would learn a guessable name for nothing. Names, the order by name and the texts are the
 tool's.
@@ -18,15 +18,16 @@ tool's.
   (`categories`, with `free_again` and `not_recovering`: per reason `reason`, `count` and, from a hub that names them,
   `subscriptions` - each `id` (the hub's key), `provider` and `name` as in `accounts`, and `next`, the command that
   logs it in again, exactly when its entry of `subscriptions list` has that command as `next` (`login_command`); none
-  for one the platform renews, the primary record, a token file or a shared one; `preview_lines`: every line of the
+  for one the platform renews, a token file or a shared one; `preview_lines`: every line of the
   category's preview, one per provider, each with its own `free_again` and `not_recovering` - with several lines the
   category's two lists hold every line's items, each with its `provider`, and its line names each provider,
   `_per_line`), with every subscription (`accounts`): its `provider` (SUB-PROVIDER), its net free figure, usable or
   not and when (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is
   left for Fable (the switch of the page). `--sort` (the control "Sorted by" of the page, 2026-12-04; sorting only,
   nothing is left out):
-  `name` (the default, as on the page: the own subscription first, then by the name in lower case - a token file by its
-  label, a record without a name or one that does not open by its key -, then by key), `least-free` (the hub's rank by
+  `name` (the default, as on the page: the subscriptions that serve the own sessions first, then by the name
+  in lower case - a token file by its label, a record without a name or one that does not open by its key -, then by
+  key), `least-free` (the hub's rank by
   the figure, none last) or `usable-again` (the hub's rank: usable now first, then the soonest usable again); the
   subscriptions of one rank by name. The subscriptions of other owners follow the own ones apart, in the same order
   among themselves, as on the page. Every figure is the page's; the names behind a reason and their `next` are the
@@ -117,8 +118,8 @@ def name_key(name: str) -> str:
 
 
 def _record_name(entry: dict[str, Any]) -> str | None:
-    """The sealed name of a listed record (the primary one's own name, not `own sessions`)."""
-    name = entry.get("record_name") if entry.get("primary") else entry.get("name")
+    """The sealed name of a listed record."""
+    name = entry.get("name")
     return name if isinstance(name, str) else None
 
 
@@ -338,10 +339,10 @@ def _sort_name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
 
 
 def _order(keys: list[str], variant: dict[str, Any], sort: str, entries: dict[str, dict[str, Any]]) -> list[str]:
-    """The keys in the order of "Sorted by" (2026-12-04): "alphabetical" - the own subscription first, then by the name
-    in lower case (code point order), then by key, as the page -, or the hub's rank of a figure, the subscriptions of
-    one rank alphabetical. The subscriptions of other owners (ADR-703, source `shared`) follow the own ones apart, in
-    the same order among themselves, as the page lists them (`/subscriptions/all`)."""
+    """The keys in the order of "Sorted by" (2026-12-04): "alphabetical" - those that serve the own sessions first,
+    then by the name in lower case (code point order), then by key, as the page -, or the hub's rank of a figure, the
+    subscriptions of one rank alphabetical. The subscriptions of other owners (ADR-703, source `shared`) follow the own
+    ones apart, in the same order among themselves, as the page lists them (`/subscriptions/all`)."""
     items = {item["key"]: item for item in variant["subscriptions"]}
     names = {key: _sort_name(item, entries) for key, item in items.items()}
 
@@ -349,7 +350,7 @@ def _order(keys: list[str], variant: dict[str, Any], sort: str, entries: dict[st
         return key in items and items[key]["source"] == SHARED
 
     def by_name(key: str) -> tuple[bool, str, str]:
-        return (not entries.get(key, {}).get("primary", False), names.get(key, key).lower(), key)
+        return (not entries.get(key, {}).get("own_sessions", False), names.get(key, key).lower(), key)
 
     if sort not in HUB_ORDER:
         return sorted(keys, key=lambda key: (apart(key), *by_name(key)))
@@ -431,7 +432,7 @@ def _per_line(lines: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
 
 
 def login_command(record_id: str) -> str:
-    """The command that logs an own further subscription in again, as `next` of its entry in `subscriptions list`."""
+    """The command that logs an own subscription in again, as `next` of its entry in `subscriptions list`."""
     return f"agent-platform subscriptions login --id {record_id}"
 
 
@@ -440,7 +441,7 @@ def _held_one(key: str, items: dict[str, dict[str, Any]], entries: dict[str, dic
     item of `subscriptions[]`, or for a key not there (the hub sends none) as a verified record: by the tool's entry
     of it (its address, or why it shows none with its ID); and `next` exactly when that entry has the login command as
     `next` (`login_command`) - the list's rule decides alone, so no entry (a token file, a shared one, an unlisted key),
-    an entry without `next` (renewed, the primary one) or another command (a `duplicate` one's removal) gives none."""
+    an entry without `next` (one the platform renews) or another command (a `duplicate` one's removal) gives none."""
     item = items.get(key, {"key": key, "source": "record", "verdict": "verified"})
     found: Json = {"id": key, "provider": _provider(item, entries), **_named_fields(item, entries)}
     # only the own records of `subscriptions list` are entries: a token file or a shared one never is

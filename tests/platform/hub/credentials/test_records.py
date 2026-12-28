@@ -292,8 +292,8 @@ def test_writes_of_a_user_without_eligible_devices_notify_nobody(desk: Desk, pub
     assert uuid.UUID(stranger.id).version == 7
 
 
-def test_an_organization_holds_a_primary_record_of_the_second_programs_subscription_only(desk: Desk) -> None:
-    """`records.put_record` with `owner_kind` `org` (ADR-1882 as amended): only a kind of `ORG_PRIMARY_KINDS` - a
+def test_the_form_without_an_id_writes_an_organizations_second_program_record_only(desk: Desk) -> None:
+    """`records.put_record` with `owner_kind` `org` (ADR-1882 as amended): only a kind of `ORG_PROGRAM_KINDS` - a
     first-program subscription of the organization is `403 forbidden` there, before anything is read or written (the
     device route checks the writer first; the guard stays as defence in depth)."""
     from agent_hub.credentials import records  # noqa: PLC0415
@@ -316,7 +316,7 @@ def test_an_organization_holds_a_primary_record_of_the_second_programs_subscript
                     owner_kind=records.ORG,
                 )
             assert refused.value.code == "forbidden"
-        assert records.primary_kind(records.ORG, "openai_subscription")
-        assert records.primary_kind(records.USER, "claude_subscription")
+        assert records.by_owner(records.ORG, "openai_subscription")
+        assert records.by_owner(records.USER, "claude_subscription")
         rows = connection.execute("SELECT count(*) FROM hub.credential WHERE owner_id = %s", (org,)).fetchone()
         assert rows == (0,)

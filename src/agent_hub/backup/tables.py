@@ -646,9 +646,12 @@ RULES: tuple[TableRule, ...] = (
     TableRule("unheld_cost_hour", ORG_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
-    # the newest reading of each non-primary subscription of the org's users and of the org itself (KOR-69, ADR-090,
+    # the newest reading of each subscription of the org's users and of the org itself (KOR-69, ADR-090,
     # ADR-1892: a subscription the org owns carries its mirrors under the org)
     TableRule("subscription_quota", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    TableRule("subscription_limit", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # which of them serve their owner's own sessions (migration 20261227182400_subscription_own_use)
+    TableRule("subscription_own_use", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("subscription_use", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("subscription_account", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # HOT-39, ADR-081 section 8
     TableRule("subscription_need", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # SUB-NEED, 05-runner.md 10.6a
@@ -1035,6 +1038,11 @@ EXCLUDED: Mapping[str, str] = {
         " 20261224093006_subscription_step_fill): no org's data; the migration seeds its row (`EXCLUDED_SEEDED`), so a"
         " restore target holds it at the start and the hub fills again, which writes the step rows the restore holds"
         " already"
+    ),
+    "subscription_adoption": (
+        "the hub-wide mark up to when what the previous hub code kept by owner is copied to the subscription records"
+        " (migration 20261227182400_subscription_own_use): no org's data; a restored hub holds the copies already and"
+        " starts from its own migration, which is newer than every restored row"
     ),
     "org_member_span_fill": (
         "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"

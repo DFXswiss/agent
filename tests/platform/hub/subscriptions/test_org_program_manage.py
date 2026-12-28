@@ -3,9 +3,9 @@ hub: an organization's subscriptions of the second agent program are managed by 
 ones (ADR-1892) - read, renamed, logged out, removed, logged in, renewed and listed -, and the switch
 `org_program_subscriptions` guards the creation of a further one alone.
 
-The primary record is made by a login on a device as before (`_primary`), a further one by an admin's client
-(`_created`) or by a login that names its ID (`_login`). Every other case of the primary record stays in
-`test_org_program_subscription.py`, which is unchanged but for the longer rows of the list."""
+No record is a primary one. One is made by a login on a device that names no record (`_unnamed`), another by an admin's
+client (`_created`) or by a login that names its ID (`_login`). Every other case of a login without a record's ID stays
+in `test_org_program_subscription.py`, which is unchanged but for the longer rows of the list."""
 
 from __future__ import annotations
 
@@ -24,10 +24,10 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.credentials import records
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSCRIPTIONS, Switches
 from agent_hub.health import subscriptions as health_subscriptions
@@ -49,7 +49,7 @@ from tests.platform.hub.subscriptions.test_org_program_subscription import (
     _put_item,
     _store,
 )
-from tests.platform.hub.subscriptions.test_org_program_subscription import _login as _primary_login
+from tests.platform.hub.subscriptions.test_org_program_subscription import _login as _unnamed_login
 from tests.platform.hub.subscriptions.test_org_program_subscription import _start as _starting
 from tests.platform.hub.usage.support import window
 from tests.platform.hub.walking import walk
@@ -121,11 +121,11 @@ def _created(studio: Studio, author: Any = None) -> str:
     return record_id
 
 
-def _primary(studio: Studio) -> str:
-    """The organization's primary record, stored by a login on the scene's device as before."""
+def _unnamed(studio: Studio) -> str:
+    """The organization's first record, stored by a login on the scene's device that names no record."""
     record_id = str(uuid7())
     record = _sealed(studio, studio.scene.device, record_id)
-    stored = _store(studio, record, 0, request_id=_primary_login(studio, studio.scene.admin))
+    stored = _store(studio, record, 0, request_id=_unnamed_login(studio, studio.scene.admin))
     assert stored.status_code == 200, stored.text
     return record_id
 
@@ -164,10 +164,15 @@ def _list(studio: Studio, person: Any = None, query: str = "") -> Json:
     return dict(answer.json())
 
 
+UNNAMED = "id IS NOT DISTINCT FROM hub.subscription_unnamed(owner_id, kind)"
+"""SQL: the record is the one a form without an ID means (`agent_hub.subscriptions.ownuse`)."""
+
+
 def _held(studio: Studio) -> list[tuple[Any, ...]]:
+    """The organization's records of the program: ID, whether a form without an ID means it, version."""
     return studio.rows(
-        "SELECT id::text, is_primary, version FROM hub.credential WHERE owner_id = %s AND kind = %s"
-        " ORDER BY is_primary DESC, id",
+        f"SELECT id::text, {UNNAMED}, version FROM hub.credential WHERE owner_id = %s AND kind = %s"
+        " ORDER BY 2 DESC, id",
         studio.org,
         KIND,
     )
@@ -182,18 +187,17 @@ def _refused(answer: Any, code: int, error: str, pointer: str | None = None) -> 
 # --- the admins' routes by ID --------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("make", [_created, _primary])
+@pytest.mark.parametrize("make", [_created, _unnamed])
 def test_every_admin_renames_logs_out_and_removes_each_record(desk: Any, make: Any) -> None:
-    """The further record and the primary one alike: a second admin reads it, gives it a name and a note, logs it out
-    (the record without a token) and removes it; each write is a next version of the same record, and its mark
-    stays."""
+    """A record created by its ID and one by a login without an ID alike: a second admin reads it, gives it a name and
+    a note, logs it out (the record without a token) and removes it; each write is a next version of the same record.
+    The only record of an organization is the one a form without an ID means, however it was created."""
     studio = _studio(desk)
     other = studio.promote(studio.scene.writer)
     record_id = make(studio)
-    primary = make is _primary
     read = other.browser.get(f"/v1/subscriptions/{record_id}")
     assert read.status_code == 200, read.text
-    assert (read.json()["owner_id"], read.json()["primary"]) == (studio.org, primary)
+    assert (read.json()["owner_id"], read.json()["primary"]) == (studio.org, True)
     renamed = _sealed(studio, other, record_id, 2, **PROGRAM_LOGIN, name="Seat 2", note="for reviews")
     assert _put(other, renamed, 1).json() == {"version": 2}
     assert _put(other, renamed, 1).json() == {"version": 2}  # an idempotent repeat
@@ -201,7 +205,7 @@ def test_every_admin_renames_logs_out_and_removes_each_record(desk: Any, make: A
     _refused(_put(other, stale, 1), 409, "version_conflict")
     logged_out = _sealed(studio, other, record_id, 3, relogin="logged_out", name="Seat 2")
     assert _put(other, logged_out, 2).json() == {"version": 3}
-    assert _held(studio) == [(record_id, primary, 3)]
+    assert _held(studio) == [(record_id, True, 3)]
     assert studio.scene.admin.browser.get(f"/v1/subscriptions/{record_id}").json()["record"] == logged_out
     removed = other.browser.delete(f"/v1/subscriptions/{record_id}")
     assert (removed.status_code, removed.json()) == (200, {"kind": KIND})
@@ -220,7 +224,7 @@ def test_every_admin_renames_logs_out_and_removes_each_record(desk: Any, make: A
     ]
 
 
-@pytest.mark.parametrize("make", [_created, _primary])
+@pytest.mark.parametrize("make", [_created, _unnamed])
 def test_nobody_but_an_admin_of_the_organization_manages_a_record(desk: Any, make: Any) -> None:
     """A member, a person of no organization and an admin of another organization get `404 not_found` for every read
     and the removal, and their write of the record is refused; nobody creates one for an organization it does not
@@ -250,7 +254,7 @@ def test_nobody_but_an_admin_of_the_organization_manages_a_record(desk: Any, mak
         assert _put(person, _sealed(studio, person, record_id, 2), 1).status_code == 400
         _refused(_put(person, _sealed(studio, person, str(uuid7())), 0, org_id=studio.org), 403, "forbidden")
         assert _ask(studio, person, str(uuid7()))[1].status_code in (403, 404)
-    assert _held(studio) == [(record_id, make is _primary, 1)]
+    assert _held(studio) == [(record_id, True, 1)]
     # a former admin has no access either
     admin = studio.promote(scene.writer)
     assert admin.browser.get(f"/v1/subscriptions/{record_id}").status_code == 200
@@ -263,33 +267,36 @@ def test_nobody_but_an_admin_of_the_organization_manages_a_record(desk: Any, mak
 
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])
 def test_a_persons_own_records_are_managed_by_id(desk: Any, kind: str) -> None:
-    """The routes by ID know a person's own records of both programs by one rule (owner order of 2026-12-27): the
-    primary one is read and removed there and written through its own route alone, a new one is stored as a further one
-    with its use, and nobody else reads it."""
+    """The routes by ID know a person's own records of both programs by one rule (owner order of 2026-12-27): the one a
+    form without an ID means is read, written and removed there like every other one, a new one is stored beside it with
+    its use, and nobody else reads them."""
     studio = _studio(desk)
     admin, writer = studio.scene.admin, studio.scene.writer
     login = PROGRAM_LOGIN if kind == KIND else first_program._body()
-    primary = studio.desk.record(admin, kind, body=login)
-    assert studio.desk.put(admin, primary, 0).status_code == 200
-    own = str(primary["header"]["id"])
+    legacy = studio.desk.record(admin, kind, body=login)
+    assert studio.desk.put(admin, legacy, 0).status_code == 200
+    own = str(legacy["header"]["id"])
     assert admin.browser.get(f"/v1/subscriptions/{own}").json() == {
-        "owner_id": admin.id, "primary": True, "record": primary,
+        "owner_id": admin.id, "primary": True, "record": legacy,
     }  # fmt: skip
-    mine = studio.desk.record(admin, kind, record_id=own, version=2, body=login)
-    _refused(_put(admin, mine, 1), 403, "forbidden")
+    mine = studio.desk.record(admin, kind, record_id=own, version=2, body={**login, "name": "Mine"})
+    assert _put(admin, mine, 1).json() == {"version": 2}
+    assert admin.browser.get(f"/v1/me/credentials/{kind}").json() == {"record": mine}
     use = {"pool": False, "orgs": [studio.org]}
-    further = str(uuid7())
-    new = studio.desk.record(admin, kind, record_id=further, body={**login, "use": use})
+    other = str(uuid7())
+    new = studio.desk.record(admin, kind, record_id=other, body={**login, "use": use})
     assert _put(admin, new, 0, use=use).json() == {"version": 1}
-    assert admin.browser.get(f"/v1/subscriptions/{further}").json() == {
+    assert admin.browser.get(f"/v1/subscriptions/{other}").json() == {
         "owner_id": admin.id, "primary": False, "record": new,
     }  # fmt: skip
     mirrored = "SELECT owner_id::text, pool, orgs FROM hub.subscription_use WHERE credential_id = %s"
-    assert studio.rows(mirrored, further) == [(admin.id, False, [studio.org])]
-    assert writer.browser.get(f"/v1/subscriptions/{further}").status_code == 404
-    assert writer.browser.delete(f"/v1/subscriptions/{further}").status_code == 404
-    assert admin.browser.get(f"/v1/subscriptions/{further}/limits").status_code == 200
-    for record_id in (further, own):
+    assert studio.rows(mirrored, other) == [(admin.id, False, [studio.org])]
+    for person in (writer, studio.scene.stranger):
+        for record_id in (other, own):
+            assert person.browser.get(f"/v1/subscriptions/{record_id}").status_code == 404
+            assert person.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 404
+    assert admin.browser.get(f"/v1/subscriptions/{other}/limits").status_code == 200
+    for record_id in (other, own):
         assert admin.browser.delete(f"/v1/subscriptions/{record_id}").json() == {"kind": kind}
         assert admin.browser.get(f"/v1/subscriptions/{record_id}").status_code == 404
 
@@ -297,15 +304,16 @@ def test_a_persons_own_records_are_managed_by_id(desk: Any, kind: str) -> None:
 def test_an_id_of_one_program_is_no_free_id_of_the_other(desk: Any) -> None:
     studio = _studio(desk)
     admin = studio.scene.admin
-    _own(studio, admin)
+    own = _own(studio, admin)
     first = first_program._created(studio)
     assert _put(admin, _sealed(studio, admin, first, 2), 1).json()["error"] == "id_conflict"
-    assert admin.browser.get(f"/v1/me/credentials/{KIND}").status_code == 200
+    assert admin.browser.delete(f"/v1/subscriptions/{own}").json() == {"kind": KIND}
+    assert admin.browser.get(f"/v1/me/credentials/{KIND}").status_code == 404
 
 
 def test_the_store_creates_no_record_with_create_off(desk: Any) -> None:
-    """`records.put_identity`, whatever a route admits: a new record of a person or an organization is a further one,
-    and with `create` off a record that is gone is not written again."""
+    """`records.put_identity`, whatever a route admits: a new record of a person or an organization is stored by its
+    ID, and with `create` off a record that is gone is not written again."""
     studio = _studio(desk)
     admin = studio.scene.admin
     key = admin.identity.sig_public()
@@ -345,7 +353,8 @@ def test_the_store_creates_no_record_with_create_off(desk: Any) -> None:
 def test_the_switch_guards_the_creation_alone(desk: Any) -> None:
     """Off, no route stores a new further record - an admin's client, a device's login write and a login request for a
     new one are refused -, and everything else of the stored ones works: the list, a new name, a new login, the
-    renewal, the logout and the removal, also of the primary record, which is created as before."""
+    renewal, the logout and the removal. A login that names no record means the stored one and creates one while the
+    organization holds none, as before."""
     studio = _studio(desk)
     admin, device = studio.scene.admin, studio.scene.device
     _online(studio, device)
@@ -359,17 +368,17 @@ def test_the_switch_guards_the_creation_alone(desk: Any) -> None:
         # a login begun while the switch was on stores no new record any more
         _refused(_write(studio, _sealed(studio, device, begun), 0, request_id=asked), 403, "forbidden")
         _refused(_write(studio, _sealed(studio, device, str(uuid7())), 0), 403, "forbidden")
-        assert _held(studio) == [(stored, False, 1)]
+        assert _held(studio) == [(stored, True, 1)]
         assert _put(admin, _sealed(studio, admin, stored, 2, **PROGRAM_LOGIN, name="Seat"), 1).status_code == 200
         login = _write(studio, _sealed(studio, device, stored, 3), 2, request_id=_login(studio, stored))
         assert login.json() == {"version": 3}, login.text
         assert _write(studio, _sealed(studio, device, stored, 4), 3).json() == {"version": 4}
-        primary = _primary(studio)
-        assert [row["id"] for row in _list(studio)["program_records"]] == [primary, stored]
+        assert [row["id"] for row in _list(studio)["program_records"]] == [stored]
         assert _put(admin, _sealed(studio, admin, stored, 5, relogin="logged_out"), 4).status_code == 200
-        for record_id in (stored, primary):
-            assert admin.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
+        assert admin.browser.delete(f"/v1/subscriptions/{stored}").status_code == 200
         assert _held(studio) == []
+        again = _unnamed(studio)
+        assert _held(studio) == [(again, True, 1)]
     assert _created(studio)
 
 
@@ -430,19 +439,19 @@ def _waits(studio: Studio, admin: Any, *, programs: bool = True) -> tuple[list[s
 
 
 def test_a_record_that_waits_for_a_login_is_listed_to_every_admin(desk: Any) -> None:
-    """The primary record and a further one wait like the first program's (ADR-1892): `owner_requests` names them, the
+    """Every record waits like the first program's (ADR-1892): `owner_requests` names them, the
     tile "Needs a decision" and the health check count the same ones. One that does not verify and one a device can help
     itself with are not among them, and while `multi_agent` is off, when nobody can log one in, none is."""
     studio = _studio(desk)
     admin = studio.promote(studio.scene.writer)
-    primary, further, handled, forged = _primary(studio), _created(studio), _created(studio), _created(studio)
+    one, two, handled, forged = _unnamed(studio), _created(studio), _created(studio), _created(studio)
     mine = first_program._created(studio)
     assert _waits(studio, admin) == ([], 0, 0)
-    for record_id in (primary, further, forged, mine):
+    for record_id in (one, two, forged, mine):
         _need(studio, record_id, "manual")
     _need(studio, handled, None)
     studio.execute("UPDATE hub.credential SET sig = %s WHERE id = %s", bytes(64), forged)
-    assert _waits(studio, admin) == (sorted([primary, further, mine]), 3, 3)
+    assert _waits(studio, admin) == (sorted([one, two, mine]), 3, 3)
     with _without(desk, MULTI_AGENT):
         assert _waits(studio, admin, programs=False) == ([mine], 1, 1)
     studio.execute("DELETE FROM hub.subscription_need WHERE owner_id = %s", studio.org)
@@ -478,9 +487,9 @@ def test_the_list_checks_no_signature_in_its_request(desk: Any, monkeypatch: pyt
     as not checked yet and none as waiting; the background thread alone makes the checks, and the next read names the
     ones that verify as waiting and the forged one nowhere. The tile beside it still checks itself, as before."""
     studio = _studio(desk)
-    primary, further, forged = _primary(studio), _created(studio), _created(studio)
+    one, two, forged = _unnamed(studio), _created(studio), _created(studio)
     mine = first_program._created(studio)
-    held = sorted([primary, further, forged, mine])
+    held = sorted([one, two, forged, mine])
     for record_id in held:
         _need(studio, record_id, "manual")
     studio.execute("UPDATE hub.credential SET sig = %s WHERE id = %s", bytes(64), forged)
@@ -489,7 +498,7 @@ def test_the_list_checks_no_signature_in_its_request(desk: Any, monkeypatch: pyt
     checks.wait()
     assert len(threads) == len(held)
     assert all(name.startswith("subscriptions-check") for name in threads), threads
-    waiting = sorted([primary, further, mine])
+    waiting = sorted([one, two, mine])
     assert _asked(studio, query) == (waiting, [])
     assert len(threads) == len(held)
     with verdict._SIGNED_LOCK:
@@ -645,8 +654,8 @@ def test_the_checks_come_in_small_pages_with_a_pause_and_one_hand_over_per_organ
 
 
 def test_the_contract_takes_every_record_that_can_wait() -> None:
-    """`owner_requests`, `unchecked` and the one list can name every subscription an organization holds: the further
-    ones of both programs up to their limit and the primary one of the second program."""
+    """`owner_requests`, `unchecked` and the one list can name every subscription an organization holds: up to the limit
+    of both programs, and the one more of the second program an organization may hold since before 2026-12-27."""
     contract = Path(__file__).resolve().parents[4] / "contracts" / "api" / "org-subscriptions.response.json"
     named = json.loads(contract.read_text(encoding="utf-8"))["properties"]
     most = 2 * records.MAX_SUBSCRIPTIONS + 1
@@ -666,14 +675,14 @@ def test_the_contract_names_the_addresses_of_every_record_a_person_can_hold() ->
     named = json.loads(contract.read_text(encoding="utf-8"))["properties"]
     everything = records.MAX_SUBSCRIPTIONS * len(addresses.KINDS)
     before, one = (form["maxItems"] for form in named["subscriptions"]["anyOf"])
-    # the bound of the one list also covers an owner of 200 further records beside a primary one (PR-3381)
+    # the bound of the one list also covers an owner of 201 records from before 2026-12-27 (PR-3381)
     assert everything <= named["own_addresses"]["maxItems"] == one
     assert before == records.MAX_SUBSCRIPTIONS
 
 
 def test_the_request_names_the_record_its_login_wrote(desk: Any) -> None:
-    """`subscription_id` of a `program.login`'s view: null until the device stored the login, then the record - the
-    further one the request named and the primary one it did not name -, so the admin's client compares exactly that one
+    """`subscription_id` of a `program.login`'s view: null until the device stored the login, then the record - also
+    of a request that named none -, so the admin's client compares exactly that one
     with the others (ADR-1882 point 8); a request of another kind has no such field."""
     studio = _studio(desk)
     admin, device = studio.scene.admin, studio.scene.device
@@ -681,16 +690,16 @@ def test_the_request_names_the_record_its_login_wrote(desk: Any) -> None:
     def named(request_id: str) -> Any:
         return admin.browser.get(f"/v1/device-requests/{request_id}").json()["subscription_id"]
 
-    first = _primary_login(studio, admin)
+    first = _unnamed_login(studio, admin)
     assert named(first) is None
-    primary = _sealed(studio, device, str(uuid7()))
-    assert _store(studio, primary, 0, request_id=first).status_code == 200
-    assert named(first) == primary["header"]["id"]
-    further = str(uuid7())
-    second = _login(studio, further)
+    one = _sealed(studio, device, str(uuid7()))
+    assert _store(studio, one, 0, request_id=first).status_code == 200
+    assert named(first) == one["header"]["id"]
+    other = str(uuid7())
+    second = _login(studio, other)
     assert named(second) is None
-    assert _write(studio, _sealed(studio, device, further), 0, request_id=second).status_code == 200
-    assert (named(first), named(second)) == (primary["header"]["id"], further)
+    assert _write(studio, _sealed(studio, device, other), 0, request_id=second).status_code == 200
+    assert (named(first), named(second)) == (one["header"]["id"], other)
     envelope = studio.desk.request(admin, device, "credential.check", body={"kind": "claude_subscription"})
     assert admin.browser.post("/v1/device-requests", json={"envelope": envelope}).status_code == 200
     view = admin.browser.get(f"/v1/device-requests/{envelope['header']['id']}").json()
@@ -698,7 +707,7 @@ def test_the_request_names_the_record_its_login_wrote(desk: Any) -> None:
 
 
 def _full(answer: Any, program: str) -> None:
-    """The refusal of one more further subscription, which names the program whose limit is reached."""
+    """The refusal of one more subscription, which names the program whose limit is reached."""
     expected = {"error": "size_exceeded", "detail": {"reason": f"{program}_program_full"}}
     assert (answer.status_code, answer.json()) == (400, expected), answer.text
 
@@ -717,20 +726,23 @@ def _first(studio: Studio) -> Any:
 
 
 def _second(studio: Studio) -> Any:
-    """The answer to an admin's new further subscription of the second program."""
+    """The answer to an admin's new subscription of the second program."""
     admin = studio.scene.admin
     return _put(admin, _sealed(studio, admin, str(uuid7())), 0, org_id=studio.org)
 
 
 def _fill(studio: Studio, kind: str, count: int) -> None:
-    """`count` further records of the kind, written past the hub (placeholder bytes)."""
+    """`count` records of the kind, written past the hub (a header of the record's form, placeholder bytes)."""
     now = studio.hub.clock()
+    header = _sealed(studio, studio.scene.admin, str(uuid7()))["header"]
     with storing(studio.hub.pool) as connection:
         for _ in range(count):
+            record_id = str(uuid7())
+            text = canonical({**header, "id": record_id, "kind": kind}).decode("ascii")
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-                " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
-                (uuid7(), studio.org, kind, b"x" * 28, b"s" * 64, now, now),
+                " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'org', %s, false)",
+                (record_id, studio.org, kind, text, b"x" * 28, b"s" * 64, now, now),
             )
 
 
@@ -742,13 +754,13 @@ def _counts(studio: Studio) -> tuple[int, int]:
 
 
 @pytest.mark.parametrize("full", ["first", "second"])
-def test_each_program_has_200_further_subscriptions_of_its_own(desk: Any, full: str) -> None:
-    """The owner decision of 2026-12-24 (ADR-1882): 200 further subscriptions of one program leave the other's 200
-    untouched - its next one is stored -, and the 201st of the same program is refused with that program's reason. A
-    primary record counts like every other one (owner order of 2026-12-27)."""
+def test_each_program_has_200_subscriptions_of_its_own(desk: Any, full: str) -> None:
+    """The owner decision of 2026-12-24 (ADR-1882): 200 subscriptions of one program leave the other's 200
+    untouched - its first one is stored -, and the 201st of the same program is refused with that program's reason.
+    Every record counts, also the one a form without an ID means; an organization that holds one more from before keeps
+    them all, and only a new one is refused."""
     assert records.MAX_SUBSCRIPTIONS == 200
     studio = _studio(desk)
-    _primary(studio)
     adds = {"first": _first, "second": _second}
     kinds = {"first": first_program.KIND, "second": KIND}
     other = "second" if full == "first" else "first"
@@ -763,6 +775,11 @@ def test_each_program_has_200_further_subscriptions_of_its_own(desk: Any, full: 
     assert _counts(studio) == (200, 200)
     _full(adds[other](studio), other)
     _full(adds[full](studio), full)
+    _fill(studio, KIND, 1)  # held since before
+    assert _counts(studio) == (200, 201)
+    _full(_second(studio), "second")
+    _full(_ask(studio, studio.scene.admin, str(uuid7()))[1], "second")
+    assert len(_list(studio)["program_records"]) == 201
 
 
 def test_a_full_second_program_refuses_every_way_to_a_new_one(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -771,7 +788,7 @@ def test_a_full_second_program_refuses_every_way_to_a_new_one(desk: Any, monkeyp
     _small(monkeypatch)
     studio = _studio(desk)
     admin = studio.scene.admin
-    primary = _primary(studio)
+    stored = _unnamed(studio)
     _created(studio)
     open_login = str(uuid7())
     request_id = _login(studio, open_login)
@@ -781,9 +798,8 @@ def test_a_full_second_program_refuses_every_way_to_a_new_one(desk: Any, monkeyp
     _full(_ask(studio, admin, str(uuid7()))[1], "second")
     late = _write(studio, _sealed(studio, studio.scene.device, open_login), 0, request_id=request_id)
     _full(late, "second")
-    assert _put(admin, _sealed(studio, admin, primary, 2), 1).status_code == 200
-    further = [record_id for record_id, is_primary, _version in _held(studio) if not is_primary]
-    assert admin.browser.delete(f"/v1/subscriptions/{further[0]}").status_code == 200
+    assert _put(admin, _sealed(studio, admin, stored, 2), 1).status_code == 200
+    assert admin.browser.delete(f"/v1/subscriptions/{stored}").status_code == 200
     assert _created(studio)
 
 
@@ -803,7 +819,7 @@ def test_a_full_first_program_leaves_the_logins_of_the_second_alone(desk: Any, m
 
 
 def _mine(studio: Studio) -> str:
-    """A further subscription of the first program the admin owns."""
+    """A subscription of the first program the admin owns."""
     admin, record_id = studio.scene.admin, str(uuid7())
     record = studio.desk.record(admin, first_program.KIND, record_id=record_id, body=first_program._body())
     assert _put(admin, record, 0).status_code == 200
@@ -836,7 +852,7 @@ def test_a_transfer_counts_the_program_it_moves_alone(desk: Any, monkeypatch: py
     mine = [_mine(studio) for _ in range(3)]
     job, started = _start(studio, mine[0])
     assert started.status_code == 200, started.text
-    # a pending item of the second program that becomes a further record of the organization (`orgowned.Moved.further`)
+    # a pending item of the second program
     studio.execute(
         "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
         " updated_at, further, further_kind) VALUES (%s, %s, %s, %s, 'pending', now(), true, %s)",
@@ -851,14 +867,13 @@ def test_a_transfer_counts_the_program_it_moves_alone(desk: Any, monkeypatch: py
     assert _counts(studio) == (3, 3)
     _full(_moved(studio, second_job, mine[1]), "first")
     # the second program's limit is its own as well while the first one's is full
-    further = [record_id for record_id, _primary_mark, _version in _held(studio)]
-    assert admin.browser.delete(f"/v1/subscriptions/{further[0]}").status_code == 200
+    assert admin.browser.delete(f"/v1/subscriptions/{_held(studio)[0][0]}").status_code == 200
     assert _created(studio)
     _full(_second(studio), "second")
 
 
 def _creating(studio: Studio, kind: str) -> Callable[[Any], Any]:
-    """The store of a new further subscription of the kind by the admin, for a transaction of the test."""
+    """The store of a new subscription of the kind by the admin, for a transaction of the test."""
     admin, record_id = studio.scene.admin, str(uuid7())
     first = kind == first_program.KIND
     record = first_program._org_record(studio, record_id, 1, admin) if first else _sealed(studio, admin, record_id)
@@ -1015,14 +1030,14 @@ def _exists(answer: Any) -> None:
 
 
 def _mark(studio: Studio, record_id: str) -> list[tuple[Any, ...]]:
-    query = "SELECT owner_id::text, owner_kind, is_primary, version FROM hub.credential WHERE id = %s"
+    query = f"SELECT owner_id::text, owner_kind, {UNNAMED}, version FROM hub.credential WHERE id = %s"
     return studio.rows(query, record_id)
 
 
 def test_the_logins_of_several_admins_move_to_the_organization_and_back(desk: Any) -> None:
-    """The first login becomes the organization's primary record, the next ones further records - each keeps its ID, is
-    listed and read by the organization's devices -, and each one moves back to the person who moved it alone, where
-    it is the person's primary record again, also the further one and also the primary one beside a further one."""
+    """Every login becomes a record of the organization - each keeps its ID, is listed and read by the organization's
+    devices, and the one moved first is the one a form without an ID means -, and each one moves back to the person who
+    moved it alone, where a form without an ID means it again."""
     studio = _studio(desk)
     admin, other = studio.scene.admin, studio.promote(studio.scene.writer)
     first, second = _to_org(studio, admin), _to_org(studio, other)
@@ -1045,7 +1060,7 @@ def test_the_logins_of_several_admins_move_to_the_organization_and_back(desk: An
 
 def test_a_person_takes_several_logins_back_beside_an_own_one(desk: Any) -> None:
     """A person holds several logins of the program like those of the first one (owner order of 2026-12-27): one job
-    takes two back, each a further record beside the login the person stored after the start; whom each serves is what
+    takes two back, each beside the login the person stored after the start; whom each serves is what
     the client names, and one that names nothing serves the owner's own list alone (no use mirror)."""
     studio = _studio(desk)
     admin = studio.scene.admin
@@ -1080,48 +1095,44 @@ def test_a_use_named_in_a_move_goes_with_the_record_alone(desk: Any) -> None:
     assert _mark(studio, own) == [(admin.id, "user", True, 1)]
 
 
-def test_the_switch_guards_the_further_record_of_a_move(desk: Any) -> None:
+def test_the_switch_guards_another_record_of_a_move(desk: Any) -> None:
     """Off, a login moves only to an organization that holds none: the start is `409 conflict` (`exists`) as before,
-    and so is the item when the organization logged one in after the start. The way back of a further record creates
+    and so is the item when the organization logged one in after the start. The way back creates
     nothing at the organization and works."""
     studio = _studio(desk)
     admin, other = studio.scene.admin, studio.promote(studio.scene.writer)
     own = _own(studio, admin)
     job, started = _transfer(studio, admin, "to_org", own)
     assert started.status_code == 200, started.text
-    primary = _primary(studio)
+    held = _unnamed(studio)
     # an open login request of the organization holds every way back (`in_use`), whatever the switch says
     assert _expire(studio, admin) == 1
-    further = _to_org(studio, other)
+    moved = _to_org(studio, other)
     with _without(desk, ORG_PROGRAM_SUBSCRIPTIONS):
         _exists(_item(studio, admin, job, _sealed(studio, admin, own, 2), 1))
         _exists(_transfer(studio, admin, "to_org", own)[1])
         assert _mark(studio, own) == [(admin.id, "user", True, 1)]
-        back, started = _transfer(studio, other, "to_user", further)
+        back, started = _transfer(studio, other, "to_user", moved)
         assert started.status_code == 200, started.text
-        returned = desk.record(other, KIND, record_id=further, version=3, body=PROGRAM_LOGIN)
+        returned = desk.record(other, KIND, record_id=moved, version=3, body=PROGRAM_LOGIN)
         assert _item(studio, other, back, returned, 2).json() == {"state": "done", "version": 3}
-    assert _held(studio) == [(primary, True, 1)]
-    # on again, the pending item goes on: the organization logged in meanwhile, so the login becomes a further record
+    assert _held(studio) == [(held, True, 1)]
+    # on again, the pending item goes on: the organization logged in meanwhile and holds both
     assert _item(studio, admin, job, _sealed(studio, admin, own, 2), 1).json() == {"state": "done", "version": 2}
-    assert _held(studio) == [(primary, True, 1), (own, False, 2)]
+    assert _held(studio) == [(held, True, 1), (own, False, 2)]
 
 
 def test_a_moved_login_counts_against_the_limit_of_its_program(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The limit (3 here) holds for every login of the program, the one that becomes the primary record included: a
-    pending further one takes a place, a start beyond it and an item whose place was taken meanwhile are refused with
-    the program's reason, and a full first program refuses none."""
+    """The limit (3 here) holds for every moved login: a pending one takes a place, a start beyond it and an item whose
+    place was taken meanwhile are refused with the program's reason, and a full first program refuses none."""
     _small(monkeypatch)
     studio = _studio(desk)
     admin, other = studio.scene.admin, studio.promote(studio.scene.writer)
     _fill(studio, first_program.KIND, 3)
-    _fill(studio, KIND, 2)
-    primary = _to_org(studio, admin)
-    assert _held(studio)[0] == (primary, True, 2)
+    _fill(studio, KIND, 3)
     mine, theirs = _own(studio, admin), _own(studio, other)
     _full(_transfer(studio, admin, "to_org", mine)[1], "second")
-    further = [record_id for record_id, is_primary, _version in _held(studio) if not is_primary]
-    assert admin.browser.delete(f"/v1/subscriptions/{further[0]}").status_code == 200
+    assert admin.browser.delete(f"/v1/subscriptions/{_held(studio)[0][0]}").status_code == 200
     job, started = _transfer(studio, admin, "to_org", mine)
     assert started.status_code == 200, started.text
     marked = "SELECT further, further_kind FROM hub.subscription_transfer_item WHERE transfer_id = %s"
@@ -1133,15 +1144,15 @@ def test_a_moved_login_counts_against_the_limit_of_its_program(desk: Any, monkey
     assert _counts(studio) == (3, 3)
 
 
-def test_a_pending_login_becomes_primary_when_the_primary_record_is_gone(desk: Any) -> None:
-    """What the login becomes is judged at the item's write: the organization's primary record removed after the start
-    leaves its place to the moved one."""
+def test_the_forms_without_an_id_mean_a_moved_login_once_the_record_before_is_gone(desk: Any) -> None:
+    """The organization's record removed after the start of a move: once moved, the login is the only record, and a form
+    without an ID means it."""
     studio = _studio(desk)
     admin = studio.scene.admin
-    primary, own = _primary(studio), _own(studio, admin)
+    before, own = _unnamed(studio), _own(studio, admin)
     job, started = _transfer(studio, admin, "to_org", own)
     assert started.status_code == 200, started.text
-    assert admin.browser.delete(f"/v1/subscriptions/{primary}").status_code == 200
+    assert admin.browser.delete(f"/v1/subscriptions/{before}").status_code == 200
     assert _item(studio, admin, job, _sealed(studio, admin, own, 2), 1).json() == {"state": "done", "version": 2}
     assert _held(studio) == [(own, True, 2)]
 
@@ -1175,41 +1186,42 @@ def _reading(studio: Studio, record_id: str, used: float) -> None:
 
 
 def test_the_list_names_every_record_with_its_reading_state_need_and_address(desk: Any) -> None:
-    """`program_records`: the primary record first - the one a client from before reads -, then the further one, each
+    """`program_records`: the record a client from before reads first, then the other one, each
     with the sealed record and the row of a first-program subscription; `records=sealed` names the address of both."""
     studio = _studio(desk)
     first = first_program._created(studio)
-    further, primary = _created(studio), _primary(studio)
-    studio.execute("UPDATE hub.credential SET updated_at = updated_at + interval '1 hour' WHERE id = %s", further)
-    _reading(studio, primary, 40)
-    _reading(studio, further, 100)
+    one, two = _unnamed(studio), _created(studio)
+    studio.execute("UPDATE hub.credential SET updated_at = updated_at + interval '1 hour' WHERE id = %s", two)
+    _reading(studio, one, 40)
+    _reading(studio, two, 100)
     found = _list(studio, query="?records=sealed")
     assert [(row["id"], row["provider"]) for row in found["subscriptions"]] == [(first, "claude")]
     rows = found["program_records"]
     assert [row["provider"] for row in rows] == ["openai", "openai"]
-    assert [(row["id"], row["primary"], row["kind"]) for row in rows] == [(primary, True, KIND), (further, False, KIND)]
-    assert [row["record"]["header"]["id"] for row in rows] == [primary, further]
+    assert [(row["id"], row["primary"], row["kind"]) for row in rows] == [(one, True, KIND), (two, False, KIND)]
+    assert [row["record"]["header"]["id"] for row in rows] == [one, two]
     assert [row["owner_id"] for row in rows] == [studio.org] * 2
     assert [row["reading"]["windows"][0]["used_percent"] for row in rows] == [40, 100]
     assert [row["state"]["usable"] for row in rows] == [True, False]
     assert [row["need"] for row in rows] == [None, None]
     assert {item["id"]: item["kind"] for item in found["addresses"]} == {
         first: first_program.KIND,
-        primary: KIND,
-        further: KIND,
+        one: KIND,
+        two: KIND,
     }
-    # a refusal of the provider is kept under the record's ID, a mark of the primary's reading under the family's key
-    _limit(studio, primary, limits.BLOCKED, minutes=3)
-    _limit(studio, limits.own_key(studio.org, "openai"), limits.EXHAUSTED, minutes=2, until=timedelta(hours=1))
+    # a refusal of the provider is kept under the record's ID; one kept before under the family's key stays its history
+    _limit(studio, one, limits.BLOCKED, minutes=3)
+    former = limits.former_own_key(UUID(studio.org), "openai")
+    _limit(studio, former, limits.EXHAUSTED, minutes=2, until=timedelta(hours=1))
     [shown, other] = _list(studio)["program_records"]
     assert shown["need"]["cause"] == "provider_refused"
     assert shown["state"]["usable"] is False
     assert other["need"] is None
-    # the two limits are the primary record's history, newest first, page by page
-    path = f"/v1/subscriptions/{primary}/limits"
+    # the two limits are the first record's history, newest first, page by page
+    path = f"/v1/subscriptions/{one}/limits"
     history = studio.scene.admin.browser.get(path).json()
     assert [item["kind"] for item in history["limits"]] == ["exhausted", "blocked"]
-    assert studio.scene.admin.browser.get(f"/v1/subscriptions/{further}/limits").json()["limits"] == []
+    assert studio.scene.admin.browser.get(f"/v1/subscriptions/{two}/limits").json()["limits"] == []
 
 
 def test_the_kas_login_comes_after_every_record_and_never_to_a_session(desk: Any) -> None:
@@ -1217,7 +1229,7 @@ def test_the_kas_login_comes_after_every_record_and_never_to_a_session(desk: Any
     alone; an admin's agent paired to a session gets the subscriptions without it."""
     studio = _studio(desk)
     session = kas._in_session(studio, admin_agent(desk).actor)
-    held = [_primary(studio), _created(studio)]
+    held = [_unnamed(studio), _created(studio)]
     login = kas._stored(studio)
     rows = _list(studio)["program_records"]
     assert [(row["kind"], row["record"]["header"]["id"]) for row in rows] == [
@@ -1234,20 +1246,20 @@ def test_the_records_of_the_second_program_are_paged_chosen_and_ordered(desk: An
     beside a cut answer name both. The KAS login is the last item, and no choice names it."""
     studio = _studio(desk)
     first = first_program._created(studio)
-    primary, *further = _primary(studio), _created(studio), _created(studio), _created(studio)
+    unnamed, *others = _unnamed(studio), _created(studio), _created(studio), _created(studio)
     login = kas._stored(studio)
-    newest, waiting, handled = further
-    for hours, record_id in enumerate((newest, waiting, handled, primary)):
+    newest, waiting, handled = others
+    for hours, record_id in enumerate((newest, waiting, handled, unnamed)):
         changed = studio.hub.clock() - timedelta(hours=hours)
         studio.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", changed, record_id)
     _need(studio, waiting, "manual")
     _need(studio, handled, None)
     _need(studio, first, "manual")
-    _reading(studio, primary, 40)
+    _reading(studio, unnamed, 40)
     reader, path = studio.scene.admin.browser, f"/v1/orgs/{studio.org}/subscriptions"
     whole = _list(studio)
     listed = whole["program_records"]
-    assert [row["record"]["header"]["id"] for row in listed] == [primary, newest, waiting, handled, login]
+    assert [row["record"]["header"]["id"] for row in listed] == [unnamed, newest, waiting, handled, login]
 
     def chosen(limit: int, **asked: str) -> list[str]:
         rows, totals = walk(reader, path, "program_records", limit=limit, part="program_records", **asked)
@@ -1256,9 +1268,9 @@ def test_the_records_of_the_second_program_are_paged_chosen_and_ordered(desk: An
 
     for limit in (1, 2, 5):
         assert walk(reader, path, "program_records", limit=limit, part="program_records") == (listed, {5})
-        assert chosen(limit, sort="attention") == [waiting, handled, newest, primary, login]
+        assert chosen(limit, sort="attention") == [waiting, handled, newest, unnamed, login]
         assert chosen(limit, need="1") == [waiting, handled]
-        assert (chosen(limit, state="usable"), chosen(limit, state="exhausted")) == ([primary], [])
+        assert (chosen(limit, state="usable"), chosen(limit, state="exhausted")) == ([unnamed], [])
     cut = _list(studio, query="?limit=1")
     assert (cut["subscriptions"], cut["subscriptions_total"]) == (whole["subscriptions"], 1)
     assert (cut["program_records"], cut["program_records_total"]) == (listed[:1], 5)
@@ -1266,34 +1278,48 @@ def test_the_records_of_the_second_program_are_paged_chosen_and_ordered(desk: An
     assert set(whole["owner_requests"]["subscriptions"]) == {first, waiting}
     # each row carries its sealed record already; the page names the addresses of its rows alone
     page = _list(studio, query="?part=program_records&limit=2&records=sealed")
-    assert (page["records"], [item["id"] for item in page["addresses"]]) == ([], sorted((primary, newest)))
+    assert (page["records"], [item["id"] for item in page["addresses"]]) == ([], sorted((unnamed, newest)))
 
 
-def test_the_history_of_the_primary_record_pages_over_both_keys(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_history_of_the_unnamed_record_pages_over_both_keys(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(refusals, "PAGE", 2)
     studio = _studio(desk)
-    primary = _primary(studio)
-    family = limits.own_key(studio.org, "openai")
+    unnamed = _unnamed(studio)
+    family = limits.former_own_key(UUID(studio.org), "openai")
     made = [
-        _limit(studio, primary if minutes % 2 else family, limits.EXHAUSTED, minutes=minutes, until=timedelta(hours=1))
+        _limit(studio, unnamed if minutes % 2 else family, limits.EXHAUSTED, minutes=minutes, until=timedelta(hours=1))
         for minutes in range(1, 6)
     ]
     seen: list[str] = []
     cursor: str | None = None
     for size in (2, 2, 1):
         params = {} if cursor is None else {"cursor": cursor}
-        page = studio.scene.admin.browser.get(f"/v1/subscriptions/{primary}/limits", params=params).json()
+        page = studio.scene.admin.browser.get(f"/v1/subscriptions/{unnamed}/limits", params=params).json()
         assert len(page["limits"]) == size
         seen += [item["id"] for item in page["limits"]]
         cursor = page["next_cursor"]
     assert (seen, cursor) == (made, None)
+    # with `limit` the total counts both keys, and a limit the migration copied to the record once
+    copied = str(uuid7())
+    studio.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " SELECT %s, %s, kind, at, until, org_id, session_id, device_id, created_at FROM hub.access_limit"
+        " WHERE id = %s",
+        copied,
+        unnamed,
+        made[1],
+    )
+    path = f"/v1/subscriptions/{unnamed}/limits"
+    reader = studio.scene.admin.browser
+    rows, totals = walk(reader, path, "limits", limit=2, cursor="cursor", following="next_cursor")
+    assert ([row["id"] for row in rows], totals) == ([made[0], copied, *made[2:]], {5})
 
 
 def test_the_rotation_takes_every_record_of_the_second_program(desk: Any) -> None:
-    """All or nothing over the further records as well: a rotation without one is `409 version_conflict`."""
+    """All or nothing over every record: a rotation without one is `409 version_conflict`."""
     studio = _studio(desk)
     scene = studio.scene
-    held = [_primary(studio), _created(studio)]
+    held = [_unnamed(studio), _created(studio)]
     sealed = [
         studio.desk.record(
             studio.org_actor, KIND, record_id=record_id, version=2, epoch=2, author=scene.admin, key=studio.org_key(2),
@@ -1312,11 +1338,11 @@ def test_the_rotation_takes_every_record_of_the_second_program(desk: Any) -> Non
 
 def test_a_login_stores_the_record_it_names_and_no_other(desk: Any) -> None:
     """`program.login` with the ID of a new record: the device stores exactly that record, a repeat of the write is
-    answered with its version, the request is bound to it, and neither another ID, the primary record nor a second
+    answered with its version, the request is bound to it, and neither another ID, another record nor a second
     creation after its removal is written by the same request."""
     studio = _studio(desk)
     admin, device = studio.scene.admin, studio.scene.device
-    record_id, primary = str(uuid7()), _primary(studio)
+    record_id, unnamed = str(uuid7()), _unnamed(studio)
     _id, answer = _ask(studio, admin, record_id, name="Seat 2", note="for reviews")
     assert answer.status_code == 200, answer.text
     # another device answers nothing of it
@@ -1327,18 +1353,18 @@ def test_a_login_stores_the_record_it_names_and_no_other(desk: Any) -> None:
     assert _write(studio, sealed, 0, request_id=_id).json() == {"version": 1}
     bound = studio.rows("SELECT credential_id::text FROM hub.request_binding WHERE request_id = %s", _id)
     assert bound == [(record_id,)]
-    assert _held(studio) == sorted([(primary, True, 1), (record_id, False, 1)], key=lambda row: not row[1])
+    assert _held(studio) == sorted([(unnamed, True, 1), (record_id, False, 1)], key=lambda row: not row[1])
     _refused(_write(studio, _sealed(studio, device, str(uuid7())), 0, request_id=_id), 403, "forbidden")
-    _refused(_write(studio, _sealed(studio, device, primary, 2), 1, request_id=_id), 403, "forbidden")
-    through = _store(studio, _sealed(studio, device, primary, 2), 1, request_id=_id)
+    _refused(_write(studio, _sealed(studio, device, unnamed, 2), 1, request_id=_id), 403, "forbidden")
+    through = _store(studio, _sealed(studio, device, unnamed, 2), 1, request_id=_id)
     _refused(through, 400, "request_invalid", "/record/header/id")
     assert admin.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
     _refused(_write(studio, sealed, 0, request_id=_id), 403, "forbidden")
-    assert _held(studio) == [(primary, True, 1)]
+    assert _held(studio) == [(unnamed, True, 1)]
 
 
 def test_a_login_never_brings_back_a_removed_record(desk: Any) -> None:
-    """A further record an admin removed: the login of it that was open at the removal stores nothing, and no new login
+    """A record an admin removed: the login of it that was open at the removal stores nothing, and no new login
     names its ID, while the switch is on; a login of an ID nobody used still creates its record."""
     studio = _studio(desk)
     admin, device = studio.scene.admin, studio.scene.device
@@ -1352,7 +1378,7 @@ def test_a_login_never_brings_back_a_removed_record(desk: Any) -> None:
     assert _held(studio) == []
     other = str(uuid7())
     assert _write(studio, _sealed(studio, device, other), 0, request_id=_login(studio, other)).status_code == 200
-    assert _held(studio) == [(other, False, 1)]
+    assert _held(studio) == [(other, True, 1)]
 
 
 def test_a_login_bound_to_another_record_writes_nothing(desk: Any) -> None:
@@ -1365,29 +1391,30 @@ def test_a_login_bound_to_another_record_writes_nothing(desk: Any) -> None:
     )
     refused = _write(studio, _sealed(studio, studio.scene.device, stored, 2), 1, request_id=request_id)
     _refused(refused, 400, "request_invalid", "/record/header/id")
-    assert _held(studio) == [(stored, False, 1)]
+    assert _held(studio) == [(stored, True, 1)]
 
 
 def test_a_login_names_a_subscription_of_its_owner(desk: Any) -> None:
-    """The slot of a `program.login`: a stored record of the organization, also its primary one, whose login is
-    written through the route of before, or a new one, for a person as for an organization; no record of the first
-    program or of somebody else. Logins of two records run side by side, a second one of the same record replaces the
-    first."""
+    """The slot of a `program.login`: a stored record of the organization, also the one a form without an ID means,
+    whose login may be written through the route without an ID as well, or a new one, for a person as for an
+    organization; no record of the first program or of somebody else. Logins of two records run side by side, a second
+    one of the same record replaces the first."""
     studio = _studio(desk)
     admin, device = studio.scene.admin, studio.scene.device
-    primary, further, own = _primary(studio), _created(studio), _own(studio, admin)
+    _announce(studio, device, OWN_RECORDS)
+    unnamed, other_id, own = _unnamed(studio), _created(studio), _own(studio, admin)
     first = first_program._created(studio)
     for slot in (first, own):
         _refused(_ask(studio, admin, slot)[1], 400, "request_invalid", "/slot")
-    for slot in (further, primary):
+    for slot in (other_id, unnamed):
         _refused(_ask(studio, admin, slot, org=False)[1], 400, "request_invalid", "/slot")
     assert _ask(studio, admin, own, org=False)[1].status_code == 200
-    one, two = _login(studio, primary), _login(studio, further)
+    one, two = _login(studio, unnamed), _login(studio, other_id)
     assert [desk.state(item) for item in (one, two)] == ["pending", "pending"]
-    again = _login(studio, further)
+    again = _login(studio, other_id)
     assert [desk.state(item) for item in (one, two, again)] == ["pending", "failed", "pending"]
-    assert _store(studio, _sealed(studio, device, primary, 2), 1, request_id=one).json() == {"version": 2}
-    assert _write(studio, _sealed(studio, device, further, 2), 1, request_id=again).json() == {"version": 2}
+    assert _store(studio, _sealed(studio, device, unnamed, 2), 1, request_id=one).json() == {"version": 2}
+    assert _write(studio, _sealed(studio, device, other_id, 2), 1, request_id=again).json() == {"version": 2}
 
 
 def test_a_step_of_a_login_needs_no_subscription(desk: Any) -> None:
@@ -1403,8 +1430,8 @@ def test_a_step_of_a_login_needs_no_subscription(desk: Any) -> None:
 
 
 def test_an_older_runner_gets_no_login_of_a_named_subscription(desk: Any) -> None:
-    """A device that has not announced `model.program_records` would write the login into the primary record: it is
-    `409 peer_outdated` with that device; the login without a subscription goes to it as before."""
+    """A device that has not announced `model.program_records` would write the login into the record a form without an
+    ID means: it is `409 peer_outdated` with that device; the login without a subscription goes to it as before."""
     studio = Studio(desk)
     _first_key(studio)
     device = studio.scene.device
@@ -1413,8 +1440,9 @@ def test_an_older_runner_gets_no_login_of_a_named_subscription(desk: Any) -> Non
     _refused(refused, 409, "peer_outdated")
     assert refused.json()["detail"] == {"devices": [device.id]}
     assert _ask(studio, studio.scene.admin, None)[1].status_code == 200
-    # the runner before `model.program_personal` keeps an organization's records by ID and a person's primary one alone
-    _announce(studio, device, PROGRAM_RECORDS)
+    # the runner before `model.program_personal` keeps an organization's records by ID and, with `model.own_records`,
+    # the person's one a form without an ID means
+    _announce(studio, device, PROGRAM_RECORDS, OWN_RECORDS)
     own = _own(studio, studio.scene.admin)
     assert _ask(studio, studio.scene.admin, str(uuid7()))[1].status_code == 200
     assert _ask(studio, studio.scene.admin, own, org=False)[1].status_code == 200
@@ -1431,8 +1459,8 @@ def _personal_write(studio: Studio, record: Json, expected: int, request_id: str
 
 
 def test_a_device_stores_a_persons_further_login_the_request_names(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A person's `program.login` with the ID of a new record: the device stores it beside the primary one as a further
-    one, exactly that record and once; after its removal no login brings it back, and one beyond the limit (3 here) is
+    """A person's `program.login` with the ID of a new record: the device stores it beside the stored one,
+    exactly that record and once; after its removal no login brings it back, and one beyond the limit (3 here) is
     refused before anybody signs in."""
     _small(monkeypatch)
     studio = _studio(desk)
@@ -1460,19 +1488,41 @@ def test_a_device_stores_a_persons_further_login_the_request_names(desk: Any, mo
     _full(_ask(studio, admin, str(uuid7()), org=False)[1], "second")
 
 
-def test_the_elected_device_renews_a_further_record_and_a_new_login_ends_its_address(desk: Any) -> None:
-    """The rules of the first program's further subscriptions (`renewal.may_renew`): the device the hub elects renews
-    the record without a request, another key holder does not, a device without the key never; the primary record is
-    not written here."""
+def test_a_persons_login_by_id_needs_a_device_that_opens_own_records(desk: Any) -> None:
+    """An older runner refuses the ID of a person's record, so without `model.own_records` the login is `409
+    peer_outdated`; a device that announced it stores the login as that record, and as no other."""
+    studio = _studio(desk)
+    admin, device = studio.scene.admin, studio.scene.device
+    own = _own(studio, admin)
+    refused = _ask(studio, admin, own, org=False)[1]
+    _refused(refused, 409, "peer_outdated")
+    assert refused.json()["detail"] == {"devices": [device.id]}
+    assert _ask(studio, admin, None, org=False)[1].status_code == 200
+    _announce(studio, device, OWN_RECORDS)
+    request_id, answer = _ask(studio, admin, own, org=False)
+    assert answer.status_code == 200, answer.text
+    client, url = desk.client(device), f"/v1/device/credentials/{admin.id}/{KIND}"
+    other = desk.record(admin, KIND, author=device, version=2, record_id=str(uuid7()), body=PROGRAM_LOGIN)
+    body = {"record": other, "expected_version": 1, "request_id": request_id}
+    assert client.put(url, json=body).status_code != 200
+    named = desk.record(admin, KIND, author=device, version=2, record_id=own, body=PROGRAM_LOGIN)
+    written = client.put(url, json={**body, "record": named})
+    assert (written.status_code, written.json()) == (200, {"version": 2}), written.text
+
+
+def test_the_elected_device_renews_every_record_and_a_new_login_ends_its_address(desk: Any) -> None:
+    """The one rule of every subscription (`renewal.may_renew`): the device the hub elects renews each record
+    without a request, also the one a form without an ID means; another key holder does not, a device without the key
+    never."""
     studio = _studio(desk)
     device, other = studio.scene.device, studio.scene.other_device
-    further, primary = _created(studio), _primary(studio)
+    unnamed, other_id = _unnamed(studio), _created(studio)
     _online(studio, device)
-    _refused(_write(studio, _sealed(studio, other, further, 2), 1, other), 403, "forbidden")
+    _refused(_write(studio, _sealed(studio, other, other_id, 2), 1, other), 403, "forbidden")
     stranger = desk.stranger_device()
-    _refused(_write(studio, _sealed(studio, stranger, further, 2), 1, stranger), 403, "forbidden")
-    assert _write(studio, _sealed(studio, device, further, 2), 1).json() == {"version": 2}
-    _refused(_write(studio, _sealed(studio, device, primary, 2), 1), 403, "forbidden")
+    _refused(_write(studio, _sealed(studio, stranger, other_id, 2), 1, stranger), 403, "forbidden")
+    assert _write(studio, _sealed(studio, device, other_id, 2), 1).json() == {"version": 2}
+    assert _write(studio, _sealed(studio, device, unnamed, 2), 1).json() == {"version": 2}
     # nobody renews what is not stored, and no device writes one for a person
     _refused(_write(studio, _sealed(studio, device, str(uuid7())), 0), 403, "forbidden")
     admin = studio.scene.admin
@@ -1487,8 +1537,8 @@ def test_a_device_reads_the_records_by_id_and_lists_them_by_kind(desk: Any) -> N
     program's without `kind` as before, and clears the notice of that kind alone."""
     studio = _studio(desk)
     other = desk.client(studio.scene.other_device)
-    first, further = first_program._created(studio), _created(studio)
-    primary = _primary(studio)
+    unnamed, other_id = _unnamed(studio), _created(studio)
+    first = first_program._created(studio)
     noticed = "SELECT kind FROM hub.credential_notice WHERE device_id = %s AND owner_id = %s ORDER BY kind"
     left = (noticed, studio.scene.other_device.id, studio.org)
     assert studio.rows(*left) == [(first_program.KIND,), (KIND,)]
@@ -1496,10 +1546,10 @@ def test_a_device_reads_the_records_by_id_and_lists_them_by_kind(desk: Any) -> N
     assert [(row["id"], row["provider"]) for row in other.get(base).json()["subscriptions"]] == [(first, "claude")]
     assert studio.rows(*left) == [(KIND,)]
     listed = other.get(f"{base}&kind={KIND}").json()["subscriptions"]
-    assert {row["id"]: row["primary"] for row in listed} == {primary: True, further: False}
+    assert {row["id"]: row["primary"] for row in listed} == {unnamed: True, other_id: False}
     assert [row["provider"] for row in listed] == ["openai", "openai"]
     assert studio.rows(*left) == []
-    for record_id in (primary, further):
+    for record_id in (unnamed, other_id):
         read = other.get(f"/v1/device/subscriptions/{record_id}")
         assert (read.status_code, read.json()["record"]["header"]["id"]) == (200, record_id)
         stranger = desk.client(desk.stranger_device())

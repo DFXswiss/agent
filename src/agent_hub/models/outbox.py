@@ -11,7 +11,7 @@ handlers claimed with `BASE_KINDS`, ADR-037).
 - `access_observation` (ADR-818 section 6; `device:session`, else `404 not_found` / `403 forbidden`; `404 not_found`
   also for an order `seq` the hub never made for the session): what the gateway of a session observed of the access
   of that order, a `429` with the provider's `Retry-After` (`retry_after`, FIX-02 amendment 2026-12-11), a `401`,
-  `403` or `402` of a further subscription with the record version the gateway was provisioned from
+  `403` or `402` of a subscription with the record version the gateway was provisioned from
   (`record_version`, the amendment of 2026-12-14 of ADR-818 section 6). The hub
   keeps the observation and the limit it makes (`agent_hub.models.limits.observe`:
   `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now
@@ -28,9 +28,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   model, and the credential stays an access for every other session on the device; a
   new order is announced with the hint `reconcile {}`, as for every order the hub changes from an outbox item of this
   area.
-- `quota` (an extension after the usage area's handler): a stored reading of a subscription - a further one or the
-  owner's own - is a new reading of its access, as a token file's (`_read`). A reading of the owner's own
-  subscription that the usage endpoint refused (`unavailable`: a setup token above all) is no reading of it, but the
+- `quota` (an extension after the usage area's handler): a stored reading of a subscription is a new reading of its
+  record, as a token file's (`_read`). A reading that the usage endpoint refused (`unavailable`: a setup token above
+  all) is no reading of it, but the
   windows read before it no longer count, so the sessions that wait on it are decided again. A reading of the second
   program's login
   (`family`) while `multi_agent` is off is ignored, as the usage area's handler drops it
@@ -97,8 +97,8 @@ that fails there is logged and leaves the stored fact. What decides again then:
 key, so `limits.sessions_on` never finds it. A reading may end what left it without an access (the block of a token
 file or of a record, a subscription used up without a known release), so every reading - and every success that ended
 a block - also leaves the decision for the live
-sessions without an access that its access may serve (`_serve`, `occasions.serving`: the owner's sessions for an own
-subscription, the sessions of the organizations a further subscription is released for or the operator's token files
+sessions without an access that its access may serve (`_serve`, `occasions.serving`: the sessions of the owner a
+subscription serves, those of the organizations it is released for or the operator's token files
 are granted to) - only while such a session exists, and after a look without locks.
 """
 
@@ -133,7 +133,7 @@ from agent_hub.outbox.bodies import (
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 from agent_hub.stream.publish import hint
-from agent_hub.subscriptions import history, store
+from agent_hub.subscriptions import history, ownuse, store
 from agent_hub.usage import binding
 
 RENEWED = "renewed"
@@ -221,41 +221,25 @@ def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
 
 def quota_read(item: ItemContext, body: QuotaBody) -> None:
     """After the usage area stored a reading of a subscription (module docstring): the limits and the sessions on
-    it - for a reading of a further program's own login (`family`) under that family's own key
-    (`limits.own_key(owner, family)`, `own:<family>:<owner>`), never the first program's. While `multi_agent` is off
+    it, of the record the item names; one that names its owner alone is a reading of the record a form without an ID
+    means of that program (`ownuse.unnamed`). While `multi_agent` is off
     such a reading is ignored here as in the usage area's handler (`binding.family_ignored`): it ends no limit and
-    leaves no decision. A reading of the owner's own subscription the usage endpoint refused (`unavailable`) ends no
-    limit either, but the usage area dropped the windows read before it (`hub.quota_snapshot`) or stored it as the
-    family's reading, and released the observed limit (`hub.quota_limit`): those of a former login - a new version is
-    polled at once - no longer hold its sessions, so the hub decides again for the sessions that wait on it.
+    leaves no decision. A reading the usage endpoint refused (`unavailable`) ends no limit either, but the usage area
+    stored it in place of the windows read before it and released the observed limit (`hub.subscription_limit`): those
+    of a former login - a new version is polled at once - no longer hold its sessions, so the hub decides again for the
+    sessions that wait on it.
 
-    A reading that names its record beside the family (`subscription_id`) is read under the keys of exactly that record
-    (`agent_hub.subscriptions.store.record_keys`); nothing follows when the owner holds no such record.
-
-    A reading of a family without a named record whose owner is an organization holding the family's subscription as its
-    primary record (`access.org_record`, ADR-1882 as amended on 2026-12-21) is the reading of that record as well: its
-    sessions are ordered under the record's ID (`access.org_program_step`), so the reading is applied to the record's
-    key too (`limits.read`, `limits.sessions_on`, `_serve`; module docstring of `agent_hub.models.limits`, "A record
-    that works again")."""
+    Nothing follows when the owner holds no such record (`agent_hub.subscriptions.store.record_keys`)."""
     if binding.family_ignored(body.family):
         return
-    keys: list[str]
-    if body.family is not None:
-        # the list the usage area's handler of this item read already (kept on the item context, read once)
-        if binding.family_refused(body.family, item.device, binding.measuring(item)):
-            raise HubError("forbidden")  # only a central executor reads that quota, as the usage area's handler says
-        owner = UUID(str(body.owner_id))
-        if body.subscription_id is not None:
-            keys = store.record_keys(item.connection, owner, body.family, UUID(body.subscription_id))
-        else:
-            keys = [limits.own_key(body.owner_id, body.family)]
-            held = access.org_record(item.connection, owner, f"{body.family}_subscription")
-            keys += [] if held is None else [str(held)]
-    else:
-        keys = [body.subscription_id or limits.own_key(body.owner_id)]
+    # the list the usage area's handler of this item read already (kept on the item context, read once)
+    if body.family is not None and binding.family_refused(body.family, item.device, binding.measuring(item)):
+        raise HubError("forbidden")  # only a central executor reads that quota, as the usage area's handler says
+    owner, kind = UUID(str(body.owner_id)), f"{body.family or store.PROVIDER}_subscription"
+    named = ownuse.unnamed(item.connection, owner, kind) if body.subscription_id is None else UUID(body.subscription_id)
+    keys = [] if named is None else store.record_keys(item.connection, owner, kind, named)
     if body.unavailable:
-        if body.subscription_id is None or body.family is not None:
-            _again(item, access.READING, limits.sessions_on(item.connection, keys, waiting=True))
+        _again(item, access.READING, limits.sessions_on(item.connection, keys, waiting=True))
         return
     windows = [entry.model_dump() for entry in body.windows]
     _read(item, [(key, windows, moment(body.fetched_at)) for key in keys])
@@ -329,10 +313,9 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     org, _wg, _task, session = session_of(item, body.session_id)
     if relayed_elsewhere(item, body.session_id):
         return
-    found = limits.ordered_before(item.connection, session, body.seq)
+    found = limits.ordered(item.connection, session, body.seq)
     if found is None:
         raise HubError("not_found")
-    key, provisioned, before = found
     # the device's time, never later than the hub's: a limit never starts or ends by a clock that runs ahead
     at = min(moment(body.at), item.now)
     seen = limits.Observed(
@@ -340,20 +323,21 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         body.seq,
         org,
         item.device,
-        key,
+        found.key,
         body.status,
         body.model,
         at,
-        provisioned,
+        found.at,
         body.retry_after,
         body.record_version,
-        before,
+        found.before,
+        found.own,
     )
     made = limits.observe(item.connection, seen, item.now)
     # a deferral holds for new placements only: the sessions on the access stay; the refused session itself leaves it
     # at the periodic review (`limits.rate_limited`, `access.RATE_LIMITED`), which adds nothing to this push (ADR-1191)
-    if key is not None and set(made) - {limits.DEFERRED}:
-        _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
+    if found.key is not None and set(made) - {limits.DEFERRED}:
+        _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [found.key]))
 
 
 LOGS_READ = "logs_read"

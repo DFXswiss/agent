@@ -2614,6 +2614,7 @@ agent-platform subscriptions rename --id <subscription_id> --name "Review"
 agent-platform subscriptions note --id <subscription_id> --note "..."   # or --clear
 agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it, either program
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
+agent-platform subscriptions use --id <subscription_id> --own          # your own sessions may use it (--no-own: not)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, log it out
 agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions of both providers (its admins, ADR-1892)
@@ -2760,10 +2761,10 @@ So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
-`use` takes any further one the same way and refuses only your user's primary ones (`primary`).
-`mailbox` takes a Claude subscription only (`first_program_only`).
-The primary one (`own sessions`, written by `claude login` and `claude
-connect`) serves your user's own sessions.
+`use` takes a subscription of either provider the same way; `mailbox` takes a Claude subscription only (`first_program_only`).
+Every subscription is equal: whether one serves your user's own sessions is a use of that subscription (`own_sessions`), and several may.
+`subscriptions use --id <subscription_id> --own` switches it on and `--no-own` off, for either provider; `subscriptions add --own` adds one with it.
+`claude login` and `claude connect` name no subscription: they renew the one that serves the own sessions longest, or create one with that use.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself), `unverifiable` or, only at a hub before the one list,
@@ -2776,8 +2777,7 @@ that reading), unless the measuring device stored a need of its own or the provi
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
-For the primary one no status gives a login command as `next`: log it in with `claude login`.
-A primary one marked `duplicate` gets as `next` the command that removes it.
+A subscription marked `duplicate` gets as `next` the command that removes it.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
 Rule E-62
@@ -2795,10 +2795,14 @@ login, its renewal, the check for humans and the subscription's own mailbox - an
 makes the checks right after the answer, so list again to see whether one of them waits for a login.
 `login`, `check --org`, `logout`, `rename`, `note`, `use`, `mailbox` and `remove` take such a subscription by its
 `--id` like an own one.
-`subscriptions transfer --org <org> --domain <domain>` moves your own further subscriptions whose address ends in
+`subscriptions transfer --org <org> --domain <domain>` moves your own subscriptions whose address ends in
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+More than 200 of them move in several jobs one after another: `transfers` names every job, and `--job` and
+`--back --job` take one each.
+When one of them stops, `transfer_id` names it and `transfers` the ones before it: go on with `--job`, then run the same
+command again for the rest.
 It compares each of them, for both agent programs, with the organization's subscriptions and with each other before it
 starts: one of an account that is there already stays yours (`same_account_as`), and so does one whose renewal is due
 (`renewal_due`, move it after `retry_after`); the others move.
@@ -3076,7 +3080,8 @@ Then come `series`, `tasks`, `people` (each with the `name` of the member list),
 `subscriptions` (each counted subscription with its `label`, `provider`, tier, cost, `owner_id` with its `owner_name`, and `pool`) is in the answer of an admin only.
 The owner is a member, or the organization itself when it holds the subscription (`owner_id` is then `org_id`), and null when it is neither.
 A subscription of either program counts when the organization owns it, when the rule of the shared subscriptions releases it for the organization, or when it served one of the organization's sessions in the period (`counted_by` `use`, `served` or `both`).
-The rule releases a further record whose use names the organization while its owner is an active member of it, and one the operator's pool reaches the organization through.
+The rule releases a record whose use names the organization while its owner is an active member of it, and one the operator's pool reaches the organization through.
+A member's own record counts by its use as well, also when it serves the member's own sessions.
 A use that names the organization while its owner is no active member of it adds nothing: such a record counts only for a period in which it served one of the organization's sessions, and only then can an admin give it a tier.
 A subscription a member may only look at (not released for the organization, never serving one of its sessions) is not counted (`view_only_not_counted`).
 The period options are those of `costs overview`; `--tasks-sort`, `--people-sort` and `--models-sort` take `api`, `subscription` or `tokens` (tasks also `number`, people also `tasks`), each `_desc` or `_asc`, default `api_desc`.

@@ -475,7 +475,8 @@ The hub never sees a token, so whoever holds one names its account:
 - An own subscription of an account that is no organization's subscription is stored and used as before.
 - **Both programs** (amended 2026-12-27 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), section "Amendment of 2026-12-27: both programs alike for a person"): the rule holds for a subscription of the second program alike, compared only with records of its own kind.
   Its `account_ref` is made from the account ID and the address in the login, without a request.
-  The device state's `duplicates` still names owners of the first program's records only.
+  The hub judges every own record of either program by its ID.
+  The device state's `duplicates` names owners and no records, for older runners alone, so it stays with the first program's record a form without an ID means.
 
 ## Consequences
 - New runner tables `runner.access_limit`, `runner.model_pause`, `runner.dfx_key`; new hub

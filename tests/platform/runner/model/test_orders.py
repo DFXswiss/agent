@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, own_order
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.model import (
     access,
@@ -43,7 +43,7 @@ from agent_runner.subagents import controller, guest_features
 from agent_runner.vm import records as vm_records
 
 from ..credentials.continued import continued_audits, continued_request, set_turn
-from ..credentials.kit import BOB
+from ..credentials.kit import BOB, make_record
 from ..sessions.kit import ORG, desired, session_id, wire
 from .fallback_kit import AT, HOUR, T0, FKit, fallback_kit, listed, on_file, order, state
 from .kit import (
@@ -124,6 +124,9 @@ def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_an_order_is_parsed_strictly_in_the_fields_the_runner_uses() -> None:
     assert orders.parse(order()) == Order(1, "subscription", "own")
+    assert orders.parse(order(1, subscription_id=RECORD)) == Order(1, "subscription", "own", RECORD)
+    assert orders.parse(order(1, subscription_id=None)) == Order(1, "subscription", "own")
+    assert orders.parse(order(1, subscription_id=RECORD)).entry is None  # no entry of the pool
     assert orders.parse(order(2, "api_key")) == Order(2, "api_key", "own")
     assert orders.parse(order(3, "platform", None)) == Order(3, "platform")
     assert orders.parse(on_record(4)) == Order(4, "subscription", "shared", RECORD)
@@ -171,6 +174,8 @@ def test_an_order_is_parsed_strictly_in_the_fields_the_runner_uses() -> None:
         {**order(), "wait": {"until": time_text(AT)}},
         {**order(), "wait": []},
         order(1, "subscription", None),
+        order(1, "subscription", "own", subscription_id="record"),
+        order(1, "subscription", "own", subscription_id=5),
         order(1, "subscription", "shared"),
         order(1, "subscription", "shared", subscription_id="record"),
         order(1, "subscription", "file"),
@@ -825,12 +830,108 @@ async def runs_on(found: FKit, sid: str) -> tuple[Any, str | None]:
     return await access.stored_access(found.kit.session_env, row), held.get("subscription_id")
 
 
+async def own_holder(found: FKit) -> str:
+    """The holder of a gateway that runs on the owner's own subscription (`access.holder_of`)."""
+    return f"owner:{desired().owner_id}:{await own_record(found)}"
+
+
 async def own_record(found: FKit) -> str:
     """The record ID of the owner's own subscription as this device caches it."""
     async with found.env.pool.connection() as conn:
         record = access.record_of(await cache.cached(conn, ALICE, "claude_subscription"))
     assert record is not None
     return record
+
+
+OTHER_OWN = "01930060-0000-7000-8000-000000000061"
+
+
+async def other_own(found: FKit, **fields: Any) -> None:
+    """Another subscription of the owner this device caches by its ID (`OTHER_OWN`), with these fields of its body."""
+    body = {**subscription_body(token(9)), "name": "spare", **fields}
+    record = make_record(body, kind="claude_subscription", owner=ALICE, record_id=OTHER_OWN)
+    async with found.env.pool.connection() as conn:
+        await own_order.keep(conn, ALICE, OTHER_OWN, 1, record)
+
+
+def test_an_own_order_opens_exactly_the_record_it_names(store_dsn: str, tmp_path: Path) -> None:
+    """Several subscriptions of one owner serve the owner's own sessions, none of them a primary one (ADR-1882, owner
+    decision of 2026-12-27): the order names the record, the gateway gets that one, its usage is reported for it and
+    a deletion of another record of the owner leaves the session alone."""
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        await found.guest_knows(guest_features.SERVED_BY)
+        sid = await started(found, 1, order(1))
+        first = await own_record(found)
+        assert await runs_on(found, sid) == (("subscription", limits.own_key(ALICE)), first)
+        await other_own(found, own_sessions=True)
+        found.set_desired(obeying(listed(1, order(2, subscription_id=OTHER_OWN))))
+        for _renewal in range(2):  # the second one finds it installed: nothing is put again
+            await renew(found, sid)
+            assert [secret(body) for _sid, body in found.credentials()] == [TOKEN, token(9)]
+        assert await held_holder(found, sid) == f"owner:{ALICE}:{OTHER_OWN}"
+        assert (await runs_on(found, sid))[1] == OTHER_OWN
+        await gateways.on_purge(found.context, ALICE, "claude_subscription", first)
+        assert sid not in access.provisions(found.context).withdrawn
+        # without an order the gateway keeps the record it holds, not the one the forms without an ID mean
+        restart(found)
+        found.set_desired(state(listed(1, None), subscriptions=OLD_HUB))
+        await renew(found, sid)
+        assert secret(found.credentials()[-1][1]) == token(9)
+        assert (await access.held(env, sid)) == f"owner:{ALICE}:{OTHER_OWN}"
+        await gateways.on_purge(found.context, ALICE, "claude_subscription", OTHER_OWN)
+        assert sid in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_an_own_order_of_a_record_its_owner_only_measures_is_refused(store_dsn: str, tmp_path: Path) -> None:
+    """The hub names the record of an order; only the sealed body makes it one that serves the owner's own sessions
+    (`provision.OWN_SESSIONS`): a subscription that is measured only is refused and never put to the guest."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, order(1))
+        await other_own(found)
+        found.set_desired(obeying(listed(1, order(2, subscription_id=OTHER_OWN))))
+        await renew(found, sid)
+        assert all(secret(body) != token(9) for _sid, body in found.credentials())
+        refused = await found.kit.of_kind("access_refused")
+        assert refused == [{"session_id": sid, "seq": 2, "reason": "missing"}]
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_named_record_of_the_second_program_serves_the_own_sessions_by_the_same_consent(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """A person holds several subscriptions of the second program as well (ADR-1882, amendment of 2026-12-27): the one an
+    order names opens by its ID, and only while its sealed body serves the owner's own sessions."""
+    kind = "openai_subscription"
+    cases: list[tuple[dict[str, Any], bool]] = [
+        ({"name": "spare", "own_sessions": True}, True),
+        ({"name": "spare", "own_sessions": False}, False),
+        ({"name": "spare", "note": "stored before `own_sessions`"}, True),
+        ({"use": {"pool": False, "orgs": [ORG]}}, False),
+    ]
+
+    async def body(found: FKit) -> None:
+        own_records(found.env, SECOND)
+        env = found.kit.session_env
+        for number, (fields, serves) in enumerate(cases):
+            record_id = f"01930060-0000-7000-8000-00000000007{number}"
+            login = {**openai_login_body(token(9)), **fields}
+            async with found.env.pool.connection() as conn:
+                record = make_record(login, kind=kind, owner=ALICE, record_id=record_id)
+                await own_order.keep(conn, ALICE, record_id, 1, record)
+            opened = await access.owner_opened(env, ALICE, kind, record_id)
+            if serves:
+                assert isinstance(opened, access.Opened)
+                assert (opened.secret, opened.record) == (token(9), record_id)
+            else:
+                assert opened == access.MISSING
+
+    case(store_dsn, tmp_path, body)
 
 
 def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str, tmp_path: Path) -> None:
@@ -1156,6 +1257,8 @@ def test_no_running_session_is_stopped_by_the_upgrade_that_backfills_its_holder(
         assert not any(sid in access.provisions(found.context).withdrawn for sid in sids)
         for sid in sids:
             assert all(transition[0] != "failed" for transition in await found.kit.transitions(sid))
+        # the renewal opened the owner's own subscription and names its record from now on
+        expected[1] = (await own_holder(found), "subscription")
         assert [(await held_holder(found, sid), await held_kind(found, sid)) for sid in sids] == expected
 
     case(store_dsn, tmp_path, body)
@@ -1621,7 +1724,8 @@ def test_a_subagents_switch_of_kind_in_place_that_is_not_confirmed_is_purged_on_
         store_record(found.env, "anthropic_api_key", api_key_body())
         parent = await started(found, 1, on_file("a"))
         child = await started(found, 2, order(1, "subscription"), depth=1, parent_session_id=parent)
-        assert (await held_holder(found, child), await held_kind(found, child)) == ("owner:" + owner, "subscription")
+        before = (await own_holder(found), "subscription")
+        assert (await held_holder(found, child), await held_kind(found, child)) == before
         found.set_desired(obeying(listed(2, order(2, "api_key"), depth=1, parent_session_id=parent)))
         lost = [GuestUnreachable("put_credential")]
 
@@ -1656,7 +1760,7 @@ def test_a_binding_made_before_its_delivery_neither_renews_nor_shields_the_sessi
     async def body(found: FKit) -> None:
         owner = desired().owner_id
         sid = await started(found, 1, order(1, "subscription"))
-        assert await held_holder(found, sid) == "owner:" + owner
+        assert await held_holder(found, sid) == await own_holder(found)
         await operator.bind(found.context, found.pool, sid, "b")
         restart(found)
         env = found.kit.session_env
@@ -2406,7 +2510,8 @@ def test_every_switch_in_place_cut_off_by_a_restart_keeps_or_renews_by_what_is_k
     async def body(found: FKit) -> None:
         parent, child = await switched(found, monkeypatch, move, stop)
         holder, kind, unconfirmed = SWITCHES[move][2:]
-        holder = "owner:" + desired().owner_id if holder == "owner" else holder
+        if holder == "owner":
+            holder = await own_holder(found) if kind == "subscription" else "owner:" + desired().owner_id
         restart(found)
         if ordered:
             found.set_desired(obeying(listed(2, SWITCHES[move][1], depth=1, parent_session_id=parent)))
@@ -2455,7 +2560,7 @@ def test_an_order_for_the_stored_kind_after_a_switch_renewed_by_the_held_kind_de
         put = [secret(body) for sid, body in found.credentials()[delivered:] if sid == child]
         assert put == [SECRETS[f"owner:{held}"], SECRETS[f"owner:{stored}"]]
         assert access.provisions(found.context).stamps[child].access == stored
-        owner = "owner:" + desired().owner_id
+        owner = await own_holder(found) if stored == "subscription" else "owner:" + desired().owner_id
         assert (await held_holder(found, child), await held_kind(found, child)) == (owner, stored)
 
     case(store_dsn, tmp_path, body)

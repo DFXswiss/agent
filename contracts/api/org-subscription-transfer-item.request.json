@@ -25,6 +25,10 @@
           },
           "minItems": 0,
           "maxItems": 50
+        },
+        "own": {
+          "type": "boolean",
+          "description": "at a move to a person: whether the record serves the person's own sessions, as in PUT /v1/subscriptions/{id} (400 request_invalid, pointer /use/own, at a move to an organization). Absent: an openai_subscription record does while no other one of the person does, a claude_subscription record does not"
         }
       },
       "required": [

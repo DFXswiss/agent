@@ -86,7 +86,6 @@ export interface Measured {
 export interface SubscriptionUsage {
   readonly subscriptionId: string;
   readonly ownerId: string;
-  readonly primary: boolean;
   /** The provider family (`claude`, `openai`): `providerName` names it; null when the hub names none (an older one). */
   readonly provider: string | null;
   /** The caller owns it (every person and the total are listed). */
@@ -234,7 +233,6 @@ function subscription(value: unknown): SubscriptionUsage | null {
   return {
     subscriptionId: value.subscription_id,
     ownerId: value.owner_id,
-    primary: value.primary === true,
     // an older hub names none, whatever program the record is of: never guessed
     provider: typeof value.provider === 'string' ? value.provider : null,
     own: value.own,

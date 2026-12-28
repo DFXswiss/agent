@@ -58,8 +58,8 @@
 // serialized per store (`exclusive`), and a run that finds the rotation done by another run or browser does nothing.
 // A `409 version_conflict` (another browser rotated or wrote a record in between) is retried once from the start.
 //
-// GitHub identities (ADR-078 section 1): the rotation body holds the primary records only (`/v1/me/credentials` lists
-// one primary record per kind, the contract allows one per credential kind, `ROTATION_RECORDS` of the hub); right
+// GitHub identities (ADR-078 section 1): the rotation body holds one record per kind (`/v1/me/credentials` lists
+// one, the contract allows one per credential kind, `ROTATION_RECORDS` of the hub); right
 // after the rotation the user's further `github` records are re-sealed under the new epoch (`rewrapOwnIdentities`,
 // same ID, version + 1; the identity module comes with `credentials/rotation.ts`, so it stays out of the first load,
 // 06-web.md section 12.2). Should that fail, the job `github-rewrap` does it on its next run.

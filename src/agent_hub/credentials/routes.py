@@ -15,14 +15,17 @@
 | `POST /v1/orgs/{org}/kas/move` | `org:admin`: the caller's own `kas` record moves to the organization |
 
 Of kind `github` these endpoints address the user's primary record only, and only user-owned records at all
-(`agent_hub.credentials.records`, ADR-078 section 1); further and company records live behind the routes of
+(`agent_hub.credentials.records`, ADR-078 section 1). Of a subscription kind, of which none is a primary one (the owner
+decision of 2026-12-27, ADR-1882), they mean the one record the rule of a form without an ID names
+(`agent_hub.subscriptions.ownuse.unnamed`); every subscription has its own ID and is served by it at
+`agent_hub.subscriptions.routes`. Further and company records live behind the routes of
 `agent_hub.github`. A device write needs an active device request of the owner addressed to the device whose kind
 produces the credential kind (`agent_hub.requests.store.CREDENTIAL_KINDS`), except the renewal below.
 
 The rules live in `agent_hub.credentials.records`. A device read clears the device's change notice of the owner and
 kind, also when the answer is `404` (the record was deleted; a kind of the second program while the switch
 `multi_agent` is off, below; also for an organization whose credential key the device holds: of an organization these
-endpoints address only its primary record of the second program's subscription kind (`records.ORG_PRIMARY_KINDS`,
+endpoints address only a subscription of the second program (`records.ORG_PROGRAM_KINDS`,
 ADR-1882 as amended on 2026-12-21 and 2026-12-23), read and written by every device that holds the organization's
 credential key, as its first-program subscriptions, and never a company record, ADR-078, so an older runner that
 follows the notice of a company record gets `404` and the notice is cleared). After a committed change the eligible
@@ -33,13 +36,12 @@ frame/hint. Unknown kinds and foreign owners are `404 not_found` for reads and `
 exactly like the first program's; since 2026-12-27 a person's own first-program login, which may be a full login with
 a refresh token, is renewed the same way). A device writes the owner's stored record of a kind of `RENEWABLE` with
 `renewal: true` instead of a `request_id` - exactly one of the two, else `400 request_invalid` with the pointer
-`/renewal` - only from the device the hub names for the owner in `quota_poll_owners` (the one renewing party of the
-first program's further subscriptions, `PUT /v1/device/subscriptions/{id}`, with the central executors that take the
-measurement; `agent_hub.credentials.renewal.measures_owner`), announced with `subscriptions.api` 7 for the second
-program's kind and with `subscriptions.primary_renewal` for the first program's. The record is
-checked as every device write (`records.put_record`: form, author = the device, header owner and kind, the current
-epoch, `409 version_conflict` against `expected_version`). Any other kind or device `403 forbidden`; the measuring
-device without a stored record `404 not_found`.
+`/renewal` - by the one rule of every subscription (`agent_hub.credentials.renewal.may_renew`), announced with
+`subscriptions.api` 7 for the second program's kind and with `subscriptions.primary_renewal` for the first program's; a
+runner told level 11 or above writes it by its ID (`PUT /v1/device/subscriptions/{id}`). The
+record is checked as every device write (`records.put_record`: form, author = the device, header owner and kind, the
+current epoch, `409 version_conflict` against `expected_version`). Any other kind or device `403 forbidden`; a device
+that may write for the owner `404 not_found` without a stored record.
 
 **The switch `multi_agent`** (condition 3 of the owner decision of 2026-12-14). The second program's kinds
 (`records.PROGRAM_KINDS`) belong to the feature: while it is off in the hub's environment every route here answers them
@@ -124,7 +126,7 @@ identity or one paired to a session (`403 forbidden` with reason `human_only`, t
 `agent_platform.account.user_identity_only`). A write, delete or move by the caller's agent writes the account
 notification `credential_changed` (target `kas`); the
 organization's record notes no change for any device, since no device reads it (the device routes serve an
-organization only its records of `records.ORG_PRIMARY_KINDS`).
+organization only its records of `records.ORG_PROGRAM_KINDS`).
 """
 
 from __future__ import annotations
@@ -171,7 +173,8 @@ MAX_SAFE_INTEGER = 2**53 - 1
 Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 UUID7 = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 ROTATION_RECORDS = len(records.KINDS)
-"""The records of one rotation: a rotation holds every primary record of the user, at most one of each kind
+"""The records of one rotation: a rotation holds the records of the user the forms without an ID mean, at most one of
+each kind
 (`records.rotate`; `maxItems` of `contracts/api/me-credentials-rotate.request.json` is the same number)."""
 
 
@@ -209,11 +212,9 @@ class DevicePutBody(RecordBody):
 
 
 RENEWABLE = frozenset({"claude_subscription", "openai_subscription"})
-"""The kinds a device renews without a request (`renewal: true`): the primary subscription login of both programs,
-renewed only by the elected measuring device (rules 2 and 3 of `agent_hub.credentials.renewal`, the rule is
-`agent_hub.credentials.renewal.measures_owner`; the owner decision of 2026-12-14). The rules 1 and 4 of the first
-program's further subscriptions (`PUT /v1/device/subscriptions/{id}`, ADR-092 section 2: a re-seal under an older
-epoch, the author of the stored version) do not hold here: no device re-seals it, the owner's rotation of `CK` does."""
+"""The kinds a device renews here without a request (`renewal: true`): the subscription login of both agent programs, by
+the rule of every subscription (`agent_hub.credentials.renewal.may_renew`). A runner told `subscriptions.api` 11 or
+above renews it by its ID (`PUT /v1/device/subscriptions/{id}`)."""
 
 
 class RulesPutBody(RecordBody):
@@ -313,11 +314,20 @@ async def get_credential(context: Context, principal: CurrentPrincipal, kind: st
     return {"record": record}
 
 
-def _bind_scheduler(context: HubContext) -> None:
+def bind_scheduler(context: HubContext) -> None:
     """Bind the hub context of the scheduler's worker, which places the attempts of a stored model credential right
     after the answer (`model_retry.after_credential`, ADR-2431), as `PUT /v1/tasks/{task}/placement` binds it."""
     scheduler_signals.bind(context)
     scheduler_settings.bind(context.config)
+
+
+def _named(record: dict[str, Any]) -> UUID | None:
+    """The record a write names in its header, read before the write checks the header; None without a valid ID (the
+    write is refused). A write that names another record than the stored one is refused as well, with its marks'
+    end."""
+    header = record.get("header")
+    named = header.get("id") if isinstance(header, dict) else None
+    return UUID(named) if isinstance(named, str) and re.fullmatch(UUID7, named) else None
 
 
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
@@ -332,7 +342,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
     if found_kind == records.KAS and org_kas_on(context):
         # the KAS login is the organization's (module docstring): no user stores or replaces one any more
         raise HubError("forbidden", detail={"reason": "org_owned"})
-    _bind_scheduler(context)
+    bind_scheduler(context)
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
@@ -341,10 +351,10 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         same = False
         if subscription:
             # HOT-39: an account that is an organization's subscription is never stored again as an own one
-            accounts.refuse_duplicate(connection, user, body.account_ref, found_kind)
+            accounts.refuse_duplicate(connection, user, body.account_ref, kind=found_kind)
             # a login of the account the current version holds (the sync of the owner's tool) keeps the marks of the
             # own subscription (`occasions.new_version`); read before this upload names its account
-            same = words_only or accounts.same(connection, user, body.account_ref, found_kind)
+            same = words_only or accounts.same(connection, user, body.account_ref, kind=found_kind)
         # the time of the write is read once the owner's principal is held: a push that held it meanwhile (a mark, a
         # `429` of the former login) lies before the write, so neither the streak nor the grace counts it as the new
         # login's (`limits._STREAK`, `limits.GRACE`)
@@ -353,10 +363,16 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         # a new login ends the used-up marks of the own subscription with the write itself (ADR-818 section 6); a
         # refused write rolls it back, and a deadlock with an outbox push runs the write once more (`_in_transaction`)
         occasions.new_version(
-            connection, user, found_kind, now, expected_version=body.expected_version, same_account=same
+            connection,
+            user,
+            found_kind,
+            now,
+            expected_version=body.expected_version,
+            same_account=same,
+            record=_named(body.record),
         )
         if words_only and body.account_ref is None:
-            accounts.login_kept(connection, user, now, found_kind)  # read against the version the write replaces
+            accounts.login_kept(connection, user, now, kind=found_kind)  # read against the version the write replaces
         change = records.put_record(
             connection,
             owner=user,
@@ -371,10 +387,10 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         if subscription and change.stored and not (words_only and body.account_ref is None):
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
             # account since the write keeps its naming, and so does a write that leaves the login alone
-            accounts.uploaded(connection, user, body.account_ref, now, found_kind)
+            accounts.uploaded(connection, user, body.account_ref, now, kind=found_kind)
         if change.stored and found_kind in addresses.KINDS and not same:
             # ADR-1892 section 6c: an upload of another account - or of one it does not name - replaces the account
-            # of the primary record, so its stored addresses end with the write, as with a login on a device (Limit 1);
+            # of the record, so its stored addresses end with the write, as with a login on a device (Limit 1);
             # the owner's client writes the new ones
             addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), now)
         account = _account_change(connection, user, found_kind, now)
@@ -479,11 +495,11 @@ async def get_device_credential(context: Context, principal: ActiveDevice, owner
         if not holds(connection, device, owner_id, context.config.platform_root_key):
             raise HubError("not_found")
         notices.clear(connection, device, owner_id, kind, now)
-        # an organization's primary record of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended on 2026-12-23), read by
+        # an organization's subscription of `records.ORG_PROGRAM_KINDS` (ADR-1882 as amended on 2026-12-23), read by
         # every device that holds the organization's credential key (`holds`), as its first-program subscriptions; a
-        # company record of an organization is no primary record, so it stays `404` here as before
+        # company record of an organization stays `404` here as before
         owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
-        if owner_kind == records.ORG and not records.primary_kind(owner_kind, kind):
+        if owner_kind == records.ORG and not records.by_owner(owner_kind, kind):
             # the organization's KAS login is no record of a device (`orgkas`)
             return None
         return records.get_record(connection, owner_id, kind, owner_kind) if served else None
@@ -505,30 +521,36 @@ async def put_device_credential(
         raise HubError("forbidden")
     if (body.request_id is None) == (body.renewal is None):
         raise HubError("request_invalid", detail={"pointers": ["/renewal"]})
-    _bind_scheduler(context)
+    bind_scheduler(context)
 
     def allowed(connection: Any, owner_kind: str) -> bool:
         if body.request_id is not None:
             return authorizes_write(connection, device, owner_id, request_id=UUID(body.request_id), kind=kind, now=now)
         if kind not in RENEWABLE:
             return False
-        if not renewal.measures_owner(
-            connection, owner=owner_id, device=device, now=now, root_key=context.config.platform_root_key
-        ):
-            return False
-        if records.stored_epoch(connection, owner_id, kind, owner_kind) is None:
+        stored = records.stored_epoch(connection, owner_id, kind, owner_kind)
+        if stored is None:
             raise HubError("not_found")  # nothing to renew: a new login comes with its request
-        return True
+        epoch, header_text = stored
+        return renewal.may_renew(
+            connection,
+            owner=owner_id,
+            device=device,
+            epoch=epoch,
+            header_text=header_text,
+            now=now,
+            root_key=context.config.platform_root_key,
+        )
 
     def writer(connection: Any, owner_kind: str, *, share: bool) -> bool:
-        """The device writes the owner's record: eligible for a user's `CK`, or - for an organization's primary record
-        of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended on 2026-12-23) - a device that holds the organization's
+        """The device writes the owner's record: eligible for a user's `CK`, or - for an organization's subscription
+        of `records.ORG_PROGRAM_KINDS` (ADR-1882 as amended on 2026-12-23) - a device that holds the organization's
         credential key (`writes_for`, ADR-1892), the rule of its first-program subscriptions; with `share` off the
         organization's row is read without a lock."""
         if owner_kind == records.USER:
             return is_eligible(connection, device, owner_id)
         root = context.config.platform_root_key
-        return records.primary_kind(owner_kind, kind) and writes_for(connection, device, owner_id, root, share=share)
+        return records.by_owner(owner_kind, kind) and writes_for(connection, device, owner_id, root, share=share)
 
     def work(connection: Any) -> tuple[records.Change, Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
@@ -546,9 +568,9 @@ async def put_device_credential(
         if not writer(connection, owner_kind, share=True) or not allowed(connection, owner_kind):
             raise HubError("forbidden")
         slot = None if body.request_id is None else login_record(connection, UUID(body.request_id))
-        if slot is not None and slot != records.primary_id(connection, owner_id, kind, owner_kind):
+        if slot is not None and slot != records.unnamed_id(connection, owner_id, kind, owner_kind):
             # a `program.login` that names a subscription (ADR-1882 amendment of 2026-12-24) never writes another one:
-            # a further one is written by its ID (`PUT /v1/device/subscriptions/{id}`)
+            # every other one is written by its ID (`PUT /v1/device/subscriptions/{id}`)
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
@@ -565,6 +587,7 @@ async def put_device_credential(
             written,
             expected_version=body.expected_version,
             same_account=body.renewal is not None,
+            record=_named(body.record),
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_record(

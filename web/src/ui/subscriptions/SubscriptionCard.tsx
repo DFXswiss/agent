@@ -3,9 +3,9 @@
 // the long explanation of the state, the note and the own mailbox are a detail that is closed until asked for and opens
 // below that line. The actions are one group (`ActionGroup`): one primary action – "Log in now" for a subscription that
 // needs a login –, the harmless ones in the quiet menu (log in again, label and note, use, mailbox) and the destructive
-// ones in its separated last group (log out, remove; remove asks for confirmation as before). The own subscription of
-// the own sessions (one per provider) links to "Model access", where it is logged in; the first provider's is changed
-// there only. No token is ever shown.
+// ones in its separated last group (log out, remove; remove asks for confirmation as before). Every own subscription
+// is changed and logged in here alike, also one that serves the own sessions, which is one of its uses. No token is ever
+// shown.
 // KOR-73 (ADR-100 section 1): its own mailbox (address shown, set, removed, checked); a subscription with one logs in
 // automatically from it. Every form opens below the row and works as before. ADR-1882 as amended on 2026-12-25 and
 // 2026-12-27: the same card is every subscription of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`)
@@ -14,7 +14,6 @@
 // (`MoveSubscription.tsx`). Every card names its provider beside the state; a mailbox is the first provider's only until
 // #3379 builds the second one's automatic login.
 import { type FormEvent, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import {
   type Program,
   removeSubscription,
@@ -22,9 +21,9 @@ import {
   type SubscriptionStatus,
 } from '../../core/credentials/subscriptions';
 import { isLabel } from '../../core/requests/bodies';
-import { needsLogin, kindOfUse } from '../../core/subscriptions/manage-view';
+import { needsLogin, usesOf } from '../../core/subscriptions/manage-view';
 import { logoutManaged, noteManaged, renameManaged, revokeUrl } from '../../core/subscriptions/orgmanage';
-import { loginPath, providerName, startLoginPath, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import { providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { type Action, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
 import { StateLabel } from '../calm/StateLabel';
@@ -61,7 +60,6 @@ export const STATUS_TONE: Readonly<Record<SubscriptionStatus, Tone>> = {
  *  says so, one not checked yet whose address nobody read says that it is not loaded (with the reload), every other one
  *  names the address its record holds. */
 export function cardRow(item: Subscription): SubscriptionRow {
-  const own = item.owned === undefined;
   const broken = item.status === 'unverifiable';
   const unchecked = item.status === 'unchecked';
   return {
@@ -69,14 +67,14 @@ export function cardRow(item: Subscription): SubscriptionRow {
     // empty when it is not known: no name and no login page of a provider is guessed from it
     provider: item.provider ?? '',
     source: 'record',
-    // the primary one of an organization is nobody's "own sessions"
-    primary: own && item.primary,
+    ownSessions: item.ownSessions,
+    plainLogin: item.plainLogin,
     name: item.name,
     note: item.note,
     email: item.email,
     status: broken ? 'unverifiable' : 'measured',
     code: broken ? item.code : unchecked ? 'unchecked' : null,
-    use: own && item.primary ? 'own' : item.use,
+    use: item.use,
     state: null,
     reading: null,
     changedAt: null,
@@ -85,10 +83,9 @@ export function cardRow(item: Subscription): SubscriptionRow {
   };
 }
 
-/** The login of the card's subscription: of the second provider the one with a code (`OrgProgramLogin`) - an own
- *  primary one and an organization's primary one without a name and a note by the plain login every device takes, any
- *  other one by its ID, so the device fills that record and keeps what it holds
- *  (`agent_platform.subscriptions._login_program`) -, else the first one's. */
+/** The login of the card's subscription by its ID, an own one's and an organization's alike: of the second provider
+ *  the one with a code (`OrgProgramLogin`), else the first one's. Only an older device gets a `plainLogin` without the
+ *  ID. */
 function CardLogin({
   item,
   onDone,
@@ -99,15 +96,19 @@ function CardLogin({
   readonly onClose: () => void;
 }) {
   if (item.provider === 'openai') {
-    const org = item.owned?.org;
-    const plain = item.primary && (org === undefined || (item.name === null && item.note === null));
-    const target =
-      org === undefined && plain
-        ? null
-        : { ...(org !== undefined && { org }), ...(!plain && { subscriptionId: item.id }) };
+    const target = {
+      ...(item.owned !== undefined && { org: item.owned.org }),
+      subscriptionId: item.id,
+      plain: item.plainLogin,
+    };
     return <OrgProgramLogin target={target} onDone={onDone} onClose={onClose} />;
   }
-  const input = { subscriptionId: item.id, mode: 'manual' as const, ownMailbox: item.mailbox !== null };
+  const input = {
+    subscriptionId: item.id,
+    mode: 'manual' as const,
+    ownMailbox: item.mailbox !== null,
+    plain: item.plainLogin,
+  };
   return (
     <SubscriptionLogin
       input={input}
@@ -130,8 +131,9 @@ function CardMove({
   readonly onMoved: () => void;
   readonly onClose: () => void;
 }) {
-  const { id, primary, owned } = item;
-  if (owned === undefined) return <MoveToOrg target={{ id, provider, primary }} onMoved={onMoved} onClose={onClose} />;
+  const { id, ownSessions, owned } = item;
+  if (owned === undefined)
+    return <MoveToOrg target={{ id, provider, ownSessions }} onMoved={onMoved} onClose={onClose} />;
   return <MoveBack org={owned.org} target={{ id, provider }} onMoved={onMoved} onClose={onClose} />;
 }
 
@@ -201,11 +203,10 @@ export function SubscriptionCard({
   const title = names.title(row);
   const detail = names.detail(row);
   // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all
-  const locked = owned === undefined && item.primary && item.provider !== 'openai';
-  const changeable = !locked && item.status !== 'unverifiable' && item.status !== 'unchecked';
-  const removable = !locked && item.status === 'unverifiable';
+  const changeable = item.status !== 'unverifiable' && item.status !== 'unchecked';
+  const removable = item.status === 'unverifiable';
   const asksLogin = needsLogin(item.status);
-  const use = owned === undefined ? kindOfUse(item) : null;
+  const uses = owned === undefined ? usesOf(item) : [];
   // "logged in" and "not logged in" say everything in their word; the other states have a sentence of explanation
   const explained = item.status !== 'logged_in' && item.status !== 'not_logged_in';
   const action = (id: string, label: string, onSelect: () => void = () => setOpen(id as Open)): Action => ({
@@ -251,9 +252,9 @@ export function SubscriptionCard({
         <span className="text-sm text-gray-700" data-testid="subcard.program" data-program={item.provider ?? ''}>
           {item.provider === null ? t('subscription-login.org.provider.unknown') : providerName(item.provider)}
         </span>
-        {use !== null && (
-          <span className="text-sm text-gray-700" data-testid="subcard.use-kind" data-use={use}>
-            {t(`subscription-login.use.kind.${use}`)}
+        {uses.length > 0 && (
+          <span className="text-sm text-gray-700" data-testid="subcard.use-kind" data-use={uses.join(' ')}>
+            {uses.map((use) => t(`subscription-login.use.kind.${use}`)).join(', ')}
           </span>
         )}
         {(explained || item.note !== null || item.mailbox !== null) && (
@@ -282,19 +283,9 @@ export function SubscriptionCard({
             </div>
           </Disclosure>
         )}
-        {owned === undefined && item.primary && (
-          // logged in on "Model access"; one without actions of its own here starts a login it needs there at once
-          <Link
-            className="ml-auto inline-flex min-h-11 items-center text-blue-700 underline"
-            to={locked && asksLogin ? startLoginPath(row) : loginPath(row)}
-            data-testid="subcard.access"
-          >
-            {t(locked && asksLogin ? 'subscription-login.login-now' : 'shell.page.access')}
-          </Link>
-        )}
         {open === 'none' && (changeable || removable) && (
           // at the end of the row, also where the row breaks: the actions of every subscription stand in one column
-          <span className={`${owned === undefined && item.primary ? '' : 'ml-auto '}flex min-w-0`}>
+          <span className="ml-auto flex min-w-0">
             <ActionGroup
               // the one action a subscription that needs a login asks for; every other action is in the menu
               {...(changeable && asksLogin && { primary: login })}
@@ -303,8 +294,7 @@ export function SubscriptionCard({
                   ? [
                       ...(asksLogin ? [] : [login]),
                       action('edit', t('subscription-login.edit'), edit),
-                      // the use of a further one alone is a choice: a primary one serves the own sessions, an
-                      // organization's its own
+                      // the use is a choice of the own ones alone: an organization's serves its own sessions
                       ...(item.use === null ? [] : [action('use', t('subscription-login.use.open'))]),
                       // the second provider's automatic login from a mailbox comes with #3379
                       ...(item.provider === 'claude' ? [action('mailbox', t('subscription-login.mailbox'))] : []),
@@ -377,7 +367,7 @@ export function SubscriptionCard({
       )}
       {open === 'use' && item.use !== null && (
         <>
-          <UseEditor id={item.id} use={item.use} onSaved={onChanged} />
+          <UseEditor id={item.id} use={item.use} own={item.ownSessions} onSaved={onChanged} />
           <button type="button" className={BUTTON} onClick={() => setOpen('none')} data-testid="subcard.use.close">
             {t('subscription-login.close')}
           </button>

@@ -1,9 +1,9 @@
 """U-HUB-subscriptions (ADR-090 sections 1 and 2, 03-api.md sections 4.8 and 6.1): several subscriptions of each agent
-program per user, both by the same rules (owner order of 2026-12-27, ADR-1882). Further subscriptions are written
-through `/v1/subscriptions/{id}` (never primary, never the primary record), read and deleted there like the primary
-record; a device reads them when it is eligible for the owner's `CK` and writes them while answering the owner's
-`claude.login`, to re-seal one under the owner's current epoch or to renew one (ADR-092 section 2: the device that
-measures the owner, or the one that wrote the stored version)."""
+program per user, both by the same rules (owner order of 2026-12-27, ADR-1882). Every record is written, read and
+deleted through `/v1/subscriptions/{id}`, also the one a form without an ID means (no subscription is a primary one); a
+device reads them when it is eligible for the owner's `CK` and writes them while answering the owner's login, to
+re-seal one under the owner's current epoch or to renew one (ADR-092 section 2: the device that measures the owner, or
+the one that wrote the stored version)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.models import candidate_rows
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
@@ -63,7 +63,7 @@ def _login(desk: Desk, user: Actor, device: Actor, kind: str, slot: str) -> str:
         return _request(desk, user, device)
     desk.world.rows(
         "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s RETURNING id",
-        ["login.program", PROGRAM_RECORDS, PROGRAM_PERSONAL],
+        ["login.program", OWN_RECORDS, PROGRAM_RECORDS, PROGRAM_PERSONAL],
         device.id,
     )
     envelope = desk.request(user, device, "program.login", body={"kind": kind, "subscription_id": slot})
@@ -91,11 +91,12 @@ def _changed(client: SignedClient) -> list[str]:
 
 
 @both_programs
-def test_further_subscriptions_are_never_primary_and_the_legacy_record_stays(desk: Desk, kind: str) -> None:
+def test_every_record_is_an_equal_one_and_the_form_without_an_id_means_one_of_them(desk: Desk, kind: str) -> None:
     writer = desk.scene.writer
     legacy = desk.record(writer, kind)
     assert desk.put(writer, legacy, 0).status_code == 200
     first, second = _created(desk, writer, kind), _created(desk, writer, kind)
+    # `primary` is what older clients read: the record a form without an ID means
     listed = _held(desk.client(desk.scene.device), writer, kind)
     assert [(item["id"], item["primary"]) for item in listed] == [
         (second["header"]["id"], False),
@@ -103,33 +104,117 @@ def test_further_subscriptions_are_never_primary_and_the_legacy_record_stays(des
         (legacy["header"]["id"], True),
     ]
     assert (listed[0]["owner_id"], listed[0]["version"], listed[0]["epoch"]) == (writer.id, 1, 1)
-    # every entry names its provider, the primary one too (ADR-1882 as amended on 2026-12-27)
+    # every entry names its provider (ADR-1882 as amended on 2026-12-27)
     assert [item["provider"] for item in listed] == [PROVIDERS[kind]] * 3
-    # the endpoints from before still address the primary record only
+    # the owner's own list of both providers names the same ones in the same order, with their use for own sessions
+    mine = writer.browser.get("/v1/me/subscriptions?list=one").json()["subscriptions"]
+    fields = ("id", "kind", "provider", "primary", "own_use", "version", "reading")
+    assert [tuple(row[name] for name in fields) for row in mine] == [
+        (item["id"], kind, PROVIDERS[kind], item["primary"], item["primary"], 1, None) for item in listed
+    ]
+    # the endpoints without an ID address the one record with the use for the owner's own sessions
     assert writer.browser.get(f"/v1/me/credentials/{kind}").json() == {"record": legacy}
     assert [item["kind"] for item in writer.browser.get("/v1/me/credentials").json()["credentials"]] == [kind]
     got = writer.browser.get(f"/v1/subscriptions/{first['header']['id']}")
     assert got.json() == {"owner_id": writer.id, "primary": False, "record": first}
     assert desk.audit("credential.put")[-1][5] == {"kind": kind, "version": 1, "owner_kind": "user"}
-    # an update keeps the record; the legacy record is written through its own endpoint only
+    # an update keeps the record, and the record of the form without an ID is written by its ID as well
     newer = _record(desk, writer, kind=kind, record_id=first["header"]["id"], version=2)
     assert _put(writer, newer, 1).json() == {"version": 2}
     again = _record(desk, writer, kind=kind, record_id=legacy["header"]["id"], version=2)
-    assert _put(writer, again, 1).status_code == 403
+    assert _put(writer, again, 1).json() == {"version": 2}
     assert writer.browser.get(f"/v1/subscriptions/{legacy['header']['id']}").json()["primary"] is True
+    assert writer.browser.get(f"/v1/me/credentials/{kind}").json() == {"record": again}
 
 
 @both_programs
-def test_a_user_without_a_primary_record_gets_one_through_the_legacy_endpoint(desk: Desk, kind: str) -> None:
+def test_the_form_without_an_id_creates_a_record_for_the_owners_own_sessions(desk: Desk, kind: str) -> None:
     writer = desk.scene.writer
     further = _created(desk, writer, kind)
     assert writer.browser.get(f"/v1/me/credentials/{kind}").status_code == 404
     legacy = desk.record(writer, kind)
     assert desk.put(writer, legacy, 0).status_code == 200
     rows = desk.world.rows(
-        "SELECT id::text, is_primary FROM hub.credential WHERE owner_id = %s ORDER BY is_primary", writer.id
+        "SELECT credential_id::text, kind FROM hub.subscription_own_use WHERE owner_id = %s", writer.id
     )
-    assert rows == [(further["header"]["id"], False), (legacy["header"]["id"], True)]
+    assert rows == [(legacy["header"]["id"], kind)]
+    listed = writer.browser.get("/v1/me/subscriptions?list=one").json()["subscriptions"]
+    assert {item["id"]: item["own_use"] for item in listed} == {
+        further["header"]["id"]: False,
+        legacy["header"]["id"]: True,
+    }
+
+
+def _use(owner: Actor, record: Json, expected: int, own: bool | None = None, **use: Any) -> Any:
+    """`PUT /v1/subscriptions/{id}` with the use mirror of the record, `own` left out when None."""
+    mirror: Json = {"pool": False, "orgs": [], **use}
+    if own is not None:
+        mirror["own"] = own
+    return owner.browser.put(
+        f"/v1/subscriptions/{record['header']['id']}",
+        json={"record": record, "expected_version": expected, "use": mirror},
+    )
+
+
+def _next(desk: Desk, kind: str, record_id: str, version: int, own: bool | None = None) -> Any:
+    """The answer to the writer's `version` of a record of its own, written with its use mirror (`_use`)."""
+    writer = desk.scene.writer
+    record = _record(desk, writer, kind=kind, record_id=record_id, version=version)
+    return _use(writer, record, version - 1, own=own).json()
+
+
+def _own_use(owner: Actor) -> dict[str, tuple[bool, bool]]:
+    """The records of the owner's list: whether each serves the owner's own sessions, and the field `primary`."""
+    listed = owner.browser.get("/v1/me/subscriptions?list=one").json()["subscriptions"]
+    return {item["id"]: (item["own_use"], item["primary"]) for item in listed}
+
+
+@both_programs
+def test_several_records_serve_the_owners_own_sessions_and_the_oldest_use_is_the_unnamed_one(
+    desk: Desk, kind: str
+) -> None:
+    """`use.own` of a browser write begins and ends the use of a record for its owner's own sessions: several records
+    may have it, a write that leaves it out changes nothing, and the forms without an ID mean the one that has it
+    longest (then the lowest ID). A person without such a record has none there."""
+    writer = desk.scene.writer
+    first, second = _created(desk, writer, kind), _created(desk, writer, kind)
+    one, two = str(first["header"]["id"]), str(second["header"]["id"])
+    assert _own_use(writer) == {one: (False, False), two: (False, False)}
+    assert _next(desk, kind, two, 2, own=True) == {"version": 2}
+    assert _own_use(writer) == {one: (False, False), two: (True, True)}
+    desk.hub.clock.advance(60)
+    assert _next(desk, kind, one, 2, own=True) == {"version": 2}
+    assert _own_use(writer) == {one: (True, False), two: (True, True)}
+    unnamed = writer.browser.get(f"/v1/me/credentials/{kind}").json()["record"]
+    assert unnamed["header"]["id"] == two
+    # an older client writes the use mirror without the field, and a write without a mirror changes no use either
+    assert _next(desk, kind, two, 3) == {"version": 3}
+    assert _put(writer, _record(desk, writer, kind=kind, record_id=one, version=3), 2).json() == {"version": 3}
+    # the use given again keeps the time it is held since
+    desk.hub.clock.advance(60)
+    assert _next(desk, kind, two, 4, own=True) == {"version": 4}
+    assert _own_use(writer) == {one: (True, False), two: (True, True)}
+    # it ends: the forms without an ID mean the other record, and with the last one none
+    assert _next(desk, kind, two, 5, own=False) == {"version": 5}
+    assert _own_use(writer) == {one: (True, True), two: (False, False)}
+    assert _next(desk, kind, one, 4, own=False) == {"version": 4}
+    assert _own_use(writer) == {one: (False, False), two: (False, False)}
+    assert writer.browser.get(f"/v1/me/credentials/{kind}").status_code == 404
+
+
+@both_programs
+def test_the_removal_of_the_unnamed_record_leaves_the_next_one_with_the_use(desk: Desk, kind: str) -> None:
+    writer = desk.scene.writer
+    legacy = desk.record(writer, kind)
+    assert desk.put(writer, legacy, 0).status_code == 200
+    other = _created(desk, writer, kind)
+    other_id = str(other["header"]["id"])
+    desk.hub.clock.advance(60)
+    assert _next(desk, kind, other_id, 2, own=True) == {"version": 2}
+    assert writer.browser.delete(f"/v1/subscriptions/{legacy['header']['id']}").json() == {"kind": kind}
+    assert _own_use(writer) == {other_id: (True, True)}
+    # the removed record's use went with it
+    assert desk.world.rows("SELECT credential_id::text FROM hub.subscription_own_use") == [(other_id,)]
 
 
 @both_programs
@@ -241,7 +326,7 @@ def test_a_user_holds_two_hundred_subscriptions_and_the_next_one_is_refused(desk
 
 
 @both_programs
-def test_delete_removes_a_further_or_the_primary_record_and_notices_the_devices(desk: Desk, kind: str) -> None:
+def test_delete_removes_any_record_by_its_id_and_notices_the_devices(desk: Desk, kind: str) -> None:
     writer, device = desk.scene.writer, desk.scene.device
     legacy = desk.record(writer, kind)
     assert desk.put(writer, legacy, 0).status_code == 200
@@ -288,14 +373,15 @@ def test_a_device_writes_while_answering_the_owners_login(desk: Desk, kind: str)
     stored = writer.browser.get(f"/v1/subscriptions/{record['header']['id']}").json()
     assert stored["primary"] is False
     assert desk.audit("credential.put")[-1][:3] == ("device", desk.uuid(device), desk.uuid(device))
-    # not for another kind of request, not for the primary record, not for an ineligible device
+    # not for another kind of request, not for an ineligible device
     other = _request(desk, writer, device, "github.connect")
     assert _device_put(client, writer, desk.record(writer, kind, author=device), 0, other).status_code == 403
     legacy = desk.record(writer, kind)
     assert desk.put(writer, legacy, 0).status_code == 200
+    # the record a form without an ID means is logged in again by its ID like every other
     replaced = desk.record(writer, kind, record_id=legacy["header"]["id"], version=2, author=device)
     asked = _login(desk, writer, device, kind, legacy["header"]["id"])
-    assert _device_put(client, writer, replaced, 1, asked).status_code == 403
+    assert _device_put(client, writer, replaced, 1, asked).json() == {"version": 2}
     stranger = desk.stranger_device()
     foreign = desk.record(writer, kind, author=stranger)
     login = _login(desk, writer, device, kind, foreign["header"]["id"])
@@ -343,15 +429,16 @@ def test_a_device_reseals_a_record_under_an_older_epoch_only(desk: Desk, kind: s
     current = desk.record(writer, kind, record_id=record["header"]["id"], version=2, epoch=2, author=device)
     assert _device_put(client, writer, current, 1, None).json() == {"version": 2}
     # now it is under the current epoch and written by the device itself, which may write it again (it finishes its
-    # renewal, ADR-092 section 2); an unknown or primary record is never re-sealed
+    # renewal, ADR-092 section 2); an unknown record is never re-sealed
     later = desk.record(writer, kind, record_id=record["header"]["id"], version=3, epoch=2, author=device)
     assert _device_put(client, writer, later, 2, None).json() == {"version": 3}
     assert _device_put(client, writer, desk.record(writer, kind, epoch=2, author=device), 0, None).status_code == 403
     legacy = desk.record(writer, kind, epoch=2)
     assert desk.put(writer, legacy, 0).status_code == 200
     desk.ck(writer, 3)
-    primary = desk.record(writer, kind, record_id=legacy["header"]["id"], version=2, epoch=3, author=device)
-    assert _device_put(client, writer, primary, 1, None).status_code == 403
+    # the record a form without an ID means is re-sealed by the same rule
+    again = desk.record(writer, kind, record_id=legacy["header"]["id"], version=2, epoch=3, author=device)
+    assert _device_put(client, writer, again, 1, None).json() == {"version": 2}
     # a reseal names the record's owner
     assert _device_put(client, desk.scene.reader, current, 2, None).status_code == 403
 
@@ -390,14 +477,14 @@ def test_the_measuring_device_renews_a_further_subscription(desk: Desk, kind: st
     response = _device_put(client, writer, renewed, 1, None)
     assert response.json() == {"version": 2}, response.text
     assert _changed(client) == [writer.id]
-    # a stale renewal loses against a newer version; the primary record is never renewed
+    # a stale renewal loses against a newer version; the record a form without an ID means is renewed like every other
     assert _device_put(client, writer, renewed, 1, None).json() == {"version": 2}  # a repeated write: idempotent
     stale = desk.record(writer, kind, record_id=record_id, version=2, author=device)
     assert _device_put(client, writer, stale, 1, None).json()["error"] == "version_conflict"
     legacy = desk.record(writer, kind)
     assert desk.put(writer, legacy, 0).status_code == 200
-    primary = desk.record(writer, kind, record_id=legacy["header"]["id"], version=2, author=device)
-    assert _device_put(client, writer, primary, 1, None).status_code == 403
+    own = desk.record(writer, kind, record_id=legacy["header"]["id"], version=2, author=device)
+    assert _device_put(client, writer, own, 1, None).json() == {"version": 2}
     # once the owner wrote the newest version, a device that no longer measures the owner may not write it; the
     # device that wrote the stored version may (it finishes its renewal)
     by_owner = desk.record(writer, kind, record_id=record_id, version=3)

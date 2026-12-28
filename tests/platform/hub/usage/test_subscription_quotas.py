@@ -1,7 +1,7 @@
 """U-HUB-usage (subscriptions, KOR-69, ADR-090 section 4): `quota` items with `subscription_id` keep the newest reading
-of a further subscription (only from the polling device, never for the primary or a gone record), `GET
-/v1/me/subscriptions` shows each record's reading (the primary one's from the owner's windows) and the device state
-announces `subscriptions.api`."""
+of exactly that record, whichever uses it has (only from the polling device, never for a gone record or another
+owner's), an item without the ID that of the record it means, `GET /v1/me/subscriptions` shows each record's reading
+and the device state announces `subscriptions.api`."""
 
 from __future__ import annotations
 
@@ -43,10 +43,9 @@ def _listed(owner: Actor) -> dict[str, object]:
 
 
 def test_the_device_state_announces_the_subscriptions_api(meter: Meter) -> None:
-    # 11: the test hub has the switch multi_agent on (the renewal of the second program's login, the readings of its
-    # quota, an organization's records by ID and the `account_ref` of either provider, `api_of`)
+    # 12: the test hub has the switch multi_agent on (a person's records of both programs by the same rules, `api_of`)
     assert meter.state(meter.low)["subscriptions"] == {
-        "api": 11,
+        "api": 12,
         "shared": [],
         "duplicates": [],
         "usage_unknown": True,  # `usage.subscription_unknown` (ADR-103 section 1)
@@ -55,13 +54,13 @@ def test_the_device_state_announces_the_subscriptions_api(meter: Meter) -> None:
     }
 
 
-def test_an_owner_with_only_further_subscriptions_is_polled(meter: Meter) -> None:
+def test_an_owner_whose_records_serve_no_own_session_is_polled(meter: Meter) -> None:
     writer = meter.scene.writer
     _further(meter, writer)
     assert meter.poll_owners(meter.low) == [writer.id]
 
 
-def test_a_reading_of_a_further_subscription_is_kept_per_record(meter: Meter) -> None:
+def test_a_reading_is_kept_per_record(meter: Meter) -> None:
     writer = meter.scene.writer
     meter.subscribe(writer)
     first, second = _further(meter, writer), _further(meter, writer)
@@ -82,10 +81,8 @@ def test_a_reading_of_a_further_subscription_is_kept_per_record(meter: Meter) ->
         "unreadable": True,
         "windows": [],
     }
-    # the owner's own windows and limit are untouched
-    assert meter.rows("SELECT count(*) FROM hub.quota_snapshot WHERE owner_id = %s", writer.id) == [(0,)]
-    primary = [key for key, value in readings.items() if key not in (first, second)]
-    assert [readings[key] for key in primary] == [None]
+    # the owner's other record is untouched
+    assert readings[meter.record(writer)] is None
     # an older report than the stored one changes nothing; a newer one replaces it
     assert _reading(meter, writer, first, window("seven_day", 99), fetched=meter.time(-20)) == ("ok", None)
     assert _listed(writer)[first]["windows"] == [window("seven_day", 12.5)]  # type: ignore[index]
@@ -100,30 +97,30 @@ def test_a_reading_of_a_further_subscription_is_kept_per_record(meter: Meter) ->
     assert meter.rows("SELECT count(*) FROM hub.subscription_quota WHERE credential_id = %s", first) == [(0,)]
 
 
-def test_readings_of_the_primary_or_a_gone_record_are_dropped_and_other_devices_refused(meter: Meter) -> None:
+def test_readings_of_a_gone_or_foreign_record_are_dropped_and_other_devices_refused(meter: Meter) -> None:
     writer, reader = meter.scene.writer, meter.scene.reader
     meter.subscribe(writer)
     meter.subscribe(reader)
-    primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
-    assert _reading(meter, writer, primary, window("seven_day", 1)) == ("ok", None)
     assert _reading(meter, writer, new_id(), window("seven_day", 1)) == ("ok", None)
     theirs = _further(meter, reader)
     assert _reading(meter, writer, theirs, window("seven_day", 1)) == ("ok", None)  # not the writer's record
     assert meter.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
-    further = _further(meter, writer)
-    body = {**meter.quota_body(writer.id, window("seven_day", 1)), "subscription_id": further}
-    assert meter.status("quota", body, meter.high) == ("rejected", "forbidden")
+    for record in (meter.record(writer), _further(meter, writer)):
+        body = {**meter.quota_body(writer.id, window("seven_day", 1)), "subscription_id": record}
+        assert meter.status("quota", body, meter.high) == ("rejected", "forbidden")
+        assert meter.status("quota", body, meter.low) == ("ok", None)
+        assert meter.reading(record) == ([("seven_day", 1)], meter.low.id)
 
 
-def test_the_primary_reading_comes_from_the_owners_windows(meter: Meter) -> None:
+def test_a_reading_without_an_id_is_that_of_the_record_it_means(meter: Meter) -> None:
     writer = meter.scene.writer
     meter.subscribe(writer)
-    primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
-    assert _listed(writer) == {primary: None}
+    record, other = meter.record(writer), _further(meter, writer)
+    assert _listed(writer) == {record: None, other: None}
     windows = (window("seven_day", 40), window("five_hour", 90))
     first, second = meter.time(-3), meter.time(-2)
     assert meter.quota(writer.id, *windows, fetched=first) == ("ok", None)
-    assert _listed(writer)[primary] == {
+    assert _listed(writer)[record] == {
         "fetched_at": first,
         "device_id": meter.low.id,
         "unreadable": False,
@@ -131,7 +128,7 @@ def test_the_primary_reading_comes_from_the_owners_windows(meter: Meter) -> None
     }
     gone = {"owner_id": writer.id, "unavailable": True, "fetched_at": second}
     assert meter.status("quota", gone, meter.low) == ("ok", None)
-    assert _listed(writer)[primary] == {
+    assert _listed(writer)[record] == {
         "fetched_at": second,
         "device_id": meter.low.id,
         "unreadable": True,
@@ -139,27 +136,18 @@ def test_the_primary_reading_comes_from_the_owners_windows(meter: Meter) -> None
     }
 
 
-def test_the_primary_reading_names_the_newest_device_only(meter: Meter) -> None:
+def test_a_reading_with_and_without_the_id_is_one_reading_of_the_record(meter: Meter) -> None:
+    """An older runner names no record, a newer one does: the newer fetch wins, whichever form brought it."""
     writer = meter.scene.writer
     meter.subscribe(writer)
-    rows = [
-        ("five_hour", 10.0, meter.low.id, -9),
-        ("seven_day", 20.0, meter.high.id, -4),
-    ]
-    for name, used, device, seconds in rows:
-        meter.execute(
-            'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
-            " VALUES (%s, %s, %s, NULL, %s, %s)",
-            writer.id,
-            name,
-            used,
-            meter.time(seconds),
-            device,
-        )
+    record = meter.record(writer)
+    assert meter.quota(writer.id, window("five_hour", 10), fetched=meter.time(-9)) == ("ok", None)
+    assert _reading(meter, writer, record, window("seven_day", 20), fetched=meter.time(-4)) == ("ok", None)
+    assert meter.quota(writer.id, window("five_hour", 30), fetched=meter.time(-6)) == ("ok", None)
+    assert meter.reading(record) == ([("seven_day", 20)], meter.low.id)
     with meter.hub.pool.connection() as connection:
-        found = store.rows_for(connection, UUID(writer.id), meter.hub.clock())
-    assert found[0]["reading"]["device_id"] == meter.high.id
-    assert [item["window"] for item in found[0]["reading"]["windows"]] == ["seven_day"]
+        [found] = store.rows_for(connection, UUID(writer.id), meter.hub.clock())
+    assert [item["window"] for item in found["reading"]["windows"]] == ["seven_day"]
 
 
 def _states(owner: Actor) -> dict[str, object]:
@@ -171,7 +159,7 @@ def _states(owner: Actor) -> dict[str, object]:
 def test_every_subscription_names_its_state_by_the_rule_of_the_org_summary(meter: Meter) -> None:
     writer = meter.scene.writer
     meter.subscribe(writer)
-    primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
+    unnamed = meter.record(writer)
     used_up, free, unread = _further(meter, writer), _further(meter, writer), _further(meter, writer)
     soon, later = meter.hub.clock() + timedelta(hours=1), meter.hub.clock() + timedelta(days=2)
     assert _states(writer)[used_up] is None  # no reading, no state
@@ -183,15 +171,15 @@ def test_every_subscription_names_its_state_by_the_rule_of_the_org_summary(meter
     assert _reading(meter, writer, free, past, window("seven_day", 40, format_time(later))) == ("ok", None)
     gone = {"owner_id": writer.id, "subscription_id": unread, "unavailable": True, "fetched_at": meter.time(-1)}
     assert meter.status("quota", gone, meter.low) == ("ok", None)
-    # the primary one: by the rule of the summary of the org quotas over its shown windows (both at 100 %, the later
-    # reset)
+    # one read without its ID: by the rule of the summary of the org quotas over its shown windows (both at 100 %, the
+    # later reset)
     windows = (window("five_hour", 100, format_time(soon)), window("seven_day", 100, format_time(later)))
     assert meter.quota(writer.id, *windows, fetched=meter.time(-2)) == ("ok", None)
     states = _states(writer)
     assert states[used_up] == {"usable": False, "binding": "five_hour", "release": format_time(soon)}
     assert states[free] == {"usable": True, "binding": "seven_day", "release": None}
     assert states[unread] == {"usable": True, "binding": None, "release": None}
-    assert states[primary] == {"usable": False, "binding": "seven_day", "release": format_time(later)}
+    assert states[unnamed] == {"usable": False, "binding": "seven_day", "release": format_time(later)}
 
 
 def _fable_states(owner: Actor) -> dict[str, object]:
@@ -205,7 +193,7 @@ def test_every_subscription_names_its_state_for_using_fable_only(meter: Meter) -
     the week of Fable."""
     writer = meter.scene.writer
     meter.subscribe(writer)
-    primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
+    unnamed = meter.record(writer)
     fable_up, free = _further(meter, writer), _further(meter, writer)
     soon, later = meter.hub.clock() + timedelta(hours=1), meter.hub.clock() + timedelta(days=2)
     assert _fable_states(writer)[fable_up] is None  # no reading, no state
@@ -219,49 +207,28 @@ def test_every_subscription_names_its_state_for_using_fable_only(meter: Meter) -
     assert states[fable_up] == {"usable": True, "binding": "seven_day", "release": None}
     assert fables[fable_up] == {"usable": False, "binding": "weekly:Fable", "release": format_time(later)}
     assert fables[free] == {"usable": True, "binding": "weekly:Fable", "release": None}
-    assert fables[primary] == {"usable": True, "binding": "five_hour", "release": None}
+    assert fables[unnamed] == {"usable": True, "binding": "five_hour", "release": None}
 
 
-def test_the_primary_state_comes_from_the_windows_its_reading_shows(meter: Meter) -> None:
-    """With two measuring devices the primary record's state, binding window and release follow the newest device's
-    windows - the ones its reading shows - never a stale row of the older device."""
+def test_the_observed_limit_counts_for_its_record_alone(meter: Meter) -> None:
+    """`limited` of an item (KOR-50) makes the record it names not usable until its end, and no other record of the
+    owner; a report without an ID means the record of the rule."""
     writer = meter.scene.writer
     meter.subscribe(writer)
-    primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
+    record, other = meter.record(writer), _further(meter, writer)
     soon, later = meter.hub.clock() + timedelta(hours=1), meter.hub.clock() + timedelta(days=2)
-
-    def snapshot(*rows: tuple[str, float, object, str, int]) -> None:
-        meter.execute("DELETE FROM hub.quota_snapshot WHERE owner_id = %s", writer.id)
-        for name, used, resets, device, seconds in rows:
-            meter.execute(
-                'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
-                " VALUES (%s, %s, %s, %s, %s, %s)",
-                writer.id,
-                name,
-                used,
-                resets,
-                meter.time(seconds),
-                device,
-            )
-
-    # the older device's week at 90 % does not bind: the newest device's 5 hours at 50 % do
-    snapshot(("seven_day", 90.0, later, meter.low.id, -9), ("five_hour", 50.0, soon, meter.high.id, -4))
-    response = writer.browser.get("/v1/me/subscriptions")
-    assert response.status_code == 200, response.text
-    entry = next(item for item in response.json()["subscriptions"] if item["id"] == primary)
-    assert [item["window"] for item in entry["reading"]["windows"]] == ["five_hour"]
-    assert entry["state"] == {"usable": True, "binding": "five_hour", "release": None}
-    # the older device's used-up 5 hours do not make it "not usable": the shown week reads 10 %
-    snapshot(("five_hour", 100.0, soon, meter.low.id, -9), ("seven_day", 10.0, later, meter.high.id, -4))
-    assert _states(writer)[primary] == {"usable": True, "binding": "seven_day", "release": None}
-    # the latest limit still counts, as in the summary of the org quotas
-    meter.execute(
-        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
-        " VALUES (%s, %s, %s, true, %s, %s)",
-        writer.id,
-        meter.hub.clock(),
-        soon,
-        meter.high.id,
-        meter.time(-1),
-    )
-    assert _states(writer)[primary] == {"usable": False, "binding": "seven_day", "release": format_time(soon)}
+    week = window("seven_day", 10, format_time(later))
+    limited = {"at": meter.time(-1), "until": format_time(soon), "readable": True}
+    for limited_one, free in ((other, record), (record, other)):
+        named = {"subscription_id": other} if limited_one == other else {}
+        body = {**meter.quota_body(writer.id, week, fetched=meter.time(-1)), **named, "limited": limited}
+        assert meter.status("quota", body, meter.low) == ("ok", None)
+        assert _reading(meter, writer, free, week, fetched=meter.time(-1)) == ("ok", None)
+        states = _states(writer)
+        assert states[limited_one] == {"usable": False, "binding": "seven_day", "release": format_time(soon)}
+        assert states[free] == {"usable": True, "binding": "seven_day", "release": None}
+        # a later report of the record without a limit releases it
+        assert _reading(meter, writer, limited_one, week, fetched=meter.time()) == ("ok", None)
+        assert _states(writer)[limited_one] == {"usable": True, "binding": "seven_day", "release": None}
+        meter.hub.clock.advance(5)
+        limited["at"] = meter.time(-1)

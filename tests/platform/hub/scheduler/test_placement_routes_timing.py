@@ -6,9 +6,10 @@ request - `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts` when it creates a
 The estate: the one of `test_runner_version_timing.py` (`DEVICES` online devices assigned to the workgroup, 100,000
 tasks, 500,000 ended and 20,000 resting main sessions), and the writer's own subscription and API key with
 `OWN_LIMITS` refused orders of them over a week and `REFUSALS` refusals of their fetches over the last two hours by
-`REFUSING` devices (the rows the subscription reach of the placement reads, `agent_hub.scheduler.reach`). The writer's
-own subscription of the second program, a primary and `FURTHER` further ones of the organization, whose key every
-device holds, and as many refusals of them stand beside them, and both routes are measured for a task of each program.
+`REFUSING` devices (the rows the subscription reach of the placement reads, `agent_hub.scheduler.reach`). The
+refused orders are kept under a subscription's record ID and the API key's limit key (`agent_hub.models.limits`). The
+writer's own subscription of the second program and `FURTHER` + 1 ones of the organization, whose key every device
+holds, and as many refusals of them stand beside them, and both routes are measured for a task of each program.
 
 Measured at the hub as ADR-1191 section 2 says (`HubTime`), `TRIES` calls each: `POST /v1/tasks` (a new task and its
 main session, placed by the scheduler's worker right after the answer since ADR-2431 decision 9 as amended, #2763),
@@ -64,7 +65,7 @@ STATEMENTS = 25
 OWN_LIMITS = 5_000
 REFUSING = 10
 FURTHER = 200
-"""The further records of the second program's subscription the organization holds."""
+"""The records of the second program's subscription the organization holds beside the first one."""
 REFUSALS = REFUSING * 12 * 120
 """The refusals of the own records by `REFUSING` devices at the incident's rate (12 a minute each) over two hours."""
 _OWN = f"""
@@ -88,12 +89,14 @@ _ACCESS = (
 )
 """Every candidate holds the organization's credential key, runs the second program and opens its further records."""
 _LIMITS = f"""
-WITH d AS (SELECT array_agg(id) AS a FROM hub.device)
+WITH d AS (SELECT array_agg(id) AS a FROM hub.device),
+  u AS (SELECT hub.subscription_unnamed(%(owner)s, 'claude_subscription')::text AS first,
+    hub.subscription_unnamed(%(owner)s, 'openai_subscription')::text AS second)
 INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id, created_at)
-SELECT {V7}, (ARRAY['own:', 'apikey:', 'own:openai:'])[1 + i %% 3] || %(owner)s, 'runner_refused', 'unreadable',
+SELECT {V7}, (ARRAY[u.first, 'apikey:' || %(owner)s, u.second])[1 + i %% 3], 'runner_refused', 'unreadable',
   %(now)s - make_interval(secs => i * 120), %(now)s - make_interval(secs => i * 120) + interval '5 minutes', %(org)s,
   {V7}, d.a[1 + i %% cardinality(d.a)], %(now)s
-FROM d, generate_series(1, %(count)s) i
+FROM d, u, generate_series(1, %(count)s) i
 """
 _REFUSALS = """
 WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM (SELECT id FROM hub.device ORDER BY id LIMIT %(devices)s) x)

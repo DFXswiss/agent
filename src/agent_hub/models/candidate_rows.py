@@ -74,7 +74,7 @@ from agent_hub.subscriptions.shared import (
     FIRST_PROGRAM,
     KINDS,
     ORG_PROGRAM_FAMILIES,
-    RELEASABLE,
+    UNNAMED,
     Release,
     admin_within_bound,
     released_in,
@@ -134,11 +134,11 @@ VERSIONS = ("log_seq", "platform_seq", "uses", "uses_set_at")
 ROWS = (
     "SELECT a.credential_id, a.owner_id, a.named, a.pooled, a.verdict, a.author_key, a.mac,"
     " coalesce(c.version = a.record_version AND c.updated_at = a.record_updated_at AND c.owner_id = a.owner_id"
-    " AND c.kind = ANY(%(kinds)s::text[]) AND "
-    + RELEASABLE.format(c="c")
-    + " AND u.set_at = a.use_set_at AND a.key_id = %(key_id)s, false) AS current, "
+    " AND c.kind = ANY(%(kinds)s::text[]) AND u.set_at = a.use_set_at AND a.key_id = %(key_id)s, false) AS current, "
     + DIGEST.format(c="c")
-    + " AS digest, b.basis, c.kind, c.is_primary, coalesce(q.windows, 'null')::text AS windows, q.unreadable,"
+    + " AS digest, b.basis, c.kind, "
+    + UNNAMED
+    + " AS unnamed, coalesce(q.windows, 'null')::text AS windows, q.unreadable,"
     " q.fetched_at, q.device_id, row_number() OVER (ORDER BY c.updated_at DESC, a.credential_id DESC) AS n"
     " FROM hub.access_candidate a LEFT JOIN hub.credential c ON c.id = a.credential_id"
     " LEFT JOIN hub.subscription_use u ON u.credential_id = a.credential_id"
@@ -147,9 +147,9 @@ ROWS = (
     " WHERE a.org_id = %(org)s AND a.platform = %(platform)s"
 )
 """Each row with whether its record and use are still the versions it was built from under the current key ID
-(`current`), the digest of the record's bytes, its owner's basis, its kind, whether it is its owner's primary one, the
-record's newest reading - its windows as the text of their JSON, which `read` parses for all rows at once - and its
-place in the rule's order of its releases (`n`, newest change first)."""
+(`current`), the digest of the record's bytes, its owner's basis, its kind, whether a form without an ID means it
+(`UNNAMED`), the record's newest reading - its windows as the text of their JSON, which `read` parses for all rows at
+once - and its place in the rule's order of its releases (`n`, newest change first)."""
 COLUMNS = (
     "credential_id",
     "owner_id",
@@ -162,7 +162,7 @@ COLUMNS = (
     "digest",
     "basis",
     "kind",
-    "is_primary",
+    "unnamed",
     "windows",
     "unreadable",
     "fetched_at",
@@ -312,9 +312,9 @@ class Program:
         return ORG_PROGRAM_FAMILIES[self.release.kind]
 
     @property
-    def primary(self) -> bool:
-        """As `shared.Shared.primary`: the primary record of the organization that holds it."""
-        return self.release.primary
+    def unnamed(self) -> bool:
+        """As `shared.Release.unnamed`: the one of the organization a form without a record ID means."""
+        return self.release.unnamed
 
 
 @dataclass(frozen=True)
@@ -512,7 +512,7 @@ def read(
     stored = _stored_list(head, key, mode=mode, org=org)
     # the first column of a candidate is its record: a single row of the versions alone has none
     found = rows if rows[0][HEAD_WIDTH] is not None else []
-    # without the rows of a further program's subscriptions: the kind stands before the primary mark and the reading
+    # without the rows of a further program's subscriptions: the kind stands before `unnamed` and the reading
     first = [row for row in found if row[-6] not in ORG_PROGRAM_FAMILIES]
     order = [row[HEAD_WIDTH] for row in first]
     marks = _needs_sent(connection, order) if needs else set

@@ -1862,6 +1862,17 @@ class Estate:
                 " device_id) VALUES (%s, %s, %s, false, %s, %s)",
                 (self.subscription, writer.id, Jsonb([{"window": "seven_day", "used_percent": 12.0}]), now, device.id),
             ),
+            # its newest observed limit, and that it serves the writer's own sessions (ADR-1882)
+            (
+                "INSERT INTO hub.subscription_limit (credential_id, owner_id, at, readable, device_id, fetched_at)"
+                " VALUES (%s, %s, %s, true, %s, %s)",
+                (self.subscription, writer.id, now, device.id, now),
+            ),
+            (
+                "INSERT INTO hub.subscription_own_use (credential_id, owner_id, kind, since)"
+                " VALUES (%s, %s, 'claude_subscription', %s)",
+                (self.subscription, writer.id, now),
+            ),
             (
                 "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
                 " VALUES (%s, %s, false, %s, %s)",

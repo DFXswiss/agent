@@ -245,6 +245,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # a subscription's rows belong to its owner, a user or (ADR-1892, migration
         # 20261221110000_subscription_transfer) an organization: kind `owner`
         "subscription_quota": (Kept(OWNER, ("credential_id",), watched=("windows", "unreadable")),),
+        "subscription_limit": (Kept(OWNER, ("credential_id",), watched=("until", "readable")),),
+        # what a record serves its owner (ADR-1882, migration 20261227182400_subscription_own_use)
+        "subscription_own_use": (Kept(OWNER, ("credential_id",)),),
         # no bump column: `set_at` is when the release began (no insert is kept, the first update's version keeps it);
         # the writer updates the row only when a value other than `set_at` changed (subscriptions/store.py `set_use`)
         "subscription_use": (Kept(OWNER, ("credential_id",)),),
@@ -1508,6 +1511,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, the cursor of the one-time backfill of the step tables, seeded by its migration and moved by"
             " each step (subscriptions.fill_steps, 20261224093006_subscription_step_fill); not exported, so a restore"
             " keeps the seeded row and the hub fills again",
+        ),
+        "subscription_adoption": (
+            "cursor",
+            "one row, up to when what the previous hub code kept by owner is copied to the subscription records, moved"
+            " by each start of the hub (subscriptions.ownuse.adopt, 20261227182400_subscription_own_use); not exported",
         ),
         "subscription_usage_hour_fill": (
             "cursor",

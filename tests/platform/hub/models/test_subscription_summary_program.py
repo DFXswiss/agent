@@ -5,8 +5,8 @@ subscription login (`openai_subscription`).
 
 While the switch `multi_agent` is on (the test hub's own state) the second program's login is a row of its own
 (`agent_hub.subscriptions.summary.program_rows`, source `program`): by its record's ID, provider its family, with the
-newest reading the hub keeps of it (`quota` with `family`, `hub.subscription_quota`) and the state and block of the
-family's own key (`own:<family>:<owner>`); its figure stays in a line and a group of its own. Switched off it is not
+newest reading the hub keeps of it (`quota` with `family`, `hub.subscription_quota`) and the state and block of
+that record's ID; its figure stays in a line and a group of its own. Switched off it is not
 read and nothing of it shows, also not in the tile.
 
 The answer of the scene with both programs is the shared fixture
@@ -29,7 +29,6 @@ from agent_hub.attention import routes as attention_routes
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, SUBSCRIPTION
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
-from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import routes as subscription_routes
@@ -245,19 +244,17 @@ def test_the_one_list_changes_the_source_of_the_row_and_no_figure(keys: Keys) ->
 
 
 @ONE
-def test_a_block_of_the_familys_key_holds_only_the_second_programs_row_and_asks_its_owner(
-    keys: Keys, one: bool
-) -> None:
-    """A block of `own:<family>:<owner>` (the provider refused the login, `401`/`403`) makes the second program's row
-    not usable without a known end, names its need (a login by its owner, since the block), holds it in the preview of
-    its own line and counts it in the tile - the first program's row stays as it is. A block of the first program's
-    own key never touches the second program's row."""
+def test_a_block_of_the_second_programs_record_holds_its_row_only_and_asks_its_owner(keys: Keys, one: bool) -> None:
+    """A block of the second program's record (the provider refused the login, `401`/`403`) makes the second program's
+    row not usable without a known end, names its need (a login by its owner, since the block), holds it in the preview
+    of its own line and counts it in the tile - the first program's row stays as it is. A block of the first program's
+    record never touches the second program's row."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     _scene(keys)
     clock = keys.hub.clock()
     blocked = clock - timedelta(minutes=3)
-    _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", blocked)
+    _limit(keys, PROGRAM, "blocked", blocked)
     answer = _answer(writer, one)
     rows = _rows(answer)
     refused = {"free_percent": 0.0, "usable": False, "at": None}
@@ -269,8 +266,8 @@ def test_a_block_of_the_familys_key_holds_only_the_second_programs_row_and_asks_
     assert _line(answer, "claude")["held"] == []
     assert answer["owner_requests"] == {"count": 1, "subscriptions": [PROGRAM]}
     assert _requests(writer) == 1
-    # the first program's own key blocked as well: each row by its own key
-    _limit(keys, limits.own_key(writer.id), "blocked", blocked)
+    # the first program's record blocked as well: each row by its own record
+    _limit(keys, PRIMARY, "blocked", blocked)
     answer = _answer(writer, one)
     assert _line(answer, "claude")["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
     assert _line(answer, FAMILY)["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [PROGRAM]}]
@@ -359,8 +356,7 @@ def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(
     assert shown() is None
     assert (_answer(writer, one)["owner_requests"]["count"], _requests(writer)) == (0, 0)
     since = report(10, wanted)
-    own = limits.own_key(writer.id, FAMILY) if record == PROGRAM else limits.own_key(writer.id)
-    _limit(keys, own, "blocked", keys.hub.clock() - timedelta(minutes=3))
+    _limit(keys, record, "blocked", keys.hub.clock() - timedelta(minutes=3))
     assert shown() == {**wanted, "since": since}
     assert (_answer(writer, one)["owner_requests"], _requests(writer)) == (asked, 1)
 
@@ -429,7 +425,7 @@ def test_a_record_of_the_second_program_that_does_not_verify_is_in_no_figure_and
     meter = keys.bill.meter
     writer = meter.scene.writer
     _scene(keys, forged=True)
-    _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", keys.hub.clock() - timedelta(minutes=3))
+    _limit(keys, PROGRAM, "blocked", keys.hub.clock() - timedelta(minutes=3))
     answer = _answer(writer, one)
     for variant in ("general", "fable"):
         program = _rows(answer, variant)[PROGRAM]
@@ -487,7 +483,7 @@ def test_with_multi_agent_off_nothing_of_the_second_program_shows(
     meter = keys.bill.meter
     writer = meter.scene.writer
     _scene(keys)
-    _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", keys.hub.clock())
+    _limit(keys, PROGRAM, "blocked", keys.hub.clock())
     monkeypatch.setattr(subscription_routes, "MULTI_AGENT", OFF)
     monkeypatch.setattr(attention_routes, "MULTI_AGENT", OFF)
     answer = _answer(writer, one)

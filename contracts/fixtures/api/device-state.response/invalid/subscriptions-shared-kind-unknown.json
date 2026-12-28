@@ -27,7 +27,7 @@
   "platform_budget": null,
   "hub_time": "2026-12-21T12:00:00.000Z",
   "subscriptions": {
-    "api": 11,
+    "api": 12,
     "shared": [
       {
         "subscription_id": "01930060-0000-7000-8000-000000000060",

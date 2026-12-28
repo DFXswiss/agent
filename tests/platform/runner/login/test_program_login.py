@@ -20,8 +20,8 @@ from typing import Any
 
 import pytest
 
-from agent_runner.credentials import program_records
-from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.credentials import program_records, subscriptions
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.login import program_login
 from agent_runner.login.relay import LoginOptions
 from agent_runner.quota import after_login
@@ -134,7 +134,7 @@ class Flow:
 
 
 named: list[str | None] = []
-"""The record ID of each stored login (`stored`), None for the primary record."""
+"""The record ID of each stored login (`stored`), None for the one a login without an ID means."""
 
 
 @pytest.fixture
@@ -326,6 +326,24 @@ def test_a_central_executor_runs_the_login_itself_and_stores_under_ck(
 FURTHER = "01a269d0-0000-7000-8000-0000000000f1"
 
 
+def held_by(monkeypatch: pytest.MonkeyPatch, answer: str | Exception | None, *, org: bool = False) -> None:
+    """The request of a person (or of an organization, `org`), and what the hub says of the record it names: its owner,
+    None (no such record) or a failure."""
+
+    async def is_org(_context: Any, _owner: str) -> bool:
+        return org
+
+    async def fetch(_context: Any, record_id: str, kind: str) -> Any:
+        assert (record_id, kind, org) == (FURTHER, program_records.KIND, False)
+        if isinstance(answer, Exception):
+            raise answer
+        return None if answer is None else SimpleNamespace(owner=answer)
+
+    monkeypatch.setattr(program_records, "is_org", is_org)
+    monkeypatch.setattr(subscriptions, "fetch", fetch)
+
+
+@pytest.mark.parametrize("org", [False, True])
 @pytest.mark.parametrize(
     ("extra", "expected"),
     [
@@ -338,12 +356,15 @@ FURTHER = "01a269d0-0000-7000-8000-0000000000f1"
 def test_a_login_is_stored_as_the_named_record(
     tmp_path: Path,
     stored: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
     extra: dict[str, Any],
     expected: tuple[str | None, dict[str, Any]],
+    org: bool,
 ) -> None:
     """ADR-1882 as amended on 2026-12-24 and 2026-12-27: `subscription_id`, `name` and `note` of a request, a person's
-    and an organization's alike (nothing asks whose it is); without `subscription_id` the login is the primary
-    record's, as before. `expected`: the record and its fields."""
+    and an organization's alike; an ID the hub does not know is a new record; without `subscription_id` the login is
+    that of the record a login without an ID means. `expected`: the record and its fields."""
+    held_by(monkeypatch, None, org=org)
     flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), {"kind": "openai_subscription", **extra})
     run(flow)
     assert flow.answers[-1] == ({"step": "done"}, True)
@@ -374,6 +395,39 @@ def test_any_other_body_fails_before_the_program_starts(tmp_path: Path, stored: 
     assert flow.answers == [({"step": "failed", "code": "upstream_error"}, True)]
     assert stored == []
     assert not (tmp_path / "tmp").exists()  # the program never started
+
+
+def test_a_persons_login_is_stored_as_the_own_record_it_names(
+    tmp_path: Path, stored: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every subscription is an equal record with its own ID (ADR-1882, amendment of 2026-12-27), a person's too."""
+    held_by(monkeypatch, "user-1")
+    body = {"kind": "openai_subscription", "subscription_id": FURTHER}
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), body)
+    run(flow)
+    assert flow.answers[-1] == ({"step": "done"}, True)
+    assert (named, [item[0] for item in stored]) == ([FURTHER], ["user-1"])
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        ("user-2", "upstream_error"),
+        (RecordRefused("header_invalid"), "upstream_error"),
+        (HubRefusal(403, "forbidden"), "upstream_error"),
+        (HubTransportError("hub_unreachable"), "upstream_unreachable"),
+    ],
+)
+def test_a_persons_login_of_anothers_or_an_unread_record_fails_before_the_program_starts(
+    tmp_path: Path, stored: list[Any], monkeypatch: pytest.MonkeyPatch, answer: str | Exception | None, code: str
+) -> None:
+    held_by(monkeypatch, answer)
+    body = {"kind": "openai_subscription", "subscription_id": FURTHER}
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), body)
+    run(flow)
+    assert flow.answers == [({"step": "failed", "code": code}, True)]
+    assert stored == []
+    assert not (tmp_path / "tmp").exists()
 
 
 def test_the_prompt_is_read_below_its_labels() -> None:

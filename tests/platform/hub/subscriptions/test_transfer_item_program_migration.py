@@ -36,7 +36,7 @@ KINDS = "SELECT credential_id::text, further, further_kind FROM hub.subscription
 COUNT_BEFORE = (
     "SELECT count(*) FROM hub.subscription_transfer_item WHERE to_owner = %s AND state = 'pending' AND further"
 )
-"""`orgowned._PENDING_FURTHER` of the hub code from before."""
+"""The bound of a start in the hub code from before."""
 
 
 def _id(number: int) -> str:
@@ -96,13 +96,15 @@ def test_it_names_the_first_program_for_every_marked_item_and_the_previous_code_
         kept = [(_id(1), True, FIRST), (_id(2), False, None), (_id(3), False, None)]
         assert writer.execute(KINDS).fetchall() == kept
         _record(writer, 4, PERSON, FIRST, primary=False)
+        # the first one is the record a form without an ID means, which carries the mark during this release
+        _record(writer, 6, ORG, SECOND, primary=False)
         _record(writer, 5, ORG, SECOND, primary=False)
         _item(writer, 4)
         _item(writer, 5)
         assert writer.execute(KINDS).fetchall() == [*kept, (_id(4), True, FIRST), (_id(5), True, SECOND)]
         assert writer.execute(COUNT_BEFORE, (ORG,)).fetchall() == [(3,)]
         for kind, count in ((FIRST, 2), (SECOND, 1)):
-            assert writer.execute(orgowned._PENDING_FURTHER, (ORG, kind)).fetchall() == [(count,)]
+            assert writer.execute(orgowned._PENDING_OF, (ORG, kind)).fetchall() == [(count,)]
 
 
 @pytest.mark.parametrize(("further", "kind"), [(False, FIRST), (True, "github")])

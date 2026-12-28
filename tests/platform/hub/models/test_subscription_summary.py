@@ -20,7 +20,6 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -270,7 +269,7 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     assert {item["key"] for item in general["orders"]["least_free"] if item["rank"] == 0} == {POOL, "operator:seat-b"}
     assert general["history"]["step"] == 1800
     assert len(general["history"]["x"]) == 3
-    # with Fable the week of Fable binds the primary record
+    # with Fable the week of Fable binds the writer's own record
     fable = {item["key"]: item for item in answer["fable"]["subscriptions"]}
     assert fable[PRIMARY]["figure"]["free_percent"] == 60 * 20 / 100
     assert [item["mark"] for item in general["preview"]["lines"][0]["milestones"]] == [50, 75, 100]
@@ -315,11 +314,11 @@ def test_a_subscription_the_provider_refused_is_named_apart_in_the_preview(keys:
     assert preview()["held"] == []
     limit(POOL, "exhausted", clock + timedelta(hours=3))
     assert preview()["held"] == []
-    # refused: the pool's further record (not the primary one) by its own record ID, named by its key
+    # refused: the pool's record by its own record ID, named by its key
     limit(POOL, "blocked", None)
     assert preview()["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [POOL]}]
-    # and the writer's own subscription (the primary record) by the owner's key, in the order of the rows
-    limit(f"own:{writer.id}", "blocked", None)
+    # and the subscription of the writer's own sessions by its record ID as well, in the order of the rows
+    limit(PRIMARY, "blocked", None)
     found = preview()
     assert found["held"] == [{"reason": "blocked", "count": 2, "subscriptions": [POOL, PRIMARY]}]
     # a page names the first `limit` of them, with the number of all
@@ -387,12 +386,12 @@ def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) ->
     clock = meter.hub.clock()
     assert list(_needs(writer).values()) == [None] * 6
     assert (_requests(writer), _held(writer, query)) == (0, [])
-    # two blocks of the pool's record made while it has version 1, and one of the primary record; a deferral and a
+    # two blocks of the pool's record made while it has version 1, and one of the writer's own record; a deferral and a
     # block that ended name nothing
     first, second, own = (clock - timedelta(minutes=minutes) for minutes in (10, 5, 3))
     _limit(keys, POOL, "blocked", second, identity="1")
     _limit(keys, POOL, "blocked", first, identity="1")
-    _limit(keys, f"own:{writer.id}", "blocked", own)
+    _limit(keys, PRIMARY, "blocked", own)
     _limit(keys, VIEW, "deferred", first, clock + timedelta(minutes=5))
     _limit(keys, NAMED, "blocked", first, identity="0")
     refused = {"cause": "provider_refused", "blocker": "manual"}
@@ -421,9 +420,9 @@ def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) ->
     meter.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", POOL)
     assert _needs(writer)[POOL] == {"cause": "unreadable", "blocker": "manual", "since": unread}
     assert _held(writer, query) == [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
-    # the primary record's block ends when its owner stores it again (`limits.renewed`); nothing was stored
+    # the own record's block ends when its owner stores it again (`limits.renewed`); nothing was stored
     with keys.hub.pool.connection() as connection, connection.transaction():
-        limits.renewed(connection, UUID(writer.id), keys.hub.clock())
+        limits.renewed(connection, PRIMARY, keys.hub.clock())
     assert _needs(writer)[PRIMARY] is None
     assert (_requests(writer), _held(writer, query)) == (1, [])
     assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(0,)]

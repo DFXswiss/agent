@@ -262,7 +262,7 @@
 - where: `src/agent_runner/credentials/subscriptions.py` `store_login` (294), `KEPT` (60)
 - names: `agent_runner.credentials.subscriptions:store_login`, `agent_runner.credentials.subscriptions:KEPT`, `agent_runner.credentials.subscriptions:_put`
 - kind: policy-check, retry-policy
-- decides: which body fields survive a re-login, that the primary record and another owner's record are refused, and up to three attempts.
+- decides: which body fields survive a re-login, that another owner's record is refused, that the second program's record a form without an ID means is logged in through that form, and up to three attempts.
 - inputs: the current record body, the login's fields.
 - hub knows today: the outcome (a new version); the body is opaque to it.
 - two devices differ: a release with another `KEPT` list drops the `use` or the mailbox of a subscription at re-login; the pool then loses or gains a subscription.
@@ -275,7 +275,7 @@
 - where: `src/agent_runner/credentials/subscriptions.py` `reseal` (328)
 - names: `agent_runner.credentials.subscriptions:reseal`, `agent_runner.credentials.subscriptions:seal`
 - kind: choose, schedule
-- decides: that a further subscription under an older epoch is written again under the newest epoch this device holds.
+- decides: that a subscription under an older epoch is written again under the newest epoch this device holds.
 - inputs: the record's epoch, `newest_held`.
 - hub knows today: the outcome (version + 1).
 - two devices differ: two devices re-seal the same record concurrently; one loses with `version_conflict` and tries again next round.

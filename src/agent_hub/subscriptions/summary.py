@@ -27,9 +27,9 @@ organization's share; `agent_hub.subscriptions.shared.usable_by`, the scope of `
 every one, ADR-788): source `shared`, by its ID, category `workspace`, its newest reading and the hub's states by the
 rule of a further subscription - figures only, never its owner, its name or the measuring device.
 
-A record's category is that of its use (`workspace`: the primary record, a record whose mirrored use -
-`subscription_use`, ADR-090 section 3 - names the pool or an organization, a record that does not verify; `view`:
-measure only); a token file is `workspace` (the pool uses it). Every subscription is one of Claude (`PROVIDER`),
+A record's category is that of its use (`workspace`: a record that serves the caller's own sessions, a record whose
+mirrored use - `subscription_use`, ADR-090 section 3 - names the pool or an organization, a record that does not verify;
+`view`: measure only); a token file is `workspace` (the pool uses it). Every subscription is one of Claude (`PROVIDER`),
 except the one below.
 
 While the switch `multi_agent` is on (`agent_hub.features`, the route decides) the caller's own subscription login of
@@ -1213,13 +1213,14 @@ def _records(
     keys = {str(identity.id): access_keys(identity) for identity in stored}
     if active is None:
         active = limits.active(connection, (key for found in keys.values() for key in found), now)
+    serving = {str(identity.id) for identity in stored if identity.own_use}
     rows = []
     for item in rows_for(connection, user, now, stored, held=active) if listed is None else listed:
         record = item["id"]
         held = limits.state([limit for key in keys[record] for limit in active.get(key, [])])
         verdict = verdicts.get(record, UNVERIFIABLE)
         known = verdict == VERIFIED
-        workspace = item["primary"] or record in shared or not known
+        workspace = record in serving or record in shared or not known
         rows.append(
             Row(
                 key=record,
@@ -1250,12 +1251,6 @@ PROGRAM = "program"
 """The source of the owner's own subscription login of the second agent program (`program_rows`)."""
 
 
-def _program_key(user: UUID, item: FamilyRecord) -> str:
-    """The key the hub keeps the limits of a login of a further program under: a further one's its record ID, as the
-    first program's (`store.access_keys`), the primary one's the family's own key."""
-    return limits.own_key(user, item.family) if item.identity.primary else str(item.identity.id)
-
-
 def _own_uses(connection: Connection, user: UUID) -> set[str]:
     """The user's subscription records a use releases to somebody (`hub.subscription_use`), by ID."""
     query = "SELECT credential_id FROM hub.subscription_use WHERE owner_id = %s"
@@ -1274,30 +1269,29 @@ def program_rows(
     """The rows of the caller's own subscription logins of the second agent program, while the switch `multi_agent`
     is on (the caller of `read` decides; module docstring): one per record (`store.family_records`, each with the newest
     reading the hub keeps of it in `subscription_quota`), by the record's ID, provider its family, category `workspace`
-    for the primary one and for one its use releases, else `view`, as the first program's records. Its state is the rule
-    of a further subscription over that reading with the limit the hub keeps under its key (`_program_key`: the record's
-    ID, the primary one's the family's own key `own:<family>:<owner>`; `quotas.further_state`, the state the family's
-    own step of the decision reads, `agent_hub.models.access.program_step`), so a block of it is the block of that key;
-    its need is `store.need_of` of its stored need (the measuring device's), that block and reading, and it asks the
-    caller to act as an own record does. Its verdict is the one rule of the first program's own record
-    (`verdict_rule.verdicts`, `platform` the verified platform state): the record is sealed under the owner's `CK` like
-    the first program's (`agent_hub.crypto.credential.KINDS`), so its stored header, author key, signature and `CK`
-    epoch are checked the same way; one that does not verify is `unverifiable` - no state, no need, in no figure and
-    never usable, as `_records` treats such a record. One read of the records, one of the verdicts, one of the limits,
-    one of the uses when there is a further one; `found` and `active`: the records and the limits that hold for their
-    keys, when the caller read them already (`read`)."""
+    for one that serves the caller's own sessions (`own_use`) and for one its use releases, else `view`, as the first
+    program's records. Its state is the rule of `quotas.further_state` over that reading with the limit the hub keeps of
+    the record, the state the family's own step of the decision reads (`agent_hub.models.access.program_step`), so a
+    block of it is the block of that record; its need is `store.need_of` of its stored need (the measuring device's),
+    that block and reading, and it asks the caller to act as an own record does. Its verdict is the one rule of the
+    first program's own record (`verdict_rule.verdicts`, `platform` the verified platform state): the record is sealed
+    under the owner's `CK` like the first program's (`agent_hub.crypto.credential.KINDS`), so its stored header, author
+    key, signature and `CK` epoch are checked the same way; one that does not verify is `unverifiable` - no state, no
+    need, in no figure and never usable, as `_records` treats such a record. One read of the records, one of the
+    verdicts, one of the limits, one of the uses when a record does not serve the caller's own sessions; `found` and
+    `active`: the records and the limits that hold for their keys, when the caller read them already (`read`)."""
     found = family_records(connection, user) if found is None else found
     if not found:
         return []
     verdicts = verdict_rule.verdicts(connection, user, [item.identity for item in found], platform)
-    keys = {item.identity.id: _program_key(user, item) for item in found}
-    released = _own_uses(connection, user) if any(not item.identity.primary for item in found) else set()
-    active = limits.active(connection, list(keys.values()), now) if active is None else active
+    released = _own_uses(connection, user) if any(not item.identity.own_use for item in found) else set()
+    if active is None:
+        active = limits.active(connection, [str(item.identity.id) for item in found], now)
     rows = []
     for item in found:
         verdict = verdicts.get(item.identity.id, UNVERIFIABLE)
         known = verdict == VERIFIED
-        held = active.get(keys[item.identity.id], [])
+        held = active.get(str(item.identity.id), [])
         limit = limits.state(held)
         windows = None if item.reading is None else item.reading["windows"]
         wanted = need_of(item.need, item.reading, blocked_since(held)) if known else None
@@ -1305,7 +1299,7 @@ def program_rows(
             Row(
                 key=str(item.identity.id),
                 source=PROGRAM,
-                category=WORKSPACE if item.identity.primary or str(item.identity.id) in released else VIEW,
+                category=WORKSPACE if item.identity.own_use or str(item.identity.id) in released else VIEW,
                 verdict=verdict,
                 reading=reading_of(item.reading),
                 usage=usage_of(further_state(windows, now, limit)) if known else None,
@@ -1684,7 +1678,7 @@ def read(
         [
             *(key for identity in stored for key in access_keys(identity)),
             *(str(shared.id) for shared in usable),
-            *(_program_key(user, login) for login in logins),
+            *(str(login.identity.id) for login in logins),
         ],
         now,
     )
@@ -1811,10 +1805,10 @@ def org_rows(
     """The rows of the subscriptions the sessions of `org` may use (module docstring): the token files while the
     verified platform log grants it the operator's subscriptions, then the further subscriptions of either program the
     one rule releases for it and the decision can give a session (`Release.orderable`) - the order of the rows of a
-    viewer without own records (`subscription_rows`), so both sum alike -, each with the limits of every key it is kept
-    under (`limits.states_of`). `devices`: only the subscriptions whose owner's records one of these devices opens
-    (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
-    session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the
+    viewer without own records (`subscription_rows`), so both sum alike. `devices`: only the subscriptions whose
+    owner's records one of these devices opens (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of
+    `eligible_owners`, which the decision of a session's access applies, `agent_hub.models.access._shared`, in one
+    statement for every device) - the
     subscriptions the sessions on these devices may actually run on; None: all of them. For an admin's private
     organization while the switch `admin_private_accesses` is on (`admin`, ADR-1907) also those of the organizations
     its sessions are served for (`shared.admin_orgs_of`), as they are placed on them; never the other way."""
@@ -1829,18 +1823,15 @@ def org_rows(
         from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415
 
         opened = eligible_owners_of(connection, devices, {str(item.owner) for item in usable})
-        # a further record of a further program needs a device that keeps those records by ID as well (ADR-1882)
-        by_id = {item.id for item in usable if item.kind not in FIRST_PROGRAM and not item.primary}
+        # a record of a further program a form without an ID does not mean needs a device that keeps those records by ID
+        # as well (ADR-1882)
+        by_id = {item.id for item in usable if item.kind not in FIRST_PROGRAM and not item.unnamed}
         holders = {str(item.owner) for item in usable if item.id in by_id}
         keeping = eligible_owners_of(connection, records_devices(connection, devices), holders) if holders else set()
         usable = [item for item in usable if UUID(str(item.owner)) in (keeping if item.id in by_id else opened)]
-    keys = {str(item.id): [str(item.id)] for item in usable}
-    for item in usable:
-        if item.primary:
-            keys[str(item.id)].append(limits.own_key(item.owner, provider_of(item.kind)))
     granted = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
     files = [file_row(entry) for entry in _files(connection, granted, now)]
-    return [*files, *shared_rows(connection, usable, now, platform, held=limits.states_of(connection, keys, now))]
+    return [*files, *shared_rows(connection, usable, now, platform)]
 
 
 def org_figure(rows: Sequence[Row], now: datetime, *, fable: bool, provider: str = PROVIDER) -> OrgFigure | None:

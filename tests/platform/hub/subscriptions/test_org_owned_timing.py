@@ -445,7 +445,7 @@ def test_the_start_of_a_further_subscription_reads_only_the_outstanding_ones(
 ) -> None:
     """Second review of #2302, finding 7: with `NOT_COUNTING` pending items towards the organization that count
     nothing, the start of a job of one further subscription stays within 100 ms, and its count
-    (`orgowned._PENDING_FURTHER`) reads the partial index of the pending items of further subscriptions - one entry,
+    (`orgowned._PENDING_OF`) reads the partial index of the pending items of further subscriptions - one entry,
     the new item, not the history."""
     from agent_hub.subscriptions import orgowned  # noqa: PLC0415
 
@@ -479,9 +479,9 @@ def test_the_start_of_a_further_subscription_reads_only_the_outstanding_ones(
     bound = (UUID(studio.org), KIND)
     with studio.hub.pool.connection() as connection:
         started = time.perf_counter()
-        [(pending,)] = connection.execute(orgowned._PENDING_FURTHER, bound).fetchall()
-        figures["statement orgowned._PENDING_FURTHER"] = time.perf_counter() - started
-        plan = connection.execute("EXPLAIN (FORMAT JSON) " + orgowned._PENDING_FURTHER, bound).fetchone()
+        [(pending,)] = connection.execute(orgowned._PENDING_OF, bound).fetchall()
+        figures["statement orgowned._PENDING_OF"] = time.perf_counter() - started
+        plan = connection.execute("EXPLAIN (FORMAT JSON) " + orgowned._PENDING_OF, bound).fetchone()
     assert pending == 1
     assert plan is not None
     assert "subscription_transfer_item_further_kind_pending" in str(plan[0])

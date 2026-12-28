@@ -68,12 +68,11 @@ class Value:
         )
 
     def subscription(self, created: datetime, owner: Actor | None = None, kind: str = "claude_subscription") -> str:
-        """A further record of `owner` (default `writer`), created at `created`; of the second program the person's
-        primary one."""
+        """A record of `owner` (default `writer`) without a use, created at `created`."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s)",
+            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, false)",
             record,
             (owner or self.scene.writer).id,
             kind,
@@ -81,7 +80,6 @@ class Value:
             secrets.token_bytes(64),
             created,
             created,
-            kind == "openai_subscription",
         )
         return record
 
@@ -92,6 +90,14 @@ class Value:
             " SELECT id, owner_id, %s, %s::jsonb, updated_at FROM hub.credential WHERE id = %s",
             pool,
             json.dumps(list(orgs)),
+            record,
+        )
+
+    def own(self, record: str) -> None:
+        """The record serves its owner's own sessions."""
+        self.costs.execute(
+            "INSERT INTO hub.subscription_own_use (credential_id, owner_id, kind, since)"
+            " SELECT id, owner_id, kind, created_at FROM hub.credential WHERE id = %s",
             record,
         )
 
@@ -139,9 +145,9 @@ class Value:
         )
 
     def record(self, kind: str, created: datetime, owner: Actor | None = None, *, primary: bool = True) -> str:
-        """A subscription record of `kind`, created at `created`, in a form both kinds have: a further one of the
-        organization (counted by the ownership), or the primary one of `owner` (counted while it served), without
-        `primary` a further one (counted by its use)."""
+        """A subscription record of `kind`, created at `created`, in a form both kinds have: one of the organization
+        (counted by the ownership), or one that serves the own sessions of `owner` (counted while it served), without
+        `primary` one that serves none of them (counted by its use)."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"

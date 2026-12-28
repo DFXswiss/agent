@@ -60,14 +60,14 @@ STORED = (
 )
 CREATOR = (
     "SELECT COALESCE((SELECT u.model_access FROM hub.user_settings u WHERE u.user_id = %(user)s), 'auto'),"
-    " EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = %(user)s AND c.kind = 'claude_subscription'"
-    " AND c.is_primary),"
+    " EXISTS (SELECT 1 FROM hub.subscription_own_use o WHERE o.owner_id = %(user)s"
+    " AND o.kind = 'claude_subscription'),"
     " EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = %(user)s AND c.kind = 'anthropic_api_key'"
     " AND c.is_primary),"
     " EXISTS (SELECT 1 FROM hub.dfx_key k WHERE k.org_id = %(org)s AND k.revoked_at IS NULL)"
 )
-"""The facts of the creator's current access (module docstring): the preference, an own subscription record, an own
-API key record, and a live DFX key of the organization."""
+"""The facts of the creator's current access (module docstring): the preference, a subscription for the creator's own
+sessions, an own API key record, and a live DFX key of the organization."""
 
 
 def of(connection: Connection, wg: UUID) -> tuple[Combination | None, str | None]:

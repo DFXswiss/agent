@@ -250,6 +250,28 @@ def test_without_a_mailbox_nothing_starts_and_the_single_mailbox_of_the_owner_co
     run(store_dsn, body, monkeypatch, tmp_path)
 
 
+def test_the_single_mailbox_counts_for_an_own_login_only_when_the_record_names_its_address(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A login that serves its owner's own sessions may be of any account: without an address nothing says that the
+    owner's mailbox is of that account."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        store_record(env, "mailbox", MAILBOX)
+        unknown = record(hub, email=None, own_sessions=True)
+        assert await unattended.mailbox_of(env.context, unknown) is None
+        assert await unattended.login(env.context, unknown) == unattended.MAILBOX_MISSING
+        assert world.started == []
+        named = await unattended.mailbox_of(env.context, record(hub, own_sessions=True))
+        assert named is not None
+        assert named.email == "team@example.test"
+        kept = await unattended.mailbox_of(env.context, record(hub, email=None, own_sessions=True, mailbox=MAILBOX))
+        assert kept is not None
+        assert kept.email == MAILBOX["email"]
+
+    run(store_dsn, body, monkeypatch, tmp_path)
+
+
 def test_every_other_failure_is_login_failed(store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
         item = record(hub, mailbox=MAILBOX)

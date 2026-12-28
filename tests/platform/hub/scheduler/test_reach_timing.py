@@ -12,8 +12,8 @@ week - half of them `runner.inbound_rejected` of those records, half other rows 
 records over a week; every device connected before that week, so every refusal counts as one of its current runner. The
 writer also holds an own subscription and an own API key, with `OWN_LIMITS` refused orders of them over a week and the
 refusals of their fetches by the refusing devices at the incident's rate (`reach._OWN_REFUSED`, measured on its own).
-The second program's subscriptions stand at the same volume (`_program`): the organization holds `RECORDS` further
-records and a primary one, every device holds its credential key and opens further records, the writer holds an own one,
+The second program's subscriptions stand at the same volume (`_program`): the organization holds `RECORDS` + 1
+records, every device holds its credential key and opens further records, the writer holds an own one,
 and each kind of refusal is there as often as for the first program; every figure of the reach is taken for both.
 Measured (the slowest of `TRIES` calls each): the start failures of every candidate (`health.failures` with the
 devices), of every device (the textfile, `health.failures` without), the owners each candidate opens
@@ -28,7 +28,7 @@ Measured as well: the rule per device (`shared.admin_orgs_by_device`, one statem
 count of the volume bound), what such a session may run on by device (`reach.subscriptions`), the devices that
 open none of it (`reach.lacking`) and the whole check with the switch on (`load.with_reach`). Its rows are seeded after
 the figures above are taken, so those keep timing the estate they always timed. Each admin organization also holds one
-further record of the second program's subscription and every candidate opens such records (`model.program_records`),
+record of the second program's subscription and every candidate opens such records (`model.program_records`),
 so a task pinned to it reads them as well (`reach._records`, Review 2 of #2397 at 008f614); the releases and
 those records are the volume bound together."""
 
@@ -166,8 +166,8 @@ SELECT {V7}, %(owner)s, k, 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'hex'
   %(now)s - interval '1 day', true, %(owner_kind)s
 FROM unnest(%(kinds)s::text[]) k
 """
-"""The primary records of an owner: the writer's own subscription and API key (Review 1 of #1992 at
-a5bd2696: `reach._OWN_REFUSED` reads them), and those of the second program."""
+"""The writer's own records: the subscription and API key of the first program (Review 1 of #1992 at
+a5bd2696: `reach._OWN_REFUSED` reads them), and the subscription of the second one."""
 OWN_LIMITS = 5_000
 """Refused orders of the writer's own subscription and API key over a week, spread over the devices."""
 _OWN_LIMITS = f"""
@@ -191,8 +191,8 @@ SELECT %(head)s + i,
   encode(sha256(convert_to((%(head)s + i)::text, 'UTF8')), 'hex')
 FROM d, generate_series(1, %(count)s) i
 """
-"""The refusals of primary records (`<owner>:<kind>`) by the refusing devices at the incident's rate over the last two
-hours."""
+"""The refusals of records fetched by owner (`<owner>:<kind>`) by the refusing devices at the incident's rate over the
+last two hours."""
 _KEY = """
 INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)
 SELECT 'cred', %(org)s, 1, w.device_id, '\\x00', %(admin)s, decode(repeat('00', 64), 'hex'), %(now)s
@@ -206,7 +206,7 @@ ON CONFLICT DO NOTHING
 ADMIN_ORGS = 3
 """#2397: the organizations the writer is an active admin of beside its private organization (`_admin_private`)."""
 ADMIN_RELEASED = (shared.ADMIN_PRIVATE_LIMIT - ADMIN_ORGS) // ADMIN_ORGS
-"""Further subscriptions of the writer released for each of them: with the one further record of the second program
+"""Further subscriptions of the writer released for each of them: with the one record of the second program
 each of them holds (`_ADMIN_PROGRAM`) together the volume bound (`shared.ADMIN_PRIVATE_LIMIT`), the most a private
 organization that is not withheld reaches."""
 PROGRAM_KIND = PROGRAM.credential_kind
@@ -252,9 +252,16 @@ INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct,
 SELECT {V7}, o, %(program)s, 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'hex'), %(now)s - interval '1 day', 'org',
   %(now)s - interval '1 day', false FROM unnest(%(admin)s::uuid[]) o
 """
-"""One further record of the second program's subscription per admin organization (ADR-1882): what the placement
-counts on a device whose runner opens such records (`reach._records`, Review 2 of #2397 at 008f614)."""
-SEEDED_HERE = (*SEEDED, "hub.access_decision", "hub.credential", "hub.audit", "hub.access_limit")
+"""One record of the second program's subscription per admin organization (ADR-1882): what the placement
+counts on a device that acts there (`reach._records`, Review 2 of #2397 at 008f614)."""
+SEEDED_HERE = (
+    *SEEDED,
+    "hub.access_decision",
+    "hub.credential",
+    "hub.subscription_own_use",
+    "hub.audit",
+    "hub.access_limit",
+)
 ADMIN_SEEDED = (
     "hub.org",
     "hub.org_member",
@@ -262,6 +269,7 @@ ADMIN_SEEDED = (
     "hub.wg",
     "hub.wg_device",
     "hub.credential",
+    "hub.subscription_own_use",
     "hub.subscription_use",
 )
 """The tables `_admin_private` writes to, analysed before its figures are taken."""
@@ -299,12 +307,21 @@ def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -
         # the writer's own records and their refusals (`reach._OWN_REFUSED`)
         kinds = [reach.OWN_SUBSCRIPTION, reach.OWN_API_KEY]
         owner.execute(_OWN_RECORDS, {**values, "kinds": kinds, "owner_kind": "user"})
-        keys = [limits.own_key(desk.scene.writer.id), limits.own_api_key(desk.scene.writer.id)]
+        writer = desk.scene.writer.id
+        keys = [_unnamed(owner, writer, reach.OWN_SUBSCRIPTION), limits.own_api_key(writer)]
         owner.execute(_OWN_LIMITS, {**values, "org": desk.org, "count": OWN_LIMITS, "keys": keys})
         targets = [f"{desk.scene.writer.id}:{kind}" for kind in kinds]
         _burst(owner, _OWN_AUDIT, {**values, "at": head["at"], "targets": targets})
         _program(desk, owner, {**values, "at": head["at"]})
         owner.execute("ANALYZE hub.session, hub.access_decision, hub.credential, hub.audit, hub.access_limit")
+
+
+def _unnamed(owner: psycopg.Connection[Any], holder: str, kind: str) -> str:
+    """The holder's first own record of `kind` (`hub.subscription_unnamed`), whose ID its limits are kept under."""
+    row = owner.execute("SELECT hub.subscription_unnamed(%s::uuid, %s)::text", (holder, kind)).fetchone()
+    assert row is not None
+    assert row[0] is not None
+    return str(row[0])
 
 
 def _burst(owner: psycopg.Connection[Any], statement: str, values: dict[str, Any]) -> None:
@@ -323,12 +340,12 @@ def _program(desk: Desk, owner: psycopg.Connection[Any], values: dict[str, Any])
     owner.execute(_EPOCH, held)
     owner.execute(_KEY, {**held, "admin": desk.scene.admin.id, "wg": desk.wg})
     owner.execute(_ADMIN_FEATURE, {"features": [PROGRAM_RECORDS], "wg": desk.wg})
-    owner.execute(_RECORDS, {**held, "count": RECORDS})
-    owner.execute(_OWN_RECORDS, {**held, "kinds": [PROGRAM_KIND]})
+    # all alike: each serves the organization's sessions; the database marks one itself (`subscription_own_use_mark`)
+    owner.execute(_RECORDS, {**held, "count": RECORDS + 1})
     owner.execute(_LIMITS, {**held, "count": LIMITS})
     _burst(owner, _AUDIT, {**held, "every": 1})
     owner.execute(_OWN_RECORDS, {**values, "kinds": [PROGRAM_KIND], "owner_kind": "user"})
-    keys = [limits.own_key(writer, PROGRAM.family)]
+    keys = [_unnamed(owner, writer, PROGRAM_KIND)]
     owner.execute(_OWN_LIMITS, {**values, "org": desk.org, "count": OWN_LIMITS, "keys": keys})
     _burst(owner, _OWN_AUDIT, {**values, "targets": [f"{desk.org}:{PROGRAM_KIND}", f"{writer}:{PROGRAM_KIND}"]})
 
@@ -379,7 +396,7 @@ def _admin_figures(
     assert len(reach.lacking(connection, devices, found, now)) < len(devices)
     assert reach.walked(connection, None, writer).reaches()  # `load.with_reach` below judges the session
     pinned = reach.subscriptions(connection, private, writer, SECOND, devices, private=True)
-    assert len(pinned.released) == ADMIN_ORGS  # each admin organization's further record, none withheld
+    assert len(pinned.released) == ADMIN_ORGS  # each admin organization's record, none withheld
     assert all(pinned.counts(device, record) for device in devices for record, _org in pinned.released)
     union = sorted({org for orgs in served.values() for org in orgs})
     figures = {
@@ -435,14 +452,14 @@ def _reach_figures(
     """The reads of the devices that open none of `found`, the subscriptions of one program (`name`) at the volume of
     the module docstring: each statement on its own, then the whole judgment (`reach.lacking`)."""
     now = desk.hub.clock()
-    own, targets = found.own_keys(), found.targets()
+    own, targets = found.own, found.targets()
     mine = {
         "devices": devices,
         "since": now - timedelta(seconds=reach.REJECTED_SECONDS),
         "refusals": list(health.DEVICE_REFUSALS),
-        "owner": desk.scene.writer.id,
-        "keys": [key for key, _owner, _kind in own],
-        "kinds": [kind for _key, _owner, kind in own],
+        "keys": [access.key for access in own],
+        "records": [access.record for access in own],
+        "targets": [access.target for access in own],
     }
     released = {
         "devices": devices,
@@ -497,14 +514,16 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         figures["health.failures (textfile)"] = _slowest(lambda: health.failures(connection, now))
         auto = reach.Walk(reach.AUTO)
         found = reach.subscriptions(connection, desk.org, writer, auto, devices)
-        assert (found.own, found.api_key) == (writer, writer)
+        assert ([access.first for access in found.own], found.owner) == ([True, True], writer)
         rows = connection.execute(
-            "SELECT id FROM hub.credential WHERE owner_id = %s AND NOT is_primary", (writer,)
+            "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s"
+            " AND id <> hub.subscription_unnamed(owner_id, kind)",
+            (writer, reach.OWN_SUBSCRIPTION),
         ).fetchall()
-        records = reach.Subscriptions(tuple((str(row[0]), writer) for row in rows), writer, writer)
+        records = reach.Subscriptions(tuple((str(row[0]), writer) for row in rows), found.own, writer)
         assert len(records.released) == RECORDS
         program = reach.subscriptions(connection, desk.org, writer, SECOND, devices)
-        assert (len(program.released), program.own) == (RECORDS + 1, writer)
+        assert (len(program.released), len(program.own), program.owner) == (RECORDS + 1, 1, writer)
         assert all(program.counts(device, record) for device in devices for record, _owner in program.released)
         figures.update(_reach_figures(desk, connection, devices, records, "first program"))
         figures.update(_reach_figures(desk, connection, devices, program, "second program"))

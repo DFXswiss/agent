@@ -365,10 +365,11 @@ def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context
 
 def cmd_set_program_subscription(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`credentials set-subscription --family openai`: the token of the second agent program's login (stdin), with
-    `--expires-at` when the login names an expiry, as the owner's `openai_subscription` record under `CK`. The account
-    the token names goes with it (`account_ref`, `agent_runner.quota.program_account.ref_of`), so the hub refuses one
-    that already is a subscription of the user's organization, as for the first program; a hub from before 2026-12-27
-    takes the field for the first program alone, and the token is then stored without it."""
+    `--expires-at` when the login names an expiry, as the owner's `openai_subscription` record under `CK`; what its
+    owner set on the stored one stays (`put_record`). The account the token names goes with it (`account_ref`,
+    `agent_runner.quota.program_account.ref_of`), so the hub refuses one that already is a subscription of the user's
+    organization, as for the first program; a hub from before 2026-12-27 takes the field for the first program alone,
+    and the token is then stored without it."""
     body: dict[str, Any] = {"token": _printable(context.read_stdin())}
     if args.expires_at is not None:
         body["expires_at"] = args.expires_at

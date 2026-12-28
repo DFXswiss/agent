@@ -19,7 +19,17 @@ from ..credentials.identity_kit import ORG_A
 from ..credentials.kit import ALICE
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND
 from .test_need import MAILBOX
-from .test_passing_renewal_failures import DAY, EVERY_LOGIN, NOW, PRIMARY, Provider, Scene, login_of, run
+from .test_passing_renewal_failures import (
+    DAY,
+    EVERY_LOGIN,
+    NOW,
+    PRIMARY,
+    PROGRAM_FURTHER,
+    Provider,
+    Scene,
+    login_of,
+    run,
+)
 from .test_program_quota import quota_items
 
 DENIED = httpx.Response(401, json={"error": "refresh_token_reused"})
@@ -157,6 +167,7 @@ def test_a_restart_renews_a_login_that_stays_refused_no_second_time_within_a_day
         (KIND, ORG_A, 10),
         (PROGRAM_KIND, ALICE, 10),
         (PROGRAM_KIND, ORG_A, 10),
+        (PROGRAM_FURTHER, ALICE, 12),
     ],
 )
 def test_only_a_reading_withdraws_a_need_after_a_restart(store_dsn: str, kind: str, owner: str, api: int) -> None:
@@ -179,13 +190,13 @@ def test_only_a_reading_withdraws_a_need_after_a_restart(store_dsn: str, kind: s
     run(store_dsn, kind, owner, body)
 
 
-def test_a_primary_login_is_measured_from_the_level_its_quota_is_read_from() -> None:
+def test_a_login_without_an_id_is_measured_from_the_level_its_quota_is_read_from() -> None:
     renewer = program_renewal.ProgramRenewer(context=None)
-    renewer.primary[ALICE] = "primary"
+    renewer.unnamed[ALICE] = "unnamed"
     seen = {}
     for level in (0, 7, 8, 9, 10):
         renewer.measures = level
-        seen[level] = (renewer._reads(ALICE, "primary"), renewer._reads(ALICE, "further"))
+        seen[level] = (renewer._reads(ALICE, "unnamed"), renewer._reads(ALICE, "by-id"))
     assert seen == {0: (False, False), 7: (False, False), 8: (True, False), 9: (True, False), 10: (True, True)}
 
 
@@ -259,7 +270,7 @@ def test_a_login_is_renewed_before_its_end(store_dsn: str, kind: str, owner: str
         await scene.tick(NOW + 1)
         assert (provider.reads, provider.asked) == (["access-1"], 1)
         # the second program's renewer says once by an item of its own that a record needs nothing
-        nothing = [(False, None)] if kind == PROGRAM_KIND else []
+        nothing = [(False, None)] if scene.record_kind == PROGRAM_KIND else []
         assert await scene.items() == [(True, None), *nothing]
         assert await scene.env.rows("SELECT id FROM runner.login_refusal") == []  # no `401` led to it
 
@@ -374,7 +385,7 @@ async def recreate(scene: Scene, provider: Provider) -> None:
 
 
 async def waiting_rows(scene: Scene) -> int:
-    return len(await scene.env.rows("SELECT 1 FROM runner.credential_renewal"))
+    return len(await scene.env.rows("SELECT 1 FROM runner.subscription_renewal"))
 
 
 @pytest.mark.parametrize("kind", [PRIMARY, PROGRAM_KIND], ids=["first", "second"])
@@ -400,7 +411,8 @@ def test_a_waiting_renewal_stays_until_the_list_proves_its_record_gone(store_dsn
         scene.hub.list_refusals[ALICE] = (503, {"error": "unavailable"})
         await scene.tick(NOW + RETRY_S)
         assert (await waiting_rows(scene), provider.asked) == (1, 1)
-        kept = f"pending_kept id={old} error=RecordRefused code=version_conflict record=unproven"
+        refused = "error=CredentialUnavailable reason=refused code=request_invalid"
+        kept = f"pending_kept id={old} {refused} record=unproven"
         assert kept in scene.env.log()
         scene.hub.list_refusals.clear()
         await scene.tick(NOW + 2 * RETRY_S)

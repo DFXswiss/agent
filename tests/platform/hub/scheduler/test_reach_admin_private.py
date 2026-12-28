@@ -95,15 +95,13 @@ def admin_org(desk: Desk, acting: str | None = None) -> str:
     return org
 
 
-def offered(desk: Desk, walk: reach.Walk, org: str, *, primary: bool = False) -> str:
+def offered(desk: Desk, walk: reach.Walk, org: str) -> str:
     """A subscription of the walk's program that `org` offers and `other_device` opens for its sessions; its record ID:
-    a released one of the first program, one the organization holds of the second - a further one, or with `primary` its
-    primary one."""
+    a released one of the first program, one the organization holds of the second."""
     if walk.program is None:
         return released(desk, org)
     holds_key(desk, org, desk.scene.other_device.id)
-    features(desk, PROGRAM_RECORDS, desk.scene.other_device.id)
-    return program_record(desk, org, "org", primary=primary)
+    return program_record(desk, org, "org")
 
 
 @pytest.fixture
@@ -313,25 +311,20 @@ def judged(desk: Desk, walk: reach.Walk) -> reach.Subscriptions:
         return reach.subscriptions(connection, desk.org, desk.scene.writer.id, walk, devices, private=True)
 
 
-@pytest.mark.parametrize(
-    ("walk", "primary"),
-    [(FIRST, False), (SECOND, False), (SECOND, True)],
-    ids=["first-program", "second-program", "second-program-primary"],
-    indirect=["walk"],
-)
+@JUDGED
 def test_the_records_of_each_organization_count_on_the_devices_the_decision_takes_them_on(
-    scene: Desk, walk: reach.Walk, primary: bool
+    scene: Desk, walk: reach.Walk
 ) -> None:
     """X's record counts only on the device that serves X, the private organization's own one on each device whose
-    runner opens it; each is judged by the key of its owner, so either is enough. A primary record of the second
-    program is known by both names a runner refuses a fetch of it under."""
+    runner opens it; each is judged by the key of its owner, so either is enough. The first record of an organization of
+    the second program is known by both names a runner refuses a fetch of it under."""
     device, other_device = scene.scene.device.id, scene.scene.other_device.id
     org = admin_org(scene)
-    record = offered(scene, walk, org, primary=primary)
+    record = offered(scene, walk, org)
     found = judged(scene, walk)
     assert found.served == {device: frozenset(), other_device: frozenset({record})}
-    assert found.fetched == ({record: f"{org}:{walk.own_kind}"} if primary else {})
-    assert (found.own, found.own_kind, found.files) == (None, walk.own_kind, walk.program is None)
+    assert found.fetched == ({} if walk.program is None else {record: f"{org}:{walk.own_kind}"})
+    assert (found.own, found.owner, found.files) == ((), None, walk.program is None)
     assert reaches(scene) == [False, True]
     own = released(scene, scene.org) if walk.program is None else program_record(scene, scene.org, "org")
     holds_key(scene, scene.org, device)
@@ -371,20 +364,27 @@ def test_the_operators_token_files_serve_only_the_program_they_are_logins_of(sce
     assert reaches(scene) == [walk.program is None, True]
 
 
-def test_a_further_record_of_an_admin_organization_counts_where_the_runner_opens_it(scene: Desk) -> None:
-    """Review 2 of #2397 at 008f614: the decision walks X's further record of the second program only on a device
-    whose runner opens further records (`model.program_records`): without that feature it counts nowhere."""
-    org, other_device = admin_org(scene), scene.scene.other_device.id
+def test_several_records_of_an_organization_count_where_the_runner_opens_them(scene: Desk) -> None:
+    """Review 2 of #2397 at 008f614: X holds two records of the second program (ADR-1882). Every runner opens the one a
+    form without an ID means, so the device in X counts it; the other one counts only where the runner opens every
+    record by its ID (`model.program_records`, `access.org_program_steps`). The same holds for the private
+    organization's own records."""
+    org, device, other_device = admin_org(scene), scene.scene.device.id, scene.scene.other_device.id
     holds_key(scene, org, other_device)
-    record = program_record(scene, org, "org", primary=False)
+    first, second = program_record(scene, org, "org"), program_record(scene, org, "org")
 
     def viewed() -> tuple[tuple[str, str], ...]:
         """The same without a device, as a view reads it."""
         with scene.hub.pool.connection() as connection:
             return reach.subscriptions(connection, scene.org, scene.scene.writer.id, SECOND, private=True).released
 
-    assert judged(scene, SECOND).served == {scene.scene.device.id: frozenset(), other_device: frozenset()}
-    assert viewed() == ()
+    assert judged(scene, SECOND).served == {device: frozenset(), other_device: frozenset({first})}
+    assert viewed() == ((first, org),)
     features(scene, PROGRAM_RECORDS, other_device)
-    assert judged(scene, SECOND).served == {scene.scene.device.id: frozenset(), other_device: frozenset({record})}
-    assert viewed() == ((record, org),)
+    assert judged(scene, SECOND).served == {device: frozenset(), other_device: frozenset({first, second})}
+    assert viewed() == ((first, org), (second, org))
+    own, further = program_record(scene, scene.org, "org"), program_record(scene, scene.org, "org")
+    assert judged(scene, SECOND).served == {
+        device: frozenset({own}),
+        other_device: frozenset({own, further, first, second}),
+    }

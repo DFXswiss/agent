@@ -19,7 +19,7 @@ from agent_hub.models import access, choice, limits, quotas
 from agent_hub.models import routes as model_routes
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_limit, own_reading, own_record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -68,16 +68,10 @@ def _record(keys: Keys, owner: str, kind: str) -> None:
 
 
 def _quota(keys: Keys, owner: str, name: str, used: float, resets: datetime) -> None:
-    keys.execute(
-        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-        " VALUES (%s, %s, %s, %s, NULL, %s, %s)",
-        owner,
-        name,
-        used,
-        resets,
-        keys.hub.clock(),
-        keys.device.id,
-    )
+    """A new reading of the owner's own subscription: the windows of the one before, and `name` as given."""
+    rows = keys.rows("SELECT windows FROM hub.subscription_quota WHERE credential_id = %s", own_record(keys, owner))
+    others = [item for row in rows for item in row[0] if item["window"] != name]
+    own_reading(keys, owner, [*others, {**window(name, used, format_time(resets)), "severity": None}], keys.hub.clock())
 
 
 def test_the_state_of_a_subscription_for_a_model_family() -> None:
@@ -289,35 +283,23 @@ def test_own_accesses_and_the_week_of_a_model(keys: Keys) -> None:
     assert all(item["available"] for item in found["models"] if item["model_id"] in CLAUDE)
     assert not any(item["available"] for item in found["models"] if item["model_id"] in PLATFORM)
     # a used-up week of the model without a known reset: used up for an unknown time
-    keys.execute("UPDATE hub.quota_snapshot SET resets_at = %s WHERE \"window\" = 'weekly:Fable'", now - timedelta(1))
-    keys.execute(
-        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
-        " VALUES (%s, %s, NULL, false, %s, %s)",
-        writer.id,
-        now,
-        keys.device.id,
-        now,
-    )
+    _quota(keys, writer.id, "weekly:Fable", 100, now - timedelta(1))
+    own_limit(keys, writer.id, now, readable=False)
     limited = _access(_models(keys), "claude-sonnet-5-5")["subscription"]
     assert limited == (False, "quota_used_up", None)  # the latest limit without a release
 
 
-def test_a_stale_row_of_another_device_does_not_count(keys: Keys) -> None:
-    """The own subscription is judged over the reading "My subscriptions" shows - the newest measuring device's
-    windows -, never over a stale row another device reported earlier."""
+def test_an_earlier_reading_of_the_own_subscription_does_not_count(keys: Keys) -> None:
+    """The own subscription is judged over the reading "My subscriptions" shows - the newest one alone -, never over a
+    window only an earlier reading of it had."""
     writer = keys.bill.scene.writer
     now = keys.hub.clock()
     _record(keys, writer.id, "claude_subscription")
-    _quota(keys, writer.id, "five_hour", 20, now + timedelta(hours=1))
-    _quota(keys, writer.id, "seven_day", 40, now + timedelta(days=2))
-    keys.execute(
-        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-        " VALUES (%s, 'weekly:Fable', 100, %s, NULL, %s, %s)",
-        writer.id,
-        now + timedelta(days=3),
-        now - timedelta(hours=1),
-        keys.issuer.id,
-    )
+    spent = window("weekly:Fable", 100, format_time(now + timedelta(days=3)))
+    own_reading(keys, writer.id, [spent], now - timedelta(hours=1))
+    assert _access(_models(keys), "claude-fable-5-2")["subscription"][:2] == (False, "quota_used_up")
+    fresh = window("five_hour", 20, format_time(now + timedelta(hours=1)))
+    own_reading(keys, writer.id, [fresh, window("seven_day", 40, format_time(now + timedelta(days=2)))], now)
     assert _access(_models(keys), "claude-fable-5-2")["subscription"] == (True, None, None)
 
 
@@ -576,7 +558,7 @@ def test_a_refused_own_subscription_offers_the_free_pool_but_no_paid_dfx_access(
         "INSERT INTO hub.access_limit (id, access_key, kind, org_id, session_id, created_at, at, device_id)"
         " VALUES (%s, %s, 'blocked', %s, %s, %s, %s, %s)",
         uuid7(),
-        limits.own_key(writer.id),
+        own_record(keys, writer.id),
         keys.org,
         refused,
         keys.hub.clock(),

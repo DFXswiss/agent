@@ -112,7 +112,6 @@ def history(account: Account, record: str, cursor: str | None) -> dict[str, Any]
         raise unverified("response_invalid")
     found: dict[str, Any] = {
         "subscription_id": answer["subscription_id"],
-        "primary": answer["primary"],
         "version": answer["version"],
         "at": answer["at"],
         "limits": [_limit(item) for item in listed],
