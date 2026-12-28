@@ -360,7 +360,7 @@ of ADR-1774): the entry of `sessions` carries `child_prompts` without `parent_el
 child over as one its session requested (`agent_runner.subagents.remote.BESIDE`). With it the parent's device is
 a candidate of a waiting child like every other one (`agent_hub.sessions.child_retry.taking`); a device without it
 refuses such a child (`subagent_not_requested`), so the hub places none there."""
-MAX_FEATURES = 64
+MAX_FEATURES = 72
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -446,7 +446,13 @@ only of a fully configured central executor.
 Since `work.placed` (ML-18, contracts/changes/ML-18-ANNOUNCED.md) `agent_runner.sync.ws.FEATURES` holds 45, so the
 largest valid announcement is 62 tokens and 64 still leaves room for two. The token sorts last, so a hub of 60, 56, 52
 or 48 cuts it beside the tokens it cut before, only of a fully configured central executor: until that hub is updated it
-places no work VM from or to that device."""
+places no work VM from or to that device.
+
+72 (contracts/changes/AGENT-FEATURES-BOUND.md): several features come at the same time, each with its own change, and 64
+has no room for all of them on a fully configured central executor. The bound leaves room beyond those, as every raise
+before did; a feature that fits needs no change here. At most 2,375 bytes of header value, and `devices[].features` of
+`GET /v1/me/devices` takes as many (`maxItems` 72). A hub that is still on a smaller bound keeps the first sorted tokens
+and cuts the last ones, `work.placed` first (`tests/platform/hub/device/test_features.py` names them in their order)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
