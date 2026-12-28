@@ -185,7 +185,7 @@ def _within_the_bound(took: dict[str, list[float]], seen: timing.Timings) -> Non
     """Every call and every statement of the route within the bound; prints the figures."""
     for name, durations in took.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    statements = [item for item in seen.snapshot().statements if "/catch-up" in item.owner]
+    statements = [item for item in seen.snapshot().statements if item.owner.endswith("catch-up")]
     assert statements, [item.owner for item in seen.snapshot().statements]
     for item in statements:
         print("statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:90])
@@ -260,11 +260,20 @@ def _caught_up(
     return took, seen
 
 
-def test_the_catch_up_names_each_caller_every_missing_wrap_of_a_history_of_epochs(
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+def test_the_catch_up_tells_each_caller_every_missing_wrap_of_a_history_of_epochs(
     world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for name, short in SHORT.items():
         monkeypatch.setattr(sys.modules[__name__], name, short)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
     _caught_up(world, migrated_db, monkeypatch)
 
 
