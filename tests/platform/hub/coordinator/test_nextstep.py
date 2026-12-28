@@ -220,7 +220,7 @@ def test_a_delivered_job_nobody_works_on_is_idle(minutes: int, given: Session | 
     [
         ("checks", {"wait_reason": "checks_pending"}, "checks", ago(minutes=5), machine.CHECKS_WAIT),
         ("checks", {"wait_reason": "light_missing"}, "hub", ago(minutes=5), machine.CHECKS_WAIT),
-        ("conflict", {"wait_reason": "auto_fix"}, "hub", ago(minutes=5), machine.FIX_WAIT),
+        ("conflict", {"wait_reason": "auto_fix"}, "hub", ago(minutes=5), machine.AUTO_FIX_WAIT),
         ("conflict", {"wait_reason": "conflict_list"}, "hub", ago(minutes=5), machine.PREPARE_WAIT),
         (
             "observe",
@@ -833,11 +833,119 @@ def test_a_conflict_auto_fix_repairs_ends_when_the_machine_acts_again() -> None:
     assert (shows.kind, shows.step, shows.until) == ("running", "work_running", cases.NOW + machine.CHECKS_WAIT)
     ends = [cases.step(busy, works, machine.CHECKS_WAIT + late).order for late in (0 * second, second)]
     assert [order is None for order in ends] == [True, False]
-    # without the hub's lead auto-fix has its own time, then the session gets the job
-    own = replace(found, leads=False, fix_open=False, fixer=True)
-    waits = cases.step(own, State())
-    shows = derive(replace(pull, hub=False), waits.json(cases.NOW), None, cases.NOW)
-    assert (shows.step, shows.until) == ("auto_fix", cases.NOW + machine.AUTO_FIX_WAIT)
+    early = cases.step(busy, waits, second)  # the same end while the work runs from the start
+    assert (early.wait_reason, early.wait_until) == (machine.AUTO_FIX, cases.NOW + machine.CHECKS_WAIT)
+
+
+def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str, datetime]]:
+    """Waits whose end the reason and the step do not tell: the facts, the state before, when a pass sees them, the
+    reason it names, and the end."""
+    at, minute, second = cases.NOW, timedelta(minutes=1), timedelta(seconds=1)
+    led = cases.facts(leads=True)
+    conflict = replace(led, mergeable="conflict", fix_open=True)
+    repaired = cases.step(conflict, State())
+    late = machine.FIX_WAIT + second
+    ended = at + machine.FIX_WAIT - 5 * minute
+    red = cases.facts(review1=cases.clean(1), ci="failure")
+    fixing = cases.delivered(cases.step(red, State()))
+    unread = replace(led, review1=cases.clean(1), review2_unread=True)
+    reviewed = replace(led, review1=cases.clean(1, at + 9 * minute), records=True, reviewed_unread=True)
+    first = cases.delivered(cases.step(replace(led, records=True), State()))
+    rerun = cases.facts(**cases.RED, hub_reruns=True, hub_reran=at + 10 * minute)
+    asleep = machine.Order(id=OP, kind="rerun", head=cases.HEAD, at=at, runs=((41, 1),), delivered_at=at, leads=True)
+    reran = State(step="rerun", repo=cases.REPO, number=7, head=cases.HEAD, since=at, order=asleep, reran=((41, 1),))
+    return {
+        "author after a conflict": (
+            replace(led, writing=True, helping=True),
+            repaired,
+            10 * minute,
+            "work_running",
+            at + machine.AUTHOR_WAIT,
+        ),
+        "author's turn": (replace(led, turn_ended=False), State(), 0 * minute, "turn_open", at + machine.AUTHOR_WAIT),
+        "unknown merge state": (
+            replace(conflict, mergeable="unknown"),
+            State(),
+            0 * minute,
+            "merge_unknown",
+            at + machine.FIX_WAIT,
+        ),
+        "conflict after an operation": (
+            replace(conflict, operated_at=ended),
+            repaired,
+            late,
+            "work_running",
+            ended + DELIVERY_BOUND,
+        ),
+        "fix job after an operation": (
+            replace(red, operated_at=ended),
+            fixing,
+            late,
+            "work_running",
+            ended + DELIVERY_BOUND,
+        ),
+        "auto-fix without the lead": (
+            replace(conflict, leads=False, fix_open=False, fixer=True),
+            State(),
+            0 * minute,
+            "auto_fix",
+            at + machine.AUTO_FIX_WAIT,
+        ),
+        "earlier review": (reviewed, first, 10 * minute, "carry_pending", at + 9 * minute + machine.CARRY_WAIT),
+        "unread review": (unread, State(), 0 * minute, "review2_unread", at + machine.FIX_WAIT),
+        "unread review in a re-run": (
+            replace(unread, ci="success"),
+            reran,
+            0 * minute,
+            "rerun_pending",
+            at + machine.FIX_WAIT,
+        ),
+        "re-run of the hub": (rerun, State(), 0 * minute, "rerun_pending", at + 10 * minute + machine.RERUN_WAIT),
+        "checks the reader cannot read": (
+            replace(led, review1=cases.clean(1), review2=cases.clean(2), ci="pending", wait=("read_failed", None, ())),
+            State(),
+            0 * minute,
+            "read_failed",
+            at + machine.CHECKS_WAIT,
+        ),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_ends()))
+def test_the_end_of_a_wait_is_when_the_machine_acts(name: str) -> None:
+    """The machine itself: it names the end of its wait (`State.wait_until`), the field shows it with and without work
+    on the pull request, the machine still waits at that second and orders the next job one second later (Review 1 of
+    #3799: the field worked these ends out on its own and named wrong ones)."""
+    found, before, seen, reason, end = _ends()[name]
+    kept = cases.step(found, before, seen)
+    at, pull = cases.NOW + seen, Pull(found.head, hub=found.leads)
+    assert (kept.wait_reason, kept.wait_until) == (reason, end)
+    assert State.of(kept.json(at)) == kept
+    assert cases.step(found, kept, seen) == kept  # no pass writes it anew
+    for live in (None, Live(nextstep.OPERATION, OP, at)):
+        if live is None and reason == "turn_open":
+            continue  # without the turn it waits for nothing
+        assert derive(pull, kept.json(at), live, at).until == end
+    given = None if kept.order is None else kept.order.id
+    for late, acts in ((timedelta(0), False), (timedelta(seconds=1), True)):
+        after = cases.step(found, kept, end - cases.NOW + late)
+        assert ((None if after.order is None else after.order.id) != given) is acts
+
+
+def test_a_review_ordered_beside_an_unread_one_is_the_wait() -> None:
+    """After `machine.FIX_WAIT` an unread Review 2 counts as none. Red before: the delivered job of the new review was
+    shown as the unread one, whose time had passed (Review 1 of #3799)."""
+    unread = cases.facts(leads=True, review1=cases.clean(1), review2_unread=True)
+    late = machine.FIX_WAIT + timedelta(minutes=1)
+    ordered = cases.step(unread, cases.step(unread, State()), late)
+    assert ordered.order is not None
+    given = cases.NOW + late
+    kept = replace(ordered, order=replace(ordered.order, delivered_at=given, session_id=MAIN))
+    kept = cases.step(unread, kept, late + timedelta(minutes=1))
+    assert (kept.step, kept.wait_reason) == ("review_2", machine.REVIEW_RUNNING)
+    now = given + DELIVERY_BOUND
+    shows = derive(Pull(unread.head, hub=True), kept.json(now), None, now)
+    assert (shows.kind, shows.step, shows.until) == ("idle", "review_2", given + machine.REVIEW_IDLE)
 
 
 def test_the_first_review_job_waits_for_a_subagent_and_never_for_an_operation() -> None:
