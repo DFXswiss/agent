@@ -394,18 +394,27 @@ def load(ops: Ops, migrated_db: HubDatabase, size: Size) -> tuple[str, str, UUID
         volume(ops, repo, wg, other, other_session, size=size)
         fresh(ops, repo, size)
         devices(migrated_db)
-        quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.pull_record", "hub.core_review", "hub.device")
     return task, session, repo, wg
+
+
+FILLED = (*SEEDED, "hub.core_pull_facts", "hub.pull_record", "hub.core_review", "hub.device")
+"""Every table `load` fills, vacuumed and analyzed before a plan is read."""
 
 
 @pytest.fixture
 def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[str, str, UUID, str]:
-    return load(ops, migrated_db, SMALL)
+    """`load` at `SMALL`, without `quiet`: its wait for autovacuum fails after a time, and no time is judged here."""
+    found = load(ops, migrated_db, SMALL)
+    with fixture_setup("seeded"), migrated_db.admin() as admin:
+        admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {', '.join(FILLED)}")
+    return found
 
 
 @pytest.fixture
 def seeded_large(ops: Ops, migrated_db: HubDatabase) -> tuple[str, str, UUID, str]:
     found = load(ops, migrated_db, LARGE)
+    with fixture_setup("seeded_large"):
+        quiet(migrated_db, *FILLED)
     # the seed's dirty pages are written out before anything is measured (Review 1 of #1939): otherwise the kernel's
     # writeback of hundreds of megabytes runs under the measured statements, and a durable COMMIT of the route waits
     # behind it (the flush stall of V17, #1959); the route's own COMMIT stays measured
@@ -460,10 +469,11 @@ def judge_statement(connection: Any, name: str, statement: str, params: Any) -> 
 def device_by_key(connection: Any, device: Any) -> None:
     """The changed statement of the registration and of auto-merge's report (ADR-1932, amendment of 2026-12-22 point
     3): the features and the runner version of the device in one probe of `device_pkey`, in its custom and its generic
-    plan."""
-    for mode in PLANS:
+    plan. The probe is by the device itself: a walk of the whole index would name `device_pkey` too."""
+    for mode, value in zip(PLANS, (f"'{device}'::uuid", "$1"), strict=True):
         text = plan(connection, mode, VERSIONED, (device,))
         assert "using device_pkey" in text, (mode, text)
+        assert f"Index Cond: (id = {value})" in text, (mode, text)
 
 
 def outdated_decision(connection: Any, ops: Ops, device: Any, owner: tuple[str, str]) -> None:
