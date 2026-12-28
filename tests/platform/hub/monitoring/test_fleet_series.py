@@ -793,13 +793,18 @@ def test_a_fresh_quiet_or_restored_hub_sees_no_gap(watch: Watch, owner: psycopg.
     now = watch.now()
     _quiet(watch, owner)
     cursor = "UPDATE hub.metric_rollup_cursor SET received_through = %s, fleet_marked_through = %s WHERE id = 1"
-    watch.desk.execute(cursor, rollup.NEVER, None)  # as migration 0005 seeded it
+    watch.desk.execute(cursor, rollup.NEVER, None)  # as migration 0005_metric_rollup_cursor seeded it
     assert _new(watch, now) == 0
     assert _new(watch, now) == 0  # quiet
     restored = now - timedelta(days=3)
     watch.desk.execute(cursor, restored, restored)
     assert _new(watch, now) == 0
     watch.desk.execute(cursor, restored, None)  # as the migration finds a hub that ran before
+    assert _new(watch, now) == len(_retention(now))
+    assert _new(watch, now) == 0
+    # Review 2 of #3610, hint: a writer without marks whose database clock stepped back left the cursor before the
+    # point the last pass of this release recorded
+    watch.desk.execute(cursor, restored, restored + timedelta(minutes=1))
     assert _new(watch, now) == len(_retention(now))
     assert _new(watch, now) == 0
 
@@ -838,12 +843,19 @@ def test_the_redo_keeps_unknown_cores_that_became_known(watch: Watch) -> None:
     for length in fleet_steps.STEPS:
         assert rows(watch, cores, own, length, floor_to(old, length)) == [(None,)], length
     _cores(watch, own, 4)  # known now, before the redo
+    # Review 2 of #3610, hint: a measurement of another 300-s step of the same longer steps, after the cores became
+    # known: the redo inserts its 300-s step with them, and the stored longer steps keep theirs (`REDO_COARSE_FILL`)
+    new = old + timedelta(seconds=600)
+    assert floor_to(new, 300) != floor_to(old, 300)
+    assert floor_to(new, 1800) == floor_to(old, 1800)
+    measure(watch, own, new, 40, 61, free=399, binding="memory", disk=700)
     watch.desk.execute(redo_statement())
     passes = 0
     while rows(watch, "SELECT redo_before FROM hub.fleet_step_cursor")[0][0] is not None:
         run(watch, now)
         passes += 1
         assert passes <= 4
+    assert rows(watch, cores, own, 300, floor_to(new, 300)) == [(4,)]
     for length in fleet_steps.STEPS:
         assert rows(watch, cores, own, length, floor_to(old, length)) == [(None,)], length
         assert rows(watch, load, length, floor_to(old, length)) == [(0, 0)], length
@@ -886,6 +898,45 @@ def test_a_marked_step_across_the_retention_edge_takes_the_late_work_of_its_cove
     assert rows(watch, WORK_OF, 300, floor_to(before, 300)) == [(900.0,)]
     assert rows(watch, WORK_OF, LONGEST, part) == [(900.0,)]
     assert rows(watch, OPEN) == []
+
+
+def test_after_a_gap_the_marks_at_the_retention_edge_go_first(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3610, point 1: after a gap every longest step of the retention is open. A mark at the edge that was
+    open before and the late work an old writer took in near the edge are right after the first pass of the steps,
+    which takes the marks that reach the edge within a day first, oldest first; the newest marks still progress in that
+    pass and in each pass after it, while the clock moves on."""
+    now = floor_to(watch.now(), LONGEST) + timedelta(hours=3, seconds=150)
+    part = floor_to(now - ROLLUP_RETENTION, LONGEST)
+    early = part + timedelta(seconds=LONGEST - 300)  # the old writer's late work, after the edge in `part`
+    marked = part + timedelta(seconds=LONGEST + 300)  # late work a pass of this release marked before the gap
+    assert fleet_steps.work_kept(now) < floor_to(early, 7200)
+    watch.desk.execute(
+        "UPDATE hub.fleet_step_cursor SET computed_through = %s, backfill_before = %s, backfill_done = true,"
+        " redo_before = NULL WHERE id = 1",
+        floor_to(now, 300),
+        part,
+    )
+    _quiet(watch, owner)
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    _late(watch, session, marked)
+    assert _new(watch, now) == 1
+    _late(watch, session, early)
+    _old(watch, now, monkeypatch)
+    steps = _retention(now)
+    assert len(steps) >= 360
+    assert _new(watch, now) == len(steps)
+    assert len(rows(watch, OPEN)) == len(steps)
+    run(watch, now)
+    for length in (300, 1800, 7200):
+        assert rows(watch, WORK_OF, length, floor_to(early, length)) == [(pytest.approx(90.0),)], length
+    _taken_in(watch, marked)
+    # the five steps that reach the edge within a day, and the three newest
+    assert [row[0] for row in rows(watch, OPEN)] == steps[5:-3]
+    for index in range(1, 4):
+        run(watch, now + timedelta(seconds=300 * index))
+        assert [row[0] for row in rows(watch, OPEN)] == steps[5 : -3 - 8 * index], index
 
 
 def test_a_missing_cursor_row_reads_as_nothing_computed(watch: Watch, owner: psycopg.Connection[Any]) -> None:
