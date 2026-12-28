@@ -1623,8 +1623,8 @@ def test_a_subagent_on_the_operators_pool_goes_to_the_platform_device_alone(keys
     child = _subagent(keys, session)["child_session_id"]
     assert _runs(keys, child) == (PROGRAM[kind], None, keys.issuer.id)
     assert _order(keys, child)[:3] == ("subscription", SHARED, pooled)
-    desk.walk(child, "vm_assigning")
-    desk.transition(child, "failed", "capacity_exhausted")
+    desk.walk(child, "vm_assigning", device=keys.issuer)
+    desk.transition(child, "failed", "capacity_exhausted", device=keys.issuer)
     [(attempt,)] = keys.rows("SELECT id::text FROM hub.session WHERE retry_of = %s", child)
     assert _runs(keys, attempt) == (PROGRAM[kind], None, None)  # the refusing device is none until its next heartbeat
     now = keys.hub.clock()

@@ -148,17 +148,22 @@ def start_failed(connection: Connection, task: UUID, program: str, model: str, n
 
 
 def quota_used_up(
-    connection: Connection, *, owner: UUID, held: Iterable[Any], family: str, model: str | None, now: datetime
+    connection: Connection, *, owner: UUID, held: Iterable[Any], family: str | None, model: str | None, now: datetime
 ) -> bool:
-    """Whether the own subscription of `family` that `owner` holds is used up for `model` by the access decision's rule
+    """Whether the own subscription of `family` (None: of the first program, whose primary record keeps its reading with
+    its owner) that `owner` holds is used up for `model` by the access decision's rule
     (`agent_hub.models.access.own_step`): by one of the limits `held` the hub keeps of it that hold now (`_limited`), or
     by its newest reading with a used-up window (`quotas.subscription_state`)."""
     from agent_hub.models import quotas  # noqa: PLC0415 - the models package imports the agents package
-    from agent_hub.subscriptions.store import family_reading  # noqa: PLC0415 - the same
+    from agent_hub.subscriptions import store  # noqa: PLC0415 - the same
 
     if _limited(held, model):
         return True
-    reading = family_reading(connection, owner, family)
+    reading = (
+        store.reading_of(connection, owner, owner, primary=True)
+        if family is None
+        else store.family_reading(connection, owner, family)
+    )
     return reading is not None and quotas.subscription_state(reading["windows"], now) is not None
 
 

@@ -79,6 +79,8 @@ from agent_hub.log.platform import PlatformState
 if TYPE_CHECKING:  # its imports reach this package
     from agent_hub.subscriptions.opening import Opening
 
+    _Held = tuple[UUID, UUID | None, dict[UUID, Opening], str | None]  # an entry of `_holders`
+
 Connection = psycopg.Connection[Any]
 PROFILE = "review"
 """The rights profile of a review subagent (`agent_hub.profiles.model.ROLE_CLASSES`)."""
@@ -88,6 +90,9 @@ PREFERRED_PROGRAMS`, the runner's `agent_runner.github.approval_policy.PREFERRED
 `combinations.LOG_PROVIDERS`, which `tests/platform/test_log_providers.py::
 test_every_preferred_review_2_program_has_a_permitted_family` keeps so: a reviewer of a family outside the list would
 need the check of production logs back before it could be named here (ADR-775 section 3)."""
+CHOSEN_FAMILY = {**FAMILY_OF, combinations.CLAUDE_CODE: combinations.CLAUDE}
+"""The provider family of each program the hub chooses for a subagent (`agent_hub.agents.choice.for_child`), whose next
+attempt has its access judged again as a reviewer's is (`usable`)."""
 SESSION_PIN = " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
 """The own combination of a session `s` as `sc` (module docstring): read before the task's pin."""
 
@@ -244,8 +249,10 @@ def usable(
     program the hub chose, which a refusal of one model does not touch): the combination with the device
     feature it needs (`Combination.needs`), or None with the reason of the fallback (`quota`, `credential`). The next
     attempt of a refused reviewer asks it again (`agent_hub.sessions.child_retry`), because the records may have been
-    used up since its request. `(None, None)` for a program without a family here, without a statement."""
-    if program not in FAMILY_OF:
+    used up since its request. A subagent whose program the hub chose may run the first program as well
+    (`CHOSEN_FAMILY`): its attempt goes only to a device that opens its access too. `(None, None)` for a program without
+    a family here, without a statement."""
+    if program not in (CHOSEN_FAMILY if model is None else FAMILY_OF):
         return None, None
     return _access(connection, program, task=task, owner=owner, org=org, model=model, now=now, admin_on=admin_on)
 
@@ -303,18 +310,19 @@ def _access(
 
     Last count the records persons released for these organizations, by name or through the operator's pool, as the walk
     reads them (`shared.lent`), while a device of the organization opens those (`PROGRAM_PERSONAL`) - of the pool alone
-    a platform device (`shared.startable`): read only when none an organization holds is usable.
+    a platform device (`shared.startable`): read only when none an organization holds is usable. For the first program
+    those are all there is, an organization's own among them (`_holders`).
 
     `only`: the one access kind that counts, for a reviewer that runs its task's own combination; None: both."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
     from agent_hub.subscriptions import opening, shared  # noqa: PLC0415 - their imports reach this package
 
-    family = FAMILY_OF[program]
-    subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
-    api_key = combinations.find(program, family, combinations.API_KEY)
-    assert subscription is not None  # every program of `FAMILY_OF` runs on both kinds
+    subscription = combinations.find(program, CHOSEN_FAMILY[program], combinations.SUBSCRIPTION)
+    api_key = combinations.find(program, CHOSEN_FAMILY[program], combinations.API_KEY)
+    assert subscription is not None  # every program of `CHOSEN_FAMILY` runs on both kinds
     assert api_key is not None
-    kind = subscription.credential_kind
+    family = subscription.family if subscription.further else None  # None: the keys and devices of the first program
+    kind = subscription_kinds.BY_PROGRAM[program].kind
     quota = barred = False
     subscribed = only in (None, combinations.SUBSCRIPTION)
 
@@ -346,7 +354,7 @@ def _access(
         if barred and yields.devices:
             barred, within = False, yields.devices
 
-    holders: Iterable[tuple[UUID, UUID | None, dict[UUID, Opening], str]] = ()
+    holders: Iterable[_Held] = ()
     if org is not None and subscribed and not barred:
         holders = _holders(connection, org, owner=owner, kind=kind, admin_on=admin_on, takes=takes)
     for holder, primary, found, needs in holders:
@@ -367,19 +375,21 @@ def _access(
             devices = devices if within is None or devices is None else devices & within
             needed = None if primary in free else needs
             return replace(subscription, needs=needed, devices=devices), None
-    if only in (None, combinations.API_KEY) and access.has_record(connection, owner, api_key.credential_kind):
+    api_key_kind = subscription_kinds.BY_PROGRAM[program].api_key_kind
+    if only in (None, combinations.API_KEY) and access.has_record(connection, owner, api_key_kind):
         return api_key, None
     return None, review2_fallback.QUOTA if quota else review2_fallback.CREDENTIAL
 
 
 def _holders(
     connection: Connection, org: UUID, *, owner: UUID, kind: str, admin_on: bool, takes: Callable[[str], bool]
-) -> Iterator[tuple[UUID, UUID | None, dict[UUID, Opening], str]]:
+) -> Iterator[_Held]:
     """The organizations whose subscriptions of the kind `kind` serve a reviewer in `org`, lazily, each with the record
     every runner opens, its verified ones among that and the further ones (while `takes`), each with what opens it, and
     the feature a device needs for the further ones: the task's own, then - for an admin's private organization, while
     `admin_on` - each it is served for, then what persons released for any of these; each read only when the ones before
-    are missing or not usable."""
+    are missing or not usable. For the first program the one rule releases an organization's own records with those of
+    persons (`shared.released_in`), and every runner opens them: all of them as one, without a feature."""
     from agent_hub.models import access  # noqa: PLC0415 - as in `_access`
     from agent_hub.subscriptions import opening, shared  # noqa: PLC0415 - the same
 
@@ -387,6 +397,21 @@ def _holders(
         needs = {record: None if record == primary else PROGRAM_RECORDS for record in records}
         return {record: opening.Opening(str(holder), feature) for record, feature in needs.items()}
 
+    def of_releases(found: list[shared.Release], needs: str | None) -> _Held:
+        # all of them as one: none has marks beside its own ID's, so whose they are makes no difference
+        released: dict[UUID, list[UUID]] = {}
+        opens: dict[UUID, Opening] = {}
+        for item in shared.startable(connection, org, found):
+            released.setdefault(item.owner, []).append(item.id)
+            opens[item.id] = opening.Opening.of(item)
+        verified = _verified(connection, released, kind)
+        return org, None, {record: opens[record] for records in verified.values() for record in records}, needs
+
+    if kind in shared.walk_kinds():
+        asked = [str(org), *shared.admin_orgs(connection, org, owner, on=admin_on)]
+        platform = _platform(connection)
+        yield of_releases(shared.released_in(connection, asked, platform, kinds=(kind,), private=str(org)), None)
+        return
     primary = access.org_record(connection, org, kind)
     further = shared.org_further(connection, org, kind)
     held = {org: _records(primary, further if further and takes(PROGRAM_RECORDS) else ())}
@@ -402,16 +427,8 @@ def _holders(
             holder, named = UUID(served), records.get(served)
             yield holder, named, of_holder(holder, named, verified[holder]), PROGRAM_RECORDS
     if takes(PROGRAM_PERSONAL):
-        # all of them as one: none has marks beside its own ID's, so whose they are makes no difference
-        released: dict[UUID, list[UUID]] = {}
-        opens: dict[UUID, Opening] = {}
         lent = shared.lent(connection, [org, *admin], _platform(connection), kind, private=org)
-        for item in shared.startable(connection, org, lent):
-            released.setdefault(item.owner, []).append(item.id)
-            opens[item.id] = opening.Opening.of(item)
-        verified = _verified(connection, released, kind)
-        usable = [record for records in verified.values() for record in records]
-        yield org, None, {record: opens[record] for record in usable}, PROGRAM_PERSONAL
+        yield of_releases(lent, PROGRAM_PERSONAL)
 
 
 def _records(primary: UUID | None, further: Iterable[UUID]) -> list[UUID]:

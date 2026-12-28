@@ -949,6 +949,7 @@ def test_a_reviewer_on_the_operators_pool_never_goes_to_a_device_that_is_no_plat
             "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_PERSONAL, device.id
         )
     keys.bill.platform(keys.device)
+    _kind(keys, keys.issuer, "org")  # the scene made it a platform device
     assert _model(keys, _child(keys, ops, session)) == (None, FABLE)
     assert _reasons(keys) == [review2_fallback.NO_DEVICE]
     keys.bill.platform(keys.issuer)

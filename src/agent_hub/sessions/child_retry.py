@@ -40,9 +40,9 @@ like the attempt of a main session:
   `review2_model`, without the combination, placed as any child's attempt, and the task keeps the fallback
   (`agent_hub.agents.review2_fallback`);
 - a subagent that names no model and that the hub chose the other program for (`agent_hub.agents.choice.for_child`)
-  keeps its combination the same way, without a model and without a fallback to one: its access is not judged
-  again, only the device feature it needs is. Only when no other device of the workgroup could ever start it the
-  attempt is an ordinary child of the task, on the task's program;
+  keeps its combination the same way, of either program, without a model and without a fallback to one: its access is
+  read again only for the device feature it needs and the devices that open it. Only when no other device of the
+  workgroup could ever start it the attempt is an ordinary child of the task, on the task's program;
 - it is placed through the scheduler's candidates of the task (`agent_hub.scheduler.load.inputs`, judged for the task's
   model and program, and for the subagent setting as `agent_hub.operations.placement.device_for` judges a child): the
   first eligible device, the least strained first (`agent_hub.scheduler.core.room_key`, ADR-1284), with room for a
@@ -172,8 +172,9 @@ def _reviewer(own: tuple[Any, Any, Any], org: Any, owner: Any, task: Any) -> Rev
 def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> tuple[Combination | None, str | None]:
     """The combination the child's attempt can run on now, or None with the reason why there is none
     (`review_child.usable`); `(None, None)` for every other child, without a statement. A subagent whose program the
-    hub chose keeps its combination: only the device feature its access kind needs is read again, and without a usable
-    access it waits on that program like every session whose access is used up."""
+    hub chose keeps its combination: only the device feature its access kind needs and the devices that open such an
+    access are read again (`Combination.needs`, `Combination.devices`), and without a usable access it waits on that
+    program like every session whose access is used up."""
     if reviewer is None:
         return None, None
     known = settings.access()

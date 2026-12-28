@@ -1005,6 +1005,7 @@ def test_a_session_with_its_own_combination_is_judged_by_it(
     writer, device, other_device = bound.scene.writer.id, bound.scene.device.id, bound.scene.other_device.id
     for item in (FIRST, SECOND):
         own_record(bound, writer, item.own_kind)
+    features(bound, combinations.RUNTIME_FEATURES[PROGRAM.program], device, other_device)  # both run that program
     bound.offline(bound.scene.device)
     bound.offline(bound.scene.other_device)
     task, session = bound.started()
