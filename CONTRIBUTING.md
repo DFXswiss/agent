@@ -672,6 +672,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
   - `python scripts/response_times_touched.py --list` names the endpoints a change touches; `platform-pr-check` runs it without `--list` as the check.
   - `python scripts/measure_response_time.py "<endpoint>"` measures one endpoint with a PostgreSQL of its own (`apt-get install -y postgresql`) and prints the line that `python3 scripts/response_times.py` enters.
     An endpoint that no test gets a successful answer from has one line in [`tests/platform/hub/calls/lines.py`](tests/platform/hub/calls/lines.py) with its role, path values, query and body, and no test of its own.
+    `python scripts/measure_response_time.py --volume` measures the routes of the volume scenes at a volume like production's, each by its slowest request, and keeps a production value over 100 ms as `--keep-production` does (the test marked `volume` below).
   - `python3 -I scripts/response_times_check.py` names every endpoint that is due; the release gate runs it for `staging` -> `main` as its item `response times`.
   - `python3 scripts/response_times.py --ignore "<endpoint>" <time>` ignores a row until then, `--unignore "<endpoint>"` takes that back.
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
@@ -764,6 +765,10 @@ The figures hold for the machine the run was on: on head 8286b60 run 1 ran every
 So an overrun in the report names either the code or the machine; the machine baseline at the top of the report and in its JSON document (a trivial statement and a small indexed read through the hub's pool, median and worst, CPUs, memory, PostgreSQL settings) lets a reader tell, and relaxes or skips nothing; an overrun means the code only on a dedicated machine.
 A run of this test in CI on a dedicated runner is no longer owed: under ADR-3753 the separate measurement of the response times takes the place of the CI test of ADR-1191 section 7.
 The separate measurement must also cover routes outside the test's table, calls listed in `KNOWN_OVER`, cold cells with an empty page cache and the tables the test leaves empty.
+That measurement is `python scripts/measure_response_time.py --volume`: it runs the scenes of `tests/platform/hub/volume` as one measuring run and enters every route they answer with the slowest of its requests in the list of the response times, the calls of `KNOWN_OVER` included.
+In that run a scene fails for every statement over 100 ms, of a request or of a job, and for every overrun its report names (`overrun.py`: a request, a step of a job, a lock hold, a run's maximum).
+It does not yet cover cold cells with an empty page cache, the tables the scenes leave empty or a route no scene calls, and a step of a job or a statement outside a request has no row of the list: the failed run names it.
+Like the test, it builds millions of rows and needs the machine alone, so a person starts it.
 A call is listed when `docs/platform/hub-call-inventory.md` names it a violation and a run of the test, on the path the call's row measures, showed it over; some went over only on a machine that was slow overall, and the inventory says for each what is not known (the code or the machine).
 Which calls are listed is in `KNOWN_OVER` and the inventory.
 Every call reads a scene that is production-like for the tables the copy fills, the workgroup and the devices, by the table in the test's module docstring of what each call writes and reads, and at which scope; the tables the scene leaves empty are listed per call with the kind of read in `scene.py`, and the inventory's entries name them.
