@@ -13,7 +13,9 @@
   "indexes": [
     "(table_name, changed_at)",
     "(sel_kind, sel_id)",
-    "(((row_key ->> 'id'::text))) WHERE ((table_name = 'credential'::text) AND (op = 'delete'::text))"
+    "(((row_key ->> 'id'::text))) WHERE ((table_name = 'credential'::text) AND (op = 'delete'::text))",
+    "(sel_id) WHERE ((table_name = 'credential'::text) AND ((op = 'delete'::text) OR ((old_values ->> 'owner_id'::text) IS NOT NULL) OR ((old_values ->> 'is_primary'::text) = 'true'::text)))",
+    "(((old_values ->> 'sig'::text))) WHERE ((table_name = 'credential'::text) AND ((old_values ->> 'sig'::text) IS NOT NULL))"
   ],
   "writer": ["SELECT"],
   "keep": true,
@@ -24,7 +26,9 @@
     "indexes": [
       "the keep tables by table and time and by their export selection (rule E-66, migration",
       "20261210092540_row_history), the archives by their export key (migration 20261210092541_removed_archives)",
-      "the owner of a removed credential record for the history of its cascade children (`github_app`)"
+      "the owner of a removed credential record for the history of its cascade children (`github_app`)",
+      "the subscription record before the stored one and the version a device measured (`agent_hub.subscriptions.outcomes`,",
+      "migration 20261228215500_credential_former_indexes)"
     ]
   }
 }

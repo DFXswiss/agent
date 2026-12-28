@@ -356,9 +356,18 @@ It holds for both agent programs and for every record of an owner alike, in ever
 - A failure never hides a reading: a record that has one keeps showing it with its time, the failure of a later measurement stands beside it, and the next reading ends the failure.
   The state and every count stay by the reading.
 - The reading of a person's own record of the first program is kept with its owner, so a new record deletes what the one before left there: neither its reading nor its refusal is an outcome of the new one (`outcomes.forget`).
-- A reading, a refusal or a failure from before the stored record was created changes nothing when there was a record before it (`outcomes.of_former`): it waited in a device's outbox and is about that one.
+- A reading, a refusal or a failure about the record before the stored one changes nothing (`outcomes.of_former`): it waited in a device's outbox while its record was removed, moved to another owner or given a use of its own.
   This holds for both programs, for a report that names no record and for one about a record stored again under the same ID.
-  A first record has none before it, so a device whose clock runs behind never loses its first reading.
+- Which record a report is about is said by the record the device read: `read_copy` names its ID and its signature, towards a hub whose state carries `subscriptions.read_copies`.
+  Every stored version has a signature of its own, so no clock and no version decides: another ID is of the former record, the stored signature never is.
+  An earlier version counts while its record was not removed since; the hub finds it in its kept rows by the signature (index `row_history_credential_sig`).
+- Every item names the time its own record was read, not the start of the round (`quota.reading`), so a login stored during a round is not older than its reading.
+- For an older runner the time decides: a report from before the stored record was created is dropped when there was a record before it.
+  A first record has none before it, and a reading that names the account of the stored login counts whatever its time.
+  Any other early report of an older runner may be about either record, so it is dropped, and the next measurement counts, at the latest after 900 s.
+- The question for the record before reads the index `row_history_credential_former` of the removed, moved and formerly primary records, so its cost does not grow with the renewals of a login.
+- Rejected: correcting a device's clock by the time of its signed push.
+  It has a resolution of one second and says nothing about a round that began before the login was stored.
 - A reading that ends a failure while a list is read leaves no row with neither: the failures are read before the readings, and a row without both is left out.
   The same holds for the shared rows and their figures: a subscription its owner removes or replaces while they are read leaves no row.
 - Rejected: a login that completes only with the first reading.

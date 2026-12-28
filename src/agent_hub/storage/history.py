@@ -3,7 +3,13 @@
 The live tables keep their rows, columns, indexes and readers. What the hub deletes or overwrites is copied by a
 database trigger into an append-only keep table before it is lost, so the rule holds for every writer: the current
 code, the previous hub code during a rollout and the `ON DELETE CASCADE` children (each child fires its own trigger).
-No API and no reader reads a keep table: a removed passkey, credential, agent or link stays unusable.
+No API answers with a row of a keep table and nothing puts one back: a removed passkey, credential, agent or link stays
+unusable. The hub reads `hub.row_history` for three things, the first two through an index:
+
+- whether a credential record was removed or replaced before (`agent_hub.subscriptions.outcomes`, `.need` and
+  `agent_hub.credentials.records`), and the owner of a removed one for the rows that go with it (`hub.keep_row()`);
+- the replaced decisions of the last days (`agent_hub.evaluation.replay`);
+- the operator's measurement and cleanup of the keep tables themselves (`agent_hub.storage.measure`, `.classes`).
 
 - `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
   `hub.keep_row()` writes one row of `hub.row_history` per deleted row (the whole old row without its secrets) and per

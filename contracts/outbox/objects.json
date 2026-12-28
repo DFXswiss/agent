@@ -520,7 +520,7 @@
       "additionalProperties": false
     },
     "body_quota": {
-      "description": "The windows the device fetched for the owner, or `unavailable: true` when the usage endpoint refused the owner's subscription token (401/403; 05-runner.md section 10.6): the hub then drops the owner's older windows. Optional `limited` (KOR-50, ADR-081 section 6): the latest observed limit of the owner's subscription; sent only to a hub whose device state carries model_fallback.api >= 1. Optional `subscription_id` (KOR-69, ADR-090 section 4): the reading belongs to that non-primary subscription record of the owner (without it: the owner's primary record); sent only to a hub whose device state carries subscriptions.api >= 1. Optional `family` (the owner's own subscription login of the second agent program, owner decision of 2026-12-14): the reading belongs to a record of the owner of that provider family; with it the item names no limited or need, and account_ref only towards a hub whose device state carries subscriptions.api >= 11; sent only to a hub whose device state carries subscriptions.api >= 8. `family` together with `subscription_id` (ADR-1882, amendment of 2026-12-27): the reading belongs to exactly that record of the owner; sent only to a hub whose device state carries subscriptions.api >= 10. `family` alone, from a runner before that: the record of /v1/device/credentials/{owner}/openai_subscription. Third form, `failure`: the measurement gave no reading, and why (ADR-1892 section 6d); it names the record as the other forms do and carries no windows, unavailable, account_ref, limited or need; sent only to a hub whose device state carries subscriptions.outcomes. `unopened` alone with `subscription_id` (contract change PR-3714) is no reading: the version of that record of the owner, primary or further, of either agent program, which the elected device repeatedly could not open; the hub then prefers a device that opens it; sent only to a hub whose device state carries subscriptions.renewal_claims.",
+      "description": "The windows the device fetched for the owner, or `unavailable: true` when the usage endpoint refused the owner's subscription token (401/403; 05-runner.md section 10.6): the hub then drops the owner's older windows. Optional `limited` (KOR-50, ADR-081 section 6): the latest observed limit of the owner's subscription; sent only to a hub whose device state carries model_fallback.api >= 1. Optional `subscription_id` (KOR-69, ADR-090 section 4): the reading belongs to that non-primary subscription record of the owner (without it: the owner's primary record); sent only to a hub whose device state carries subscriptions.api >= 1. Optional `family` (the owner's own subscription login of the second agent program, owner decision of 2026-12-14): the reading belongs to a record of the owner of that provider family; with it the item names no limited or need, and account_ref only towards a hub whose device state carries subscriptions.api >= 11; sent only to a hub whose device state carries subscriptions.api >= 8. `family` together with `subscription_id` (ADR-1882, amendment of 2026-12-27): the reading belongs to exactly that record of the owner; sent only to a hub whose device state carries subscriptions.api >= 10. `family` alone, from a runner before that: the record of /v1/device/credentials/{owner}/openai_subscription. Third form, `failure`: the measurement gave no reading, and why (ADR-1892 section 6d); it names the record as the other forms do and carries no windows, unavailable, account_ref, limited or need; sent only to a hub whose device state carries subscriptions.outcomes. `unopened` alone with `subscription_id` (contract change PR-3714) is no reading: the version of that record of the owner, primary or further, of either agent program, which the elected device repeatedly could not open; the hub then prefers a device that opens it; sent only to a hub whose device state carries subscriptions.renewal_claims. Optional `read_copy` (contract change PR-999998) in the three forms of a measurement: the very record the device measured; the hub decides by it, and by no clock, whether the item is about the record it holds or about the one before it (ADR-1892 section 6d); its id equals subscription_id when the item names one; sent only to a hub whose device state carries subscriptions.read_copies.",
       "anyOf": [
         {
           "type": "object",
@@ -555,6 +555,9 @@
             },
             "need": {
               "$ref": "#/$defs/quota_need"
+            },
+            "read_copy": {
+              "$ref": "#/$defs/quota_copy"
             }
           },
           "required": [
@@ -588,6 +591,9 @@
             },
             "need": {
               "$ref": "#/$defs/quota_need"
+            },
+            "read_copy": {
+              "$ref": "#/$defs/quota_copy"
             }
           },
           "required": [
@@ -650,6 +656,9 @@
             },
             "fetched_at": {
               "$ref": "../common.json#/$defs/time"
+            },
+            "read_copy": {
+              "$ref": "#/$defs/quota_copy"
             }
           },
           "required": [
@@ -667,6 +676,23 @@
         "openai"
       ],
       "description": "the provider family of the second agent program whose own subscription login the reading belongs to (owner decision of 2026-12-14); only towards a hub with subscriptions.api >= 8"
+    },
+    "quota_copy": {
+      "type": "object",
+      "description": "The stored version of a subscription record a device measured, of either agent program, a person's or an organization's: the ID of its header and the signature of the record. Every stored version has a signature of its own, also the first one of a record that was removed and stored again under the same ID.",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "id",
+        "sig"
+      ],
+      "additionalProperties": false
     },
     "psi_percent": {
       "anyOf": [

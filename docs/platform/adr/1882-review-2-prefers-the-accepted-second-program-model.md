@@ -971,12 +971,18 @@ Two people with one subscription each could therefore not lend it, while a secon
    As with every edit of which the hub cannot tell whether the login stayed, the claim ends with this write; only when the hub elects another device before the renewal is written, that device may ask the provider after 15 minutes, and the owner may have to log in again.
 5. A write of the primary record without `use` stays `403 forbidden` there, and the endpoints without an ID (`/v1/me/credentials/{kind}`, a login without an ID) work as before.
    After the change they find no record, and a login through them stores a new one.
-   The sync service of the agent tool is such a login: where it runs, it stores the local login of the first program as a new record for the own sessions.
+   The sync service of the agent tool was such a login until the section "Built: the login of the computer finds its record by its ID": where it ran, it stored the local login of the first program as a new record for the own sessions.
 6. Beside point 4 no runner changes: it reads `primary` false and handles the record like a further one it knows since [ADR-090](090-every-subscription-logged-in-centrally.md).
    A web client or a tool from before offers no use for the record and keeps working; a new one at a hub from before gets `403 forbidden` and nothing changes.
 
-The login of the sync service does not find its record by its ID yet.
 Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
+
+### Built: the login of the computer finds its record by its ID (2026-12-28)
+
+The agent tool opens the person's own records before it creates one from the login of this computer, and writes into the one of the same token, else of the same address.
+The name, the note, the use and the mailbox stay, and a login that is no login token is replaced only with `--replace`, as in the primary record.
+While an own record does not open or names no address, `claude sync` stores nothing (`own_unreadable`), because nobody asked for a second record; `claude connect` and `claude setup-token` create one.
+A renewal that waits for its write by ID is kept while its record is the primary one, for both programs: the hub takes no such write, and the row is the only copy of the new refresh token.
 
 ### Built: one list and one shape
 

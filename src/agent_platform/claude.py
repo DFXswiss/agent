@@ -13,6 +13,13 @@ verified `CK` and signed by the identity as author, `PUT /v1/me/credentials/clau
 `expected_version`. A `login_token` never replaces a `setup_token` record (nor a record the tool cannot read) unless
 `replace`; a `409 version_conflict` is retried once on the re-read record.
 
+A user without a primary record may hold the login all the same: once its owner chose whom a subscription serves it is
+no primary one any more (ADR-1882, amendment of 2026-12-28), and it keeps its ID. So before a record is created the
+user's own ones are opened (`_own_logins`): a login of the same account is written into the record that holds it, by its
+ID and by the same rules, and its name, note, use and mailbox stay (`_into`). `sync` stores nothing while it cannot tell
+whose account one of them is of (`own_unreadable`: it does not open, or names no address), because nobody asked for a
+second record; `connect` and `setup-token`, which a person asks for, create one then.
+
 The address (`email`) is the account's the token belongs to: the address the profile endpoint names for the token
 (`account.email`, below); without one, for a login token, the address of the local Claude Code login
 (`oauthAccount.emailAddress` of `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`; only `emailAddress` and
@@ -260,6 +267,97 @@ class _Unchanged(Exception):
     """The same token would be written again without an address (`store`): nothing is written."""
 
 
+class _Settled(Exception):
+    """The record that holds the login keeps the one it has (`_into`): `result` is the answer."""
+
+    def __init__(self, result: dict[str, Any]) -> None:
+        super().__init__()
+        self.result = result
+
+
+OWN_UNREADABLE = "own_unreadable"
+
+
+@dataclass(frozen=True)
+class OwnLogin:
+    """An own subscription that is not the primary one: its address and a digest of its token (None: none)."""
+
+    id: str
+    kind: str
+    email: str | None
+    token: str | None
+
+
+class _Held(Exception):
+    """The own record `login` holds the account of the login to store (`store`)."""
+
+    def __init__(self, login: OwnLogin) -> None:
+        super().__init__()
+        self.login = login
+
+
+def _own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], bool]:
+    """The user's own records of `kind` but the primary one, and whether the account of every one is known."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+    keys = account.cred_keys()
+    found: list[OwnLogin] = []
+    known = True
+    for row in subscriptions.listed(account):
+        if row["kind"] != kind or row["primary"]:
+            continue
+        record_id = str(row["id"])
+        answer = subscriptions.fetch(account, record_id)
+        if answer is None:
+            continue  # removed since the list
+        try:
+            _header, body = subscriptions.open_own(account, record_id, answer, keys)
+        except subscriptions.Unverifiable:
+            known = False
+            continue
+        email, token = body["email"], body.get("token")
+        digest = token_digest(token) if isinstance(token, str) else None
+        found.append(OwnLogin(record_id, str(body["kind"]), email, digest))
+        known = known and email is not None
+        body.clear()
+    return found, known
+
+
+def _holding(logins: list[OwnLogin], token: str, email: str) -> OwnLogin | None:
+    """The record that holds this token, else one of the same address - first one this tool wrote (`LOGIN_TOKEN`)."""
+    same = [item for item in logins if item.token == token_digest(token)]
+    named = [item for item in logins if item.email is not None and item.email.lower() == email.lower()]
+    named.sort(key=lambda item: item.kind != LOGIN_TOKEN)
+    return next(iter([*same, *named]), None)
+
+
+def _into(account: Account, held: OwnLogin, login: Mapping[str, Any], *, replace: bool) -> dict[str, Any]:
+    """Write `login` into the own record `held` by its ID, with everything its owner set on it (module docstring). The
+    record is judged again as it is opened for the write."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+    def edit(body: dict[str, Any]) -> None:
+        email = body["email"]
+        reason = None
+        if (email or "").lower() != (held.email or "").lower():
+            reason = OWN_UNREADABLE  # another account was logged in there meanwhile
+        elif not replace and login["kind"] == LOGIN_TOKEN and body["kind"] != LOGIN_TOKEN:
+            reason = "setup_token_kept"
+        if reason is not None:
+            body.clear()
+            raise _Settled({"stored": False, "reason": reason, "email": email})
+        kept = {name: body[name] for name in subscriptions.KEPT if name in body}
+        body.clear()
+        # the address as the record names it: the one the hub keeps sealed beside it, which this write leaves
+        body.update({**login, **kept, "email": email or login["email"]})
+
+    try:
+        stored = subscriptions.change(account, held.id, edit)
+    except _Settled as settled:
+        return settled.result
+    return {"stored": True, **stored, "email": held.email or login["email"]}
+
+
 def _duplicate(token: str, account_ref: str | None) -> PlatformError:
     error = PlatformError(DUPLICATE)
     error.detail["refusal"] = Refusal(token_digest(token), account_ref)
@@ -280,13 +378,28 @@ def store(
     """Write the record with the account behind its token and that account's address (module docstring; `local`: the
     local login a login token was read from, `given`: the address the caller named for a setup token); nothing is
     stored without an address (`login_unnamed`); `subscription_duplicate_account` when the hub refuses the account, or
-    when it is the account of `refused` (then the hub is not asked)."""
-    token = str(body["token"])
+    when it is the account of `refused` (then the hub is not asked). Without a primary record a login one of the user's
+    own records holds goes into that one (`_into`)."""
+    kind, token = KIND, str(body["token"])
     named: list[str | None] = []
     rules = _guard(replace, only_changed)
     refill = [False]
+    own: list[OwnLogin] = []
+
+    def held_elsewhere() -> dict[str, Any] | None:
+        """Without a primary record: what `sync` answers when the own records settle that nothing is stored."""
+        own[:], known = _own_logins(account, kind)
+        if not only_changed:
+            return None
+        same = next((item for item in own if item.token == token_digest(token)), None)
+        if same is not None:
+            return {"stored": False, "reason": "unchanged", "email": same.email}
+        return None if known else {"stored": False, "reason": OWN_UNREADABLE, "email": None}
 
     def guard(new: Mapping[str, Any], record: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        own.clear()
+        if record is None:
+            return held_elsewhere()
         skipped = rules(new, record, current)
         # the same token passed the guard only to get an address (`_guard`): written only when it gets one
         refill[:] = [skipped is None and only_changed and current is not None and current.get("token") == token]
@@ -307,12 +420,17 @@ def store(
             raise PlatformError("invalid_argument", reason="login_unnamed")
         # asked for right before the body is sealed (`credentials.put_record`): the address goes into this version
         body["email"] = email
+        holder = _holding(own, token, email)
+        if holder is not None:
+            raise _Held(holder)
         return {} if ref is None else {"account_ref": ref}
 
     try:
-        result = put_record(account, KIND, body, guard, fields)
+        result = put_record(account, kind, body, guard, fields)
     except _Unchanged:
         return {"stored": False, "reason": "unchanged", "email": None}
+    except _Held as held:
+        return _into(account, held.login, body, replace=replace)
     except PlatformError as error:
         if error.fields.get("hub_error") != DUPLICATE:
             raise

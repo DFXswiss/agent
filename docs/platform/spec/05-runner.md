@@ -4140,6 +4140,8 @@ An entry under `models` opens no access: the second program's models are listed 
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - A measurement without a reading says why (`quota/outcome.py`, ADR-1892 §6d): towards a hub whose state carries `subscriptions.outcomes` true each poller sends `quota {owner_id, [subscription_id, family], failure, fetched_at}` with the cause;
   a refused login keeps `unavailable`, and a record without a token is reported as `no_login`.
+- `fetched_at` is the time the read of that record began, not the start of the round, which reads many records one after the other (`quota/reading.py`, ADR-1892 §6d); the schedules count from the round.
+  Towards a hub whose state carries `subscriptions.read_copies` every item but one with `unopened` names the record that was read: `read_copy {id, sig}`, for both programs, a person's record and an organization's.
 - Addresses (`quota/addresses.py`, ADR-1892 §6d and §6e): a login stores its address with the record (§11.8); at the start of a round, before the readings, the device writes what is still due.
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.

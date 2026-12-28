@@ -30,8 +30,10 @@ from agent_runner.quota import account as accounts
 from agent_runner.quota import reader
 
 from .conftest import Profile, Tool, pair_user
+from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, User
 from .test_credkey import seal
+from .test_subscriptions import sealed, stored
 
 CANARY = "canary-refresh-" + "q" * 40
 TOKEN = "claude-access-" + "a" * 40
@@ -685,6 +687,115 @@ def test_a_kept_setup_token_names_its_address(tool: Tool, hub: HubFake, account:
         "expires_at": None,
         "email": ADDRESS,
     }
+
+
+# --- the login whose record is no primary one any more (ADR-1882, amendment of 2026-12-28) ---
+
+CHOSEN: dict[str, Any] = {
+    "name": "Team",
+    "note": "for the team",
+    "use": {"pool": False, "orgs": ["01930001-0000-7000-8000-0000000000aa"]},
+    "mailbox": {
+        "imap_host": "imap.example.com",
+        "imap_port": 993,
+        "imap_user": "u",
+        "imap_password": "p",
+        "email": "u@example.com",
+    },
+}
+"""What the owner set on the record."""
+
+
+def _own(hub: HubFake, account: User, **fields: object) -> str:
+    """An own record that is not the primary one, as the hub keeps it once its owner chose whom it serves."""
+    body = {"token": TOKEN, "email": LOCAL_ADDRESS, "kind": "login_token", **CHOSEN, **fields}
+    return add(hub, account.id, sealed(hub, account, {key: value for key, value in body.items() if value is not None}))
+
+
+@pytest.mark.parametrize("command", ["sync", "connect"])
+def test_a_login_without_a_primary_record_goes_into_the_own_record_that_holds_it(
+    tool: Tool, hub: HubFake, account: User, command: str
+) -> None:
+    other = _own(hub, account, email="other@example.com", token="other-" + "o" * 30)
+    held = _own(hub, account, email=LOCAL_ADDRESS.upper())
+    tool.claude_keychain(login(token=TOKEN + "b"))
+    document = tool.run("claude", command)[1]
+    assert (document["stored"], document["version"], document["email"]) == (True, 2, LOCAL_ADDRESS.upper())
+    body = stored(hub, account, held)
+    assert (body["token"], body["kind"], body["email"]) == (TOKEN + "b", "login_token", LOCAL_ADDRESS.upper())
+    assert {name: body[name] for name in CHOSEN} == CHOSEN
+    assert "expires_at" in body
+    assert state_of(hub).records[other]["record"]["header"]["version"] == 1
+    assert (account.id, claude.KIND) not in hub.credentials
+    no_canary_anywhere(tool, hub, document)
+
+
+def test_the_same_token_is_not_written_into_the_own_record_again(tool: Tool, hub: HubFake, account: User) -> None:
+    held = _own(hub, account)
+    tool.claude_keychain(login())
+    document = tool.run("claude", "sync")[1]
+    assert (document["stored"], document["reason"], document["email"]) == (False, "unchanged", LOCAL_ADDRESS)
+    assert state_of(hub).records[held]["record"]["header"]["version"] == 1
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+@pytest.mark.parametrize(("kind", "refresh"), [("setup_token", None), ("oauth_login", "kept-refresh")])
+def test_an_own_record_of_another_login_is_kept_unless_replace(
+    tool: Tool, hub: HubFake, account: User, kind: str, refresh: str | None
+) -> None:
+    held = _own(hub, account, kind=kind, token="kept-" + "k" * 30, refresh_token=refresh)
+    tool.claude_keychain(login())
+    for command in ("connect", "sync"):
+        document = tool.run("claude", command)[1]
+        assert (document["stored"], document["reason"], document["email"]) == (
+            False,
+            "setup_token_kept",
+            LOCAL_ADDRESS,
+        )
+    assert stored(hub, account, held)["kind"] == kind
+    assert tool.run("claude", "sync", "--replace")[1]["stored"] is True
+    body = stored(hub, account, held)
+    assert (body["kind"], body["token"], body["use"]) == ("login_token", TOKEN, CHOSEN["use"])
+    assert "refresh_token" not in body
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+def test_a_login_no_own_record_holds_is_stored_as_a_new_one(tool: Tool, hub: HubFake, account: User) -> None:
+    held = _own(hub, account, email="other@example.com", token="other-" + "o" * 30)
+    tool.claude_keychain(login())
+    assert tool.run("claude", "sync")[1]["stored"] is True
+    assert stored_body(hub, account)["token"] == TOKEN
+    assert state_of(hub).records[held]["record"]["header"]["version"] == 1
+
+
+@pytest.mark.parametrize("unknown", ["address", "key"])
+def test_sync_makes_no_second_record_while_an_own_one_names_no_account(
+    tool: Tool, hub: HubFake, account: User, unknown: str
+) -> None:
+    held = _own(hub, account, token="other-" + "o" * 30, email=LOCAL_ADDRESS)
+    record = state_of(hub).records[held]["record"]
+    if unknown == "key":
+        state_of(hub).records[held]["record"] = {**record, "sig": record["sig"][::-1]}
+    else:
+        body = {"token": "other-" + "o" * 30, "email": None, "kind": "login_token"}
+        state_of(hub).records[held]["record"] = sealed(hub, account, body, record_id=held)
+    tool.claude_keychain(login())
+    document = tool.run("claude", "sync")[1]
+    assert (document["stored"], document["reason"], document["email"]) == (False, claude.OWN_UNREADABLE, None)
+    assert (account.id, claude.KIND) not in hub.credentials
+    # a person asks for it: the login is stored
+    assert tool.run("claude", "connect")[1]["stored"] is True
+    assert stored_body(hub, account)["token"] == TOKEN
+
+
+def test_the_primary_record_is_still_the_one_of_the_local_login(tool: Tool, hub: HubFake, account: User) -> None:
+    tool.claude_keychain(login())
+    tool.run("claude", "connect")
+    held = _own(hub, account)
+    tool.claude_keychain(login(token=TOKEN + "b"))
+    assert tool.run("claude", "sync")[1]["version"] == 2
+    assert stored_body(hub, account)["token"] == TOKEN + "b"
+    assert stored(hub, account, held)["token"] == TOKEN
 
 
 @pytest.mark.parametrize(
