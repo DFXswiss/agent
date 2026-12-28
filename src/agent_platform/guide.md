@@ -1617,7 +1617,7 @@ The command refuses a pull request whose state in the hub shows no conflict (`pr
 `checking`, `clean`, `closed`, `merged`) and one the hub holds no row of (`pr_state_unavailable` with the
 `status_error` as `reason` and the `state_line`) unless `--anyway`; a pull request linked to no task needs `--task`,
 one linked to several tasks as well.
-The instruction is version 3 (`instruction_version: 3`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews only when more than CSV files conflicted or anything else was changed by hand, and then goes back to its work.
+The instruction is version 3 (`instruction_version: 3`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews only when more than Markdown and CSV files conflicted or anything else was changed by hand, and then goes back to its work.
 
 **Auto-fix of conflicts** (ADR-1088, while the hub has `auto_fix_conflicts` on): the hub keeps the current state of every pull request of the core repositories and reads GitHub itself.
 When a linked pull request turns conflicting there, the platform sends the same instruction to the responsible task as priority 1, once per pull request, head and base.
