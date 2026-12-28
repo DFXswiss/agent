@@ -51,8 +51,10 @@ one program ever meets a record of the other. What differs:
 - An empty list proves nothing by itself: while its feature `multi_agent` is off, the hub answers one for this kind
   whatever it holds. So before an empty list purges or proves anything, this device reads its state from the hub, which
   names whether the kind is served (`_served`); otherwise it counts as no list.
-- A new login keeps `name`, `note`, `use` and `mailbox`, and `email` only while the account is the same one
-  (`kept_fields`).
+- A new login keeps `name`, `note`, `use` and `mailbox`, and the address (`email`, or the one only the former token
+  named) only while the account is the same one (`kept_fields`).
+- For both programs alike, a login no person chose the account of is stored only over a record of the same account
+  (`same_account`, `check_account`).
 
 One record is read and written at the hub one after the other on this device (`cache._fetch_lock`, by record ID).
 
@@ -79,6 +81,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.orgs import audit
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
+from agent_runner.quota import program_account
 from agent_runner.reconcile import wire
 from agent_runner.subscription_kinds import SUBSCRIPTIONS
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -100,10 +103,21 @@ def kept_fields(kind: str, previous: Mapping[str, object], fields: Mapping[str, 
     """What a login with `fields` keeps from the body it replaces: `KEPT`, and for the second program the account's
     address while the login is of the same account."""
     kept = {name: previous[name] for name in KEPT if name in previous}
-    account = previous.get("account_id")
-    if kind == PROGRAM_KIND and "email" in previous and account is not None and account == fields.get("account_id"):
-        kept["email"] = previous["email"]
+    account, address = previous.get("account_id"), program_account.address_of(previous)
+    same = account is not None and account == fields.get("account_id")
+    if kind == PROGRAM_KIND and address is not None and same:
+        kept["email"] = address  # also the one only the former token named
     return kept
+
+
+OTHER_ACCOUNT = "other_account"
+
+
+def check_account(previous: Mapping[str, object], fields: Mapping[str, object]) -> None:
+    """`CredentialUnavailable("refused", OTHER_ACCOUNT)` for a login of another account than the record's former one
+    (`program_account.other_account`), which no person chose."""
+    if program_account.other_account(previous, fields):
+        raise CredentialUnavailable("refused", OTHER_ACCOUNT)
 
 
 @dataclass(frozen=True)
@@ -514,11 +528,13 @@ async def store_login(
     request_id: str | None,
     *,
     kind: str = KIND,
+    same_account: bool = False,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
     """Write the login of a further subscription (module docstring); the stored version. Without `request_id` the
-    platform's own login of the measuring device (`login.unattended`)."""
+    platform's own login of the measuring device (`login.unattended`). With `same_account` never one of another account
+    than the record holds or held at the time of the write (`check_account`)."""
     for _attempt in range(cache.PUT_ATTEMPTS):
         current = await cache._transient(context, lambda: fetch(context, record_id, kind), delays, sleep, "read")
         kept: dict[str, object] = {}
@@ -527,6 +543,8 @@ async def store_login(
             if current.primary or current.owner != owner:
                 raise CredentialUnavailable("refused", "primary" if current.primary else "owner")
             async with opened(context, current) as previous:
+                if same_account:
+                    check_account(previous, fields)
                 kept = kept_fields(kind, previous, fields)
             version = current.version
         else:

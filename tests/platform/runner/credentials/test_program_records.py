@@ -544,6 +544,40 @@ def test_the_platforms_own_login_is_written_without_a_request(store_dsn: str, ow
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("owner", [ALICE, ORG_A])
+@pytest.mark.parametrize("primary", [True, False])
+def test_the_platforms_own_login_never_replaces_another_account(store_dsn: str, owner: str, primary: bool) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(owner)
+        record = hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=primary)
+        other = login("other", email="team@example.test")
+        with pytest.raises(CredentialUnavailable) as caught:
+            await program_records.store_login(env.context, owner, record, other, None, same_account=True)
+        assert (caught.value.reason, caught.value.code) == ("refused", subscriptions.OTHER_ACCOUNT)
+        assert hub.served[record].record["header"]["version"] == 1
+        same = login("fresh", account_id="account-one")
+        assert await program_records.store_login(env.context, owner, record, same, None, same_account=True) == 2
+
+    run(store_dsn, body)
+
+
+def test_an_unreadable_primary_record_is_replaced_only_by_a_person(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        own = hub.add(login("one"), owner=ALICE, kind=PROGRAM_KIND, primary=True)
+        stored = env.hub.records[(ALICE, PROGRAM_KIND)]
+        stored["ct"] = "A" * len(stored["ct"])
+        request = uuid7()
+        env.hub.stored_requests[request] = Stored({"header": {"id": request, "user": ALICE, "follows": ""}})
+        fresh = login("fresh")
+        with pytest.raises(CredentialUnavailable) as caught:
+            await program_records.store_login(env.context, ALICE, None, fresh, request, same_account=True)
+        assert caught.value.reason == "invalid"
+        assert await program_records.store_login(env.context, ALICE, None, fresh, request) == 2
+        assert hub.opened(own) == fresh
+
+    run(store_dsn, body)
+
+
 def test_the_first_login_of_an_organization_and_a_persons_login_are_as_before(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         assert await program_records.store_login(env.context, ORG_A, None, login("one"), org_request(env)) == 1

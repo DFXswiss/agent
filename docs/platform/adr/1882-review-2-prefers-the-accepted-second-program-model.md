@@ -1151,6 +1151,27 @@ The check of point 8 of the amendment of 2026-12-25 and its marks covered the se
 What stays different: the agent tool and the web write a record of the first program with a mailbox or a use before its login, because its older runners read them only there.
 Such a record is at its second version when the login ends, so a refused login leaves it logged out with its owner's words instead of removing it.
 
+### No login of the platform changes a record's account
+
+Review 1 of #3379 found two paths on which the platform could store another account's login over a record of the second program: an automatic login without an ID used the owner's general mailbox although the record had its own, and the platform's own login took the general mailbox where only the former token had named the address.
+
+1. **A login without an ID is the login of the primary record.**
+   For the second program the device reads that record and takes its mailbox and its address.
+   The first program's primary record holds a setup token and keeps neither ([ADR-090](090-every-subscription-logged-in-centrally.md)), so its automatic login still uses the general mailbox.
+2. **The address of a login is the one its token names, else the stored one**, in every place that reads it.
+   A renewal and the mark `relogin` keep it as `email` when the next body would no longer name it.
+3. **An unknown account waits for a person.**
+   A record that holds or held a login and names no address is never logged in with the general mailbox: the platform's own login ends `mailbox_missing`, an automatic one `credential_missing`.
+   Its own mailbox still serves, and so does the general one for a record that never had a login: it has no account to lose.
+4. **The result is compared with the record as it stands when it is stored.**
+   Another address or another account ID is refused (`token_invalid`) and nothing is written, for the platform's own login and for an automatic one without `email`.
+   A person changes the account with a manual login or by naming `email`.
+5. **A check for humans waits for the person in every automatic login of the second program**: the clients send `extended` with it.
+   `claude login --mode automatic` of the primary record stays without it, because it goes to every device and older ones refuse the field.
+6. **The web says before closing that the chosen use is not saved**, while a login of the second program still runs, as `then` of the agent tool does (decision 3 of "one login for both programs").
+
+No contract, table or feature token changes.
+
 ## What remains before the preferred model applies
 
 - The acceptance run of the pinned second program passes and records it in `images/atk-gate.json`, and the same change regenerates `src/agent_hub/agents/acceptance.json`.

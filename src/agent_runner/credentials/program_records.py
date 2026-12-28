@@ -56,6 +56,7 @@ from agent_runner.crypto.log.wraps import CRED
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import newest_held
+from agent_runner.quota import program_account
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KIND = subscriptions.PROGRAM_KIND
@@ -238,14 +239,17 @@ async def _store_primary(
     fields: Mapping[str, object],
     *,
     request_id: str | None,
+    same_account: bool,
     delays: Sequence[float],
     sleep: Sleep | None,
 ) -> int:
-    """The login of an owner's primary record; with `record_id` only while the primary record is that one."""
+    """The login of an owner's primary record; with `record_id` only while the primary record is that one, and with
+    `same_account` only over a record that opens and is of the same account (`subscriptions.check_account`)."""
     kind = KIND
 
     async def slot() -> tuple[int, str, Mapping[str, object]]:
         kept: dict[str, object] = {}
+        other = False
         try:
             record = await cache.fetch(context, owner, kind)
             if record is None:
@@ -255,11 +259,16 @@ async def _store_primary(
                 previous = await cache.open_record(context, owner, kind, record)
                 try:
                     kept = subscriptions.kept_fields(kind, previous, fields)
+                    other = same_account and program_account.other_account(previous, fields)
                 finally:
                     previous.clear()
         except (CredentialUnavailable, RecordRefused):
+            if same_account:
+                raise CredentialUnavailable("invalid") from None  # whose login it is stays unknown
             # it does not verify or open here: the login replaces it, as before (`cache.current_slot`)
             version, current = await cache.current_slot(context, owner, kind)
+        if other:
+            raise CredentialUnavailable("refused", subscriptions.OTHER_ACCOUNT)
         if record_id is not None and current != record_id:
             raise CredentialUnavailable("refused", "not_found")
         return version, current, {**kept, **fields}
@@ -282,18 +291,19 @@ async def store_login(
     fields: Mapping[str, object],
     request_id: str | None,
     *,
+    same_account: bool = False,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
     """Store a login as the owner's record `record_id`, a further one or the primary one; without an ID as the primary
-    one (module docstring). The stored version. `name`, `note`, `use`, `mailbox` and - for the same account - `email` of
-    the record stay unless `fields` names them."""
+    one (module docstring). The stored version. `name`, `note`, `use`, `mailbox` and - for the same account - the
+    address of the record stay unless `fields` names them. With `same_account` a login of another account than the
+    record's former one is refused (`subscriptions.OTHER_ACCOUNT`)."""
+    how: dict[str, Any] = {"same_account": same_account, "delays": delays, "sleep": sleep}
     if record_id is not None:
         try:
-            return await subscriptions.store_login(
-                context, owner, record_id, fields, request_id, kind=KIND, delays=delays, sleep=sleep
-            )
+            return await subscriptions.store_login(context, owner, record_id, fields, request_id, kind=KIND, **how)
         except CredentialUnavailable as unavailable:
             if unavailable.code != "primary":
                 raise
-    return await _store_primary(context, owner, record_id, fields, request_id=request_id, delays=delays, sleep=sleep)
+    return await _store_primary(context, owner, record_id, fields, request_id=request_id, **how)

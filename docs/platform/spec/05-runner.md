@@ -4767,6 +4767,7 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   the sign-in link (`https://` only), else – when the page has a code input – the six-digit code of the mail.
 - **Account:** the login is stored for the address the automation signed in with; a full login whose program reports
   no address or another address ends `token_invalid` and stores nothing.
+  Without `email` in the root it also replaces only a login of the same account (`token_invalid`), and a record whose former account nobody knows is never logged in with the general mailbox (`credential_missing`); a `program.login` without `subscription_id` takes the mailbox and the address of the owner's primary record (ADR-1882 as amended on 2026-12-28).
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
 - **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
@@ -5240,6 +5241,7 @@ is never answered: the login gives up at once (`human_check`) and the owner is a
 `claude.login` (`extended`) starts a new check and shows it - also when the provider's check has run out meanwhile.
 Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mail in time, the program, the write) is
 `login_failed`; without a mailbox nothing starts (`mailbox_missing`).
+The record's address is the one its token names, else its `email`; a record that holds or held a login and names neither is logged in only with its own mailbox (`mailbox_missing` otherwise), and a login of another account than the record's at the time of the write is not stored (`token_invalid`, ADR-1882 as amended on 2026-12-28).
 A record of the second program, the primary one too, is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27); `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.

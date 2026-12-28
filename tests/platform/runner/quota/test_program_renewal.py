@@ -31,7 +31,7 @@ from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login import unattended
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
-from agent_runner.quota import need, program_quota, program_renewal, renewal
+from agent_runner.quota import need, program_account, program_quota, program_renewal, renewal
 from agent_runner.quota.own_logins import RETRY_S
 from agent_runner.quota.renewal import Outcome
 from agent_runner.quota.subscription import POLL_S
@@ -530,6 +530,34 @@ def test_a_dead_login_is_marked_for_a_new_login(store_dsn: str, monkeypatch: pyt
         assert_no_secret(env)
 
     run(store_dsn, body)
+
+
+SEAT = "seat@example.test"
+NAMING = jwt({"exp": EXP, program_account.PROFILE_CLAIM: {"email": SEAT}})
+"""A token that alone names the address of its login, as a device stored it before 2026-12-27."""
+
+
+def test_a_dead_login_keeps_the_address_only_its_token_named(store_dsn: str) -> None:
+    """The mark drops the token; without the address nobody could say later which account the record is of."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login(token=NAMING))
+        endpoint.answers.append(httpx.Response(400, json={"error": "invalid_grant"}))
+        await renewer(env, endpoint).tick(desired(ALICE), NOW)
+        marked = hub_body(env)
+        assert (marked["email"], marked["relogin"], "token" in marked) == (SEAT, renewal.RELOGIN, False)
+        assert SEAT not in env.log()
+
+    run(store_dsn, body)
+
+
+def test_a_renewed_login_keeps_the_address_the_new_token_does_not_name() -> None:
+    found = program_renewal.renewed(login(token=NAMING), {"access_token": "opaque"}, NOW)
+    assert found is not None
+    assert found["email"] == SEAT
+    again = program_renewal.renewed(login(token=NAMING), {"access_token": NAMING}, NOW)
+    assert again is not None
+    assert "email" not in again  # the token names it
 
 
 @pytest.mark.parametrize("case", ["newer_login", "gone", "refused", "conflicts"])

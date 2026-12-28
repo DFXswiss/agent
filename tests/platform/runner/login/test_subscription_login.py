@@ -27,6 +27,7 @@ from ..credentials.subscription_kit import PROGRAM_KIND, SubscriptionHub, subscr
 from ..sync.fakehub import SCHEMAS
 from .conftest import (
     FAST,
+    FIRST,
     SECOND,
     USER,
     Login,
@@ -403,6 +404,118 @@ def test_an_automatic_login_the_program_reports_for_another_account_is_not_store
         automation=True,
         before=install,
     )
+
+
+GENERAL = "general@example.test"
+"""The address of the owner's general mailbox: another account than the record's."""
+TARGETS = pytest.mark.parametrize(
+    ("provider", "named"),
+    [(FIRST, True), (SECOND, True), (SECOND, False)],
+    ids=["first-by-id", "second-by-id", "second-primary"],
+)
+"""The record a login is for: by its ID, or the owner's primary one, which a login without an ID names. The primary
+record of the first provider keeps neither an address nor a mailbox."""
+
+
+def automatic(
+    store_dsn: str,
+    tmp_path: Path,
+    login: Login,
+    provider: Provider,
+    held: dict[str, Any],
+    check: Callable[[Run, SubscriptionHub], Any],
+    *,
+    named: bool = True,
+    **options: Any,
+) -> None:
+    """An automatic login over the record `held` (by its ID, or without it the primary one) of an owner whose general
+    mailbox is of `GENERAL`."""
+    login.mail.add_account(GENERAL, "mailbox-password")
+    hubs: list[SubscriptionHub] = []
+
+    def install(env: Env) -> None:
+        hubs.append(SubscriptionHub(env.hub).install())
+        hubs[0].add(held, owner=ALICE, kind=provider.record, primary=not named, record_id=RECORD)
+
+    async def settled(run: Run) -> None:
+        await run.settle()
+        await check(run, hubs[0])
+
+    by_id = {"subscription_id": RECORD} if named else {}
+    run_request(
+        store_dsn,
+        tmp_path,
+        provider.request,
+        provider.root(mode="automatic", extended=True, **by_id, **options),
+        settled,
+        **provider.further(login),
+        automation=True,
+        records={"mailbox": {**mailbox_body(login), "imap_user": GENERAL, "email": GENERAL}},
+        before=install,
+    )
+
+
+@TARGETS
+def test_an_automatic_login_takes_the_mailbox_and_the_address_of_the_record(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], provider: Provider, named: bool
+) -> None:
+    """Two mailboxes with two addresses: the general one would log another account in over the record."""
+    login = doubles()
+    own = mailbox_body(login)
+
+    async def check(run: Run, hub: SubscriptionHub) -> None:
+        assert run.bodies()[-1] == {"step": "done", "email": USER}
+        stored = hub.opened(RECORD)
+        assert (stored["email"], stored["mailbox"]) == (USER, own)
+        assert stored["token"] == provider.tokens()["token"]
+
+    held = subscription_body(email=USER, mailbox=own)
+    automatic(store_dsn, tmp_path, login, provider, held, check, named=named)
+
+
+@TARGETS
+def test_the_general_mailbox_never_logs_in_over_an_unknown_account(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], provider: Provider, named: bool
+) -> None:
+    login = doubles()
+
+    async def check(run: Run, hub: SubscriptionHub) -> None:
+        assert run.bodies() == [{"step": "failed", "code": "credential_missing"}]
+        assert "runner.login account_unknown" in run.env.log()
+        assert login.auth.state()["milestones"] == []  # nothing was started
+        assert hub.served[RECORD].record["header"]["version"] == 1
+
+    automatic(store_dsn, tmp_path, login, provider, subscription_body(email=None), check, named=named)
+
+
+@TARGETS
+def test_a_person_who_names_the_address_may_change_the_account(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], provider: Provider, named: bool
+) -> None:
+    login = doubles()
+
+    async def check(run: Run, hub: SubscriptionHub) -> None:
+        assert run.bodies()[-1] == {"step": "done", "email": GENERAL}
+        assert hub.opened(RECORD)["email"] == GENERAL
+
+    held = subscription_body(email="former@example.test")
+    automatic(store_dsn, tmp_path, login, provider, held, check, named=named, email=GENERAL)
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_an_automatic_login_of_another_account_id_is_not_stored(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], named: bool
+) -> None:
+    """The second provider's record names its account beside the address (the first one's has no such field)."""
+    login = doubles()
+
+    async def check(run: Run, hub: SubscriptionHub) -> None:
+        assert run.bodies()[-1] == {"step": "failed", "code": "token_invalid"}
+        assert "store_failed reason=refused code=other_account" in run.env.log()
+        assert hub.served[RECORD].record["header"]["version"] == 1
+
+    held = subscription_body(email=USER, account_id="another-account", mailbox=mailbox_body(login))
+    automatic(store_dsn, tmp_path, login, SECOND, held, check, named=named)
 
 
 @pytest.mark.parametrize("unreadable", [True, False])

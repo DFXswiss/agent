@@ -204,9 +204,14 @@ describe('the second agent program’s login', () => {
     });
     announce(t, ['login.program', 'login.program_options']);
     await startPrimaryProgramLogin(t.context, t.device.id, 'automatic');
-    expect([(await opened(t, 0)).body, (await opened(t, 1)).body]).toEqual([
+    announce(t, ['login.program', 'login.program_options', 'vnc']);
+    await startPrimaryProgramLogin(t.context, t.device.id, 'automatic');
+    // `extended`: a check for humans waits for the person, with its screen where the device can offer it
+    const automatic = { kind: 'openai_subscription', mode: 'automatic', extended: true };
+    expect([(await opened(t, 0)).body, (await opened(t, 1)).body, (await opened(t, 2)).body]).toEqual([
       { kind: 'openai_subscription' },
-      { kind: 'openai_subscription', mode: 'automatic' },
+      automatic,
+      { ...automatic, vnc: true },
     ]);
   });
 

@@ -599,19 +599,19 @@ export async function loginDevices(
   return { ...found, cause };
 }
 
-/** `startProgramLogin` of the user's primary subscription of the second program; automatic (with the stored mailbox)
- *  only on a device that takes the options (`no_device_available` for another one). */
+/** `startProgramLogin` of the user's primary subscription of the second program; automatic (with its own or the stored
+ *  mailbox) only on a device that takes the options (`no_device_available` for another one): a check for humans then
+ *  waits for the person, with the login's screen where the device can offer it. */
 export async function startPrimaryProgramLogin(
   context: RequestsContext,
   device: string,
   mode: LoginMode,
 ): Promise<PreparedRequest> {
   if (mode === 'manual') return startProgramLogin(context, device);
-  const able = (await eligibleDevices(context)).some(
-    (item) => item.device_id === device && item.can.includes(PROGRAM_PARALLEL),
-  );
-  if (!able) refuse('no_device_available');
-  return startProgramLogin(context, device, { mode });
+  const able = (await eligibleDevices(context)).find((item) => item.device_id === device)?.can ?? [];
+  if (!able.includes(PROGRAM_PARALLEL)) refuse('no_device_available');
+  const vnc = able.includes(PURPOSES.openai.screen);
+  return startProgramLogin(context, device, { mode, extended: true, ...(vnc && { vnc }) });
 }
 
 /** Whether an online eligible device runs logins side by side (KOR-73: the hub prefers one for that purpose), read
@@ -809,7 +809,8 @@ async function startSecondLogin(
     const vnc = mode === 'automatic' && input.screen === true;
     return startProgramLogin(context, device, {
       ...(org !== undefined && { org }),
-      ...(mode === 'automatic' && { mode }),
+      // the device takes the primary record's own mailbox and address, and a check for humans waits for the person
+      ...(mode === 'automatic' && { mode, extended: true as const }),
       ...(vnc && { vnc }),
     });
   }
@@ -822,11 +823,16 @@ async function startSecondLogin(
   });
 }
 
-/** What is left once a login of `input` is done: the use of a new subscription of the second program, whose record its
- *  device stored just now without one (the first program's was written with it). A repetition changes nothing. */
+/** The organizations a login of `input` still has to give its new subscription once it is done: those of the second
+ *  program, whose record its device stores only then and without a use (the first program's was written with it). A
+ *  page closed before that never saves them, so it says so (`CloseLogin`). */
+export const orgsAfterLogin = (input: LoginInput): readonly string[] =>
+  input.program === 'openai' ? (input.create?.orgs ?? []) : [];
+
+/** What is left once a login of `input` is done (`orgsAfterLogin`). A repetition changes nothing. */
 export async function finishLogin(context: RequestsContext, input: LoginInput): Promise<void> {
-  const orgs = input.create?.orgs ?? [];
-  if (input.program === 'openai' && orgs.length > 0)
+  const orgs = orgsAfterLogin(input);
+  if (orgs.length > 0)
     await setSubscriptionUse(context, input.subscriptionId, { pool: false, orgs: [] }, { pool: false, orgs });
 }
 

@@ -17,7 +17,11 @@ runs that program's login (`program_login.ProgramLogin`) and has it confirmed (`
   section 2; `program_records.store_login` for the second program) - name, note, use and mailbox stay, `relogin` goes;
   a login for which the program reports no address
   or another address than the one the login signed in with is not written (`token_invalid`, `full_login.read_login`,
-  `ProgramLogin.finish`);
+  `ProgramLogin.finish`), and neither is one of another account than the record's former login
+  (`program_account.other_account`, compared with the record as it stands when the login is stored);
+- the address is the one the record or its token names (`program_account.address_of`). Where neither does and the
+  record had a login, only the record's own mailbox may sign it in: the owner's single one could be another account's,
+  so nothing starts (`mailbox_missing`) and a person logs it in;
 - a check for humans is never answered here: the login gives up at once (`human_check`) and the owner is asked
   (`quota.need`); the owner's own next login (`claude.login`, `extended`) starts a new check and shows it;
 - any other failure (`LOGIN_AUTOMATION` off, no sandbox, a page that is not as expected, no mail in time, the program
@@ -47,6 +51,7 @@ from agent_runner.login.program_login import ProgramLogin
 from agent_runner.login.relay import LoginFailed, LoginSession, options
 from agent_runner.login.requests import _sandbox
 from agent_runner.login.sandbox import Sandbox, SandboxError
+from agent_runner.quota import program_account
 from agent_runner.subscription_kinds import BY_KIND
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -69,13 +74,17 @@ def _line(context: Any, text: str) -> None:
 
 async def mailbox_of(context: Any, item: Subscription) -> Plan | None:
     """The mailbox the login signs in with and the address (the record's own, else the mailbox's); None without a
-    mailbox. `CredentialUnavailable` when the record does not open."""
+    mailbox, also when the owner's single one is the only one and nobody knows which account the record's former login
+    was of (module docstring). `CredentialUnavailable` when the record does not open."""
     async with subscriptions.opened(context, item) as body:
         box = body.get("mailbox")
         own = mailbox_fields(box) if isinstance(box, dict) else None
-        email = body.get("email")
-    hint = email if isinstance(email, str) and automation.EMAIL_RE.fullmatch(email) else None
+        email = program_account.address_of(body)
+        login = program_account.was_logged_in(body)
+    hint = email if email is not None and automation.EMAIL_RE.fullmatch(email) else None
     if own is None:
+        if hint is None and login:
+            return None
         try:
             async with cache.opened(context, item.owner, "mailbox") as single:
                 own = mailbox_fields(single)
@@ -159,7 +168,7 @@ async def _first(context: Any, item: Subscription, job: Job, plan: Plan) -> None
         done = await session.finish_full(code, opts, plan.email)
         fields = done.body()
         try:
-            await subscriptions.store_login(context, item.owner, item.id, fields, None)
+            await subscriptions.store_login(context, item.owner, item.id, fields, None, same_account=True)
         finally:
             fields.clear()
     finally:
@@ -177,7 +186,7 @@ async def _second(context: Any, item: Subscription, job: Job, plan: Plan) -> Non
         await _drive(context, item, job, confirm, url=url, plan=plan, workdir=login.workdir)
         fields = await login.finish(opts.token_wait, time.time(), plan.email)
         try:
-            await program_records.store_login(context, item.owner, item.id, fields, None)
+            await program_records.store_login(context, item.owner, item.id, fields, None, same_account=True)
         finally:
             fields.clear()
     finally:
@@ -199,7 +208,7 @@ async def _run(context: Any, item: Subscription, plan: Plan) -> str:
     except LoginFailed as failed:
         return failed.code
     except CredentialUnavailable as exc:
-        return f"store_{exc.reason}"
+        return "token_invalid" if exc.code == subscriptions.OTHER_ACCOUNT else f"store_{exc.reason}"
     except (HubRefusal, HubTransportError) as exc:
         return f"store_{type(exc).__name__}"
     from agent_runner.quota import after_login  # noqa: PLC0415 - the quota task imports this area

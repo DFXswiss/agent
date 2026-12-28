@@ -909,7 +909,7 @@ describe('the second agent program’s login on a device', () => {
     fireEvent.click(await screen.findByTestId('openai-login.connect'));
     fireEvent.click(await screen.findByTestId('openai-login.start'));
     await screen.findByTestId('openai-login.waiting');
-    expect(await d.opened(0)).toEqual({ kind: 'openai_subscription', mode: 'automatic' });
+    expect(await d.opened(0)).toEqual({ kind: 'openai_subscription', mode: 'automatic', extended: true });
     await d.respond(0, { step: 'progress', stage: 'mail_code_received' });
     expect(await screen.findByTestId('openai-login.progress')).toHaveAttribute('data-stage', 'mail_code_received');
     const url = 'https://auth.example.com/codex/device';

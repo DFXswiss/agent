@@ -309,17 +309,89 @@ def test_without_a_mailbox_nothing_starts_and_the_single_mailbox_of_the_owner_co
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
 ) -> None:
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
-        item = record(hub, kind, email=None)
+        item = record(hub, kind)
         assert await unattended.login(env.context, item) == unattended.MAILBOX_MISSING
         assert world.started == []
         assert f"runner.unattended failed id={item.id} reason=mailbox_missing" in env.log()
-        # the owner's single mailbox: its address signs in (the record names none)
+        # the owner's single mailbox receives the mail; the address stays the record's own
         store_record(env, "mailbox", MAILBOX)
         assert await unattended.login(env.context, item) == unattended.RENEWED
+        assert world.plan is not None
+        assert world.plan.email == "team@example.test"
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@both
+def test_the_general_mailbox_never_logs_in_a_record_of_an_unknown_account(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    """The record had a login and names no address: the general mailbox could be another account's, so a person logs it
+    in. One that never had a login has no account to lose."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        store_record(env, "mailbox", MAILBOX)
+        item = record(hub, kind, email=None)
+        assert await unattended.login(env.context, item) == unattended.MAILBOX_MISSING
+        assert (world.started, hub.puts) == ([], [])
+        new = record(hub, kind, email=None, relogin=None)
+        assert await unattended.login(env.context, new) == unattended.RENEWED
         assert world.plan is not None
         assert world.plan.email == MAILBOX["email"]
 
     run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@both
+def test_the_address_of_the_former_login_signs_in_also_when_only_the_token_names_it(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        # a login of a device from before 2026-12-27 has the address in the second program's token alone
+        named: dict[str, Any] = {} if kind == KIND else {"email": None}
+        item = record(hub, kind, token=new_token(kind), mailbox=MAILBOX, **named)
+        assert await unattended.login(env.context, item) == unattended.RENEWED
+        assert world.plan is not None
+        assert (world.plan.email, world.signed_in) == ("team@example.test", "team@example.test")
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@both
+def test_a_record_that_became_another_accounts_meanwhile_is_not_overwritten(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        item = record(hub, kind, mailbox=MAILBOX)
+
+        async def replaced(_kwargs: Any) -> str:
+            other = {"email": "other@example.test", "kind": "oauth_login", "token": "of-a-person"}
+            hub.add(other, owner=ALICE, kind=kind, version=2, record_id=item.id)
+            return CODE
+
+        world.pages = replaced
+        assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
+        assert f"runner.unattended failed id={item.id} reason=token_invalid" in env.log()
+        assert hub.puts == []
+        assert hub.served[item.id].record["header"]["version"] == 2
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+def test_a_login_of_another_account_id_is_not_stored(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The second program's record names its account: where nobody knows the former address, the record's own mailbox
+    signs in, and the account decides (the first program's record names an address alone)."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        item = record(hub, PROGRAM_KIND, email=None, account_id="account-0", mailbox=MAILBOX)
+        assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
+        assert world.signed_in == MAILBOX["email"]
+        assert f"runner.unattended failed id={item.id} reason=token_invalid" in env.log()
+        assert hub.puts == []
+
+    run(store_dsn, body, monkeypatch, tmp_path, PROGRAM_KIND)
 
 
 @both

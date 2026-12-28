@@ -171,8 +171,9 @@ export function screenOffered(view: RequestView): boolean {
  * device runs the program's device-code login, answers `authorize` with the address and, where the program shows one,
  * the code to confirm there - or confirms it itself (`mode` automatic) -, then stores the `openai_subscription` record
  * itself and answers `done`; the token never reaches the browser. With `org` the login of an organization's
- * subscription by an active admin (ADR-1882 as amended). Without `subscriptionId` the owner's primary record; without a
- * mode as well it is the plain form every device takes. With an ID that record - a stored one or a new further one -,
+ * subscription by an active admin (ADR-1882 as amended). Without `subscriptionId` the owner's primary record, whose own
+ * mailbox and address the device finds itself; without a mode as well it is the plain form every device takes, with
+ * one always `extended`, so a check for humans waits for the person. With an ID that record - a stored one or a new further one -,
  * named as the request's `slot` too, and only then with what the record holds, which its device stores. */
 export async function startProgramLogin(
   context: RequestsContext,

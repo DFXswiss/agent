@@ -972,7 +972,8 @@ def test_the_own_login_of_the_second_provider_is_logged_in_again_by_its_id(
     relay(hub).script["program.login"] = [[({"step": "done", "email": "gpt@example.com"}, True)]]
     again = tool.run("subscriptions", "login", "--id", rid, "--automatic", "--wait", "5")[1]
     assert (again["subscription_id"], again["step"]) == (rid, "done")
-    assert opened(hub, again["request_id"]) == {"kind": PROGRAM_KIND, "mode": "automatic"}
+    # `extended`: a check for humans waits for the user instead of ending the automatic login
+    assert opened(hub, again["request_id"]) == {"kind": PROGRAM_KIND, "mode": "automatic", "extended": True}
 
 
 def test_the_re_seal_after_a_rotation_takes_a_further_login_of_either_provider(

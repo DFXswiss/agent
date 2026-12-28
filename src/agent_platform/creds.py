@@ -673,7 +673,19 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     prepared = resume(account, args.request, (PROGRAM_LOGIN,), org=org)
-    return ended(account, prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})), prepared["org"])
+    found = wait(account, prepared, args.wait, frozenset({"verify", "done", "failed"}))
+    return _program_step(account, prepared, found, prepared["org"])
+
+
+def _program_step(account: Account, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
+    """`ended`; a check for humans is shown by the number of its picture and with the command that answers it, as
+    `subscriptions login` shows it."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it builds on modules that import this one
+
+    result = ended(account, prepared, subscriptions.step_shown(found), org)
+    if found["step"] == "verify":
+        result["next"] = subscriptions.next_step(prepared, found)
+    return result
 
 
 def ended(account: Account, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
@@ -711,15 +723,17 @@ def run_program_login(
 ) -> dict[str, Any]:
     """Send the login of the owner's primary record of the second program and follow it for `seconds`
     (`program_login`); a login by the subscription's ID is `subscriptions login`. The manual one sends nothing but the
-    kind and the owner, which every device takes; the automatic one names its `mode` and goes to a device that takes
-    the options (`PROGRAM_PARALLEL`)."""
+    kind and the owner, which every device takes; the automatic one goes to a device that takes the options
+    (`PROGRAM_PARALLEL`) and names its `mode` and `extended`, so a check for humans waits for a person instead of
+    ending it. `claude login --mode automatic` stays without `extended`: it goes to every device, and an older one
+    refuses it."""
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     body: dict[str, Any] = {"kind": PROGRAM_KIND}
     purpose = PROGRAM_LOGIN_PURPOSE
     if mode == "automatic":
         purpose = PROGRAM_PARALLEL
-        body["mode"] = mode
+        body.update(mode=mode, extended=True)
     if org is None:
         # only a device that runs this login (`program_login`: its runner announced `login.program`), as the web
         # chooses it
@@ -728,10 +742,10 @@ def run_program_login(
         chosen, keys, _can = org_serving_device(account, org, device, purpose)
         body["owner"] = org
     prepared = submit(account, (chosen, keys), PROGRAM_LOGIN, body, org=org)
-    found = wait(account, prepared, seconds, frozenset({"authorize", "done", "failed"}))
+    found = wait(account, prepared, seconds, frozenset({"authorize", "verify", "done", "failed"}))
     if found["step"] == "authorize":
         show_in_browser(context.environ, found["url"], confirm_text(found))
-    return ended(account, prepared, found, org)
+    return _program_step(account, prepared, found, org)
 
 
 # --- commands ---

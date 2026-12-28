@@ -206,7 +206,7 @@ def test_vnc_takes_the_login_screen_over_through_the_tunnel(
         "--out frame.jpg` writes its picture once the step is `verify`; or open its screen for your user with "
         f"`agent-platform vnc --login {login['request_id']}`"
     )
-    without = subscriptions._next(
+    without = subscriptions.next_step(
         {"id": login["request_id"], "kind": program.request}, {"step": "needs_human", "vnc_available": False}
     )
     assert without == login["next"].split("; or open")[0]  # a login without a screen names none

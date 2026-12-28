@@ -4,7 +4,8 @@
 // (`LoginRequest`: the link and the code, done). The token is created on the device and never reaches this page. KOR-73
 // (ADR-100): with a device that runs logins side by side the subscription may hold its own mailbox, the login carries
 // it as its slot and may register a new account; a login that needs this is refused for an older device
-// (`no_device_available`), and a new one of the second provider gets its use once its login is done (`finishLogin`).
+// (`no_device_available`), and a new one of the second provider gets its use once its login is done (`finishLogin`);
+// closing before that says that the use is not saved (`CloseLogin`).
 // Without a device that can run the login the flow says so and names a missing login program (`login_cli_missing`;
 // 2026-12-07). ADR-1892: with `org` the login of that organization's subscription by an active admin, on a device that
 // holds the organization's key (`orgLoginDevices`). Once such a login ended, `refuseSameAccount` compares its account
@@ -19,6 +20,7 @@ import {
   loginDevices,
   type NoDeviceCause,
   orgLoginDevices,
+  orgsAfterLogin,
   type Program,
   startSubscriptionLogin,
 } from '../../core/credentials/subscriptions';
@@ -30,6 +32,7 @@ import { useI18n } from '../i18n';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { LoginRequest } from '../settings/sections/credentials/LoginFlow';
 import { useAppEnv } from '../shell/context';
+import { CloseLogin } from './CloseLogin';
 import { NotComparedNote } from './NotComparedNote';
 import { failureCode, useRefusal } from './refusal';
 import '../../core/i18n/lazy/subscription-login';
@@ -211,6 +214,8 @@ export function SubscriptionLogin({
   // a login that ended changed the list, whatever became of its use or its check: the caller reads it again, by
   // `onLeft` where it has one for a login that stays shown
   const ended = kept ? onLeft === undefined : check !== null || phase.kind === 'unfinished';
+  const running = phase.kind === 'starting' || phase.kind === 'request';
+  const pending = running && !kept && check === null && orgsAfterLogin(input).length > 0;
   return (
     <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="sublogin.flow">
       {phase.kind === 'starting' && (
@@ -249,9 +254,7 @@ export function SubscriptionLogin({
           </button>
         </>
       )}
-      <button type="button" className={BUTTON} onClick={ended ? onDone : onClose} data-testid="sublogin.close">
-        {t('subscription-login.close')}
-      </button>
+      <CloseLogin pending={pending} onClose={ended ? onDone : onClose} testId="sublogin.close" />
     </section>
   );
 }

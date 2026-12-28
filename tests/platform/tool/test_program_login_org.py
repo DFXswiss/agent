@@ -133,8 +133,28 @@ def test_the_automatic_login_of_the_primary_record_goes_to_a_device_that_takes_o
     argv = () if org is None else ("--org", org)
     assert _run("--mode", "automatic", *argv, account=older)["step"] == "done"
     owner = {} if org is None else {"owner": org}
-    assert sent == [(PROGRAM_LOGIN, {"kind": creds.PROGRAM_KIND, "mode": "automatic", **owner}, org)]
+    root = {"kind": creds.PROGRAM_KIND, "mode": "automatic", "extended": True, **owner}
+    assert sent == [(PROGRAM_LOGIN, root, org)]
     assert asked == [PROGRAM_PARALLEL]
+
+
+def test_a_check_for_humans_of_the_automatic_login_is_named_without_its_picture(
+    sent: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The device waits for the person (`extended`), so the call ends at the check and names the command that shows it."""
+    waited: list[frozenset[str]] = []
+
+    def wait(_account: Any, _prepared: Any, _wait: Any, steps: frozenset[str]) -> dict[str, Any]:
+        waited.append(steps)
+        return {"step": "verify", "frame": 3, "image": {"data": "picture"}}
+
+    monkeypatch.setattr(creds, "wait", wait)
+    monkeypatch.setattr(creds, "serving_device", lambda *_args, **_options: (DEVICE, ("kem", "sig"), []))
+    found = _run("--mode", "automatic")
+    assert "verify" in waited[0]
+    assert (found["step"], found["frame"], "image" in found) == ("verify", 3, False)
+    assert "subscriptions check --request r1 --out frame.jpg" in found["next"]
+    assert len(sent) == 1
 
 
 def test_without_the_organization_the_login_stays_the_owners_own(sent: list[tuple[str, Any, Any]]) -> None:

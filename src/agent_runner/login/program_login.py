@@ -38,8 +38,11 @@ before anything starts. `program_login`:
    not as expected, the account does not allow the one-time code (`device_code_off`: a setting of the account, which
    only its holder or the workspace's admin turns on) - the person gets the address and the code after all: `{step:
    "authorize", url, user_code, automation: "failed", reason?}`, and the login goes on with step 3. A login the
-   automation finished is stored only for the address it signed in with (`quota.program_account.token_address`), else
-   `token_invalid`; its end is `{step: "done", email}`.
+   automation finished is stored only for the address it signed in with (`quota.program_account.token_address`), and
+   without an address in the request only over a login of the same account (`program_account.other_account`), else
+   `token_invalid`; its end is `{step: "done", email}`. Without `subscription_id` it signs in with the address and the
+   own mailbox of the owner's primary record as well; where that record had a login of an address nobody knows and
+   holds no mailbox, it ends `credential_missing` instead of using the general mailbox.
 3. **Finish.** The program must end with status 0 before the request expires (less `code_margin`); it then holds its
    tokens in `$CODEX_HOME/auth.json` (`codex-rs/login/src/server.rs` lines 835-890: `tokens.{access_token,
    refresh_token, account_id}`). The record body is `{token, refresh_token, account_id, expires_at, kind:
@@ -64,6 +67,7 @@ The token never reaches the session's VM: the runner provisions it to the guest 
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 import os
 import re
@@ -272,14 +276,23 @@ class ProgramLogin:
             self.left = True
 
 
-async def _store(flow: Flow, body: dict[str, Any], record_id: str | None = None) -> None:
+async def _store(flow: Flow, body: dict[str, Any], record_id: str | None, *, same_account: bool) -> None:
+    from agent_runner.login import requests  # noqa: PLC0415 - it registers this module's handler
+
     try:
         await program_records.store_login(
-            flow.context, flow.user, record_id, body, flow.id, delays=RESPOND_DELAYS, sleep=flow.sleep
+            flow.context,
+            flow.user,
+            record_id,
+            body,
+            flow.id,
+            same_account=same_account,
+            delays=RESPOND_DELAYS,
+            sleep=flow.sleep,
         )
     except CredentialUnavailable as unavailable:
         _line(flow, f"store_failed reason={unavailable.reason} code={unavailable.code}")
-        raise Failed("credential_missing" if unavailable.reason == "key_missing" else "upstream_error") from None
+        raise Failed(requests.store_code(unavailable)) from None
     except HubRefusal as refusal:
         _line(flow, f"store_failed reason=refused code={refusal.code}")
         raise Failed("upstream_error") from None
@@ -299,14 +312,15 @@ async def _fail(flow: Flow, code: str) -> None:
 
 
 async def _plan(flow: Flow, target: Mapping[str, object]) -> Plan | None:
-    """The plan of an `automatic` login (`requests._plan`: the mailbox of the request, else the record's own, else the
-    owner's single one), None when the automation is switched off."""
+    """The plan of an `automatic` login (`requests._plan`: the mailbox of the request, else the record's own - without
+    an ID the owner's primary record's -, else the owner's single one), None when the automation is switched off."""
     from agent_runner.login import requests  # noqa: PLC0415 - it registers this module's handler
 
     stored = await requests._stored(flow, target.get("subscription_id"), str(flow.body["kind"]))
     box = target.get("mailbox")
     if isinstance(box, dict):
-        stored = requests.Stored(None if stored is None else stored.email, mailbox_fields(box))
+        known = requests.Stored(None, None) if stored is None else stored
+        stored = dataclasses.replace(known, mailbox=mailbox_fields(box))
     return await requests._plan(flow, target, stored)
 
 
@@ -342,6 +356,8 @@ async def _confirm(
 
 async def _login(flow: Flow, login: ProgramLogin, target: Mapping[str, object], opts: LoginOptions) -> str | None:
     """The login of a checked root body; the address the automation signed in with, None when a person confirmed."""
+    from agent_runner.login import requests  # noqa: PLC0415 - it registers this module's handler
+
     automatic = flow.body.get("mode") == "automatic"
     plan = await _plan(flow, target) if automatic else None
     shown = await login.start(opts.url_wait)
@@ -360,8 +376,8 @@ async def _login(flow: Flow, login: ProgramLogin, target: Mapping[str, object], 
         await flow.respond(answer)
     body = await login.finish(flow.remaining() - opts.code_margin, time.time(), email)
     body.update({name: target[name] for name in KEPT if name in target})
-    record_id = target.get("subscription_id")
-    await _store(flow, body, str(record_id) if record_id is not None else None)
+    record_id = None if target.get("subscription_id") is None else str(target["subscription_id"])
+    await _store(flow, body, record_id, same_account=requests.own_choice(email, target))
     return email
 
 

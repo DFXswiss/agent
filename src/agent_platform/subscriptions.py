@@ -910,7 +910,7 @@ def _device(
     return found, keys, side in able
 
 
-def _shown(found: dict[str, Any]) -> dict[str, Any]:
+def step_shown(found: dict[str, Any]) -> dict[str, Any]:
     """A step as printed: the picture of a check for humans only by its number (`check --out` writes it)."""
     return {"step": "verify", "frame": found["frame"]} if found["step"] == "verify" else found
 
@@ -925,7 +925,7 @@ def _approve(prepared: dict[str, Any], found: dict[str, Any]) -> str:
     return f"the user opens {found['url']}{code} and approves; then `{command} --wait 120`"
 
 
-def _next(prepared: dict[str, Any], found: dict[str, Any]) -> str | None:
+def next_step(prepared: dict[str, Any], found: dict[str, Any]) -> str | None:
     request_id = prepared["id"]
     if found["step"] == "authorize":
         return _approve(prepared, found)
@@ -952,8 +952,8 @@ def _next(prepared: dict[str, Any], found: dict[str, Any]) -> str | None:
 def _result(record_id: str | None, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
     named = {} if record_id is None else {"subscription_id": record_id}
     owner = {} if org is None else {"org_id": org}
-    result = {**named, **owner, **finish(prepared, _shown(found))}
-    step = _next(prepared, found)
+    result = {**named, **owner, **finish(prepared, step_shown(found))}
+    step = next_step(prepared, found)
     if step is not None:
         result["next"] = step
     return result
@@ -1151,18 +1151,18 @@ def _create(account: Account, record_id: str, entry: dict[str, Any], org: str | 
 def _start_program(
     account: Account, target: Target, record_id: str | None, entry: dict[str, Any], org: str | None = None
 ) -> dict[str, Any]:
-    """Send the `program.login` of `record_id` (None: the organization's primary record, in the form every device
-    takes). The request itself names what the new record holds: no record is written before its login is done."""
+    """Send the `program.login` of `record_id` (None: the owner's primary record, a manual login in the form every
+    device takes). The request itself names what the new record holds: no record is written before its login is done."""
     device, keys, side = target
     body: dict[str, Any] = {"kind": entry["kind"]}
     if org is not None:
         body["owner"] = org
     if record_id is not None:
         body["subscription_id"] = record_id
-    if side and record_id is not None:
+    # an automatic login goes only to a device that takes the options (`_run_login`) and always waits for a person at a
+    # check for humans, also the one of the primary record, which the device finds without its ID
+    if entry["mode"] == "automatic" or (side and record_id is not None):
         body.update(mode=entry["mode"], extended=True)
-    elif entry["mode"] == "automatic":
-        body["mode"] = entry["mode"]
     if entry.get("vnc") is True:
         body["vnc"] = True
     body.update({name: entry[name] for name in (*LIMITS, *OPTIONS) if name in entry})
@@ -1472,9 +1472,9 @@ def _followed(
         "subscription_id": record_id,
         "request_id": prepared["id"],
         "device_id": prepared["device"],
-        **_shown(found),
+        **step_shown(found),
     }
-    step = _next(prepared, found)
+    step = next_step(prepared, found)
     if step is not None:
         result["next"] = step
     if found["step"] not in ("done", "failed"):
@@ -1585,7 +1585,7 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
                 break
             time.sleep(devicereq.POLL_S)
     found = progress(view)
-    result = {**finish(prepared, _shown(found)), **_checked(account, prepared, found, org)}
+    result = {**finish(prepared, step_shown(found)), **_checked(account, prepared, found, org)}
     frame, shown = _newest_frame(view), view.get("picture")
     # the picture comes from the hub's relay, only while its `verify` is the newest step (ADR-100 amendment of
     # 2026-12-12: the hub stores no pictures)
@@ -1597,7 +1597,7 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             "width": shown["image"]["width"],
             "height": shown["image"]["height"],
         }
-    step = _next(prepared, found)
+    step = next_step(prepared, found)
     if step is not None:
         result["next"] = step
     return result

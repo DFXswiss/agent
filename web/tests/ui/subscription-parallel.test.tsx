@@ -309,6 +309,44 @@ describe.each(PROGRAMS)('adding one subscription on a parallel device (%s)', (pr
   });
 });
 
+describe.each(PROGRAMS)('closing the login of a new subscription (%s)', (program) => {
+  const second = program === 'openai';
+  const start = async (use: boolean) => {
+    const found = await formOf(program, 'subadd');
+    const orgs = await screen.findByTestId(`subadd.orgs.${found.t.org}`);
+    if (use) fireEvent.click(orgs);
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    await screen.findByTestId(`${OF[program].id}.waiting`);
+    return found;
+  };
+
+  it('never loses the chosen use without a word', async () => {
+    const { t, hub, d } = await start(true);
+    const id = d.sent[0]!.posted.slot!;
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    if (!second) {
+      // its record was written with the use before the login
+      expect(screen.queryByTestId('sublogin.flow')).toBeNull();
+      expect(await hub.opened(id)).toMatchObject({ use: { pool: false, orgs: [t.org] } });
+      return;
+    }
+    const notice = screen.getByTestId('sublogin.close.use');
+    expect(notice).toHaveAttribute('role', 'alert');
+    expect(notice).toHaveTextContent('The use you chose is not saved yet.');
+    fireEvent.click(screen.getByTestId('sublogin.close.keep'));
+    expect(screen.queryByTestId('sublogin.close.use')).toBeNull();
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    fireEvent.click(screen.getByTestId('sublogin.close.anyway'));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
+  });
+
+  it('closes at once while no use was chosen', async () => {
+    await start(false);
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
+  });
+});
+
 describe('the use of a new subscription of the second program', () => {
   it('is saved again alone when only that failed', async () => {
     const { t, hub, d } = await formOf('openai', 'subadd');
@@ -422,6 +460,13 @@ describe('adding several subscriptions', () => {
     expect(hub.puts).toHaveLength(writes);
     noPassword();
     fireEvent.click(screen.getByTestId('subbatch.close'));
+    if (second) {
+      // the use of the login that still runs is saved only once it is done: closing says so first
+      expect(screen.getByTestId('subbatch.close.use')).toHaveTextContent('under “Use” on the subscription');
+      expect(progress).toBeVisible();
+      fireEvent.click(screen.getByTestId('subbatch.close.anyway'));
+    }
+    expect(screen.queryByTestId('subbatch')).toBeNull();
     expect(screen.getByTestId('submanage.add-several')).toBeVisible();
   });
 

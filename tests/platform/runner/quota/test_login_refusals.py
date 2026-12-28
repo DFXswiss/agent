@@ -874,15 +874,15 @@ def test_a_failed_own_login_is_kept_when_it_ends_and_not_with_the_next_round(
 def test_the_next_own_login_counts_from_the_end_of_the_failed_one_whatever_was_written(
     store_dsn: str, kind: str, owner: str, lost: int
 ) -> None:
-    """The round took 40 s before it started the login, and the login 500 s. The time of the next try is set once: a
-    write that failed is caught up by a later round with the same time, and a restart changes nothing. A step of the
-    second program that breaks stops no other one and waits `RETRY_S`."""
-    end = NOW + 30 + 40 + 500
-    retry_at = end + RETRY_AFTER[unattended.HUMAN_CHECK]
+    """Each look at the record took the round 40 s before it started the login, and the login 500 s. The time of the
+    next try is set once: a write that failed is caught up by a later round with the same time, and a restart changes
+    nothing. A step of the second program that breaks stops no other one and waits `RETRY_S`; that program's round
+    starts the login as soon as it read the refusal, the first program's with the next round."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         poller, elapsed, writes = own_logins(scene), [0.0], [0]
         keeps, restores = refusals.own_login_failed, poller.restore
+        started = NOW
 
         async def login(_context: Any, _item: Any) -> str:
             elapsed[0] += 500
@@ -904,12 +904,17 @@ def test_the_next_own_login_counts_from_the_end_of_the_failed_one_whatever_was_w
 
         provider.broken = DENIED
         poller.login, poller.clock = login, lambda: elapsed[0]
-        poller.restore = slow  # type: ignore[method-assign]
+        poller.restore = slow
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(refusals, "own_login_failed", losing)
-            await scene.tick(NOW)
-            await scene.tick(NOW + 30)  # starts the login
+            for at in (NOW, NOW + 30):
+                if not poller.logins:  # the round that starts the login is the last one
+                    started, elapsed[0] = at, 0.0
+                    await scene.tick(at)
             await settled(poller)
+            assert elapsed[0] in (540, 580)
+            end = started + elapsed[0]
+            retry_at = end + RETRY_AFTER[unattended.HUMAN_CHECK]
             assert await kept() == ([] if lost else [retry_at])
             assert ("own_login_not_kept" in scene.env.log()) == (lost > 0)
             if lost == 2:

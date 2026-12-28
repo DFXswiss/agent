@@ -50,7 +50,8 @@ openai_subscription`:
    lists no records of this kind), a transport error, any other refusal or a missing key keep the row for the next
    tick, logged with the reason.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"`: the login is dead. The record is
-   written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"`, but only while
+   written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` and the account's
+   address as `email`, also where only the token named it (`_addressed`), but only while
    the current record still holds the refused refresh token and still is the same record; another one in its place is
    left as it is, as in `quota.renewal`. Any other answer is tried again after `renewal.RETRY_S`.
 
@@ -116,7 +117,7 @@ from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.login import unattended
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE, TOKEN_RE, claims
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import need, refusals, renewal
+from agent_runner.quota import need, program_account, refusals, renewal
 from agent_runner.quota.further import owners
 from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.program_quota import here
@@ -301,6 +302,15 @@ def renewed(body: Mapping[str, Any], answer: Mapping[str, Any], now: float) -> d
     found.update({"token": token, "expires_at": time_text(float(expiry))})
     if refresh is not None:
         found["refresh_token"] = refresh
+    return _addressed(found, body)
+
+
+def _addressed(found: dict[str, Any], before: Mapping[str, Any]) -> dict[str, Any]:
+    """`found`, the next body of the same login, with the address `before` named, also where only its token did: without
+    it nobody could say later which account the login is of (`program_account.was_logged_in`)."""
+    address = None if program_account.address_of(found) is not None else program_account.address_of(before)
+    if address is not None:
+        found["email"] = address
     return found
 
 
@@ -812,6 +822,8 @@ class ProgramRenewer(OwnLogins):
                 return None
             merged = {name: value for name, value in now_body.items() if name != "relogin"}
             merged.update({name: new[name] for name in TOKEN_FIELDS if name in new})
+            _addressed(merged, now_body)
+            _addressed(merged, new)
             sealed = await cache.seal(self.context, slot.owner, KIND, _record_id(current), version=version, body=merged)
             merged.clear()
             rebased = Pending(slot, version, current, sealed)
@@ -836,6 +848,7 @@ class ProgramRenewer(OwnLogins):
                     if body.get("refresh_token") != refused:
                         return False  # a newer login or renewal won
                     marked = {name: value for name, value in body.items() if name not in ("token", "refresh_token")}
+                    _addressed(marked, body)
                 finally:
                     body.clear()
                 marked["relogin"] = renewal.RELOGIN

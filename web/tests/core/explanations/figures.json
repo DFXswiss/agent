@@ -208,6 +208,7 @@
     "sublimits.end.version.untimed": "state",
     "sublimits.left-out": "state",
     "subscription-login.batch.no-device": "error",
+    "subscription-login.close.use": "warning",
     "subscription-login.login-cli-missing": "error",
     "subscription-login.mailbox.invalid": "error",
     "subscription-login.mailbox.valid": "state",

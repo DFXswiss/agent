@@ -17,6 +17,7 @@ import {
   MAX_BATCH,
   type NoDeviceCause,
   noDeviceCause,
+  orgsAfterLogin,
   type Program,
   PURPOSES,
   startSubscriptionLogin,
@@ -32,6 +33,7 @@ import { LoginRequest } from '../settings/sections/credentials/LoginFlow';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { labelOr } from './AddSubscription';
+import { CloseLogin } from './CloseLogin';
 import {
   AccountFields,
   type AccountDraft,
@@ -92,7 +94,8 @@ function Started({
   readonly place: BatchPlace;
   readonly entry: BatchEntry;
   readonly started: BatchStarted;
-  readonly onDone: () => void;
+  /** The login of this subscription is stored, its use too. */
+  readonly onDone: (id: string) => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -108,7 +111,7 @@ function Started({
       () => {
         setUnfinished(null);
         setDone(true);
-        onDone();
+        onDone(started.subscriptionId);
       },
       (failure: unknown) => setUnfinished(requestErrorCode(failure)),
     );
@@ -194,14 +197,26 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
   // closing the dialog reads it at once when a read is due, and starts no further login of the batch
   const mounted = useRef(false);
   const reload = useRef<{ timer: ReturnType<typeof setTimeout>; run: () => void } | null>(null);
-  const added = useCallback(() => {
-    if (reload.current !== null) return;
-    const run = () => {
-      reload.current = null;
-      onAdded();
-    };
-    reload.current = { timer: setTimeout(run, RELOAD_MS), run };
-  }, [onAdded]);
+  const [done, setDone] = useState<ReadonlySet<string>>(new Set());
+  const added = useCallback(
+    (id: string) => {
+      setDone((ids) => new Set(ids).add(id));
+      if (reload.current !== null) return;
+      const run = () => {
+        reload.current = null;
+        onAdded();
+      };
+      reload.current = { timer: setTimeout(run, RELOAD_MS), run };
+    },
+    [onAdded],
+  );
+  // a started login whose chosen use is saved only once it is done (`CloseLogin`)
+  const pending =
+    phase.kind === 'started' &&
+    startedRows.some(({ subscriptionId: id }, index) => {
+      const entry = phase.entries[index];
+      return entry !== undefined && !done.has(id) && orgsAfterLogin(batchInput(id, entry)).length > 0;
+    });
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -352,9 +367,7 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
           </ul>
         </>
       )}
-      <button type="button" className={BUTTON} onClick={onClose} data-testid="subbatch.close">
-        {t('subscription-login.close')}
-      </button>
+      <CloseLogin pending={pending} onClose={onClose} testId="subbatch.close" />
     </section>
   );
 }

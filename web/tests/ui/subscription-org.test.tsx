@@ -1425,6 +1425,26 @@ describe("the actions of the organization's subscriptions", () => {
     });
   });
 
+  it.each([SEAT, MINE])('waits for the person at a check for humans of an own login by its mailbox (%s)', async (id) => {
+    const own = { imap_host: 'imap.example.com', imap_port: 993, imap_user: 'box', imap_password: 'not-real' };
+    const extra = { mailbox: { ...own, email: 'box@example.com' } };
+    const second = id === MINE;
+    const w = await page({}, undefined, async (world) => {
+      await fill(world);
+      if (second) await world.put(id, programBody(extra), { program: true, own: true, primary: true });
+      else await world.put(id, body(extra), { own: true });
+    });
+    manageDevices(w, [
+      ...['subscription_login', 'subscription_parallel', 'subscription_screen'],
+      ...['program_login', 'program_parallel', 'program_screen'],
+    ]);
+    await act(id, 'login');
+    await waitFor(() => expect(w.d.sent).toHaveLength(1));
+    // the device finds the primary record of the second provider, its mailbox and its address without an ID
+    const named = second ? { kind: 'openai_subscription' } : { subscription_id: id };
+    expect(await w.d.opened(0)).toEqual({ ...named, mode: 'automatic', extended: true, vnc: true });
+  });
+
   it('logs out with the address of the right provider and removes', async () => {
     const w = await page();
     await act(P2, 'logout');
