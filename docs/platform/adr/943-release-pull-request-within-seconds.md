@@ -74,3 +74,6 @@ This amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) point 6 f
 A status, like a check run, belongs to the commit; where a check run and a status of the required name both stand on a head, GitHub requires both to pass.
 The check no longer runs on `ready_for_review`.
 No action is added: the dispatch is one more `gh` call of the same step, and the step stays within its seconds.
+
+Amended on 2026-12-28: the job also dispatches `platform-release-gate.yml` on `staging` for the pull request `staging` -> `main` it opened, for the same reason, and opens that pull request ready, not as a draft ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15).
+Each of the two starts that fails fails the run, after both were tried, and the run names each start by hand.

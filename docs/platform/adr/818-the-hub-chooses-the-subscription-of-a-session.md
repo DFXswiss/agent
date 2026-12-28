@@ -11,12 +11,14 @@ Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)
 access order of the provider families `openai` and `google` is the route `relay` only.
 Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 14.12.2026, section "Amendment (2026-12-14, pull request #1069)"): §2 - the relay-only order holds for `google` alone; a session of `openai` walks the one own step of its pinned kind over the owner's record under `CK`, like the first program's own step.
 Amended by the guest change OWN-REFUSAL (`contracts/changes/OWN-REFUSAL.md`, 2026-12-14): §6, §10, decision h of §13 and step 5 of §14 - a `usage` record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`) is no answer of the provider, so it becomes no `access_observation` and brings no quota read forward.
+Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): §1, §3, §4, §5, §6 and §10 - a token file is no access any more: it is no candidate, the hub gives no order with the source `file`, and a runner refuses one of an older hub as `missing`.
+What the text below says of token files, of `hub.operator_quota` and of the item `operator_quota` describes the time before.
 
 - [KONZEPT](../KONZEPT.md): [E-73](../KONZEPT.md#e-73), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
 - Summary: The hub decides for every session which model access it runs on - the kind and, within the organization's subscriptions, which one - at its start and whenever the access of a live session must change, also while it is suspended, so a resume and a continuation carry out the order that is current then;
   a runner device contains no choice, ranking, estimate or fallback order and only carries the hub's order out.
-  Among the subscriptions a session may use - the owner's own, the organization's further subscriptions and the operator's token files - the one with the highest product of the share left of its 5-hour window and of its week wins, unrounded; the sessions placed on a subscription since its reading only break a tie (amendment 2026-12-16).
+  Among the subscriptions a session may use - the owner's own and the organization's further subscriptions, those of the operator's pool included - the one with the highest product of the share left of its 5-hour window and of its week wins, unrounded; the sessions placed on a subscription since its reading only break a tie (amendment 2026-12-16).
   The order between the kinds (own subscription, own API key, the organization's subscriptions, DFX access) does not change otherwise.
   The hub decides on metadata only and opens no credential; the runner opens the ordered records and, only to check their sealed use while a gateway may hold their token, the records its live sessions are bound to or hold as their installed holder (`held_holder`; a binding alone proves no delivery) - no other listed record - and uses an ordered record only after its own check of the sealed use.
   Every decision is logged centrally with all candidates and shown on the session.
@@ -49,8 +51,7 @@ Hub ihnen vorgibt.“
   hosted orchestrator (`model.hosted.pool_org_of`).
 - The hub already holds every input of the choice as metadata: which further subscriptions are released for an
   organization (`agent_hub.subscriptions.shared.released_in`, ADR-788), which device may open which owner's records
-  (`store.shared_for`), the newest reading of every subscription (`hub.subscription_quota`, of the token files
-  `hub.operator_quota`), the state of a subscription for a model (`agent_hub.models.quotas.subscription_state`) and
+  (`store.shared_for`), the newest reading of every subscription (`hub.subscription_quota`), the state of a subscription for a model (`agent_hub.models.quotas.subscription_state`) and
   the one figure per subscription people see (`agent_hub.subscriptions.summary.account_free`, ADR-091 §3e).
   The model
   picker (`agent_hub.models.choice`) already repeats the runner's order and crossing rules by hand (`PREFERRED`,
@@ -66,7 +67,7 @@ Hub ihnen vorgibt.“
 
 The hub decides, for every session, which model access it runs on: the **kind** (the owner's own subscription, the
 owner's own API key, a subscription of the organization, DFX platform access) and, within the organization's
-subscriptions - the operator's token files and the further subscriptions released by ADR-788 -, **which one**.
+subscriptions - the further subscriptions released by ADR-788, those of the operator's pool among them -, **which one**.
 It
 decides
 
@@ -163,9 +164,8 @@ Since the amendment of 2026-12-16 (section 6) "the most free quota" is the selec
 **Candidates** for a session of organization O on device D:
 
 - the further subscriptions `released_in` releases for O, with the key eligibility of `store.shared_for` (D may open
-  the owner's records), and
-- the token files D reports in `hub.operator_quota`, when the verified platform log grants O the operator's
-  subscriptions.
+  the owner's records); those of the operator's pool only when the verified platform log grants O the operator's subscriptions.
+  Until 2026-12-27 the token files D reported in `hub.operator_quota` were candidates as well.
 
 **Excluded**, each with a logged reason (section 8):
 
@@ -191,7 +191,6 @@ Since the amendment of 2026-12-16 (section 6) "the most free quota" is the selec
 The figure is `agent_hub.models.access.product`: the share left of the subscription's 5-hour window times the share left of its week, in percent and unrounded - 60 % x 60 % = 36 % beats 80 % x 40 % = 32 %.
 A window whose reset has passed is whole again; for a record that reports both windows the figure equals the figure "net free" of "My subscriptions".
 A window a readable reading does not report is a window nobody opened, so it is whole (amendment of 2026-12-21 below): the figure of a partial reading equals the figure "net free" of "My subscriptions" as well.
-A token file is ranked by its own 5-hour window and week as well, not by its fullest window alone.
 For a session whose model is a Fable model (`quotas.model_family` answers `fable`) the week is the tighter of the week and the week of Fable.
 For such a session a reading whose only week is the week of Fable is measured as well, its 5-hour window and week whole and capped by the week of Fable, as the Fable variant of "My subscriptions" counts it (amendment of 2026-12-21); for any other session a week of Fable is no window of the figure.
 A subscription without a reading, or whose reading reports neither the 5-hour window nor the week (nor, for a Fable session, the week of Fable), has no figure and ranks after every one with a figure; it stays eligible, so it serves when no subscription is measured.
@@ -248,14 +247,12 @@ A formula of its own for the choice would be a second figure.
   Among candidates without a figure the one with the fewest live sessions the hub
   placed on it comes first, so a burst does not go to one of them alone.
 - **Ties.**
-  Only at an exactly equal figure: the fewest sessions placed since the reading, then the key ascending - the record ID of a further subscription, `operator:<label>` of a token file.
+  Only at an exactly equal figure: the fewest sessions placed since the reading, then the key ascending, the record ID of a further subscription.
   Between the owner's own subscription and an organization's one of an equal figure the own one stays, by the order of the walk.
   The result
   follows from the inputs alone; there is no randomness and no device-local state.
 - **One subscription, several devices.**
-  The same token-file label on several devices is one subscription for the
-  figure and the count (key `operator:<label>`; the newest reading of the label wins), as the summary treats it
-  (`summary.newest_files`).
+  A record is one subscription for the figure and the count, whichever devices its sessions run on.
 - `fetched_at` is the measuring device's time, the placement time is the hub's. A clock difference shifts only
   whether a start just around a reading counts once more or once less; it never excludes a candidate.
 
@@ -268,8 +265,8 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
 - **`sessions[].access`** = `{seq, kind, source, subscription_id | file, wait, cause}`:
   - `seq`: a number that grows with every new order of the session;
   - `kind`: `subscription`, `api_key` or `platform` (the closed list of the contracts);
-  - `source`: `own` (the owner's own record of that kind), `shared` (a further subscription, named by
-    `subscription_id`) or `file` (a token file of this device, named by `file`); absent for `platform`;
+  - `source`: `own` (the owner's own record of that kind) or `shared` (a further subscription, named by
+    `subscription_id`); absent for `platform`; until 2026-12-27 also `file` (a token file of this device, named by `file`), which the contract still knows;
   - `wait`: null, or `{until, dfx_choice}` when nothing the session may use is free (ADR-081 §3 and §4);
   - `cause`: why the order was made - `trigger`, `reason` - with what the session ran on before and until when that
     is used up, `former {access, why, until}` - the fields the continuation sentences of ADR-081 §5 need (`why`:
@@ -331,8 +328,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   without an access; what the gateway holds is the installed holder, never the binding alone) - and checks that
   the row of `subscriptions.shared` names the session's organization, that the sealed use allows it, that the record
   verifies and that its token is current.
-  For `own` it checks that the record opens on this device, for `file` that
-  the file is its own and readable.
+  For `own` it checks that the record opens on this device; an order with the source `file`, which only an older hub gives, it refuses as `missing`.
   If a check fails, it provisions nothing for that order and reports
   `access_refused {session, seq, reason}`.
   The hub then decides again without that entry (`runner_refused`).
@@ -371,10 +367,9 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   (`limits.apply` of the runner, unchanged).
   Three things follow from what the hub knows: the grace of 60 s is
   measured from the time the order was made; a refused model is kept for 6 hours and, for a record, only while its
-  version is the refused one (the runner kept it in memory with the same time); and a **token file** has no identity
-  of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
-  reading of the file taken after the block - only a working content is read -, while a record's block ends with a
+  version is the refused one (the runner kept it in memory with the same time); and a record's block ends with a
   new version of the record or when its current version is shown to work after the block (below).
+  A token file had no identity of its content at the hub, so until 2026-12-27 its block ended with a reading of the file taken after the block.
   Amended 2026-12-17: a `401`/`403` of a session that ran on no other access before counts also within these 60 s (amendment entry below).
   Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
   An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
@@ -418,10 +413,10 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The cost: a freshly written record whose token is really dead is not blocked for up to 180 s, and as the runner's continuation gives each refused session at most 3 tries in 300 s, some sessions may show the error instead of being moved.
   Later, a refusal of the current version blocks that version, and the block carries the version the observation names, never a newer one: a refusal that reaches the hub before the hub's write of the renewal blocks only the old version, and the write ends the block.
   The session gets the current token by the existing path: the write notifies every eligible device (`credentials_changed`, the hint `credentials {owner_id}`), the device reads the record again and its renewal provisions every session bound to it.
-  A record removed meanwhile and a token file have no version to compare and are judged as before; an observation without a version (a runner before the amendment) keeps the time guard of 60 s around the hub's write.
+  A record removed meanwhile has no version to compare and is judged as before; an observation without a version (a runner before the amendment) keeps the time guard of 60 s around the hub's write.
   The version is the device's word: one that names an older version only keeps its own observation from blocking, which a device can do already by not reporting, and a newer or out-of-range version blocks nothing or is refused with the item (1 to 2^31 - 1, the record's column).
 - **Amendment 2026-12-15: a held subscription is a wait, waits are spread, and the admins learn of an outage** (pull request #1239, contract note `contracts/changes/ADR-818-outage.md`).
-  A window of the whole subscription at 100 % or more without a known reset makes a subscription used up for a time nobody knows, for the decision, "My subscriptions" and a token file's state alike (`agent_hub.models.quotas.subscription_state`).
+  A window of the whole subscription at 100 % or more without a known reset makes a subscription used up for a time nobody knows, for the decision and "My subscriptions" alike (`agent_hub.models.quotas.subscription_state`).
   A subscription that serves a session but is used up, blocked or refused by the runner for a time nobody knows has the time of its next try (`limits.PROBE`, 15 minutes) as its release for the rule of a wait (`agent_hub.models.access.HELD`), so a session with nothing else gets a wait instead of an order without one.
   The `wait.until` of every order is the release plus an offset of the session's own of up to 120 s (`agent_hub.models.access.SPREAD`), derived from its ID, so the sessions of one release resume one after the other; a decision made after the release and before the session's offset keeps its waiting order.
   The release the order names for the access it leaves (`cause.former`) stays the true one.
@@ -436,7 +431,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The session on it moved to a subscription of the organization at 16:55:51, but three review children started at 17:06 and 17:07 were each placed on the refused record, because the block counted for the refused session alone; each exited with `401` and no token used.
   So the own subscription is no access for every session - a new start, a child session, a session on another access and every decision made again - while its provider's refusal of its current version holds or while that version needs a login (`agent_hub.models.access.own_step`, `own_refusal`).
   A login is needed while the measuring device reported the token of the primary record expired or refused since its newest version was stored (`hub.subscription_need`, the rule a further subscription already had as the reason `token`).
-  The walk skips such a record as a missing one for the free subscriptions: it puts the owner into no cost class `own`, so it never bars the organization's further subscriptions and the operator's token files (the owner's order of 2026-12-16 about this incident: "wie kann es sein dass es an einem abo login hängt? nimm die abos die frei sind").
+  The walk skips such a record as a missing one for the free subscriptions: it puts the owner into no cost class `own`, so it never bars the organization's further subscriptions (the owner's order of 2026-12-16 about this incident: "wie kann es sein dass es an einem abo login hängt? nimm die abos die frei sind").
   It opens no paid access: the DFX access (`platform`) stays barred for such an owner without the setting `fallback_own_to_dfx` or the task's consent, which the session is offered as the choice (`dfx_choice`), as for an owner of the class `own` (`access.barred` with `refused`).
   The pinned combination, the bound family, the catalog of a required model, the rule of production logs and the rule `fallback_operator_to_platform` stay as they are.
   A session that already runs on the record moves to the next allowed free access at its next decision - the observation of its `401`, or the periodic review - and keeps its order only while no allowed access is free (`_holds`); a start with nothing allowed and free gets no access (`model_access_unavailable`) instead of a start that fails with `401`.
@@ -488,7 +483,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   While the record was written within 60 s (`GRACE`) before the `429` or after it - so for every request made before the write as well - it is nothing (`none`): that request may still have carried the former login, and a late `429` of the former login never marks the new one.
   The windows of the former login (`hub.quota_snapshot`) and its observed limit (`hub.quota_limit`) still hold until the first reading of the new version, which the measuring device takes at once.
   A readable one replaces them and decides again for the waiting sessions, as before; one the usage endpoint refuses (`unavailable`) drops the windows and releases the limit, and now decides again for the sessions that wait on the own subscription as well.
-  A subscription of the organization, a token file and the removal of the record keep their rules; the blocks keep theirs, and the sessions with the row `renewed` are still only those whose refusal made a block.
+  A subscription of the organization and the removal of the record keep their rules; the blocks keep theirs, and the sessions with the row `renewed` are still only those whose refusal made a block.
 - **When the hub decides again.**
   On a new reading, on an observation or a refusal of the runner, when a release
   changes (ADR-788 §4), when a setting, a consent or a credential changes, and from a periodic job (release times
@@ -632,7 +627,7 @@ effects that decide (`limits.apply`, the marks) move to the hub with step 2.
 The read of an access at once after
 a `429` is such a measurement and stays as well (`quota/after_limit.py`): it brings the next poll of that access
 forward, with the limits the read had before (one per access per 60 s, the wait the usage endpoint demands after
-its own `429`, repeated until answered or 900 s passed), and the poll sends its `quota` or `operator_quota` item.
+its own `429`, repeated until answered or 900 s passed), and the poll sends its `quota` item.
 The architecture test allows this module by name and holds it to measurement: it imports the access keys only,
 writes no outbox item itself and holds no SQL.
 Amended 2026-12-14 (guest change OWN-REFUSAL): the gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
@@ -766,12 +761,13 @@ Each is applied in its simplest reading until the owner decides otherwise.
   - Question: A new runner towards an old hub?
   - Applied: Starts no session on a model access and says so.
 - g
-  - Question: Should the room of the subscriptions influence the choice of the device (token files exist per device)?
+  - Question: Should the room of the subscriptions influence the choice of the device (token files existed per device until 2026-12-27)?
   - Applied: No. The device is chosen as before.
 - h
   - Question: Should the hub order a quota read on demand?
   - Applied: Not yet: the hub orders no read.
-    The runner still reads at once after a `429`, as measurement: the device that measures the access brings the next poll of that access forward (at most once per access per 60 s, never before the wait the usage endpoint demanded after its own `429`, repeated until answered or 900 s passed) and sends the reading with the items of the polls (`quota`, `operator_quota`).
+    The runner still reads at once after a `429`, as measurement: the device that measures the access brings the next poll of that access forward (at most once per access per 60 s, never before the wait the usage endpoint demanded after its own `429`, repeated until answered or 900 s passed).
+    It sends the reading with the items of the polls (`quota`).
     It marks nothing; the hub decides on the reading it is sent and on the observations.
     Amended 2026-12-14 (guest change OWN-REFUSAL): the gateway's own `429` of the daily budget (`gateway_refusal`) brings no read forward.
 - i
@@ -945,7 +941,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    them, because the hub still takes them from a runner before this decision (section 7, old runner and new hub);
    no form is removed from a contract here, so no fixture of a refused old form is added.
    The textfile metric
-   `agent_runner_operator_subscription_files` has the states `usable` and `ignored` only.
+   `agent_runner_operator_subscription_files` had the states `usable` and `ignored` only; it ended with the token files on 2026-12-27.
    **The architecture test**
    `tests/platform/test_runner_decides_nothing.py` fails on each removed name, on the removed module and on a
    function anywhere in `src/agent_runner` that ranks subscriptions, entries, readings or access kinds or names

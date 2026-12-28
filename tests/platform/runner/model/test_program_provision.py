@@ -706,7 +706,8 @@ def test_a_renewal_under_the_organizations_order_opens_its_record_in_place(
 def _switch_env(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     """A direct-path environment of a running second-program session (no relay) for the switches below. The session
     was never on the first program's pool: the store keeps no binding and no origin for it
-    (`gateways._pool_evidence`, which a holder that is not known asks)."""
+    (`gateways._pool_evidence`, which a holder that is not known asks), so an order for another access has no binding
+    to drop (`operator.unbind`, which asks the store without a pool as well)."""
     from agent_runner.model import gateways, operator  # noqa: PLC0415
 
     async def family(_env: Any, _session: Any) -> str:
@@ -721,8 +722,12 @@ def _switch_env(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     async def no_origin(_context: Any, _session_id: str) -> bool:
         return False
 
+    async def unbind(_context: Any, _session_id: str) -> None:
+        return None
+
     monkeypatch.setattr(operator, "stored_binding", no_binding)
     monkeypatch.setattr(operator, "used_pool", no_origin)
+    monkeypatch.setattr(operator, "unbind", unbind)
     monkeypatch.setattr(ordered, "_relayed", relayed)
     monkeypatch.setattr(gateways, "family_of_session", family)
     env = SimpleNamespace(
