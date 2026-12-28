@@ -1500,11 +1500,13 @@ class SessionManager:
         if running.interrupted is not None:
             self._codex_run(session_id, protocol, f"again-{secrets.token_hex(16)}", running.interrupted)
         with self._lock:
+            if running.stop.is_set():
+                return False  # the next worker takes the initial prompt
             initial = self._deferred.pop(session_id, None)  # its file stays until the prompt is decided (`_codex_turn`)
+            if initial is not None:
+                running.prompts.put(initial)  # under the lock: a reload either finds it here or in `_deferred`
         if initial is None:
             self._codex_ready(session_id, running.start)
-        else:
-            running.prompts.put(initial)
         return self._codex_prompt_loop(session_id, running, process, protocol)
 
     def _codex_prompt_loop(
@@ -2481,10 +2483,7 @@ class SessionManager:
         restart before the program recorded it would then lose it."""
         path = self._turn_file(session_id)
         try:
-            descriptor, temporary = tempfile.mkstemp(dir=self.paths.session_dir(session_id), prefix=".turn-")
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                json.dump({"text": text, "after": after}, handle)
-            os.replace(temporary, path)
+            _write_json(path, ".turn-", {"text": text, "after": after})
         except OSError:
             Path(path).unlink(missing_ok=True)  # never an older turn's text
             sys.stderr.write("agent-guest-control: turn of a session not recorded\n")
@@ -2511,10 +2510,7 @@ class SessionManager:
         """The deferred initial prompt until it is handed out, for a piped program until it is accepted or refused
         (``_codex_turn``); root 0600 in the root-owned session directory, which the session's user cannot list:
         encrypted with the session's folder, ADR-776 section 4."""
-        descriptor, temporary = tempfile.mkstemp(dir=self.paths.session_dir(session_id), prefix=".prompt-")
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump({"prompt_id": prompt[0], "text": prompt[1]}, handle, ensure_ascii=False)
-        os.replace(temporary, self._deferred_file(session_id))
+        _write_json(self._deferred_file(session_id), ".prompt-", {"prompt_id": prompt[0], "text": prompt[1]})
 
     def _deferred_file_read(self, session_id: str) -> tuple[str, str] | None:
         try:
@@ -3164,6 +3160,18 @@ def _encodable(text: str) -> bool:
 
 def _token_sha256(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _write_json(path: str, prefix: str, value: Mapping[str, Any]) -> None:
+    """Replace the file ``path`` (0600) at once; a write that fails leaves the old file and no temporary one."""
+    descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix=prefix)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(value, handle)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def _with_sender(text: str, speaker: str | None) -> str:
