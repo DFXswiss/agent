@@ -1159,12 +1159,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      browser (name, note, address, logged in or not, use; ADR-090), and every figure from the hub's `GET
      /v1/me/subscriptions/summary` (ADR-091 §3e, 2026-12-04: the page computes none, and the query names no record and no key of a name),
      and the subscriptions of other owners the user's sessions may use
-     (`shared`, ADR-703: the operator's pool, an organization's share), one shared with an organization named
-     "Subscription of <owner>" with the owner's member name of that organization (ADR-754, `owner_id`), one of the pool
-     by a sentence ("Shared subscription"), each with its ID behind a copy control ("Copy ID" of the row menu,
-     ADR-796 C9: until then a small second line, ADR-073 `NoName`; the (i) texts name it by the sentence as well;
-     the accessible name of its bars keeps the ID, so a
-     screen reader tells several apart), counted once in
+     (`shared`, ADR-703: the operator's pool, an organization's share), each named by its e-mail address like an own one,
+     never by its owner: the address the hub returns sealed for the reader's organization, else the sentence that says
+     why there is none, with its ID and the step that repairs it (`subscriptionNames` of
+     `web/src/ui/subscriptions/texts.ts`, ADR-1892 §6c); the (i) texts and the accessible name of its bars name it the
+     same way, and its ID stands behind a copy control ("Copy ID" of the row menu, ADR-796 C9), counted once in
      the totals of "DFX Workspace" and listed as a row of the one list, which says through which organization they are
      usable ("Shared with the organization <name>", the first organization their use names, by organization ID) or that
      they are of the operator's pool, without any action that changes them, their details with a link to "Who used how
@@ -1404,9 +1403,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     (a dash without a measured window), and quieter the tokens and sessions.
     Which subscriptions the person used is
     the detail: closed until asked for (an inline disclosure "Subscriptions n"), then each subscription by its name as
-    the pages name it (an own one as in the list; a further one of another owner "Shared subscription", never its
-    owner – ADR-703 §6, ADR-754 §9 –; another person's own one "Subscription of <name>") with the person's estimated
-    share of its quota and of its tokens, leading to its page.
+    the pages name it (its e-mail address, an own one as in the list, one of another owner by the address sealed for the
+    reader's organization or the sentence that says why there is none, never its owner – ADR-1892 §6c) with the person's
+    estimated share of its quota and of its tokens, leading to its page.
     "Show all {n}" leads to the full list of the people; the
     view per subscription is one secondary link ("Show by subscription", `/subscriptions/usage/all`), and so are the
     unused subscriptions (that list filtered by them).
