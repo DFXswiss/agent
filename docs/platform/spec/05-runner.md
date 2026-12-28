@@ -4255,7 +4255,10 @@ from the usage endpoint's answer (`quota/need.py`):
   `address_unknown` (ADR-1892 §6e): the hub marks the record `owner_due`, and neither the record nor the provider names its account's address (§10.6); its owner logs it in once.
   Its blocker is `manual`; it yields to every cause of the token, and starts neither a login of the platform nor an alert.
   `login_incomplete` (ADR-1892 §6e, blocker `manual`, before every other cause): the record holds no login and nothing a login left.
-  The device says only that, in the round it opened the record; **the hub decides** when no login can fill it any more, and removes it.
+  The device says only that, in the round it opened the record and then every 900 s (`quota/need.py` `REPEAT_S`); **the hub decides** when no login can fill it any more, and removes it.
+  The hub needs a report more than 120 s later than the last write of the record, which the first one seldom is.
+  Before every such report the device reads the record from the hub again (`reread`) and reports nothing when that one holds a login, has another version or is not read: a record deleted and stored again has the same ID and version, and the device's copy may be the one before.
+  The report carries the time before that read.
   It names the `version` of the record the device opened, and no other cause does, and its item always names the `subscription_id`, also of a primary record: the hub removes nothing while another version is stored, and it reads the record's age from its own time, never from the device's.
   The version and the judged body are of one cached row, read once: a login stored before the report leaves the older number in it, so the report changes nothing.
   Without a known version there is no such report.
@@ -4268,8 +4271,8 @@ from the usage endpoint's answer (`quota/need.py`):
   A record of the second program is judged by the same rules (`quota.program_renewal`, `quota.own_logins`).
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
-record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
-record whose own login just ended is measured again at once.
+record without token that must log in again is reported `unavailable` with its need whenever the need changes
+(`login_incomplete` also every 900 s while it lasts), and a record whose own login just ended is measured again at once.
 Every reading the usage endpoint refuses with `401` carries the need, judged from the very body whose token was sent, so the need and its `since` last from the first refusal until a reading ends them.
 A further subscription whose record version changed (a
 login stored by hand, by the platform or by a renewal) is measured at the next tick, not after 900 s, so a reading
@@ -4280,10 +4283,10 @@ When that early reading of a new version fails for a passing reason (a transport
 error or timeout, a status other than 200, 401, 403 and 429, an invalid document or one without windows), it is tried
 again after 30, 60, 120 and 240 s instead of 900 s, until a reading, a `401`/`403` or a `429` settles it; after the
 last try the record waits for its round.
-A failed reading reports nothing, so it never reports the withdrawn need
+A failed reading reports only its cause (`failure`, §10.6) and never a need, so it never reports the withdrawn need
 again.
 The needs `address_unknown` and `login_incomplete` go only to a hub whose device state says `subscriptions.addresses: true`: with every reading of a record of the first program until an address is stored, for a record without a token as `unavailable`.
-For a record of the second program the renewing device reports them by the record's ID, when it changes and for each new version (`quota/program_renewal.py`), as its readings with `family` carry no need.
+For a record of the second program the renewing device reports them by the record's ID, when it changes, for each new version and `login_incomplete` every 900 s (`quota/program_renewal.py`), as its readings with `family` carry no need.
 The hub keeps the need until a reading without one,
 names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`).
 The device

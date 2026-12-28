@@ -4,6 +4,8 @@ of every list at once; the job `subscriptions.unfinished` removes the first, the
 
 from __future__ import annotations
 
+import secrets
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -12,11 +14,13 @@ import pytest
 from pydantic import ValidationError
 
 from agent_hub.outbox.bodies import QuotaNeed
-from agent_hub.subscriptions import need, outcomes
+from agent_hub.subscriptions import jobs, need, outcomes
 from agent_hub.subscriptions.jobs import name_unaddressed
 from agent_hub.subscriptions.unfinished import LOGIN, remove
 from tests.platform.hub import subscription_addresses as scenes
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.usage.support import Meter, window
+from tests.platform.hub.usage.test_subscription_need import elect_for_the_organization
 from tests.platform.hub.usage.test_subscription_outcomes import CLAUDE, PROGRAM, _listed, _pending, _record
 
 INCOMPLETE = {"cause": outcomes.INCOMPLETE, "blocker": "manual", "version": 1}
@@ -54,7 +58,7 @@ def test_a_login_that_never_completed_is_in_no_list_and_is_removed(meter: Meter,
     writer, context = meter.scene.writer, meter.hub.app.state.hub
     record, other = _record(meter, writer, kind, primary=primary), _record(meter, writer)
     _report(meter, None, other, at=meter.time(-4), read=True)
-    _report(meter, INCOMPLETE, record, at=meter.time())
+    _report(meter, INCOMPLETE, record, at=meter.time(1))
     assert _pending(meter, record, other) == {record}
     assert set(_listed(writer)) == {other}
     summary = writer.browser.get("/v1/me/subscriptions/summary")
@@ -78,7 +82,7 @@ def test_a_login_that_never_completed_is_in_no_list_and_is_removed(meter: Meter,
 def test_a_login_stored_after_the_report_keeps_the_record(meter: Meter) -> None:
     writer = meter.scene.writer
     record = _record(meter, writer)
-    _report(meter, INCOMPLETE, record, at=meter.time())
+    _report(meter, INCOMPLETE, record, at=meter.time(1))
     _aged(meter, record)
     meter.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", record)
     assert remove(meter.hub.app.state.hub) == 0
@@ -98,6 +102,157 @@ def test_a_late_report_about_the_version_before_removes_nothing_whatever_its_clo
     assert meter.rows("SELECT 1 FROM hub.subscription_need WHERE credential_id = %s", record) == []
     assert remove(meter.hub.app.state.hub) == 0
     assert _stored(meter, record)
+
+
+OWN, SHARED, SECOND, ORGANIZATION = (CLAUDE, True), (CLAUDE, False), (PROGRAM, True), (PROGRAM, None)
+EVERY = pytest.mark.parametrize("which", [OWN, SHARED, SECOND, ORGANIZATION])
+"""The own subscription of both programs, a shared one of the first and an organization's record of the second, as
+(kind, whether it is a person's primary record; None: the organization's)."""
+SKEW = int(need.SKEW.total_seconds())
+
+
+class Held:
+    """A subscription record as its owner stores it, always under the same ID and as the first version."""
+
+    def __init__(self, meter: Meter, which: tuple[str, bool | None]) -> None:
+        self.meter, self.record = meter, new_id()
+        self.kind, primary = which
+        self.primary, self.kept_by = primary is not False, "org" if primary is None else "user"
+        self.owner = elect_for_the_organization(meter) if primary is None else str(meter.scene.writer.id)
+        self.store()
+
+    def store(self) -> None:
+        now = self.meter.hub.clock()
+        self.meter.execute(
+            "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
+            " updated_at, created_at, is_primary) VALUES (%s, %s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s)",
+            self.record, self.owner, self.kept_by, self.kind, secrets.token_bytes(32), secrets.token_bytes(64),
+            now, now, self.primary,
+        )  # fmt: skip
+
+    def again(self) -> None:
+        """Its owner removes it and stores a login under the same ID, one second later each."""
+        self.meter.hub.clock.advance(1)
+        self.meter.execute("DELETE FROM hub.credential WHERE id = %s", self.record)
+        self.meter.hub.clock.advance(1)
+        self.store()
+
+    def report(self, at: str) -> None:
+        """The measuring device opened the first version and found no login."""
+        body = {"owner_id": self.owner, "subscription_id": self.record, "unavailable": True, "fetched_at": at}
+        assert self.meter.status("quota", {**body, "need": INCOMPLETE}, self.meter.low) == ("ok", None)
+
+    def read(self, at: str) -> None:
+        """A reading that worked, where the hub keeps the one of this record."""
+        meter, now = self.meter, self.meter.hub.clock()
+        if self.kind == CLAUDE and self.primary:
+            meter.execute(
+                'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
+                " VALUES (%s, 'seven_day', 12, %s, %s, %s)",
+                self.owner, now, at, meter.low.id,
+            )  # fmt: skip
+        else:
+            meter.execute(
+                "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
+                " device_id) VALUES (%s, %s, '[]', false, %s, %s)",
+                self.record, self.owner, at, meter.low.id,
+            )  # fmt: skip
+
+    def unread(self) -> None:
+        self.meter.execute("DELETE FROM hub.quota_snapshot")
+        self.meter.execute("DELETE FROM hub.subscription_quota")
+
+    def waited(self) -> None:
+        """`LOGIN` passes: every time the hub keeps of the record lies that much further back."""
+        self.meter.execute(
+            "UPDATE hub.credential SET created_at = created_at - %s, updated_at = updated_at - %s WHERE id = %s",
+            LOGIN, LOGIN, self.record,
+        )  # fmt: skip
+        self.meter.execute(
+            "UPDATE hub.subscription_need SET since = since - %s, fetched_at = fetched_at - %s", LOGIN, LOGIN
+        )
+
+    def needs(self) -> int:
+        return len(self.meter.rows("SELECT 1 FROM hub.subscription_need WHERE credential_id = %s", self.record))
+
+    def removed(self) -> int:
+        """What a pass of the job removes; the record is gone with it, else it stands."""
+        found = remove(self.meter.hub.app.state.hub)
+        assert _stored(self.meter, self.record) is (found == 0)
+        return found
+
+
+@EVERY
+@pytest.mark.parametrize("ahead", [0, 60, SKEW])
+def test_a_late_report_about_a_removed_record_never_removes_the_login_stored_again(
+    meter: Meter, which: tuple[str, bool | None], ahead: int
+) -> None:
+    """The ID and the version are those of the record before; `ahead`: the seconds the device's clock runs ahead. What
+    really never completed goes with the device's next report."""
+    held = Held(meter, which)
+    late = meter.time(ahead)
+    held.again()
+    held.report(late)
+    assert held.needs() == (1 if ahead > 2 else 0)
+    held.waited()
+    assert held.removed() == 0
+    held.report(meter.time(ahead))
+    assert (held.needs(), held.removed()) == (1, 1)
+
+
+@EVERY
+@pytest.mark.parametrize(
+    ("after", "counts"), [(-1, False), (0, False), (0.001, True), (SKEW, True), (SKEW + 0.001, False)]
+)
+def test_a_report_counts_only_after_the_last_write_and_not_from_the_future(
+    meter: Meter, which: tuple[str, bool | None], after: float, counts: bool
+) -> None:
+    """One that does not count changes nothing: the failure of the measurement before it stands as well."""
+    held = Held(meter, which)
+    # a report of the second program that carries a need ends no failure (`outcomes.ended`)
+    failure = {"owner_id": held.owner, "subscription_id": held.record, "failure": "unreachable"}
+    assert meter.status("quota", {**failure, "fetched_at": meter.time(-2)}, meter.low) == ("ok", None)
+    held.report(meter.time(after))
+    failures = meter.rows("SELECT cause FROM hub.subscription_failure WHERE credential_id = %s", held.record)
+    assert held.needs() == int(counts)
+    assert failures == ([] if counts and held.kind == CLAUDE else [("unreachable",)])
+    assert meter.rows("SELECT 1 FROM hub.subscription_quota") == ([(1,)] if counts and which == SHARED else [])
+
+
+@EVERY
+def test_a_reading_as_new_as_the_report_says_that_there_is_a_login(
+    meter: Meter, which: tuple[str, bool | None]
+) -> None:
+    held = Held(meter, which)
+    held.read(meter.time(5))
+    for at in (3, 5):
+        held.report(meter.time(at))
+        assert held.needs() == 0
+    held.report(meter.time(6))
+    assert held.needs() == 1
+
+
+@EVERY
+def test_the_job_checks_the_report_again(meter: Meter, which: tuple[str, bool | None]) -> None:
+    """A reading that came beside the job, and a report from the hub's future, keep the record."""
+    held = Held(meter, which)
+    held.waited()
+    held.report(meter.time())
+    held.unread()  # what the hub keeps of the refused reading itself
+    held.read(meter.time())
+    assert held.removed() == 0
+    held.unread()
+
+    def stamped(at: datetime) -> None:
+        meter.execute("UPDATE hub.subscription_need SET since = %s, fetched_at = %s", at, at)
+
+    stamped(meter.hub.clock() + need.SKEW + timedelta(seconds=1))
+    assert held.removed() == 0
+    [(stored,)] = meter.rows("SELECT updated_at FROM hub.credential WHERE id = %s", held.record)
+    stamped(stored + need.SKEW)
+    assert held.removed() == 0
+    stamped(stored + need.SKEW + timedelta(milliseconds=1))
+    assert held.removed() == 1
 
 
 def test_a_report_without_the_id_of_the_record_removes_nothing(meter: Meter) -> None:
@@ -173,3 +328,19 @@ def test_the_owner_of_a_record_that_leaves_the_lists_is_told_once(meter: Meter, 
     meter.execute("UPDATE hub.notification SET read_at = created_at")
     assert name_unaddressed(context) == 2
     assert _told(meter) == told
+
+
+@pytest.mark.parametrize("page", [2, 5, 6])
+def test_a_pass_names_every_record_without_an_address(
+    meter: Meter, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, page: int
+) -> None:
+    """However many there are: `UNADDRESSED_NAMED` is the size of one transaction, not of the pass."""
+    monkeypatch.setattr(jobs, "UNADDRESSED_NAMED", page)
+    records = sorted(_record(meter, meter.scene.writer) for _ in range(5))
+    for record in records:
+        _report(meter, EXPIRED, record, at=meter.time())
+        scenes.legacy(owner, record)
+    before = _told(meter)
+    assert name_unaddressed(meter.hub.app.state.hub) == 5
+    told = [f"manual:{record}:{outcomes.ADDRESS_UNKNOWN}" for record in records]
+    assert _told(meter) == sorted([*before, *told])

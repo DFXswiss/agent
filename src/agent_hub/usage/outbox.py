@@ -83,7 +83,8 @@ the next reading, or `unavailable: true`, ends it.
 Either form may carry `need` (2026-12-01, 05-runner.md section 10.6a): what the subscription - the further one, or the
 owner's primary record - needs before it can be measured again. It is kept, or a report without it clears it
 (`agent_hub.subscriptions.need.store`; a new blocker notifies the owner after the commit); a refused reading without one
-gets the hub's own need `unreadable` (`need.refused`).
+gets the hub's own need `unreadable` (`need.refused`). An item with the need `login_incomplete` that is not about the
+stored record (`need.counts`) changes nothing at all: no reading, no failure and no need.
 
 Without `subscription_id`, either form may carry `limited` (KOR-50, ADR-081 section 6): the latest observed limit of
 the owner's subscription, kept in `hub.quota_limit` (a newer observation replaces an older one, never the reverse). A
@@ -106,6 +107,7 @@ from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, ses
 from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
 from agent_hub.subscription_kinds import BY_FAMILY
 from agent_hub.subscriptions import accounts, history, need, outcomes
+from agent_hub.subscriptions.outcomes import INCOMPLETE
 from agent_hub.subscriptions.reported import kind_of
 from agent_hub.subscriptions.store import store_family_reading, store_reading
 from agent_hub.usage import binding
@@ -289,6 +291,20 @@ def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fe
     return body.failure is not None
 
 
+def _counts(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> bool:
+    """False for a report of a login that never completed which is not about the stored record (module docstring)."""
+    if body.need is None or body.need.cause != INCOMPLETE:
+        return True
+    return need.counts(
+        item.connection,
+        owner=UUID(body.owner_id),
+        subscription=subscription,
+        version=body.need.version,
+        fetched_at=fetched,
+        now=item.now,
+    )
+
+
 def _need(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> None:
     """Keep what the report says the subscription needs; a refused reading without a need gets the hub's own."""
     owner = UUID(body.owner_id)
@@ -380,7 +396,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         return
     fetched = moment(body.fetched_at)
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
-    if _gave_none(item, body, subscription, fetched):
+    if not _counts(item, body, subscription, fetched) or _gave_none(item, body, subscription, fetched):
         return  # the stored reading, limit and need stay as they are
     if body.family is not None:
         if body.account_ref is not None:

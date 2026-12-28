@@ -55,8 +55,9 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   `login_failed`, so no refusal starts one login after the other (`relogged`). `need.Watch` keeps since when each
   record cannot be measured, for the monitoring (`agent_runner.metrics.textfile`). A record whose token needs nothing
   and whose address nobody names carries `address_unknown` (`need.with_address`), one without a token as well; a
-  record whose login never completed carries `login_incomplete` instead of any other cause. A version the address round
-  has not judged yet is attended to and measured after the next one (`need.waits`).
+  record whose login never completed carries `login_incomplete` instead of any other cause, read from the hub again
+  for each report (`need.reread`) and reported again every `need.REPEAT_S`. A version the address round has not judged
+  yet is attended to and measured after the next one (`need.waits`).
 """
 
 from __future__ import annotations
@@ -136,8 +137,8 @@ class FurtherPoller(OwnLogins):
     relogged: dict[str, int] = field(default_factory=dict)
     """Record ID -> the version its last own login started for, while the endpoint has not taken the new token yet."""
     restored: dict[str, bool] = field(default_factory=dict)
-    sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
-    """Record ID -> (version, the need last reported for it without a token)."""
+    sent: dict[str, need.Told] = field(default_factory=dict)
+    """Record ID -> (version, the need last reported for it without a token, when)."""
     polled: dict[str, int] = field(default_factory=dict)
     """Record ID -> the version of its last measurement (a newer version is measured at once)."""
     limited: dict[str, float] = field(default_factory=dict)
@@ -319,9 +320,15 @@ class FurtherPoller(OwnLogins):
             return
         need.watch_for(self.context, "further").mark(item.id, wanted, now, measured=False)
         wanted = await self.reported(item, wanted)
-        if self.sent.get(item.id) == (item.version, wanted):
+        if need.told(self.sent.get(item.id), item.version, wanted, now):
             return
-        self.sent[item.id] = (item.version, wanted)
+        if wanted is not None and wanted.cause == need.LOGIN_INCOMPLETE:
+            read = await need.reread(self.context, item)
+            if read is None or not read.empty:
+                if read is not None:
+                    self.facts[item.id] = (item.version, read)
+                return
+        self.sent[item.id] = (item.version, wanted, now)
         if wanted is not None:
             base = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
             if await self.enqueue(item, {**base, "fetched_at": time_text(now), "need": wanted.body()}):

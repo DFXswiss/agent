@@ -6,15 +6,18 @@ and one no device reported about in time gets the hub's own cause."""
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.central import store as central_store
 from agent_hub.subscriptions import history as samples
-from agent_hub.subscriptions import hours, outcomes
+from agent_hub.subscriptions import hours, outcomes, store, summary
+from agent_hub.subscriptions.shared import usable_by
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter, window
@@ -193,3 +196,81 @@ def test_no_figure_counts_a_record_before_its_outcome(meter: Meter) -> None:
     assert named() == (set(), set())
     assert meter.status("quota", _failure(writer, "no_login", meter.time(-1), record), meter.low) == ("ok", None)
     assert named() == ({record}, {UUID(record)})
+
+
+def _read_meanwhile(meter: Meter, monkeypatch: pytest.MonkeyPatch, record: str, owner: Actor) -> None:
+    """The first reading of the record, which ends its failure, is stored right after the hub read the first of the two
+    for an answer, whichever that is."""
+    left = [True]
+
+    def then(read: Callable[..., Any]) -> Callable[..., Any]:
+        def call(*given: Any) -> Any:
+            found, asked = read(*given), given[-1]
+            its = UUID(record) in asked if isinstance(asked, list) else str(asked) == str(owner.id)
+            if its and left and left.pop():
+                meter.execute("DELETE FROM hub.subscription_failure WHERE credential_id = %s", record)
+                meter.execute(
+                    "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
+                    " device_id) VALUES (%s, %s, %s, false, %s, %s)",
+                    record, owner.id, Jsonb([window("seven_day", 12)]), meter.hub.clock(), meter.low.id,
+                )  # fmt: skip
+            return found
+
+        return call
+
+    monkeypatch.setattr(outcomes, "failures", then(outcomes.failures))
+    monkeypatch.setattr(store, "_further_readings", then(store._further_readings))
+
+
+def _with_failure(meter: Meter, owner: Actor, kind: str) -> str:
+    record = _record(meter, owner, kind)
+    meter.execute(
+        "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at) VALUES (%s, %s, %s, %s)",
+        record, owner.id, "unreachable", meter.hub.clock() - timedelta(seconds=5),
+    )  # fmt: skip
+    return record
+
+
+@pytest.mark.parametrize("kind", [CLAUDE, PROGRAM])
+def test_a_reading_stored_while_a_list_is_read_leaves_no_row_without_an_outcome(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    writer = meter.scene.writer
+    record = _with_failure(meter, writer, kind)
+    _read_meanwhile(meter, monkeypatch, record, writer)
+    row = _listed(writer)[record]
+    assert row["reading"] is not None or row["failure"] is not None
+
+
+@pytest.mark.parametrize("figures", [False, True])
+def test_the_rows_of_shared_subscriptions_have_an_outcome_as_well(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, figures: bool
+) -> None:
+    """The list and the rows the figures of the summary are made of."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    record = _with_failure(meter, writer, CLAUDE)
+    meter.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
+        record, writer.id, Jsonb([str(meter.desk.org)]), meter.hub.clock(),
+    )  # fmt: skip
+    _read_meanwhile(meter, monkeypatch, record, writer)
+    if figures:
+        with meter.hub.pool.connection() as connection:
+            usable = usable_by(connection, UUID(str(reader.id)), None)
+            [row] = summary.shared_rows(connection, usable, meter.hub.clock(), None)
+        assert row.reading is not None or row.failure is not None
+        return
+    [shared] = reader.browser.get("/v1/me/subscriptions").json()["shared"]
+    assert shared["id"] == record
+    assert shared["reading"] is not None or shared["failure"] is not None
+
+
+def test_a_row_without_a_reading_and_without_a_failure_is_left_out(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also where the rule of the lists let it through: its outcome came or went while the answer was read."""
+    writer = meter.scene.writer
+    record = _with_failure(meter, writer, CLAUDE)
+    _record(meter, writer)
+    monkeypatch.setattr(outcomes, "pending", lambda _connection, _records: set())
+    assert set(_listed(writer)) == {record}
