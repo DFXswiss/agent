@@ -357,13 +357,19 @@ class PlacedTarget:
             return True
         if vm is None or vm.state == "deleting":
             return False
-        workvms.placed_jobs.discard(vm.id)
+        self._unmark(vm)
         if vm.state == "running":
             await workvms.stop(vm, reason=STOPPED)
         elif ran:
             now = workvms.deps.now()
             await records.update(workvms.deps.db, vm.id, expect=(STOPPED,), stopped_at=now)
         return True
+
+    def _unmark(self, vm: WorkVm) -> None:
+        """The stop ends what the placement's calls started in the VM: no job and no browser of theirs marks it any more,
+        so the VM that runs again idles like any other (`WorkVms.placed_jobs`, `placed_browsers`)."""
+        self.workvms.placed_jobs.discard(vm.id)
+        self.workvms.placed_browsers.discard(vm.id)
 
     async def _taken_up(self, placement: str) -> bool:
         """Wait until the work VM reconciliation judged the placement's own VM, whatever other VM of the daemon before
@@ -389,7 +395,7 @@ class PlacedTarget:
             raise OperationFailed("workvm_unavailable")  # stopped or withdrawn: `carry` goes by that
         vm = await workvms._settled(await records.at_placement(workvms.deps.db, placement))
         if vm is not None and vm.state == "running":
-            workvms.placed_jobs.discard(vm.id)
+            self._unmark(vm)
             await workvms.stop(vm, reason=STOPPED)
             vm = await records.at_placement(workvms.deps.db, placement)
             if vm is not None and vm.state == "running":

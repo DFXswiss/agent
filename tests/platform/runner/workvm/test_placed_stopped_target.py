@@ -112,6 +112,31 @@ def test_a_stopped_placement_keeps_its_disk_and_starts_from_it(world: World) -> 
     world.run(body)
 
 
+def test_a_stop_ends_the_marks_of_a_browser_and_a_job(world: World) -> None:
+    """The VM that runs again has neither, so the idle passes of the device count it like any other."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.reconciled = True
+        reports = Reports()
+        target = carrier(vms, reports)
+        vm = await started(target, reports)
+        vms.placed_browsers.add(vm.id)
+        vms.placed_jobs.add(vm.id)
+        idle = timedelta(seconds=world.settings.idle_seconds + 1)
+        world.now += idle
+        assert await vms.idle_pass() == []
+        reports.script["alive"] = ["stopped"]
+        await over(target)
+        assert (vms.placed_browsers, vms.placed_jobs) == (set(), set())
+        await runs_again(target, reports)
+        world.now += idle
+        assert await vms.idle_pass() == [vm.id]
+        await told(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
 @pytest.mark.parametrize("event", ["accepted", "started"])
 def test_a_stop_before_the_vm_serves_keeps_the_disk(world: World, event: str) -> None:
     async def body(vms: WorkVms) -> None:
