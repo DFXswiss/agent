@@ -775,14 +775,14 @@ def test_a_run_that_breaks_sets_only_its_own_commit_pending(tmp_path: Path) -> N
     assert run.final(head=HEAD) == "missing"
 
 
-# --- the required run: always green, the status holds the merge ------------------------------------------------------
+# --- the run: always green, the hub's merge waits for the status -----------------------------------------------------
 
 
 def test_the_required_run_is_green_on_success_and_posts_the_statuses(tmp_path: Path) -> None:
     run = run_release_gate(tmp_path)
     assert run.final() == "success"
     assert run.cancels == []
-    assert "release gate: judged; the status release gate holds the merge" in run.output
+    assert "release gate: judged; the hub's merge waits for the status release gate" in run.output
 
 
 def test_the_required_run_is_green_on_a_failure_and_the_status_holds_the_merge(tmp_path: Path) -> None:
@@ -914,7 +914,7 @@ def test_the_launcher_pin_sees_a_suite_without_the_launcher_check() -> None:
 def test_the_required_run_never_cancels_itself_while_the_gate_is_pending(tmp_path: Path, case: str) -> None:
     """The case of the staging head 6a6c2fdc (DFXswiss/agent#1434): the required run cancelled itself while the gate was
     pending, which left a cancelled, red check run on the newest staging commit. Now it ends green, and the status
-    `release gate` stays `pending`, which blocks the merge."""
+    `release gate` stays `pending`, and the hub does not merge."""
     runs, jobs = green_runs()
     comments = passing_records()
     if case == "running":
@@ -1774,7 +1774,7 @@ def test_a_read_error_sets_the_overall_status_pending_and_ends_red(tmp_path: Pat
 
 
 def test_a_read_error_of_the_pull_request_sets_pending(tmp_path: Path) -> None:
-    """The commit is known from the event, so the run holds the merge without reading anything."""
+    """The commit is known from the event, so the run stops the hub's merge without reading anything."""
     run = run_release_gate(tmp_path, fail=["/pulls/7"], expect="red")
     assert run.final() == "pending"
     assert run.description() == "could not judge this head; re-run this check"

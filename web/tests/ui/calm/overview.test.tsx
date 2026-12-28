@@ -89,6 +89,21 @@ describe('Overview', () => {
     expect(screen.queryByTestId('calm.overview.show-all')).toBeNull();
   });
 
+  it('says "more than" the bound up to which the hub counts, never the number past it', () => {
+    const view = mount(<Overview total={10_000} bound={10_000} allTo="/all" />);
+    const all = () => screen.getByTestId('calm.overview.show-all');
+    expect(all()).toHaveTextContent(/^Show all 10,000$/);
+    expect(all()).toHaveAttribute('data-total', '10000');
+    expect(all()).not.toHaveAttribute('data-over');
+    view.update(<Overview total={10_001} bound={10_000} allTo="/all" />);
+    expect(all()).toHaveTextContent(/^Show all, more than 10,000$/);
+    expect(all()).toHaveAttribute('data-over', '10000');
+    expect(all()).not.toHaveAttribute('data-total');
+    view.unmount();
+    mount(<Overview total={10_001} bound={10_000} allTo="/all" />, 'de');
+    expect(all()).toHaveTextContent(/^Alle anzeigen, mehr als 10.000$/);
+  });
+
   it('takes the chosen filters along to the whole list', () => {
     const filters = { state: 'open', owner: null, q: 'zen' };
     mount(<Overview total={50} allTo="/all?tab=ci" filters={filters} />);

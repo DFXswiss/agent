@@ -138,6 +138,7 @@ import time
 from collections import Counter, OrderedDict
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
@@ -1413,6 +1414,9 @@ class RemoteServer:
     A long-lived process (`PROCESSES`) is started through `spawn` (None: each is refused) and belongs to its stream
     (`_Served`): it ends with it. `hold` surrounds each of them from before its start to its end.
 
+    The shell of a call finds in `jobs.CAME` when its `call.open` came, by `now`: opening the call's scratch files may
+    take long, and a start of a job must not take effect once its source has forgotten it (`placed_target`).
+
     `scratch` is a directory bound to the placement's task (`bulkio.make_scratch`); bound to none, no call runs
     (module docstring, "The target's scratch files")."""
 
@@ -1423,6 +1427,7 @@ class RemoteServer:
         *,
         scratch: Path,
         clock: Callable[[], float] = time.monotonic,
+        now: Callable[[], datetime] = jobs.utc_now,
         spawn: Spawn | None = None,
         hold: Hold = contextlib.nullcontext,
     ) -> None:
@@ -1430,6 +1435,7 @@ class RemoteServer:
         self.seal = seal
         self.scratch = scratch
         self.clock = clock
+        self.now = now
         self.spawn = spawn
         self.hold = hold
         self.processes = 0
@@ -1489,6 +1495,7 @@ class RemoteServer:
                     continue
                 expected[call] = 1 if header.get("input") is True else None
                 queue = inputs[call] = asyncio.Queue()
+                jobs.CAME.set(self.now())  # the task of the call, and the one that runs it, keep this value
                 task = asyncio.ensure_future(self._answered(header, queue, put))
                 tasks.add(task)
                 task.add_done_callback(tasks.discard)

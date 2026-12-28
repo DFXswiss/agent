@@ -19,6 +19,9 @@ export const LIST_IDS = [
   'attention.list',
   // the full list of the people with open main agents, the view "By person" of the start page (ADR-796 C4)
   'home.people',
+  // every open main agent of one person, below it, and the other organizations with tasks of a situation
+  'home.people.agents',
+  'home.situation.organizations',
   // every open deploy request that waits for the user, below Home (ADR-849 section 7)
   'home.deploys',
   'members',
@@ -110,6 +113,15 @@ export const LIST_IDS = [
   // every note of tasks about one pull request in one organization, newest first, 20 a page from the hub (the list page of
   // the notes card of its page; ADR-2925)
   'pulls.notes',
+  // every transition of the newest merge of one pull request by the hub in one workgroup, newest first, 50 a page from
+  // the hub (ADR-1660; the sub-page of the card "Merge by the hub")
+  'merge.history',
+  // everything a release brings (the checks, pull requests, migrations and switches), every step of its rollout, and
+  // the page it is approved on with the lines of its text (as steps the open checks, the checks GitHub requires and the
+  // approvals given), in one workgroup (ADR-1821; the sub-pages of the release section of the pull request)
+  'release.brings',
+  'release.steps',
+  'release.sign',
   // every approval key of the person on the sub-page of a production deploy request (ADR-849 section 7, C3 and C4)
   'deploy.keys',
   // the history of a task (ADR-455 section 1)
@@ -142,6 +154,13 @@ export const LIST_IDS = [
   'subscriptions.limits',
   // the record of the production log queries of a workgroup (ADR-775 section 3)
   'wg-settings.logs',
+  // the merge grants of a workgroup and the merge managers of its organization (ADR-1660), 50 a page from the hub: the
+  // sub-pages of the merge section of the settings of a workgroup
+  'merge.grants',
+  'merge.managers',
+  // the deploy targets of a workgroup, 50 a page from the hub, and the people to ask of one of them (ADR-849 section 4)
+  'deploy.targets',
+  'deploy.people',
   // who started whom (ADR-715): the start tree of the sessions of an organization
   'starts.tree',
   // the list of the subscriptions, `/subscriptions/all`: the own ones and those of other owners the sessions of the

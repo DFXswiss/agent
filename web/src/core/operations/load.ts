@@ -15,8 +15,9 @@ import {
   putTransitions,
 } from '../store/slices/operations';
 import type { TasksContext } from '../tasks/pull';
+import { OPERATION_KINDS } from './kinds';
 
-export const OPERATION_KINDS = ['operation.params', 'operation.result'] as const;
+export { OPERATION_KINDS } from './kinds';
 /** The operations the chat's cards read at once for their rows (`ensureOperations`). */
 export const PAGE_LIMIT = 50;
 /** The operations the task's tab shows and reads, and the ones a page of the whole list has. */

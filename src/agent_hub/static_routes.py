@@ -49,7 +49,9 @@ SPA_ROUTES = (
     "/recover",
     "/o/{org}",
     "/o/{org}/situation",
+    "/o/{org}/situation/organizations",
     "/o/{org}/people",
+    "/o/{org}/people/{person}",
     "/o/{org}/deploys",
     "/o/{org}/tasks",
     "/o/{org}/tasks/all",
@@ -138,6 +140,8 @@ SPA_ROUTES = (
     "/o/{org}/messages/{member}/all",
     "/o/{org}/workgroups",
     "/o/{org}/pulls",
+    # every open pull request of the core repositories, the list page behind the ten of `/pulls` (06-web.md 12.3c)
+    "/o/{org}/pulls/open",
     # the one entry "Pull Requests" (ADR-1516 section 5): every repository of the overview and one repository's
     "/o/{org}/pulls/repos",
     "/o/{org}/pulls/repos/{owner}/{name}",
@@ -156,6 +160,7 @@ SPA_ROUTES = (
     "/o/{org}/repos/measuring",
     "/o/{org}/repos/measuring/runs/all",
     "/o/{org}/repos/{owner}/{name}",
+    "/o/{org}/repos/{owner}/{name}/pulls",
     # an address of before (the watched repository, the retired manage page) that the web client leads to `/repos`
     "/o/{org}/repos/{former}",
     # the former addresses of the open pull request overview (ADR-1516), which the web client leads to `/pulls`
@@ -163,6 +168,11 @@ SPA_ROUTES = (
     "/o/{org}/open-pulls/all",
     "/o/{org}/starts",
     "/o/{org}/w/{wg}/settings",
+    "/o/{org}/w/{wg}/settings/merge-grants",
+    "/o/{org}/w/{wg}/settings/merge-managers",
+    # the deploy targets of the workgroup and the people to ask of one of them (ADR-849 section 4)
+    "/o/{org}/w/{wg}/settings/deploy-targets",
+    "/o/{org}/w/{wg}/settings/deploy-targets/{target}/people",
     "/o/{org}/devices",
     "/o/{org}/monitoring",
     "/o/{org}/monitoring/unassigned",
@@ -250,6 +260,13 @@ SPA_ROUTES = (
     "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}",
     # every note of tasks about that pull request in one organization, the list page of its notes card (ADR-2925)
     "/github/{owner}/{repo}/pull/{number}/notes/{org}",
+    # every transition of its newest merge by the hub in one workgroup, the sub-page of "Merge by the hub" (ADR-1660)
+    "/github/{owner}/{repo}/pull/{number}/merge-history/{org}/{wg}",
+    # everything a release brings, every step of its rollout and the page it is approved on, the sub-pages of its
+    # release section (ADR-1821)
+    "/github/{owner}/{repo}/pull/{number}/release/{org}/{wg}",
+    "/github/{owner}/{repo}/pull/{number}/release-steps/{org}/{wg}",
+    "/github/{owner}/{repo}/pull/{number}/release-sign/{org}/{wg}",
     # the approval page of a production deploy request (ADR-849 section 7), the link the people of a target receive
     "/deploy/{target}/{request}",
     # its sub-page of every approval key of the person (calm pages C3 and C4)

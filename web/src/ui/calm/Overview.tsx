@@ -1,11 +1,11 @@
 // The overview of a calm landing page (ADR-796: at most 1.5 screens on a desktop, 3 on a phone, at most 10 items per
 // list): up to six summary figures (label, value, an optional hint and tone), then the first rows of a list as the
 // caller renders them (`OverviewList` or a `ResponsiveTable`), then the link "Show all {n}" to the sub-page when the
-// list has more ("Show all" while nobody knows how many), and an optional folded line for a remainder group ("12 unused
-// subscriptions") that opens in place or leads to its own page. A list of an overview carries `data-calm-list` and its
-// items `data-calm-item`, so a guard can count them. This is the one preview of a list on a page that shows anything
-// else as well: at most ten entries, and one link with the hub's total to the page of the list, which takes the chosen
-// filters along (`filters`).
+// list has more ("Show all" while nobody knows how many, "Show all, more than {n}" past the bound of the hub's count),
+// and an optional folded line for a remainder group ("12 unused subscriptions") that opens in place or leads to its own
+// page. A list of an overview carries `data-calm-list` and its items `data-calm-item`, so a guard can count them. This
+// is the one preview of a list on a page that shows anything else as well: at most ten entries, and one link with the
+// hub's total to the page of the list, which takes the chosen filters along (`filters`).
 import '../../core/i18n/lazy/calm';
 import type { ComponentType, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
@@ -49,10 +49,10 @@ export interface OverviewProps {
    *  page of the hub may end before the rows asked for. Null or absent: the hub's answer has no total; the link then
    *  stands without a number (C3). */
   readonly total?: number | null;
-  readonly more?: boolean;
   /** The most entries the hub counts exactly. A total above it is no number of the list: the link says "more than" this
    *  bound (C3). Absent: the hub counts every entry. */
   readonly bound?: number;
+  readonly more?: boolean;
   /** The entries the list shows here, at most `OVERVIEW_LIMIT`. */
   readonly limit?: number;
   readonly allTo?: string;

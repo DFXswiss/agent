@@ -4,10 +4,12 @@ single call, on a real PostgreSQL, at a volume above the core repositories' real
 Seeded: `PULLS` open pull requests with their kept facts, a stored entry, `STARTS` recorded starts each with a claim and
 an outcome, `RUNS` runs of the mirror, two review records on every head and two tasks, one in the mode `coordinator`
 that keeps the state of `OTHERS` more pull requests and as many hand-backs; `CLOSED` closed ones alike but
-for the tasks; `KEPT` entries of heads left behind, of which `LEFT` still say that they run.
+for the tasks, one a minute, every tenth with an entry that still waits for a run; `KEPT` entries of heads left behind,
+of which `LEFT` still say that they run.
 
 Measured, each call and never an average: a page of the
 heads (`_HEADS`) from the start and from the middle, who leads a page (`_LEADS`), the heads left behind (`_LEFT`), the
+last heads of the pull requests that ended without a run (`_ENDED`), the
 runs of a page of heads (`_RUNS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`)."""
 
 from __future__ import annotations
@@ -74,9 +76,9 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " created_at, updated_at, closed_at, class, counted, merge_ready, release, read_at, written_by)"
         " SELECT gen_random_uuid(), %s, %s, n, 'Invented change', 'dev-one', true,"
         " CASE WHEN n > %s THEN 'closed' ELSE 'open' END, 'develop', 'feature', " + SHA + ", %s, %s,"
-        " CASE WHEN n > %s THEN %s::timestamptz END, 'draft', true, false, false, %s, 'reconcile'"
-        " FROM generate_series(1, %s::integer) AS n",
-        (ORG, repo, PULLS, now, now, PULLS, now, now, PULLS + CLOSED),
+        " CASE WHEN n > %s THEN %s::timestamptz - (n - %s) * interval '1 minute' END, 'draft', true, false, false, %s,"
+        " 'reconcile' FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, PULLS, now, now, PULLS, now, PULLS, now, PULLS + CLOSED),
     )
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
@@ -142,6 +144,11 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " END, 'runs', 'https://github.com/invented-org/invented-volume/actions/runs/1', n * 10 + 1, %s"
         " FROM generate_series(1, %s::integer) AS n",
         (repo, ORG, KEPT - LEFT, now, KEPT),
+    )
+    owner.execute(
+        "UPDATE hub.core_head_light SET state = 'pending', run_id = NULL WHERE number > %s AND number <= %s"
+        " AND number %% 10 = 0",
+        (PULLS, PULLS + CLOSED),
     )
     # a task in the mode on each open pull request, whose driver state keeps `OTHERS` more pull requests beside it, and
     # a second task that only opened it
@@ -216,6 +223,10 @@ def test_every_statement_of_the_job_stays_within_100_ms(
     plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + cistatus._LEFT, left).fetchall())
     assert "core_head_light_running" in plan
     _each_call("heads left behind", lambda: fetched(cistatus._LEFT, left))
+
+    ended = {**left, "until": now - cistatus.NO_RUN, "limit": 1_000}  # beyond the page, so the whole day is read
+    assert 140 <= len(fetched(cistatus._ENDED, ended)) <= 144
+    _each_call("heads that ended without a run", lambda: fetched(cistatus._ENDED, ended))
 
     heads = [f"{number:040x}" for number in range(1, cistatus.PAGE + 1)]
     runs = {

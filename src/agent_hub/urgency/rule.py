@@ -9,9 +9,10 @@ with the wait `{until, dfx_choice: false}` and the reason `REASON`.
 - **Who is held** (section 2): the main session (depth 0) of a task whose walk gives it an access of the organization's
   subscriptions (`source` `shared` or `file`) without a wait, on a runner that carries the access orders out
   (`obeys`), and never the hosted orchestrator (`Subject.pooled`). A session on the owner's own subscription or API
-  key, on DFX access, in the relay form, a subagent, and a task of urgency `urgent` are never held; nor, while the
-  switch `open_pull_guard` is on, the session of a task that works on an open pull request waiting for no person
-  (ADR-1517, "Never paused"; released with the cause `open_pull`).
+  key (also in the relay form), on DFX access, a subagent, and a task of urgency `urgent` are never held; nor, while
+  the switch `open_pull_guard` is on, the session of a task that works on an open pull request waiting for no person
+  (ADR-1517, "Never paused"; released with the cause `open_pull`). A session on the organization's subscription is
+  held in the relay form too: the form changes who opens the record, not whose quota the session draws on.
 - **By which figure** (section 1): one rule for the subscriptions of every agent program, kept per quota a session can
   draw on (`VARIANTS`) - `general` and, for a session on a model of that family, `fable` over the subscriptions of the
   first program, and the family of a further program over the organization's subscriptions of that family. A session is

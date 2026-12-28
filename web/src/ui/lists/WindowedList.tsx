@@ -65,7 +65,7 @@ import {
 } from '../../core/lists/window';
 import { LiveRegion } from '../a11y/LiveRegion';
 import { useI18n } from '../i18n';
-import { type EndName, endMark, nearView, scrollParent, watchEnds, watchReturn } from './ends';
+import { type EndName, endMark, nearView, scrollParent, watchEdges, watchEnds, watchReturn } from './ends';
 
 export interface RowProps<T> {
   readonly item: T;
@@ -539,7 +539,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     [],
   );
 
-  // the ends are watched anew after every change of what an end could bring (`ends.ts`)
+  // the ends are watched anew after every change of what an end could bring, and in a capped table also when another row
+  // comes to stand at its edge (`ends.ts`)
   const current = useRef(step);
   useLayoutEffect(() => {
     current.current = step;
@@ -555,11 +556,17 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     if (older !== null && !head) marks.set('older', older);
     if (newerWaits) marks.set('newer', endMark(list.current, newerRef.current!, newest === 'start'));
     const leaveEnds = watchEnds(marks, (end) => current.current(end));
-    if (older === null || !head) return leaveEnds;
+    // a row marks an end only as long as it stands there
+    const byRow = [older, ...marks.values()].some((mark) => mark !== null && list.current?.contains(mark));
+    const leaveEdges = byRow ? watchEdges(list.current!, () => setRound((value) => value + 1)) : () => undefined;
     const rows = [...(list.current?.querySelectorAll('[data-key]') ?? [])];
-    const leaveHead = watchReturn(older, rows.at(-1) ?? null, below, () => current.current('older'));
+    const leaveHead =
+      older !== null && head
+        ? watchReturn(older, rows.at(-1) ?? null, below, () => current.current('older'))
+        : () => undefined;
     return () => {
       leaveEnds();
+      leaveEdges();
       leaveHead();
     };
     // `changes` names what the marks depend on
