@@ -180,8 +180,11 @@ def test_many_rules_and_builds_are_read_by_their_indexes(desk: Desk) -> None:
         assert "Seq Scan" not in read, read
     assert "central_build_published" in published, published
     stored = desk.hub.root.post("/v1/platform/build-rules", json={"item": signed()})
-    assert stored.json()["result"] == "stored", stored.text
-    listing = desk.hub.root.get("/v1/platform/build-rules").json()
+    assert stored.status_code == 200, stored.text
+    assert stored.json()["result"] == "stored"
+    answer = desk.hub.root.get("/v1/platform/build-rules")
+    assert answer.status_code == 200, answer.text
+    listing = answer.json()
     versions = sorted((rule["label"], rule["version"]) for rule in listing["rules"])
     assert versions == sorted([("api-beta", 1), *((f"seeded-{n}", 10) for n in range(1, 201))])
     newest = {image["label"]: image["tag"] for image in listing["published"]}
