@@ -196,6 +196,12 @@ export async function manageWorld(options: ManageOptions = {}) {
   };
   const byKind = `/v1/me/credentials/${PROGRAM_KIND}`;
   t.client.on(`GET ${byKind}`, () => ({ record: primaryOwn()[1].record }));
+  if (older)
+    t.client.on('GET /v1/me/credentials', () => ({
+      credentials: of(me, true)
+        .filter(([, row]) => row.primary)
+        .map(([, row]) => ({ kind: PROGRAM_KIND, version: row.version, epoch: 1, updated_at: TS })),
+    }));
   t.client.on(`PUT ${byKind}`, (sent) => {
     // a field an older hub does not know: it points at the body
     if (older && 'same_login' in (sent as object)) throw new HubError('request_invalid', 400, { pointers: [''] });

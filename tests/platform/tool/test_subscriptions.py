@@ -830,6 +830,45 @@ def test_a_need_that_cannot_be_read_is_no_verdict(tool: Tool, hub: HubFake, acco
     assert (entry["status"], "code" in entry) == ("not_logged_in", False)
 
 
+@pytest.mark.parametrize("failure", ["malformed", "refused", "never-made"])
+@pytest.mark.parametrize("token", [True, False], ids=["with-token", "logged-out"])
+def test_the_list_comes_back_whole_while_an_older_hubs_figures_fail(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, failure: str, token: bool
+) -> None:
+    """`subscriptions list` to its end, with figures that fail on every request: both logins are listed, the second
+    provider's without a verdict, and the figures are waited for once."""
+    clock = [0.0]
+    monkeypatch.setattr(subsummary, "SLEEP", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    monkeypatch.setattr(subsummary, "ELAPSED", lambda: clock[0])
+    found = state_of(hub)
+    found.older = True
+    first = add(hub, account.id, sealed(hub, account, body(name="Team")))
+    other = second(hub, account, GPT if token else {"relogin": "logged_out", "email": "gpt@example.com"})
+    asked: list[Json] = []
+
+    def fails(request: Any, _body: Any) -> tuple[int, Any]:
+        if request.query.get("list") == "one":
+            return 400, {"error": "request_invalid"}
+        asked.append(dict(request.query))
+        if failure == "refused":
+            return 403, {"error": "forbidden"}
+        figures: Json = {"at": now_ms_text(), "general": None, "fable": None}
+        return 200, {**figures, "order": {"id": "o1"}} if failure == "never-made" else figures
+
+    hub.hooks[("GET", subsummary.ROUTE)] = fails
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    why = {"malformed": "response_invalid", "refused": "forbidden", "never-made": "summary_waiting"}[failure]
+    assert (listed["summary"], listed["summary_code"]) == (None, why)
+    assert listed["summary_counts"] == subscriptions.SUMMARY_COUNTS
+    assert listed["providers"] == {"claude": 1, "openai": 1}
+    rows = {item["id"]: (item["status"], item.get("code")) for item in listed["subscriptions"]}
+    assert rows == {first: ("logged_in", None), other: ("unchecked", why) if token else ("not_logged_in", None)}
+    # the figures were ordered once, not a second time for the lines of the summary
+    assert asked.count({}) == 1
+    assert clock[0] < subsummary.ORDER_SECONDS + 1
+
+
 def test_only_a_command_that_shows_the_need_waits_for_the_figures(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
