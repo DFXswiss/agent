@@ -14,7 +14,7 @@ const BOARDS = 'GET /v1/whiteboards';
 const TEXTS = ['Alpha plan', 'Beta plan', 'Gamma notes'];
 
 /** The board of the task with three entries, the last one of another person; the hub has a second page behind `gate`. */
-async function world(at = '', gate: Promise<void> | null = null) {
+async function world(gate: Promise<void> | null = null) {
   const t = await boardWorld();
   putTasks(t.store, [taskRow(t, { number: 7 }) as TaskRow]);
   meta(t, 10, TASK, { title: 'Own task' });
@@ -27,7 +27,7 @@ async function world(at = '', gate: Promise<void> | null = null) {
     await gate;
     return { entries: [], next_before: null, total: 3 };
   });
-  mountPath(t, '/o/:org/t/:task/whiteboard', <BoardScreen />, `/o/${t.org}/t/${TASK}/whiteboard${at}`);
+  mountPath(t, '/o/:org/t/:task/whiteboard', <BoardScreen />, `/o/${t.org}/t/${TASK}/whiteboard`);
   await screen.findByTestId('whiteboard.empty');
   act(() =>
     putEvents(
@@ -35,8 +35,8 @@ async function world(at = '', gate: Promise<void> | null = null) {
       t.wg,
       TEXTS.map((text, n) => {
         const author = n === 2 ? t.bob.id : t.ada.id;
-        const header = { kind: 'whiteboard.entry', scope: 'wg', scope_id: t.wg, wg: t.wg, task: TASK };
-        return entry(t, t.wg, 20 + n, { ...header, ref: `ref-${n}`, author }, { level: 'task', text });
+        const at = { org: t.org, scope: 'wg', scope_id: t.wg, wg: t.wg, task: TASK };
+        return entry(t, t.wg, 20 + n, { ...at, kind: 'whiteboard.entry', ref: `ref-${n}`, author }, { level: 'task', text });
       }),
     ),
   );
@@ -60,6 +60,15 @@ describe('the page of the whiteboard of a task', () => {
     await waitFor(() => expect(shown()).toHaveLength(3));
   });
 
+  it('says one sentence of an empty board, also while a search is on', async () => {
+    const t = await boardWorld();
+    putTasks(t.store, [taskRow(t, { number: 7 }) as TaskRow]);
+    t.client.on(BOARDS, () => ({ entries: [], next_before: null, total: 0 }));
+    mountPath(t, '/o/:org/t/:task/whiteboard', <BoardScreen />, `/o/${t.org}/t/${TASK}/whiteboard#q=plan`);
+    expect(await screen.findByTestId('whiteboard.empty')).toHaveTextContent('No entries yet.');
+    expect(screen.queryByTestId('whiteboard.none')).toBeNull();
+  });
+
   it('keeps an entry that is being edited while the search is on', async () => {
     await world();
     const alpha = screen.getAllByTestId('whiteboard.item')[2]!;
@@ -78,7 +87,6 @@ describe('the page of the whiteboard of a task', () => {
   it('stands oldest first only once the whole board is read', async () => {
     let release = () => {};
     const t = await world(
-      '',
       new Promise<void>((resolve) => {
         release = resolve;
       }),

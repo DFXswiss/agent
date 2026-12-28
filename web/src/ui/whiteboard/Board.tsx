@@ -215,7 +215,12 @@ export function Board({ location, card = false, preview = false, list }: BoardPr
               </p>
             )
           ) : (
-            <BoardEntries items={shown} paging={paging} searched={query === '' ? null : view.items.length} />
+            <BoardEntries
+              items={shown}
+              paging={paging}
+              // an empty board says so above: no second sentence of the search
+              searched={query === '' || view.items.length === 0 ? null : view.items.length}
+            />
           )}
         </EntryContext.Provider>
       </div>
