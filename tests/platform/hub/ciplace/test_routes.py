@@ -9,6 +9,8 @@ check. Every device announced `ci.placed_check`. A request is stored `requested`
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -17,12 +19,14 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit import readwait
+from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
 from agent_hub.ciplace import jobs, store
 from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate, Capacity, Load
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
+from tests.platform.hub.ciplace.test_routes_timing import FIGURES
 from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
@@ -758,6 +762,71 @@ def test_with_the_switch_off_only_the_routes_of_a_new_placement_are_gone(scene: 
     assert poll(scene, ident)["result_sealed"] == RESULT
     assert client.post(BASE + "/cancel", json={"id": ident, "reason": "closed"}).json()["state"] == "ended"
     assert "ci_placements" not in scene.state(scene.room)
+
+
+@contextmanager
+def _audit_lock_held(database: HubDatabase) -> Iterator[None]:
+    """Another transaction holds the global audit lock until the block ends; what waits for the lock in it never
+    returns."""
+    with psycopg.connect(database.writer_url, autocommit=True) as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        yield
+
+
+@pytest.mark.parametrize("free", ["off", "on"])
+def test_every_route_answers_while_another_transaction_holds_the_audit_lock(
+    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, free: str
+) -> None:
+    """ADR-1191: each request of the five routes is sent while the audit lock is held, and the job places in the gaps
+    between two holds. The routes' write log rows wait for their place instead; the read log's pass appends them all
+    afterwards, and the chain verifies. `free`: the switch `placement_free_figure` (ML-22), whose figure `room` and the
+    job's placing read while it is on."""
+    monkeypatch.setitem(load._bound, "placement_free_figure", free == "on")
+    extra = scene.device(ROOM)
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.execute(FIGURES)
+    devices = {scene.room.id: scene.room, extra.id: extra}
+    client = scene.fleet.client(scene.short)
+    with _audit_lock_held(migrated_db):
+        assert client.post(BASE + "/room", json={"session_id": session, "cpus": 2}).json() == {"room": True}
+        stored = [place(scene, session, ticket).json() for ticket in (1, 2, 3)]
+        assert [item["state"] for item in stored] == ["requested"] * 3
+        assert place(scene, session, 1).json()["id"] == stored[0]["id"]  # the same ticket again: its row
+    ended, unsealed, refused = (item["id"] for item in stored)
+    assert decided(scene) == 3
+    with _audit_lock_held(migrated_db):
+        targets = {ident: devices[poll(scene, ident)["target_id"]] for ident in (ended, unsealed, refused)}
+        for ident in (ended, unsealed):
+            claimed = report(scene, targets[ident], ident, "running").json()
+            assert claimed == {"state": "running", "cancel": None, "claimed": True}
+        assert report(scene, targets[ended], ended, "ended", RESULT).json()["state"] == "ended"
+        gone = report(scene, targets[unsealed], unsealed, "gone").json()
+        assert gone == {"state": "gone", "cancel": None, "claimed": False}
+        again = report(scene, targets[refused], refused, "refused").json()
+        assert again == {"state": "requested", "cancel": None, "claimed": False}
+    assert decided(scene) == 1
+    with _audit_lock_held(migrated_db):
+        moved = poll(scene, refused)
+        assert (moved["state"], moved["target_id"] in devices) == ("placed", True)
+        assert moved["target_id"] != targets[refused].id
+        requested = place(scene, session, 4).json()["id"]
+        for ident, reason in ((refused, "superseded"), (requested, "closed")):
+            assert client.post(BASE + "/cancel", json={"id": ident, "reason": reason}).json()["state"] == "ended"
+        assert (poll(scene, requested)["state"], poll(scene, requested)["reason"]) == ("ended", "cancelled")
+        last = place(scene, session, 5).json()["id"]
+        _switched(scene, monkeypatch, on=False)
+        assert decided(scene) == 1  # the job ends a request without the lock too
+        assert (poll(scene, last)["state"], poll(scene, last)["reason"]) == ("gone", store.UNPLACED)
+        waited = scene.desk.rows(
+            "SELECT DISTINCT detail->>'route' FROM hub.audit_read_wait"
+            " WHERE chained_seq IS NULL AND action = 'request.write'"
+        )
+    assert {route for (route,) in waited} == {route for _method, route in readwait.CI_PLACEMENT_ROUTES}
+    readwait.chain_all(scene.desk.hub.pool)
+    with scene.desk.hub.pool.connection() as connection:
+        assert readwait.status(connection)["waiting"] == 0
+        assert verify_chain(connection).ok
 
 
 def test_a_claimed_check_whose_result_its_target_cannot_seal_ends_gone_unsealed(scene: Moves) -> None:
