@@ -321,6 +321,7 @@ A new record names no size name; `workvm.state` events carry `cpus`, `memory_mib
 It is in the
 tool result, the `workvm.run` / `test.run` event (the job view of the web) and the result of `workvm.request` with
 `command`; the runner logs `runner.workvm sized` / `runner.testrun sized`.
+The answer of a placed run that may have started before it was lost names the resources and the times of its row; when several runs may have started, it names none.
 A guest before 0.25.0 gets results without
 `resources` and cannot send `command` (`guest_features.RESOURCES`); a test run an older runner began has none either,
 so the field is optional in the contract.
