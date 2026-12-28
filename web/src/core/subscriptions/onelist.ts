@@ -263,9 +263,11 @@ export const writeSecond = (
  *  second provider an older hub still holds is refused, and nothing is removed (module comment). With `only` the hub
  *  removes the record in this state alone (`version_conflict` for any other); an older one refuses that (`older`). */
 export async function removeById(context: RequestsContext, id: string, second: boolean, only?: Seen): Promise<void> {
-  const query = only === undefined ? '' : `?version=${only.version}&sig=${encodeURIComponent(only.sig)}`;
+  const record = encodeURIComponent(id);
+  const state = only === undefined ? '' : `version=${only.version}&sig=${encodeURIComponent(only.sig)}`;
   try {
-    await context.client.request('DELETE', `/v1/subscriptions/${encodeURIComponent(id)}${query}`);
+    if (state === '') await context.client.request('DELETE', `/v1/subscriptions/${record}`);
+    else await context.client.request('DELETE', `/v1/subscriptions/${record}?${state}`);
   } catch (error) {
     if (!notFound(error)) throw error;
     if (second && (await secondById(context, id)) !== null) throw new RequestError('removal_hub_outdated');
