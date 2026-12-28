@@ -532,7 +532,8 @@ describe('the start page of net free', () => {
     const served = t.client.routes.get(SUMMARY)!;
     t.client.on(SUMMARY, async (body, target) => {
       await held;
-      if (fail) throw new HubError('unavailable', 503);
+      // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+      if (fail) throw new HubError('unavailable', 200);
       return served(body, target);
     });
     start(t);
@@ -555,7 +556,8 @@ describe('the start page of net free', () => {
     const held = new Promise<void>((done) => (release = done));
     t.client.on(SUMMARY, async () => {
       await held;
-      throw new HubError('unavailable', 503);
+      // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+      throw new HubError('unavailable', 200);
     });
     start(t, 'de');
     expect(await screen.findByTestId('subscriptions.loading')).toHaveTextContent(/^Abos werden geladen…$/);
@@ -1120,7 +1122,8 @@ describe('the two charts of the subscriptions (ADR-1189 §11)', () => {
     const t = await world();
     let fail = true;
     t.client.on(HOURS, (_body, target) => {
-      if (fail) throw new HubError('unavailable', 503);
+      // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+      if (fail) throw new HubError('unavailable', 200);
       return hoursOf(target, 1250);
     });
     start(t);
