@@ -223,6 +223,8 @@ def test_the_heavy_runs_come_after_green_light_checks_and_before_review_2() -> N
     assert kinds(view(), assessment(heavy_rows_open=True)) == ["fix_checks", "status"]
     assert kinds(view(draft=False), assessment(heavy_rows_open=True)) == ["fix_checks", "status"]
     assert kinds(view(fork=True), rows) == ["status"]
+    # rows nobody judged ask for nothing: the light checks count as pending until the verdict is there
+    assert kinds(view(), assessment(heavy_rows_unjudged=True, light="pending", review2="missing")) == ["status"]
     # before the light checks are green nothing asks for a heavy run
     assert kinds(view(), assessment(heavy_rows_open=True, light="pending")) == ["status"]
     assert kinds(view(), assessment(heavy_rows_open=True, light="failed")) == ["ci_rerun", "status"]
