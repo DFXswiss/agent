@@ -529,16 +529,25 @@ def _refused(code: str) -> str:
 
 
 def _one(
-    pool: Any, row: Sequence[Any], now: datetime, writers: live.OrgWriters, clock: Callable[[], datetime] | None = None
+    pool: Any,
+    row: Sequence[Any],
+    now: datetime,
+    writers: live.OrgWriters,
+    clock: Callable[[], datetime] | None = None,
+    *,
+    pace: live.Pace | None = None,
 ) -> str:
     """Steps 0 to 3 for one pending intent; the name it is counted by. The outcome's `ran_at` is the time the write
-    ended (`clock`, never before the pass's `now`), so `readying.revert` measures from the write, not the pass."""
+    ended (`clock`, never before the pass's `now`), so `readying.revert` measures from the write, not the pass. `pace`
+    books the write and never holds it (`live`, "Pace")."""
     try:
         if _prepared(pool, row, writers) == live.DEFERRED:
             return live.DEFERRED
         with transaction(pool) as connection:
             outcome, write = _claim(connection, row, now, writers)
         if write is not None:
+            if pace is not None:
+                pace.spend(1)
             outcome, answered = _held_write(pool, row, writers, write)
             ended = now if clock is None else max(now, clock())
             with transaction(pool) as connection:
@@ -677,11 +686,16 @@ def _stuck(pool: Any, now: datetime, claim_window: timedelta) -> list[Sequence[A
 
 
 def run_pass(
-    pool: Any, now: datetime, writers: live.OrgWriters, clock: Callable[[], datetime] | None = None
+    pool: Any,
+    now: datetime,
+    writers: live.OrgWriters,
+    clock: Callable[[], datetime] | None = None,
+    *,
+    pace: live.Pace | None = None,
 ) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome. Nothing while no organization has a writer. `clock`
-    stamps each outcome at the end of its write (`_one`). First the pass closes its stuck claims (`_stuck`,
-    `_unsettled`), then it carries out the pending intents."""
+    stamps each outcome at the end of its write, and `pace` books the writes (`_one`). First the pass closes its stuck
+    claims (`_stuck`, `_unsettled`), then it carries out the pending intents."""
     if not isinstance(writers, live.OrgWriters) or not writers.available():
         return {}
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` imports this package
@@ -702,7 +716,7 @@ def run_pass(
         with transaction(pool) as connection:
             rows = connection.execute(_PENDING, (start, after[0], after[1], LIMIT)).fetchall()
         for row in rows:
-            name = _one(pool, row, now, writers, clock)
+            name = _one(pool, row, now, writers, clock, pace=pace)
             counted[name] = counted.get(name, 0) + 1
             handled += name not in (live.DEFERRED, "locked")
         if len(rows) < LIMIT or handled >= LIMIT:
@@ -715,7 +729,7 @@ def run_pass(
 
 def sweep(context: Any) -> dict[str, int]:
     """The job: one pass with the coordinator role's writers of the organizations (`live.WRITER`, module docstring)."""
-    return run_pass(context.pool, context.clock(), live.WRITER[0], context.clock)
+    return run_pass(context.pool, context.clock(), live.WRITER[0], context.clock, pace=live.PACE[0])
 
 
 JOBS = (Job(JOB, INTERVAL_SECONDS, sweep, wakeable=True),)

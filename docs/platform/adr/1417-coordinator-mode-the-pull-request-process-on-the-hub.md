@@ -230,7 +230,8 @@ The session does not decide the next step; it ends its turn after each job.
 
 - Amended on 2026-12-24 ([ADR-1478](1478-coordinator-light-checks-on-push.md), amendment of that day): the light checks of a task in the mode start only after a Review 1 without a defect.
   The points below, and every later addendum that names light checks in a `review_1` job, hold only while the switch `coordinator_light_on_push` is on.
-- Behind the switch `coordinator_light_on_push`, the first job `review_1` of a head names the dispatch of its light checks with `github.workflow_dispatch`, so they run in parallel with Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md) §1).
+- Behind the switch `coordinator_light_on_push`, the first job `review_1` of a head names the dispatch of its light checks with `github.workflow_dispatch` ([ADR-1478](1478-coordinator-light-checks-on-push.md) §1).
+  Since 2026-12-28 it names it as its last step, only once Review 1 of the head reported no defect, as the order of [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) says; before, they ran in parallel with Review 1.
 - A red check of such a head before Review 2 ends the wait for the reviews: `rerun` (ADR-1467) or `fix_checks`, which tells the session to end a Review 1 still running (ADR-1478 §2).
 - The mode's operations gain `github.workflow_dispatch` and `subagent.stop`.
 
@@ -744,8 +745,11 @@ This amends the addendum "The hub leads every pull request": what it says for th
   - the coordinator's step, which reads it once per decision with the mode's row (`agent_hub.coordinator.store.STEP_ROW`), in the sweep (`coordinator.sweep`) and in the step of one pull request right after a build of its facts (`coordinator.jobs.step_pull`, called by `agent_hub.automerge.hubfacts`);
   - its enrolment (`coordinator.enrol`), which takes only tasks of a workgroup whose setting is on and reads nothing more while no workgroup has it on;
   - the flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) for the second start of a light run that only its time limit ended, by the workgroup of the pull request's responsible task; a pull request without a responsible task counts as not led;
-  - auto-fix ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)), which leaves a conflict to the coordinator only where the setting of the workgroup of the pull request's responsible task is on (`coordinator.store.leading`); a pull request without a responsible task gets no such check, so auto-fix orders it as before.
-  - Every reader puts the condition (`agent_hub.coordinator.hubleads.on`) into a statement it runs anyway; only auto-fix runs `leading` also while the setting is off, one statement that finds no row.
+  - auto-fix ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)), which leaves a conflict to the coordinator where the setting of the workgroup of the pull request's responsible task is on (`coordinator.store.leading`); a pull request without a responsible task gets no such check, so auto-fix orders it as before.
+    A conflict the coordinator ordered on this very head while the setting was on stays the coordinator's after the setting goes off (`State.conflict_given`, a conflict job with `leads`, `machine.conflict_ordered_led`), so it is never ordered a second time.
+    Every new conflict of a workgroup whose setting is off, and every one of a task whose mode is off or that the hub never led, is auto-fix's, as before.
+  - Every reader puts the condition (`agent_hub.coordinator.hubleads.on`) into a statement it runs anyway; auto-fix runs `leading` also while the setting is off, the same one statement, which reads the setting as a column.
+  - The second start after a time limit that was planned while the hub led is stale at its claim once the reread pull request is no longer led: the setting went off or the pull request lost its responsible task (`prflow.live._revalidated`).
 - **On and off.**
   On, the addendum "The hub leads every pull request" holds for the tasks of the workgroup.
   Off, the hub switches no mode on there, and every decision is the one of the sections before that addendum.

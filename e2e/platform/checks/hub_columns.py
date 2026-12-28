@@ -242,7 +242,7 @@ context_object: contexts | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids task_id:uu
   released_at:time
 credential: credentials | id:uuid owner_id:uuid kind:code version:number epoch:number header_text:json
   ct:bytes@ciphertext sig:bytes updated_at:time owner_kind:code created_at:time is_primary:flag
-  record_digest:bytes
+  address:code@ciphertext address_epoch:number address_legacy:flag record_digest:bytes
 credential_notice: credentials | device_id:uuid owner_id:uuid kind:code changed_at:time
 central_credential: credentials | id:uuid owner_id:uuid kind:code version:number header_text:json
   ct:bytes@ciphertext sig:bytes recipients:codes created_at:time updated_at:time removed_at:time
@@ -395,6 +395,8 @@ subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unre
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time
+  device_id:uuid record_version:number
+subscription_failure: metrics | credential_id:uuid owner_id:uuid cause:code failed_at:time
   device_id:uuid
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time
@@ -1116,7 +1118,7 @@ work_placement: operations | id:uuid work_start:number session_id:uuid task_id:u
   started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time
 work_start: operations | seq:number session_id:uuid caller:uuid ticket:code cpus:number memory_mib:number kind:code
   created_at:time expires_at:time retry_at:time target:uuid closed_at:time disk_mib:number reason:code yield_pool:flag
-  operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time
+  operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time vault_items:uuids
 workflow: workflows | id:uuid org_id:uuid version:number created_by:uuid created_at:time archived_at:time
   archived_by:uuid
 workflow_run_request: corepulls | id:uuid org_id:uuid repo:code action:code workflow:code branch:clear number:number

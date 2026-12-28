@@ -175,6 +175,9 @@
       "/v1/device/contexts/{}/chunks/{}": "execution:session",
       "/v1/device/state": "execution:session"
     },
+    "agent_runner.credentials.addresses": {
+      "/v1/device/subscription-addresses": "credential"
+    },
     "agent_runner.credentials.cache": {
       "/v1/device/credentials/{}/{}": "credential"
     },

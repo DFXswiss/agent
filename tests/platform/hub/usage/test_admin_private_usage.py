@@ -27,9 +27,9 @@ MEMBER = "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_s
 
 
 @pytest.fixture
-def hub_config(migrated_db: HubDatabase, budget_value: str, switches: Switches | None) -> HubConfig:
+def hub_config(scene_db: HubDatabase, budget_value: str, switches: Switches | None) -> HubConfig:
     """The usage suites' hub (`conftest.hub_config`) with the switches of `switches` (here: one switch off)."""
-    config = load_config(hub_environ(migrated_db, AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY=budget_value))
+    config = load_config(hub_environ(scene_db, AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY=budget_value))
     return config if switches is None else dataclasses.replace(config, features=switches)
 
 

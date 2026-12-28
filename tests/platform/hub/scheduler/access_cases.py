@@ -10,9 +10,11 @@ from datetime import datetime
 from typing import Any
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device.features import AGENT_CODEX
+from agent_hub.subscriptions.shared import walk_kinds
 from tests.platform.hub.conftest import admin_params
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
@@ -63,6 +65,44 @@ def stored(desk: Desk, owner: str, kind: str, at: datetime) -> None:
         at,
         at,
     )
+
+
+RELEASES = {"to nobody": None, "to another organization": "other", "to the task's organization": "own"}
+"""To whom a further subscription of the owner is released (`further`); only the last serves the owner's tasks."""
+WALKS = {"first program": FIRST_SUBSCRIPTION, "first program, pinned": FIRST_PINNED, "second program": SECOND}
+
+
+def walked(case: Case, release: str | None) -> bool:
+    """Whether the access decision gives a session of the case the owner's further subscription (`further`): released to
+    the task's organization and of a kind whose releases the walk reads (`walk_kinds`)."""
+    return release == "own" and case.kind in walk_kinds()
+
+
+def further(desk: Desk, case: Case, owner: str, at: datetime, release: str | None) -> str:
+    """A further subscription of the owner of the case's program (never the owner's own access) and its release
+    (`RELEASES`)."""
+    record = new_id()
+    desk.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, false)",
+        record,
+        owner,
+        case.kind,
+        b"ct",
+        secrets.token_bytes(64),
+        at,
+        at,
+    )
+    if release is not None:
+        desk.execute(
+            "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+            " VALUES (%s, %s, false, %s, %s)",
+            record,
+            owner,
+            Jsonb([desk.org if release == "own" else new_id()]),
+            at,
+        )
+    return record
 
 
 def unpinned(desk: Desk, *tasks: str) -> None:

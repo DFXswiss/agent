@@ -304,12 +304,14 @@ def _one(
     dispatcher: Any,
     assessor: Assessor,
     *,
+    pace: live.Pace | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> str:
     """One pending intent: `held:<code>` without a record while the hub cannot write it, else the claim, the write and
     its outcome of `prflow.live` (`live._one`, whose `clock` gives the times of the claim's last check and of
-    the outcome) with the light workflows of the repository's trusted file (`trusted_of`); `ignored` for a marked row
-    that is no start of the light checks in the mode `live`, which the planner never records."""
+    the outcome) with the light workflows of the repository's trusted file (`trusted_of`), booked in `pace` with one
+    request per workflow; `ignored` for a marked row that is no start of the light checks in the mode `live`, which the
+    planner never records."""
     if row[4] not in RECORDS_WRITES or row[9] != store.LIVE:
         return "ignored"
     try:
@@ -323,7 +325,8 @@ def _one(
     held = _held(name, trusted, dispatcher)
     if held is not None:
         return f"held:{held}"
-    return live._one(pool, row, now, dispatcher.bound(trusted), assessor, clock=clock)
+    sent = max(1, len(light.workflows_of(name) or trusted))
+    return live._one(pool, row, now, dispatcher.bound(trusted), assessor, pace=pace, requests=sent, clock=clock)
 
 
 def _held(name: str, trusted: tuple[str, ...], dispatcher: Any) -> str | None:
@@ -351,10 +354,12 @@ def run_pass(
     dispatcher: Any,
     assessor: Assessor | None = None,
     *,
+    pace: live.Pace | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome (`held:<code>`, `locked`, `deferred`, `stale`, `done`,
-    `refused:<code>`, `failed`, `error`, `read_failed`). `clock` gives each start its own time; None: `now` for all."""
+    `refused:<code>`, `failed`, `error`, `read_failed`). `clock` gives each start its own time; None: `now` for all.
+    `pace` books the starts and never holds one: they go before every other write (`live`, "Pace")."""
     counted: dict[str, int] = {}
     start = now - store.LIVE_WINDOW + live.MARGIN
     # after the position the last pass stopped at, else the oldest; `_PENDING` reads nothing at or before `start`
@@ -368,7 +373,7 @@ def run_pass(
             if at - row[7] >= store.LIVE_WINDOW - live.MARGIN:
                 continue  # its window ended while the pass ran: the planner records the next one
             deciding = _deciding(row) if assessor is None else assessor
-            name = _one(pool, row, at, dispatcher, deciding, clock=clock)
+            name = _one(pool, row, at, dispatcher, deciding, pace=pace, clock=clock)
             counted[name] = counted.get(name, 0) + 1
             handled += name not in (live.DEFERRED, "locked", READ_FAILED) and not name.startswith("held:")
         if len(rows) < LIMIT:
@@ -389,7 +394,7 @@ def sweep(context: Any) -> dict[str, int]:
     switches = context.config.features
     if not (switches.enabled(HUB_PR_ORCHESTRATION) and switches.enabled(RECORDS_DECIDE)):
         return {}
-    return run_pass(context.pool, context.clock(), DISPATCHER[0], clock=context.clock)
+    return run_pass(context.pool, context.clock(), DISPATCHER[0], pace=live.PACE[0], clock=context.clock)
 
 
 JOBS = (Job("prflow.dispatch", INTERVAL_SECONDS, sweep),)

@@ -50,14 +50,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'what holds one release pull request: a line per kind of the hub (closed), and in it its counts or the items of the ' +
       'gate (a handful)',
   },
-  'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
     reason: 'the rows and the progress of one batch of subscriptions (at most 200, ADR-090, ADR-100)',
   },
   'src/ui/subscriptions/fields.tsx': {
-    count: 1,
-    reason: 'the three consents of a new account (closed list)',
+    count: 2,
+    reason: 'the two agent programs and the three consents of a new account (closed lists)',
   },
   'src/ui/settings/SettingsScreen.tsx': {
     count: 2,
@@ -723,13 +722,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the subscriptions of one organization and of the second program that do not open in this browser (at most 200, ' +
       'as a rule none), named one by one in the note after a login or a move until it is closed (ADR-1882)',
-  },
-  'src/ui/subscriptions/AddressOutcomes.tsx': {
-    count: 1,
-    reason:
-      "the summary of the page's own writes of the members' addresses: one line per kind of outcome, a closed set " +
-      '(unreadable, unwritable, one per reason of a refusal), at most OVERVIEW_LIMIT = 10 with the rest counted on ' +
-      "the last line; each record's outcome stands on its own row (ADR-1892 section 6c)",
   },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 3,

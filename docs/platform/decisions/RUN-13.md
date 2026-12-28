@@ -104,6 +104,7 @@ there is no ADR.
     network error → `upstream_unreachable`.
     The probe model is the catalog's default for the access kind, else
     `claude-haiku-4-5`; `count_tokens` consumes no quota.
+    Amended 2026-12-27 (ADR-1882, section "Amendment of 2026-12-27: one login for both programs", decision 8): `openai_subscription` is checked with one `GET` of the usage endpoint, with the same answers.
 16. `mailbox.check`: IMAPS (`IMAP4_SSL`, default context, 30 s) login and `LIST`; a refused login is `valid:false`, a
     connection/TLS error `upstream_unreachable`, a failed `LIST` `upstream_error`; the connection is always logged out.
 

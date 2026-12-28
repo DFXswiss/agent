@@ -3,9 +3,11 @@
 Status: Accepted (2026-11-26)
 Changed 2026-12-12 by the owner's decision "the hub stores no pictures" ([amendment below](#amendment-2026-12-12-the-hub-stores-no-pictures)):
 the picture of a check for humans is no stored response any more; the hub only relays the newest one.
+Changed 2026-12-27 by [ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6e: no client writes a record before its login completed ([amendment below](#amendment-2026-12-27-no-record-before-its-login)).
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the logins run in the central executor, not on a runner device of the platform; §3: the login VMs (`LOGIN_SANDBOX=vm`, one per login) run on the central executor's host, isolated from its keys, and leave the runner devices with P6 (§2); devices of an organization keep this decision until D-538-1 (§6).
 Since 2026-12-16 ([ADR-538](538-a-runner-is-only-hardware.md) §2): on the hub host, where the central executor runs, no login runs in a nested VM; the owner's words of that day doubt that a login needs a VM of its own and, if one is needed, place it in a separate Lima VM next to the hub host.
 A container of its own per login is the proposal of pull request #1448, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule; the container mode of `LOGIN_SANDBOX` is built as an opt-in setting by pull request #1860 and unused until a person has approved its activation on the hub host (ADR-538 §7).
+Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: one login for both programs"): §1 to §5 and §7 hold for `openai_subscription` records and `program.login` as well; its device feature is `login.program_options`, its record is written after the login, and its mail carries a code only.
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-27](../KONZEPT.md#e-27), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
@@ -337,3 +339,9 @@ following parts of §4 and of the consequences; the rest stands.
 - **Alternatives considered** changes: the responses of the request no longer carry the picture; the relay is a new
   route with a table of its own, keyed by the request, not the frame route of ADR-085 §6 (a login still has no
   workgroup and no session).
+
+## Amendment 2026-12-27: no record before its login
+
+- §1 let the client write the record of a new subscription first and then start its login; a login that was given up left a record without a login.
+- Since [ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6e no such record exists: `claude.login` carries the name, the note and the own `mailbox`, sealed to the device, and the device stores them with the completed login and the address of its account.
+- The use of §6 is set by the client once the login is done; when that write fails the login stays, and the client names it and offers it again.

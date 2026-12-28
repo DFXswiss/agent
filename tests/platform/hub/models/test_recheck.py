@@ -319,7 +319,7 @@ def test_a_known_release_counts_before_a_next_try_between_the_steps_as_well(
         (later, later, Order("subscription", "own", None, later)),
         (None, None, Order("subscription", "own", None, retry)),
     ):
-        keys.execute("DELETE FROM hub.access_limit")
+        keys.execute("UPDATE hub.access_limit SET ended_at = at")
         session = program.session(keys)
         _exhausted(keys, own, session, now, own_until)
         _exhausted(keys, shared, session, now, shared_until)
@@ -351,7 +351,7 @@ def test_the_state_of_the_whole_subscription_counts_before_a_refusal_of_the_mode
         ([], later, (access.REFUSES_MODEL, format_time(later))),
     ]
     for ends, until, logged in cases:
-        keys.execute("DELETE FROM hub.access_limit")
+        keys.execute("UPDATE hub.access_limit SET ended_at = at")
         session = program.session(keys)
         _task(keys, session, model_id=program.model)
         _limit(keys, key, "refused_model", session, at=now, until=later, model=program.model)

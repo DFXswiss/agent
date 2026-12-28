@@ -201,12 +201,14 @@ FEATURES = (
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
+    "subscriptions.addresses",
     "program.sessions",
     "start.confirmed",
     "subagent.beside",
     "log.capacity",
     "child.program",
     "work.placed",
+    "login.program_options",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -294,6 +296,9 @@ session then reads the sentence of that refusal (`operations.failures.MAC_REFUSA
 `billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
 `loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
 contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request;
+`subscriptions.addresses` - it stores a subscription login only with its account's address and sends that address
+sealed in the request that stores the record (`credentials.addresses`, ADR-1892 section 6e,
+contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md), so the hub gives a login to only such a device;
 `start.confirmed` - it creates the guest session of a start only after the hub took the session's `vm_ready`
 (`sync.confirm`, ADR-2928), so the hub places a session that got no VM in a short time on another device only when the
 first one announced it: the start it withdrew never runs there; `subagent.beside` - it starts a child the hub placed on
@@ -301,6 +306,11 @@ its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2
 back to its parent's device only when it announced it;
 `log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
 (contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it;
+`login.program_options` - its `program.login`, where the device runs that login at all (`PROGRAM_LOGIN`), takes every
+option of the first program's (`mode`, `email`, `account`, `extended`, `vnc`, `mailbox`, the follow-ups `click` and
+`relay`; the owner's order of 2026-12-27, ADR-1027), its mailbox check reads the mailbox of such a record, and its
+`credential.check` takes the kind of that program's subscription, so the hub offers those logins, and the clients that
+check, only on a device that announced both (`agent_hub.device.features.PROGRAM_OPTIONS`);
 `child.program` - it reads `child_program` of the registration answer of `subagent.request` and starts the child on that
 agent program (`sessions.desired.with_program`, contracts/changes/ADR-1027-child-program.md), so the hub leaves a child
 of another program than the first one with its parent only on such a device;

@@ -211,15 +211,16 @@ const unknownField = (error: unknown): boolean =>
   error.detail.pointers.length === 1 &&
   error.detail.pointers[0] === '';
 
-/** Writes a new version of the user's own login of the second provider by its kind, the one route the hub takes it on.
+/** Writes a new version of the user's own login of the second provider by its `kind`, the one route the hub takes it on.
  *  There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
  *  changed); a hub before that field is asked once more without it. */
 export async function writeSecond(
   context: RequestsContext,
+  kind: string,
   body: Readonly<Record<string, unknown>>,
   sameLogin: boolean,
 ): Promise<void> {
-  const target = `/v1/me/credentials/${PROGRAM_KIND}`;
+  const target = `/v1/me/credentials/${kind}`;
   if (sameLogin) {
     try {
       await context.client.request('PUT', target, { body: { ...body, same_login: true } });

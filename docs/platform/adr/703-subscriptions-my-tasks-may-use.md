@@ -149,8 +149,8 @@ The user decided (2026-12-03):
    count them in `workspace`, as the page (each under its label, `shared` true).
    (Amended by ADR-754: `shared` of
    `subscriptions list` is a list of groups `{org_id, org, subscriptions}`, the operator's pool last, and an
-   organization share carries `owner_id`; amended by ADR-1892 §6c: every entry carries `title`, its e-mail address or
-   the reason there is none, and none the owner's member name.)
+   organization share carries `owner_id`; amended by ADR-1892 §6c: every entry carries `title`, its e-mail address,
+   and none the owner's member name.)
 6. **Named the same everywhere.**
    A further record of another owner can serve the user's sessions only as one of
    `shared`, so wherever such a record appears - `subscriptions usage`, `session show` and `task usage` (ADR-103 §5),
