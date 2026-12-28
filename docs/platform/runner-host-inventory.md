@@ -167,7 +167,7 @@ Every other period the grep below finds (merged develop 042e8bc), with whether i
 | `MEMORY_EVERY_S` | `metrics/loopwatch.py` | 5 s | no; `getrusage` |
 | `PERIOD_S`, `WAITING_EVERY_S` | `operations/pipeline.py` | 5 s, 60 s | no in the round; an operation it runs may |
 | `PERIOD_S` | `prompts/deliver.py` | 5 s | no; HTTP over the socket Lima forwards |
-| `POLL_S` | `quota/operator.py`, `quota/subscription.py` | 900 s each | no |
+| `POLL_S` | `quota/subscription.py` | 900 s | no |
 | `PERIOD_S` | `reconcile/engine.py` | 30 s | no in the engine; a step may call `limactl` through its area |
 | `REFRESH_INTERVAL_S` | `requests/service.py` | 2 s | no in the refresh; a request's handler may |
 | `INTERVAL_S` | `retention/tasks.py` | 600 s | no |

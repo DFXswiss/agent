@@ -354,7 +354,7 @@ function read(input: {
 }
 
 /** The sentences of `C9_ACCEPTED` as the catalogs hold them, in both languages, each as the pattern of the whole text:
- *  a full UUID in the place of `{id}`, any text in the place of another value (the name of a token file). */
+ *  a full UUID in the place of `{id}`, their only value. */
 const ACCEPTED_SENTENCES: readonly RegExp[] = Object.keys(C9_ACCEPTED).flatMap((start) => {
   const area = start.split('.')[0]!;
   return ['en', 'de'].flatMap((locale) => {
@@ -362,12 +362,8 @@ const ACCEPTED_SENTENCES: readonly RegExp[] = Object.keys(C9_ACCEPTED).flatMap((
     return Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>)
       .filter(([key]) => `${area}.${key}`.startsWith(start))
       .map(([, sentence]) => {
-        const parts = sentence
-          .split(/(\{\w+\})/)
-          .map((part) =>
-            part === '{id}' ? FULL_UUID : /^\{\w+\}$/.test(part) ? '.+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-          );
-        return new RegExp(`^${parts.join('')}$`);
+        const parts = sentence.split('{id}').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        return new RegExp(`^${parts.join(FULL_UUID)}$`);
       });
   });
 });

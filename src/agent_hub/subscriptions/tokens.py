@@ -16,9 +16,9 @@ kind (`access_of`):
 - else, when the runner says that a subscription it cannot name may have served the request (`subscription_unknown`,
   ADR-103 section 1), `unknown`: `access_origin` is what the session ran on when the runner handled the record, so it
   names neither that subscription nor its kind;
-- else whose access the runner reports (`access_origin`): `operator` is `pool` (the operator's token files, which
-  `subscription_usage` never holds, ADR-896 section 7), `platform` is `platform`, `own` is the session's access kind
-  (`subscription`: `own_subscription`, else `own_key`);
+- else whose access the runner reports (`access_origin`): `operator` is `pool` (the operator's token files of before
+  2026-12-27, which `subscription_usage` never holds, ADR-896 section 7), `platform` is `platform`, `own` is the
+  session's access kind (`subscription`: `own_subscription`, else `own_key`);
 - else (an older runner) the session's reported access kind (`api_key`: `own_key`, `subscription`:
   `own_subscription`, `platform`: `platform`), a provider's cost without one counts as `platform` (the rule of
   `agent_hub.usage.outbox.platform_work`), anything else `unknown`.

@@ -7,10 +7,11 @@ Amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations
 Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §3 - the hub chooses which subscription a session uses; the runner opens the ordered records and, only to check their sealed use while a gateway may hold their token, the records its live sessions are bound to or hold - no other listed record -, and uses a record only after checking its sealed use.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §4 - the hub names the measuring device; the devices no longer elect one among themselves.
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: both programs alike for a person"): §1 and §3 hold for `openai_subscription` records as well.
+Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): §3 and §5 - the pool consists of shared subscriptions only; the token files ended and are no subscriptions any more.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: Every Claude subscription logged in centrally: several `claude_subscription` records per user (primary = own sessions), login and renewal by the platform device, measurement per record, use per subscription (default measure only; organizations or the operator pool, trusted from the sealed body only), moving off the token files
+- Summary: Every Claude subscription logged in centrally: several `claude_subscription` records per user (primary = own sessions), login and renewal by the platform device, measurement per record, use per subscription (default measure only; organizations or the operator pool, trusted from the sealed body only), which replaced the token files
 
 ## Context
 - Rule [E-31](../KONZEPT.md#e-31): every Claude subscription of a user is logged in on the platform, nothing runs on a
@@ -25,8 +26,8 @@ Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md
   [ADR-011](011-claude-subscription-login.md), 05-runner §11) or by the user's agent tool
   ([ADR-056](056-delegated-agent-access.md)); it serves the owner's own sessions and its quota is polled by one
   elected device (05-runner §10.6).
-  The operator's subscriptions are token files that a process on the operator's
-  computer renews and copies to the platform device ([ADR-052](052-operator-subscriptions.md)); the organizations
+  The operator's subscriptions were token files that a process on the operator's
+  computer renewed and copied to the platform device ([ADR-052](052-operator-subscriptions.md), ended on 2026-12-27); the organizations
   that may use them are root-signed in the platform log ([ADR-079](079-no-approval-as-precondition.md)).
 - The pattern for several records of one kind exists: GitHub identities ([ADR-078](078-github-identities.md) §1).
 
@@ -134,19 +135,17 @@ Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md
   while a gateway may hold their token, the records its live sessions are bound to or hold as their installed
   holder - no other listed record -, makes
   the same checks and reports a refusal instead of taking another record.)
-- **Selection** (05-runner §10.1): the shared subscriptions join the operator pool of ADR-052 as a second source
-  beside the token files.
-  `auto`: own subscription (primary) → own API key → **pool** (token files for approved
-  organizations, shared subscriptions whose `use` allows the session's organization - amended by
+- **Selection** (05-runner §10.1): the shared subscriptions are the operator pool.
+  Until 2026-12-27 the token files of ADR-052 were a second source of it.
+  `auto`: own subscription (primary) → own API key → **pool** (shared subscriptions whose `use` allows the session's organization - amended by
   [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): whose row's `orgs` names it and whose sealed
-  `use` allows it; the pool's shared subscriptions only for an organization the platform log grants, never by a
-  device's environment list alone) → `platform`.
+  `use` allows it; the pool's shared subscriptions only for an organization the platform log grants) → `platform`.
   Within the pool the
   rules of ADR-052 and ADR-081 apply unchanged (most room, fewest bound sessions, binding to the source not the value,
   blocks on `401`/`403` until the source changes – a new login is a new record version –, exhaustion, cost class
   `dfx`, reported as `claude_subscription`).
   Pool entries of records are named `sub-<record ID>` in bindings, limits
-  and logs; the `operator_quota` snapshot lists the token files only (records are measured per record, §4).
+  and logs; the readings are per record (§4), and no item reports the pool as a whole.
   (Amended
   by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 to §4 and §6, 2026-12-08: the hub walks this
   order and chooses within the pool, and it keeps the blocks and the exhaustion; since the amendment of 2026-12-16
@@ -180,17 +179,9 @@ Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md
 - The KOR-68 overview shows these readings beside the reported ones; equal `key` = the record ID.
 
 #### 5. Moving off the token files (stage b)
-The token files stay readable as long as `OPERATOR_SUBSCRIPTION_DIR` is configured.
-Per account the operator logs
-in centrally (`use.pool`) and then deletes that account's file, so no account sits in the pool twice (each entry
-would count its own bound sessions).
-A session bound to a deleted file moves in place to another usable pool entry at
-its next renewal (2 s; no restart of the session, no new prompt).
-With no file left, the operator removes the
-variable; the daemon restart keeps every session (bindings are stored, the guests keep running).
-Then the process on
-the operator's computer that renews and copies the files is switched off.
-Until then: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen).
+Since 2026-12-27 a token file is no subscription and no device reads one ([ADR-538](538-a-runner-is-only-hardware.md) section 5a).
+What is left to do per account and device is in [operator-subscriptions.md](../runbooks/operator-subscriptions.md) section 4: log in with `use.pool`, switch off the process that renews and copies the files, remove the settings, delete the files.
+Until then the files stayed readable while `OPERATOR_SUBSCRIPTION_DIR` was configured, and the operator deleted an account's file after its central login, so that no account sat in the pool twice.
 
 ## Consequences
 - The hub additionally sees how many subscriptions a user holds, which is primary, the time and device of each
@@ -216,4 +207,4 @@ Until then: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally)
 - Keeping the file sync and only adding names: the token would still be renewed on the operator's computer (E-31).
 
 ## Deviation from DESIGN.md
-None beyond [ADR-052](052-operator-subscriptions.md).
+None beyond [ADR-052](052-operator-subscriptions.md) (superseded on 2026-12-27 by [ADR-538](538-a-runner-is-only-hardware.md) section 5a).

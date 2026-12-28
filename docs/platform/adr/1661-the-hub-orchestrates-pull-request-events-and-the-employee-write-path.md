@@ -125,6 +125,8 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - An unreadable light state asks a person, and Review 2 waits for green light checks, as today.
 - An event that moves the head or changes the base clears the conflict flag, since GitHub has not judged the new pair yet.
 - `ci_recover` dispatches once more when the assessment still reports no light run `CI_WAIT_SECONDS` (600 s) after the dispatch, also when a run of the head was seen and is gone (changed by section 8); the next wait after the recovery was carried out asks a person (`ci_lost`).
+  Amended on 2026-12-28 (#3643): the same question follows at once when every attempt of the dispatch or of the recovery was lost (`plan.TRIES`), so no head without light checks ends in silence.
+  It is also recorded for the pull requests whose light checks start without a review (`measured.kept`, `unled.kept`).
   Amended on 2026-12-24: while the switch `hub_leads_pulls` is on and the records decide, a red head that only the time limit of its light jobs ended gets one `ci_recover` of its own (detail `reason` = `time_limit`), also in DFXswiss/agent, whose other retries stay a person's.
   That start is the head's one retry: a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`; it is no recovery of a lost one and leads to no `ci_lost`.
   It is sent only on fresh facts of the head, never on the kept ones that may start a head without any light run, and waits without them.
@@ -436,6 +438,7 @@ The start of the light checks was refused before any request, counted as carried
   A lasting refusal, such as `not_found` or `cross_tenant`, is recorded as `refused:<code>` and uses the start up although nothing was sent: another attempt would be refused as well.
   An unsent start, a `stale` one and one held until `store.LIVE_WINDOW` ended are not carried out (`store.read_done`).
 - The planner then records the next start under a new key while the head still wants it (`plan.standing_key`), after the waits of `plan.unsent_wait` and with the limit `plan.TRIES` of every other write.
+  Amended on 2026-12-28 (#3643): once that limit is used up, the question `ci_lost` follows; before, nothing did.
 - `prflow.dispatch` claims nothing in the last minute of a start's hour and judges each start at its own time, as the live job does, so a start and its successor never both run.
   Both jobs read the time once more right before the claim is written, since the checks before it can take long.
   The claim is recorded at that time, so the planner's wait for a run begins with it.
@@ -448,7 +451,10 @@ The start of the light checks was refused before any request, counted as carried
   - The outcome is `refused:limited_<code>` (`store.LIMITED`), in every repository, also where the retries of a run are a person's (`light.manual_retry`).
   - The provider holds the next start until the reset GitHub names; without a known reset the waits of `plan.unsent_wait` hold it.
   - Limit: at most 6 further starts per head, open cycle and reason, a dispatch and its recovery counted together (`plan.LIMITED_TRIES`); the one after them is used up as before.
-    Their waits sum up to 61 minutes, longer than the hourly quota lasts.
+    That limit is a budget of its own: such a start uses up none of `plan.TRIES` (#3643).
+    Together in one budget, a refusal after 23 starts that expired took the last attempt, and neither a start, a recovery nor a question followed it.
+    The wait after each one follows its number in this budget, whether it was a dispatch or the recovery and whatever starts lie between them (#3643).
+    So the waits sum up to at least 61 minutes, longer than the hourly quota lasts.
   - Every other answer stays as it was: a `403` for a missing permission, an answer that leaves open whether a run began, and a lost one use the start up.
 - "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
 

@@ -78,7 +78,6 @@ export function cardRow(item: Subscription): SubscriptionRow {
     status: broken ? 'unverifiable' : 'measured',
     code: broken ? item.code : unchecked ? 'unchecked' : null,
     use: own && item.primary ? 'own' : item.use,
-    state: null,
     reading: null,
     changedAt: null,
     need: null,

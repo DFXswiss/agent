@@ -1,12 +1,11 @@
 """U-HUB-subscriptions (ADR-1148 section 1): the net free figure of an organization - `summary.org_rows` and
 `summary.org_figure` - against a real PostgreSQL: the further subscriptions the one rule releases for the organization
-(by name, and the operator's pool only for a granted organization and an owner with the verified role), the token files
-only while the verified platform log grants them, never a member's own subscription, and the subscriptions without a
-figure left out; equal to the headline of a viewer who sees the same rows."""
+(by name, and the operator's pool only for a granted organization and an owner with the verified role), never a member's
+own subscription nor a leftover snapshot of a token file, and the subscriptions without a figure left out; equal to the
+headline of a viewer who sees the same rows."""
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import timedelta
 from uuid import UUID
 
@@ -83,14 +82,13 @@ def _scene(keys: Keys, *, own: bool = True) -> dict[str, str]:
         found["primary"] = _further(keys, writer, 0)
         keys.execute("UPDATE hub.credential SET is_primary = true WHERE id = %s", found["primary"])
     device = keys.bill.platform(keys.device)
-    # 70 free; one the device cannot read; one never read
+    # token files an earlier hub kept - 70 free, one the device cannot read, one never read: in no row of the tests
     _files(keys, device, _file("max-01", 30), _file("max-02", 10, readable=False), _file("max-03"))
     return found
 
 
 RELEASED = ("named", "forged", "unmeasured", "unreadable")
 """The records the organization's sessions may use by name, whatever their figure."""
-FILES = ["operator:max-01", "operator:max-02", "operator:max-03"]
 
 
 def _keys(rows: list[Row], found: dict[str, str]) -> set[str]:
@@ -98,23 +96,23 @@ def _keys(rows: list[Row], found: dict[str, str]) -> set[str]:
     return {names.get(row.key, row.key) for row in rows}
 
 
-def test_the_releases_by_name_and_pool_and_the_granted_token_files_make_the_figure(keys: Keys) -> None:
+def test_the_releases_by_name_and_pool_make_the_figure(keys: Keys) -> None:
     scene = keys.bill.scene
     found = _scene(keys, own=False)
     platform = _platform(keys, operators=(scene.admin.id, scene.writer.id), granted=True)
     rows = _rows(keys, platform)
-    # the token files first, once each, then the releases; never another organization's release
-    assert [row.key for row in rows[:3]] == FILES
-    assert _keys(rows, found) == {*FILES, *RELEASED, "pooled"}
-    assert {row.source for row in rows[3:]} == {"shared"}
-    # 70 (max-01), 80 (named) and 50 (pooled); unreadable, unmeasured, unverifiable and never read left out
-    assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected((70 + 80 + 50) / 3, 3)
-    assert _figure(summary.org_figure(rows, T0, fable=True)) == _expected((70 + 80 * 10 / 100 + 50) / 3, 3)
+    # the releases, once each; never another organization's release and never a token file
+    assert len(rows) == len(RELEASED) + 1
+    assert _keys(rows, found) == {*RELEASED, "pooled"}
+    assert {row.source for row in rows} == {"shared"}
+    # 80 (named) and 50 (pooled); unreadable, unmeasured, unverifiable and never read left out
+    assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected((80 + 50) / 2, 2)
+    assert _figure(summary.org_figure(rows, T0, fable=True)) == _expected((80 * 10 / 100 + 50) / 2, 2)
     # a viewer who sees the same rows - an operator without own records - reads the same headline
     with keys.hub.pool.connection() as connection:
-        inputs = summary.read(connection, UUID(scene.writer.id), Query({}, None), platform, T0)
+        inputs = summary.read(connection, UUID(scene.writer.id), Query(None), platform, T0)
     assert [row.key for row in inputs.rows] == [row.key for row in rows]
-    answer = summary.compute(inputs, Query({}, None), T0)
+    answer = summary.compute(inputs, Query(None), T0)
     for name, fable in (("general", False), ("fable", True)):
         headline = answer[name]["sections"][0]["headline"]
         figure = summary.org_figure(rows, T0, fable=fable)
@@ -137,14 +135,14 @@ def test_the_releases_by_name_and_pool_and_the_granted_token_files_make_the_figu
 
 def test_the_pool_needs_the_owners_verified_role_and_no_own_record_counts(keys: Keys) -> None:
     found = _scene(keys)
-    # granted, but the pool's owner holds no verified role: the token files count, the pool does not
+    # granted, but the pool's owner holds no verified role: the pool does not count
     platform = _platform(keys, operators=(keys.bill.scene.writer.id,), granted=True)
     rows = _rows(keys, platform)
-    assert _keys(rows, found) == {*FILES, *RELEASED}
-    assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected((70 + 80) / 2, 2)
+    assert _keys(rows, found) == set(RELEASED)
+    assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected(80, 1)
 
 
-def test_without_the_grant_neither_the_pool_nor_the_token_files_count(keys: Keys) -> None:
+def test_without_the_grant_the_pool_does_not_count(keys: Keys) -> None:
     found = _scene(keys)
     platform = _platform(keys, operators=(keys.bill.scene.admin.id,), granted=False)
     assert _keys(_rows(keys, platform), found) == set(RELEASED)
@@ -268,16 +266,23 @@ def test_a_limit_of_the_primary_record_of_the_second_program_counts_under_both_k
 
 def test_a_row_only_to_look_at_is_in_no_figure() -> None:
     """Only `workspace` makes the figure: a row of the category `view` is left out (no row of `org_rows` has it)."""
-    entry = {
-        "label": "max-01",
-        "state": "usable",
-        "until": None,
-        "used_percent": 40.0,
-        "resets_at": format_time(LATER),
-        "fetched_at": format_time(T0),
-        "readable": True,
-    }
-    shown = summary.file_row(entry)
-    view = replace(shown, key="operator:view", category=summary.VIEW)
-    assert _figure(summary.org_figure([shown, view], T0, fable=False)) == _expected(60, 1)
+
+    def row(key: str, category: str) -> Row:
+        reading = {
+            "fetched_at": format_time(T0),
+            "unreadable": False,
+            "windows": [window("five_hour", 40, format_time(LATER))],
+        }
+        return Row(
+            key=key,
+            source="shared",
+            category=category,
+            verdict=summary.VERIFIED,
+            reading=summary.reading_of(reading),
+            usage=summary.usage_of({"usable": True, "binding": None, "release": None}),
+            fable_usage=None,
+        )
+
+    counted, view = row("counted", summary.WORKSPACE), row("view", summary.VIEW)
+    assert _figure(summary.org_figure([counted, view], T0, fable=False)) == _expected(60, 1)
     assert summary.org_figure([view], T0, fable=False) is None

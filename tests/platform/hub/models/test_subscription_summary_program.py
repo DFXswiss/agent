@@ -463,8 +463,8 @@ def test_the_contract_bounds_the_rows_with_every_own_record_of_each_program(
     contract: str, lists: int, ranks: int
 ) -> None:
     """The lists of subscriptions of the summary and of the usage hold the caller's records (`MAX_SUBSCRIPTIONS` of the
-    first program and of each further one, `store.FAMILY_KINDS`), 1000 token files or subscriptions of others the caller
-    used, and the subscriptions of other owners one answer holds (`shared.SHARED_ANSWER`): every `maxItems` of the
+    first program and of each further one, `store.FAMILY_KINDS`), the 1000 token files an earlier hub listed (the bound
+    stays) or subscriptions of others the caller used, and the subscriptions of other owners one answer holds (`shared.SHARED_ANSWER`): every `maxItems` of the
     contracts is that sum, and a rank, which starts at 0, ends one below it."""
     text = (FIXTURES.parents[2] / "api" / f"{contract}.response.json").read_text()
     bound = MAX_SUBSCRIPTIONS * (1 + len(FAMILY_KINDS)) + 1000 + SHARED_ANSWER

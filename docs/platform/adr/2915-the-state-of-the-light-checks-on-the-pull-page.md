@@ -29,9 +29,14 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
    - Where the retries are a person's that is at once after a start that surely began no run (refused before any request, or for its only workflow), and 10 minutes after any other one, also one refused for only one of several workflows.
    - Elsewhere it is 15 minutes, since one recovery follows after 10.
      The recovery needs fresh facts of the head, so it may come later still and then sets the entry back to `pending`.
+     Refused before any request are also the lasting refusals of the provider while it makes the client of the start, such as `cross_tenant` or `permission_missing` (`cistatus.NO_CLIENT`, #3643).
    - After a start that is planned again (never sent, or refused by GitHub's rate limit) it is 35 minutes without the next one.
+     The last refusal by the rate limit is not planned again ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks"), so the first two points hold for it (#3643).
+   - After a start that was never sent and that no other one follows, it is `error` once the question `ci_lost` is recorded: "not started: the hub could not send the start" (#3643).
    - A person's hold keeps it `pending`, and a later start or run takes its place.
+   - Only a start of the open cycle counts: a pull request reopened at the same head shows that its new start is due (#3643).
    - The entry of a pull request closed or merged without a run becomes `error` 10 minutes after its end ("ended without a run of the light checks").
+     A run that reaches the mirror later, within a day after that end, still takes its place, also where only some workflows had none (#3643).
      One on a head pushed over stays as it is, since the page shows only the newest head's entries.
    Amended on 2026-12-27 on the owner's decision (#3276): a head without a clean Review 1, or with a conflict, gets no entry while its own task works on it or the hub still reads or judges it.
    An entry comes only when it waits for something else, read from the state the coordinator keeps of exactly this head:

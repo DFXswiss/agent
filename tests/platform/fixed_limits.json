@@ -1905,10 +1905,6 @@
    "MAX_LIMIT": "page",
    "TITLE_MAX": "size"
   },
-  "src/agent_runner/quota/operator.py": {
-   "MAX_FILES": "answer",
-   "MAX_WINDOWS": "page"
-  },
   "src/agent_runner/quota/parsers.py": {
    "MAX_EPOCH_S": "time",
    "MAX_PERCENT": "integer",

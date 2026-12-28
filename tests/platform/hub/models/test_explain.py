@@ -22,7 +22,7 @@ from agent_hub.models.access import SHARED
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import LATER, T0, _decide, _file, _files, _further, _session, _settings
+from tests.platform.hub.models.test_access import LATER, T0, _decide, _further, _session, _settings
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor
 
@@ -228,14 +228,44 @@ def test_a_decision_logged_before_the_amendment_is_explained_as_it_was_made(keys
     assert [(item["subscription_id"], item["rank"]) for item in shown["candidates"]] == [(freer, 70.0)]
 
 
-def test_token_files_are_named_for_the_members_of_a_granted_organization(keys: Keys) -> None:
+def test_a_former_decision_on_a_token_file_names_it_for_the_members_of_a_granted_organization(keys: Keys) -> None:
+    """A decision logged while the token files were subscriptions (before 2026-12-27) stays as it was made: its labels
+    are named for the members of a granted organization, for nobody else."""
     scene = keys.bill.scene
     writer = scene.writer
     keys.bill.platform(keys.device)
     _grant_operator_subscriptions(keys)
-    _files(keys, keys.device, _file("max-01", 30), _file("max-02", 5, state="blocked"), _file("max-03", 100))
+
+    def logged(label: str, free: float | None, reason: str | None = None, until: str | None = None) -> dict[str, Any]:
+        return {
+            "key": f"operator:{label}",
+            "source": "file",
+            "eligible": reason is None,
+            "reason": reason,
+            "free": free,
+            "measured_at": format_time(T0),
+            "placements": 0,
+            "rank": free,
+            "until": until,
+        }
+
+    entries = [
+        logged("max-01", 70.0),
+        logged("max-02", 95.0, "blocked"),
+        logged("max-03", 0.0, "used_up", format_time(LATER)),
+    ]
     session = _session(keys)
-    assert _decide(keys, session, AT, applied=True) is not None
+    keys.execute(
+        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen,"
+        " wait, reason, candidates, applied, decided_at) VALUES (%s, %s, 1, %s, %s, 'start', 'subscription', 'file',"
+        " 'operator:max-01', NULL, NULL, %s::jsonb, true, %s)",
+        uuid7(),
+        session,
+        keys.org,
+        keys.device.id,
+        json.dumps(entries),
+        AT,
+    )
     found = _get(writer, session)["decision"]
     assert (found["kind"], found["source"]) == ("subscription", "file")
     chosen = found["chosen"]

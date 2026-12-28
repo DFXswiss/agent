@@ -6,8 +6,8 @@ pull request a person opened by hand got neither, and it reached `develop` witho
 green light checks on its head any more, so they start here without a review.
 
 Only the wait for Review 1 falls, and only while the light checks of the head are not green (`waives`): the hub plans
-their start, their re-run and its explaining status (`measured.KINDS`), never Ready or the merge. Once they are green,
-or a review is recorded, the pull request is planned as every other one.
+their start, their re-run, its explaining status and the question when no start helped (`measured.kept`), never Ready or
+the merge. Once they are green, or a review is recorded, the pull request is planned as every other one.
 
 It is known by the hub's own rows (`IS_ONE`): no open task is linked to it as `coordinator.store` drives one, and
 `SETTLE` passed since it was opened, because the link of a task is stored after GitHub told the hub of the pull request.

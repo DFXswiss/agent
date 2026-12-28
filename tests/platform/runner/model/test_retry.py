@@ -30,13 +30,13 @@ from agent_runner.sessions.extensions import state_observers
 from agent_runner.subagents import instructions
 
 from ..sessions.kit import session_id
-from .fallback_kit import T0, FKit, fallback_kit, listed, on_file, on_platform, state
+from .fallback_kit import T0, FKit, fallback_kit, listed, on_entry, on_file, on_platform, state
 from .kit import ALICE, model_env
 
 
 def run(dsn: str, body: Any) -> None:
     async def main() -> None:
-        async with model_env(dsn) as env, fallback_kit(env, None) as found:
+        async with model_env(dsn) as env, fallback_kit(env, pooled=False) as found:
             await body(found)
 
     asyncio.run(main())
@@ -714,16 +714,16 @@ def test_a_move_in_place_to_another_access_releases_the_providers_time(store_dsn
         retry.note(env, sid, 7200, 1)
         await failed(found, sid)
         assert await row(found, sid) == ("rate_limit", 0, at(T0 + 7200), None)
-        async with found.env.pool.connection() as conn:  # the session runs on a token file of the pool
+        async with found.env.pool.connection() as conn:  # the session runs on an entry of the pool
             await conn.execute("UPDATE runner.session SET model_access = 'subscription' WHERE id = %s", (sid,))
         session = await found.stored(sid)
         # the order the refusal came under: the provider's time holds
-        hub_orders(found, listed(1, on_file("a", seq=1)))
+        hub_orders(found, listed(1, on_entry("a", seq=1)))
         assert await fallback.check(found.deliverer, session) is False
         assert (await row(found, sid) or ())[2] == at(T0 + 7200)
         assert await waits(found) == []
         # the hub moves the session to another file in place: due at its own time again, reported
-        hub_orders(found, listed(1, on_file("b", seq=2)))
+        hub_orders(found, listed(1, on_entry("b", seq=2)))
         assert await fallback.check(found.deliverer, session) is False
         assert (await row(found, sid) or ())[2] == at(T0 + FIRST)
         assert f"runner.model retry_released session_id={sid} seq=2" in found.log()
@@ -744,11 +744,11 @@ def test_a_subagent_on_another_access_is_due_again_unless_its_order_waits(store_
         session = await found.stored(child)
         # a newer order that waits keeps the provider's time (the wait ends before it)
         waits_until = {"until": records.time_text(T0 + 3600), "dfx_choice": False}
-        hub_orders(found, listed(2, on_file("b", seq=2, wait=waits_until)))
+        hub_orders(found, listed(2, on_entry("b", seq=2, wait=waits_until)))
         assert await fallback.check(found.deliverer, session) is False
         assert (await row(found, child) or ())[2] == at(T0 + 7200)
         # the order waits no more: the session is on the other access, due at its own time
-        hub_orders(found, listed(2, on_file("b", seq=3)))
+        hub_orders(found, listed(2, on_entry("b", seq=3)))
         assert await fallback.check(found.deliverer, session) is False
         assert (await row(found, child) or ())[2] == at(T0 + FIRST)
         found.wall.now = T0 + FIRST
@@ -782,7 +782,7 @@ def test_an_unknown_the_same_or_an_older_order_keeps_the_providers_time(
         async with found.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET model_access = 'subscription' WHERE id = %s", (sid,))
         session = await found.stored(sid)
-        hub_orders(found, listed(1, on_file("a", seq=listed_seq)))
+        hub_orders(found, listed(1, on_entry("a", seq=listed_seq)))
         assert await fallback.check(found.deliverer, session) is False
         assert (await row(found, sid) or ())[2] == at(T0 + 7200)
         assert "retry_released" not in found.log()

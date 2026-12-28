@@ -26,8 +26,7 @@ This is the only way a session of this device gets a model access:
     names an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator
     one of its owner), the sealed use of the record allows that organization, the record verifies and its token is
     current;
-  * `file`: such an organization may use the operator's token files, and the file is the runner's own and readable
-    (the checks of `operator.Pool.scan`);
+  * `file`: refused `missing` - a token file is no subscription and no access (ADR-538); the hub decides again;
   * `platform`: this device holds the key of the organization's DFX access; a spent platform budget refuses the
     start with `budget_exceeded` as before; a start or resume there is refused (`logs_read`) once the task has read
     production logs, and claimed at the hub first while it asks for claims (`outside`, ADR-775 section 3: DFX access
@@ -349,28 +348,23 @@ async def entry(env: Any, desired: Desired, order: Order) -> tuple[str, str, ope
     the release decisions of the verified record (Review 2 of #2371 at aadebc80, finding 3)."""
     name = order.entry
     assert name is not None  # only an order with the source `shared` or `file` is asked
+    if order.source == orders.FILE:
+        raise Refused(orders.ABSENT)  # a token file is no access (module docstring), whatever an older hub orders
     orgs = await hosted.of_desired(env, desired)
     pool = await operator.refreshed(env.context)
     if pool is None:
         raise Refused(orders.ABSENT)
-    missing = orders.UNREADABLE
-    if order.source == orders.FILE:
-        if not any(pool.allows(org) for org in orgs):
-            raise Refused(orders.NOT_RELEASED)
-        if name not in pool.files:
-            raise Refused(orders.ABSENT)
-    else:
-        missing = _missing(pool, str(order.subscription_id), name)
-        released = [org for org in orgs if pool.lists(name, org)]
-        if not released:
-            raise Refused(orders.NOT_RELEASED)
-        if name not in pool.shared or name not in pool.uses:
-            raise Refused(missing)
-        if not any(pool.seals(name, org) for org in released):
-            raise Refused(orders.SEALED_USE)
+    missing = _missing(pool, str(order.subscription_id), name)
+    released = [org for org in orgs if pool.lists(name, org)]
+    if not released:
+        raise Refused(orders.NOT_RELEASED)
+    if name not in pool.shared or name not in pool.uses:
+        raise Refused(missing)
+    if not any(pool.seals(name, org) for org in released):
+        raise Refused(orders.SEALED_USE)
     current = pool.current(name)
     if current is None:
-        raise Refused(orders.TOKEN_EXPIRED if pool.lapses(name) else missing)
+        raise Refused(orders.TOKEN_EXPIRED)  # it lapsed since the refresh read the record
     return name, current[0], current[1]
 
 

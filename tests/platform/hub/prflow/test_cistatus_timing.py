@@ -4,8 +4,10 @@ single call, on a real PostgreSQL, at a volume above the core repositories' real
 Seeded: `PULLS` open pull requests with their kept facts, a stored entry, `STARTS` recorded starts each with a claim and
 an outcome, `RUNS` runs of the mirror, two review records on every head and two tasks, one in the mode `coordinator`
 that keeps the state of `OTHERS` more pull requests and as many hand-backs; `CLOSED` closed ones alike but
-for the tasks, one a minute, every tenth with an entry that still waits for a run; `KEPT` entries of heads left behind,
-of which `LEFT` still say that they run.
+for the tasks, one a minute, of each ten one with an entry that still waits for a run, one that ended without any and
+one that ended without that of one workflow; `KEPT` entries of heads left behind, of which `LEFT` still say that they
+run. The newest start of every second open one is the last of more refusals by the rate limit than its budget, that of
+the others was never sent, so both looks of `Start.last` are read.
 
 Measured, each call and never an average: a page of the
 heads (`_HEADS`) from the start and from the middle, who leads a page (`_LEADS`), the heads left behind (`_LEFT`), the
@@ -29,6 +31,7 @@ from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import cistatus, store
+from agent_hub.prflow.plan import LIMITED_TRIES
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
@@ -150,6 +153,29 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " AND number %% 10 = 0",
         (PULLS, PULLS + CLOSED),
     )
+    # and as many each that ended without any run, and without the run of one workflow
+    owner.execute(
+        "UPDATE hub.core_head_light SET state = 'error', run_id = CASE WHEN number %% 10 = 1 THEN run_id END,"
+        " description = CASE WHEN number %% 10 = 1 THEN %s ELSE %s END WHERE number > %s AND number <= %s"
+        " AND number %% 10 IN (1, 2)",
+        (f"{cistatus.MISSING}ci.yml", cistatus.UNRUN, PULLS, PULLS + CLOSED),
+    )
+    # the newest starts of the open ones: more than the rate limit's budget on the even ones, one never sent on the odd
+    newest = "'c' || n || '-' || k"
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, n, " + SHA + ", 'ci_dispatch',"
+        f" encode(sha256(({newest})::bytea), 'hex'), 'live', '{{\"records\": \"true\"}}', %s"
+        " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k WHERE n %% 2 = 0 OR k = 1",
+        (ORG, repo, now + timedelta(seconds=1), PULLS, LIMITED_TRIES + 1),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        f" SELECT gen_random_uuid(), %s, encode(sha256(({newest})::bytea), 'hex'), outcome, %s"
+        " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k,"
+        " unnest(ARRAY['claimed', 'refused:limited_github_403']) AS outcome WHERE n %% 2 = 0",
+        (ORG, now + timedelta(seconds=1), PULLS, LIMITED_TRIES + 1),
+    )
     # a task in the mode on each open pull request, whose driver state keeps `OTHERS` more pull requests beside it, and
     # a second task that only opened it
     task = "('01930000-0000-7000-900' || k || '-' || lpad(to_hex(n), 12, '0'))::uuid"
@@ -203,13 +229,15 @@ def test_every_statement_of_the_job_stays_within_100_ms(
         return writer.execute(statement, params).fetchall()
 
     first = {"policy": inputs.KEY, "repo": store.FIRST[0], "number": store.FIRST[1], "limit": cistatus.PAGE}
-    first["skew"] = cistatus.SKEW
+    first |= {"skew": cistatus.SKEW, "tries": LIMITED_TRIES}
     middle = {**first, "repo": repo, "number": PULLS // 2}
     for label, params in (("first page", first), ("middle page", middle)):
         rows = fetched(cistatus._HEADS, params)
         assert len(rows) == cistatus.PAGE
         assert all(row[17] is not None and row[20] is not None and row[21] == "success" for row in rows)
         assert all(row[27] == [".github/workflows/ci.yml"] for row in rows)
+        # all of the open cycle; the refused starts of the even ones are counted, those never sent looked up
+        assert all((row[29], row[30]) == (True, row[2] % 2 == 0) for row in rows)
         _each_call(f"heads, {label}", lambda params=params: fetched(cistatus._HEADS, params))  # type: ignore[misc]
 
     leads = {"repos": [repo] * cistatus.PAGE, "numbers": list(range(1, cistatus.PAGE + 1))}
@@ -225,7 +253,8 @@ def test_every_statement_of_the_job_stays_within_100_ms(
     _each_call("heads left behind", lambda: fetched(cistatus._LEFT, left))
 
     ended = {**left, "until": now - cistatus.NO_RUN, "limit": 1_000}  # beyond the page, so the whole day is read
-    assert 140 <= len(fetched(cistatus._ENDED, ended)) <= 144
+    ended |= {"repo": store.FIRST[0], "number": store.FIRST[1], "missing": cistatus.MISSING}
+    assert 420 <= len(fetched(cistatus._ENDED, ended)) <= 432
     _each_call("heads that ended without a run", lambda: fetched(cistatus._ENDED, ended))
 
     heads = [f"{number:040x}" for number in range(1, cistatus.PAGE + 1)]
