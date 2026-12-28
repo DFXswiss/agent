@@ -5025,6 +5025,7 @@ A name, a note or a use added to a record that served the own sessions without s
 A new subscription is given the use after it was added; the agent tool can do both in one command (`agent-parity.md`).
 A login is started with the record's ID.
 Only when the chosen device does not announce `model.own_records`, and the record is the one a form without an ID means and holds neither `name`, `note`, `use`, `own_sessions` nor `mailbox`, it is started without an ID: such a device refuses the record by its ID.
+The same holds for both logins of the second provider (`startRecordLogin`): the user's own one, and an organization's, whose device announces `model.program_records` instead.
 "Connect" and "Connect again" of "Model access" name no record, and an older device writes the record anew.
 While the stored record of either program holds a field such a login keeps, or does not open, they offer only devices that announce `model.own_records`, and say that the device is too old when there is none (`plainLoginDevices`, `plainProgramLoginDevices`, `core/credentials/subscriptions.ts`).
 

@@ -966,6 +966,8 @@ What the mark meant became one of three things: an explicit use, a rule for form
 - An older runner replaces the whole body with a login that names no record: `claude login` and `program login` of the tool, "Connect again" of the web.
   While the stored record holds one of these fields, or does not open for the client, the tool and the web choose only a device that announces `model.own_records` for such a login, and say `device_outdated` when none does.
   An organization's login of the second program names the record instead, which only a runner that keeps the records by ID gets.
+- A login started from a record of an organization's second program names its ID as well.
+  Only a device that does not announce `model.program_records` gets it without the ID, under the same conditions as a person's; point 5 of the amendment of 2026-12-25 ("The plain login") holds for such a device alone.
   Without a stored record, or with one that holds none of these fields, an older device takes the login as before.
 - The hub does not refuse such a login: it cannot read the sealed body, so it would also refuse the people whose record holds none of these fields.
   The check therefore stands in both clients (`agent_platform.subscriptions.loses_unnamed`, `loginLoses` in `web/src/core/credentials/records.ts`), and a client from before this change does not make it: with an older device its login still loses the fields until client or device is updated.

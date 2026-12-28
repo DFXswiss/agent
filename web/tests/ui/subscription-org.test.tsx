@@ -6,7 +6,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OWN_RECORDS, type Subscription } from '../../src/core/credentials/subscriptions';
+import { OWN_RECORDS, PROGRAM_RECORDS, type Subscription } from '../../src/core/credentials/subscriptions';
 import { Secret } from '../../src/core/crypto/secret';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
@@ -596,7 +596,20 @@ describe("the actions of the organization's subscriptions", () => {
     await waitFor(() => expect(screen.queryByTestId('orgprogram')).toBeNull());
   });
 
-  it('logs the one the forms without an ID mean in plainly while it has no name, any other by its ID', async () => {
+  it('logs every one in by its ID on a device that keeps the records by it, also an own one', async () => {
+    const w = await page();
+    manageDevices(w, undefined, [OWN_RECORDS, PROGRAM_RECORDS]);
+    for (const [index, id] of [P1, P2, MINE].entries()) {
+      const found = await act(id, 'login');
+      await waitFor(() => expect(w.d.sent).toHaveLength(index + 1));
+      const owner = id === MINE ? {} : { owner: w.t.org };
+      expect(await w.d.opened(index)).toEqual({ kind: 'openai_subscription', ...owner, subscription_id: id });
+      expect(w.d.sent[index]!.posted).toMatchObject({ slot: id });
+      fireEvent.click(await found.findByTestId('orgprogram.close'));
+    }
+  });
+
+  it('logs in without its ID only on an older device the nameless one the forms without an ID mean', async () => {
     const { t, d, put } = await page();
     for (const [index, id] of [P1, P2].entries()) {
       const found = await act(id, 'login');
@@ -834,12 +847,13 @@ describe('moving a subscription', () => {
         .of('PUT /v1/me/credentials/openai_subscription')
         .map((call) => (call.body as Record<string, unknown>).same_login);
     expect(written()).toEqual([true]);
-    // the next login names neither words nor a record: the device, which stores it, takes them from the one it
-    // replaces, so only a device that keeps them runs it
+    // the next login names the record but no words: the device, which stores it, takes them from the one it replaces,
+    // so only a device that keeps them runs it
     manageDevices(again, undefined, [OWN_RECORDS]);
     const next = await act(MINE, 'login');
     await waitFor(() => expect(again.d.sent).toHaveLength(2));
-    expect(await again.d.opened(1)).toEqual({ kind: 'openai_subscription' });
+    expect(await again.d.opened(1)).toEqual({ kind: 'openai_subscription', subscription_id: MINE });
+    expect(again.d.sent[1]!.posted).toMatchObject({ slot: MINE });
     await again.d.respond(1, { step: 'done' }, true);
     await waitFor(() => expect(next.queryByTestId('orgprogram')).toBeNull());
     // the page itself writes nothing over the record the device stored

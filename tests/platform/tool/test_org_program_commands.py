@@ -403,6 +403,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Json, str | None, str | 
 
     monkeypatch.setattr(creds, "multi_agent_on", lambda _account: True)
     monkeypatch.setattr(creds, "org_serving_device", lambda *_args: ("d1", ("kem", "sig"), []))
+    monkeypatch.setattr(creds, "announces", lambda *_args, **_options: False)  # an older device
     monkeypatch.setattr(creds, "submit", submit)
     monkeypatch.setattr(creds, "show_in_browser", lambda *_args: None)
     step = {"step": "authorize", "url": "https://example.com/device", "user_code": "ABCD-1234"}
@@ -433,13 +434,31 @@ def test_a_new_login_names_its_id_once_the_organization_holds_one(
     assert sent == []
 
 
-def test_a_record_is_logged_in_again_by_its_id(routes: Routes, sent: list[tuple[Json, str | None, str | None]]) -> None:
-    """The record a login without an ID means goes without it while it holds no words of its own, so an older device
-    still takes it; one with a name and every other one by its ID, which keeps them."""
+def test_a_record_is_logged_in_again_by_its_id(
+    routes: Routes, sent: list[tuple[Json, str | None, str | None]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every record goes by its ID to a device that keeps the records by it. An older one gets the record a login
+    without an ID means without it while it holds no words of its own; one with a name and every other one names its ID
+    there too, which keeps them."""
     found = routes.account
     plain = routes.hold(_body("first@example.com"), unnamed=True)
     assert _run(found, "login", "--id", plain)["subscription_id"] == plain
     assert sent.pop() == ({"kind": PROGRAM, "owner": found.org}, found.org, None)
+    answer: Json = {"devices": [{"device_id": "d1", "can": [], "features": ["model.program_records"]}]}
+    asked: list[str] = []
+
+    def call(method: str, path: str, body: Any = None) -> Json:
+        if not path.startswith("/v1/me/devices?"):
+            return routes.call(method, path, body)
+        asked.append(path)
+        return {**answer, "preferred": "d1"}
+
+    with monkeypatch.context() as newer:
+        newer.setattr(found.hub, "call", call)
+        newer.setattr(creds, "announces", devicereq.announces)
+        assert _run(found, "login", "--id", plain)["subscription_id"] == plain
+    assert sent.pop() == ({"kind": PROGRAM, "owner": found.org, "subscription_id": plain}, found.org, plain)
+    assert asked == [f"/v1/me/devices?purpose=program_login&org={found.org}"]
     named = routes.hold(_body("first@example.com", name="Main"), unnamed=True)
     further = routes.hold(_body("second@example.com"))
     for rid in (named, further):

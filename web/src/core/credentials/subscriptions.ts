@@ -89,7 +89,7 @@ import { meOrgs } from '../account/session';
 import { PROGRAM_KIND, programEmail } from '../subscriptions/addresses';
 import { ownList, readById, removeById, writeSecond } from '../subscriptions/onelist';
 import { inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
-import type { LoginMode } from './login';
+import { type LoginMode, type ProgramLoginTarget, startProgramLogin } from './login';
 
 export const KIND = 'claude_subscription';
 /** A device that runs the login of a subscription (`can`, which the hub computes from `subscriptions`). */
@@ -719,6 +719,29 @@ export async function startSubscriptionLogin(
   if (input.create !== undefined) await createSubscription(context, input.subscriptionId, input.create);
   await submitRequest(context, prepared);
   return prepared;
+}
+
+/** What a device program announces that keeps an organization's subscriptions of the second provider by their ID
+ *  (`agent_hub.device.features`). */
+export const PROGRAM_RECORDS = 'model.program_records';
+
+/** Seals and posts the login of a subscription of the second provider (`startProgramLogin`) by its ID. Only a `plain`
+ *  one goes without it to a device that takes no ID, an organization's record as the user's own (`_login_program` of
+ *  the agent tool). */
+export async function startRecordLogin(
+  context: RequestsContext,
+  device: string,
+  target: ProgramLoginTarget,
+): Promise<PreparedRequest> {
+  const { org, plain } = target;
+  if (plain !== true) return startProgramLogin(context, device, target);
+  const takesId =
+    org === undefined
+      ? await keepsOwnRecords(context, device)
+      : (await devicesFor(context, PROGRAM_LOGIN, { org })).devices.some(
+          (item) => item.device_id === device && item.features?.includes(PROGRAM_RECORDS) === true,
+        );
+  return startProgramLogin(context, device, takesId ? target : { ...(org !== undefined && { org }) });
 }
 
 function accountBody(account: Account): Record<string, unknown> {

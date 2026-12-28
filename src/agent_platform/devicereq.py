@@ -506,9 +506,13 @@ def _features(row: dict[str, Any]) -> list[str]:
     return [name for name in found if isinstance(name, str)] if isinstance(found, list) else []
 
 
-def announces(account: Account, device: str, feature: str) -> bool:
-    """Whether the runner of `device` announced `feature` on its last connection (`GET /v1/me/devices`)."""
-    rows = rows_of(account.call("GET", "/v1/me/devices"), "devices")
+def announces(account: Account, device: str, feature: str, *, org: str | None = None) -> bool:
+    """Whether the runner of `device` announced `feature` on its last connection (`GET /v1/me/devices`); with `org` a
+    device that runs the second program's login of that organization (`for_purpose`)."""
+    if org is None:
+        rows = rows_of(account.call("GET", "/v1/me/devices"), "devices")
+    else:
+        rows, _preferred = for_purpose(account, PROGRAM_LOGIN_PURPOSE, org=org)
     return any(row.get("device_id") == device and feature in _features(row) for row in rows)
 
 

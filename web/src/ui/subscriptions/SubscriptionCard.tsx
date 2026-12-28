@@ -83,9 +83,9 @@ export function cardRow(item: Subscription): SubscriptionRow {
   };
 }
 
-/** The login of the card's subscription: of the second provider the one with a code (`OrgProgramLogin`) - an own one
- *  without its ID, an organization's by its ID, so the device keeps what the record holds, or by the plain login every
- *  device takes (`plainLogin`, `agent_platform.subscriptions._login_program`) -, else the first one's. */
+/** The login of the card's subscription by its ID, an own one's and an organization's alike: of the second provider
+ *  the one with a code (`OrgProgramLogin`), else the first one's. Only an older device gets a `plainLogin` without the
+ *  ID. */
 function CardLogin({
   item,
   onDone,
@@ -96,8 +96,11 @@ function CardLogin({
   readonly onClose: () => void;
 }) {
   if (item.provider === 'openai') {
-    const target =
-      item.owned === undefined ? null : { org: item.owned.org, ...(!item.plainLogin && { subscriptionId: item.id }) };
+    const target = {
+      ...(item.owned !== undefined && { org: item.owned.org }),
+      subscriptionId: item.id,
+      plain: item.plainLogin,
+    };
     return <OrgProgramLogin target={target} onDone={onDone} onClose={onClose} />;
   }
   const input = {

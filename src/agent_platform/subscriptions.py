@@ -1199,7 +1199,7 @@ def _add_program(account: Account, args: Any, context: Context, org: str | None)
     words = {name: getattr(args, name) for name in LIMITS if getattr(args, name) is not None}
     _ensure_key(account, org)
     named = bool(words) or orgsubs.holds_program(account, org)
-    return _run_program_login(account, args, context, org, uuid7() if named else None, words=words)
+    return _run_program_login(account, args, context, org, uuid7() if named else None, words=words, lost=named)
 
 
 def _run_program_login(
@@ -1216,7 +1216,7 @@ def _run_program_login(
     """Send the login of the second provider's subscription `record_id` of the organization (`org` None: of the user) -
     without an ID the login of `program login`, for the record the forms without an ID mean - and follow it up to
     `--wait`; `known`: the record exists, so a failed login starts again for it; `lost`: a login without the ID would
-    lose something of it (`loses`)."""
+    lose something of it (`loses`) or fill another record than this one."""
     from agent_platform import creds  # noqa: PLC0415 - creds imports modules that build on this one
 
     try:
@@ -1245,11 +1245,9 @@ def _run_program_login(
 
 
 def _login_program(account: Account, args: Any, context: Context, record_id: str, answer: Any) -> dict[str, Any]:
-    """`subscriptions login --id` of a subscription of the second provider, the user's own or an organization's. The
-    user's own one goes by its ID like every other; an older device gets it without the ID only while that loses nothing
-    (`creds.run_program_login`). An organization's record the forms without an ID mean (`primary` of the hub's answer)
-    is logged in as `program login` does, which every device takes, unless that loses something (`loses`): only a
-    device that keeps the records by their ID leaves it on the record."""
+    """`subscriptions login --id` of a subscription of the second provider, the user's own or an organization's. Each
+    goes by its ID; only an older device gets the one the forms without an ID mean (`primary` of the hub's answer)
+    without it, and only while that loses nothing (`loses`, `creds.run_program_login`)."""
     _program_options(args)
     org, keys = owner_keys(account, answer)
     lost = answer.get("primary") is not True
@@ -1261,8 +1259,7 @@ def _login_program(account: Account, args: Any, context: Context, record_id: str
         else:
             lost = loses(PROGRAM_KIND, body)
             body.clear()
-    named = record_id if org is None or lost else None
-    found = _run_program_login(account, args, context, org, named, known=True, lost=lost)
+    found = _run_program_login(account, args, context, org, record_id, known=True, lost=lost)
     return {"subscription_id": record_id, **found}
 
 
@@ -1291,6 +1288,8 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 OWN_RECORDS = "model.own_records"
 """What a runner announces that keeps every own subscription by its ID (`agent_hub.device.features.OWN_RECORDS`)."""
+PROGRAM_RECORDS = "model.program_records"
+"""The same for an organization's subscriptions of the second provider (`agent_hub.device.features.PROGRAM_RECORDS`)."""
 
 
 def loses(kind: str, body: dict[str, Any]) -> bool:

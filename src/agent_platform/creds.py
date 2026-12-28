@@ -124,7 +124,7 @@ from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.resign import Resigner
 from agent_platform.subscriptions import KIND as SUBSCRIPTION_KIND
-from agent_platform.subscriptions import OWN_RECORDS, explain_login, loses_unnamed
+from agent_platform.subscriptions import OWN_RECORDS, PROGRAM_RECORDS, explain_login, loses_unnamed
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -704,7 +704,8 @@ def run_program_login(
     An older runner writes the record of a login without an ID anew. `lost` says that this loses something of the record
     (`subscriptions.loses`; None: it is read here). Then a user's own login goes only to a device that announced
     `model.own_records` (else `no_device`, `device_outdated`), and an organization's names its record. An older
-    runner refuses the ID of an own record, so a login that loses nothing goes there without it."""
+    runner takes no ID of a record (`model.own_records`, an organization's `model.program_records`), so a login that
+    loses nothing (`lost` False) goes there without it."""
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     body: dict[str, Any] = {"kind": PROGRAM_KIND}
@@ -715,8 +716,6 @@ def run_program_login(
         # chooses it
         feature = OWN_RECORDS if lost else None
         chosen, keys, _can = serving_device(account, device, PROGRAM_LOGIN_PURPOSE, assign=True, feature=feature)
-        if record_id is not None and not lost and not announces(account, chosen, OWN_RECORDS):
-            record_id = None
     else:
         if lost is None:
             from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on modules that import this one
@@ -724,6 +723,9 @@ def run_program_login(
             record_id = orgsubs.losing_record(account, org)
         chosen, keys, _can = org_serving_device(account, org, device, PROGRAM_LOGIN_PURPOSE)
         body["owner"] = org
+    by_id = OWN_RECORDS if org is None else PROGRAM_RECORDS
+    if record_id is not None and lost is False and not announces(account, chosen, by_id, org=org):
+        record_id = None
     if record_id is not None:
         body.update(words or {}, subscription_id=record_id)
     try:
