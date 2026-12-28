@@ -17,6 +17,7 @@ from __future__ import annotations
 import statistics
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
@@ -42,6 +43,8 @@ WAITED = "SELECT count(*) FROM hub.audit_read_wait WHERE action = 'read.org.pull
 """The reads of the counts whose first row was stored to wait (the lock was held when they came)."""
 HOLD_SECONDS = 2.0
 """How long a writer holds the audit lock at a time (production: 3.6 s)."""
+CHAIN_SECONDS = 10.0
+"""How long the waiting rows may take to reach the chain once the lock is free."""
 
 
 class LockHolder:
@@ -88,6 +91,18 @@ def seeded(desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase) ->
     return counts
 
 
+def _flushed(log: ReadLog, rows: Callable[[], int], expected: int) -> int:
+    """`rows()` once the lock is free, after flushes of `log` until it is `expected` or `CHAIN_SECONDS` ended. The
+    hub's own sweeper takes the free lock too, and a flush that meets it held appends nothing and waits for nothing,
+    so one flush alone may leave rows to the next."""
+    deadline = time.monotonic() + CHAIN_SECONDS
+    log.flush(final=True)
+    while (found := rows()) != expected and time.monotonic() < deadline:
+        time.sleep(0.01)
+        log.flush(final=True)
+    return found
+
+
 def test_the_counts_are_answered_while_a_writer_holds_the_audit_lock_and_their_rows_reach_the_chain(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -110,8 +125,7 @@ def test_the_counts_are_answered_while_a_writer_holds_the_audit_lock_and_their_r
         for _ in range(3):
             assert get(desk, counts_path(desk)) == free
         assert (count(CHAINED), count(WAITED)) == (chained, waited + 3)
-    log.flush(final=True)
-    assert count(CHAINED) == chained + 3
+    assert _flushed(log, lambda: count(CHAINED), chained + 3) == chained + 3
     with desk.hub.pool.connection() as connection:
         assert verify_chain(connection).ok
 
@@ -158,12 +172,8 @@ def test_the_counts_answer_within_100_ms_while_writers_hold_the_audit_lock(
     print(f"{figures}, {over} of {CALLS} over 100 ms")
     job_summary(f"`routes/test_open_counts_audit_lock_timing.py`: {figures}, {over} of {CALLS} over 100 ms")
     # the lock is free: every read's first row reaches the chain (a waiting one with the sweep), and it verifies
-    log.flush(final=True)
-    with owner.cursor() as cursor:
-        after = cursor.execute(CHAINED).fetchone()
     assert before is not None
-    assert after is not None
-    assert after[0] - before[0] == CALLS
+    assert _flushed(log, lambda: int(desk.fleet.rows(CHAINED)[0][0]), before[0] + CALLS) == before[0] + CALLS
     with desk.hub.pool.connection() as connection:
         assert verify_chain(connection).ok
     assert over == 0, figures
