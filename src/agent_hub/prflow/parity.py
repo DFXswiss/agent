@@ -58,10 +58,11 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
 **An intent.** One the hub tried to write itself is judged by what became of it. One it carried out (`done`) stands for
 the first fact after it, and for the planner's own record of the same step. One that ended otherwise (`stale`, refused
 or failed) never stands for a fact, whoever did the same afterwards: it is judged by its own outcome. A start whose
-write failed and the start given again after it are one case: explained where every light workflow was started within
-the hour the intent could run (`start_repeated`), else a difference. One of which nothing was carried out (`REPEATS`)
-the hub plans again, also hours later: it is explained as well once a later start of the same head, open cycle and
-reason was carried out (`_given_again`), whose own case says what followed it. Every other
+write was refused or failed is explained by the hub's own later start alone (`start_repeated`): one of the same head,
+open cycle and reason that it carried out within the hour the first one could run, or, where nothing of the first one
+was carried out (`REPEATS`) and the hub therefore plans it again, at any later time (`_given_again`). The case of that
+later one says what followed it. A start somebody else gave explains nothing, since a permission the hub lacks would
+never show as long as people start the checks by hand; it is no case of its own either. Every other
 intent, a record of the planner nobody ran or one without a recorded end, stands for a remaining fact (`matched`). So a
 write that failed for the hub but reached GitHub all the same shows as a difference, never as an agreement.
 
@@ -82,18 +83,21 @@ since both decide on their own: in the same stay, and after the state it answers
 of the coordinator takes (`BEGAN`), whose rows have the time the pass began. A part of the state the rows do not show is
 estimated, but never lifts the bound of one they do show. A review the hub
 carried over explains one intent, by the same rule. The hub's own write and the planner's record of the same transition,
-in one stay and with nothing undone between them, are one. A part of what an intent asks for is no agreement
-(`partly_followed`). A Ready, a hold or a merge at a time the planner's status had come to refuse it answers no
-earlier intent (`_turned`): the hub's executor reads the same conditions right before it merges, a Review 2 with
-defects among them also where Review 2 follows the merge (`automerge.conditions.review2_holds`). An intent whose state
+in one stay and with nothing undone between them, are one; a write that ended without being carried out stands only for
+a record from before its claim, since the planner recorded a later one for a state the write knew nothing of. A part of
+what an intent asks for is no agreement (`partly_followed`). A Ready, a hold or a merge at a time the planner's status
+had come to refuse it answers no earlier intent (`_turned`): the hub's executor reads the same conditions right before
+it merges, a Review 2 with defects among them also where Review 2 follows the merge
+(`automerge.conditions.review2_holds`). An intent whose state
 ended that way within the hour it could run, and never began again for longer than that, is explained (`state_ended`).
 How long a state stood is the time of its period, whatever statuses lie in between (`_periods`).
 
 **An order nothing answered** is judged by what the coordinator's rows say of the pull request at that time
-(`parity_waits.Drive`). Nobody decided the step where no coordinator drove it for a pass from the intent on
-(`no_coordinator`). It is explained where a reason that by the coordinator's own code forbids the order stood without a
-gap from at most a pass after the intent until its state ended (`coordinator_waited`), and again each time the state
-came back (`_standing`); it stays a difference where the rows name none for a part of that time. A Review 2 is owed past
+(`parity_waits.together`). Each time its state stood (`_standing`), every period of at least a pass in which a
+coordinator drove the pull request is judged, however late it began and whatever the ones before it say. Nobody decided
+the step where there is none (`no_coordinator`). It is explained where in each of them a reason that by the
+coordinator's own code forbids the order stood without a gap from at most a pass after its begin to its end
+(`coordinator_waited`); it stays a difference where the rows name none for a part of one. A Review 2 is owed past
 the merge (ADR-1153): neither the merge nor a wait that stood until then explains one nobody gave (`_over`, `_waits`).
 A re-run the hub does not send itself is the coordinator's order as well, so one nothing followed is judged the same.
 
@@ -142,7 +146,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from typing import NamedTuple
 
@@ -187,14 +191,14 @@ EXPLAINED: Mapping[str, tuple[str, str]] = {
     ),
     "start_repeated": (
         f"{ADR} step 5",
-        "The hub's own start was refused or failed, and every light workflow was started at the head within the hour"
-        " the intent could still run; or nothing of it was carried out, the hub planned it again, and a later one of"
-        " the same head, open cycle and reason was carried out.",
+        "The hub's own start was refused or failed, and the hub itself carried out a later one of the same head, open"
+        " cycle and reason: within the hour the first one could still run, or at any time where nothing of it was"
+        " carried out. A start somebody else gave explains none.",
     ),
     "coordinator_waited": (
         "ADR-1417 section 3",
         "The coordinator's kept rows show a wait, an open conflict job or a question to a person that by its own rules"
-        " forbids this order of the head, from the intent on until its state ended or the coordinator let go of it.",
+        " forbids this order of the head, all the time it drove the pull request while the state of the order stood.",
     ),
     "review_carried": (
         "ADR-2930 section 12",
@@ -250,7 +254,7 @@ NOT_JUDGED: Mapping[str, str] = {
     "approver_not_kept": "The mirror does not keep whether and by whom a held run was approved.",
     "mirror_not_current": "The mirror of GitHub is off, behind or without the repository: no run or actor is known.",
     "no_light_workflows": "The hub knows no light workflow of the repository.",
-    "no_coordinator": "No coordinator drove the pull request when the intent was recorded: nobody decided it.",
+    "no_coordinator": "No coordinator drove the pull request for a pass while the state stood: nobody decided it.",
     "jobs_cut": "The comparison did not read back to the row that says whether a coordinator drove it then.",
     "planner_silent": "The planner had recorded no status of the head by then, so nothing says that it saw it.",
     "planner_waited": "The planner's statuses of the head are none in which it plans the step, or they decide nothing.",
@@ -277,7 +281,7 @@ NO_FACT: Mapping[str, str] = {
 NOTHING_FOLLOWED, PARTLY_FOLLOWED = "nothing_followed", "partly_followed"
 NO_INTENT, WRITE_FAILED = "no_intent", "write_failed"
 MERGED_NOT_GREEN = "merged_not_green"
-STALE = (EXPLAINED_RESULT, "stale")
+STALE, FAILED = (EXPLAINED_RESULT, "stale"), (UNEXPLAINED, WRITE_FAILED)
 UNEXPLAINED_CAUSES = (NOTHING_FOLLOWED, PARTLY_FOLLOWED, NO_INTENT, WRITE_FAILED, MERGED_NOT_GREEN)
 """An intent nothing followed, or only a part of what it asks for, a fact no intent was recorded for, an intent whose
 write was refused or failed, and a merge of a head whose light checks were not green, whoever merged it."""
@@ -290,7 +294,7 @@ RELEASE_KINDS = ("ready", "draft_hold", "merge_request")
 """The kinds the planner plans for a release step as well."""
 KINDS = (*ORDERS, *RUN_KINDS, *RELEASE_KINDS, *NO_FACT)
 """Every kind the planner records (`plan.IntentKind`; a test keeps both equal)."""
-EVER = datetime.min.replace(tzinfo=UTC)
+EVER = parity_waits.EVER
 """A time before every kept row."""
 LEFT_WITHIN = timedelta(hours=1)
 """How long an intent can still run (`store.LIVE_WINDOW`; a test keeps both equal)."""
@@ -594,7 +598,7 @@ def _lost(intent: Intent) -> tuple[str, str] | None:
     if _done(intent):
         return None
     if any(o == "failed" or o.startswith("refused:") for o in intent.outcomes):
-        return UNEXPLAINED, WRITE_FAILED
+        return FAILED
     return STALE if "stale" in intent.outcomes else None
 
 
@@ -975,39 +979,48 @@ def _unanswered(history: History, intent: Intent, free: Sequence[Fact], end: dat
     return _held_back(history, intent, drove) if cause is None else (NOT_JUDGED_RESULT, cause)
 
 
-def _drove(history: History, intent: Intent) -> list[Drive] | str:
-    """What the coordinators did that drove the pull request for a pass from `intent` on, or why it is not judged where
-    none did."""
-    driven = [(drive.driven(intent.sent), drive) for drive in history.drives]
-    drove = [drive for known, drive in driven if known]
-    if drove:
-        return drove
-    return "jobs_cut" if any(known is None for known, _ in driven) else "no_coordinator"
+class Driven(NamedTuple):
+    """What the coordinators did with the pull request, one of whom drove it at one of the times `stood` in which an
+    order was owed: each time its state stood long enough for a pass of the coordinator, or the first one where none
+    did."""
+
+    drive: Drive
+    stood: list[tuple[datetime, datetime | None]]
+
+    @property
+    def cut(self) -> bool:
+        """Nobody knows of a pass of those times whether a coordinator drove it."""
+        return any(self.drive.periods(*span, unread=True) for span in self.stood)
 
 
-def _held_back(history: History, intent: Intent, drove: Iterable[Drive]) -> tuple[str, str]:
-    """The result of an order nothing followed and nothing but a wait of the coordinators that `drove` can explain."""
-    waited = {_waits(history, drive, intent) for drive in drove}
-    if True in waited:
-        return EXPLAINED_RESULT, "coordinator_waited"
-    return (NOT_JUDGED_RESULT, parity_waits.NOT_SAID) if None in waited else (UNEXPLAINED, NOTHING_FOLLOWED)
-
-
-def _waits(history: History, drive: Drive, intent: Intent) -> bool | None:
-    """`Drive.waited` for every time the state of the order stood long enough for a pass of the coordinator; for the
-    first one where none did. A Review 2 is owed past the merge, when the coordinator waits no more: a wait explains one
-    whose state stood at the merge only where the coordinator had let go of the pull request before."""
-    stood = _standing(history, intent)
-    left = _left(history, intent.head, intent.sent)
-    if stood[-1][1] is None and left is not None:  # merged (`_over`)
-        last = drive.at(left)
-        if last is None or last.step not in parity_waits.LET_GO:
-            return False
-    drive = drive.cleared(c.at for c in history.changes if c.kind == "mergeable" and c.new != "conflict")
+def _drove(history: History, intent: Intent) -> Driven | str:
+    """What the coordinators did where one drove the pull request while the order `intent` was owed, or why it is not
+    judged where none did."""
+    drive, stood = parity_waits.together(history.drives), _standing(history, intent)
     long = [(since, until) for since, until in stood if until is None or until - since >= parity_waits.PASS]
+    found = Driven(drive, long or stood[:1])
+    if any(drive.periods(*span) for span in long) if long else drive.driven(intent.sent):
+        return found
+    return "jobs_cut" if found.cut else "no_coordinator"
+
+
+def _held_back(history: History, intent: Intent, drove: Driven) -> tuple[str, str]:
+    """The result of an order nothing followed and nothing but a wait of the coordinator can explain, at each time it
+    was owed. A Review 2 is owed past the merge, when the coordinator waits no more: a wait explains one whose state
+    stood at the merge only where the coordinator had let go of the pull request before."""
+    left = _left(history, intent.head, intent.sent)
+    if drove.stood[-1][1] is None and left is not None:  # merged (`_over`)
+        last = drove.drive.at(left)
+        if last is None or last.step not in {*parity_waits.LET_GO, parity_waits.UNREAD}:
+            return UNEXPLAINED, NOTHING_FOLLOWED
+    drive = drove.drive.cleared(c.at for c in history.changes if c.kind == "mergeable" and c.new != "conflict")
     shown = partial(_shown, history, intent.head)
-    said = {drive.waited(intent.kind, intent.head, *span, shown) for span in long or stood[:1]}
-    return False if False in said else None if None in said else True
+    said = {drive.waited(intent.kind, intent.head, *span, shown) for span in drove.stood}
+    if False in said:
+        return UNEXPLAINED, NOTHING_FOLLOWED
+    if drove.cut:
+        return NOT_JUDGED_RESULT, "jobs_cut"
+    return (NOT_JUDGED_RESULT, parity_waits.NOT_SAID) if None in said else (EXPLAINED_RESULT, "coordinator_waited")
 
 
 def _shown(history: History, head: str, fact: str, *, since: datetime, until: datetime | None) -> bool | None:
@@ -1369,11 +1382,12 @@ def _reason(intent: Intent) -> str | None:
 
 
 def _given_again(intents: Sequence[Intent], intent: Intent) -> bool:
-    """Nothing of the start `intent` was carried out, and a later one among the `intents` of its head and open cycle
-    was, for the same reason; a dispatch and its recovery are one start here, as the planner counts them."""
-    if _done(intent) or not any(outcome.startswith(REPEATS) for outcome in intent.outcomes):
-        return False
-    return any(_done(i) and i.sent > intent.sent and _reason(i) == _reason(intent) for i in intents)
+    """The hub carried out a later start than `intent`, whose write was refused or failed, among the `intents` of its
+    head and open cycle, for the same reason: at any time where nothing of it was carried out (`REPEATS`), else within
+    the hour it could run. A dispatch and its recovery are one start here, as the planner counts them."""
+    until = None if any(outcome.startswith(REPEATS) for outcome in intent.outcomes) else intent.expires
+    later = [i for i in intents if _done(i) and i.sent > intent.sent and _reason(i) == _reason(intent)]
+    return any(until is None or i.sent <= until for i in later)
 
 
 def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
@@ -1391,27 +1405,25 @@ def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
     for key in dict.fromkeys([*planned, *begun]):
         head, intents, started, unsure = key[0], planned.get(key, []), begun.get(key, []), unknown.get(key, [])
         free, results = list(started), dict[int, tuple[str, str]]()
-        taken: list[tuple[str | None, Run]] = []
         marked = any(intent.detail.get("records") == "true" for intent in intents)
         for intent, since, until in _spans(history, intents):
-            ended = _lost(intent)
-            # a start of another reason is no repetition of one that failed
-            others = [run for reason, run in taken if reason != _reason(intent)]
-            begun_then = [run for run in started if run not in others] if ended else free
-            own = _begun_in(history, intent, begun_then, since, until) if ended != STALE else {}
+            own = _begun_in(history, intent, free, since, until)
             free = [run for run in free if run not in own.values()]
-            taken += [(_reason(intent), run) for run in own.values() if not ended]
             # while the review records decide, the marked intent of the same start is the one that counts
             if own or not marked or intent.detail.get("records") == "true":
                 maybe = _begun_in(history, intent, unsure, since, until)
-                result = _start(history, intent, own.keys(), maybe.keys())
-                again = _given_again(intents, intent)
-                results[id(intent)] = (EXPLAINED_RESULT, "start_repeated") if again else result
+                results[id(intent)] = _start(history, intent, own.keys(), maybe.keys())
+        for intent in intents:
+            lost = _lost(intent)
+            # no start of anybody else says anything of it, and one that failed is no mere record, marked or not
+            if lost == FAILED or (lost and (not marked or intent.detail.get("records") == "true")):
+                again = lost != STALE and _given_again(intents, intent)
+                results[id(intent)] = (EXPLAINED_RESULT, "start_repeated") if again else lost
         cases += [i.case(*results[id(i)]) for i in intents if id(i) in results]
         for at in _first_times(free):
             further = at > _began(started[0])
-            if not further and any(i.sent <= at and _lost(i) == (UNEXPLAINED, WRITE_FAILED) for i in intents):
-                continue  # the start given again after one whose write failed is of its case
+            if not further and any(i.sent - CLOCKS <= at and _lost(i) == FAILED for i in intents):
+                continue  # what somebody else started after a write of the hub failed is of its case
             result = _unplanned_start(history, head, at, intents, again=further)
             if result[0] == UNEXPLAINED and any(_began(run) <= at for run in unsure):  # it may be a further start
                 result = NOT_JUDGED_RESULT, "event_not_kept"
@@ -1420,12 +1432,13 @@ def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
 
 
 def _start(history: History, intent: Intent, files: Set[str], unsure: Set[str]) -> tuple[str, str]:
-    """The result of a start: `files` are the light workflows dispatched in its time (`_spans`), `unsure` those with a
-    run then whose event the mirror does not keep. A light workflow in neither of them surely has no run of it."""
-    wanted, lost = set(history.light), _lost(intent) is not None
+    """The result of a start whose write did not fail: `files` are the light workflows dispatched in its time
+    (`_spans`), `unsure` those with a run then whose event the mirror does not keep. A light workflow in neither of them
+    surely has no run of it."""
+    wanted = set(history.light)
     if files >= wanted:
-        return (EXPLAINED_RESULT, "start_repeated") if lost else (AGREE, _own(intent))
-    result = (UNEXPLAINED, PARTLY_FOLLOWED) if files and not lost else _unfollowed(history, intent)
+        return AGREE, _own(intent)
+    result = (UNEXPLAINED, PARTLY_FOLLOWED) if files else _unfollowed(history, intent)
     if result[0] == UNEXPLAINED and files | unsure >= wanted:
         return NOT_JUDGED_RESULT, "event_not_kept"
     return result
@@ -1433,13 +1446,10 @@ def _start(history: History, intent: Intent, files: Set[str], unsure: Set[str]) 
 
 def _spans(history: History, intents: Sequence[Intent]) -> list[tuple[Intent, datetime, datetime | None]]:
     """The time in which a run can stand for each of the `intents` of a head and cycle, in the order in which they take
-    theirs: those the hub carried out, those that wait (`_window`, `_since`), and those whose write ended otherwise, for
-    which every start of the hour they could run counts."""
+    theirs: those the hub carried out, then those that wait (`_window`, `_since`). None stands for one whose write ended
+    otherwise."""
     done, waiting = [i for i in intents if _done(i)], [i for i in intents if _waiting(i)]
-    taking = [(i, _since(intents, i), _window(history, i, others)[1]) for others in (done, waiting) for i in others]
-    lost = [intent for intent in intents if _lost(intent) is not None]
-    given = [(i, i.sent - CLOCKS, _first(_gone(history, i), i.expires + CLOCKS)) for i in lost]
-    return [*taking, *given]
+    return [(i, _since(intents, i), _window(history, i, others)[1]) for others in (done, waiting) for i in others]
 
 
 def _begun_in(
@@ -1766,10 +1776,12 @@ def _again(history: History, own: Sequence[Intent], turns: Sequence[datetime]) -
 def _unrecorded(
     history: History, writes: Iterable[Intent], intents: Sequence[Intent], turns: Sequence[datetime]
 ) -> list[Intent]:
-    """The `intents` without the planner's record beside each of the hub's `writes` (`_beside`)."""
+    """The `intents` without the planner's record beside each of the hub's `writes` (`_beside`). One that ended without
+    being carried out stands for no record from after its claim: the planner then still wanted the step."""
     rest = list(intents)
     for own in writes:
-        record = _beside(history, own, (intent for intent in rest if intent.mode != "hub"), turns)
+        near = [i for i in rest if i.mode != "hub" and (_lost(own) is None or i.sent <= own.sent)]
+        record = _beside(history, own, near, turns)
         if record is not None:
             rest.remove(record)
     return rest

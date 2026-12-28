@@ -13,7 +13,9 @@ next one of the same pull request, and `Drive.of` puts them in order as what sto
 - In the step `start` the coordinator has no facts of the task's newest pull request and decides none of the task's
   (`coordinator.store.step`), until that one has a row of another step.
 - A pull request it handed back or saw closed, one before its first row and every one of a task whose mode was switched
-  off or that was closed is not driven (`UNDRIVEN`): nobody orders anything of it.
+  off or that was closed is not driven (`UNDRIVEN`): nobody orders anything of it until a later row drives it again.
+- One task alone drives a pull request at a time (`coordinator.store.SOLE`), and the one that no longer does writes no
+  row of that: of several that seem to, the one with the newest row does (`together`).
 
 `FORBIDS` says of every reason which orders the coordinator does not give while it stands, by the coordinator's own
 decision (`coordinator.machine`), never by what the rows of a day happened to show: a test asks the machine itself, and
@@ -27,12 +29,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import NamedTuple, Protocol
 
 from agent_hub.coordinator import machine
 
+EVER = datetime.min.replace(tzinfo=UTC)
+"""A time before every kept row."""
 PASS = timedelta(seconds=120)
 """One pass of the coordinator: twice its interval (`coordinator.jobs.SWEEP_INTERVAL_SECONDS`; a test keeps both equal).
 Every row of a pass has the time the pass began, and with many tasks a pass takes about as long as the interval: so a
@@ -41,6 +45,8 @@ OFF = "off"
 """The step this module gives the end of the mode: it was switched off, or the task was closed."""
 UNDRIVEN = frozenset({machine.START, machine.HANDED_BACK, machine.CLOSED, OFF})
 """The steps in which the coordinator orders nothing of the pull request, whatever its state."""
+UNREAD = "unread"
+"""The step this module gives the time before the first row that was read, where that is not every one (`together`)."""
 LET_GO = frozenset({machine.HANDED_BACK, OFF})
 """Those by which it let go of a pull request that may still be open; the row of the close comes with the end itself."""
 ABOUT_JOB = frozenset({"undelivered", "session_ended"})
@@ -208,14 +214,12 @@ class Standing(NamedTuple):
 
     @property
     def driven(self) -> bool:
-        return self.step not in UNDRIVEN
+        return self.step not in UNDRIVEN and self.step != UNREAD
 
     def held(self, kind: str, head: str, fact: Callable[[str], bool | None] = lambda fact: None) -> bool | None:
-        """The coordinator gives no order of `kind` for `head` while this stands: without facts it gives none at all.
+        """The coordinator, while it drives the pull request, gives no order of `kind` for `head` while this stands.
         `fact`: whether the head showed one of `BESIDE_FIX` all that time. None where no row says it. Once it gave the
         re-run itself nothing it waits for excuses the missing attempt (`RETRY`)."""
-        if self.step == machine.START:
-            return True
         if kind == RETRY and machine.RERUN in (self.step, self.job):
             return False
         if self.job is not None:
@@ -297,33 +301,45 @@ class Drive:
     def driven(self, since: datetime) -> bool | None:
         """The coordinator drove the pull request for a pass from `since` on, or began to within it; None while the
         rows before the first kept one are not known."""
-        if self.at(since) is None and not self.whole:
+        stood = self.at(since)
+        if (stood is None and not self.whole) or (stood is not None and stood.step == UNREAD):
             return None
-        spans = [(max(one.at, since), end) for one, end in self._spans() if one.driven and one.at < since + PASS]
-        return any(end is None or end - began >= PASS for began, end in _joined(spans))
+        return any(began < since + PASS for began, _ in self.periods(since, None))
 
     def _spans(self) -> list[tuple[Standing, datetime | None]]:
         ends: list[datetime | None] = [*(one.at for one in self.stood[1:]), None]
         return list(zip(self.stood, ends, strict=False))
 
+    def periods(
+        self, since: datetime, until: datetime | None, *, unread: bool = False
+    ) -> list[tuple[datetime, datetime | None]]:
+        """Each time from `since` to `until` (None: until today) in which the coordinator drove the pull request
+        without a break, for at least a pass, or for all of a time that is shorter than one; `unread`: in which nobody
+        knows whether it did."""
+        spans = [
+            (max(one.at, since), min((at for at in (end, until) if at is not None), default=None))
+            for one, end in self._spans()
+            if (one.step == UNREAD if unread else one.driven)
+            and (end is None or end > since)
+            and (until is None or one.at < until)
+        ]
+        least = PASS if until is None else min(PASS, until - since)
+        return [(began, end) for began, end in _joined(spans) if end is None or end - began >= least]
+
     def waited(
         self, kind: str, head: str, since: datetime, until: datetime | None, fact: Said = _unsaid
     ) -> bool | None:
-        """The kept rows forbid an order of `kind` for `head` from at most a pass after `since` until `until` (None:
-        until today) or until the coordinator no longer drove the pull request, without a gap. None where no
-        row says it at some time. `fact`: what the head showed meanwhile (`BESIDE_FIX`)."""
-        standing = [
-            (one, end)
-            for one, end in self._spans()
-            if (end is None or end > since + PASS) and (until is None or one.at < until)
-        ]
-        if not standing or standing[0][0].at > since + PASS:
-            return False
-        ends = (n for n, (one, _) in enumerate(standing) if one.step in UNDRIVEN - {machine.START})
+        """The kept rows forbid an order of `kind` for `head` in each of the `periods` from `since` to `until`, without
+        a gap from at most a pass after its begin to its end: who starts to drive the pull request again decides anew,
+        and while nobody does nobody owes the order. None where no row says it at some time. `fact`: what the head
+        showed meanwhile (`BESIDE_FIX`)."""
         said: set[bool | None] = set()
-        for one, end in standing[: next(ends, len(standing))]:
-            began, over = max(one.at, since), min((at for at in (end, until) if at is not None), default=None)
-            said.add(one.held(kind, head, partial(fact, since=began, until=over)))
+        for first, last in self.periods(since, until):
+            for one, end in self._spans():
+                began, over = max(one.at, first), min((at for at in (end, last) if at is not None), default=None)
+                if over is not None and (over <= began or (over <= first + PASS and over != last)):
+                    continue  # of another time, or over before the pass that decides
+                said.add(one.held(kind, head, partial(fact, since=began, until=over)))
         return False if False in said else None if None in said else True
 
     def cleared(self, times: Iterable[datetime]) -> Drive:
@@ -335,6 +351,22 @@ class Drive:
             if last is not None and last.step == machine.CONFLICT and self.at(at + PASS) == last:
                 found.append(Standing(at + PASS, last.step))
         return Drive(tuple(_latest(found)), self.whole)
+
+
+def together(drives: Iterable[Drive]) -> Drive:
+    """What the coordinators of all tasks did with the pull request, as the `drives` tell it: at any time what the one
+    says that drives it then, the one with the newest row (module docstring). Without one nobody knows it (`UNREAD`)
+    while the rows of a task from before its first one were not read."""
+    every = [drive if drive.whole else Drive((Standing(EVER, UNREAD), *drive.stood)) for drive in drives]
+    found: list[Standing] = []
+    last: Standing | None = None
+    for at in sorted({one.at for drive in every for one in drive.stood}):
+        now = [one for drive in every if (one := drive.at(at)) is not None]
+        newest = max(now, key=lambda one: (one.driven, one.step == UNREAD, one.at))
+        if newest is not last:
+            found.append(newest._replace(at=at))
+        last = newest
+    return Drive(tuple(found))
 
 
 def _next(last: Standing | None, row: Row) -> Standing:

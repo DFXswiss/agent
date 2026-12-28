@@ -487,6 +487,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The runs it asks for are those it could select when it was sent: the hub takes those that had ended red by its claim, any other path those that had begun by the record (`parity._selected`).
   - An attempt that followed one of the same run still going when a cancel was sent began later, so its end answers no such cancel (#3633).
   - The hub's own Ready or hold and the planner's record are one case only in the same stay and with nothing undone between them.
+    A write that ended without being carried out stands only for a record from before its claim (#3633): what the planner recorded after it is a step of its own.
     Only a job of the coordinator may come first, in the same time at the head and after the state it answers began, and only a Review 2 may follow the merge (ADR-1153).
     The state of Review 2 begins with the last of the clean Review 1, the green light checks and the rows of the heavy runs (ADR-3478), that of a fix of red checks with the last of the clean Review 1, the red check and the recorded retry.
   - A Ready, a draft hold or a merge answers no earlier intent once the planner's status refused the step for a pass.
@@ -537,19 +538,24 @@ Since #3542 it also lists since when, until when and after which wait the planne
   - Any other error records nothing of the day: it stays due, and a later pass compares it whole, up to seven days back.
     The first day of a repository is recorded before it is compared (`begun`), so it stays due like every other one.
 - Since #3633 the causes the first compared day (2026-12-26) showed are read from the kept rows as well:
-  - `coordinator_waited` (`explained`): the coordinator had a reason that by its own code forbids that very order for that pull request and head, from at most one of its passes after the intent until the state of the order ended, without a gap.
+  - `coordinator_waited` (`explained`): the coordinator had a reason that by its own code forbids that very order for that pull request and head, without a gap, in every period it drove the pull request while the state of the order stood.
+    A period counts from one pass of the coordinator on, however late it began, and needs its reason from at most one pass after its begin to its end: who drives the pull request again after a pause decides anew.
     The table `parity_waits.FORBIDS` says of every reason which orders it forbids, and a test asks the coordinator's machine itself for each, so a new reason or another meaning fails it.
-    A gap, a wait that began later than a pass, and a reason that forbids nothing leave the case `unexplained`.
+    A gap, a wait that began later than a pass, and a reason that forbids nothing leave the case `unexplained`, whatever another period shows.
+    One task alone drives a pull request at a time, and the one that no longer does writes no row of that; so of several the one with the newest row counts (`parity_waits.together`).
     Where the same reason stands in two cases of which one lets the order pass, the case is not judged (`reason_not_kept`).
   - The merge ends no Review 2 (ADR-1153): one the planner ordered before it and nobody gave stays `unexplained`, neither `head_left` nor `coordinator_waited` by a wait that stood until the merge.
     Only a status that refused it within the hour, or a hand-back before the merge, explains it.
-  - `no_coordinator` is judged at the time of the intent and per pull request: before the coordinator's first row, after a hand-back, a close of the pull request or the task, or the end of the mode, nobody orders anything.
+  - `no_coordinator` is judged per pull request, for all of the time the state of the order stood: no coordinator drove it for a pass then.
+    Before the coordinator's first row, after a hand-back, a close of the pull request or the task, or the end of the mode, nobody orders anything until a later row drives it again.
   - A job counts for an intent up to 60 seconds before the state it answers was recorded (`parity.BEGAN`), since every row of a pass of the coordinator has the time the pass began, and a pass takes at most about its interval.
     Where the rows do not show every part of that state, the planner's status estimates the rest; a job from before a part they do show answers nothing and is excused by nothing.
   - Without an intent a stay at a head has one case for each attempt of an order (`parity._attempt`): the fix of a red check, the one for missing rows and the fix of each review are looked at on their own.
-  - `start_repeated` (`explained`): a start whose write ended refused or failed and every light workflow of which was started within the hour it could run is one case with that start; without one it stays `unexplained`.
-    An attempt of which nothing was carried out and that the hub therefore plans again (`refused:unsent_<code>`, and `refused:limited_<code>` of GitHub's rate limit) is explained as well once a later start of the same head, open cycle and reason was carried out, however long after it.
-    Without such a start each of these attempts stays `unexplained`, and a start of another reason explains none of them.
+  - `start_repeated` (`explained`): a start whose write ended refused or failed, after which the hub itself carried out a later one of the same head, open cycle and reason within the hour the first one could run.
+    After an attempt of which nothing was carried out and that the hub therefore plans again (`refused:unsent_<code>`, and `refused:limited_<code>` of GitHub's rate limit) that later start explains it however long after it.
+    Without such a start each of these attempts stays `unexplained` (`write_failed`), and a start of another reason explains none of them.
+    What somebody else starts explains none either: a permission the hub lacks would stay invisible as long as people start the light checks by hand.
+    Such a start is of the case of the refused one and no second difference.
   - `event_not_kept` (`not_judged`): the mirror does not keep the event of runs from before #2801, so nobody knows whether such a run was dispatched; it proves no agreement, no difference and no cancel.
     A dispatched run is no case of a cancel, whoever ended it.
   - `send_back_not_kept` (`not_judged`): a return to draft at a held head without an intent; no row keeps whether the pull request was to go back for the hold.
@@ -568,7 +574,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
 - The planner orders no Review 1 for a head that adds nothing to its base (#3633), as the coordinator gives none, and its status says `no_change_yet`.
   The intent has its name from the head alone, so it is recorded in the first pass that sees a change.
 - Limits: the mirror does not keep who started, re-ran or cancelled a run.
-  A start without an intent is therefore a difference only as the first one of an open cycle, where the planner saw the light checks as missing for a pass, with every recorded start before it lost, or GitHub refused the hub's own start before it.
+  A start without an intent is therefore a difference only as the first one of an open cycle, where the planner saw the light checks as missing for a pass, and every recorded start before it was stale; after one that GitHub refused or that failed it is of that one's case (`start_repeated`, `write_failed`).
   Every other start, one before the hub's own intent included, whatever became of that intent, and every re-run without an intent is not judged (`starter_not_kept`).
   A re-run the planner failed to plan is one of them, so the evidence of `ci_rerun` rests on its recorded intents alone.
   The mirror keeps the end of a further attempt, never its beginning, so one that ended after the pull request had left the head decides nothing (`came_late`); the same holds for a review.
@@ -592,7 +598,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
   Where another path follows every intent, no case is `unexplained`; without one of the intents, nothing agrees in its place.
   Since the second review of #3400 it also plays the hub's own starts, re-runs, cancels and Readies with stale, refused and partly sent ones, closes of seconds, and runs of two pull requests; every intent is one case, a removed intent or fact never leaves an agreement, and the days a history is cut into have together the cases of the whole.
   It also interrupts the planner's statuses, and plays worlds in which nobody carries out one kind of step: there an intent is explained only by a departure or a status that really ended its time.
-  Since #3633 it also plays the coordinator's own rows for its orders: waits, hand-backs, the end of its mode, orders nobody gives, starts refused with and without a later one, and runs without a kept event.
+  Since #3633 it also plays the coordinator's own rows for its orders: waits, hand-backs, the end of its mode and its return, orders nobody gives, refused starts after which the hub itself, somebody else or nobody starts the light checks, and runs without a kept event.
   Its hub claims a write up to ten minutes after the record, its heads are left and returned to, and it waits for a person and for an earlier pull request at once.
   `test_parity_reference.py` holds the comparison against a judge that knows the truth: in small invented worlds that may go wrong it keeps who did what and why, and says of each intent and of each step without one which results are right.
   The simulation plays no draft hold by the hub and no recovery of a start; it shows that the comparison follows the planner, not that production does.

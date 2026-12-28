@@ -567,10 +567,11 @@ EXPLAINED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
     "start_repeated": (
         OWN,
         _steps(
-            lambda s: s.intent("ci_dispatch", AT, "claimed", "refused:again_github_422", mode="live", records="true"),
-            lambda s: s.run(1, _at(40), _at(49)),
+            lambda s: s.intent("ci_dispatch", AT, "claimed", "refused:limited_github_403", mode="live", records="true"),
+            lambda s: s.intent("ci_recover", _at(90), "claimed", "done", mode="live", records="true"),
+            lambda s: s.run(1, _at(91), _at(99)),
         ),
-        {("ci_dispatch", "explained", "start_repeated")},
+        {("ci_dispatch", "explained", "start_repeated"), ("ci_recover", "agree", "own_write")},
     ),
     "coordinator_waited": (
         OWN,
@@ -1049,7 +1050,15 @@ OWN_OUTCOME: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
             lambda s: s.intent("ci_dispatch", AT, "claimed", "refused:github_422", **LIVE),
             lambda s: s.run(1, _at(20), _at(29)),
         ),
-        {("ci_dispatch", "explained", "start_repeated")},
+        {("ci_dispatch", "unexplained", "write_failed")},
+    ),
+    "a stale Ready right before the planner recorded one nobody carried out": (
+        OWN,
+        _steps(
+            lambda s: s.intent("ready", _at(-2), "claimed", "stale", mode="hub"),
+            lambda s: s.intent("ready"),
+        ),
+        {("ready", "explained", "stale"), ("ready", "unexplained", "nothing_followed")},
     ),
     "a stale re-run before the one that was sent": (
         OWN,
@@ -1151,6 +1160,20 @@ PROVEN: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
         _undone(lambda s: s.job(None, AT, reason="work_running"), lambda s: s.job(None, _at(9))),
         {("review_1", "unexplained", "nothing_followed")},
     ),
+    "an order after the mode of the task was off for two minutes": (
+        OWN,
+        _undone(
+            lambda s: s.job(None, AT, reason="work_running"),
+            lambda s: s.off(_at(3)),
+            lambda s: s.job(None, _at(5)),
+        ),
+        {("review_1", "unexplained", "nothing_followed")},
+    ),
+    "an order of a pull request the coordinator drove from five minutes later on": (
+        OWN,
+        _undone(lambda s: s.job(None, _at(5))),
+        {("review_1", "unexplained", "nothing_followed")},
+    ),
     "a job right before a short reopening": (
         OWN,
         _steps(
@@ -1202,7 +1225,7 @@ PROVEN: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
             lambda s: s.run(2, _at(75), _at(79), files=AGENT_FLOWS[1:]),
         ),
         {
-            ("ci_dispatch", "unexplained", "write_failed"),
+            ("ci_dispatch", "explained", "start_repeated"),
             ("ci_dispatch", "unexplained", "partly_followed"),
             ("ci_recover", "explained", "person_retry"),
         },
@@ -1294,6 +1317,7 @@ PROVEN: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
     "a red run of a branch another pull request had long before": (
         OWN,
         _steps(
+            lambda s: s.job(None, AT),
             lambda s: s.intent("ci_rerun"),
             lambda s: s.run(1, _at(-20), _at(-10), **RED),
             lambda s: s.beside(closed=_at(-30)),
@@ -1889,6 +1913,7 @@ PROVEN["a second Ready of the hub within seconds"] = (
 PROVEN["a red run of the pull request alone on a branch another one had"] = (
     OWN,
     _steps(
+        lambda s: s.job(None, AT),
         lambda s: s.intent("ci_rerun"),
         lambda s: s.run(1, _at(-20), _at(-10), **RED, numbers="{7}"),
         lambda s: s.beside(closed=_at(30)),
@@ -1907,6 +1932,7 @@ PROVEN["a re-run three hours after its run, another pull request of the branch m
 PROVEN["a re-run after the other pull request of its branch had ended"] = (
     OWN,
     _steps(
+        lambda s: s.job(None, AT),
         lambda s: s.intent("ci_rerun"),
         lambda s: s.run(1, _at(-190), _at(-180), **RED),
         lambda s: s.beside(closed=_at(-5)),
@@ -2271,22 +2297,36 @@ def _limited(most: int) -> Callable[..., Any]:
     return lambda connection, statement, params: whole(connection, statement, params, most)
 
 
-@pytest.mark.parametrize("rows", [1, parity_store.JOB_ROWS])
-def test_a_cut_history_of_the_coordinator_judges_no_missing_order(
-    rows: int, scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("rows", "reason", "result"),
+    [
+        (1, "other_job", ("not_judged", "jobs_cut")),
+        (parity_store.JOB_ROWS, "other_job", ("explained", "coordinator_waited")),
+        (1, "silent", ("unexplained", "nothing_followed")),
+        (parity_store.JOB_ROWS, "silent", ("unexplained", "nothing_followed")),
+    ],
+)
+def test_a_cut_history_of_the_coordinator_excuses_no_missing_order(  # noqa: PLR0917 - its cases and fixtures
+    rows: int,
+    reason: str,
+    result: tuple[str, str],
+    scene: Callable[[str], Scene],
+    hub_pool: Pool,
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The pages before the head say nothing of the pull request, so nobody knows what stood when it got the head; read
-    whole, the rows show that the coordinator drove it."""
+    whole, the rows show that the coordinator drove it only half an hour after the intent. From then on it owed the
+    order, whatever stood before."""
     found = scene(OWN)
     found.pull()
     found.change("head", _at(-700), C, A)
     for number in range(parity_store.BEFORE_PAGES + 2):
         found.job(None, _at(-900 + number), number=8)
     found.intent("fix_checks")
-    found.job(None, _at(1))
+    found.job(None, _at(30), reason=reason)
     monkeypatch.setattr(parity_store, "JOB_ROWS", rows)
     _pass(hub_pool, clock())
-    result = ("not_judged", "jobs_cut") if rows == 1 else ("unexplained", "nothing_followed")
     assert _cases(found.details()) == {("fix_checks", *result)}
 
 

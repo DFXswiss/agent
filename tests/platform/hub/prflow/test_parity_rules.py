@@ -301,11 +301,10 @@ def test_a_fact_of_another_head_is_no_agreement(name: str) -> None:
 @pytest.mark.parametrize("outcome", ["stale", "failed", "refused:github_422"])
 @pytest.mark.parametrize("name", [name for name in KINDS if name not in (*parity.ORDERS, "merge_request")])
 def test_a_write_that_ended_otherwise_is_no_agreement(name: str, outcome: str) -> None:
-    """Of every step the hub writes itself. A start given again within the hour explains the one that failed."""
+    """Of every step the hub writes itself: what somebody else did afterwards explains none that failed."""
     found = _judged(name, _history(name, _intent(name, outcome), KINDS[name].fact(5, A)))
     assert "agree" not in {result for result, _ in found}
-    failed = ("explained", "start_repeated") if name in parity.STARTS else ("unexplained", "write_failed")
-    assert found[0] == (("explained", "stale") if outcome == "stale" else failed)
+    assert found[0] == (("explained", "stale") if outcome == "stale" else ("unexplained", "write_failed"))
 
 
 @pytest.mark.parametrize("name", KINDS)
@@ -1464,8 +1463,8 @@ def test_a_start_is_the_planners_only_where_its_write_was_lost_before_it(outcome
     lost = {"intents": (Intent("ci_dispatch", A, _at(5) + step * SECOND, "live", outcomes=frozenset({outcome})),)}
     found = _judged("ci_dispatch", _history("ci_dispatch", lost, _started(5, A)))
     ended = ("explained", "stale") if outcome == "stale" else ("unexplained", "write_failed")
-    if outcome == "failed":  # within the clocks the start is the one given again: one case with it
-        assert found == [("explained", "start_repeated")]
+    if outcome == "failed":  # within the clocks the start came after the write that failed: one case with it
+        assert found == [ended]
         return
     # right after a stale one the planner had no pass to record another
     start = ("not_judged", "between_passes")
@@ -1475,6 +1474,7 @@ def test_a_start_is_the_planners_only_where_its_write_was_lost_before_it(outcome
 FAILED = ("unexplained", "write_failed")
 REPEATED = ("explained", "start_repeated")
 OWN_START = ("agree", "own_write")
+REFUSALS = ("github_403", "github_422", "again_github_502", "limited_github_403", "unsent_throttled")
 
 
 def _late(minutes: float, step: int, files: int = 2, **more: Any) -> Rows:
@@ -1483,24 +1483,22 @@ def _late(minutes: float, step: int, files: int = 2, **more: Any) -> Rows:
     return {"runs": tuple(replace(run, **more) for run in runs)}
 
 
-def test_a_refused_start_and_the_one_given_again_are_one_case() -> None:
-    """After the refusals of a day another path started the head's light workflows a minute and a half to three minutes
-    later: one case each, not two. It stays a difference without a start, with a part of one, or with one after the
-    hour the intent could run, which is no second difference either."""
-    refused = _intent("ci_dispatch", "refused:github_403")
-    hour = (parity.LEFT_WITHIN + parity.CLOCKS).total_seconds() / 60
-    for rows, expected in (
-        ({}, [FAILED]),
-        (_late(1.5, 0), [REPEATED]),
-        (_late(1.5, 0, files=1), [FAILED]),
-        (_late(hour, -1), [REPEATED]),
-        (_late(hour, 0), [FAILED]),
-        (_late(98, 0), [FAILED]),
-        (_late(1.5, 0, dispatched=False), [FAILED]),
-        (_late(1.5, 0, dispatched=None), [("not_judged", "event_not_kept")]),
-        (_merge(_late(1.5, 0), {"changes": (Change("head", _at(0.4), A, B),)}), [FAILED]),
+@pytest.mark.parametrize("outcome", ["failed", *(f"refused:{r}" for r in REFUSALS)])
+@pytest.mark.parametrize("name", parity.STARTS)
+def test_a_start_somebody_else_gave_explains_no_refused_one_and_is_no_second_case(name: str, outcome: str) -> None:
+    """The hub lacks a permission, and a person starts the light workflows minutes or hours later: as long as they do,
+    nothing but this case shows it."""
+    for rows in (
+        {},
+        _late(1.5, 0),
+        _late(1.5, 0, files=1),
+        _late(20, 0),
+        _late(98, 0),
+        _late(1.5, 0, dispatched=False),
+        _late(1.5, 0, dispatched=None),
+        _merge(_late(1.5, 0), {"changes": (Change("head", _at(0.4), A, B),)}),
     ):
-        assert _judged("ci_dispatch", _history("ci_dispatch", refused, rows)) == expected, rows
+        assert _judged(name, _history(name, _intent(name, outcome), rows)) == [FAILED], rows
 
 
 def test_a_refused_start_the_hub_repeats_is_explained_by_the_start_of_the_next_intent() -> None:
@@ -1508,7 +1506,25 @@ def test_a_refused_start_the_hub_repeats_is_explained_by_the_start_of_the_next_i
     refused = _intent("ci_dispatch", "refused:github_403")
     history = _history("ci_dispatch", refused, second, _late(10, 1))
     assert _judged("ci_dispatch", history) == [REPEATED, ("agree", "own_write")]
-    assert _judged("ci_dispatch", replace(history, runs=())) == [FAILED, ("unexplained", "nothing_followed")]
+    # the hub carried it out, and its own case says that nothing followed
+    assert _judged("ci_dispatch", replace(history, runs=())) == [REPEATED, ("unexplained", "nothing_followed")]
+
+
+@pytest.mark.parametrize(("step", "expected"), [(-1, REPEATED), (0, REPEATED), (1, FAILED)])
+def test_a_refused_start_is_explained_only_within_the_hour_it_could_run(step: int, expected: tuple[str, str]) -> None:
+    claimed = _at(60) + step * SECOND
+    second = Intent("ci_recover", A, _at(50), "live", {"cycle": "0"}, frozenset({"done"}), claimed)
+    refused = _intent("ci_dispatch", "refused:github_403")
+    history = _history("ci_dispatch", refused, {"intents": (second,)}, _late(61, 0))
+    assert _judged("ci_dispatch", history) == [expected, OWN_START]
+
+
+def test_a_start_that_failed_before_the_review_records_decided_is_a_case_of_its_own() -> None:
+    """Only a record nobody ran is dropped for the marked one."""
+    marked = {"intents": (Intent("ci_dispatch", A, _at(10), detail={"cycle": "0", "records": "true"}),)}
+    refused = _intent("ci_dispatch", "refused:github_403")
+    history = _history("ci_dispatch", refused, marked, _started(12, A))
+    assert _judged("ci_dispatch", history) == [FAILED, ("agree", "matched")]
 
 
 def _attempt(minutes: float, outcome: str = "", kind: str = "ci_dispatch", cycle: str = "0", **detail: str) -> Intent:
@@ -1533,6 +1549,10 @@ AGAIN: dict[str, tuple[tuple[Intent, ...], list[tuple[str, str]]]] = {
     "refused for good, which nobody plans again": (
         (_attempt(0, "refused:github_422"), _attempt(95, "done")),
         [FAILED, OWN_START],
+    ),
+    "refused for good, but the next one within the hour": (
+        (_attempt(0, "refused:github_422"), _attempt(30, "done", "ci_recover")),
+        [REPEATED, OWN_START],
     ),
     "carried out for another reason": (
         (_attempt(90, LIMITED), _attempt(95, "done", "ci_recover", reason="time_limit")),
@@ -1563,6 +1583,10 @@ def test_an_attempt_the_hub_plans_again_is_explained_only_by_a_later_start_it_ca
     # what the hub carried out has a case of its own, so a start nothing followed still shows
     silent = _judged("ci_dispatch", replace(history, runs=()))
     assert silent == [("unexplained", "nothing_followed") if case == OWN_START else case for case in expected]
+    # nor does a start somebody else gave right after the first attempt change anything
+    first = (intents[0].sent - AT).total_seconds() / 60
+    others = tuple(replace(run, id=run.id + 5) for run in _late(first, 40)["runs"])
+    assert _judged("ci_dispatch", replace(history, runs=(*(history.runs or ()), *others))) == expected
 
 
 @pytest.mark.parametrize("name", parity.STARTS)
@@ -1628,7 +1652,7 @@ def test_a_return_to_draft_at_a_held_head_is_not_judged() -> None:
 @pytest.mark.parametrize("outcome", ["done", "stale", "failed"])
 @pytest.mark.parametrize("name", ["ready", "draft_hold"])
 def test_only_the_planners_record_of_the_same_transition_is_the_hubs_own(name: str, outcome: str) -> None:
-    """In the same stay, and before the step was undone; whichever of the two came first."""
+    """In the same stay, and before the step was undone."""
     into = name == "draft_hold"
     texts = (str(not into).lower(), str(into).lower())
     own = Intent(name, A, _at(90), "hub", outcomes=frozenset({outcome}), claimed=_at(90))
@@ -1649,6 +1673,28 @@ def test_only_the_planners_record_of_the_same_transition_is_the_hubs_own(name: s
         assert found == ([ended] if one else [("unexplained", "nothing_followed"), ended]), between
 
 
+@pytest.mark.parametrize("step", [-1, 0, 1])
+@pytest.mark.parametrize(("outcome", "ended"), [("stale", ("explained", "stale")), ("refused:github_403", FAILED)])
+@pytest.mark.parametrize("name", ["ready", "draft_hold"])
+def test_a_write_that_was_lost_stands_for_no_record_from_after_its_claim(
+    name: str, outcome: str, ended: tuple[str, str], step: int
+) -> None:
+    """The hub's Ready was stale at -2 minutes; the planner recorded one at 0, and nobody carried it out. One that was
+    carried out stands for the planner's record of the next pass as well."""
+    claimed = AT + step * SECOND
+    own = Intent(name, A, claimed, "hub", outcomes=frozenset({outcome}), claimed=claimed)
+    found = _judged(name, _history(name, _intent(name), {"intents": (own,)}))
+    assert found == ([ended] if step >= 0 else [ended, ("unexplained", "nothing_followed")])
+    early = replace(own, recorded=_at(-2), claimed=_at(-2))
+    assert _judged(name, _history(name, _intent(name), {"intents": (early,)})) == [ended, NOTHING]
+    # the record it was for is its case, and only the later one is another
+    earlier = {"intents": (early, Intent(name, A, _at(-3)))}
+    assert _judged(name, _history(name, _intent(name), earlier)) == [ended, NOTHING]
+    done = replace(early, outcomes=frozenset({"done"}))
+    turned = {"changes": (Change("draft", _at(-1.9), str(name == "ready").lower(), str(name != "ready").lower()),)}
+    assert _judged(name, _history(name, _intent(name), {"intents": (done,)}, turned)) == [OWN_START]
+
+
 def _drive(*rows: tuple[float, str, str | None], **more: Any) -> Drive:
     return Drive(tuple(Standing(_at(minutes), name, reason) for minutes, name, reason in rows), **more)
 
@@ -1664,9 +1710,32 @@ TURN = (-5.0, "observe", "turn_open")
     [
         ((), ("not_judged", "no_coordinator")),
         ((_drive((-500, "observe", None), (-60, "handed_back", "not_named")),), ("not_judged", "no_coordinator")),
-        ((_drive((20, "observe", "turn_open")),), ("not_judged", "no_coordinator")),  # it drove it only later
-        ((_drive((20, "observe", None), whole=False),), ("not_judged", "jobs_cut")),
-        ((_drive((20, "observe", None), whole=False), _drive(TURN)), WAITED),  # another task's coordinator did
+        # it drove the pull request only later: from then on it owed the order
+        ((_drive((20, "observe", "turn_open")),), WAITED),
+        ((_drive((5, "observe", None)),), NOTHING),
+        ((_drive((5, "observe", None), (7, "observe", "turn_open")),), WAITED),
+        ((_drive((5, "observe", None), (7.1, "observe", "turn_open")),), NOTHING),
+        ((_drive((88.1, "observe", None)),), ("not_judged", "no_coordinator")),  # less than a pass before the end
+        ((_drive((88, "observe", None)),), NOTHING),
+        ((_drive((88, "observe", "turn_open")),), WAITED),
+        # the mode went off and on again: each time is judged on its own
+        ((_drive(TURN, (3, "off", None), (5, "observe", None)),), NOTHING),
+        ((_drive(TURN, (3, "off", None), (5, "observe", "turn_open")),), WAITED),
+        ((_drive((-5, "observe", None), (3, "off", None), (5, "observe", "turn_open")),), NOTHING),
+        ((_drive((-5, "observe", None), (1, "off", None), (5, "observe", "turn_open")),), WAITED),
+        ((_drive(TURN, (3, "off", None), (5, "observe", None), (6, "off", None)),), WAITED),
+        ((_drive((-5, "observe", None), (1, "off", None)),), ("not_judged", "no_coordinator")),
+        ((_drive(TURN, (30, "start", None), (50, "observe", None)),), NOTHING),
+        # what was not read excuses nothing the rows show, and is no wait
+        ((_drive((20, "observe", None), whole=False),), NOTHING),
+        ((_drive((20, "observe", "turn_open"), whole=False),), ("not_judged", "jobs_cut")),
+        ((_drive((20, "handed_back", None), whole=False),), ("not_judged", "jobs_cut")),
+        ((_drive((20, "handed_back", None), whole=False), _drive(TURN)), WAITED),  # another task's coordinator did
+        ((_drive((20, "observe", None), whole=False), _drive(TURN)), NOTHING),  # until this one took over
+        # one task handed it over to another one, whose coordinator named no wait
+        ((_drive(TURN, (10, "handed_back", None)), _drive((10, "observe", None))), NOTHING),
+        ((_drive(TURN), _drive((10, "observe", None))), NOTHING),
+        ((_drive(TURN), _drive((10, "observe", "merge_unknown"))), WAITED),
         ((_drive(TURN),), WAITED),
         ((_drive(TURN, (40, "handed_back", None)),), WAITED),
         ((_drive(TURN, (40, "observe", None)),), NOTHING),
@@ -2039,7 +2108,9 @@ def test_where_no_row_says_that_the_head_was_not_green_the_merge_is_judged_as_be
     [
         ((), ("not_judged", "no_coordinator")),
         ((_drive((-500, "observe", None), (-60, "handed_back", "not_named")),), ("not_judged", "no_coordinator")),
-        ((_drive((20, "observe", None), whole=False),), ("not_judged", "jobs_cut")),
+        ((_drive((20, "observe", "other_job"), whole=False),), ("not_judged", "jobs_cut")),
+        ((_drive((20, "observe", None)),), NOTHING),
+        ((_drive((-5, "observe", "other_job"), (3, "off", None), (5, "observe", None)),), NOTHING),
         ((_drive((-5, "observe", "other_job")),), WAITED),
         ((_drive((-5, "review_2", "turn_open")),), WAITED),
         ((_drive((-5, "observe", "turn_open")),), ("not_judged", "reason_not_kept")),

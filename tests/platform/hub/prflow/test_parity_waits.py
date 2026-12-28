@@ -20,7 +20,19 @@ from agent_hub.audit.detail_schemas import DETAIL_SCHEMAS
 from agent_hub.coordinator import jobs, machine
 from agent_hub.coordinator.machine import Order, Review, State
 from agent_hub.prflow import parity, parity_waits
-from agent_hub.prflow.parity_waits import FORBIDS, LIGHT_RED, OFF, PASS, RETRY, REVIEW_2_FLAWED, Drive, Row, Standing
+from agent_hub.prflow.parity_waits import (
+    FORBIDS,
+    LIGHT_RED,
+    OFF,
+    PASS,
+    RETRY,
+    REVIEW_2_FLAWED,
+    UNREAD,
+    Drive,
+    Row,
+    Standing,
+    together,
+)
 from tests.platform.hub.coordinator.test_leads_machine import led
 from tests.platform.hub.coordinator.test_machine import HEAD, NOW, OTHER, REPO, clean, delivered, make_id, step
 
@@ -355,18 +367,48 @@ def test_an_order_waits_only_while_the_reasons_name_it_without_a_gap() -> None:
     assert waited((-5, "observe", turn), end=None) is True
     assert waited((-5, "observe", {}), (2, "observe", turn)) is True  # a pass after the intent
     assert waited((-5, "observe", {}), (2.1, "observe", turn)) is False
-    assert waited((2.1, "observe", turn)) is False
-    assert waited() is False
+    # it began to drive the pull request only then: a pass later it owes the order
+    assert waited((2.1, "observe", turn)) is True
+    assert waited((5, "observe", {}), (7, "observe", turn)) is True
+    assert waited((5, "observe", {}), (7.1, "observe", turn)) is False
+    assert waited() is True  # nobody drove it
     assert waited((-5, "observe", turn), (40, "observe", {"reason": "silent"})) is False
     assert waited((-5, "observe", turn), (40, "observe", {"reason": "merge_unknown"})) is True
     assert waited((-5, "observe", turn), (89, "observe", {})) is False  # it had begun to go on
     assert waited((-5, "observe", turn), (90, "observe", {})) is True
-    # from the hand-back on nobody owes the order
-    assert waited((-5, "observe", turn), (40, "handed_back", {}), (50, "observe", {"number": 7})) is True
+    # from the hand-back on nobody owes the order until the coordinator drives the pull request again
+    assert waited((-5, "observe", turn), (40, "handed_back", {})) is True
+    assert waited((-5, "observe", turn), (40, "handed_back", {}), (50, "observe", {"number": 7})) is False
+    assert waited((-5, "observe", turn), (40, OFF, {}), (50, "observe", turn)) is True
+    assert waited((-5, "observe", turn), (3, OFF, {}), (5, "observe", {})) is False
+    assert waited((-5, "observe", turn), (3, OFF, {}), (88.1, "observe", {})) is True  # for less than a pass
     assert waited((-5, "handed_back", {})) is True
     # the wait for a turn names a fix of red checks in some of its cases only
     assert waited((-5, "observe", turn), kind="fix_checks") is None
     assert waited((-5, "observe", turn), (40, "observe", {}), kind="fix_checks") is False
+
+
+def test_one_coordinator_drives_the_pull_request_at_a_time() -> None:
+    """The one with the newest row; one another task took the pull request from writes no row of that."""
+    first = _of((0, "observe", {"reason": "turn_open"}), (30, "checks", {}), (60, "handed_back", {}))
+    second = _of((10, "observe", {}), (20, "handed_back", {}), (40, "review_1", JOB))
+    assert _told(together([first, second])) == [
+        *((0, "observe", "turn_open"), (10, "observe", None), (20, "observe", "turn_open"), (30, "checks", None)),
+        (40, "review_1", "review_1"),
+    ]
+    assert together([first]) == first
+    assert together([]) == Drive()
+    assert together([first, second]).periods(NOW, None) == [(NOW, None)]
+    assert first.periods(NOW - MINUTE, None) == [(NOW, NOW + 60 * MINUTE)]
+    # what one task's rows from before the first one read say stays unknown until another one drives the pull request
+    late = replace(_of((30, "handed_back", {})), whole=False)
+    known = together([late, second])
+    assert [one.step for one in known.stood] == [UNREAD, "observe", UNREAD, "handed_back", "review_1"]
+    assert (known.driven(NOW), known.driven(NOW + 10 * MINUTE), known.driven(NOW + 25 * MINUTE)) == (None, True, None)
+    assert known.periods(NOW, NOW + 30 * MINUTE, unread=True) == [
+        (NOW, NOW + 10 * MINUTE),
+        (NOW + 20 * MINUTE, NOW + 30 * MINUTE),
+    ]
 
 
 def test_a_conflict_job_holds_the_head_until_github_reports_it_clean() -> None:

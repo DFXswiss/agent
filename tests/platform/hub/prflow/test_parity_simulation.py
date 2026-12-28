@@ -13,7 +13,8 @@ planner and a path that decide the same, and for all of them, for a repository w
 retries are a person's:
 
 - none of its cases is `unexplained`, but a write that failed and what GitHub took of it;
-- a refused start another path gives again at the same head is one explained case;
+- a start GitHub refused the hub stays one difference, also where another path starts the light checks at the head after
+  it; only a later start of the hub's own explains it;
 - without the coordinator's rows no order it did not give is explained by a wait;
 - without one of its intents nothing agrees in that intent's place, and without a fact nothing agrees for it;
 - every intent is one case, and the days it is cut into have together the cases of the whole, each once;
@@ -27,8 +28,9 @@ is explained only where the pull request moved on or a status that refuses the s
 The merge is no such end of a Review 2: in the first world it is then given after the merge.
 
 In the worlds of `COORDINATED` the orders come from a coordinator that keeps its rows (`Coordinated`): it answers within
-a pass, waits now and then for a reason it names, and may hand the pull request back; GitHub refuses some starts of the
-hub, the mirror keeps no event of the runs of the first hours, and some heads add nothing to their base.
+a pass, waits now and then for a reason it names, its mode may be off for a while, and it may hand the pull request
+back; GitHub refuses some starts of the hub, the mirror keeps no event of the runs of the first hours, and some heads
+add nothing to their base.
 """
 
 from __future__ import annotations
@@ -566,12 +568,13 @@ class Coordinated(World):
         self.dark = AT + timedelta(hours=self.random.choice((0, 0, 3)))
         """Until when the mirror keeps no event of a run."""
         self.again_at: set[tuple[str, datetime]] = set()
-        """The refused starts, by head and record, another path gave again at that head."""
+        """The refused starts, by head and record, after which another path started the light checks at that head."""
 
     def play(self) -> History:
         self.often(2, self.stall)
         if self.random.random() < 0.3:
             self.later(3600, HOURS * 3600, self.hand_back)
+        self.often(6, self.pause)
         return super().play()
 
     def push(self) -> None:
@@ -603,6 +606,18 @@ class Coordinated(World):
     def hand_back(self) -> None:
         self.driven, self.waits = False, None
         self.rows_kept.append(Row(self.now, "handed_back", "not_named", number=7))
+
+    def pause(self) -> None:
+        """The mode of the task is off for a while; then the coordinator decides anew."""
+        if self.driven:
+            self.driven, self.waits = False, None
+            self.rows_kept.append(Row(self.now, parity_waits.OFF))
+            self.later(5, 2 * 3600, self.resume)
+
+    def resume(self) -> None:
+        if self.rows_kept[-1].step == parity_waits.OFF:
+            self.driven = True
+            self.rows_kept.append(Row(self.now, "observe"))
 
     def gives(self, kind: str) -> bool:
         """The coordinator gives the order now: it drives the pull request, and no wait holds it for sure or by what no
@@ -869,11 +884,15 @@ def _without_a_fact(history: History) -> list[tuple[str, str, History]]:
 
 
 def _coordinated(world: Coordinated, history: History, cases: list[parity.Case]) -> None:
-    """What the coordinator's rows, a start given again and an unknown origin may say, and no more."""
+    """What the coordinator's rows, another path's start and an unknown origin may say, and no more."""
     by = {(case.head, case.at): case for case in cases if case.kind == "ci_dispatch"}
     begun = [by[key] for key in world.again_at if key in by]
-    wrong = [case for case in begun if case.cause not in ("start_repeated", "event_not_kept")]
+    wrong = [case for case in begun if case.cause != "write_failed"]
     assert not wrong, _told(history, wrong)
+    own = {(i.head, i.detail["cycle"]) for i in history.intents if i.kind in parity.STARTS and "done" in i.outcomes}
+    refused = {(i.head, i.recorded): i.detail["cycle"] for i in history.intents if i.kind in parity.STARTS}
+    alone = [c for c in cases if c.cause == "start_repeated" and (c.head, refused[c.head, c.at]) not in own]
+    assert not alone, _told(history, alone)
     # a coordinator that drove the pull request and named no wait explains nothing
     bare = _cases(replace(history, drives=(World.drive(world),)))
     orders = [case for case in bare if case.kind in parity.ORDERS]

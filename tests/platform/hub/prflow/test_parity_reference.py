@@ -11,6 +11,10 @@ the comparison: where it disagrees with the truth, one of the two is wrong.
   between the head is left and returned to, the pull request closed and reopened, runs begin and end.
 - A run may belong to somebody the rows do not name: then the truth still knows it, and only an agreement the rows prove
   is right.
+- A coordinator decides anew about once every two minutes. While it drives the pull request and names no reason that
+  forbids the order, it owes it, whoever drove the pull request before; while nobody drives it, nobody owes anything.
+- A start of the light checks is the hub's or somebody else's. What somebody else starts gives the hub no permission it
+  lacks, so a start GitHub refused the hub stays a difference until the hub itself starts them.
 - A result the rows cannot tell from the truth is allowed as well, each time with the reason beside it; an agreement
   never is where the truth knows the rows show the difference.
 """
@@ -35,6 +39,8 @@ FILES = tuple(f".github/workflows/{name}.yml" for name in ("one", "two", "three"
 APP = "invented-app[bot]"
 HOUR, PASS, CLOCKS = 3600, 60, 60
 """In seconds: how long an intent can run, a pass of the planner, and how far two clocks may lie apart."""
+SWEEP, STEP = 120, 10
+"""In seconds: a pass of the coordinator, and how exactly `coordinators` says when something happened."""
 YES, WHY, NO, OPEN = parity.AGREE, parity.EXPLAINED_RESULT, parity.UNEXPLAINED, parity.NOT_JUDGED_RESULT
 WORLDS = 10_000
 """The worlds of each family: so many that each rule the second review of #3542 found broken shows in some of them."""
@@ -89,6 +95,8 @@ class Told:
     """The origin of the hub's own merge request, and whom GitHub names."""
     driven: bool = True
     """A coordinator drives the pull request."""
+    drives: tuple[Drive, ...] = ()
+    """What the coordinators of its tasks kept, where that is more than whether one drives it."""
     head: str = A
     intents: dict[tuple[str, int], set[str]] = field(default_factory=dict)
     """The right results of each intent by its kind and record; none: it is judged with another one."""
@@ -186,7 +194,7 @@ class Told:
             changes=tuple(sorted(self.changes, key=lambda change: change.at)),
             reviews=tuple(self.reviews),
             jobs=tuple(self.jobs),
-            drives=(Drive((Standing(parity.EVER, "observe" if self.driven else "handed_back"),)),),
+            drives=self.drives or (Drive((Standing(parity.EVER, "observe" if self.driven else "handed_back"),)),),
             runs=None if self.platform else runs,
             light=() if self.platform else self.light,
             platform_runs=self.platform,
@@ -238,7 +246,8 @@ def starts(told: Told) -> None:
 def refusals(told: Told) -> None:
     """A start the hub gives again after attempts of which nothing was carried out, or that ended for good, until one is
     carried out, a person starts the checks or nobody does; the pull request may be closed in between, and the last one
-    may be for another reason. Only a start of the same open cycle and reason gives an attempt what it was for."""
+    may be for another reason. Only a start of the hub's own of the same open cycle and reason shows that it may start
+    what GitHub had refused it; what a person starts is of the refused attempt's case where there is one."""
     told.kinds, told.light = parity.STARTS, FILES[:2]
     told.reviews.append(Review(1, A, _at(-3000)))
     told.status(-3000, "light_missing")
@@ -263,18 +272,16 @@ def refusals(told: Told) -> None:
     for n, (file, since) in enumerate(zip(told.light, began, strict=True)):
         told.tries.append(Try(n + 1, file, since, since + 300, "success", dispatched=True))
     if how == "person":
-        told.loose = True  # in an open cycle without an attempt it is a step of its own
-    else:
-        detail = {"cycle": told.cycle(at), "records": "true"} | ({"reason": "time_limit"} if how != "hub" else {})
-        told.intent("ci_recover", at, {YES}, "live", "done", sent, detail)
+        # in an open cycle without an attempt it is a step of its own
+        told.loose = all(told.cycle(recorded) != told.cycle(at) for _, recorded, _, _ in failed)
+        return
+    detail = {"cycle": told.cycle(at), "records": "true"} | ({"reason": "time_limit"} if how != "hub" else {})
+    told.intent("ci_recover", at, {YES}, "live", "done", sent, detail)
     for kind, recorded, _, repeats in failed:
         if told.cycle(recorded) != told.cycle(at) or how == "other reason":
             continue
-        # the hub gave it again itself, or the whole start came while the attempt could still run
-        if (how == "hub" and repeats) or max(began) <= recorded + HOUR:
+        if repeats or sent <= recorded + HOUR:
             told.intents[kind, recorded] = {WHY}
-        elif min(began) <= recorded + HOUR + CLOCKS:
-            told.intents[kind, recorded] = {WHY, NO}
 
 
 def _open_from(told: Told, at: int) -> int:
@@ -424,7 +431,9 @@ def _went(told: Told, sent: int, back: int) -> set[str]:
 
 def readies(told: Told) -> None:
     """The planner's record of a Ready and the hub's own one of the same head, claimed after its record: one transition
-    only while the pull request stays open at the head between the record of the planner and the claim."""
+    only while the pull request stays open at the head between the record of the planner and the claim. One that does
+    not hold any more at its claim is stale, also at the head, and the planner may record the step again after it: that
+    is a step nobody carried out."""
     told.kinds = ("ready",)
     before = -told.some(5, 6000)
     told.status(before, "ready_allowed")
@@ -433,7 +442,8 @@ def readies(told: Told) -> None:
         told.leave(gone, gone + told.some(5, 300), told.chance.choice(("head", "closed")))
     told.wander(0, 900)
     at = told.some(1, 600)
-    done = told.here(at)
+    done = told.here(at) and not told.odds(0.2)
+    stale = at if told.odds(0.5) else None
     if done:
         told.intent("ready", 0, {YES}, "hub", "done", at)
         told.change("draft", at + told.some(1, 10), "true", "false")
@@ -441,9 +451,14 @@ def readies(told: Told) -> None:
             if told.here(again) and told.stay(again) == told.stay(at):  # the session asks once more for the same
                 told.intent("ready", again - 1, (), "hub", "done", again)
     else:
-        told.intent("ready", 0, {WHY}, "hub", "stale")
+        told.intent("ready", 0, {WHY}, "hub", "stale", stale)
+        if told.odds(0.6):
+            later = at + told.some(1, 300)
+            while not told.here(later):
+                later += PASS
+            told.intent("ready", later, {WHY} if told.gone(later) - later <= HOUR else {NO})
     left = told.gone(before)
-    if told.stay(before) == told.stay(at if done else 0):
+    if told.stay(before) == told.stay(at if done else stale or 0):
         told.intent("ready", before, ())
     else:
         told.intent("ready", before, {WHY} if left - before <= HOUR else {NO})
@@ -595,9 +610,76 @@ def reviews(told: Told) -> None:
     told.intent("review_2", recorded, {YES} if how == "right" else {NO})
 
 
+def coordinators(told: Told) -> None:
+    """A Review 1 nobody gave, and what the coordinators of up to two tasks did meanwhile: each drives the pull request
+    for some times, with pauses in between, takes it from the other one or begins only later. In each of its times it
+    names a reason that forbids the order at once or some time later, all along or for a while, or none. The head may
+    be in conflict for a while, when nobody owes a review."""
+    told.kinds = ("review_1",)
+    left = STEP * told.some(HOUR // STEP + 1, 1200) if told.odds(0.8) else 10**6
+    if left < 10**6:
+        told.leave(left, 10**6, "head")
+    told.status(-3000, "review1_missing")
+    owed = [(0, left)]
+    if told.odds(0.3):
+        since = STEP * told.some(HOUR // STEP + 1, 700)
+        until = since + STEP * told.some(1, 200)
+        if until + SWEEP < left:
+            told.status(since, "conflict")
+            told.status(until, "review1_missing")
+            owed = [(0, since), (until, left)]
+    kept: tuple[list[Standing], list[Standing]] = ([], [])
+    drove: list[tuple[int, int, int, list[tuple[int, int]]]] = []
+    at = STEP * told.some(-200, 200)
+    for _ in range(told.some(0, 5)):
+        task, end = told.some(0, 1), at + STEP * told.some(1, 300)
+        over = STEP * told.some(0, 12) if told.odds(0.6) else 0
+        waits, stops = min(at + over, end), end
+        if told.odds(0.4):
+            stops = min(waits + STEP * told.some(0, 60), end)
+        kept[task].append(Standing(_at(at), "observe", told.chance.choice((None, "silent", "checks_pending"))))
+        if stops > waits:
+            kept[task].append(Standing(_at(waits), "observe", told.chance.choice(("turn_open", "other_job"))))
+            if stops < end:
+                kept[task].append(Standing(_at(stops), "observe", told.chance.choice((None, "silent"))))
+        kept[task].append(Standing(_at(end), told.chance.choice(("off", "handed_back", "closed"))))
+        drove.append((task, at, end, [(at, waits), (stops, end)] if stops > waits else [(at, end)]))
+        at = end + STEP * told.some(1, 200)
+    cut = told.some(0, 1) if told.odds(0.2) else None
+    first = 0
+    if cut is not None and len(kept[cut]) > 1:
+        # nobody read what this task's rows said before one of them
+        first = told.some(1, len(kept[cut]) - 1)
+        read = round((kept[cut][first].at - AT).total_seconds())
+        drove = [(t, max(a, read) if t == cut else a, b, silent) for t, a, b, silent in drove if t != cut or b > read]
+    told.drives = tuple(
+        Drive(tuple({one.at: one for one in rows[first if n == cut else 0 :]}.values()), n != cut or not first)
+        for n, rows in enumerate(kept)
+    )
+    right = _owed(owed, [(a, b, silent) for _, a, b, silent in drove])
+    told.intent("review_1", 0, right | ({OPEN} if first and right != {NO} else set()))
+
+
+def _owed(owed: Sequence[tuple[int, int]], drove: Sequence[tuple[int, int, Sequence[tuple[int, int]]]]) -> set[str]:
+    """What is right to say of an order nobody gave, owed at the times `owed`: each time a coordinator drove the pull
+    request for at least a pass of them it had to give it, unless it named a reason from its first pass there on.
+    `drove`: from when until when one did, and the times in it without such a reason."""
+    asked = False
+    for since, until in owed:
+        for began, ended, silent in drove:
+            low, high = max(since, began), min(until, ended)
+            if high - low < SWEEP:
+                continue
+            asked = True
+            for at in range(min(low + SWEEP, high - STEP), high, STEP):
+                if any(a <= at < b for a, b in silent):
+                    return {NO}
+    return {WHY} if asked else {OPEN}
+
+
 FAMILIES: tuple[Callable[[Told], None], ...] = (
     *(starts, refusals, reruns, cancels),
-    *(readies, holds, merges, fixes, reviews),
+    *(readies, holds, merges, fixes, reviews, coordinators),
 )
 
 
