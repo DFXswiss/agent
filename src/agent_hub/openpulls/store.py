@@ -102,8 +102,9 @@ whose turn has ended had is told at once: the notice waits neither for `GUARD_AF
 and a head the supervision woke a session for (rule 5) gets it as well, since that wake did not name the row. Only a
 notice that still waits undelivered gets no second one: it names the rows as they are when it is handed
 (`agent_hub.notices.pull`). A closed task, or one whose session ended, gets its new session for such a row without
-waiting for `REPEAT_AFTER`. So each row is told at once exactly one time per head; every other rule holds, and the later
-notices follow "Again".
+waiting for `REPEAT_AFTER`, also at a head the supervision woke a session for; `GUARD_AFTER` holds there, since the
+hub's other restarts come first and a person who closed the task may still close the pull request (rule 4). So each row
+is told at once exactly one time per head; every other rule holds, and the later notices follow "Again".
 
 **Locks.** The task's prompt lock is tried first (`tasks.service.PROMPT_LOCK`, the first lock of every writer of a
 task's prompts), then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds
@@ -615,6 +616,14 @@ def _told_at_once(connection: Connection, pull: Pull, newest: tuple[Any, ...]) -
     return waiting is None or waiting[1]
 
 
+def _owes_row(connection: Connection, pull: Pull, task: TaskRow, newest: tuple[Any, ...] | None) -> bool:
+    """The guard owes a refused row at a head the supervision woke a session for (module docstring, "Refused rows"): to
+    the session whose turn has ended, or to a new one of a task that is closed or has none left to tell."""
+    if task.state != CLOSED and newest is not None and newest[1] in TURN_ENDED:
+        return _told_at_once(connection, pull, newest)
+    return _untold(connection, pull)
+
+
 def supervised(connection: Connection, pull: Pull) -> bool:
     """Rule 5 (module docstring): the supervision woke a session for the pull request's head or escalated it, for any
     task; read under the pull request's lock (`step`)."""
@@ -712,7 +721,7 @@ def step(
     if held is not None:
         return held
     # the supervision's wake of the head named no refused row ("Refused rows")
-    if guarded is not None and (newest is None or not _told_at_once(connection, pull, newest)):
+    if guarded is not None and not _owes_row(connection, pull, task, newest):
         return guarded
     return _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
 

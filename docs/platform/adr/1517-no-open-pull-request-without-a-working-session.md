@@ -135,7 +135,8 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 
 - While the hub refuses a row of the test runs a pull request ignores ([ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)), nothing merges its head and no check on GitHub is red for it, so the session waited for a merge that never came.
 - A row the task was not told of goes to a main session whose turn has ended without the ten minutes of section 2 and without the hour of section 6.
-  A task that is closed or whose session ended gets its new session as quickly.
+  A task that is closed or whose session ended gets its new session for such a row without that hour.
+  The ten minutes hold there, because the hub's other restarts come first and a person who closed the task may still close the pull request.
   The supervision's skip of section 5 does not hold for it, since the supervision tells no row; every other rule of section 2 holds.
 - Each order keeps a mark of every row that was refused when it was made (`hub.core_pull_order.refused`, #3801).
   So a row refused only after a notice of the head, or then for another reason, is told at once as well, and the same row is told again only by section 6.

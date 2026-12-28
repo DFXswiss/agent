@@ -314,8 +314,12 @@ def test_a_row_refused_after_a_notice_of_the_head_is_told_at_once(
         assert _sweep(ops, at) == {"left": 1}, rows  # the same rows are told once
 
 
-def test_an_ended_session_gives_way_at_once_for_a_newly_refused_row(ops: Ops) -> None:
-    """The hub's last start of the head is minutes old, and its session ended: the new row does not wait an hour."""
+@pytest.mark.parametrize("supervised", [False, True])
+def test_an_ended_session_gives_way_without_the_hour_for_a_newly_refused_row(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, *, supervised: bool
+) -> None:
+    """The hub's last start of the head is minutes old, and its session ended: the new row does not wait an hour, also
+    at a head the supervision woke a session for, which no guard told of it before."""
     now = _now(ops)
     task, session = ops.session()
     repo = _pull(ops, task)
@@ -325,8 +329,12 @@ def test_an_ended_session_gives_way_at_once_for_a_newly_refused_row(ops: Ops) ->
     _session(ops, started, "stopped", now)
     at = now + LATER
     assert "start" not in _sweep(ops, at)
+    monkeypatch.setattr(store, "supervised", lambda *_args: supervised)
+    assert "start" not in _sweep(ops, at)
     _refused(ops, repo, ("web", ignores.UNNAMED))
     assert _sweep(ops, at) == {"start": 1}
+    _session(ops, _main_sessions(ops, task)[-1][0], "stopped", at)
+    assert "start" not in _sweep(ops, at + LATER)  # the new session had the row with its start
 
 
 def _handed(ops: Ops) -> tuple[str, UUID, UUID, UUID]:
