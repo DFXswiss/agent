@@ -758,9 +758,10 @@ def test_the_runbook_names_the_reasons_in_the_words_of_the_page() -> None:
     """Section 5 of the runbook of the one-step release: each entry begins with a sentence or title of the page."""
     root = GATE.parents[2]
     words: list[str] = []
-    for name in ("release.en.json", "merge.en.json"):  # why a merge did not come is in the words of the merge
+    for name, keys in (("release.en.json", ""), ("merge.en.json", "reason.")):  # why no merge came
         catalog = next((root / "web" / "src").rglob(name))
-        words += json.loads(catalog.read_text(encoding="utf-8")).values()
+        texts = json.loads(catalog.read_text(encoding="utf-8"))
+        words += [text for key, text in texts.items() if key.startswith(keys)]
     runbook = (root / "docs/platform/runbooks/one-step-release.md").read_text(encoding="utf-8")
     quoted = re.findall(r'^- (?:No section )?"([^"]+)"', runbook.partition("## 5. ")[2], re.MULTILINE)
     assert len(quoted) == 15
