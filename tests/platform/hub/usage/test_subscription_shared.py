@@ -1,7 +1,8 @@
 """U-HUB-usage (ADR-703): `shared` of `GET /v1/me/subscriptions` and the rows with the source `shared` the figures of
-`GET /v1/me/subscriptions/summary` count - every subscription of another owner the caller's sessions may use (its use
-names an organization the caller and its owner are both active members of, or the operator's pool for a granted
-organization), with its reading without the measuring device, the hub's states, the caller's own use per running
+`GET /v1/me/subscriptions/summary` count - every subscription of another owner the caller's sessions may use (a
+person's one whose use names an organization the caller and its owner are both active members of, one an organization
+of the caller owns, or one of the operator's pool for a granted organization), with its reading without the
+measuring device, the hub's states, the caller's own use per running
 window and the caller's tasks on it; of the owner only the ID of an organization share in the list (ADR-754), nothing
 of other people in the list - their use of the caller's workspace is on "Who used how much" and in the hours
 (ADR-896)."""
@@ -61,13 +62,14 @@ def _later(meter: Meter, record: str) -> None:
     )
 
 
-def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None:
+@pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
+def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter, kind: str) -> None:
     """`still_shown` says of every subscription and organization what the list (`usable_by`) says, in each state the
-    rule knows, before and after a membership, a release or the grant of the pool ended."""
+    rule knows, before and after a membership, a release or the grant of the pool ended, for either program."""
     writer, reader, admin, org = meter.scene.writer, meter.scene.reader, meter.scene.admin, meter.desk.org
     stranger, elsewhere = meter.scene.stranger, new_id()
     log = _platform(meter, operator=admin)
-    records = [_record(meter, reader, primary=True), _record(meter, reader, primary=False)]
+    records = [_record(meter, reader, primary=True, kind=kind), _record(meter, reader, primary=False, kind=kind)]
     uses: tuple[tuple[Actor, bool, list[str]], ...] = (
         (writer, True, [org]),
         (reader, False, [org]),
@@ -79,13 +81,21 @@ def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None
         (stranger, True, [org]),
     )
     for owner, pool, orgs in uses:
-        records.append(_record(meter, owner, primary=False))
+        records.append(_record(meter, owner, primary=False, kind=kind))
         _use(meter, records[-1], owner, pool=pool, orgs=orgs)
-    records.append(_record(meter, admin, primary=False))
+    records.append(_record(meter, admin, primary=False, kind=kind))
     meter.execute(
-        "UPDATE hub.credential SET owner_id = %s, owner_kind = 'org', kind = 'openai_subscription' WHERE id = %s",
+        "UPDATE hub.credential SET owner_id = %s, owner_kind = 'org' WHERE id = %s",
         org,
         records[-1],
+    )
+    # its use names the organization, as the client or the database writes it
+    meter.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+        " VALUES (%s, %s, false, jsonb_build_array(%s::text), now()) ON CONFLICT (credential_id) DO NOTHING",
+        records[-1],
+        org,
+        org,
     )
     pairs = [(UUID(record), place) for record in records for place in (org, elsewhere)]
 
@@ -187,8 +197,8 @@ def test_an_organization_counts_only_while_the_owner_is_an_active_member(meter: 
         named: ({"pool": False, "orgs": [org]}, reader.id),
         both: ({"pool": True, "orgs": [org]}, reader.id),
     }
-    # the owner left the organization: its name in the mirror counts no more, and with it the owner's name goes
-    # (ADR-754: only an organization both are active members of shows the owner)
+    # the owner left the organization: its name in the mirror counts no more, and with it the owner's ID goes
+    # (ADR-754: a person is shown as the owner only through an organization both are active members of)
     meter.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE principal_id = %s AND org_id = %s",
         reader.id,
@@ -379,8 +389,8 @@ def test_a_shared_subscription_with_its_reading_state_and_the_callers_use(meter:
     assert [item["last_used_at"] for item in row["tasks"]] == [last_at[session], last_at[older]]
     assert {item["org_id"] for item in row["tasks"]} == {meter.desk.org}
     assert row["tasks_truncated"] is False
-    # an organization share names its owner by ID (ADR-754): the caller's client shows the member name of that
-    # organization; nothing else about the owner (no name, no address, no device)
+    # an organization share names its owner by ID (ADR-754) and nothing else about the owner (no name, no plain
+    # address, no device); the caller's client names the row by its sealed address (ADR-1892 section 6c)
     assert row["owner_id"] == reader.id
     assert not {"name", "email", "device_id", "note"} & set(row)
 

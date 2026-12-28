@@ -74,6 +74,11 @@ _TIPS = (
 )
 
 
+def hashed(data: Any) -> str:
+    """The hash of an answer, as `Stood` names it."""
+    return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def tips(connection: Any, repo_id: UUID, now: datetime) -> dict[str, str]:
     """The proven tips of the repository's listed branches (module docstring); a branch without one is left out."""
     since = now - timedelta(seconds=RECONCILED_S)
@@ -163,7 +168,7 @@ class Standing:
         paths = (f"/repos/{repo}", f"/repos/{repo}/rules/branches/{base}")
         with self._lock:
             return frozenset(
-                (key, hashlib.sha256(json.dumps(kept[1][0], sort_keys=True, default=str).encode()).hexdigest())
+                (key, hashed(kept[1][0]))
                 for key, kept in self._answers.items()
                 if key[0].partition(":")[2] in paths and now - kept[1][1] < timedelta(seconds=STANDS_S)
             )
@@ -179,6 +184,13 @@ class Standing:
         with self._lock:
             self._answers.clear()
             self._first.clear()
+
+
+def whole(stood: Stood, repo: str, base: str) -> bool:
+    """Whether `stood` holds both an answer about the repository and one about the rules of its branch `base`: a change
+    said during a build drops the answers it read before, and the ones it read after say nothing of those."""
+    paths = {key[0].partition(":")[2] for key, _hash in stood}
+    return paths == {f"/repos/{repo}", f"/repos/{repo}/rules/branches/{base}"}
 
 
 STANDING = Standing()

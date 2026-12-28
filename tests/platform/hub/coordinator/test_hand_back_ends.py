@@ -12,7 +12,6 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub import features
 from agent_hub.coordinator import machine, store, texts
 from agent_hub.db.pool import transaction
 from agent_hub.openpulls import store as openpulls
@@ -50,10 +49,7 @@ __all__ = ["core_org"]
 MINUTE = timedelta(minutes=1)
 
 
-@pytest.fixture
-def switches() -> features.Switches | None:
-    """Every feature on, `hub_leads_pulls` too (`tests/platform/feature_switches.py`)."""
-    return None
+pytestmark = pytest.mark.usefixtures("leads")
 
 
 def _order(ops: Ops, task: str) -> dict[str, Any]:
@@ -102,6 +98,18 @@ def test_a_hand_back_nobody_works_on_is_ordered_again_without_an_end(ops: Ops, c
         assert texts.AGAIN in job["text"]
         assert texts.HAND_BACK_STEP_AGAIN in job["text"]
         _taken(ops, task, session, at)
+
+
+def test_a_hand_back_of_before_the_hub_led_leads_once_it_comes_again(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #3398. Red before: it kept the text of a hub that does not lead."""
+    core_org(ops.scene.org)
+    task, _session_id, at = _handed(ops, "not_core")
+    driver = _driver(ops, task)
+    driver[store.OTHERS][KEY]["order"].pop("leads", None)
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(driver), task)
+    _sweep(ops, at + 16 * MINUTE)
+    order = _order(ops, task)
+    assert (order["reoffered"], order["leads"]) == (1, True)
 
 
 def test_a_hand_back_somebody_works_on_is_not_ordered_again(ops: Ops, core_org: CoreOrg) -> None:

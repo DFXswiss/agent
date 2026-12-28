@@ -13,17 +13,18 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
-from agent_runner.model import gateways, hosted, ordered, orders
+from agent_runner.model import access, gateways, hosted, ordered, orders
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.profiles import state as profiles
 
 from ..sessions.kit import ORG, OWNER, desired, session_id
 from .fallback_kit import ENTRY_A, LISTED, FKit, on_entry
 from .kit import TOKEN
+from .test_admin_private import LOGIN, RECORD, _org_records
 from .test_operator import token
 from .test_orders import case, give, secret
 
@@ -128,6 +129,34 @@ def test_any_other_session_is_refused_a_subscription_that_does_not_serve_its_org
         ]
         assert found.pool.bindings == {}
         assert found.credentials() == []
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("profile", [ORCHESTRATOR, None], ids=["hosted", "ordinary"])
+def test_the_hosted_orchestrator_is_served_on_the_second_programs_record_of_its_owners_organization(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: dict[str, Any] | None
+) -> None:
+    """The same check for the second program: an order names a record of an organization of the owner, which this device
+    opens with that organization's key - for the hosted orchestrator only; every other session of the private
+    organization is refused the record."""
+    asked = _org_records(monkeypatch, {POOL_ORG: RECORD})
+    monkeypatch.setattr(access, "own_body", lambda _env, _desired, kind, found, family: {"secret": found.secret})
+    order = orders.Order(seq=2, kind="subscription", source=orders.SHARED, subscription_id=RECORD)
+
+    async def body(found: FKit) -> None:
+        await setup(found, profile)
+        env, item = found.kit.session_env, desired()
+        if profile is None:
+            with pytest.raises(ordered.Refused) as refused:
+                await ordered._program_org(env, item, order, cast(Any, None), "openai")
+            assert refused.value.reason == orders.UNREADABLE
+            assert asked == [ORG]
+            return
+        resolved = await ordered._program_org(env, item, order, cast(Any, None), "openai")
+        assert (resolved.stamp.owner_id, resolved.stamp.record) == (POOL_ORG, RECORD)
+        assert resolved.credential == {"secret": LOGIN["token"]}
+        assert asked == [ORG, OTHER_ORG, POOL_ORG]  # its own organization, then the owner's by their IDs
 
     case(store_dsn, tmp_path, body)
 

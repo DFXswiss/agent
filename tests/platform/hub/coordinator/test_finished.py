@@ -12,7 +12,6 @@ from typing import Any, cast
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub import features
 from agent_hub.coordinator import machine
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -44,10 +43,7 @@ KEPT = {name: value for name, value in PASSING.items() if name not in ("head_key
 """The facts of a head on which every condition holds, as a build of the hub keeps them."""
 
 
-@pytest.fixture
-def switches() -> features.Switches | None:
-    """Every feature on, `hub_leads_pulls` too (`tests/platform/feature_switches.py`)."""
-    return None
+pytestmark = pytest.mark.usefixtures("leads")
 
 
 @pytest.fixture(autouse=True)
@@ -283,6 +279,18 @@ def test_migrations_nobody_judged_are_no_defect_of_the_branch(ops: Ops, unread: 
     task, _session_id, _repo = finished(ops, migration_files=True, **unread)
     assert _sweep(ops, _now(ops)) == 0
     assert _state(ops, task).wait_reason == "merge_pending"
+
+
+def test_reviews_the_hub_could_not_read_are_no_request_for_changes(ops: Ops) -> None:
+    """Review 2 of #3371. Red before: the job `changes_requested` at once, though nobody had requested any."""
+    task, _session_id, repo = finished(ops, changes_requested=True, changes_unread=True)
+    assert _sweep(ops, _now(ops)) == 0
+    assert _state(ops, task).wait_reason == "merge_pending"
+    build(ops, repo, changes_requested=True, changes_by=[11])
+    assert _sweep(ops, _now(ops) + MINUTE) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.reason, order.requests) == ("changes_requested", (11,))
 
 
 def test_a_merge_order_of_a_person_makes_the_merge_the_hubs_own(ops: Ops) -> None:

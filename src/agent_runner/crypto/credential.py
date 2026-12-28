@@ -16,6 +16,7 @@ from agent_runner.crypto import fields, signed
 from agent_runner.crypto.encoding import require_int
 from agent_runner.crypto.errors import fail
 from agent_runner.crypto.kdf import LABEL_CREDENTIAL_SIG, SALT_BYTES, credential_key
+from agent_runner.subscription_kinds import API_KEY_KINDS, SUBSCRIPTION_KINDS
 
 VERSION = 1
 ALG = "A256GCM-HKDF"
@@ -31,25 +32,23 @@ ORCHESTRATOR_KINDS = frozenset(
 """The four documents of the mission of a user's orchestrators, records of the user's own words that every
 orchestrator of the user shares (04-crypto.md section 4.4). No device reads or caches them and no session of a task
 does: only the user, the user's own agents and the user's hosted orchestrator."""
-KINDS = ORCHESTRATOR_KINDS | frozenset(
-    {
+KINDS = (
+    ORCHESTRATOR_KINDS
+    | SUBSCRIPTION_KINDS
+    | API_KEY_KINDS
+    | {
         "github",
-        "anthropic_api_key",
-        "claude_subscription",
         "mailbox",
         "dfx_debug",
         "personal_rules",
         "kas",
         "cloudflare_pages",
         "telegram_bot",
-        "openai_api_key",
-        "openai_subscription",
     }
 )
-"""The record kinds sealed under the owner's `CK`. The API key and the subscription login of the second agent program's
-provider family (`openai_api_key`, `openai_subscription`) are records of this list like the first program's
-(`anthropic_api_key`, `claude_subscription`): the owner decision of 2026-12-14 recorded in ADR-1027 and ADR-538 - the
-second program's credentials are handled exactly like the first program's, so the same devices read them."""
+"""The record kinds sealed under the owner's `CK`. The subscription login and the API key of every provider come from
+the registry of the subscription kinds (ADR-3383), so the same devices read the records of each provider (ADR-1027,
+ADR-538)."""
 MAX_CT_BYTES = 1024 * 1024
 """No own limit in the specification; bounded by the signed request body limit of 03-api.md section 1."""
 

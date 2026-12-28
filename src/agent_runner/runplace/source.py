@@ -26,7 +26,9 @@ follows the answer. One path for every placement, also one on this device itself
    next answer names the new attempt; one `lost` after its start ends the run `error` with `vm_lost` - it never runs
    twice. A hub that refuses the ask or answers a closed ticket, as one that places no runs any more (its switch went
    off), says nothing about the attempt: the run fails retryable while its command cannot have started, and ends
-   `vm_lost` as well once the target may hold the whole workspace (`_Follow.begun`).
+   `vm_lost` as well once the target may hold the whole workspace (`_Follow.begun`). So does one whose started attempt
+   the hub's switch ended when the hub places runs again by the next ask (`SWITCHED_OFF`); every other cancellation
+   ends the run `cancelled`.
 4. **Result** (`_result`): over `result` in the role `source`; the result's signature is checked against the target's
    key from the verified logs and it is opened with this device's own key, then `T` lets the target drop its copy. A
    result the hub answers `result_expired` (older than it keeps it open) ends the run `result_lost`; every other wait
@@ -90,9 +92,17 @@ MAY_HAVE_RUN = (
 """The output of a run lost that way, which has none of its target."""
 
 
+SWITCHED_OFF = "switched_off"
+"""The hub's reason of an attempt its switch `placed_test_runs` ended (`agent_hub.runplace.jobs.REASON`)."""
+
+
 class Unanswered(OperationFailed):
     """The hub answers this ticket no more and says nothing about its attempt: it refused the ask, or closed the
     ticket."""
+
+
+class Unstarted(OperationFailed):
+    """The run failed on a word that no attempt of its ticket started its command (`Source.unstarted`)."""
 
 
 def new_ticket() -> str:
@@ -179,6 +189,18 @@ class Source:
     """Called with the run ID and the attempt once the hub placed it (the run's row keeps it for a restart)."""
     keep_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     """The real wait between two asks that keep the ticket while the workspace streams (`_keep_ticket`)."""
+    unstarted: bool = False
+    """Of a `run` that raised: its command is proven never to have started. The whole list of proofs, everything else is
+    none:
+
+    - the newest attempt never got the last record of the workspace, without which no target starts, and the hub never
+      called it `running` or `ended` (`_Follow.begun`); the ones before it never started, or the hub had not placed the
+      run again;
+    - the hub ended the ticket itself (`impossible`), which it does only without an attempt that started;
+    - the target joined the stream for a workspace that is gone here, so it still waited for it (`GONE`).
+
+    An operation another start carries (`duplicate`) is none, nor is a wait that ran out after the workspace was sent:
+    the hub may answer `unplaced` while it cannot look at the attempt."""
 
     async def run(
         self,
@@ -208,7 +230,7 @@ class Source:
             **start_of(order.session_id, order.operation_id, ticket or new_ticket(), order.cpus, order.declared),
             **({} if order.model is None else {"model": dict(order.model)}),
         }
-        follow = _Follow(begun=begun)
+        follow, self.unstarted = _Follow(begun=begun), False
         try:
             ended = await self._placed_run(run_id, order, exported, body, follow, stopped=stopped, record=record)
         except BaseException as error:
@@ -221,6 +243,7 @@ class Source:
                 self.log(f"runner.runplace unanswered run_id={run_id}")
                 return _lost()  # as an attempt the hub answers `lost`: a retry would run the command a second time
             if follow.held is None or not isinstance(error, OperationFailed):
+                self.unstarted = isinstance(error, Unstarted) or not follow.begun
                 raise
             ended = follow.held
         if follow.held is None:
@@ -296,6 +319,7 @@ class Source:
         placement, target = str(answer["placement_id"]), str(answer["device_id"])
         state = str(answer["placement_state"])
         if answer.get("duplicate"):
+            follow.begun = True  # under the other start's ticket
             raise OperationFailed("upstream_error", message=CARRIED if state in LIVE else STARTED)
         if placement not in follow.known:
             if follow.known:  # the hub places a run again only after an attempt that never started
@@ -327,10 +351,11 @@ class Source:
                     self.log(f"runner.runplace result_lost placement_id={placement}")
                 return _ended("error", "result_lost")
             return result
-        if state == "lost":
+        if state == "lost" or (state == "cancelled" and answer.get("reason") == SWITCHED_OFF):
+            # switched off: nobody cancelled this run, and the hub places runs again meanwhile
             self.log(f"runner.runplace lost placement_id={placement} device_id={target}")
             return _lost()
-        if state == "cancelled":
+        if state == "cancelled":  # after its start: an attempt cancelled before it is answered as a closed ticket
             return _ended("cancelled", "cancelled")
         await self.sleep(self.follow_poll if state == "running" else self.poll)
         return None
@@ -499,7 +524,7 @@ class Source:
         except stream.StreamBroken as broken:
             self.log(f"runner.runplace workspace_gone placement_id={placement} cause={broken}")
             return
-        raise OperationFailed("upstream_error", retryable=True, message=GONE)
+        raise Unstarted("upstream_error", retryable=True, message=GONE)
 
     async def _result(
         self,
@@ -636,14 +661,14 @@ def _measure(path: Path) -> tuple[int, str]:
     return size, b64u_encode(hasher.digest())
 
 
-def _impossible(answer: Mapping[str, Any]) -> OperationFailed:
+def _impossible(answer: Mapping[str, Any]) -> Unstarted:
     """The run's failure for the hub's end of its ticket (`impossible`), with the hub's message: retryable after a
     wait the hub bounded (`wait`), not for a size no device can ever hold. A model access the hub refuses (`model`,
     ADR-2970) is a fault of the parameters."""
     if answer.get("reason") == "model":
-        return OperationFailed("params_invalid", message=str(answer.get("message") or "The model access was refused."))
+        return Unstarted("params_invalid", message=str(answer.get("message") or "The model access was refused."))
     waited = answer.get("reason") == "wait"
-    return OperationFailed(
+    return Unstarted(
         "workvm_unavailable",
         retryable=waited,
         retry_after=60 if waited else None,

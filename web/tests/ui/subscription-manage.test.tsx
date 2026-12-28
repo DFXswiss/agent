@@ -4,6 +4,7 @@
 // in the address, and its rows are the same cards with the same actions and forms. The dialogs themselves are the
 // subject of `subscription-logins.test.tsx`.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { Profiler } from 'react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
@@ -49,11 +50,11 @@ async function seed(hub: SubHub) {
   await hub.add(id(11), body(), { owner: ORG });
 }
 
-async function page(path: string, fill: (hub: SubHub) => Promise<void> = seed) {
+async function page(path: string, fill: (hub: SubHub) => Promise<void> = seed, pages = PAGES) {
   const { t, hub } = await world();
   await fill(hub);
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
-  const mounted = mount(t, PAGES, path);
+  const mounted = mount(t, pages, path);
   return { t, hub, ...mounted };
 }
 
@@ -365,6 +366,184 @@ describe('Manage subscriptions: while the list is read', () => {
     expect(screen.queryByTestId('submanage.failed')).toBeNull();
     await counted(2);
     expect(figure('logged_in')).toHaveTextContent(/2$/);
+  });
+
+  /** A further subscription of either provider as the row `id(0)`, beside one of the first provider, `id(1)`. */
+  const further = (provider: string) => async (hub: SubHub) => {
+    const login = { token: 'not-real', kind: 'oauth_login', name: 'Open', email: 'open@example.com' };
+    await hub.add(id(0), provider === 'claude' ? body({ name: 'Open' }) : login, {
+      ...(provider === 'openai' && { kind: 'openai_subscription' }),
+    });
+    await hub.add(id(1), body({ name: 'Beside' }));
+  };
+  const PROVIDERS = [{ provider: 'claude' }, { provider: 'openai' }];
+
+  it.each([
+    { provider: 'claude', path: PAGES[0]!.path, count: 'submanage.overview.figure.all', none: 'Subscriptions–' },
+    { provider: 'openai', path: PAGES[0]!.path, count: 'submanage.overview.figure.all', none: 'Subscriptions–' },
+    { provider: 'claude', path: PAGES[1]!.path, count: 'submanage.all.count', none: null },
+    { provider: 'openai', path: PAGES[1]!.path, count: 'submanage.all.count', none: null },
+  ])('names no number from the first render of a new read on ($provider, $path)', async (view) => {
+    // what each render of the page has put into the document
+    let seen: (string | null)[] = [];
+    const number = () => screen.queryByTestId(view.count)?.textContent ?? null;
+    const watched = PAGES.map(({ path, element }) => ({
+      path,
+      element: (
+        <Profiler id={path} onRender={() => seen.push(number())}>
+          {element}
+        </Profiler>
+      ),
+    }));
+    const fill = async (hub: SubHub) => {
+      await further(view.provider)(hub);
+      hub.failGet.set(id(0), new HubError('unavailable', 503));
+    };
+    const { t, hub } = await page(view.path, fill, watched);
+    await waitFor(() => expect(number()).toMatch(/2/));
+    const { until, release } = late();
+    t.client.on(OWN_LIST, () => until.then(() => hub.list()));
+    const retry = await screen.findByTestId('submanage.retry');
+    seen = [];
+    fireEvent.click(retry);
+    expect(await screen.findByTestId('submanage.loading')).toBeVisible();
+    expect(new Set(seen)).toEqual(new Set([view.none]));
+    hub.failGet.clear();
+    release();
+    await waitFor(() => expect(number()).toMatch(/2/));
+  });
+
+  it.each(PROVIDERS)(
+    'keeps the form "Use" and its choices when the record cannot be read again ($provider)',
+    async ({ provider }) => {
+      const { t, hub } = await page('/subscriptions/manage', further(provider));
+      await screen.findByTestId('submanage.list');
+      await counted(2);
+      const card = choose(0, 'use');
+      fireEvent.click(card.getByTestId('subuse.shared'));
+      fireEvent.click(card.getByTestId(`subuse.org.${t.org}`));
+      const chosen = () => {
+        expect(card.getByTestId('subuse.shared')).toBeChecked();
+        expect(card.getByTestId(`subuse.org.${t.org}`)).toBeChecked();
+      };
+      chosen();
+      hub.failGet.set(id(0), new HubError('unavailable', 503));
+      fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
+      await waitFor(() => expect(card.getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/));
+      chosen();
+      hub.failGet.clear();
+      fireEvent.click(await screen.findByTestId('submanage.retry'));
+      await counted(2);
+      await waitFor(() => expect(card.getByTestId('subcard.state')).toHaveTextContent(/^Logged in$/));
+      chosen();
+      fireEvent.click(card.getByTestId('subcard.use.close'));
+      expect(card.getByTestId('subcard.actions')).toBeVisible();
+    },
+  );
+
+  /** Another device writes the record of the row `id(0)` anew with this use. */
+  const elsewhere = (hub: SubHub, ...orgs: string[]) =>
+    hub.add(id(0), body({ name: 'Open', ...(orgs.length > 0 && { use: { pool: false, orgs } }) }));
+  const useOf = async (hub: SubHub) => (await hub.opened(id(0))).use;
+
+  it.each([
+    { what: 'withdrawn', before: [ORG], now: [] },
+    { what: 'added', before: [], now: [ORG] },
+  ])('keeps a release another device has $what while "Use" was open', async ({ before, now }) => {
+    const { t, hub } = await page('/subscriptions/manage', async (hub) => {
+      await elsewhere(hub, ...before);
+      await hub.add(id(1), body({ name: 'Beside' }));
+    });
+    await counted(2);
+    const card = choose(0, 'use');
+    if (before.length === 0) fireEvent.click(card.getByTestId('subuse.shared'));
+    fireEvent.click(card.getByTestId(`subuse.org.${t.org}`));
+    await elsewhere(hub, ...now);
+    fireEvent.click(card.getByTestId('subuse.save'));
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
+    expect(await useOf(hub)).toEqual({ pool: false, orgs: [...now, t.org].sort() });
+    // the form shows what the record holds now
+    expect(card.getByTestId(`subuse.org.${t.org}`)).toBeChecked();
+    if (now.length > 0) expect(card.getByTestId(`subuse.org.${ORG}`)).toBeChecked();
+    else expect(card.queryByTestId(`subuse.org.${ORG}`)).toBeNull();
+  });
+
+  it('refuses "only measure" when another device released the subscription further, and shows it', async () => {
+    const { t, hub } = await page('/subscriptions/manage', async (hub) => {
+      await elsewhere(hub, ORG);
+      await hub.add(id(1), body({ name: 'Beside' }));
+    });
+    await counted(2);
+    const card = choose(0, 'use');
+    fireEvent.click(card.getByTestId('subuse.measure'));
+    await elsewhere(hub, ORG, t.org);
+    fireEvent.click(card.getByTestId('subuse.save'));
+    const failed = await card.findByTestId('subuse.failed');
+    expect(failed).toHaveAttribute('data-code', 'use_changed');
+    expect(failed).toHaveTextContent('The use was changed elsewhere meanwhile');
+    expect(hub.puts).toEqual([]);
+    expect(card.getByTestId('subuse.shared')).toBeChecked();
+    for (const org of [ORG, t.org]) expect(card.getByTestId(`subuse.org.${org}`)).toBeChecked();
+    // chosen again with the current use in sight, it is written
+    fireEvent.click(card.getByTestId('subuse.measure'));
+    fireEvent.click(card.getByTestId('subuse.save'));
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
+    expect(await useOf(hub)).toBeUndefined();
+  });
+
+  it("writes the use of the second provider's onto its record as another device left it", async () => {
+    const { t, hub } = await page('/subscriptions/manage', further('openai'));
+    await counted(2);
+    const card = choose(0, 'use');
+    fireEvent.click(card.getByTestId('subuse.shared'));
+    fireEvent.click(card.getByTestId(`subuse.org.${t.org}`));
+    const login = { token: 'not-real', kind: 'oauth_login', name: 'Renamed', email: 'open@example.com' };
+    await hub.add(id(0), login, { kind: 'openai_subscription' });
+    fireEvent.click(card.getByTestId('subuse.save'));
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
+    expect(card.getByTestId(`subuse.org.${t.org}`)).toBeChecked();
+    const use = { pool: false, orgs: [t.org] };
+    expect(hub.puts.map((put) => put.body.use)).toEqual([use]);
+    expect(await hub.opened(id(0))).toEqual({ ...login, use });
+  });
+
+  it.each(PROVIDERS)('says on the card that a use was not saved, its form closed ($provider)', async ({ provider }) => {
+    const { hub } = await page('/subscriptions/manage', further(provider));
+    await counted(2);
+    const card = choose(0, 'use');
+    const { until, release } = late();
+    hub.heldGet.set(id(0), until);
+    hub.failPut = [new HubError('forbidden', 403)];
+    fireEvent.click(card.getByTestId('subuse.save'));
+    fireEvent.click(card.getByTestId('subcard.use.close'));
+    choose(0, 'edit');
+    fireEvent.change(card.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+    release();
+    const failed = await card.findByTestId('subcard.failed');
+    expect(failed).toHaveAttribute('data-code', 'forbidden');
+    expect(failed).toHaveTextContent(/^The use was not saved: /);
+    // the later form stays as it is, and the next save of the use takes the failure away
+    expect(card.getByTestId('subcard.name')).toHaveValue('Half typed');
+    fireEvent.click(card.getByTestId('subcard.cancel'));
+    choose(0, 'use');
+    fireEvent.click(card.getByTestId('subuse.save'));
+    expect(card.queryByTestId('subcard.failed')).toBeNull();
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
+    expect(card.queryByTestId('subcard.failed')).toBeNull();
+  });
+
+  it.each(PROVIDERS)('keeps an open card in the filtered full list ($provider)', async ({ provider }) => {
+    const { hub } = await page('/subscriptions/manage/all?state=logged_in&use=measure', further(provider));
+    await waitFor(() => expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^2 of 2 entries$/));
+    const open = choose(0, 'edit');
+    fireEvent.change(open.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+    // without its record neither its state nor its use is known
+    hub.failGet.set(id(0), new HubError('unavailable', 503));
+    fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
+    await waitFor(() => expect(open.getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/));
+    expect(open.getByTestId('subcard.name')).toHaveValue('Half typed');
+    fireEvent.click(open.getByTestId('subcard.cancel'));
+    await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(1)]));
   });
 
   it('shows an own login that does not verify as "Not verifiable", also while the hub names its need', async () => {

@@ -37,6 +37,7 @@
 // - `reopenTodo`: `POST …/todos/{todo}/reopen {}` - a done or dropped to-do open again, a person only.
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
+import { countedTotal } from '../org/pages';
 import type { PullRef } from '../pulls/address';
 import { isRecord } from '../registry';
 import { postEvent } from '../tasks/org-events';
@@ -286,6 +287,8 @@ export interface TodoPage {
   readonly rows: readonly TodoRow[];
   /** The position the next page starts after (`next_after`), null at the end. */
   readonly nextAfter: number | null;
+  /** The to-dos of the task over all pages as the hub counts them (`total`); null when it names none. */
+  readonly total: number | null;
   /** The task's count of open to-dos the hub keeps, of every page. */
   readonly openTodos: number;
 }
@@ -305,15 +308,20 @@ const isReviewRuns = (value: unknown): value is Readonly<Record<string, 1 | 2>> 
   Object.entries(value).every(([record, run]) => isUuid(record) && (run === 1 || run === 2));
 
 /** One page of the to-dos of the task `task` of the workgroup `wg`, by position, after the position `after` (null: the
- *  first page; module comment). */
+ *  first page), at most `limit` of them (the hub's page when not given; module comment). */
 export async function readTaskTodos(
   context: Client,
   org: string,
   wg: string,
   task: string,
   after: number | null,
+  limit?: number,
 ): Promise<TodoPage> {
-  const answer = await context.client.request('GET', `${todosPath(task)}${after === null ? '' : `?after=${after}`}`);
+  const params = new URLSearchParams();
+  if (after !== null) params.set('after', String(after));
+  if (limit !== undefined) params.set('limit', String(limit));
+  const query = params.toString();
+  const answer = await context.client.request('GET', `${todosPath(task)}${query === '' ? '' : `?${query}`}`);
   if (!isRecord(answer) || !Array.isArray(answer.todos) || answer.todos.length > PAGE) return invalid();
   if (!answer.todos.every(isTodo) || answer.todos.some((todo) => todo.task_id !== task)) return invalid();
   const next = answer.next_after;
@@ -334,6 +342,7 @@ export async function readTaskTodos(
     rows: todos.map((todo) => ({ todo, text: texts.get(todo.id) ?? null, ...runOf(todo) })),
     nextAfter: next as number | null,
     openTodos: answer.open_todos,
+    total: countedTotal(answer.total),
   };
 }
 

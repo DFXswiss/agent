@@ -35,7 +35,7 @@ def test_the_reviewer_and_the_model_picker_of_a_private_organization_answer_with
     keys: Keys, alone: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1907: the private organization of an admin holds no record of its own, so its reviewer and its model picker
-    read the organization's (`shared.ADMIN_FURTHER`, `choice._further_record`) - without a primary one, with 180
+    read the organization's (`shared.ADMIN_FURTHER`, `choice._family_pool`) - without a primary one, with 180
     candidates (the most the volume bound serves) and with every record, which the bound withholds after counting."""
     _accepted(monkeypatch, accepted=True)
     _obeying(keys, RUNTIME, PROGRAM_RECORDS)
@@ -73,7 +73,11 @@ def test_the_reviewer_and_the_model_picker_of_a_private_organization_answer_with
     assert found[2 * TRIES :] == [False] * TRIES
     # no release of the first program and 180 records: exactly the bound
     with migrated_db.admin() as admin:
-        admin.execute("DELETE FROM hub.subscription_use WHERE orgs ? %s", (org,))
+        admin.execute(
+            "DELETE FROM hub.subscription_use u USING hub.credential c WHERE c.id = u.credential_id AND u.orgs ? %s"
+            " AND c.kind = 'claude_subscription'",
+            (org,),
+        )
         admin.execute(
             "DELETE FROM hub.credential WHERE id IN (SELECT id FROM hub.credential WHERE owner_id = %s"
             " AND kind = 'openai_subscription' AND id <> %s LIMIT %s)",

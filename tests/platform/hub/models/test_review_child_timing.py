@@ -43,7 +43,7 @@ from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
+from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, _desk, _obeying, _pooled
 from tests.platform.hub.models.test_program_limits import _pinned, _record
 from tests.platform.hub.models.test_program_limits_timing import SEEDED, _estate, _plan
 from tests.platform.hub.orgs.support import new_id
@@ -191,7 +191,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
     desk = _desk(keys)
     _pooled(keys)
     _obeying(keys, CAPACITY_MOVE, RUNTIME)
-    task, session = desk.started()
+    task, session = desk.started(program=CLAUDE_LOGIN)  # a review of its own program is one of a first-program task
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER)

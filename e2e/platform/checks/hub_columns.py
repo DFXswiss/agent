@@ -457,7 +457,7 @@ session_transition: tasks | session_id:uuid seq:number state:code reason:code at
 session_release: tasks | session_id:uuid seq:number kind:code at:time requested_at:time target:uuid cut:flag
   event_id:uuid need_mib:number@metrics outcome:code closed_at:time
 session_access: tasks | session_id:uuid seq:number kind:code source:code key:code wait:json cause:json applied:flag
-  decided_at:time placed_at:time
+  decided_at:time placed_at:time crossed:flag
 access_decision: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid trigger:code kind:code
   source:code chosen:code wait:json reason:code candidates:json applied:flag decided_at:time
 access_observation: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid access_key:code
@@ -1105,6 +1105,7 @@ vm_image_build: operations | id:uuid kind:code source_commit:code task_id:uuid c
 vm_image_executor: operations | executor_id:uuid verified_at:time
 wg_agent_default: tasks | wg_id:uuid org_id:uuid agent_program:code provider_family:code access_kind:code model_id:word
   set_by:uuid set_at:time
+wg_hub_leads: modes | wg_id:uuid org_id:uuid enabled:flag set_by:uuid set_at:time
 wg_merge_constraints: corepulls | wg_id:uuid org_id:uuid scope_seq:number event_id:uuid passed_verdicts:number
   verdict_profile:code checks_green:flag github_approvals:number separate_duties:flag protected_branches:clear
   published_kind:code published_by:uuid published_at:time disputed_at:time

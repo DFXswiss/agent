@@ -117,6 +117,8 @@ class Scene:
     """The hub takes the renewal of a first-program primary login."""
     central: bool = True
     """This device is a central executor."""
+    named: bool = True
+    """The hub names this device for the owner in `quota_poll_owners`."""
     first: SubscriptionPoller = field(init=False)
     further: FurtherPoller = field(init=False)
     renewing: program_renewal.ProgramRenewer = field(init=False)
@@ -146,10 +148,16 @@ class Scene:
     def primary(self) -> bool:
         return is_primary(self.kind, self.owner)
 
-    def store_login(self, body: dict[str, object], version: int) -> None:
+    def store_login(self, body: dict[str, object], version: int, *, epoch: int = 1) -> None:
         """The hub stores another login under the ID of the record."""
         self.hub.add(
-            body, owner=self.owner, kind=self.record_kind, primary=self.primary, version=version, record_id=self.id
+            body,
+            owner=self.owner,
+            kind=self.record_kind,
+            primary=self.primary,
+            version=version,
+            epoch=epoch,
+            record_id=self.id,
         )
 
     async def notice(self) -> None:
@@ -161,7 +169,7 @@ class Scene:
 
     async def tick(self, at: float) -> None:
         section = {"api": self.api, **({"primary_renewal": True} if self.takes else {})}
-        desired = {"quota_poll_owners": [self.owner], "subscriptions": section}
+        desired = {"quota_poll_owners": [self.owner] if self.named else [], "subscriptions": section}
         if self.kind == PRIMARY:
             await self.first.tick(desired, at)
             return
@@ -203,7 +211,7 @@ PASSING = pytest.mark.parametrize(
 
 
 def is_primary(kind: str, owner: str) -> bool:
-    """A person holds one record of the second program, the primary one."""
+    """Of the second program these tests give a person the primary record alone."""
     return kind == PRIMARY or (kind == PROGRAM_KIND and owner == ALICE)
 
 
@@ -359,6 +367,32 @@ def test_a_newer_login_that_wins_over_a_refused_renewal_is_not_reported(store_ds
         assert await scene.causes() == []
         assert (True, None) in await scene.items()
         assert need.unmeasurable(scene.env.context) == []
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_new_login_that_does_not_open_is_not_judged_by_the_one_before(store_dsn: str, kind: str, owner: str) -> None:
+    """A login without a refresh token ends soon, and a new one is stored under a key this device does not hold. The end
+    of the old one is no need of the new one: the hub would count it for that (`agent_hub.models.access.LOGIN_CAUSES`)
+    and cross from an own login to the organization's subscriptions without a consent."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        ends = {**login_of(kind, "0"), "expires_at": time_text(NOW + 3600)}
+        del ends["refresh_token"]
+        scene.store_login(ends, 2)
+        if kind == PRIMARY:
+            await scene.notice()
+        await scene.tick(NOW)
+        assert await scene.causes() == ["token_expiring"]
+        before = await scene.items()
+        scene.store_login(login_of(kind, "new"), 3, epoch=2)
+        if kind == PRIMARY:
+            await scene.notice()
+        for at in range(int(NOW + POLL_S), int(NOW + 7200), 300):
+            await scene.tick(float(at))
+        assert await scene.items() == before
 
     run(store_dsn, kind, owner, body)
 

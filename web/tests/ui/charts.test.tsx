@@ -1,12 +1,13 @@
-// U-WEB-ui-charts: the chart frame (uPlot on wide screens – replaced here, drawn in the browser specs –, sparklines on
-// phones), the media query hook, the sparkline path and a chart with a preview (ADR-091 section 3d).
+// U-WEB-ui-charts: the chart frame (uPlot on wide screens – replaced here, drawn in the browser specs –, below the wide
+// breakpoint the drawing across the card, ADR-3670), the media query hook, the path of the narrow drawing and a chart
+// with a preview (ADR-091 section 3d).
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { Chart } from '../../src/ui/charts/Chart';
 import { DataTable, TABLE_ROWS } from '../../src/ui/charts/DataTable';
 import { fitting, nowValues, pointKind, pointTime, splitAt, stepIndex, topPoints } from '../../src/ui/charts/preview';
-import { Sparkline, sparkAhead, sparkMax, sparkPath } from '../../src/ui/charts/Sparkline';
+import { BOX, Sparkline, sparkAhead, sparkMax, sparkPath } from '../../src/ui/charts/Sparkline';
 import { LIGHT, seriesColor, seriesDash, seriesMark } from '../../src/ui/charts/colors';
 import { PREVIEW_FILL, SERIES_COLORS } from '../../src/ui/charts/types';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -30,6 +31,9 @@ const props = {
 
 const wrap = (node: React.ReactNode) => <I18nProvider value={createI18n('en')}>{node}</I18nProvider>;
 
+/** The row of the narrow drawing that names every line with its value (not the scale rows beside it). */
+const names = () => screen.getByTestId('monitoring.chart.names').textContent;
+
 describe('chart frame', () => {
   it('loads the uPlot chart on wide screens and without matchMedia', async () => {
     render(wrap(<Chart id="cpu" {...props} />));
@@ -48,18 +52,21 @@ describe('chart frame', () => {
     expect(await screen.findByTestId('uplot')).toBeInTheDocument();
     list.matches = false;
     act(() => listener());
-    expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('CPU: 2 c');
+    expect(names()).toBe('CPU: 2 c');
     view.unmount();
     expect(list.removeEventListener).toHaveBeenCalledWith('change', listener);
   });
 });
 
-describe('sparkline', () => {
+/** The x of an index when `count` points stand evenly over the drawing's width. */
+const evenly = (count: number) => (index: number) => (count > 1 ? (index * BOX.width) / (count - 1) : 0);
+
+describe('the narrow drawing', () => {
   it('draws segments, breaks at gaps and scales to the maximum', () => {
-    expect(sparkPath([1, null, 2])).toBe('M0.0 16.0 M120.0 0.0');
-    expect(sparkPath([0, 0])).toBe('M0.0 32.0 L120.0 32.0');
-    expect(sparkPath([5])).toBe('M0.0 0.0');
-    expect(sparkPath([])).toBe('');
+    expect(sparkPath([1, null, 2], 2, BOX, evenly(3))).toBe('M0.0 160.0 M1200.0 0.0');
+    expect(sparkPath([0, 0], 1, BOX, evenly(2))).toBe('M0.0 320.0 L1200.0 320.0');
+    expect(sparkPath([5], 5, BOX, evenly(1))).toBe('M0.0 0.0');
+    expect(sparkPath([], 1, BOX, evenly(0))).toBe('');
   });
 
   it('labels the newest value or none', () => {
@@ -72,13 +79,13 @@ describe('sparkline', () => {
         />,
       ),
     );
-    expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('CPU: no data');
+    expect(names()).toBe('CPU: no data');
   });
 
   it('draws every series on one scale (or up to a fixed top) and labels the newest of each', () => {
     expect(sparkMax([[1, null], [4]])).toBe(4);
     expect(sparkMax([[null], []])).toBe(1);
-    expect(sparkPath([1, 2], 4)).toBe('M0.0 24.0 L120.0 16.0');
+    expect(sparkPath([1, 2], 4, BOX, evenly(2))).toBe('M0.0 240.0 L1200.0 160.0');
     const two = {
       x: [1, 2],
       series: [
@@ -89,12 +96,14 @@ describe('sparkline', () => {
     // with isolated, a point between two gaps is a dot, also the one point of a series of one value
     const alone = { x: [1, 2, 3], series: [{ metric: 'open', values: [null, 4, null] }] };
     const dotted = render(wrap(<Sparkline {...props} data={alone} labels={['Open']} emptyLabel="none" isolated />));
-    const dot = dotted.container.querySelector('[data-part="isolated"]')!;
-    expect([dot.getAttribute('cx'), dot.getAttribute('cy')]).toEqual(['60.0', '0.0']);
+    // at its time on the axis from 1 to 3 s: the middle of the drawing
+    expect(dotted.container.querySelector('[data-part="isolated"]')).toHaveAttribute('d', 'M600.0 0.0 h0.01');
     dotted.unmount();
+    // one point: an axis without a length, the point in the middle and its one time named once
     const single = { x: [1], series: [{ metric: 'open', values: [2] }] };
     const one = render(wrap(<Sparkline {...props} data={single} labels={['Open']} emptyLabel="none" isolated />));
-    expect(one.container.querySelector('[data-part="isolated"]')!.getAttribute('cx')).toBe('0.0');
+    expect(one.container.querySelector('[data-part="isolated"]')).toHaveAttribute('d', 'M600.0 0.0 h0.01');
+    expect(screen.getByTestId('monitoring.chart.scale.times')).toHaveTextContent(/^k1$/);
     one.unmount();
     // without isolated, no dot
     const plain = render(wrap(<Sparkline {...props} data={alone} labels={['Open']} emptyLabel="none" />));
@@ -102,19 +111,21 @@ describe('sparkline', () => {
     plain.unmount();
     const none = { x: [1], series: [{ metric: 'claude', values: [null] }] };
     const empty = render(wrap(<Sparkline {...props} data={none} labels={['Claude']} emptyLabel="none" />));
-    expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Claude: none');
+    expect(names()).toBe('Claude: none');
     empty.unmount();
     const view = render(wrap(<Sparkline {...props} data={two} labels={['Claude', 'ChatGPT']} emptyLabel="none" />));
     const paths = view.container.querySelectorAll('path');
-    expect([...paths].map((path) => path.getAttribute('d'))).toEqual(['M0.0 16.0 L120.0 24.0', 'M0.0 0.0']);
+    expect([...paths].map((path) => path.getAttribute('d'))).toEqual(['M0.0 160.0 L1200.0 240.0', 'M0.0 0.0']);
     expect([...paths].map((path) => path.getAttribute('stroke'))).toEqual([
       seriesColor(LIGHT, 0),
       seriesColor(LIGHT, 1),
     ]);
-    expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Claude: 25 c · ChatGPT: 100 c');
+    expect(names()).toBe('Claude: 25 c · ChatGPT: 100 c');
     view.unmount();
     render(wrap(<Sparkline {...props} data={two} labels={['Claude', 'ChatGPT']} emptyLabel="none" yMax={200} />));
-    expect(document.querySelector('path')!.getAttribute('d')).toBe('M0.0 24.0 L120.0 28.0');
+    expect(document.querySelector('path')!.getAttribute('d')).toBe('M0.0 240.0 L1200.0 280.0');
+    // the scale names the fixed top
+    expect(screen.getByTestId('monitoring.chart.scale.values')).toHaveTextContent('0–200 c');
   });
 
   it('cycles the series colors', () => {
@@ -143,9 +154,7 @@ describe('sparkline', () => {
     const labels = ['A', 'B', 'C'];
     const dashes = () =>
       [...document.querySelectorAll('svg path')].map((path) => path.getAttribute('stroke-dasharray'));
-    const own = render(
-      wrap(<Sparkline {...props} data={lines} labels={labels} emptyLabel="none" palette={palette} fullSpark />),
-    );
+    const own = render(wrap(<Sparkline {...props} data={lines} labels={labels} emptyLabel="none" palette={palette} />));
     expect(dashes()).toEqual([null, null, '8 4']);
     own.unmount();
     // the chart tokens in turn stay as they are
@@ -204,54 +213,48 @@ describe('a chart with a preview', () => {
     expect(fitting(['Preview · long', 'Preview'], 3, measure)).toBe('');
   });
 
-  it('draws the preview in the sparkline of a phone, and marks the foreseen rows of the data table', async () => {
+  it('draws the preview below the wide breakpoint, and marks the foreseen rows of the data table', async () => {
     const list = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
     window.matchMedia = vi.fn(() => list) as never;
     const view = render(wrap(<Chart id="free" {...props} data={data} labels={['A', 'B']} preview={preview} />));
-    // labelled with the value of each line at now (never an older or a foreseen one), and the preview's caption
+    // named with the value of each line at now (never an older or a foreseen one) and the preview's caption; a screen
+    // reader hears them once, with the value range and the time range
     const spark = screen.getByTestId('monitoring.chart.sparkline');
-    expect(spark).toHaveTextContent('A: 50 c · B: 20 c (now) · Preview · long');
-    expect(spark.querySelector('svg')).toHaveAttribute('aria-label', 'A: 50 c · B: 20 c (now) · Preview · long');
-    // one time axis from 1 to 9 s: now (2 s) at 15 of 120; measured solid up to now, foreseen dashed as steps, a dot
-    // where A reaches the top (5 s)
+    expect(names()).toBe('A: 50 c · B: 20 c (now) · Preview · long');
+    expect(spark.querySelector('svg')).toHaveAttribute(
+      'aria-label',
+      'A: 50 c · B: 20 c (now) · Preview · long · 0–100 c · k1 – k9',
+    );
+    // one time axis from 1 to 9 s over 1200: now (2 s) at 150; measured solid up to now, foreseen dashed as steps, a
+    // dot where A reaches the top (5 s)
     expect(sparkAhead(data, preview, 100)).toEqual({
-      now: 15,
-      measured: ['M0.0 19.2 L15.0 16.0', 'M15.0 25.6'],
-      foreseen: ['M15.0 16.0 H60.0 V0.0 H120.0 V0.0', 'M15.0 25.6 H60.0 V12.8 H120.0 V6.4'],
-      dots: [{ x: 60, y: 0, position: 0 }],
+      now: 150,
+      measured: ['M0.0 192.0 L150.0 160.0', 'M150.0 256.0'],
+      foreseen: ['M150.0 160.0 H600.0 V0.0 H1200.0 V0.0', 'M150.0 256.0 H600.0 V128.0 H1200.0 V64.0'],
+      dots: [{ x: 600, y: 0, position: 0 }],
     });
-    // with the preview's axis (-2 to 6 s, now in its middle): now at 60 of 120, whatever the first and last point
+    // with the preview's axis (-2 to 6 s, now in its middle): now at 600 of 1200, whatever the first and last point
     expect(sparkAhead(data, { ...preview, span: [-2, 6] }, 100)).toEqual({
-      now: 60,
-      measured: ['M45.0 19.2 L60.0 16.0', 'M60.0 25.6'],
-      foreseen: ['M60.0 16.0 H105.0 V0.0 H165.0 V0.0', 'M60.0 25.6 H105.0 V12.8 H165.0 V6.4'],
-      dots: [{ x: 105, y: 0, position: 0 }],
+      now: 600,
+      measured: ['M450.0 192.0 L600.0 160.0', 'M600.0 256.0'],
+      foreseen: ['M600.0 160.0 H1050.0 V0.0 H1650.0 V0.0', 'M600.0 256.0 H1050.0 V128.0 H1650.0 V64.0'],
+      dots: [{ x: 1050, y: 0, position: 0 }],
     });
-    const dot = view.container.querySelector('svg circle')!;
-    expect([dot.getAttribute('cx'), dot.getAttribute('cy'), dot.getAttribute('fill')]).toEqual([
-      '60',
-      '0',
-      seriesColor(LIGHT, 0),
-    ]);
     const paths = [...view.container.querySelectorAll('svg path')];
     expect(paths.map((path) => [path.getAttribute('d'), path.getAttribute('data-part')])).toEqual([
-      ['M0.0 19.2 L15.0 16.0', null],
-      ['M15.0 16.0 H60.0 V0.0 H120.0 V0.0', 'preview'],
-      ['M15.0 25.6', null],
-      ['M15.0 25.6 H60.0 V12.8 H120.0 V6.4', 'preview'],
+      ['M0.0 192.0 L150.0 160.0', null],
+      ['M150.0 160.0 H600.0 V0.0 H1200.0 V0.0', 'preview'],
+      ['M150.0 256.0', null],
+      ['M150.0 256.0 H600.0 V128.0 H1200.0 V64.0', 'preview'],
+      // the dot: the round end of a line without a length, which keeps its size in the stretched drawing
+      ['M600 0 h0.01', 'dot'],
     ]);
     expect(paths[1]).toHaveAttribute('stroke-dasharray', '4 3');
+    expect(paths[4]).toHaveAttribute('stroke', seriesColor(LIGHT, 0));
+    for (const path of paths) expect(path).toHaveAttribute('vector-effect', 'non-scaling-stroke');
+    expect(view.container.querySelector('svg circle')).toBeNull();
     expect(view.container.querySelector('svg rect')).toHaveAttribute('fill', PREVIEW_FILL);
-    expect(view.container.querySelector('svg line')).toHaveAttribute('x1', '15');
-    // over the full width (`fullSpark`) the same on finer coordinates: strokes in pixels, the dot a round line end
-    const full = render(
-      wrap(<Sparkline {...props} data={data} labels={['A', 'B']} preview={preview} emptyLabel="none" fullSpark />),
-    ).container;
-    expect(full.querySelector('[data-part="now"]')).toHaveAttribute('x1', '150');
-    expect(full.querySelector('svg circle')).toBeNull();
-    expect(full.querySelector('[data-part="dot"]')).toHaveAttribute('d', 'M600 0 h0.01');
-    for (const path of full.querySelectorAll('svg path'))
-      expect(path).toHaveAttribute('vector-effect', 'non-scaling-stroke');
+    expect(view.container.querySelector('[data-part="now"]')).toHaveAttribute('x1', '150');
     await act(async () => screen.getByTestId('monitoring.chart.table-toggle').click());
     const rows = screen.getAllByTestId('monitoring.chart.table.row');
     expect(rows.map((row) => row.getAttribute('data-kind'))).toEqual(['preview', 'preview', 'now', 'measured']);

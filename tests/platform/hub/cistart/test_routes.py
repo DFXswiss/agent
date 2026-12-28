@@ -40,6 +40,9 @@ from tests.platform.hub.merging.support import (
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
+TAKEN = {"state": "taken", "automatic": False}
+"""The answer to the end of a member's start."""
+
 
 def _refusal(reason: str) -> tuple[int, dict[str, object]]:
     return 409, {"error": "conflict", "detail": {"reason": reason}}
@@ -144,8 +147,8 @@ def test_the_controller_takes_a_start_once(checkpoints: Checkpoints) -> None:
     assert [(item["id"], item["repo"], item["number"], item["checks"]) for item in page["starts"]] == [
         (made["id"], "dfxswiss/agent", 48, ["e2e"])
     ]
-    assert device_end(checkpoints, made["id"], "taken") == (200, {"state": "taken"})
-    assert device_end(checkpoints, made["id"], "taken") == (200, {"state": "taken"})
+    assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
+    assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("ended")
     assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
     events = [row[3]["event"] for row in audit_rows(desk, store.AUDIT)]
@@ -160,7 +163,8 @@ def test_the_controller_refuses_with_its_own_reason(checkpoints: Checkpoints) ->
     reviewed(checkpoints, 49)
     status, made = ask(checkpoints, writer, 49, checks=["nonexistent"])
     assert status == 200, made
-    assert device_end(checkpoints, made["id"], "refused", "unknown_check") == (200, {"state": "refused"})
+    answer = {"state": "refused", "automatic": False}
+    assert device_end(checkpoints, made["id"], "refused", "unknown_check") == (200, answer)
     shown = listed(checkpoints, writer, 49)[1]["starts"][0]
     assert (shown["state"], shown["reason"]) == ("refused", "unknown_check")
     rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
@@ -175,7 +179,7 @@ def test_the_controller_refuses_with_its_own_reason(checkpoints: Checkpoints) ->
 
 def test_an_open_start_no_controller_took_expires(checkpoints: Checkpoints) -> None:
     """After `OPEN_FOR_S` the device no longer reads it, its end is `expired`, and a new start of the head may be
-    asked; the hub changes nothing of the row."""
+    asked; no request writes the row (the job `cistart.ended` does, `test_ended.py`)."""
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
     reviewed(checkpoints, 50)
     status, made = ask(checkpoints, writer, 50)
@@ -195,7 +199,8 @@ def test_an_unknown_start_is_not_found(checkpoints: Checkpoints) -> None:
 
 def test_a_start_whose_head_was_pushed_over_reads_not_the_head(checkpoints: Checkpoints) -> None:
     """The hub decides the head from its own records: the device no longer reads the start, its end is refused with
-    `not_the_head`, the person reads that state, and the row is not rewritten; back at its head it is open again."""
+    `not_the_head`, the person reads that state, and no request writes the row; back at its head before the job
+    `cistart.ended` ended it, it is open again."""
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
     reviewed(checkpoints, 52)
     status, made = ask(checkpoints, writer, 52)
@@ -226,8 +231,8 @@ def test_a_start_whose_pull_request_closed_reads_not_open(checkpoints: Checkpoin
 
 def test_a_start_of_a_repository_read_only_for_the_overview_reads_not_open(checkpoints: Checkpoints) -> None:
     """A repository switched to the overview only (`coordinated` false, ADR-1516 section 2): its start is neither
-    listed to the device nor ended, the person reads `not_open`, and the row stays open; coordinated again, it is open
-    again."""
+    listed to the device nor ended by it, the person reads `not_open`, and no request writes the row; coordinated again
+    before the job `cistart.ended` ended it, it is open again."""
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
     reviewed(checkpoints, 59)
     status, made = ask(checkpoints, writer, 59)
@@ -275,9 +280,9 @@ def test_of_two_devices_of_the_workgroup_only_the_first_end_counts(checkpoints: 
     assert status == 200, made
     for device in (None, other):
         assert [item["id"] for item in device_open(checkpoints, device)[1]["starts"]] == [made["id"]]
-    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, {"state": "taken"})
+    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "taken") == _refusal("ended")
-    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, {"state": "taken"})
+    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, TAKEN)
     rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
     assert [row[3]["event"] for row in rows] == ["requested", "taken"]
 
@@ -297,8 +302,8 @@ def test_the_device_reads_at_most_its_page_of_open_starts(checkpoints: Checkpoin
 
 
 def test_the_hub_s_own_starts_take_only_the_places_the_members_leave(checkpoints: Checkpoints) -> None:
-    """Members' starts are listed first, however many older ones the hub ordered itself. Red on the old state: the
-    oldest came first whoever asked, so a full page of the hub's own starts hid every member's."""
+    """Members' starts are listed first, however many older ones the hub ordered itself. A start of the hub's own takes
+    a place in each list, so both together never pass `DEVICE_SHOWN`, where the runner would cut `automatic`."""
     writer, desk = checkpoints.scene.writer, checkpoints.outbox.desk
     made = []
     for number in range(60, 60 + store.DEVICE_SHOWN + 1):
@@ -310,8 +315,9 @@ def test_the_hub_s_own_starts_take_only_the_places_the_members_leave(checkpoints
     desk.execute("UPDATE hub.ci_start SET actor_id = NULL WHERE id = ANY(%s::uuid[])", own)
     status, page = device_open(checkpoints)
     assert status == 200, page
-    assert [item["id"] for item in page["starts"]] == members
-    assert [item["id"] for item in page["automatic"]] == own[: store.DEVICE_SHOWN - len(members)]
+    shown = own[: (store.DEVICE_SHOWN - len(members)) // 2]
+    assert [item["id"] for item in page["starts"]] == members + shown
+    assert [item["id"] for item in page["automatic"]] == shown
     assert page["cut"] is True
 
 

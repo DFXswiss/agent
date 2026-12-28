@@ -36,15 +36,18 @@ them:
   it twice each time -, and a head gets at most `STATUS_LIMIT` statuses, those that never left the hub not counted:
   GitHub keeps 1000 per commit and context.
 - `review_1`, `review_2`, `fix_review`: the review runs and their fixes the hub orders (today the coordinator's jobs,
-  ADR-1417 section 5); the session or the hub's review runner carries them out.
+  ADR-1417 section 5); the session or the hub's review runner carries them out. No `review_1` for a head that adds
+  nothing to its base (`Assessment.unchanged`), as the coordinator gives none (its wait `no_change_yet`): the status
+  says `NO_CHANGE`, and once the head or the count of its files changed a later pass orders the review.
 - `ci_dispatch`: the light checks of the head after a clean Review 1 (ADR-902), once per head, never for a fork's
   head (its workflow files would run with this repository's secrets) and never for a head of the chain.
 - `ci_recover`: the assessment still reports no light check run (`missing`) `CI_WAIT_SECONDS` after the dispatch was
   carried out: one dispatch more, also when a run of the head was seen before and is gone (cancelled or deleted). A
-  second wait of `CI_WAIT_SECONDS` after the recovery was carried out asks a person (`ask`, `ci_lost`) instead of
+  second wait of `CI_WAIT_SECONDS` after the recovery was carried out records the question `ci_lost` (`ask`) instead of
   dispatching again; a recovery that is recorded but not carried out yet is waited for, never asked about. The same
-  question follows at once when every attempt of the dispatch or of the recovery was lost (`TRIES`).
-  While the hub leads every pull request (`Done.leads`, switch `hub_leads_pulls`) and the records decide, a red head
+  question follows at once when every attempt of the dispatch or of the recovery was lost (`TRIES`). An `ask` is a
+  record alone: no code sends it to a person.
+  While the hub leads the pull request (`Done.leads`, the setting of its workgroup) and the records decide, a red head
   that only the time limit of its light jobs ended (`Assessment.light_timed_out`) gets one `ci_recover` of its own, with
   the detail `reason` = `TIME_LIMIT`, also in a repository whose other retries are a person's (`light.manual_retry`);
   that start is the head's one retry, so a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`.
@@ -71,7 +74,7 @@ them:
   runs is not (`Assessment.heavy_rows_open`, ADR-3478), `fix_checks` with the attempt `HEAVY_ROWS` follows at once and
   without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. While
   nobody judged those rows (`Assessment.heavy_rows_unjudged`), the light checks count as `pending`, so nothing follows.
-  An unreadable light state asks a person (`ask`, `light_unreadable`).
+  An unreadable light state records the question `light_unreadable` (`ask`).
 - None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost` and `ci_rerun` for a repository whose light checks the
   platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own checks of
   `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, and a red check of
@@ -101,10 +104,11 @@ GitHub (`store.AGAIN`); `prflow.live` repeats it only where that can do no harm.
 
 A marked start (`hub_starts`) keeps its plain key, and only one that surely never left the hub - expired without a run,
 `stale` or unsent - gets another attempt, with the same waits and `TRIES`, whether or not `Done.live`: it was not
-carried out (`store.read_done`), so neither `ci_recover` nor the question of `ci_lost` follows it. So does one GitHub
-answered with its rate limit before it accepted any request of it (`store.LIMITED`): no run began. Of one head, open
-cycle and reason at most `LIMITED_TRIES` such starts are repeated, dispatch and recovery together; the next is spent.
-That budget is its own: they use up none of `TRIES`. Any other start that may have reached GitHub is spent as before.
+carried out (`store.read_done`), so no `ci_recover` follows it, and the question `ci_lost` only once `TRIES` of them are
+used up. So does one GitHub answered with its rate limit before it accepted any request of it (`store.LIMITED`): no run
+began. Of one head, open cycle and reason at most `LIMITED_TRIES` such starts are repeated, dispatch and recovery
+together; the next is spent. That budget is its own: they use up none of `TRIES`. Any other start that may have reached
+GitHub is spent as before.
 So every sequence of lost starts ends: with a start, with the recovery after one that is spent, or, once `TRIES` starts
 or recoveries expired or were `stale`, with the question `ci_lost` at once.
 
@@ -130,6 +134,9 @@ CONTEXT = "agent/hub"
 """The commit status context of the hub's explanation."""
 PENDING = "assessment_pending"
 """The explanation of a head without an assessment."""
+NO_CHANGE = "no_change_yet"
+"""The explanation of a head without a Review 1 that adds nothing to its base, the coordinator's name of the same wait
+(`coordinator.machine.NO_CHANGE_YET`)."""
 HEAVY_ROWS = "heavy_test_rows"
 """The explanation of a head whose light checks passed while a heavy run it touches has no row that passed, and the
 attempt of its `fix_checks`."""
@@ -169,8 +176,9 @@ WRITES: frozenset[IntentKind] = frozenset(
 CARRIED: frozenset[IntentKind] = WRITES - {"ready"}
 """The writes `prflow.live` carries out (`live.KINDS`)."""
 TRIES = 24
-"""The most attempts of one write that expired or were `stale` (`Done.lost` without `Done.unsent`): a day of attempts
-that expired. Not for a `status` or a `draft_hold` (module docstring)."""
+"""The most attempts of one write that expired or were `stale`: a day of attempts that expired. Those of `Done.lost`
+that never left the hub (`Done.unsent`) or that GitHub's rate limit refused (`Done.rate_refused`, `LIMITED_TRIES`) are
+not counted. Not for a `status` or a `draft_hold` (module docstring)."""
 RERUN_TRIES = 3
 """As `TRIES` for a re-run, after which the planner orders the fix instead."""
 AGAIN_TRIES = 3
@@ -261,9 +269,17 @@ class Assessment:
     Ready on any path while it lasts (`agent_hub.operations.readying.refusal_of`). It is none of `holds`, which send a
     pull request that left draft back to it; only a Ready of the hub that raced with a new head is taken back while it
     lasts (`agent_hub.prflow.ready._reviewed`)."""
+    unchanged: bool = False
+    """The head adds nothing to its base by the reader's count of its changed files (`coordinator.store.UNCHANGED`), so
+    there is nothing to review yet; False as well while the count of exactly the head is not known."""
     summary_both: bool = True
     """The pull request text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); without one the
     pull request does not leave draft on any path (`agent_hub.operations.readying.refusal_of`), and no merge waits."""
+
+    @property
+    def nothing_to_review(self) -> bool:
+        """No Review 1 stands and the head has no change it could be of."""
+        return self.unchanged and self.review1 in {"missing", "invalid"}
 
     @property
     def review2_holds(self) -> bool:
@@ -331,8 +347,9 @@ class Done:
     """The review records decide (switch `records_decide`): the start of the light checks is planned with the mark
     `RECORDS`, and `dispatched_at` and `recovered` name only the marked dispatches (`store.read_done`)."""
     leads: bool = False
-    """The hub leads every pull request (switch `hub_leads_pulls`): a light run that only its time limit ended is
-    started once more (`TIME_LIMIT`); false, every plan is as before."""
+    """The hub leads the pull requests of the workgroup of the pull request's responsible task (`store.Pull.leads`,
+    `agent_hub.coordinator.hubleads`): a light run that only its time limit ended is started once more (`TIME_LIMIT`);
+    false, every plan is as before."""
     restarted_at: datetime | None = None
     """When that second start of the view's head in the view's open cycle was carried out; None while it was not."""
 
@@ -402,6 +419,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
     reasons: tuple[tuple[bool, str], ...] = (
         (bool(assessment.holds), "held:" + ",".join(sorted(assessment.holds))),
         (view.conflict, "conflict"),
+        (assessment.nothing_to_review, NO_CHANGE),
         (assessment.review1 != "clean", f"review1_{assessment.review1}"),
         (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
         (assessment.heavy_rows_open, HEAVY_ROWS),
@@ -506,7 +524,8 @@ def record_dispatch(
     workflow, such as the canceller's, is none, `store.read_pull`); there is an assessment of exactly that head
     (without one the planner plans nothing either); and the planner's transitions want the dispatch - nothing while the
     assessment holds the pull request or its light checks are anything but `missing`. Otherwise None. `done`, what the
-    hub recorded for the head, lets a pass plan the next start after a lost one (`Done.lost`); a record has none."""
+    hub recorded for the head, lets a pass plan the next start after a lost one (`Done.lost`), or the question `ci_lost`
+    in its place once every attempt was lost, with the key a pass on fresh facts gives it; a record has none."""
     if view.tied or view.state != "open" or view.conflict or view.head_sha != head_sha or view.fork or light_seen:
         return None
     if view.fork is None or assessment is None or assessment.head_sha != head_sha:
@@ -525,7 +544,8 @@ def record_dispatch(
     # marked start the hub carries out, `hub_starts`)
     recorded = Done(records=True) if done is None else done
     _transitions(view, replace(assessment, review1="clean"), step, done=recorded, now=now, want=want)
-    return next((intent for intent in found if intent.kind == "ci_dispatch"), None)
+    # `_light` wants at most one of the two
+    return next((i for i in found if i.kind == "ci_dispatch" or i.detail.get("reason") == "ci_lost"), None)
 
 
 def cycle_attempt(view: View) -> str:
@@ -567,6 +587,8 @@ def _transitions(
 
 
 def _reviews_and_ci(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
+    if assessment.nothing_to_review:
+        return
     if assessment.review1 in {"missing", "invalid"}:
         want("review_1", attempt=assessment.review1)
         return

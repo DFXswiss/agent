@@ -45,7 +45,8 @@ SERVED_MAX = 1000
 that may serve it, so the cut is a guard, never expected; `unattributed_tokens` counts every record)."""
 SERVED = (
     "SELECT u.session_id, u.credential_id, u.owner_id,"
-    " c.is_primary AND c.owner_kind = 'user' AND c.owner_id = u.owner_id, u.org_id, c.kind, min(u.slot), max(u.slot), "
+    " c.is_primary AND c.owner_kind = 'user' AND c.owner_id = u.owner_id, u.org_id, c.kind, c.owner_id,"
+    " min(u.slot), max(u.slot), "
     + ", ".join(f"sum(u.{name})" for name in COUNTS)
     + " FROM hub.subscription_usage u JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.session_id = ANY(%s) GROUP BY u.session_id, u.credential_id, u.owner_id, c.is_primary,"
@@ -54,7 +55,8 @@ SERVED = (
 """The records that served each session with their sums; `org_id` is the session's organization (one per session, so
 the grouping by it splits no record), and `kind` the record's own. `primary` is true for a person's own subscription of
 either program, while the owner at the use holds it, and false for every one an organization holds or held then, as in
-the use per person (`usage.FOREIGN`)."""
+the use per person (`usage.FOREIGN`). The present holder (`c.owner_id`) decides only why an address is missing and is
+never part of the answer: the reader may not know who holds the subscription now."""
 
 
 def figures(values: tuple[Any, ...]) -> dict[str, int]:
@@ -73,10 +75,10 @@ def served(connection: Connection, sessions: Mapping[UUID, Of]) -> dict[UUID, di
     found: dict[UUID, list[dict[str, Any]]] = {session: [] for session in sessions}
     rows = connection.execute(SERVED, (list(sessions),)).fetchall()
     # the address of each record sealed for the session's organization, or why there is none (ADR-1892 section 6c):
-    # three statements for every entry
-    wanted = [addresses.Wanted(row[1], row[2], () if row[4] is None else (str(row[4]),)) for row in rows]
+    # two statements for every entry at once
+    wanted = [addresses.Wanted(row[1], row[2], () if row[4] is None else (str(row[4]),), row[6]) for row in rows]
     for row, address in zip(rows, addresses.annotate(connection, wanted), strict=True):
-        session, record, owner, primary, _org, kind, first, last = row[:8]
+        session, record, owner, primary, _org, kind, _holder, first, last = row[:9]
         found[session].append(
             {
                 "subscription_id": str(record),
@@ -85,7 +87,7 @@ def served(connection: Connection, sessions: Mapping[UUID, Of]) -> dict[UUID, di
                 "provider": provider_of(kind),
                 "first_at": format_time(first),
                 "last_at": format_time(last + SLOT),
-                **figures(tuple(row[8:])),
+                **figures(tuple(row[9:])),
                 "address": address,
             }
         )

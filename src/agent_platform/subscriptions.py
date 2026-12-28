@@ -41,11 +41,10 @@ measure only). The token is created on the device and never printed here.
   groups `{org_id, org, providers, subscriptions}` ordered by organization ID with the organization's verified name,
   then the operator's pool with `org_id` and `org` null), each subscription once and most room first - `provider` as
   above (null from an older hub), `label` (`shared-` and
-  the last eight characters of its ID), `owner_id` and `owner` (an organization share: its owner's ID and the member
-  name the organization's verified names give, `Account.names`; null while the organization names the owner nowhere
-  or its names cannot be read, which leaves the rest of the list as it is;
-  the pool: both null; never an address or the subscription's own name), `use` (`pool`, the user's organizations it
-  is shared with), the
+  the last eight characters of its ID), `title` (its e-mail address, opened from the hub's `address` of the row, else
+  why there is none, `subaddresses.named`, ADR-1892 section 6c), `owner_id` (the user ID of the
+  member who shared it, the organization's ID for one it owns, null for the pool; never the owner's member name or
+  the subscription's own name), `use` (`pool`, the user's organizations it is shared with), the
   last reading as above without the measuring device, `state`, `mine` (per running window, `five_hour` and `week`, the
   user's requests, tokens, sessions, `token_share` and `estimated_percent`) and `tasks` (the user's tasks with their
   sessions on it in the running week); every one the user's sessions may use, never cut (ADR-788 section 2 l). Nothing
@@ -76,8 +75,10 @@ measure only). The token is created on the device and never printed here.
   optional): the program's own login (`creds.run_program_login`), followed with `program login --request <id>`.
 - `login`, `rename`, `note`, `logout` and `remove` do the same with the ID of a subscription of the second provider,
   the user's or an organization's, the primary one included; `logout` keeps its name, note and address and says
-  why there is no login (`relogin` `logged_out`). `use` and `mailbox` are the first provider's (`first_program_only`):
-  a record of the second one seals no use and no mailbox.
+  why there is no login (`relogin` `logged_out`). `mailbox` is the first provider's (`first_program_only`).
+- `use` takes a further subscription of either provider, a person's and an organization's alike (ADR-1882, amendment of
+  2026-12-27); a person's primary one is never released (`primary`). An organization's subscription without a use serves
+  its organization; `use --measure` seals the empty use, which serves nobody.
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay).
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
@@ -178,7 +179,7 @@ from urllib.parse import urlencode
 from agent_platform import devicereq, subaddresses, sublist, subsummary, vnc, weblinks
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.credentials import valid_mailbox, valid_program_subscription
+from agent_platform.credentials import MAX_ORGS, valid_mailbox, valid_program_subscription, valid_use
 from agent_platform.devicereq import (
     Keys,
     check_wait,
@@ -226,11 +227,12 @@ TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 EMAIL_RE = re.compile(r"^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 LIMITS = {"name": 64, "note": 500}
+KEPT = (*LIMITS, "use")
+"""What a second-program record keeps when its login ends (`logout`)."""
 KINDS = ("setup_token", "login_token", "oauth_login")
 LABEL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 SCOPE_RE = re.compile(r"^[a-z_:]{1,64}$")
 RELOGIN = "renewal_refused"
-MAX_ORGS = 50
 USAGE_PERIODS = ("five_hour", "week", "range")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 ESTIMATE_NOTE = (
@@ -272,18 +274,6 @@ class Unverifiable(Exception):
 def label(value: object, most: int) -> bool:
     """A name or note: 1..most characters, no control character."""
     return isinstance(value, str) and 0 < len(value) <= most and all(ord(char) >= 0x20 for char in value)
-
-
-def valid_use(value: object) -> bool:
-    if not isinstance(value, dict) or set(value) != {"pool", "orgs"} or not isinstance(value["pool"], bool):
-        return False
-    orgs = value["orgs"]
-    return (
-        isinstance(orgs, list)
-        and len(orgs) <= MAX_ORGS
-        and all(isinstance(org, str) and UUID_RE.fullmatch(org) for org in orgs)
-        and len(set(orgs)) == len(orgs)
-    )
 
 
 def _valid_login(body: dict[str, Any]) -> bool:
@@ -767,9 +757,9 @@ def _shared_groups(
     addresses: dict[str, object] | None = None,
 ) -> list[dict[str, Any]]:
     """`shared` of `list` (module docstring): one group per organization (`shared_org`), ordered by organization ID,
-    with its verified name `org` (null without one), then the operator's pool (`org_id` and `org` null); each
-    subscription once, most room first, an organization share with its owner's member name of that organization
-    (`Account.names`; null while the organization names the owner nowhere or its names cannot be read, `_org_names`).
+    with its verified name `org` (`Account.names`; null without one or while its names cannot be read, `_org_names`),
+    then the operator's pool (`org_id` and `org` null); each subscription once, most room first, with its `title` and
+    its owner's ID, never the owner's member name (`_shared_entry`).
     Without `named` no names and no addresses are read (`org` null, no `title`): for the callers that use the entries
     only; `addresses` then receives the hub's `address` of each row by its ID, for the caller to open."""
     names: dict[str, Names | None] = {}
@@ -959,6 +949,11 @@ def entry_of(raw: object) -> dict[str, Any]:
     return entry
 
 
+def org_use(org: str) -> dict[str, Any]:
+    """The use of a record that serves the organization `org` alone, the default of an organization's subscription."""
+    return {"pool": False, "orgs": [org]}
+
+
 def _seal_put(
     account: Account,
     record_id: str,
@@ -973,9 +968,10 @@ def _seal_put(
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
-    use (the first provider's only: a record of the second one seals none); a new record of the organization names it
-    (`org_id`). The user's own primary login of the second provider (`primary`) goes where the hub takes it, and says
-    whether its login is the stored one (`same_login`, `sublist.store`)."""
+    use: the one the body names, for a person's record without one the empty use; an organization's record without one
+    names none, and the mirror stays as the hub holds it. A new record of the organization names it (`org_id`). The
+    user's own primary login of the second provider (`primary`) goes where the hub takes it, which knows no use, and
+    says whether its login is the stored one (`same_login`, `sublist.store`)."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
@@ -988,11 +984,11 @@ def _seal_put(
     )
     record = seal_credential(keys[latest], fields, body_json(body), account.signer.sig)
     put: dict[str, Any] = {"record": record, "expected_version": version}
-    if kind == KIND:
+    own_second = primary and org is None and kind == PROGRAM_KIND
+    if not own_second and (org is None or "use" in body):
         put["use"] = body.get("use", {"pool": False, "orgs": []})
     if org is not None and version == 0:
         put["org_id"] = org
-    own_second = primary and org is None and kind == PROGRAM_KIND
     return sublist.store(account, record_id, put, own_second=own_second, same_login=same_login)
 
 
@@ -1009,7 +1005,8 @@ def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, di
 
 def _create(account: Account, record_id: str, entry: dict[str, Any], org: str | None = None) -> None:
     """The new record without a token (ADR-100 section 1): it holds the mailbox and the use before the login; with
-    `org` a record of that organization (`subscriptions add --for-org`). A failure of its `PUT`
+    `org` a record of that organization (`subscriptions add --for-org`), which serves it unless the entry names others
+    (`org_use`; ADR-1882, amendment of 2026-12-27). A failure of its `PUT`
     after which it may exist all the same (`hub.may_have_taken_effect`) names it and the command
     that sends its login (`subscriptions login --id`, `not_found` when nothing was written)."""
     body: dict[str, Any] = {"email": entry.get("email"), "kind": "oauth_login", "name": entry["name"]}
@@ -1018,6 +1015,8 @@ def _create(account: Account, record_id: str, entry: dict[str, Any], org: str | 
             body[name] = dict(entry[name]) if name == "mailbox" else entry[name]
     if "orgs" in entry:
         body["use"] = {"pool": False, "orgs": list(entry["orgs"])}
+    elif org is not None:
+        body["use"] = org_use(org)
     try:
         keys = account.cred_keys() if org is None else account.org_cred_keys(org)
         try:
@@ -1517,6 +1516,7 @@ def change(
     *,
     owner: object = PINNED_ANY,
     program_edit: Any = None,
+    released: bool = False,
 ) -> dict[str, Any]:
     """Open the own further subscription, apply `edit(body)` and seal it again (module docstring); its version. With
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
@@ -1524,7 +1524,8 @@ def change(
     owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`).
     `program_edit` is the edit of a subscription of the second provider, the user's or an organization's, the primary
     one included (it is managed by its ID like a further one); without it such a record is refused
-    (`first_program_only`)."""
+    (`first_program_only`). `released`: the edit names whom the record serves, which a person's primary record of
+    either provider never does (`primary`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
@@ -1532,7 +1533,8 @@ def change(
         kind = sublist.kind_of(answer)
         if kind == PROGRAM_KIND and program_edit is None:
             raise PlatformError("invalid_argument", reason="first_program_only")
-        if kind == KIND and answer.get("primary") is not False:
+        own = released and answer.get("owner_id") == account.user_id
+        if (kind == KIND or own) and answer.get("primary") is not False:
             raise PlatformError("invalid_argument", reason="primary")
         # the pinned owner is compared before any key of the record's owner is read
         if owner is not PINNED_ANY and answer.get("owner_id") != (account.user_id if owner is None else owner):
@@ -1594,9 +1596,9 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     fallback: dict[str, str] = {}
 
     def program_edit(body: dict[str, Any]) -> None:
-        """Only the owner's words and the account's address stay, with why there is no token (`logged_out`); the answer
-        names why that address is the stored one (`subaddresses.address_fallback`)."""
-        kept = {name: body[name] for name in LIMITS if name in body}
+        """Only the owner's words, the use and the account's address stay, with why there is no token (`logged_out`);
+        the answer names why that address is the stored one (`subaddresses.address_fallback`)."""
+        kept = {name: body[name] for name in KEPT if name in body}
         email = subaddresses.program_address(body)
         fallback.clear()  # a second attempt opens a newer version
         fallback.update(subaddresses.fallback_field(subaddresses.address_fallback(body)))
@@ -1617,11 +1619,10 @@ def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     wanted = {"pool": bool(args.pool), "orgs": orgs}
 
     def edit(body: dict[str, Any]) -> None:
-        body.pop("use", None)
-        if not args.measure:
-            body["use"] = dict(wanted)
+        # the empty use is sealed as well: a runner reads a record without any as one that serves its owner
+        body["use"] = dict(wanted)
 
-    result = change(account, uuid_argument(args.id), edit)
+    result = change(account, uuid_argument(args.id), edit, program_edit=edit, released=True)
     return {**result, "use": wanted}
 
 
@@ -1677,11 +1678,12 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     # `multi_agent` is off); an older hub names none, so the record is asked before; the own login of
     # the second provider is not removed at such a hub (`sublist.discard`)
     answer = fetch(account, record_id)
-    asked = None if answer is None else sublist.kind_of(answer)
+    asked = None if answer is None else sublist.named_kind(answer)
     by_kind = answer is not None and sublist.BY_KIND in answer
     kind = sublist.discard(account, record_id, by_kind=by_kind) or asked
     removed = {"subscription_id": record_id, "status": "removed"}
-    # nobody knows the provider of a record that was gone before: no page is named rather than the wrong one
+    # nobody knows the provider of a record that was gone before or whose kind is not known here: no page is named
+    # rather than the wrong one
     return removed if kind not in REVOKE_PAGES else {**removed, "revoke_at": REVOKE_PAGES[str(kind)]}
 
 
@@ -1751,7 +1753,7 @@ class OwnNames:
             self.opener, record_id, self.addresses.get(record_id), owner if isinstance(owner, str) else None
         )
 
-    def named(self, entry: dict[str, Any]) -> dict[str, Any]:
+    def named(self, entry: dict[str, Any], org: str | None = None) -> dict[str, Any]:
         """`entry` (a record's `subscription_id`, `owner_id` and `primary`) with `own`, the `name` the user may read and
         its `title` (owner order of 2026-12-23: its address, else why there is none with its ID and repair,
         `agent_platform.subaddresses`): an own record's name as `list` shows it (one that does not verify with its
@@ -1759,8 +1761,9 @@ class OwnNames:
         the list; `foreign_label`), never by its owner's name. Whether it is the user's own is what the hub says (`own`
         of `subscriptions usage`): `owner_id` is the owner at the use, also after the user gave the subscription away.
         An entry without `own` (a session's) is the user's own when the user held it at the use and still holds it: the
-        list holds it, or it is `primary`, which the hub says only while that owner holds it. One given away or removed
-        since is named like every other shared one, by the address it carries."""
+        list holds it, or it is `primary`, which the hub says only while that owner holds it. One given away since is
+        named like every other shared one, by the address it carries. `org` is the organization of the session the entry
+        belongs to (`carried`)."""
         said = entry.get("own")
         own = said if isinstance(said, bool) else entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
@@ -1780,19 +1783,25 @@ class OwnNames:
         if own:
             if found:
                 return {**shown, **subaddresses.own_title({"id": entry["subscription_id"], **found})}
-            title = self.carried(entry) if "address" in entry else self.title(str(entry["subscription_id"]))
+            title = self.carried(entry, org) if "address" in entry else self.title(str(entry["subscription_id"]))
             return {**shown, **title}
         if "address" not in entry:
             # an answer without the address of its rows (`subscriptions usage`): the row of the list names it
             return {**foreign_label(shown), **self.title(str(entry["subscription_id"]))}
-        return {**foreign_label(shown), **self.carried(entry)}
+        return {**foreign_label(shown), **self.carried(entry, org)}
 
-    def carried(self, entry: dict[str, Any]) -> dict[str, Any]:
-        """The title by the address the hub returned with `entry`, else the reason it gives. Its repair names the owner
-        as the organization, never the user, who held the subscription at the use: who holds it now is not known."""
-        owner = entry.get("owner_id")
-        org = owner if isinstance(owner, str) and owner != self.account.user_id else None
-        return subaddresses.named(self.opener, str(entry["subscription_id"]), entry["address"], org)
+    def carried(self, entry: dict[str, Any], org: str | None) -> dict[str, Any]:
+        """The title by the address the hub returned with `entry` of a session of the organization `org`, else the
+        reason it gives. The hub gives the reason by the present holder and `owner_id` is the owner at the use, so an
+        admin's step names `org`: the hub says `admins` only when that organization holds the record now. For an address
+        that does not open (`unopened`) the hub gives no reason, so the step names the organization that held it at the
+        use, which need not hold it now, and only when the address is sealed for it (`subaddresses.named`)."""
+        address, owner = entry["address"], entry.get("owner_id")
+        if isinstance(address, dict) and address.get("missing") is not None:
+            owner = org
+        return subaddresses.named(
+            self.opener, str(entry["subscription_id"]), address, owner if isinstance(owner, str) else None
+        )
 
 
 TITLE_DETAIL = "{title} ({detail})"
@@ -1860,11 +1869,11 @@ def _record_and_owner(entry: dict[str, Any]) -> tuple[str, str]:
     return str(entry["subscription_id"]), str(entry["owner_id"])
 
 
-def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
+def session_served(block: object, names: OwnNames, org: str | None) -> dict[str, Any] | None:
     """The hub's `subscriptions` of a session (ADR-103 section 5) as the tool shows it: every subscription that served
     it named (`OwnNames.named`), `now` the one in use now or `none` beside the session's `access` (an API key, the
     platform), and the tokens no subscription holds; each with its `provider`, null from a hub that names none. None
-    from an older hub that sends none; a malformed one is `response_invalid`."""
+    from an older hub that sends none; a malformed one is `response_invalid`. `org` is the session's organization."""
     if block is None:
         return None
     if not isinstance(block, dict) or not _served_valid(block):
@@ -1877,8 +1886,8 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
         current = {**current, "address": carried[_record_and_owner(current)]}
     shown = {
         "access": block.get("access"),
-        "now": "none" if current is None else names.named({"provider": None, **current}),
-        "served": [names.named({"provider": None, **item}) for item in block["served"]],
+        "now": "none" if current is None else names.named({"provider": None, **current}, org),
+        "served": [names.named({"provider": None, **item}, org) for item in block["served"]],
         "unattributed_tokens": block.get("unattributed_tokens"),
     }
     if "decision" in block:

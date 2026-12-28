@@ -22,7 +22,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
+from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review2_fallback_timing import _accepted, _at_hub, _print, fallbacks
 from tests.platform.hub.models.test_review_child_timing import BOUND, RUNTIME, TRIES, _other_device, bound, estate
 
@@ -48,7 +48,7 @@ def test_the_refusal_of_a_review_child_that_falls_back_answers_within_100_ms(
     desk = _desk(keys)
     _pooled(keys)
     _obeying(keys, SUBAGENT_RETRY, CAPACITY_MOVE, RUNTIME)
-    task, session = desk.started()
+    task, session = desk.started(program=CLAUDE_LOGIN)  # a review of its own program is one of a first-program task
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER, SUBAGENT_RETRY)

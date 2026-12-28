@@ -7,7 +7,7 @@
 // blockers first; the tasks with their to-dos and those the pull request left marked; the other records of the head;
 // the earlier heads folded, paged and bounded; and a new record as a line that offers to show it without moving the
 // page.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -63,11 +63,11 @@ function features(t: TaskWorld, on: Record<string, boolean>) {
 const hit = (t: TaskWorld, writer = true): DeepLinkHit =>
   ({ org: t.org, link: { taskId: TASK, wg: t.wg }, writer }) as unknown as DeepLinkHit;
 
-function show(t: TaskWorld, hits: readonly DeepLinkHit[] = [hit(t)]) {
+function show(t: TaskWorld, hits: readonly DeepLinkHit[] = [hit(t)], locale: 'en' | 'de' = 'en') {
   // both scopes answer as one hub: an ascending page (`next_after`) of one would mark the client's hub as an old one
   // (`net/pages.ts`), and the read of the other's events, a review's summary among them, would fail
   for (const scope of [t.org, t.wg]) t.client.on(eventsRoute(scope), () => NO_EVENTS);
-  mount(t, [{ path: '/', element: <PullRecords pull={PULL} hits={hits} /> }], '/');
+  mount(t, [{ path: '/', element: <PullRecords pull={PULL} hits={hits} /> }], '/', locale);
 }
 
 const PULL_ROUTE = (t: TaskWorld) => `GET ${pullPath(t.org, PULL)}`;
@@ -160,6 +160,42 @@ describe('the records of the head', () => {
     expect(lapsed).toHaveLength(1);
     expect(lapsed[0]).toHaveAttribute('data-run', '2');
     expect(lapsed[0]).toHaveTextContent("the pull request's own change is no longer the same");
+  });
+
+  it.each([
+    [
+      'en',
+      'since then its own commits changed only CSV files, and a merge of the base branch conflicted at most in Markdown',
+      'too many commits lie between the two heads',
+      'a new commit of its own that changes more than CSV files',
+    ],
+    [
+      'de',
+      'Seither änderten eigene Commits nur CSV-Dateien, und ein Merge des Ziel-Branches stand höchstens in Markdown-',
+      'zwischen den beiden Heads liegen zu viele Commits',
+      'einen neuen eigenen Commit, der mehr als CSV-Dateien ändert',
+    ],
+  ] as const)('says in %s what kept or ended a review (ADR-3588)', async (locale, kept, many, commit) => {
+    for (const [reason, text] of [
+      ['too_many', many],
+      ['own_commit', commit],
+    ] as const) {
+      const t = await taskWorld();
+      const record = reviewRecord(R1, 1, {});
+      const review = { ...record.review, carried: { record_id: R3, head_sha: OLD, proof: 'lists' } };
+      t.client.on(PULL_ROUTE(t), () =>
+        pullAnswer({
+          head_records: [{ ...record, review }],
+          counts: counts(0, 0),
+          review_carry: [{ reviewed_head: OLD, at: AT, run: 2, record_id: R4, proof: null, reason }],
+        }),
+      );
+      features(t, { pull_records: true });
+      show(t, undefined, locale);
+      expect(await screen.findByTestId('records.review.carried')).toHaveTextContent(kept);
+      expect(screen.getByTestId('records.review.lapsed')).toHaveTextContent(text);
+      cleanup();
+    }
   });
 
   it('says that the platform keeps no records of a pull request the hub has no row of', async () => {
@@ -734,7 +770,7 @@ describe('the tasks and their to-dos', () => {
     expect(rest).toHaveAttribute('href', `/github/${REPO}/pull/${NUMBER}/all`);
     // only the tasks shown read their to-dos
     await waitFor(() => expect(screen.getAllByTestId('todos.summary')).toHaveLength(10));
-    expect(t.client.calls.filter((call) => call.target.endsWith('/todos'))).toHaveLength(10);
+    expect(t.client.calls.filter((call) => call.target.endsWith('/todos?limit=10'))).toHaveLength(10);
   });
 
   it('leads nowhere else while every linked task is shown', async () => {

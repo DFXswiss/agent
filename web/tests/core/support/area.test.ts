@@ -13,8 +13,10 @@ import {
   POLL_MS,
   pullSupport,
   readEntries,
+  RELEASES_READ,
   selectInfo,
   sendSupportPrompt,
+  supportReader,
 } from '../../../src/core/support/area';
 import { INFO_KIND } from '../../../src/core/support/release';
 import { revokeRelease } from '../../../src/core/support/release';
@@ -32,7 +34,14 @@ describe('releases', () => {
     const loading = loadReleases(s.context);
     expect(s.store.getState().support.area.status).toBe('loading');
     await loading;
-    expect(s.store.getState().support.area).toEqual({ status: 'ready', code: null, releases: [RELEASE] });
+    expect(s.store.getState().support.area).toEqual({
+      status: 'ready',
+      code: null,
+      releases: [RELEASE],
+      nextBefore: null,
+      read: 1,
+      reading: false,
+    });
     s.client.on('GET /v1/support/releases', () => ({ releases: [{ ...RELEASE, access: 'admin' }] }));
     await loadReleases(s.context);
     expect(s.store.getState().support.area).toMatchObject({
@@ -48,6 +57,65 @@ describe('releases', () => {
     s.client.on('GET /v1/support/releases', () => ({ nothing: true }));
     await loadReleases(s.context);
     expect(s.store.getState().support.area.status).toBe('error');
+  });
+
+  it('reads page by page, and an answer of an earlier read changes nothing', async () => {
+    const s = await supportWorld();
+    const area = () => s.store.getState().support.area;
+    const asked: (string | null)[] = [];
+    const other = { ...RELEASE, wg_id: 'w2' };
+    s.client.on('GET /v1/support/releases', (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1]);
+      expect(query.get('limit')).toBe(String(RELEASES_READ));
+      asked.push(query.get('before'));
+      return query.has('before')
+        ? { releases: [other], next_before: null }
+        : { releases: [RELEASE], next_before: 'next' };
+    });
+    await loadReleases(s.context);
+    expect(area().nextBefore).toBe('next');
+    const further = loadReleases(s.context, true);
+    // one read at a time
+    await loadReleases(s.context, true);
+    await further;
+    expect(area()).toMatchObject({ releases: [RELEASE, other], nextBefore: null, reading: false });
+    await loadReleases(s.context, true);
+    expect(asked).toEqual([null, 'next']);
+    // a new first page while a further one is on its way: only the first page counts
+    await loadReleases(s.context);
+    const late = loadReleases(s.context, true);
+    await loadReleases(s.context);
+    await late;
+    expect(area()).toMatchObject({ status: 'ready', releases: [RELEASE], nextBefore: 'next' });
+  });
+
+  it('reads as many pages again as it holds, shows them at once, and keeps them when one fails', async () => {
+    const s = await supportWorld();
+    const area = () => s.store.getState().support.area;
+    const asked: (string | null)[] = [];
+    let access = 'read';
+    let fail = false;
+    const rows = (from: number) =>
+      Array.from({ length: RELEASES_READ }, (_, index) => ({ ...RELEASE, wg_id: `w${from + index}`, access }));
+    s.client.on('GET /v1/support/releases', (_body, target) => {
+      const before = new URLSearchParams(target.split('?')[1]).get('before');
+      asked.push(before);
+      if (before !== null && fail) throw new HubError('unavailable', 503);
+      // a page of the new read alone is never shown
+      if (before !== null && access === 'write') expect(area().releases[0]!.access).toBe('read');
+      return { releases: rows(Number(before ?? 0)), next_before: String(Number(before ?? 0) + RELEASES_READ) };
+    });
+    await loadReleases(s.context);
+    await loadReleases(s.context, true);
+    expect(area().releases).toHaveLength(2 * RELEASES_READ);
+    access = 'write';
+    await loadReleases(s.context);
+    expect(asked).toEqual([null, '100', null, '100']);
+    expect(area()).toMatchObject({ releases: [...rows(0), ...rows(RELEASES_READ)], nextBefore: '200' });
+    fail = true;
+    await loadReleases(s.context);
+    expect(area()).toMatchObject({ status: 'error', code: 'unavailable', nextBefore: '200', reading: false });
+    expect(area().releases).toHaveLength(2 * RELEASES_READ);
   });
 
   it('writes nothing after a sign-out', async () => {
@@ -240,6 +308,18 @@ describe('reading a released workgroup', () => {
     const [entry] = [...s.store.getState().events[s.one]!.entries.values()];
     expect(entry!.status).toBe('locked');
     expect(s.store.getState().support.opened[s.w.org]!.log.head).toEqual(s.w.world.log!.head);
+  });
+
+  it('reads events for a list page with the own keys and stores none, also one beyond the head it knows', async () => {
+    const s = await supportWorld();
+    const first = await s.write(s.a.bob, 'prompt', { text: 'First', attachments: [] });
+    const { read } = supportReader(s.context);
+    expect((await read(s.w.org, s.one, [first])).map((entry) => entry.status)).toEqual(['verified']);
+    await s.w.hub.foreign(s.a.ada, { type: 'wg_create', wg: await idOf('later wg'), epoch: 1 });
+    const later = await s.write(s.a.bob, 'prompt', { text: 'Later', attachments: [] });
+    const [entry] = await read(s.w.org, s.one, [later]);
+    expect(entry).toMatchObject({ status: 'verified', body: { text: 'Later' } });
+    expect(s.store.getState().events[s.one]).toBeUndefined();
   });
 
   it('refuses a body that is no JSON, a broken event and one without header, and forgets a pull after sign-out', async () => {

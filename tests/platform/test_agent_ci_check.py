@@ -28,8 +28,8 @@ from agent_runner.ci.definition import parse
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("agent_ci_check_under_test", ROOT / "scripts" / "agent_ci_check.py")
+def load(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(f"{name}_under_test", ROOT / "scripts" / f"{name}.py")
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -38,7 +38,8 @@ def load() -> ModuleType:
     return module
 
 
-ci = load()
+ci = load("agent_ci_check")
+kinds = load("subscription_kinds")
 
 SHA = "a" * 40
 BASE = "c" * 40
@@ -158,7 +159,7 @@ def gate_prefixes(name: str) -> tuple[str, ...] | None:
 def test_the_path_filters_are_those_of_the_workflows() -> None:
     # platform-static.yml runs on pull requests only after Review 1 (ADR-902), and the gate dispatches it for every
     # change since its job `static` is a required check of the develop merge gate (ADR-1921); the platform check
-    # `static` of .agent/ci.json keeps the paths the gate's table had until then
+    # `static` of .agent/ci.json keeps the paths the gate's table had until then, with the folders of ADR-3383
     assert gate_prefixes("platform-static.yml") is None
     assert gate_prefixes("platform-pr-check.yml") is None
     assert ci.STATIC_PATHS == (
@@ -167,6 +168,8 @@ def test_the_path_filters_are_those_of_the_workflows() -> None:
         "deploy/monitoring/**",
         "tests/platform/**",
         "native/**",
+        "web/src/**",
+        "contracts/**",
         "pyproject.toml",
         "Makefile",
         ".agent/migrations.json",
@@ -224,7 +227,7 @@ def test_legacy_needed(files: list[str], legacy: bool) -> None:
     ("path", "static", "web"),
     [
         ("src/agent_platform/guide.md", True, True),
-        ("web/src/app.ts", False, True),
+        ("web/src/app.ts", True, True),
         ("webx/a", False, False),
         ("Makefile", True, False),
         ("sub/Makefile", False, False),
@@ -235,6 +238,14 @@ def test_legacy_needed(files: list[str], legacy: bool) -> None:
 def test_matches_reads_paths_as_github_does(path: str, static: bool, web: bool) -> None:
     assert ci.matches(path, ci.STATIC_PATHS) is static
     assert ci.matches(path, ci.WEB_PATHS) is web
+
+
+@pytest.mark.parametrize("area", [*kinds.AREAS, kinds.ALLOW_LIST, str(Path(kinds.CHECK).parent)])
+def test_a_change_of_what_the_check_of_the_subscription_kinds_reads_starts_static(area: str) -> None:
+    """`make platform-lint` runs `scripts/subscription_kinds.py` (ADR-3383), so a change of one of its folders alone,
+    its allow-list or the script itself must not skip it."""
+    assert (ROOT / area).is_dir()
+    assert ci.needed("static", [f"{area}/below/changed.ts"]) is None
 
 
 def test_a_suite_with_nothing_to_check_passes_at_once(root: Path) -> None:

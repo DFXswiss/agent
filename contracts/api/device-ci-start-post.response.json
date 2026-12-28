@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-ci-start-post.response.json",
   "title": "POST /v1/device/ci-starts/{start} response",
-  "description": "Body of a successful response to POST /v1/device/ci-starts/{start}: the start's state after the end.",
+  "description": "Body of a successful response to POST /v1/device/ci-starts/{start}: the start's state after the end, and whether the hub ordered the start itself (ADR-3419), also on the repeat of an end.",
   "type": "object",
   "properties": {
     "state": {
@@ -11,10 +11,14 @@
         "taken",
         "refused"
       ]
+    },
+    "automatic": {
+      "type": "boolean"
     }
   },
   "required": [
-    "state"
+    "state",
+    "automatic"
   ],
   "additionalProperties": false
 }

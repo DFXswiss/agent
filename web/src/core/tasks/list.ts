@@ -4,6 +4,9 @@
 // scroll). Rows enter the `tasks` slice, the attention record each row carries (the hub's state of the row,
 // contracts/changes/ATTENTION-STATE.md) the `attention` slice; later changes arrive as `task` and `attention` frames
 // and move rows between the loaded lists.
+// The list of a whole organization (`orgScope`) is the same list over every workgroup the reader reads, from one read
+// of the hub (`GET /v1/orgs/{org}/tasks`, contracts/changes/org-tasks-list.md), whose only order is the latest
+// activity: a page that shows the first tasks of an organization reads just these, not some of every workgroup.
 // Titles are encrypted: `titles` pulls the `task.meta` events of tasks whose title is not in the store yet (newest
 // pages per workgroup, bounded per call).
 import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
@@ -14,8 +17,10 @@ import { isRecord } from '../registry';
 import {
   isTaskRow,
   listFailed,
+  listKey,
   listLoading,
   listPage,
+  scopeOrg,
   type TaskList,
   type TaskRow,
   taskList,
@@ -53,33 +58,47 @@ export const selectListRows =
   };
 
 /**
- * The request target of a page; `tz` the reader's time zone of the readers the page brings (`core/work/zone.ts`),
- * named only while the hub has work management on; `limit` the rows of the page.
+ * The request target of a page of a workgroup's list, or of an organization's (`orgScope`); `tz` the reader's time zone
+ * of the readers the page brings (`core/work/zone.ts`), named only while the hub has work management on; `size` the
+ * rows of the page.
  */
 export function listTarget(
   wg: string,
   filter: string | null,
   before: string | null,
   tz: string | null = null,
-  limit: number = PAGE_SIZE,
+  size = PAGE_SIZE,
 ): string {
   const params = new URLSearchParams();
   filterParams(filter, params);
   if (before !== null) params.set('before', before);
-  params.set('limit', String(limit));
-  // the order of the key (ADR-108 section 2), else the latest activity (KOR-32)
-  if (!params.has('order')) params.set('order', 'activity');
+  params.set('limit', String(size));
+  const org = scopeOrg(wg);
+  // the order of the key (ADR-108 section 2), else the latest activity (KOR-32); the organization's list has that one
+  if (org === null && !params.has('order')) params.set('order', 'activity');
   if (tz !== null) params.set('tz', tz);
+  if (org !== null) return `/v1/orgs/${encodeURIComponent(org)}/tasks?${params.toString()}`;
   return `/v1/workgroups/${encodeURIComponent(wg)}/tasks?${params.toString()}`;
 }
+
+/** The newest running read of a list, without a refresh that runs beside it: the rows it asked for, `Infinity` for a
+ *  further page, which only a list that has its first one reads. */
+interface ListRead {
+  readonly generation: number;
+  readonly size: number;
+}
+
+const listReads = new WeakMap<Store, Map<string, ListRead>>();
 
 /**
  * Loads the first page (`more` false) or the next page of a list; a list that is loading, or that has no further
  * page, is left alone. Failures are recorded in the list (`status: error`, `code`), never thrown. `refresh` (after a
  * reconnect or resync of the live channel, KOR-11) loads the first page again even while another load runs (that one
  * may have been answered before the lost frames) and keeps the further pages already loaded and the list's state: a
- * failure leaves the rows as they are for the next round. `limit`: the rows of the page (a landing page asks for the
- * ones it shows, ADR-796).
+ * failure leaves the rows as they are for the next round. `size` is the rows of the page: a page that shows only the
+ * first rows of a list loads no more than these. A first page of more rows than the running read asked for is loaded at
+ * once and takes that read's place, whose answer is then dropped: a list opened meanwhile never stays at the few rows.
+ * A refresh of more rows does the same and is the first load then, so its failure is the list's.
  */
 export async function loadTasks(
   context: TasksContext,
@@ -87,17 +106,30 @@ export async function loadTasks(
   filter: string | null,
   more = false,
   refresh = false,
-  limit: number = PAGE_SIZE,
+  size = PAGE_SIZE,
 ): Promise<readonly TaskRow[]> {
   const { store } = context;
   const list = taskList(store.getState().tasks, wg, filter);
-  if (!refresh && (list.status === 'loading' || (more && list.nextBefore === null))) return [];
   const generation = store.generation;
-  if (!refresh) listLoading(store, wg, filter);
+  const key = listKey(wg, filter);
+  const reads = listReads.get(store) ?? new Map<string, ListRead>();
+  listReads.set(store, reads);
+  const running = reads.get(key);
+  const larger = !more && running !== undefined && running.generation === generation && running.size < size;
+  if (!refresh && ((list.status === 'loading' && !larger) || (more && list.nextBefore === null))) return [];
+  const read: ListRead = { generation, size: more ? Infinity : size };
+  // a refresh runs beside the other reads, unless it takes the place of a smaller one
+  const beside = refresh && !larger;
+  if (!beside) {
+    reads.set(key, read);
+    listLoading(store, wg, filter);
+  }
+  // the answer counts while the store is the same and no newer read took this one's place
+  const counts = () => store.generation === generation && (beside || reads.get(key) === read);
   try {
     const before = more ? list.nextBefore : null;
     const body = await readWithZone(store.getState(), (tz) =>
-      context.client.request('GET', listTarget(wg, filter, before, tz, limit)),
+      context.client.request('GET', listTarget(wg, filter, before, tz, size)),
     );
     const valid =
       isRecord(body) &&
@@ -105,7 +137,7 @@ export async function loadTasks(
       body.tasks.every(isTaskRow) &&
       (body.next_before === null || typeof body.next_before === 'string');
     if (!valid) throw new HubError('unavailable', 200);
-    if (store.generation !== generation) return [];
+    if (!counts()) return [];
     // each row brings its attention record (the hub's state of the row): it enters the `attention` slice, where
     // live frames keep it current; the task row is kept without it
     const listed = body.tasks as ListedRow[];
@@ -129,8 +161,10 @@ export async function loadTasks(
     );
     return rows;
   } catch (error) {
-    if (store.generation === generation && !refresh) listFailed(store, wg, filter, sendErrorCode(error));
+    if (counts() && !beside) listFailed(store, wg, filter, sendErrorCode(error));
     return [];
+  } finally {
+    if (reads.get(key) === read) reads.delete(key);
   }
 }
 

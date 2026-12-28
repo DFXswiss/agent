@@ -32,7 +32,8 @@
 //   addresses with the record's write (`admins_login`, `owner_login`) and the next visit of the writer stores new ones.
 // - Limit 2: the operator's pool reaches organizations the operator is no member of; nobody can seal an address for
 //   such an organization (`outside`), and the hub shows none stored before the operator left: only the operator who
-//   owns the subscription can store it, once a member again.
+//   owns the subscription can store it, once a member again. A subscription that served a session and belongs to another
+//   organization or a person outside now has the same reason: it goes by the present holder, whom the hub never names.
 // - `absent`: the writer's verified record names no address (a setup token), so the stored one ended.
 import { isAddress, openAddress, sealAddress } from '../crypto/subaddress';
 import { epochKey, ORG } from '../log/state';

@@ -40,9 +40,11 @@ import { type AddressIssue, AddressNote, AddressOutcomes, issueLines, notesById 
 import { useAdminOrgs } from './orgNames';
 import { OrgProgramLogin } from './OrgProgramLogin';
 import { SubscriptionLogin } from './SubscriptionLogin';
+import { useRefusal } from './refusal';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
 import { useTexts } from './texts';
 import { OrgName } from './UseEditor';
+import { type MailboxWrite, useWrites } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/subscriptions';
 
@@ -117,6 +119,10 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
   const { t } = useI18n();
   const { recordTitle } = useTexts();
   const reason = useReason();
+  const refusal = useRefusal();
+  const { writes, failures, changed } = useWrites(row.key, row.org, onChanged);
+  // the mailbox writes that failed after their form was closed, until the next one is started
+  const late = failures.filter(({ what }) => what === 'mailbox' || what === 'mailbox-remove');
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
   const toggleLogin = () => onOpen(row.key, 'login');
   const toggleMailbox = () => onOpen(row.key, 'mailbox');
@@ -198,10 +204,16 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           id={row.key}
           email={row.mailbox}
           org={row.org}
-          onChanged={onChanged}
+          writes={writes}
+          onChanged={changed}
           onClose={toggleMailbox}
         />
       )}
+      {late.map(({ what, code }, index) => (
+        <p key={index} role="alert" data-testid="orgsubs.row.mailbox.failed" data-code={code}>
+          {t(`subscription-login.${what as MailboxWrite}-failed`, { reason: refusal(code) })}
+        </p>
+      ))}
     </div>
   );
 }

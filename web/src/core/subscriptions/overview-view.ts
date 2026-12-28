@@ -116,44 +116,62 @@ export const LIST_ORDERS: readonly ListOrder[] = [...SORT_ORDERS, ...TABLE_ORDER
 /** The same of the waiting ones: the hub's "least free first" without a choice. */
 export const WAITING_ORDERS: readonly ListOrder[] = ['least-free', 'name', 'usable-again', ...TABLE_ORDERS];
 
+/** A row of the list: with the hub's figures, or without them (`unfigured`). */
+export type Listing = Entry | { readonly row: SubscriptionRow; readonly account: null };
+
+/** The own subscriptions first, then those of other owners by the organization they are usable through, the operator's
+ *  pool last (`sharedOrg`): the own ones '', a shared one its organization's ID, the pool's after every ID. */
+function byOwner(a: SubscriptionRow, b: SubscriptionRow): number {
+  const owner = (row: SubscriptionRow) => (row.source === 'shared' ? (sharedOrg(row) ?? '~') : '');
+  const [left, right] = [owner(a), owner(b)];
+  return left === right ? 0 : left < right ? -1 : 1;
+}
+
+/** The order "alphabetical" of the list (`inOrder`), the one that needs no figures. */
+export const alphabetical = (a: SubscriptionRow, b: SubscriptionRow): number => byOwner(a, b) || byName(a, b);
+
 /**
- * The entries in `order` (sorting only, none is left out; within one place by name, `byName`). In every order the own
- * subscriptions come first, then those of other owners by the organization they are usable through and the operator's
- * pool last (`sharedOrg`), as the agent tool lists them (ADR-703, `subscriptions-parity.test.tsx`). The figures and times
- * an order uses are the hub's, one without a figure or a time last. `label`: the state of a row in words.
+ * The rows in `order` (sorting only, none is left out; within one place by name, `byName`). In every order the own
+ * subscriptions come first, then those of other owners (`byOwner`), as the agent tool lists them (ADR-703,
+ * `subscriptions-parity.test.tsx`). The figures and times an order uses are the hub's, one without a figure or a time
+ * last. `label`: the state of a row in words.
  */
-export function inOrder(
-  entries: readonly Entry[],
+export function inOrder<T extends Listing>(
+  entries: readonly T[],
   order: ListOrder,
   orders: Orders,
-  label: (entry: Entry) => string,
+  label: (entry: T) => string,
   locale: string,
-): Entry[] {
+): T[] {
   const last = Number.POSITIVE_INFINITY;
-  const rank = (ranks: ReadonlyMap<string, number>) => (entry: Entry) => ranks.get(entry.account.key) ?? last;
-  const by = (value: (entry: Entry) => number) => (a: Entry, b: Entry) => {
+  const rank = (ranks: ReadonlyMap<string, number>) => (entry: T) => ranks.get(entry.row.key) ?? last;
+  const by = (value: (entry: T) => number) => (a: T, b: T) => {
     const [left, right] = [value(a), value(b)];
     return left === right ? byName(a.row, b.row) : left - right;
   };
-  // the own ones '', a shared one its organization's ID, the pool's after every ID
-  const owner = ({ row }: Entry) => (row.source === 'shared' ? (sharedOrg(row) ?? '~') : '');
-  const compare: Readonly<Record<ListOrder, (a: Entry, b: Entry) => number>> = {
+  const figure = (entry: T) => entry.account?.figure ?? null;
+  const compare: Readonly<Record<ListOrder, (a: T, b: T) => number>> = {
     name: (a, b) => byName(a.row, b.row),
     'least-free': by(rank(orders.leastFree)),
     'usable-again': by(rank(orders.usableAgain)),
     // the hub's rank the other way round; one without a figure stays last
-    'most-free': by((entry) =>
-      entry.account.figure === null ? last : -(orders.leastFree.get(entry.account.key) ?? 0),
-    ),
-    reset: by((entry) => entry.account.figure?.at ?? last),
+    'most-free': by((entry) => (figure(entry) === null ? last : -(orders.leastFree.get(entry.row.key) ?? 0))),
+    reset: by((entry) => figure(entry)?.at ?? last),
     state: (a, b) => label(a).localeCompare(label(b), locale) || byName(a.row, b.row),
     // the user's own subscription stays first and one without a time last, as in the order they turn round
     'name-desc': (a, b) => Number(b.row.primary) - Number(a.row.primary) || byName(b.row, a.row),
-    'reset-desc': by((entry) => -(entry.account.figure?.at ?? -last)),
+    'reset-desc': by((entry) => -(figure(entry)?.at ?? -last)),
     'state-desc': (a, b) => label(b).localeCompare(label(a), locale) || byName(a.row, b.row),
   };
-  return [...entries].sort((a, b) => {
-    const [left, right] = [owner(a), owner(b)];
-    return left === right ? compare[order](a, b) : left < right ? -1 : 1;
-  });
+  return [...entries].sort((a, b) => byOwner(a.row, b.row) || compare[order](a, b));
 }
+
+/** The rows of an older hub's list (`late`) its figures do not hold - all of them before the first figures (`figured`
+ *  null), later the ones that are new since -: such figures may take up to a minute or fail, so these rows stand without
+ *  them. Null while the list is not read, and from every other hub: there the figures come first and the rows with them. */
+export const unfigured = (
+  rows: readonly SubscriptionRow[] | null,
+  late: boolean,
+  figured: ReadonlyMap<string, Entry> | null,
+): readonly SubscriptionRow[] | null =>
+  late && rows !== null ? rows.filter((row) => figured?.has(row.key) !== true) : null;
