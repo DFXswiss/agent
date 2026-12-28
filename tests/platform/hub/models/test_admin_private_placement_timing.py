@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import dataclasses
 import secrets
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import timedelta
 from typing import Any
 
@@ -58,7 +58,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.features import Switches
 from agent_hub.http import timing
 from agent_hub.notifications import signals as worker
-from agent_hub.scheduler import reach, settings
+from agent_hub.scheduler import reach, sessionvms, settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_retry
 from tests.platform.hub import statement_budget
@@ -87,6 +87,7 @@ from tests.platform.hub.models.test_admin_private_access_timing import (
     _serving,
     _warmed,
 )
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.access_cases import unpinned
 from tests.platform.hub.scheduler.test_reach import crossing
@@ -118,6 +119,8 @@ SMALL = {
 the worker than the request itself starts."""
 SCENE = {"ADMIN_ORGS": 2, "RELEASED": 2, "NOISE": 100}
 """The sizes of the scene of `test_admin_private_access_timing` for the same tests."""
+CORES, FIRST_CORES = 16, 1024
+"""The CPU cores a device and the private-only device report in the tests of `private_only_first`."""
 ROOM = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "pool_ready": 100}
 """The capacity of every device of these scenes: room for every session they place, so no placement waits for room
 and the worker places exactly what each request left."""
@@ -176,6 +179,25 @@ def small(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(access_timing, name, size)
     for name, value in {**SMALL, "quiet": lambda *_: None}.items():
         monkeypatch.setitem(globals(), name, value)
+
+
+@pytest.fixture
+def private_only_first(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The private-only device is the one the hub's order takes for every session, so with the switch on only the rule
+    moves a session off it: it reports far more cores than the others (`FIRST_CORES`; the order takes the fewest work
+    units per core, `occupancy.after`), and no session placed before counts as one whose VM the next one joins
+    (`sessionvms.AWAIT`), which would keep every later session on the first one's device. Requested ahead of the scene
+    (`usefixtures`)."""
+    desk, first = keys.bill.meter.desk, keys.bill.scene.other_device
+    stored = desk.set_capacity
+
+    def reported(device: Actor, capacity: Mapping[str, int]) -> None:
+        stored(device, {**capacity, "cpus": FIRST_CORES if device.id == first.id else CORES})
+
+    monkeypatch.setattr(desk, "set_capacity", reported)
+    monkeypatch.setattr(sessionvms, "AWAIT", timedelta(0))
+    for device in (keys.device, first):
+        desk.online(device)
 
 
 @pytest.fixture
@@ -421,7 +443,7 @@ def test_a_placement_choice_leaving_waiting_sessions_of_the_private_organization
 
 
 @SWITCHES
-@pytest.mark.usefixtures("small")
+@pytest.mark.usefixtures("small", "private_only_first")
 def test_after_a_placement_choice_the_worker_places_the_waiting_sessions_by_the_rule(
     keys: Keys,
     *,
@@ -772,7 +794,7 @@ def test_a_conflict_report_leaving_starts_of_the_private_organization_to_the_wor
 
 
 @SWITCHES
-@pytest.mark.usefixtures("small")
+@pytest.mark.usefixtures("small", "private_only_first")
 def test_after_a_conflict_report_the_worker_places_every_started_session_by_the_rule(
     keys: Keys,
     *,
