@@ -473,7 +473,8 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
     number, head_sha, created_at}], cut}`: the members' oldest starts, then the hub's own oldest ones in the places that
     are left (`OPEN_OF_WGS`). A start of the hub's own stands in both lists and takes a place in each, so both together
     hold at most `DEVICE_SHOWN` entries and the runner, which bounds them the same way, never cuts one from
-    `automatic` alone. When more of the hub's own wait than fit, the places go around among them every `TURN_S`."""
+    `automatic` alone. When more of the hub's own wait than fit, the places go around among them every `TURN_S`,
+    and those on the page stay oldest first."""
     wgs = _wgs(found)
     if not wgs:
         return {"starts": [], "automatic": [], "cut": False}
@@ -484,7 +485,8 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
     places = max(DEVICE_SHOWN - len(members), 0) // 2
     if len(waiting) > places:
         turn = int(now.timestamp() // TURN_S) * places % len(waiting)
-        waiting = waiting[turn:] + waiting[:turn]
+        turns = sorted((turn + place) % len(waiting) for place in range(places))  # oldest first, also around the end
+        waiting = [waiting[index] for index in turns]
     starts: list[dict[str, Any]] = []
     automatic: list[dict[str, Any]] = []
     for row in [*members, *waiting]:

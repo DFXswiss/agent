@@ -5,9 +5,10 @@ Where the platform runs the light checks of a repository itself (`light.PLATFORM
 them on the clean Review 1 record of the head, and the hub plans no GitHub workflow (`agent_hub.prflow.plan`). When the
 controller does not start them, nothing else would: so every `INTERVAL_SECONDS` one pass orders the start of every head
 that is owed one (`OWED`), as an open start without an actor (`store.order`, `hub.ci_start`), which the controller takes
-on its next poll when it follows the head already, else (after its restart or a failed read) one poll after it does. The
-order says "the light checks": which these are the controller reads from the definition on the
-base, so it never starts a heavy check (`store.open_starts`). A head is owed one when
+on its next poll when it follows the head already, else (after its restart or a failed read) one poll after it does.
+That holds while the start stands on the page the controller reads; when more wait than fit, it waits for its turn
+there (`store.TURN_S`). The order says "the light checks": which these are the controller reads from the definition on
+the base, so it never starts a heavy check (`store.open_starts`). A head is owed one when
 
 - its pull request is open in a listed, coordinated repository of `light.PLATFORM`, has a responsible task, whose
   workgroup the start belongs to, and no conflict with its base;
