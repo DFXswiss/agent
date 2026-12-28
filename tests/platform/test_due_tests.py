@@ -572,7 +572,7 @@ def test_only_a_time_in_force_on_the_base_covers_a_row(
     repository.rows[UNITS] = f"2026-12-24T09:00:00Z,1.000,4,fail,{base}"
     start = repository.commit()
     repository.rows[UNITS] = f"2026-12-24T09:00:00Z,1.000,4,fail,{until}"
-    repository.commit()
+    repository.save()
     capfd.readouterr()
     assert call(repository, "check", "--base", start, now=NOW) == int(not covered)
     assert (f"- {UNITS}: {until} {FAR}" in capfd.readouterr().out.splitlines()) is not covered
