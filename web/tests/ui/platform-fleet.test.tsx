@@ -3259,7 +3259,7 @@ describe('platform overview: devices of one model and their work', () => {
       within(screen.getByRole('table'))
         .getAllByRole('columnheader')
         .map((header) => header.textContent),
-    ).toEqual(['Gerät', 'Zustand', 'Auslastung', 'Zuletzt gesehen', 'Aktive Arbeit', 'Alle VMs', 'Aktionen']);
+    ).toEqual(['Gerät', 'Zustand', 'Freie Kapazität', 'Zuletzt gesehen', 'Aktive Arbeit', 'Alle VMs', 'Aktionen']);
     const landingRow = devices().find((item) => item.dataset.device === DEVICE)!;
     expect(within(landingRow).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^2 Sessions1 aktive VM$/);
     expect(within(landingRow).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(

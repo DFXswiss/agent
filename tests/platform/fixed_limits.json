@@ -4674,11 +4674,15 @@
    "/properties/points/maxItems": "answer"
   },
   "contracts/api/platform-fleet-series.response.json": {
+   "/properties/points/items/properties/free_pct/anyOf/0/maximum": "integer",
    "/properties/points/items/properties/load_pct/anyOf/0/maximum": "integer",
    "/properties/points/maxItems": "answer"
   },
   "contracts/api/platform-fleet.response.json": {
    "/$defs/device_status/properties/reasons/maxItems": "answer",
+   "/$defs/free_share/anyOf/0/maximum": "integer",
+   "/$defs/load_use/properties/free_pct/maximum": "integer",
+   "/$defs/platform_free/properties/pct/anyOf/0/maximum": "integer",
    "/$defs/load_use/properties/pct/maximum": "integer",
    "/properties/ci_pulls/maxItems": "page",
    "/properties/devices/items/properties/cpu_share/anyOf/0/maximum": "integer",

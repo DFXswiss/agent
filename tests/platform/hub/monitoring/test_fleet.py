@@ -330,7 +330,8 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     for key in ("score_pct", "cpu_pct", "memory_pct", "fresh"):
         assert own["load"][key] == fixture["devices"][0]["load"][key], key
     assert "cpu_use" not in own
-    for key in ("capacity_low", "capacity_reasons", "memory_use"):
+    # `free_shares`: what the shares of the sample leave free, 0.75 each (FLEET-FREE-CAPACITY)
+    for key in ("capacity_low", "capacity_reasons", "memory_use", "free_shares"):
         assert own[key] == fixture["devices"][0][key], key
     assert devices[watch.shared.id]["cpu_share"] is None  # its sample is gone from the raw retention: none
     groups = {item["vm_id"]: item["group"] for item in found["vms"]}
