@@ -435,7 +435,8 @@
               "group_counts": {},
               "active": {},
               "work_starts": {},
-              "vm_queue": {}
+              "vm_queue": {},
+              "vms_total": {}
             },
             "additionalProperties": false
           },
@@ -472,7 +473,8 @@
               "group_counts": {},
               "active": {},
               "work_starts": {},
-              "vm_queue": {}
+              "vm_queue": {},
+              "vms_total": {}
             },
             "additionalProperties": false
           }
