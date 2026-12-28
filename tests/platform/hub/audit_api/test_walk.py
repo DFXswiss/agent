@@ -125,20 +125,34 @@ class Scene:
         return found
 
 
-def walked(scene: Scene, user: str, asked: dict[str, Any], window: Window, limit: int) -> tuple[list[int], list[int]]:
-    """The rows of all pages and the cursors between them."""
+def walked(
+    scene: Scene,
+    user: str,
+    asked: dict[str, Any],
+    window: Window,
+    limit: int,
+    *,
+    totals: list[int | None] | None = None,
+) -> tuple[list[int], list[int]]:
+    """The rows of all pages and the cursors between them; with `totals` the first page is a task's with its `total`,
+    which is added there."""
     found, cursors, before = list[int](), list[int](), None
     with scene.watch.hub.pool.connection() as connection:
         while True:
-            page = list_audit(
-                connection,
-                UUID(scene.watch.mine.id),
-                UUID(user),
-                filters=asked,
-                before=before,
-                limit=limit,
-                window=window,
-            )
+            counted_task = totals is not None and before is None
+            with connection.transaction():
+                page = list_audit(
+                    connection,
+                    UUID(scene.watch.mine.id),
+                    UUID(user),
+                    filters=asked,
+                    before=before,
+                    limit=limit,
+                    window=window,
+                    counted_task=counted_task,
+                )
+            if totals is not None and counted_task:
+                totals.append(page.get("total"))
             assert len(page["rows"]) <= limit
             found += [row["seq"] for row in page["rows"]]
             before = page["next_before"]
@@ -190,6 +204,31 @@ def test_every_combination_answers_what_the_whole_table_holds(
                 readable = scene.expected(table, reader, {}, Window())
                 assert set(cursors) <= {*readable, *_spread(scene, table)}, (asked, window)
     assert short > 50, short  # the bounds took hold
+
+
+@pytest.mark.usefixtures("narrow")
+def test_a_task_with_its_total_and_another_filter_answers_what_the_whole_table_holds(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """The first page with a `total` reads the newest rows of the task the reader may read, a member's own actions
+    outside of the readable workgroups among them, also where the other filter keeps none of these: the pages together
+    hold exactly the rows, and a total that is named is theirs."""
+    scene = Scene(watch, owner)
+    filters, window = scene.filters(), Window()
+    table = owner.execute(READ).fetchall()
+    full = 0
+    for task in filters["task"]:
+        others = [{name: value} for name in ("wg", "actor", "action", "on_behalf_of") for value in filters[name]]
+        for more in ({}, *others):
+            asked = {"task": task, **more}
+            for user in (watch.admin.id, watch.member.id):
+                reader = None if user == watch.admin.id else user
+                expected, totals = scene.expected(table, reader, asked, window), list[int | None]()
+                found, _cursors = walked(scene, user, asked, window, 7, totals=totals)
+                assert found == expected, (asked, reader)
+                assert totals[0] in (None, min(len(expected), query.TASK_MAX + 1)), (asked, reader, totals)
+                full += totals[0] is None
+    assert full > 20, full  # the task has more rows than its first page looks at
 
 
 @pytest.mark.usefixtures("narrow")

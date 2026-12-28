@@ -315,7 +315,8 @@ def scan_statement(
     Each range is one lateral search. The last column before `seq` in its index is named as a range of one value and
     stands in the order: only its own index returns that order for the key, and `PINNED` keeps the planner from sorting,
     so no plan reads another index, also where the table has no statistics. With `=` the column would be a constant and
-    the order `seq` alone, which the primary key returns as well."""
+    the order `seq` alone, which the primary key returns as well. One kind is chosen by its cost alone: `WG_ACTION`,
+    whose order `audit_org_action` returns too, with the rows of the other workgroups to pass."""
     params, arms = _named(asked), list[str]()
     for number, run in enumerate(runs):
         groups = dict[tuple[Kind, bool], list[tuple[Any, ...]]]()
@@ -580,8 +581,10 @@ def newest_statement(asked: Asked, run: Run, head: int, most: int) -> tuple[str,
 def task_rows_statement(asked: Asked, run: Run, low: int, high: int, columns: str) -> tuple[str, list[Any]]:
     """The statement that reads `columns` of the rows from `low` to `high` in the ranges of `task_run`, each row once,
     and its parameters: per workgroup a range of `audit_org_task`, and of a member's own actions those outside of these
-    workgroups from `audit_own_task`. The places are bounds of `(- seq)`, which no other index of these columns holds:
-    with `seq` a table without statistics was read by all rows of the workgroup between them (`audit_wg`)."""
+    workgroups from `audit_own_task`. The member is that of the run, never `Asked.own`: another filter of the page may
+    keep none of these actions, but they count among the newest rows of the task. The places are bounds of `(- seq)`,
+    which no other index of these columns holds: with `seq` a table without statistics was read by all rows of the
+    workgroup between them (`audit_wg`)."""
     places = [values[1] for kind, values in run if kind is TASK]
     known = [place for place in places if place is not None]
     rows = f"SELECT {columns} FROM hub.audit WHERE org_id = %s AND task_id = %s"
@@ -595,7 +598,7 @@ def task_rows_statement(asked: Asked, run: Run, low: int, high: int, columns: st
     if len(known) < len(places):
         arms.append(f"{rows} AND wg_id IS NULL")
         params += key
-    if len(places) < len(run):
+    for member in (values[0] for kind, values in run if kind is OWN_TASK):
         arms.append(f"{rows} AND actor_id = %s AND {PERSONS} AND (wg_id IS NULL OR wg_id <> ALL(%s::uuid[]))")
-        params += [*key, asked.own, known]
+        params += [*key, member, known]
     return " UNION ALL ".join(arms), params
