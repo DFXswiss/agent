@@ -1210,6 +1210,10 @@ class State:
     fork_wait: bool = False
     """`checks` waits for light checks the hub never starts (module docstring, "A branch in a fork"), whatever
     `wait_reason` a later pass named; a run of them or a new head clears it."""
+    held_run: int | None = None
+    """The review run whose first job waits for a review that runs already (`_first_review`), beside the reason
+    `review_running`: the step may still be the one of Review 1, whose delivered job has the same reason (`_BY_STEP`).
+    Any other reason clears it (`_waiting`)."""
 
     @property
     def waiting(self) -> bool:
@@ -1256,6 +1260,7 @@ class State:
             **({"unread_since": format_time(self.unread_since)} if self.unread_since is not None else {}),
             **({"changes": list(self.changes)} if self.changes else {}),
             **({"fork_wait": True} if self.fork_wait else {}),
+            **({"held_run": self.held_run} if self.held_run is not None else {}),
             **({} if self.taken is None else {"taken": [str(self.taken[0]), format_time(self.taken[1])]}),
             "step": self.step,
             "at": format_time(now),
@@ -1328,6 +1333,7 @@ class State:
             # a state stored before the field has the wait where `checks` names it
             fork_wait=value.get("fork_wait") is True
             or (value["step"] == CHECKS and value.get("wait_reason") == FORK_HEAD),
+            held_run=value.get("held_run"),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -1497,6 +1503,7 @@ def _closed(state: State, now: datetime) -> State:
         wait_reason=None,
         wait_code=None,
         wait_read=(),
+        held_run=None,
     )
 
 
@@ -1809,7 +1816,7 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
 def _offered(facts: Facts, state: State, order: Order, now: datetime, make_id: MakeId) -> State:
     """The state with its delivered job `order` offered again as a new, undelivered one (`_interrupted`, `_rested`)."""
     again = repeated(_renewed(facts, order), now, make_id)
-    return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=())
+    return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=(), held_run=None)
 
 
 def repeated(order: Order, now: datetime, make_id: MakeId) -> Order:
@@ -2086,6 +2093,7 @@ def _review(
             wait_reason=None,  # a new step: the reason of the wait before (`rerun_pending`) is gone
             wait_code=None,
             wait_read=(),
+            held_run=None,
         )
     if state.step != kind:
         return _first_review(facts, state, run, now, make_id, reviews=reviews)
@@ -2136,7 +2144,7 @@ def _first_review(
     if unknown is not None:
         return unknown
     if _review_running(facts, state, now):
-        return _waiting(state, (REVIEW_RUNNING, None, ()))
+        return replace(_waiting(state, (REVIEW_RUNNING, None, ())), held_run=run)
     if run == 1 and _authored(facts, state, now):
         return _waiting(state, (WORK_RUNNING, None, ()))
     first = _review_facts(facts, state, run, reviews)
@@ -2270,7 +2278,14 @@ def _given_back(facts: Facts, state: State, now: datetime, make_id: MakeId) -> S
     # the step's wait keeps its start: the delivery of the job the new one replaces (`_began`, Review 1 of #1950); a job
     # is the reason now, so a silent wait's reason of the step is cleared, as `_order` clears it
     return replace(
-        state, order=order, writes=writes, since=_began(state), wait_reason=None, wait_code=None, wait_read=()
+        state,
+        order=order,
+        writes=writes,
+        since=_began(state),
+        wait_reason=None,
+        wait_code=None,
+        wait_read=(),
+        held_run=None,
     )
 
 
@@ -2501,7 +2516,15 @@ def _fixing(state: State, kind: str, comment_id: int | None = None, *, findings:
 def _step(state: State, step: str, now: datetime) -> State:
     """A new step without a job; its wait reason, if any, is set by the caller (`_waiting`)."""
     return replace(
-        state, step=step, since=now, tries=0, wait_reason=None, wait_code=None, wait_read=(), merge_since=None
+        state,
+        step=step,
+        since=now,
+        tries=0,
+        wait_reason=None,
+        wait_code=None,
+        wait_read=(),
+        held_run=None,
+        merge_since=None,
     )
 
 
@@ -2511,7 +2534,7 @@ def _waiting(state: State, why: tuple[str | None, str | None, ReadFacts]) -> Sta
     reason, code, read = why
     if (state.wait_reason, state.wait_code) == (reason, code):
         return state if state.wait_read == read else replace(state, wait_read=read)
-    return replace(state, wait_reason=reason, wait_code=code, wait_read=read)
+    return replace(state, wait_reason=reason, wait_code=code, wait_read=read, held_run=None)
 
 
 def _began(state: State) -> datetime:
@@ -2592,5 +2615,6 @@ def _order(state: State, now: datetime, make_id: MakeId, kind: str, *, tries: in
         wait_reason=None,
         wait_code=None,
         wait_read=(),
+        held_run=None,
         merge_since=None,
     )

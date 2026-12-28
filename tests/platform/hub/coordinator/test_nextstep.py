@@ -744,8 +744,10 @@ def test_only_a_step_that_waits_for_work_counts_the_work_of_the_whole_task() -> 
     # a review that runs already is one subagent, not all work (`Task.holder`), unless the step has its own job
     running = nextstep.Kept(state("observe", NOW, wait_reason="review_running"), hub=False)
     assert (running.held, running.whole) == (True, False)
-    given = nextstep.Kept(job("review_1", ago(minutes=5), wait_reason="review_running"), hub=False)
-    assert (given.held, given.whole) == (False, True)
+    given = job("review_1", ago(minutes=5), wait_reason="review_running")
+    for kept, held in ((given, False), ({**given, "held_run": 2}, True)):
+        found = nextstep.Kept(kept, hub=False)
+        assert (found.held, found.whole, found.job) == (held, not held, None if held else "review_1")
 
 
 def test_a_review_a_red_check_left_running_counts_like_its_own_job() -> None:
@@ -798,6 +800,42 @@ def test_the_first_review_job_waits_for_a_subagent_and_never_for_an_operation() 
     before = cases.step(replace(busy, helper_busy_since=older.created_at), given, timedelta(minutes=5))
     assert before.order is not None
     assert before.order.kind == "review_1"
+
+
+@pytest.mark.parametrize("leads", [True, False])
+def test_the_first_job_of_review_2_waits_in_the_step_of_review_1(leads: bool) -> None:
+    """The machine itself: Review 1 has no defect and the task started Review 2 on its own, so the kept state is still
+    the step of Review 1 with its delivered job. Red before: the field said that Review 1 runs, by the test run beside
+    it, since its job and the held one share one reason (Review 1 of #3769)."""
+    found = cases.facts(leads=leads, helpers_read=True)
+    first = cases.delivered(cases.step(found, State()))
+    began, later = cases.NOW + timedelta(minutes=30), cases.NOW + timedelta(minutes=31)
+    busy: dict[str, Any] = {"reviewing_since": began} if leads else {"helper_busy_since": began}
+    clean = replace(found, review1=cases.clean(1, cases.NOW + timedelta(minutes=20)), **busy)
+    held = cases.step(clean, first, timedelta(minutes=31))
+    assert held.order is not None
+    assert (held.step, held.order.kind, held.wait_reason) == ("review_1", "review_1", machine.REVIEW_RUNNING)
+    assert (held.held_run, State.of(held.json(later))) == (2, held)
+    assert cases.step(clean, held, timedelta(minutes=32)) == held  # no pass writes it anew
+    kept, key = nextstep.Kept(held.json(later), hub=leads), store.key_of(REPO, 7)
+    runs = session(REVIEW, "working", main=False, reviews=True, created_at=began, moved=began)
+    everyone = {item.id: item for item in (session(created_at=cases.NOW), runs)}
+    test_run = (MAIN, later, None, "test.run", OP, later)
+    written: list[nextstep.Link] = [(MAIN, REPO, 7, cases.NOW)]
+    task = Task(kept.value, {}).with_work([test_run], everyone, written, [(REVIEW, REPO, 7, began)], later)
+    works = task.lives()
+    around = task.counted(kept, key, works, (False, None))
+    led = Pull(found.head, hub=leads)
+    shows = derive(led, kept.value, task.tied(kept, key, works), later, given=session(), around=around)
+    assert (shows.kind, shows.step, shows.by, shows.id) == ("running", "review_running", "review", REVIEW)
+    assert shows.until == cases.NOW + machine.REVIEW_WAIT
+    nobody = derive(led, kept.value, None, later, given=session())
+    assert (nobody.kind, nobody.step) == ("idle", "review_running")
+    # the wait for Review 1 itself, and the job once it is given, name no held run
+    waits = cases.step(found, first, timedelta(minutes=5))
+    given = cases.step(replace(clean, reviewing_since=None, helper_busy_since=None), held, timedelta(minutes=33))
+    assert given.order is not None
+    assert (waits.held_run, given.order.kind, "held_run" in given.json(later)) == (None, "review_2", False)
 
 
 def test_where_the_hub_leads_only_a_review_of_the_pull_request_holds_its_first_job() -> None:

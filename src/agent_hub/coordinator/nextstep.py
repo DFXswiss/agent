@@ -303,9 +303,12 @@ class Kept:
 
     @property
     def held(self) -> bool:
-        """A review that runs already holds the first job of its run (`machine._review_running`); a review step with a
-        job waits for the result of that job instead, with the same reason while the hub leads (`machine._BY_STEP`)."""
-        return self.reason == machine.REVIEW_RUNNING and (self.step not in REVIEWS or self.order is None)
+        """A review that runs already holds the first job of its run (`machine._review_running`), also the one of Review
+        2 in the step of Review 1, whose job is still kept (`machine.State.held_run`); any other review step with a job
+        waits for the result of that job, with the same reason while the hub leads (`machine._BY_STEP`)."""
+        if self.reason != machine.REVIEW_RUNNING:
+            return False
+        return self.value.get("held_run") is not None or self.step not in REVIEWS or self.order is None
 
     @property
     def job(self) -> str | None:
@@ -414,9 +417,10 @@ def _bound(kept: Kept, *, worked: bool = True) -> datetime | None:
 def _ordered(kept: Kept, session: Session | None, main: Session | None, now: datetime) -> Next | None:
     """The job of the kept state while it is on its way (module docstring, 4); None without one, or once its session
     began its turn, ended or had `DELIVERY_BOUND` to begin it (`store._running`). A job that waits for the end of the
-    turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session."""
+    turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session. A kept job beside a
+    first review job that is held (`Kept.held`) is done."""
     order = kept.order
-    if order is None:
+    if order is None or kept.held:
         return None
     kind, at, delivered = str(order.get("kind")), _at(order.get("at")), kept.delivered
     if delivered is None:

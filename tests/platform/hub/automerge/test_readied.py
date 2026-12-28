@@ -265,6 +265,9 @@ def after_another(
     ran: list[Any] = []
 
     async def build(read: Any, *args: Any, **named: Any) -> Any:
+        if ran:
+            return await plain(read, *args, **named)
+
         async def alone(own: Any) -> None:
             with hubfacts.one_build():
                 await plain(own, *args, **named)
@@ -317,8 +320,8 @@ def test_a_rule_that_changed_after_the_build_read_it_is_no_proof(
 ) -> None:
     """Review 1 of #3649, second round: another build read the new rules meanwhile, so answers about them stand. Red
     before: they were taken for the ones this build had used. Review 2 of #3676: the same without a delivery, when the
-    old answer expired; red before as well. After a delivery the build reads the new rules itself (Review 2 of #3700),
-    so its facts are remembered."""
+    old answer expired; red before as well. After a delivery the build keeps no facts, and its repeat reads the new
+    rules (Review 2 of #3748)."""
 
     async def rule(alone: Any) -> None:
         if changed:
@@ -334,8 +337,15 @@ def test_a_rule_that_changed_after_the_build_read_it_is_no_proof(
     after_another(draft, monkeypatch, rule)
     stood = standing.STANDING.stood(STORED, "develop", draft.scene.clock())
     assert standing.whole(stood, STORED, "develop")
-    assert (readied.DRAFTS.of(draft.key) is None) is (changed and not said)
-    assert (draft.kept()[0]["merge_methods"] == SQUASH) is (changed and said)
+    facts, _built, _knew, failure = draft.kept()
+    assert facts["merge_methods"] != SQUASH
+    assert (readied.DRAFTS.of(draft.key) is None) is (changed or said)
+    assert failure == ("outdated" if said else None)
+    if said:
+        draft.scene.clock.advance(1)
+        draft.build(told=True)
+        facts, _built, _knew, failure = draft.kept()
+        assert ((facts["merge_methods"] == SQUASH), failure) == (changed, None)
 
 
 def test_a_build_notes_the_oldest_answer_it_used() -> None:
