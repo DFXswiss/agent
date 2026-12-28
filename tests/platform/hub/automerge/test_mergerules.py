@@ -279,6 +279,39 @@ def test_the_rules_are_bounded_and_a_stored_one_can_still_change(checkpoints: Ch
     assert len(stored(checkpoints)) == mergerules.RULES_MAX
 
 
+NOTICE_SEED = MIGRATIONS / "20261228201500_merge_rule_database_notice.sql"
+JUDGED = "dfxswiss/backend"
+"""The repository the seed of the notice names (`coordinator.light.PLATFORM`)."""
+
+
+def test_an_organization_at_capacity_keeps_every_seeded_rule_in_force_and_in_the_list(checkpoints: Checkpoints) -> None:
+    """Finding 5 of Review 2 of #3884: an organization at `RULES_MAX` rules, each of the repository concerned with the
+    notice judged into a base ordered before `develop`, gets the migration's rule as its 101st. The build's reader of
+    the repository's bases names `develop` among all of them, and the list without `limit` names every stored rule;
+    before, both read the first 100 by base and left the seeded one out without a word."""
+    seed = seed_of(checkpoints)
+    seed.repo(AGENT)
+    seed.repo(JUDGED)
+    desk, org = checkpoints.outbox.desk, UUID(str(checkpoints.scene.org))
+    desk.execute(
+        "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, database_notice, set_at)"
+        " SELECT %s, %s, 'a-' || lpad(i::text, 3, '0'), 'both', 'all', true, now() FROM generate_series(1, %s) i",
+        desk.org,
+        JUDGED,
+        mergerules.RULES_MAX,
+    )
+    desk.execute(seeding_of(NOTICE_SEED))
+    with desk.hub.pool.connection() as connection:
+        bases = mergerules.noticing(connection, org, JUDGED)
+    assert (len(bases), bases[-1]) == (mergerules.RULES_MAX + 1, "develop")
+    status, body = error(checkpoints.scene.reader.browser.get(path_of(checkpoints)))
+    assert (status, body["total"], len(body["rules"])) == (200, mergerules.RULES_MAX + 1, mergerules.RULES_MAX + 1)
+    assert body["rules"][-1]["base"] == "develop"
+    # an admin's save of a new rule is still refused at the bound
+    refused = (400, {"error": "params_invalid", "detail": {"pointers": [""]}})
+    assert put(checkpoints, refused=True) == refused
+
+
 def test_a_short_answer_names_the_first_rules_and_the_number_of_all(checkpoints: Checkpoints) -> None:
     """The first rules of the page (06-web.md 12.3c, C3): `limit` rules by repository and base, `total` of all."""
     seed_of(checkpoints).repo(AGENT)

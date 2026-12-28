@@ -65,7 +65,16 @@ REFUSED_BASES = ("staging", "main")
 GATED_BASE = "main"
 """The one base `RELEASE_GATE` holds for, which takes only it and `BOTH`."""
 RULES_MAX = 100
-"""The most rules an organization stores (`put`) and an answer names."""
+"""The most rules an admin's save leaves an organization with (`put`): a new rule beyond is refused."""
+SEEDED_MAX = 10
+"""The most rules the migrations that seed a rule add to one organization, whatever it stored before: each seeds a
+fixed set of repositories and bases (`tests/platform/hub/automerge/test_mergerules_bounds.py` counts them), so an
+organization at `RULES_MAX` can hold a few more, and a reader never leaves one of them out."""
+STORED_MAX = RULES_MAX + SEEDED_MAX
+"""The most rules an organization can hold, and so the bound of every read of all of them (`answer`, `for_all`): above
+any count `put` and the seeds allow, so no stored rule is cut (finding 5 of Review 2 of #3884). The readers of one
+repository's rules that a build or a decision enforces (`gated`, `repairing`, `noticing`) take no bound at all: they
+select by the primary key's organization and repository and the flag."""
 REPOS_MAX = 100
 """The most repositories an answer offers: far above the coordinated core repositories."""
 KEY = "review2_after"
@@ -91,16 +100,17 @@ _FOR_ALL: LiteralString = (
 )
 _GATED: LiteralString = (
     "SELECT base FROM hub.core_merge_rule WHERE org_id = %s AND repo = lower(%s) AND merge_after = 'release_gate'"
-    " ORDER BY base LIMIT %s"
+    " ORDER BY base"
 )
 REPAIRING: LiteralString = (
-    "SELECT base FROM hub.core_merge_rule WHERE org_id = %s AND repo = lower(%s) AND repair_ignores"
-    " ORDER BY base LIMIT %s"
+    "SELECT base FROM hub.core_merge_rule WHERE org_id = %s AND repo = lower(%s) AND repair_ignores ORDER BY base"
 )
 NOTICING: LiteralString = (
-    "SELECT base FROM hub.core_merge_rule WHERE org_id = %s AND repo = lower(%s) AND database_notice"
-    " ORDER BY base LIMIT %s"
+    "SELECT base FROM hub.core_merge_rule WHERE org_id = %s AND repo = lower(%s) AND database_notice ORDER BY base"
 )
+"""The three readers of one repository's rules that a build enforces, each by the primary key's organization and
+repository and the flag, without a bound (`STORED_MAX`): a bound cut by the order of the bases could leave out a rule
+that holds."""
 _RULES: LiteralString = (
     "SELECT repo, base, merge_after, pulls, repair_ignores, database_notice, set_by, set_at, count(*) OVER ()"
     " FROM hub.core_merge_rule WHERE org_id = %s ORDER BY repo, base LIMIT %s"
@@ -161,7 +171,7 @@ def follows(facts: Mapping[str, Any] | None, base: str) -> bool:
 
 def for_all_read(org_id: UUID | str) -> kept.Read:
     """The read of `for_all`, which the device state sends ahead."""
-    return kept.Read(_FOR_ALL, (org_id, RULES_MAX))
+    return kept.Read(_FOR_ALL, (org_id, STORED_MAX))
 
 
 def for_all(connection: Connection, org_id: UUID | str) -> list[tuple[str, str]]:
@@ -173,23 +183,24 @@ def for_all(connection: Connection, org_id: UUID | str) -> list[tuple[str, str]]
 
 def gated(connection: Connection, org_id: UUID | str, repo: str) -> tuple[str, ...]:
     """The bases of the repository whose releases wait for the status `release gate` by the setting: `main` or none."""
-    return tuple(str(base) for (base,) in connection.execute(_GATED, (org_id, repo, RULES_MAX)).fetchall())
+    return tuple(str(base) for (base,) in connection.execute(_GATED, (org_id, repo)).fetchall())
 
 
 def repairing(connection: Connection, org_id: UUID | str, repo: str) -> tuple[str, ...]:
     """The bases of the repository whose rule asks for the repair of an ignored test run (`repair_ignores`), for a build
     that does not know its base yet."""
-    return tuple(str(base) for (base,) in connection.execute(REPAIRING, (org_id, repo, RULES_MAX)).fetchall())
+    return tuple(str(base) for (base,) in connection.execute(REPAIRING, (org_id, repo)).fetchall())
 
 
 def noticing(connection: Connection, org_id: UUID | str, repo: str) -> tuple[str, ...]:
     """The bases of the repository whose rule has the hub judge the database change notice (`database_notice`), for a
     build that does not know its base yet; none: the hub judges no notice of the repository."""
-    return tuple(str(base) for (base,) in connection.execute(NOTICING, (org_id, repo, RULES_MAX)).fetchall())
+    return tuple(str(base) for (base,) in connection.execute(NOTICING, (org_id, repo)).fetchall())
 
 
-def answer(connection: Connection, org_id: UUID, limit: int = RULES_MAX) -> dict[str, Any]:
-    """The answer of `GET` and `PUT /v1/orgs/{org}/merge-rules` (module docstring)."""
+def answer(connection: Connection, org_id: UUID, limit: int = STORED_MAX) -> dict[str, Any]:
+    """The answer of `GET` and `PUT /v1/orgs/{org}/merge-rules` (module docstring): without `limit` every stored rule
+    (`STORED_MAX`)."""
     rules = connection.execute(_RULES, (org_id, limit)).fetchall()
     repos = connection.execute(_REPOS, (org_id, REPOS_MAX)).fetchall()
     return {

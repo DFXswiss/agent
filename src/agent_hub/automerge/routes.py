@@ -175,7 +175,8 @@ async def get_merge_rules(
 ) -> dict[str, Any]:
     if limit is not None and len(limit) > len(str(mergerules.RULES_MAX)):
         raise HubError("request_invalid", detail={"pointers": ["/limit"]})  # no conversion of thousands of digits
-    size = parse_count(limit, mergerules.RULES_MAX, 1, mergerules.RULES_MAX)
+    # without `limit` every stored rule, also those a migration seeded beyond an admin's `RULES_MAX` (`STORED_MAX`)
+    size = parse_count(limit, mergerules.STORED_MAX, 1, mergerules.RULES_MAX)
     return await asyncio.to_thread(_rules, context, cast(UUID, principal.principal_id), path_id(org), size)
 
 

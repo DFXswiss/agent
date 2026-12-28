@@ -6,9 +6,9 @@
   "type": "object",
   "properties": {
     "rules": {
-      "description": "The stored rules by repository and base; a repository and base without one merges after both reviews.",
+      "description": "The stored rules by repository and base, every one of them without limit: at most 100 an admin saves and 10 the releases seeded beyond them (ADR-3826, amendment of 2026-12-28); a repository and base without one merges after both reviews.",
       "type": "array",
-      "maxItems": 100,
+      "maxItems": 110,
       "items": {
         "type": "object",
         "properties": {
