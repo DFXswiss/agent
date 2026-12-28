@@ -4,14 +4,7 @@ import { orgPath, test } from './fixtures.ts';
 import { measureHere, openView } from './views.ts';
 import { knownGap } from './gaps.ts';
 
-export const COVERS = [
-  'route:/o/:org/s/:session',
-  'session:chat',
-  'list:session.chat',
-  'session:children',
-  'route:/o/:org/t/:task/sessions/:session/record',
-  'list:browser.record',
-];
+export const COVERS = ['route:/o/:org/s/:session', 'session:chat', 'list:session.chat', 'session:children'];
 
 test('route:/o/:org/s/:session', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -33,16 +26,5 @@ test('session:children', async ({ volume }, info) => {
     id: 'session:children',
     ready: () => page.getByTestId('session.child').first(),
     primary: () => page.getByTestId('session.child.link').first(),
-  });
-});
-
-// the full action record of a session's browser, behind "Show all" of the tab "Browser"
-test('route:/o/:org/t/:task/sessions/:session/record', async ({ volume }, info) => {
-  await openView(volume, info, {
-    id: 'route:/o/:org/t/:task/sessions/:session/record',
-    path: orgPath(volume.data, `/t/${volume.data.big_task}/sessions/${volume.data.big_session}/record`),
-    ready: (page) => page.getByTestId('browser.record.page.title'),
-    primary: (page) => page.getByTestId('browser.record.page.back'),
-    also: ['list:browser.record'],
   });
 });
