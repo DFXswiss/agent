@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-list.request.json",
   "title": "GET /v1/me/subscriptions request",
-  "description": "query parameters: `shared` (optional, SUB-SHARED-BRIEF): `brief` leaves `mine`, `tasks` and `tasks_truncated` out of every row of `shared` (the web page \"My subscriptions\" reads none of them); without it every row carries them; `list` (optional, PR-3381): `one` answers the caller's subscriptions of both providers in the one shape objects.json one_subscription; any other value is 400 request_invalid with the pointer /list, and so is `one` beside `limit` or `part`: the one list is whole. `limit` (1 to 200) at most that many rows of `subscriptions` and `shared` with their totals, `own_addresses` stays whole; `part` with `before` and `limit` one page of that list, and with either `shared` comes by ID ascending; `need`, `state` and `sort` choose and order the rows of `subscriptions`, `via` those of `shared`, `provider` both (LISTS-ADMIN)",
+  "description": "query parameters: `shared` (optional, SUB-SHARED-BRIEF): `brief` leaves `mine`, `tasks` and `tasks_truncated` out of every row of `shared` (the web page \"My subscriptions\" reads none of them); without it every row carries them; `list` (optional, PR-3381): `one` answers the caller's subscriptions of both providers in the one shape objects.json one_subscription; any other value is 400 request_invalid with the pointer /list; with `limit` or `part` a page of that list, with `sort` its `waiting_total` (LISTS-SUBSCRIPTIONS). `limit` (1 to 200) at most that many rows of `subscriptions` and `shared` with their totals, `own_addresses` stays whole; `part` with `before` and `limit` one page of that list, and with either `shared` comes by ID ascending; `need`, `state` and `sort` choose and order the rows of `subscriptions`, `via` those of `shared`, `provider` both (LISTS-ADMIN)",
   "type": "object",
   "properties": {
     "shared": {
@@ -33,7 +33,7 @@
     },
     "provider": {
       "$ref": "objects.json#/$defs/provider_family",
-      "description": "only with `limit` or `part`: the subscriptions of this provider family alone, in both lists (every row of `subscriptions` is one of `claude`)"
+      "description": "only with `limit` or `part`: the subscriptions of this provider family alone, in both lists (without `list=one` every row of `subscriptions` is one of `claude`)"
     },
     "need": {
       "type": "string",

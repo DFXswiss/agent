@@ -8,7 +8,9 @@
 //   active agent); signature, the user's `CK` of the record's epoch, a body of `contracts/credentials/mailbox.json`
 //   (`isMailboxBody`). Only name, purpose, address, host, port, user, the sealed release and how it signs in
 //   (`signIn`) leave this module – never the password, a token or a client secret. A record that does not open is
-//   `unverifiable` with its code. The primary one first, then by name. A mailbox with the provider's own sign-in
+//   `unverifiable` with its code. The primary one first, then by name. The views read the list page by page instead
+//   (`loadMailboxPage`: newest change first, the hub's order, with the hub's total); the whole list is read only to
+//   compare a new name with every other one, because the names are sealed. A mailbox with the provider's own sign-in
 //   (ADR-904 stage S2c, made with `agent-platform mailbox signin`) is listed, released and removed here; it is not
 //   changed by the form, not checked (`startMailboxCheck` refuses it) and no sign-in form exists in the web.
 // - `addMailbox`: a new record (a new UUIDv7, version 1, `expected_version` 0) sealed under the newest own `CK`, `PUT
@@ -30,6 +32,7 @@ import { newHeader, openCredential, sealCredential, verifyCredential } from '../
 import type { Fields } from '../crypto/fields';
 import { authorKey } from '../github/connection';
 import { workgroupOrder } from '../org/members';
+import { type ListPage, pageTotal, readHubPage } from '../org/pages';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isUuid7 } from '../encoding/ids';
@@ -264,9 +267,8 @@ const order = (a: Mailbox, b: Mailbox): number =>
   (a.name ?? '').localeCompare(b.name ?? '') ||
   Number(a.id > b.id) - Number(a.id < b.id);
 
-/** Every own mailbox (module comment). */
-export async function loadMailboxes(context: RequestsContext): Promise<Mailbox[]> {
-  const listed = await listMailboxes(context);
+/** The records of `listed`, opened, in the same order; one that is gone meanwhile is left out. */
+async function openAll(context: RequestsContext, listed: readonly Meta[]): Promise<Mailbox[]> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const keys = listed.length === 0 ? [] : (await listOwnKeys(context, userId, identity)).opening;
@@ -275,7 +277,33 @@ export async function loadMailboxes(context: RequestsContext): Promise<Mailbox[]
     const entry = await entryOf(context, meta, keys);
     if (entry !== null) found.push(entry);
   }
-  return found.sort(order);
+  return found;
+}
+
+/** Every own mailbox (module comment). */
+export async function loadMailboxes(context: RequestsContext): Promise<Mailbox[]> {
+  return (await openAll(context, await listMailboxes(context))).sort(order);
+}
+
+/** The own mailboxes below `before` (null: the newest change), at most `limit`, each opened. */
+export async function loadMailboxPage(
+  context: RequestsContext,
+  before: string | null,
+  limit: number,
+): Promise<ListPage<Mailbox>> {
+  const page = await readHubPage(context.client, '/v1/me/mailboxes', 'mailboxes', before, limit);
+  if (!page.items.every(isMeta)) throw new HubError('unavailable', 200);
+  const rows = await openAll(context, page.items as Meta[]);
+  return { rows, nextBefore: page.nextBefore, truncated: page.truncated, ...pageTotal(page.body) };
+}
+
+/** One own mailbox, opened (only the list says which one is the primary one); refused with its code when it is gone or
+ *  does not open. */
+export async function loadMailbox(context: RequestsContext, id: string): Promise<Omit<Mailbox, 'primary'>> {
+  const [found] = await openAll(context, [{ id, primary: false }]);
+  if (found === undefined) refuse('not_found');
+  if (found.code !== null) refuse(found.code);
+  return found;
 }
 
 // --- writes ---

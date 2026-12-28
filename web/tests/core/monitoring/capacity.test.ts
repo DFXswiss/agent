@@ -46,7 +46,10 @@ describe('ranges and targets', () => {
 
   it('names the organization and the range', () => {
     expect(capacityTarget(ORG, '5h')).toBe(`/v1/monitoring/capacity?org=${ORG}&range=5h`);
-    expect(runnerUsageTarget('a b', '90d')).toBe('/v1/monitoring/runner-usage?org=a+b&range=90d');
+    expect(runnerUsageTarget('a b', '90d', null, 10)).toBe('/v1/monitoring/runner-usage?org=a+b&range=90d&limit=10');
+    expect(runnerUsageTarget(ORG, '1h', 'a/b', 100)).toBe(
+      `/v1/monitoring/runner-usage?org=${ORG}&range=1h&before=a%2Fb&limit=100`,
+    );
   });
 });
 
@@ -183,6 +186,8 @@ describe('parseRunnerUsage', () => {
       rollup: true,
     });
     expect(usage.pending).toBeNull();
+    expect(usage.nextBefore).toBeNull();
+    expect(parseRunnerUsage({ ...RUNNER_USAGE, next_before: 'c-1' }).nextBefore).toBe('c-1');
     expect(usage.people.map((person) => person.userId)).toEqual([USER_A, USER_B]);
     expect(usage.people[0]).toEqual({
       userId: USER_A,
@@ -230,6 +235,7 @@ describe('parseRunnerUsage', () => {
     unavailable(() => parseRunnerUsage({ ...RUNNER_USAGE, pending: { ...PENDING, from: 'yesterday' } }));
     unavailable(() => parseRunnerUsage(null));
     unavailable(() => parseRunnerUsage({ ...RUNNER_USAGE, people: null }));
+    unavailable(() => parseRunnerUsage({ ...RUNNER_USAGE, next_before: 5 }));
     unavailable(() => parseRunnerUsage({ ...RUNNER_USAGE, rollup: 1 }));
     unavailable(() => parseRunnerUsage({ ...RUNNER_USAGE, total: null }));
     unavailable(() => parseRunnerUsage({ ...RUNNER_USAGE, total: { ...RUNNER_USAGE.total, mean_cores: -1 } }));
@@ -263,10 +269,10 @@ describe('reads', () => {
     const request = vi.fn().mockResolvedValueOnce(CAPACITY).mockResolvedValueOnce(RUNNER_USAGE);
     const context = { client: { request } } as unknown as RequestsContext;
     expect((await loadCapacity(context, ORG, '1h')).points).toHaveLength(2);
-    expect((await loadRunnerUsage(context, ORG, '7d')).people).toHaveLength(2);
+    expect((await loadRunnerUsage(context, ORG, '7d', null, 10)).people).toHaveLength(2);
     expect(request.mock.calls).toEqual([
       ['GET', capacityTarget(ORG, '1h')],
-      ['GET', runnerUsageTarget(ORG, '7d')],
+      ['GET', runnerUsageTarget(ORG, '7d', null, 10)],
     ]);
   });
 });

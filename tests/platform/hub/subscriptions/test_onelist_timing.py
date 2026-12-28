@@ -131,6 +131,9 @@ def test_a_persons_subscriptions_of_both_providers_answer_within_100_ms(
         )
         for form in ({}, {"list": "one"})
     ]
+    # the first ten of the one list in the order of "Manage subscriptions", which judges every record
+    page = {"list": "one", "part": "subscriptions", "sort": "attention", "limit": "10"}
+    calls.append((f"GET {listing} (first ten)", listing, page))
     for name, path, params in calls:
         shown = f"{name}{' ?list=one' if 'list' in params else ''}"
 

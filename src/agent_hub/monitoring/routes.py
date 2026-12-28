@@ -81,10 +81,12 @@ def _overview(context: HubContext, user: UUID, org: UUID, part: read.Part | None
     with context.pool.connection() as connection:
         if part is not None and part.name == read.UNASSIGNED:
             return read.unassigned(connection, org, user, context.clock(), part.page)
+        if part is not None and part.name == read.VM_PART:
+            return read.of_vm(connection, org, user, context.clock(), part)
+        online = context.config.device_online_seconds
         if part is not None:
-            of = read.of_device if part.name == read.DEVICE_PART else read.of_vm
-            return of(connection, org, user, context.clock(), part)
-        return read.overview(connection, org, user, context.clock(), context.config.device_online_seconds)
+            return read.of_device(connection, org, user, context.clock(), part, online_seconds=online)
+        return read.overview(connection, org, user, context.clock(), online)
 
 
 def _job(context: HubContext, user: UUID, params: dict[str, str | None]) -> dict[str, Any]:

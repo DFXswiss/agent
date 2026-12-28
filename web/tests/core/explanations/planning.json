@@ -413,6 +413,7 @@
     "workgroups.vm-switch.switching": "state",
     "workgroups.vm-switch.without": "warning",
     "workgroups.vm-switch.without.fresh": "state",
+    "workgroups.vms.empty": "empty",
     "worknav.capture.blocked-parent": "state",
     "worknav.capture.blocked-types": "error",
     "worknav.capture.changed": "state",

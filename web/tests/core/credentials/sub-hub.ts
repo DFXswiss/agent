@@ -9,6 +9,7 @@ import { type actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
 import { account, asked, assertListPair, SUMMARY, variant } from '../subscriptions/answer';
 import { type AddressedWrite, checkAddresses, type OwnerAddress } from './address-rule';
+import { firstOf } from './first-rows';
 import { credWorld, type CredWorld } from './world';
 
 export const A = '0190f000-0000-7000-8000-0000000000c1';
@@ -75,7 +76,7 @@ export class SubHub {
       if (match[2] !== undefined) this.checkSeen(id, new URLSearchParams(match[2]));
       return this.handle(method, id, options.body as Record<string, unknown>);
     };
-    t.client.on('GET /v1/me/subscriptions', () => this.list());
+    t.client.on('GET /v1/me/subscriptions', (_body, target) => firstOf(this.list(), target, 'total'));
     // the figures of "My subscriptions" as the hub builds them from the same rows (the figures themselves are the
     // subject of tests/ui/subscriptions.test.tsx), checked with the list beside them, so this hub serves no pair that
     // `assertListPair` refuses
