@@ -46,20 +46,24 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
    A time that comes from the base branch is none of the branch.
    One the base branch has for an overrun holds no newer run, so a new time of such a run is judged although it is earlier.
    That check reads the reason in the entries of the base branch.
-   The hub's rows hold no reason, so it judges every new time of a newer run that names one.
-   It passes over a time that is to the second the one the base branch has; `heavy test rows` still judges its form.
+   It holds that run only while the row still names an overrun: a task or no reason in its place is judged as new, because nothing would end the time with the next run any more.
+   The hub's rows hold no reason, so it judges every time of a newer run that names one, also the time the base branch has.
+   Of two runs ignored until the same time it judges the reason of the one that counts, and a task of the other one only when that one names none.
+   A task that takes the place of an overrun for the same run is judged by both: `heavy test rows` judges its time and form, the hub whether it is open and may be named.
+   The hub cannot see what the base branch says, so it judges every task an entry of the pull request names with a time at most 3 days ahead.
 4. **The script refuses first.**
    `scripts/last_test_results.py --ignore "<run>" <time> <task ID>` takes no time over 3 days ahead, none without a task ID, and none for a list without a folder of entries, because a line of the CSV file can name no task.
    With `"106.2 ms: <statement or call>"` in place of the task ID it takes a time up to 30 days ahead, but only for a value over 100 ms and a row whose last run is red.
 5. **The check of the rows refuses the form.**
    The comparison of `scripts/due_tests.py check`, on a pull request the commit status `heavy test rows` (`scripts/list_checks.py --rows`, ADR-3478) and no light check, fails for a new or extended time that is too far ahead or names neither a task ID nor the overrun of a red row, in any row, also in the CSV file.
    Whether the run is red for the overrun alone no check can see, because a row says only that its run failed; the review compares the reason with the run (`REVIEW.md`).
+   A commit that changes only CSV files keeps the reviews of the head before it, so no review reads an overrun that such a commit names: only the entry and the pull request's text show it.
 6. **The hub refuses the task.**
    The build of a pull request's merge facts reads the entries the pull request changes and judges the time again and the task by the hub's own tables (`agent_hub.automerge.ignores`).
    - A task is one that sets the entry when it opened the pull request, stands in its title or is responsible for it.
      It repairs the row itself when `task.capture` assigned the row to it or to this pull request (`hub.entry_repair`).
      Of any other task the hub checks only that it is open, not that it repairs this row.
-   - A refusal counts as a failed check of the head: nothing merges it, and the coordinator gives it back to its session.
+   - A refusal counts as a failed check of the head, also while `heavy test rows` is not green: nothing merges it, no heavy run is ordered for it, and the coordinator gives it back to its session.
      The merge conditions name each row with its reason: `ignore_unnamed`, `ignore_too_far`, `ignore_task_closed` or `ignore_own_task`.
    - An entry the hub could not read (`ignore_unread`) holds the head until a build reads it.
    - The hub keeps the row's name and the reason with the facts, and nothing else of the file.
@@ -87,6 +91,7 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
 - When a repair takes longer than 3 days, the time is set again in a visible change, with a task that is still open.
 - When the named task closes before the merge, the next build of the facts refuses the pull request; the facts are built again after about 5 minutes.
   A merge in between can still pass.
+- A branch that enters a newer red run repeats the time and the task of `develop`; when that task is closed by then, or is the branch's own without the assignment, the hub refuses the row until it names another one.
 - After the merge nothing takes the time back when the task closes: it ends by itself within 3 days.
 - An overrun can stay unrepaired for 30 days, and nobody is assigned to it.
 - The page of ignored tests and measurements reads nothing new.

@@ -1,15 +1,18 @@
 // A searchable picker with a bounded result list (ADR-086 section 1) for the choices of a dialog or a menu that grow
 // with the organization (members, devices, workgroups, organizations): it renders at most `limit` rows. When there are
-// more items, a search field filters them (case-insensitive, anywhere in the item's text), a note says how many match
-// ("Showing 10 of 312 – type to narrow the list"), and a line names every chosen item (`chosen`), so what is chosen
-// stays visible while the search hides its row. There is no control for further rows: the search narrows them. The
-// choices themselves live in the dialog's state, so an item that is filtered out keeps its choice. Not a
-// `WindowedList`: a dialog control is searched, not scrolled through. A field that shows only its one choice until it
-// is opened is a `PickerSelect`; check boxes of names are a `CheckPicker`. Both keep to the same bound.
+// more items, a search field filters them (case-insensitive, anywhere in the item's text, the best match first), a note
+// says how many match ("Showing 10 of 312 – type to narrow the list"), and a line names every chosen item (`chosen`),
+// so what is chosen stays visible while the search hides its row. There is no control for further rows: the search
+// narrows them. The choices themselves live in the dialog's state, so an item that is filtered out keeps its choice.
+// Items of one text carry a number that is shown beside the row, named with the chosen ones and searched ("no. 2",
+// `choices.ts`). Not a `WindowedList`: a dialog control is searched, not scrolled through. A field that shows only its
+// one choice until it is opened is a `PickerSelect`; check boxes of names are a `CheckPicker`. Both keep to the same
+// bound.
 import '../../core/i18n/lazy/lists';
 import { type ComponentType, Fragment, useMemo, useState } from 'react';
 import { formatNumber } from '../../core/i18n';
 import { useI18n } from '../i18n';
+import { useChoices } from './choices';
 import type { RowProps } from './WindowedList';
 
 /** The most rows a picker renders by default, and the most choices that need no search. */
@@ -18,7 +21,7 @@ export const PICKER_LIMIT = 10;
 export interface PickerProps<T> {
   readonly items: readonly T[];
   readonly getKey: (item: T) => string;
-  /** The text a search matches. */
+  /** The text a search matches; items of the same text are numbered. */
   readonly text: (item: T) => string;
   /** One choice (a stable component, defined at module level). */
   readonly Row: ComponentType<RowProps<T>>;
@@ -36,23 +39,6 @@ export interface PickerProps<T> {
 
 /** `chosen` of a picker whose rows hold no choice, or whose one choice its caller names beside it. */
 export const noneChosen = (): null => null;
-
-/** The items whose text holds `query` (all of them for an empty one). */
-export function matching<T>(
-  items: readonly T[],
-  text: (item: T) => string,
-  query: string,
-  locale: string,
-): readonly T[] {
-  const needle = query.trim().toLocaleLowerCase(locale);
-  return needle === '' ? items : items.filter((item) => text(item).toLocaleLowerCase(locale).includes(needle));
-}
-
-/** `matching` in the language of the page, found anew only when something of it changed. */
-export function useMatches<T>(items: readonly T[], text: (item: T) => string, query: string): readonly T[] {
-  const { locale } = useI18n();
-  return useMemo(() => matching(items, text, query, locale), [items, text, query, locale]);
-}
 
 /** How many choices match, in words: the bound when there are more than are shown, nothing found, or their number. */
 export function useMatchNote(): (shown: number, total: number) => { readonly id: string; readonly text: string } {
@@ -87,18 +73,42 @@ export function Picker<T>({
 }: PickerProps<T>) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
-  const matches = useMatches(items, text, query);
+  const choices = useChoices(items, getKey, text);
+  const matches = useMemo(() => choices.find(query), [choices, query]);
   const chosenText = useChosenText();
   const shown = matches.slice(0, limit);
   const note = useMatchNote()(shown.length, matches.length);
   // a list that got shorter while it is searched keeps the field, so no text filters unseen
   const searched = items.length > limit || query !== '';
-  const names = searched ? items.map(chosen).filter((name) => name !== null) : [];
+  const names = !searched
+    ? []
+    : items.flatMap((item) => {
+        const name = chosen(item);
+        return name === null ? [] : [choices.named(item, name)];
+      });
   const noteLine = (
     <p className="text-sm text-gray-700" data-testid={`${testId}.${note.id}`}>
       {note.text}
     </p>
   );
+  /** The row of an item and, where it shares its text with another one, its number beside it. The element around the row
+   *  is there for every item, so a row keeps its state when a second item of its text comes or goes. */
+  const row = (item: T) => {
+    const mark = choices.mark(item);
+    return (
+      <div
+        className={mark === null ? 'contents' : 'flex min-w-0 flex-wrap items-center gap-x-2'}
+        {...(mark !== null && { role: 'group', 'aria-label': choices.named(item, text(item)) })}
+      >
+        <Row item={item} />
+        {mark !== null && (
+          <span className="text-sm text-gray-700" data-testid={`${testId}.number`}>
+            {mark}
+          </span>
+        )}
+      </div>
+    );
+  };
   return (
     <>
       {searched && (
@@ -122,17 +132,11 @@ export function Picker<T>({
         </p>
       )}
       {list === undefined ? (
-        shown.map((item) => (
-          <Fragment key={getKey(item)}>
-            <Row item={item} />
-          </Fragment>
-        ))
+        shown.map((item) => <Fragment key={getKey(item)}>{row(item)}</Fragment>)
       ) : (
         <ul aria-label={list} data-testid={`${testId}.list`}>
           {shown.map((item) => (
-            <li key={getKey(item)}>
-              <Row item={item} />
-            </li>
+            <li key={getKey(item)}>{row(item)}</li>
           ))}
         </ul>
       )}

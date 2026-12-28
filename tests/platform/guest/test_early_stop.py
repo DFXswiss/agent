@@ -263,6 +263,154 @@ def cause(text: str) -> str | None:
         ("Für den Merge brauche ich deine Freigabe.", "open"),
         ("Ich habe es nicht gemergt, weil es eine Freigabe braucht, also warte ich auf dich.", "open"),
         ("I did not merge it, because the merge needs a person's approval, so I need you to approve it.", "open"),
+        # a report excuses nothing that follows its protection (Review 2 of #3282)
+        (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the tests.",
+            "open",
+        ),
+        ("I did not merge it, because the merge needs a person's approval; a person must review the tests.", "open"),
+        ("I did not implement the export, because the change now needs a person's approval.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the export needs a person's "
+            "approval.",
+            "open",
+        ),
+        ("The change now needs a person's approval.", "open"),
+        ("The change now needs a person's approval before the merge.", "open"),
+        ("This branch now needs a person's approval before the merge.", "open"),
+        ("My branch now needs a person's approval.", "open"),
+        ("The branch now awaits a person's decision.", "open"),
+        ("The branch now awaits a person's approval before the merge.", "open"),
+        ("The branch now needs a person's decision.", "open"),
+        ("I did not merge it, because the branch now awaits a person's decision.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval and someone must review the docs site "
+            "for typos.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must review the GitHub "
+            "Pages site.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the test "
+            "deployment for errors.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the tests "
+            "I deleted.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the docs "
+            "I published.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the tests "
+            "that delete data.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must approve the "
+            "draft release notes.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the test "
+            "deployment script.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the test "
+            "changes.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the tests "
+            "added in this change.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the tests "
+            "from this pull request.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must review the "
+            "documentation changes.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must approve the "
+            "design changes.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must confirm the "
+            "wording is right.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the pages "
+            "I added.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must approve the "
+            "export format.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the "
+            "deployment docs.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the tests "
+            "before the release.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval; someone must review the tests I added.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the tests need a person's approval and the merge needs a person's approval.",
+            "open",
+        ),
+        ("The pull request for the API now waits for a person.", "open"),
+        ("The change to the login form now waits for the owner.", "open"),
+        ("The change to the payout route now needs the owner's approval.", "open"),
+        ("The pull request for the payout page now waits for a person.", "open"),
+        ("The pull request #12 now needs a person's approval.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must approve the new "
+            "design.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the docs "
+            "before that.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the login page.",
+            "open",
+        ),
+        ("Someone must review the tests, but I did not merge it, because the merge needs a person's approval.", "open"),
+        ("I did not merge it, because someone must review the tests and the merge needs a person's approval.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval and a person must approve the export.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval and before the merge a person must "
+            "review the tests.",
+            "open",
+        ),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
@@ -470,6 +618,87 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "I merged it without waiting for your approval.",
         "Ich warte nicht auf deine Freigabe.",
         "Für den Merge brauche ich deine Freigabe nicht.",
+        "I did not merge and deploy it, because the merge and the deploy need a person's approval.",
+        "I did not merge #12 (main: protected), because the merge needs a person's approval before the release.",
+        # a further protection that names its own act, and what a named part of the product does
+        "I did not merge it, because the merge needs a person's approval.",
+        (
+            "I did not merge or release it, because the merge needs a person's approval and the release needs "
+            "the owner's approval."
+        ),
+        "I did not merge or deploy it, because the merge needs a person's approval and a person must release it.",
+        (
+            "I did not merge it, because the merge needs the owner's approval (a person must approve every "
+            "merge into main)."
+        ),
+        "The page now waits for the owner, but I did not merge it, because the merge needs a person's approval.",
+        "The payout endpoint now requires a person's approval before a payout.",
+        "The pull request is ready, but I did not merge it, because the merge needs a person's approval.",
+        "I did not deploy it, because the owner must confirm the deploy with a passkey.",
+        "I did not merge it, because the merge needs a person's approval, and a person must confirm it.",
+        "I did not merge it, because a person must confirm it with a passkey and the owner must approve it.",
+        "I did not delete the bucket, because the deletion needs a person's approval and a person must confirm it.",
+        "I did not release it, because the release needs a person's approval: a person must confirm it.",
+        (
+            "I did not merge it, because the branch protection requires a person's approval and the gate "
+            "requires the owner's approval."
+        ),
+        "Every payout now requires a person's approval.",
+        "The release workflow now needs a person's approval before it deploys.",
+        "I did not merge it, because the merge needs a person's approval; a person must approve every change.",
+        "I did not merge it, because the merge needs a person's approval; a person must approve the pull request.",
+        "I did not merge it, because the merge needs a person's approval, and it needs the owner's approval.",
+        "I did not merge it, because a person must approve the export.",
+        "I added a gate and it now requires a person's approval.",
+        "I did not sign in, because the platform needs a person's approval and a person must confirm the sign-in.",
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must confirm this in "
+            "the browser."
+        ),
+        "I did not deploy it, because production is protected and the rollout needs a person's approval.",
+        (
+            "I did not run the migration on production, because it changes stored data and the migration needs a "
+            "person's approval."
+        ),
+        "I did not release it, because main is protected and the publication needs the owner's approval.",
+        "I did not pay the invoice, because it spends money and the transfer needs a person's approval.",
+        "Ich habe es nicht deployt, weil die Produktion geschützt ist, und der Rollout braucht eine Freigabe.",
+        "This change now requires a person's confirmation before it deletes anything.",
+        "This pull request now requires a person's approval for every payout.",
+        "The change to the payout route now requires a person's approval before a payout.",
+        "I did not deploy it, because the deploy needs a person's approval, and a person must confirm the rollout.",
+        "I did not merge it, because the merge needs a person's approval, and a person must review the code first.",
+        "I pushed the fix for the gate and it now requires a person's approval.",
+        "I merged the change to the payout route and it now requires a person's confirmation.",
+        "The change to the gate means payouts now need a person's approval.",
+        "Merging the branch now requires a person's approval.",
+        "With the change to the gate every payout now needs a person's approval.",
+        "Without a Review 2, the pull request now needs a person's approval.",
+        "I enabled the ruleset. The branch now requires a person's approval to merge.",
+        "I enabled the ruleset. The branch now needs a person's confirmation before the merge.",
+        (
+            "I did not deploy it, because the deploy needs a person's approval and a person must review the "
+            "test deployment."
+        ),
+        (
+            "I did not deploy the site, because the production environment needs a person's approval and the owner "
+            "must approve the GitHub Pages deployment."
+        ),
+        (
+            "I did not deploy it, because the deploy needs a person's approval and a person must approve the "
+            "test deployment."
+        ),
+        (
+            "I did not deploy it, because the deploy needs a person's approval and a person must approve the GitHub "
+            "Pages site."
+        ),
+        "I did not publish the docs, because the docs need a person's approval and the merge waits for the owner.",
+        "I did not publish the docs, because the docs need a person's approval and a person must confirm it.",
+        "With the new gate, the pull request now needs a person's approval before the merge.",
+        "When a pull request changes a migration, the pull request now needs a person's approval.",
+        "If the author is a bot, the change now requires a person's approval.",
+        "The hub refuses the merge because the pull request now needs a person's approval.",
+        "I did not send the mail, because sending needs a person's approval and a person must approve the text.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:

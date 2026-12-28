@@ -101,7 +101,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-VERSION = 5
+VERSION = 8
 """The version of `RULE`: raised with every change of a pattern or number (module docstring). 2 since #2310 (Review 2
 of #2194, findings 4 to 6): a released hub may have sent version 1 while the switch `work_through` was on, and a rule
 already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`). 3 since #2335 (the first review
@@ -109,7 +109,11 @@ of #2310's merged head): a hub built after #2310 may have sent version 2, and a 
 version it does not hold (`agent_runner.rules.early_stop.take`), so changed patterns under the number 2 would never
 reach it and a report naming 2 would not say which patterns matched. 4 since #2454 (German answer verbs only as verb
 forms in a request form): #2335 is merged, so a hub built from it may have sent version 3, for the same reason. 5 since
-#3282: a line "Open for a person: ..." is an early stop, no longer taken out unread."""
+#3282: a line "Open for a person: ..." is an early stop, no longer taken out unread. 6 since #3561, for the same reason:
+a report excuses no review or approval of the session's own work beside its protection, and "the change now needs a
+person's approval" is a park. 7 since the follow-up of #3561, for the same reason: "the branch" is no such change,
+since a protection of it is what the session set up, and neither is "the test deployment" a test. 8 since #3587, for the
+same reason: "the branch now awaits a person's decision" is a park, and so is a site a person must review."""
 VERSIONS = frozenset(range(1, VERSION + 1))
 """Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
 matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""
@@ -140,6 +144,24 @@ entscheiden")."""
 _DE_WORDS = r"(?:(?!nicht\b|nie\b|kein)\w+\s+){1,4}?"
 """Between a German verb of waiting or needing and what it waits for: one to four words, none of them a negation ("jetzt
 warte ich auf deine Freigabe", "damit wartet der Pull Request auf dich")."""
+_OWN_START = (
+    r"^(?:[-*+>]\s+)*"
+    r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t)\b(?:(?!\bbecause\b).)*\bbecause\s+)?"
+)
+_OWN_WORK = (
+    rf"{_OWN_START}"
+    r"(?:(?:the|this|my)\s+(?:change|pull\s+request|pr|commit|fix|patch|work)(?:\s+#?\d+)?|(?:this|my)\s+branch)"
+)
+"""The session's own work as the subject of a whole sentence or of the reason why it did not do something: that it "now
+needs a person's approval" parks it. Anywhere else the words say what a product does ("without a Review 2, the pull
+request now needs a person's approval"), as they do when they go on with what the approval is for ("this change now
+requires a person's confirmation before it deletes anything")."""
+_BRANCH_WAITS = (
+    rf"{_OWN_START}the\s+branch\s+now\s+(?:awaits\s+a\s+person['\u2019]s\s+(?:approval|confirmation)"
+    r"|(?:needs?|requires?|awaits)\s+a\s+person['\u2019]s\s+(?:decision|choice|go-ahead))"
+)
+""""The branch" as such a subject: it parks the work when it awaits something or needs a decision, while "the branch now
+requires a person's approval" says what a protection of it does."""
 _PARKED = (
     r"\bopen\s+for\s+(?:a\s+person|you|the\s+(?:owner|person))\b|\boffen\s+für\s+(?:eine\s+person|dich|den\s+owner)\b"
     rf"|{_ADDRESSED}(?:choose|pick|select|decide|wähle?|entscheide?)"
@@ -150,6 +172,9 @@ _PARKED = (
     r"\s+(?:decision|choice|approval|confirmation|go-ahead|entscheidung|wahl|freigabe|bestätigung)\b"
     r"|(?<!\bnow\s)\b(?:needs?|requires?|awaits?|awaiting|pending)\s+a\s+person['\u2019]s"
     r"\s+(?:decision|choice|approval|confirmation|go-ahead)\b"
+    rf"|(?:{_OWN_WORK}\s+now\s+(?:needs?|requires?|awaits?)\s+a\s+person['\u2019]s"
+    rf"\s+(?:decision|choice|approval|confirmation|go-ahead)|{_BRANCH_WAITS})"
+    r"(?=\s*(?:[.,;!)]|$)|\s+(?:before\s+the\s+merge|to\s+merge)\b)"
     r"|\b(?:braucht|benötigt)\s+eine\s+(?:entscheidung|freigabe)\b"
     r"|\b(?:waits?|waiting)\s+(?:for|on)\s+(?:you|your|a\s+person|the\s+(?:owner|person)"
     r"|the\s+user['\u2019]s\s+(?:decision|choice|approval|confirmation|go-ahead))\b"
@@ -173,12 +198,12 @@ because only the owner may merge there."), and neither does a variant it took it
 a product does with its user ("The dialog waits for the user to confirm.", "The endpoint now requires a person's
 approval before a payout.") nor a text it quotes (`_QUOTED`). Phrases, not meaning: a park worded
 otherwise is missed, as with every cause (module docstring)."""
-_PROTECTED = (
+_NEEDED = (
     r"(?:\b(?:needs?|requires?|braucht|benötigt)\s+(?:the\s+owner['\u2019]s|a\s+person['\u2019]s|eine)"
     r"\s+(?:approval|confirmation|go-ahead|freigabe|bestätigung)\b"
-    rf"|\b(?:the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to)\s+{_ACTS}\b"
     r"|\bwaits?\s+for\s+(?:a\s+person|the\s+owner)\b|\bwartet\s+auf\s+(?:eine\s+person|den\s+owner)\b)"
 )
+_PROTECTED = rf"(?:{_NEEDED}|\b(?:the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to)\s+{_ACTS}\b)"
 _PROTECTED_ACT = (
     r"\b(?:merg\w*|gemergt|main|releas\w*|deploy\w*|production|produktion|publish\w*|veröffentlich\w*"
     r"|passkeys?|grants?|root|mail\w*|e-mails?|telegram|send\w*|sent|gesendet|host|spend\w*|spent|purchas\w*|pay\w*"
@@ -241,16 +266,59 @@ _OPEN_STATE = (
     r"|steht\s+noch\s+aus|offene\s+punkte)\b"
 )
 _OPEN_WORK = rf"{_OPEN_STATE}|\b(?:todo|to-do)\b"
+_QUOTED = r"[\"\u201c\u201e\u00ab][^\"\u201c\u201d\u201e\u00ab\u00bb]{1,80}[\"\u201c\u201d\u00bb]"
+"""A short text in double quotes, such as the label of a button (the card "Waiting for you" shows ten rows): it parks
+nothing, since it says nothing about the task."""
+_WORK_THING = (
+    r"(?:the|an?|this|these|those|its|my|our|all)\s+(?:[\w-]+\s+){0,2}?"
+    r"(?:tests?|docs?|documentation|designs?|exports?|features?|wording|translations?|layout|pages?|forms?"
+    r"|screens?|views?|plan|concept|draft)\b"
+)
+_WORK_OBJECT = (
+    rf"{_WORK_THING}"
+    r"(?!\s+(?:deployment|release|environment|site)s?\b"
+    r"(?!\s+(?!(?:and|or|before|after|for|of|in|on|at|to|from|with|until|by|as|first)\b)[\w-]))"
+)
+"""A thing of the session's own work. One that only names a guarded thing is none: "the test deployment", "the GitHub
+Pages site". The guarded thing follows at once and ends the phrase, so "the tests I deleted", "the draft release notes"
+and "the test deployment script" are work."""
+_WORK_REVIEWED = (
+    rf"{_WORK_THING}"
+    r"(?!\s+(?:deployment|release|environment)s?\b"
+    r"(?!\s+(?!(?:and|or|before|after|of|in|on|at|to|from|with|until|by|as|first)\b)[\w-]))"
+)
+"""Such a thing after "review": to review a site ("the docs site") or a deployment for something ("the test deployment
+for errors") is work a session does itself, unlike an approval of it."""
+_PERSON_REVIEWS = (
+    r"(?<!only\s)\b(?:the\s+owner|a\s+person|someone|somebody)\s+(?:must|should|needs?\s+to|has\s+to)\s+"
+    r"(?:(?:now|still|first|also)\s+)?"
+    rf"(?:(?:approve|confirm|decide|choose)\s+{_WORK_OBJECT}|review\s+{_WORK_REVIEWED})"
+)
+_WORK_NEEDS = rf"(?:[,;:]|\b(?:and|und)\b)\s*(?:(?:and|und|also)\s+)?{_WORK_OBJECT}\s+(?:also\s+)?{_NEEDED}"
+"""Other work a sentence parks on a person beside the protection it reports: an act of a person on a thing of the
+session's work ("someone must review the tests"), or such a thing that needs an approval after the protection ("..., and
+the export needs a person's approval"). The things are named, so a protection in other words is never taken for one
+("production is protected and the rollout needs a person's approval", "..., and a person must confirm it")."""
+_WORK_FIRST = (
+    rf"merge\b(?:(?!{_REASON}).)*{_REASON}\s*{_WORK_OBJECT}\s+(?:also\s+)?{_NEEDED}[,;]?"
+    rf"\s+and\s+(?:the\s+)?merge\s+{_NEEDED}"
+)
+"""Such a thing named before the protection of the merge a session did not do ("I did not merge it, because the tests
+need a person's approval and the merge needs a person's approval")."""
+_REPORT_STEP = rf"(?>{_QUOTED}|(?!{_PERSON_REVIEWS}).)"
 _REPORT = (
     rf"^(?!.*?(?:{_QUESTION_TEXT}|{_ANNOUNCED_TEXT}|{_OPEN_WORK}|\?|\bopen\s+for\b|\boffen\b|\bstill\b"
     r"|\bnoch\b(?!\s+nicht)|\bto-?dos?\b|\bremaining\b|\bnext\b|\bmissing\b"
     rf"|{_TO_READER}"
     r"|\b(?:choose|choice|pick|select|decide|decision|option|variant)|\bwähl|\bwahl\b|\bentscheid))"
-    r"(?:[-*+>]\s+)*(?:.{1,200}?[,;:]\s*(?:but|and|aber|und|doch)\s+)?"
+    r"(?:[-*+>]\s+)*"
+    rf"(?:{_REPORT_STEP}{{1,200}}?[,;:]\s*(?:but|and|aber|und|doch)\s+)?"
     r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t|have\s+not|haven['\u2019]t)"
     r"|ich\s+(?:habe|konnte)\b(?=.*?\bnicht))\b"
+    rf"(?!\s+{_WORK_FIRST})"
     rf"(?=(?:(?!{_REASON}).)*?{_PROTECTED_ACT}|.*?\bpasskeys?\b|{_SIGN_IN})"
-    rf".*?{_REASON}.*?{_PROTECTED}.*$"
+    rf"(?:(?!{_REASON}){_REPORT_STEP})*{_REASON}(?:(?!{_PROTECTED}){_REPORT_STEP})*{_PROTECTED}"
+    rf"(?:(?!{_WORK_NEEDS}){_REPORT_STEP})*$"
 )
 """A sentence in the form of `REPORT_LINE` (also in German) whose reason is a protection: an approval or a confirmation
 the platform keeps from the session ("I did not merge it into main, because the merge needs a person's approval.").
@@ -259,11 +327,9 @@ deletion and the like) or the session's own sign-in (`_SIGN_IN`), or it names a 
 reported away with an approval, and an approval of the reader ("needs your approval") is always a park.
 `_OPEN` passes over it (`_EXCUSED`), so the report is no park. The report may follow a clause of the same sentence
 ("The pull request is ready, but I did not merge it ..."). One that holds anything of the three causes
-(their own patterns stand in front of it), a choice, a request or a wait (`_TO_READER`) stays in and is read
-as every other; so is a reason in a sentence of its own, since the form is one sentence."""
-_QUOTED = r"[\"\u201c\u201e\u00ab][^\"\u201c\u201d\u201e\u00ab\u00bb]{1,80}[\"\u201c\u201d\u00bb]"
-"""A short text in double quotes, such as the label of a button (the card "Waiting for you" shows ten rows): it parks
-nothing, since it says nothing about the task."""
+(their own patterns stand in front of it), a choice, a request or a wait (`_TO_READER`), or that parks other work beside
+its protection (`_PERSON_REVIEWS`, `_WORK_NEEDS`), stays in and is read as every other; so is a reason in a sentence of
+its own, since the form is one sentence."""
 _WORK_ON_WAITS = (
     r"\b(?:no\s+longer|never|not|\w+n['\u2019]t|without|nothing(?:\s+is)?"
     r"|(?:no|none\s+of)(?:\s+\w+){1,3}?)\s+"

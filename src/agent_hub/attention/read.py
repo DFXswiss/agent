@@ -26,7 +26,9 @@ active member with an unrevoked access; archived workgroups stay readable) - in 
   task in exactly one of them as well), and `open_total`, every open task (the sum of the situations; rule E-58: the hub
   computes it, its clients show it). `needs_decision` and `needs_decision_mine` also count the caller's own records of
   open deploy requests (`deploy_approvals`, ADR-849 section 7), which wait for the caller like a
-  task's decision; the open tasks' counters count tasks only.
+  task's decision; the open tasks' counters count tasks only, and `needs_decision_mine_tasks` is the part of
+  `needs_decision_mine` that counts tasks: the number of the list `category=needs_decision&mine=1`
+  (contracts/changes/LISTS-WAITING-TASKS.md).
 - `summary_across` (`GET /v1/me/attention/summary`): the counters of `summary` for every org the caller is an active
   member of (`orgs`: each with its `org_id`, in the order of `GET /v1/me`, newest org first) and their sums (`total`) -
   the start page's tiles over every organization of the user.
@@ -261,6 +263,7 @@ def summary(connection: Connection, org: UUID, user: UUID, since: datetime | Non
     counters = dict(zip(COUNTERS, (int(value) for value in cast(tuple[int, ...], row)), strict=True))
     # the caller's records of open deploy requests wait for the caller like a task's decision (ADR-849 section 7)
     deploys = deploy_approvals(connection, org, user, wgs, now)
+    counters[MINE_TASKS] = counters["needs_decision_mine"]
     counters["needs_decision"] += deploys
     counters["needs_decision_mine"] += deploys
     return {**counters, **overview_counts(connection, org, wgs)}
@@ -283,7 +286,11 @@ def deploy_approvals(connection: Connection, org: UUID, user: UUID, wgs: list[UU
 
 COUNTERS = ("needs_decision", "needs_decision_mine", "blocked", "working", "done_since", "closed_since")
 """The counters of `summary` read from the categories; `overview_counts` adds the open tasks."""
-SUMMARY_FIELDS = tuple(dict.fromkeys((*COUNTERS, *(f"open_{name}" for name in (*SITUATIONS, *OVERVIEW)), "open_total")))
+MINE_TASKS = "needs_decision_mine_tasks"
+"""The tasks of `needs_decision_mine`, without the deploy requests (module docstring)."""
+SUMMARY_FIELDS = tuple(
+    dict.fromkeys((*COUNTERS, MINE_TASKS, *(f"open_{name}" for name in (*SITUATIONS, *OVERVIEW)), "open_total"))
+)
 """Every field of `summary` (`open_working` is both a situation and an overview)."""
 
 

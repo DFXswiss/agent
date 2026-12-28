@@ -298,7 +298,8 @@
       "DISK_INTERVAL": "WV-45",
       "HEALTH_INTERVAL": "WV-45",
       "INTERVAL": "WV-45",
-      "PROOF_INTERVAL": "WV-45"
+      "PROOF_INTERVAL": "WV-45",
+      "UNTAKEN_INTERVAL": "WV-45"
     },
     "agent_runner.workvm.proof": {
       "GONE_S": "WV-52",

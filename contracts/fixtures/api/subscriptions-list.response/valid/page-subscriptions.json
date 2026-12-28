@@ -1,0 +1,15 @@
+{
+  "part": "subscriptions",
+  "subscriptions": [],
+  "next_before": "WzEsMl0",
+  "total": 30,
+  "own_addresses": [
+    {
+      "id": "019b76a3-b980-7001-8dcc-509a6f75849b",
+      "kind": "claude_subscription",
+      "version": 1,
+      "sealed": [],
+      "due": []
+    }
+  ]
+}

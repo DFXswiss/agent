@@ -54,6 +54,15 @@ _EACH = {
 }
 SUMS = ", ".join(_EACH.values())
 """The four sums of a consumption row (`sums`) over `hub.charge_daily` or `hub.charge_person_daily`."""
+CHARGE_SUMS = (
+    "COALESCE(sum(amount_micro_usd) FILTER (WHERE kind = 'tokens'), 0) AS tokens_usd,"
+    " COALESCE(sum(amount_micro_usd) FILTER (WHERE kind = 'runtime'), 0) AS runtime_usd,"
+    " COALESCE(sum((quantity->>'input_tokens')::bigint + (quantity->>'output_tokens')::bigint"
+    " + (quantity->>'cache_read_tokens')::bigint + (quantity->>'cache_write_tokens')::bigint)"
+    " FILTER (WHERE kind = 'tokens'), 0) AS tokens,"
+    " COALESCE(sum((quantity->>'runtime_ms')::bigint) FILTER (WHERE kind = 'runtime'), 0) AS runtime_ms"
+)
+"""The four sums of a consumption row (`sums`) over `hub.charge`."""
 CREDIT_COLUMNS = (
     "e.at, e.kind, e.amount_micro_usd, e.balance_micro_usd, e.reason, e.actor,"
     " (SELECT array_agg(DISTINCT r.invite_id ORDER BY r.invite_id) FROM hub.referral_earning r"

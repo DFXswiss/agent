@@ -746,6 +746,9 @@ def test_a_session_of_the_private_organization_is_held_and_released_by_the_figur
     assert summary.status_code == 200, summary.text
     counted = {item["org_id"]: item["held"] for item in summary.json()["urgency_holds"]["orgs"]}
     assert counted[private] == 1
+    asked = {"part": "urgency_holds", "limit": "1"}
+    page = keys.bill.scene.writer.browser.get("/v1/me/subscriptions/summary", params=asked).json()
+    assert (page["entries"], page["total"]) == (summary.json()["urgency_holds"]["orgs"][:1], len(counted))
     # the figure of the admin's organization recovers: both holds end alike once the minimum hold has passed
     _used(keys, record, 10.0)
     released_at = _later(keys, rule.HOLD_MIN.total_seconds() / 60)

@@ -11,7 +11,7 @@ A request without the new parameters gets exactly the answer of before.
 - Contract: `api/workgroup-release-overview.request.json` (`GET /v1/workgroups/{wg}/release-overview`)
   - Added: `limit` (`1` to `200`), `part` (`pulls`, `migrations`, `switches`, `checks`) and `before`, only with `part`.
 - Contract: `api/workgroup-release-overview.response.json`
-  - Added with `limit` alone: `switches_total`, `checks_total`, `checks_not_passed`, `open_total`, the `total` of each migration series and `checks_total` in `exception`.
+  - Added with `limit` alone: `migrations_total` (both series together), `switches_total`, `checks_total`, `checks_not_passed`, `open_total`, the `total` of each migration series and `checks_total` in `exception`.
   - Added with `part`: the second form of the answer, `{pull, head, base, read_at, part, <part>, total, next_before}`, for `checks` with `checks_state`, `open`, `exception` and `lock`.
 - Contract: `api/deploy-targets-list.request.json` (`GET /v1/workgroups/{wg}/deploy-targets`)
   - Added: `total` (`true`).
@@ -34,6 +34,10 @@ The bound of 300 checks of the whole answer stays.
 - A page is ordered as the overview: the pull requests newest first, the migrations by series and name, the switches by name, the checks worst first.
 - `next_before` is the key of the last entry, not its position, so an entry that goes between two pages hides no other one.
 - A page names its `head` and `base`; when they differ from those of the page before, the release moved and the list starts anew.
+- The cursor holds a name longer than 150 bytes shortened and its hash; the order is that of the whole names.
+  When the entry of such a cursor is gone, the next page begins with the names that share those 150 bytes: some may come a second time, none is left out.
+- The list and `total` of `pulls`, `migrations` and `switches` are null while the hub has not read the pair of `head` and `base`; `checks` is a list and its `total` a number then too, `[]` and `0` when the hub holds none and for a release pull request that is not open.
+- Every answer comes from one snapshot of the database: `checks`, `open` and `lock` belong to the `head` it names, the targets of a page and their `total` to the same moment.
 - A check whose state changes between two pages changes its place: one that got better may come a second time, one that got worse or is new may stand before the cursor and come on no later page.
   Every page of the checks carries `open` and `checks_state` as they are at that moment, so an open check is named there; while `checks_state` is `unclear`, as with more than 50 open checks, `open` is empty.
 - The hub keeps the newest 1000 pull requests of a release: the pages of `pulls` end there, while `total` counts all of them.

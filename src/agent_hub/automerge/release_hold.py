@@ -5,8 +5,8 @@ GitHub answers `mergeable_state` `blocked` for every unmet rule of the base - a 
 required check, any other protection - and the kept fact `mergeable` is true only for `clean` and for an `unstable` the
 hub's own statuses alone cause (`agent_hub.automerge.hubfacts._mergeable`), never for `blocked`. So a release pull
 request without its review is `not_mergeable` for the merge assessment, exactly as one that is held by something else.
-The build keeps beside it, under `KEY` and only for `BASES`, what the merge executor needs to tell the missing review
-apart (`agent_hub.merging.executor._review_wait`):
+The build keeps beside it, under `KEY` and only for the platform's own release (`agent_hub.release.text.governs`), what
+the merge executor needs to tell the missing review apart (`agent_hub.merging.executor._review_wait`):
 
 - `REVIEW`: GitHub computed a merge without a conflict and answers `blocked`, every rule of the base is of a type
   this module knows (`KNOWN_RULES`), and fewer approvals of the head count than the rules require.
@@ -35,11 +35,10 @@ from typing import Any
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.mergepolicy.inputs import RULE_PAGES
 from agent_hub.pulls.github_app import GitHubAppError
+from agent_hub.release.text import governs
 
 KEY = "review_hold"
 """The key of the fact in the kept facts of a head (`hub.core_pull_facts.facts`)."""
-BASES = frozenset({("dfxswiss/agent", "main")})
-"""The bases a release approval merges into (`agent_hub.release.text`), by repository (lower case) and base."""
 REVIEW = "review"
 SETTLING = "settling"
 OWN = frozenset({REVIEW, SETTLING})
@@ -97,7 +96,7 @@ async def hold(
     """The fact `KEY` of the pull request (module docstring), None when there is none; `approvals` are the counted
     approvals of the head (`hubfacts.build`)."""
     mergeable, state = pull.get("mergeable"), pull.get("mergeable_state")
-    if (repo.lower(), base) not in BASES or mergeable is False:
+    if not governs(repo, base) or mergeable is False:
         return None
     if mergeable is None or state == "unknown":
         return SETTLING

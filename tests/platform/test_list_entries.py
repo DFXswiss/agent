@@ -405,6 +405,29 @@ def test_a_failure_that_repeats_the_time_names_the_task_again_until_it_has_come(
     assert made.held()[LONGEST] == ran(70, "fail", until)
 
 
+def test_the_reason_of_a_row_is_the_one_of_its_own_run() -> None:
+    """Two runs with the same time: an overrun counts for its own alone, whichever file is the later one."""
+    older, newer = ran(5, "fail", UNTIL), ran(10, "fail", UNTIL)
+    over = entries.text_of(TESTS, MARK, {"a": older}, {"a": OVER})
+    task = entries.text_of(TESTS, MARK, {"a": newer, "b": newer}, {"a": TASK})
+    for files in ({file(11): task, file(12): over}, {file(11): over, file(12): task}):
+        named = entries.lines(TESTS, files)
+        assert entries.reason_of(TESTS, named["a"], newer) == TASK
+        assert entries.reason_of(TESTS, named["b"], newer) == ""
+        assert entries.reason_of(TESTS, named["a"], ran(10, "fail", f"{at(90):%Y-%m-%dT%H:%M:%SZ}")) == ""
+    assert entries.reason_of(TESTS, entries.lines(TESTS, {file(11): over})["a"], older) == OVER
+    assert entries.reason_of(TESTS, entries.lines(TESTS, {file(11): over})["a"], newer) == ""
+
+
+def test_a_task_of_another_run_counts_only_where_the_own_run_names_no_reason() -> None:
+    """Red on the old state: the later file decided, whichever run it was for."""
+    older, newer = ran(5, "fail", UNTIL), ran(10, "fail", UNTIL)
+    other = {file(12): entries.text_of(TESTS, MARK, {"a": older}, {"a": OTHER})}
+    for why, found in ((TASK, TASK), (OVER, OVER), ("", OTHER)):
+        own = {file(11): entries.text_of(TESTS, MARK, {"a": newer}, {"a": why})}
+        assert entries.reason_of(TESTS, entries.lines(TESTS, own | other)["a"], newer) == found
+
+
 OVER = "106.2 ms: SELECT 1"
 LONG_OVER = "106.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
 

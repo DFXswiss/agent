@@ -144,8 +144,8 @@ A case is:
    tests or reviews ("suite green, both reviews posted, develop moved meanwhile, and I stop here") are no excuse; a phrase whose negation is bound to the waiting, pausing, stopping or
    deferring ("never a reason to wait, to pause, to defer", "I did not wait for it", "I do not pause or defer
    anything", "no test was deferred", "ich warte nicht") states the rule and is taken out before the clause is read;
-3. the session waits for nobody and finished nothing: no `human.question`, `human.approval` or `person.request` since
-   the last prompt of a person (a person asked and not answered yet), no `task.complete` or passing `review.verdict` of
+3. the session finished nothing and nothing of it runs (a question or a request to a person counts for nothing since
+   ADR-2911 as amended by #3282, because every one is refused): no `task.complete` or passing `review.verdict` of
    the task that succeeded in the last turn (also by a subagent), no `test.run` of the task still running and no
    subagent at work; refused, denied, duplicate, failed or expired operations count for nothing, and a passed test run
    is no finished work (the reviews may still be deferred);

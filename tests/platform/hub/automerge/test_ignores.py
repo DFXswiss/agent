@@ -20,6 +20,8 @@ import pytest
 
 from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, unchanged
 from agent_hub.automerge.hubfacts import Built, Checked
+from agent_hub.automerge.rules import checks
+from agent_hub.coordinator import machine, store
 from agent_hub.db import pool
 from agent_hub.pulls import list_entries
 from agent_hub.pulls.github_app import GitHubAppError
@@ -109,8 +111,7 @@ def assigned(
 
 def judge(connection: Any, scene: Scene, *texts: str) -> list[list[str]] | None:
     files = {f"20261227T11050{number}Z-0011aabb.csv": text for number, text in enumerate(texts)}
-    tasks = list_entries.repairs(list_entries.TESTS, files)
-    return ignores.judge(connection, scene.org, scene.repo, NUMBER, base="develop", texts=files, tasks=tasks, now=NOW)
+    return ignores.judge(connection, scene.org, scene.repo, NUMBER, base="develop", texts=files, now=NOW)
 
 
 def test_an_open_task_of_another_session_may_be_named(writer: psycopg.Connection[Any], scene: Scene) -> None:
@@ -193,9 +194,60 @@ def test_a_new_time_of_a_newer_run_is_judged_although_the_base_has_a_later_one(
     closed = task_of(writer, scene, "closed")
     assert judge(writer, scene, entry(task=closed)) == [[ROW, ignores.CLOSED]]
     assert judge(writer, scene, entry(task=task_of(writer, scene))) == []
-    assert judge(writer, scene, entry("2027-01-26T12:00:00Z", closed)) is None  # the time of the base, repeated
+
+
+@pytest.mark.parametrize("until", [SOON, "2026-12-30T12:00:00Z"])
+def test_a_task_in_place_of_an_overrun_of_the_same_run_is_judged(
+    writer: psycopg.Connection[Any], scene: Scene, until: str
+) -> None:
+    """The same time as the base or a shorter one. Red on the old state: a closed task passed."""
+    develop(writer, scene, datetime(2026, 12, 30, 12, tzinfo=UTC))
+    linked(writer, scene)
     same = ("2026-12-27T10:00:00Z", *FAILED[1:])
-    assert judge(writer, scene, entry(task=closed, run=same)) is None  # the run of the base, ignored for less
+    for task, found in (
+        (task_of(writer, scene), []),
+        (task_of(writer, scene, "closed"), [[ROW, ignores.CLOSED]]),
+        (uuid7(), [[ROW, ignores.CLOSED]]),
+        (scene.task, [[ROW, ignores.OWN]]),
+    ):
+        assert judge(writer, scene, entry(until, task, run=same)) == found
+    assert judge(writer, scene, entry(until, run=same)) is None  # no reason, so `heavy test rows` alone judges it
+    assert judge(writer, scene, entry(until, "106.2 ms: COMMIT", run=same)) is None
+    writer.execute("UPDATE hub.core_list_row SET ignored_until = %s", (datetime(2027, 1, 26, 12, tzinfo=UTC),))
+    far = entry("2027-01-26T12:00:00Z", task_of(writer, scene, "closed"), run=same)
+    assert judge(writer, scene, far) is None  # it takes the place of no overrun
+
+
+def test_a_newer_run_with_the_time_of_the_base_is_judged_by_its_own_reason(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """Red on the old state: the same time to the second let a closed task and a far time through."""
+    develop(writer, scene, datetime(2026, 12, 29, 12, tzinfo=UTC))
+    assert judge(writer, scene, entry(task=task_of(writer, scene, "closed"))) == [[ROW, ignores.CLOSED]]
+    assert judge(writer, scene, entry(task=task_of(writer, scene))) == []
+    assert judge(writer, scene, entry()) is None  # it names none, and the time is the one the base has
+    writer.execute("UPDATE hub.core_list_row SET ignored_until = %s", (datetime(2027, 1, 26, 12, tzinfo=UTC),))
+    far = entry("2027-01-26T12:00:00Z", task_of(writer, scene))
+    assert judge(writer, scene, far) == [[ROW, ignores.TOO_FAR]]
+    assert judge(writer, scene, entry("2027-01-26T12:00:00Z", "106.2 ms: COMMIT")) == []
+
+
+def test_an_overrun_of_an_older_run_hides_no_task_of_the_run_that_counts(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """Both runs have the same time. Red on the old state: the reason of the later file counted for either run."""
+    older = entry(task="106.2 ms: COMMIT", run=("2026-12-27T10:30:00Z", *FAILED[1:]))
+    for state, found in (("closed", [[ROW, ignores.CLOSED]]), ("idle", [])):
+        assert judge(writer, scene, entry(task=task_of(writer, scene, state)), older) == found
+
+
+def test_a_task_of_an_older_run_hides_no_task_of_the_run_that_counts(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """Red on the old state: the open task the later file names for the older run hid the closed one."""
+    older = entry(task=task_of(writer, scene), run=("2026-12-27T10:30:00Z", *FAILED[1:]))
+    assert judge(writer, scene, entry(task=task_of(writer, scene, "closed")), older) == [[ROW, ignores.CLOSED]]
+    assert judge(writer, scene, entry(), older) == []  # the run that counts names none
 
 
 def test_only_what_the_entries_say_together_counts(writer: psycopg.Connection[Any], scene: Scene) -> None:
@@ -267,6 +319,24 @@ def test_a_refused_row_is_a_failed_check_of_the_head(
     assert before.facts["triage"] == triage  # the build itself is unchanged
     assert run(monkeypatch, writer, scene, read, before).facts == after.facts
     assert read.asked == 1  # the blob is read once
+
+
+@pytest.mark.parametrize("rows_open", [False, True])
+def test_a_refused_row_orders_its_repair_and_no_heavy_run(
+    monkeypatch: pytest.MonkeyPatch, writer: psycopg.Connection[Any], scene: Scene, *, rows_open: bool
+) -> None:
+    """While `heavy test rows` is not green the light checks are read in `light_alone`. Red on the old state: they
+    looked passed there, so the heavy runs were ordered for a head that needs another commit."""
+    alone: dict[str, Any] = {checks.LIGHT_ALONE: {"red": False, "checks": "success"}} if rows_open else {}
+    before = built(light_missing=False, **alone)
+    text = entry()
+    after = run(monkeypatch, writer, scene, Read(added(text), text=text), before)
+    assert store.checks_of(after.facts) == "failure"
+    assert store.checks_of(before.facts) == (machine.ROWS_OPEN if rows_open else "success")
+    assert (checks.LIGHT_ALONE in after.facts) is rows_open
+    ignores.READ.clear()
+    unread = run(monkeypatch, writer, scene, Read(added(text), failure="invalid_answer", text=text), before)
+    assert store.checks_of(unread.facts) == "pending"  # it holds the head and is no red check
 
 
 def test_a_named_open_task_leaves_the_checks_as_they_are(
@@ -404,6 +474,7 @@ def test_a_hold_of_the_budget_ends_the_build(
 def test_a_judged_build_is_never_taken_as_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     kept: list[Any] = []
     monkeypatch.setattr(hubfacts, "_seen", lambda *_args, **_named: "seen")
+    monkeypatch.setattr(hubfacts, "_drafted", lambda *_args: None)  # what a Ready carries keeps its build's time
     monkeypatch.setattr(unchanged.UNCHANGED, "keep", lambda _key, seen: kept.append(seen))
     job: Any = SimpleNamespace(pull=SimpleNamespace(repo_id=uuid7(), number=NUMBER))
     for facts in (built(), ignores.with_reasons(built(), [])):

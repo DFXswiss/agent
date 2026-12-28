@@ -45,6 +45,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 | Hub | the hub itself, only `coordinator` (`hub_leads_pulls`, below) | none (`agent_hub.coordinator.enrol`) | `hub` |
 
 - While the switch `hub_leads_pulls` is on, the hub switches `coordinator` on for the responsible task of every open pull request in a core repository, unless a person switched it off there ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The hub leads every pull request").
+  It then drives every open pull request of the task by that pull request's own facts and in parallel ([ADR-3486](../adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
 - An agent whose pairing belongs to a session, other than the hosted orchestrator, gets `403 mode_needs_instruction`
   on the person routes for anything else.
   A mode whose `needs` are off is `409 mode_needs` with `detail.modes`; modes named together satisfy each other.
@@ -99,7 +100,10 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   Its reason is one of auto-merge's reasons of a link without facts, or `not_named` (the hub cannot name the pull request).
   It names `job` and `head` on the row of every new job, also when the step stays the same, and writes one row with
   `reason` `undelivered` (with `job`, `head`) for a job that stays unconfirmed and one with `reason` `session_ended`
-  when it started a main session for a job (ADR-1417, addendum of 2026-12-21).
+  each time it started a main session for a job (ADR-1417, addendum of 2026-12-21).
+  A job that stays unconfirmed is told to the device again after 15, 45 and 105 minutes and then every 120, without a
+  further row; after one hour a resting session that did not take it ends `stopped` (`stalled`) and the task's next one
+  starts (ADR-3370).
   A `hand_back` job that stays unconfirmed gets its `undelivered` row too (ADR-1417, "The hand-back").
   The row of the job `hand_back` names `head` only where the hub keeps its pull request's head (ADR-1417, "The hand-back").
   While it waits in a step without a job it writes `reason` once per new reason or code (`checks_pending`, `checks_held`,
@@ -110,6 +114,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   The reason `merge_unknown` names a wait without a review job while GitHub's merge state of the head is not current,
   for at most 15 minutes (ADR-1417, addendum of 2026-12-23).
   Only two heads wait so (ADR-1417, addendum "A review needs no fresh read"): one whose last answer was a conflict, for which the session then merges the base, and one without any answer, whose review the hub then orders.
+  A finished pull request waits with `person_merge` when only a person can make it Ready or merge it, and with `earlier_open` while an earlier one of its line `Merge order` is open (ADR-3371).
+  What a session can remove is a job `ask` at once, and `ready_pending` or `merge_pending` lasts at most one hour before that job comes, counted after the quiet time of a link where there is one.
   The reasons `review_late` and `light_late` name a review job, or a start of the light checks, that has not come 15 minutes after nothing else was left to wait for; both are errors of the hub.
   Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
   The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).

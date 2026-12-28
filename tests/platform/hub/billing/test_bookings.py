@@ -66,6 +66,20 @@ def test_dfx_hardware_and_own_access_charge_runtime_only(bill: Bill) -> None:
     assert [kind for kind, *_rest in bill.charges()] == ["runtime"]
 
 
+@pytest.mark.parametrize("model", ["claude-opus-5-5", "gpt-5.2-codex", "gpt-6.3-astra"])
+def test_a_use_of_an_own_subscription_is_valued_and_never_charged(bill: Bill, model: str) -> None:
+    """Both programs alike: the equivalent the runner reports is stored as the use's value, and a person's or an
+    organization's own subscription (`access_origin` `own`) is charged no token."""
+    session = _scene(bill, "subscription")
+    valued = {**TOKENS, "cost_micro_usd": 12_000_000}
+    assert bill.usage(
+        session, model=model, access_origin="own", cost_basis="subscription_equivalent", tokens=valued
+    ) == ("ok", None)
+    assert (bill.charges(), bill.pending()) == ([], 0)
+    assert bill.rows("SELECT model_id, cost_micro_usd FROM hub.usage_model_counter") == [(model, 12_000_000)]
+    assert bill.rows("SELECT count(*) FROM hub.usage_daily") == [(0,)]
+
+
 def test_own_hardware_is_never_charged(bill: Bill) -> None:
     # own hardware + own access, and own hardware reporting DFX access (cannot occur today: the hub decides)
     session = _scene(bill, "platform", platform=False)

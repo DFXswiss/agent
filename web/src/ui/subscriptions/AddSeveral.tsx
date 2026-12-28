@@ -2,8 +2,8 @@
 // the data of a new account; at most `MAX_BATCH` rows), one choice of the organizations that may use them, and one
 // button that starts every login, paced, on a device that runs logins side by side (`addSubscriptions`, each in its
 // own sandbox and slot; no further one once the dialog is closed). The progress of each subscription is shown in its
-// row as soon as its login started (`LoginRequest`: stages, the check for humans, link and code, done or failed);
-// "again" restarts the login of that row alone (its record exists by then).
+// row, which names its provider (SUB-PROVIDER), as soon as its login started (`LoginRequest`: stages, the check for
+// humans, link and code, done or failed); "again" restarts the login of that row alone (its record exists by then).
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   type BatchEntry,
@@ -18,6 +18,7 @@ import {
 } from '../../core/credentials/subscriptions';
 import { EMAIL_RE, isLabel } from '../../core/requests/bodies';
 import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
+import { providerName } from '../../core/subscriptions/subscriptions';
 import { Info, InfoRow } from '../calm/Info';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
@@ -113,6 +114,10 @@ function Started({
       data-testid={`subbatch.row.${started.subscriptionId}`}
     >
       <h4 className="font-semibold">{entry.record.name}</h4>
+      {/* every login of a batch is one of the first program (`startSubscriptionLogin`) */}
+      <p className="text-sm text-gray-700" data-testid="subbatch.provider" data-provider="claude">
+        {providerName('claude')}
+      </p>
       {error !== null && (
         <>
           <p role="alert" data-testid="subbatch.start-failed" data-code={error}>

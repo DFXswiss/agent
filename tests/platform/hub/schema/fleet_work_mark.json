@@ -1,0 +1,26 @@
+{
+  "columns": [
+    ["ts", "timestamp with time zone"],
+    ["marks", "bigint"],
+    ["done", "bigint"]
+  ],
+  "indexes": [
+    "(ts) WHERE (done < marks)"
+  ],
+  "defaults": [
+    ["marks", "1"],
+    ["done", "0"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the longest steps of the fleet's charts whose work a rollup pass changed, and how many marks the pass of the fleet's steps took in (20261228004001_fleet_work_mark)"
+    ],
+    "indexes": [
+      "the open marks the pass of the fleet's steps reads, at most eight (20261228004001_fleet_work_mark)"
+    ],
+    "writer": [
+      "no row is deleted (E-66, migration 20261228004001_fleet_work_mark)"
+    ]
+  }
+}

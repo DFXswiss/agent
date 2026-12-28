@@ -582,6 +582,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.merge_held",
+      "group": "pr"
+    },
+    {
       "action": "model.provider_outside_allowlist",
       "group": "runner"
     },
@@ -890,6 +894,18 @@
       "group": "read"
     },
     {
+      "action": "read.me.passkeys",
+      "group": "read"
+    },
+    {
+      "action": "read.org.members_count",
+      "group": "read"
+    },
+    {
+      "action": "read.org.access_entries",
+      "group": "read"
+    },
+    {
       "action": "read.me.pr_involvement",
       "group": "read"
     },
@@ -1138,7 +1154,19 @@
       "group": "read"
     },
     {
+      "action": "read.task.charges.people",
+      "group": "read"
+    },
+    {
       "action": "read.task.consumption",
+      "group": "read"
+    },
+    {
+      "action": "read.task.consumption.sessions",
+      "group": "read"
+    },
+    {
+      "action": "read.task.consumption.workvms",
       "group": "read"
     },
     {
@@ -1275,6 +1303,18 @@
     },
     {
       "action": "read.workgroup.attachment.chunk",
+      "group": "read"
+    },
+    {
+      "action": "read.task.ci_runs",
+      "group": "read"
+    },
+    {
+      "action": "read.task.history",
+      "group": "read"
+    },
+    {
+      "action": "read.task.people",
       "group": "read"
     },
     {

@@ -350,8 +350,9 @@ RESULTS_CHECK_PERMISSIONS = {"contents": "read", "pull-requests": "read", "statu
 
 DEVELOP_CONTEXT = "light checks of develop"
 """The light result of a head of develop (ADR-957, addendum "Every head of develop gets its light result"): the release
-automation posts it `pending` on every pushed head, the job `check` of platform-pr-check its result. No ruleset requires
-it, and it is no context of `all_contexts`, which holds the statuses of dispatched runs."""
+automation posts it `pending` on every pushed head and on the tip, the part `platform` of platform-pr-check at the start
+of each run, the job `check` its result. No ruleset requires it, and it is no context of `all_contexts`, which holds the
+statuses of dispatched runs."""
 
 DEVELOP_OPEN = ("auto-release-pr.yaml", "create-release-pr")
 DEVELOP_OPEN_STEP = "Show the light checks of this head of develop as open"
@@ -361,8 +362,21 @@ permissions."""
 
 DEVELOP_RESULT = ("platform-pr-check.yml", "check")
 DEVELOP_RESULT_STEP = "Report the light result of this head of develop"
-DEVELOP_STEPS = frozenset({DEVELOP_OPEN_STEP, DEVELOP_RESULT_STEP})
-"""The two steps, none of `STEPS`: they report a push as well."""
+DEVELOP_START = ("platform-pr-check.yml", "platform")
+DEVELOP_START_STEP = "Open the light result of this head of develop"
+DEVELOP_STEPS = frozenset({DEVELOP_OPEN_STEP, DEVELOP_START_STEP, DEVELOP_RESULT_STEP})
+"""The three steps, none of `STEPS`: they report a push as well."""
+DEVELOP_RUN = "github.ref == 'refs/heads/develop' && (github.event_name == 'push' || inputs.head == github.sha)"
+"""The runs whose result is one of a head of develop: a push, and a start by hand for exactly the head it checks."""
+
+
+def develop_start() -> dict[str, Any]:
+    """The step of the part `platform` that opens the result again when a run starts, before the checkout; without a
+    status function in its condition it runs only after the fail-closed head check."""
+    step = status_step("start", DEVELOP_CONTEXT)
+    step["name"] = DEVELOP_START_STEP
+    step["if"] = DEVELOP_RUN
+    return step
 
 
 def develop_result() -> dict[str, Any]:
@@ -371,9 +385,7 @@ def develop_result() -> dict[str, Any]:
     about the tip."""
     step = status_step("final", DEVELOP_CONTEXT)
     step["name"] = DEVELOP_RESULT_STEP
-    step["if"] = (
-        "always() && github.ref == 'refs/heads/develop' && (github.event_name == 'push' || inputs.head == github.sha)"
-    )
+    step["if"] = f"always() && {DEVELOP_RUN}"
     step["env"]["RESULT"] = PARTS_RESULT
     return step
 

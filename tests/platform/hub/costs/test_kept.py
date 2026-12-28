@@ -401,6 +401,35 @@ def test_a_wrong_row_alone_on_its_day_is_found_in_every_kept_table(
     assert _state(admin, ai.org) == ("ready", None, len(logged))
 
 
+def test_the_backfill_takes_a_day_with_a_difference_alone(ai: Value, admin: Admin) -> None:
+    """Hour rows of a restore deleted before the backfill came to their days leave a negative difference alone, on the
+    first day and on one behind the only day with an hour row: the backfill takes both days, so the later fold brings
+    their sums to zero and not below it."""
+    session = ai.costs.session()[1]
+    _run(ai)
+    top = ai.hour()
+    first, middle, last = (top - days * DAY for days in (6, 4, 2))
+    admin.execute("SET agent_hub.restoring = 'on'")
+    for hour in (first, middle, last):
+        admin.execute(ADD_ROW, (hour, "tokens", "m", 0, 10, 7, False, session))
+    admin.execute("RESET agent_hub.restoring")
+    assert (_state(admin, ai.org)[0], admin.execute(DIFFERENCES).fetchone()) == ("building", (0,))
+    admin.execute("DELETE FROM hub.cost_hour WHERE hour IN (%s, %s)", (first, last))
+    assert admin.execute(DIFFERENCES).fetchone() == (2,)
+    cursors = []
+    for _ in range(3):
+        with ai.costs.hub.pool.connection() as connection, connection.transaction():
+            assert kept.step(connection, ai.costs.now())
+        cursors.append(_state(admin, ai.org)[:2])
+    assert cursors == [("building", middle.date()), ("building", last.date()), ("ready", None)]
+    _run_folds(ai)
+    sums = admin.execute("SELECT day, sum(tokens)::int FROM hub.cost_day_session GROUP BY day ORDER BY day").fetchall()
+    assert sums == [(first.date(), 0), (middle.date(), 10), (last.date(), 0)]
+    admin.execute("UPDATE hub.cost_day_org SET checked_at = NULL")
+    _run(ai)
+    assert _state(admin, ai.org) == ("ready", None, 0)
+
+
 def test_what_a_read_takes_from_the_sums(ai: Value, admin: Admin) -> None:
     """An organization without a row had no hour row when the triggers came: its sums are complete. Hour buckets, a span
     without a whole UTC day and an organization that is `building` read the hour rows."""

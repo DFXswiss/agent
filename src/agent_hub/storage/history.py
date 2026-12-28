@@ -447,13 +447,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the placements of a work VM on a device (ML-18, 20261222222426_work_placement): the table is the only record
         # of a placement's life (no audit row of its own, audit/generic_routes.py), so every change of its state is
         # kept, and so is the time since when its source no longer named it, which a later list of the source clears
-        # (`missing_since`, 20261227132217_work_placement_missing); a report that only renews the lease calls no
-        # trigger function; the hub deletes no row
+        # (`missing_since`, 20261227132217_work_placement_missing), and what a stop and a resume overwrite: until when
+        # the disk was kept, the time of the resume and the reason (20261227192456_work_placement_stopped); a
+        # report that only renews the lease calls no trigger function; the hub deletes no row
         "work_placement": (
             Kept(
                 (("session", "session_id"),),
                 ("id",),
-                watched=("state", "missing_since"),
+                watched=("state", "missing_since", "kept_until", "resumed_at", "reason"),
                 events="UPDATE",
                 changed=True,
             ),
@@ -1496,6 +1497,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " by each pass (platform.fleet_steps, 20261226213000_fleet_steps); not exported, so a restore keeps the"
             " seeded row and the hub computes the steps again",
         ),
+        "fleet_work_mark": (
+            "additive",
+            "one row per 21600-s step whose work a rollup pass changed: an update only counts its marks up or raises"
+            " the count of them done to one it read (rollup.mark_fleet_steps, platform.fleet_steps,"
+            " 20261228004001_fleet_work_mark); never deleted",
+        ),
         "subscription_step_fill": (
             "cursor",
             "one row, the cursor of the one-time backfill of the step tables, seeded by its migration and moved by"
@@ -1727,15 +1734,36 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_budget_count": (
             "additive",
             "an update only adds counts and holds and takes the longer hold and the limit and remaining of the word"
-            " with the most used (20261212160512_github_budgets)",
+            " with the most used (20261212160512_github_budgets); the lowest share left only falls"
+            " (20261227150750_github_quota_shares)",
+        ),
+        "github_hub_word": (
+            "cursor",
+            "the hub's own newest word on a GitHub budget, replaced as GitHub's word moves; github_budget_hour keeps"
+            " each hour's (20261227150750_github_quota_shares)",
+        ),
+        "github_held_total": (
+            "additive",
+            "an update only adds held requests, those of all identities per hour and per minute; each identity's stay"
+            " in github_budget_hour and github_budget_count (20261227150750_github_quota_shares)",
+        ),
+        "github_quota_identity": (
+            "cursor",
+            "each identity's newest hour with a word of GitHub or a held request, only moved forward by the trigger"
+            " github_budget_hour_kept; every hour is in github_budget_hour (20261227150750_github_quota_shares)",
+        ),
+        "github_quota_scarcest": (
+            "3c",
+            "the identity with the smallest current share of a GitHub quota left, computed anew from the kept words by"
+            " the job github_budgets.quota (20261227150750_github_quota_shares)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (
             "additive",
             "an update only adds counts and holds and takes the longer hold, and the limit and remaining of the one"
             " word with the higher consumption; a limit and remaining only an older word set are replaced by the first"
-            " live one"
-            " (20261221151506_github_capacity)",
+            " live one, and the lowest share left only falls"
+            " (20261221151506_github_capacity, 20261227150750_github_quota_shares)",
         ),
         "github_call_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
         "core_pull_build_hour": (
