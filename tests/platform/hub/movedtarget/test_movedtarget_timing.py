@@ -123,7 +123,7 @@ SMALL_SHARE = 100
 """The part of the volume the test every run executes seeds: one row in this many."""
 
 
-def _seed(ops: Ops, owner: psycopg.Connection[Any], task: str, session: str, now: Any, share: int = 1) -> None:
+def _seed(ops: Ops, owner: psycopg.Connection[Any], task: str, session: str, now: Any, *, share: int = 1) -> None:
     """`SEED` for the measured task and session, one row in `share` of it, then fresh statistics of every table the
     decision reads."""
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull_task WHERE task_id = %s LIMIT 1", task)
@@ -249,7 +249,7 @@ def test_step_4_reads_a_session_s_turn_and_previous_answer_by_their_indexes(
     task, session = ops.session()
     _pull(ops, task)
     _others(ops, owner, now, OTHER_ROWS // SMALL_SHARE)
-    _seed(ops, owner, task, session, now, SMALL_SHARE)
+    _seed(ops, owner, task, session, now, share=SMALL_SHARE)
     _order(ops, session, task, now)
     with transaction(ops.hub.pool) as connection:
         _reads_by(connection, store._TURN_BEFORE, (session, TURN_SEQ), "session_transition_pkey")
