@@ -2,8 +2,8 @@
 // name, the role, the accounts and access for an admin, the hub's counts of tasks, the workgroups with their access
 // and the row menu -, the first ten members in the design's card table with the link to every one, and the note of a
 // hub that cut its people. The list page `AllMembersScreen.tsx` lays the same columns out as its rows. The members
-// come complete with the verified log, so the heads order all of them; the log names no total of the hub, so the link
-// has no number.
+// come complete with the verified log, so the heads order all of them; the link names the hub's number of them
+// (`useMemberTotal.ts`).
 import '../../../core/i18n/lazy/members';
 import '../../../core/i18n/lazy/names';
 import { type ReactNode, useEffect, useMemo } from 'react';
@@ -309,12 +309,14 @@ export interface MemberListProps extends MemberColumnProps {
   readonly tools?: ReactNode;
   /** The list page of every member. */
   readonly allTo: string;
+  /** The hub's number of the members; null or absent while unknown. */
+  readonly total?: number | null;
   /** Told the members the table shows, whenever they change: the page asks the hub for their figures alone. */
   readonly onShown?: (members: readonly string[]) => void;
 }
 
 /** The first ten members as the design's card table: sortable heads, the role as a word, the actions in the menu. */
-export function MemberList({ rows, tools, allTo, onShown, ...shown }: MemberListProps) {
+export function MemberList({ rows, tools, allTo, total = null, onShown, ...shown }: MemberListProps) {
   const { t, locale } = useI18n();
   const columns = useMemberColumns(shown);
   const sorted = useTableSort(columns, rows, { locale });
@@ -323,7 +325,7 @@ export function MemberList({ rows, tools, allTo, onShown, ...shown }: MemberList
   return (
     <>
       <PeopleCut people={shown.people} />
-      <Overview total={null} more={rows.length > OVERVIEW_LIMIT} allTo={allTo} testId="members.first">
+      <Overview total={total} more={rows.length > OVERVIEW_LIMIT} allTo={allTo} testId="members.first">
         <Card title={t('members.title')} {...(tools !== undefined && { tools })} testId="members.list.card">
           <ResponsiveTable
             label={t('members.title')}

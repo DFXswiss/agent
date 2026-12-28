@@ -34,6 +34,7 @@ import { InviteStatuses } from './InviteSection';
 import { MemberDialogs, MembersClosed, useMemberOrg } from './member-org';
 import { MemberList } from './MemberTable';
 import { allMembersPath, memberInvitesPath } from './paths';
+import { useMemberTotal } from './useMemberTotal';
 
 export function MembersScreen() {
   const { org } = useParams() as { readonly org: string };
@@ -42,6 +43,7 @@ export function MembersScreen() {
   const { state, directory, admin, rows, open, setOpen } = view;
   const [version, setVersion] = useState(0);
   const [admitted, setAdmitted] = useState<Admitted | null>(null);
+  const total = useMemberTotal(org, rows.length);
   if (state === null || !view.member) return <MembersClosed view={view} />;
   const me = rows.find((row) => row.isMe)!;
   const close = () => setOpen(null);
@@ -84,7 +86,14 @@ export function MembersScreen() {
       )}
       {admin && <AccessSummary org={org} read={view.access} now={view.now} />}
       {view.counting && <PeopleStatus people={null} failed={false} counting />}
-      <MemberList {...view.columns} rows={rows} tools={cardTools} allTo={allMembersPath(org)} onShown={view.setShown} />
+      <MemberList
+        {...view.columns}
+        rows={rows}
+        tools={cardTools}
+        allTo={allMembersPath(org)}
+        total={total}
+        onShown={view.setShown}
+      />
       {admin && (
         <InviteStatuses
           org={org}

@@ -4248,7 +4248,7 @@ Follow-up requests
     `context_share` is the share of the context window the session's newest request used (null without usage or a window, `agent_hub.consumption.totals.context_share`); `vm_id` is the VM the session row names;
     `summary` counts, over every entity the member sees and before the session cap, the devices with `capacity_low`, the VMs and work VMs whose fresh memory sample raised an alarm, and the entries assigned to no listed device or VM (`agent_hub.monitoring.read`); `cpu_state` (CPU-HEALTH: `ok`, `tight`, `full` or null) as in 08-monitoring.md §6;
     the devices a platform operator retired (`retired` of the org's device list, ADR-1006) are left out
-  - One page of a device or a VM (contracts/changes/LISTS-ADMIN.md): `?org=&part=device&device=<id>` gives the VMs on that device, newest first, without their sessions; `?org=&part=vm&vm=<id>` gives the sessions on that VM, the most recently active first, with their work VMs.
+  - One page of a device or a VM (contracts/changes/LISTS-ADMIN.md): `?org=&part=device&device=<id>` gives that device with its newest sample and the VMs on it, newest first, without their sessions; `?org=&part=vm&vm=<id>` gives the sessions on that VM, the most recently active first, with at most `limit` work VMs of each.
     `before`, `limit`, `total` (exact) and `next_before` as below; a device that is not in the organization's list and a VM the member does not see are `404 not_found`.
   - One page of the unassigned entries: `?org=&part=unassigned&before=&limit=` → `{devices:[],vms,sessions,workvms,truncated,total,next_before}`.
     Its entries are the VMs of an unlisted device, newest first, then the sessions without a listed VM, the most recently active first; `limit` (default 50, max 200) counts them.
@@ -4258,7 +4258,8 @@ Follow-up requests
     The order follows live values, so between two pages an entry that moves up (a session that becomes active) can be on neither page and one that moves down (a session whose listed VM is deleted) on both: a client keeps one row per ID and reads the first page again for the present order.
     `summary`, `sessions_total` and `devices_truncated` are left out; `before` or `limit` without `part`, and another `part`, are `400 request_invalid`.
   - Monitoring scope: `summary.memory_alarms` (here and in `GET /v1/platform/fleet`) counts VMs and is no figure of a device, and every device figure is a value of its physical host only (08-monitoring.md §1.2).
-  - Numbers per device and VM (contracts/changes/LISTS-ADMIN.md): each device carries `vms_total` and `sessions_total`, each VM `sessions_total`: the VMs of the answer on it and the visible sessions on them, counted without the session cap and in the snapshot of the lists; each session carries `workvms_total`, its work VMs in the answer.
+  - Numbers per device and VM (contracts/changes/LISTS-ADMIN.md): each device carries `vms_total` and `sessions_total`, each VM `sessions_total`: the VMs of the answer on it and the visible sessions on them, counted without the session cap and in the snapshot of the lists; each session carries `workvms_total`, all its work VMs, also those `part=vm` left out.
+    The device of `part=device` carries no `sessions_total`.
 - Endpoint: `GET /v1/monitoring/series`
   - Right: as overview for the entity
   - Request → Response: `?entity_kind=&entity_id=&metric=` and either `&range=` (`15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `90d`: the hub answers the window of the range that ends with the bucket holding its clock, `agent_hub.monitoring.read.RANGES`) or `&from=&to=&step=` (`step` ≥ 15 s raw within 7 h, ≥ 300 s from rollups) → `{points:[[ts,value]],from,to,step,rollup}`;

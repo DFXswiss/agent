@@ -4,13 +4,13 @@
 // whose quiet link leads here: the hub's pages of these entries alone (`core/monitoring/unassigned.ts`), read on while
 // the list is scrolled, with the same rows and charts as below the open card of a device on the page "Devices"
 // (`tree.ts`, `rows.tsx`). Live: the `metrics` frames of the org's channel reach the loaded entries through the store
-// (`showUnassigned`); the loaded pages are read again every `POLL_MS`.
+// (`showEntities`); the loaded pages are read again every `POLL_MS`.
 import '../../../core/i18n/lazy/monitoring';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { entryKey, loadedEntities, loadUnassigned } from '../../../core/monitoring/unassigned';
 import { LIMIT } from '../../../core/org/pages';
-import { showUnassigned } from '../../../core/store/slices/monitoring';
+import { showEntities } from '../../../core/store/slices/monitoring';
 import { FullListPage } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
 import { useFreshReload } from '../../hooks/useFreshReload';
@@ -32,9 +32,9 @@ function useUnassigned(org: string) {
   const read = useCallback((before: string | null) => loadUnassigned(app.tasks, org, before, LIMIT), [app, org]);
   const pages = usePagedList(read, entryKey, turn);
   const { rows } = pages;
-  useEffect(() => showUnassigned(app.store, org, rows === null ? null : loadedEntities(rows)), [app, org, rows]);
-  useEffect(() => () => showUnassigned(app.store, org, null), [app, org]);
-  const shown = useStore((state) => state.monitoring.unassigned, app.store);
+  useEffect(() => showEntities(app.store, org, rows === null ? null : loadedEntities(rows)), [app, org, rows]);
+  useEffect(() => () => showEntities(app.store, org, null), [app, org]);
+  const shown = useStore((state) => state.monitoring.shown, app.store);
   return { pages, entities: shown?.org === org ? shown.entities : null };
 }
 

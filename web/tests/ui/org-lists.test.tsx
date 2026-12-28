@@ -80,7 +80,7 @@ describe('organization lists at volume', () => {
     expect(MEMBER_MAX_ROWS).toBeLessThan(MAX_ROWS);
     expect(items()).toHaveLength(10);
     expect(screen.getByTestId('members.list').querySelectorAll('*').length).toBeLessThan(ELEMENT_BUDGET);
-    // one link to every member; it has no number, because the hub names none
+    // one link to every member; without the hub's number it has none, never the number of the rows
     const link = screen.getByTestId('members.first.show-all');
     expect(link).toHaveAttribute('href', '/all');
     expect(link).not.toHaveAttribute('data-total');
@@ -98,6 +98,12 @@ describe('organization lists at volume', () => {
     expect(within(items()[0]!).getAllByTestId('members.item.ungrant')).toHaveLength(wgs.length - 1);
     fireEvent.click(within(items()[0]!).getAllByTestId('members.item.ungrant').at(-1)!);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind: 'ungrant', wg: wgs.at(-1) }));
+  });
+
+  it('names the number of the hub in the link to every member', () => {
+    const rows = ids('u', 11).map(member);
+    show(<MemberList rows={rows} admin directory={directory} onOpen={vi.fn()} allTo="/all" total={12} />);
+    expect(screen.getByTestId('members.first.show-all')).toHaveTextContent('Show all 12');
   });
 
   it('shows no link while ten members are all of them', () => {

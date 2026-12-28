@@ -191,9 +191,22 @@ describe('the detail beside the page', () => {
       { total: 11, to: '/o/o1/devices/d1?vm=v0' },
       { total: 12, to: '/o/o1/devices/d1' },
     ]);
-    // the hub cut the sessions of the overview: nobody knows how many the VM has
-    const cut = detailRows('o1', row, context, input(twelve, [vmsKey('d1'), sessionsKey('v0')]), true);
-    expect(cut.filter((found) => found.kind === 'all')).toMatchObject([{ total: null }, { total: 12 }]);
+  });
+
+  it('names the numbers of the hub for what it did not read', () => {
+    const first = twelve.vms[0]!;
+    const counted = {
+      device: { ...twelve.device, vms_total: 40 },
+      vms: [{ vm: { ...first.vm, sessions_total: 30 }, sessions: first.sessions }, ...twelve.vms.slice(1, 10)],
+    };
+    const rows = detailRows('o1', row, context, input(counted, [vmsKey('d1'), sessionsKey('v0')]));
+    expect(rows[0]).toMatchObject({ kind: 'card', count: 40 });
+    expect(rows[1]).toMatchObject({ kind: 'vm', count: 30 });
+    expect(rows.filter((found) => found.kind === 'all')).toMatchObject([{ total: 30 }, { total: 40 }]);
+    // the sessions of an opened VM that are not read yet: neither rows nor "no sessions"
+    const unread = { ...counted, vms: [{ ...counted.vms[0]!, sessions: [] }] };
+    const waiting = detailRows('o1', row, context, input(unread, [vmsKey('d1'), sessionsKey('v0')]));
+    expect(waiting.some((found) => found.kind === 'none' || found.kind === 'session')).toBe(false);
   });
 
   it('shows every VM on the page of the device, or one with its sessions open', () => {

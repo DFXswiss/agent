@@ -4,7 +4,8 @@
 // opens its detail, the dialog with its one card (`DeviceDetail.tsx`, `DeviceCard.tsx`): online, last seen, agent
 // version, the memory, CPU and disk bars, the Limited ring's reason and its (i) (`Capacity.tsx`, 03-api.md section
 // 4.6.2), network, uptime, the prepared VMs, the drill-down to the VMs of the user's workgroups with their sessions and
-// work VMs, and the charts. The overview is read and kept live as on the monitoring pages (`monitoring/view.tsx`).
+// work VMs, and the charts. The page reads no measured value itself: the open detail reads those of its device with ten
+// entries of each opened level, and keeps them live (`useDeviceDetail.ts`).
 //
 // Each list of the page has at most ten entries, asks the hub for no more, and names the hub's total in the one link to
 // its list page (section 12.3c C3): the newest devices (`/devices/all`), the open device invitations
@@ -44,9 +45,8 @@ import { useI18n } from '../../i18n';
 import { BUTTON } from '../members/ActionDialog';
 import { Dialog } from '../members/Dialog';
 import { PagedNotes } from '../members/PagedNotes';
-import { OverviewNotes, useMonitoringData } from '../monitoring/view';
 import { DeviceInvites } from './AddDevice';
-import { DeviceDetail, detailRows } from './DeviceDetail';
+import { DeviceDetail } from './DeviceDetail';
 import { DeviceTable } from './DeviceTable';
 import { DeviceDialogs, DevicesClosed, useDeviceOrg, useHubDevices } from './device-org';
 import { deviceName } from './parts';
@@ -165,7 +165,6 @@ export function DevicesScreen() {
   const { t, error } = useI18n();
   const view = useDeviceOrg(org);
   const { state, verified, labels, admin, context, setOpen } = view;
-  const monitoring = useMonitoringData();
   const newest = useHubDevices(org, view.head, NEWEST, true);
   // whom nobody expects back has no presence to poll: read again only when the log changes
   const gone = useHubDevices(org, view.head, RETIRED, false);
@@ -184,15 +183,9 @@ export function DevicesScreen() {
     () => (admin ? retiredOrgDevices(state!, verified, hubRows, labels) : NO_RETIRED),
     [admin, state, verified, hubRows, labels],
   );
-  // the device whose detail is open (the dialog the table's name opens): its card and the rows of its open VMs
+  // the device whose detail is open (the dialog the table's name opens)
   const [detail, setDetail] = useState<string | null>(null);
   const detailRow = detail === null ? null : (rows.find((row) => row.id === detail) ?? null);
-  const { input, overview } = monitoring;
-  const sessionsCut = overview?.truncated === true;
-  const items = useMemo(
-    () => (detailRow === null ? [] : detailRows(org, detailRow, context, input, sessionsCut)),
-    [org, detailRow, context, input, sessionsCut],
-  );
   const onDetail = useCallback((row: DeviceRow) => setDetail(row.id), []);
   const onRemove = useCallback((row: DeviceRow) => setOpen({ kind: 'unpair', row }), [setOpen]);
   if (state === null || !view.member) return <DevicesClosed view={view} />;
@@ -247,9 +240,7 @@ export function DevicesScreen() {
           onClose={() => setDetail(null)}
           dismiss={t('devices.close')}
         >
-          {/* the measured values' state (not loaded, stale) belongs to them: in the detail, not above the table */}
-          <OverviewNotes view={monitoring} />
-          <DeviceDetail items={items} actions={monitoring.actions} />
+          <DeviceDetail key={detailRow.id} org={org} row={detailRow} context={context} />
         </Dialog>
       )}
       {admin && <DeviceInvites org={org} state={state} directory={view.directory} />}

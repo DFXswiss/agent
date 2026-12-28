@@ -31,6 +31,7 @@ A request without the new parameters gets the answer of before; only the monitor
 - `api/subscriptions-usage.request.json`: optional `people` (1 to 100), without `subscription`, `session` or `task`; the response: only the first people, each with at most ten `subscriptions` and `subscriptions_total`, no entry in `subscriptions`, and `subscriptions_total` and `subscriptions_unused` of the whole answer.
 - `api/monitoring-overview.response.json`: `vms_total` and `sessions_total` of a device, `sessions_total` of a VM and `workvms_total` of a session.
 - `api/monitoring-overview.request.json`: `part=device` with `device` and `part=vm` with `vm`: one page of the VMs on a device or of the sessions on a VM with their work VMs, as `part=unassigned`.
+  `part=device` also names the device itself in `devices`, without its `sessions_total`; `part=vm` gives at most `limit` work VMs of each session, and `workvms_total` counts all of them.
 - `api/org-audit.request.json`: optional `total=true` with `task`, without `target` and `before`; `api/org-audit.response.json`: with it `total`, the rows of the task the other filters keep.
 
 ## What a client must know

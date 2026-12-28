@@ -1619,8 +1619,8 @@ describe('the whole organization (ADR-075)', () => {
     expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
       /^16 GiB installed; the bar leaves out the reserve of the system$/,
     );
-    // the VMs of the user's workgroups are the drill-down of the card (the overview's, none here)
-    expect(within(row).getByTestId('devices.item.vms-toggle')).toHaveTextContent('VMs of your workgroups (0)');
+    // the VMs of the user's workgroups are the drill-down of the card (the monitoring's, none here)
+    expect(await within(row).findByTestId('devices.item.vms-toggle')).toHaveTextContent('VMs of your workgroups (0)');
     expect(screen.queryByTestId('devices.vm')).toBeNull();
     const other = item(w.others.dev2.id);
     // no number of VM places and no sessions per VM on any card (VM-SLOTS)

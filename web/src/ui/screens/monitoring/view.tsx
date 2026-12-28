@@ -1,7 +1,8 @@
-// What the monitoring page (`MonitoringScreen`, its warnings) and the page "Devices" (the open cards of the devices)
+// What the monitoring page (`MonitoringScreen`, its warnings) and the page of one device (`devices/DeviceScreen.tsx`)
 // share (06-web.md sections 7.3 and 9.1, ADR-760): the overview with its live frames and reads and the notes of a cut
-// or failed overview; and, with the page of the unassigned entries (`UnassignedScreen`), which reads its own pages of
-// them, what the rows are built from (titles, names, open nodes, staleness; `tree.ts`).
+// or failed overview; and, with the page of the unassigned entries (`UnassignedScreen`) and the detail of a device
+// (`devices/useDeviceDetail.ts`), which read their own pages, what the rows are built from (titles, names, open nodes,
+// staleness; `tree.ts`).
 //
 // Live: while a page is open the org's channel carries `metrics` frames (`AppSession.watchMonitoring`); values are
 // greyed with their age once the client clock is past the hub's `stale_at` of their sample (counted every second). The

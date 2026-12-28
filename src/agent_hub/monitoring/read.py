@@ -71,9 +71,9 @@ the first such bucket and after a counter reset). The answer of `GET /v1/monitor
 entity: a device of an org the caller is a member of, a VM or session of a workgroup the caller reads, a work VM whose
 session (of its newest sample) is of a workgroup the caller reads; anything else is `404 not_found`.
 
-**One page of a device or a VM** (contracts/changes/LISTS-ADMIN.md): `part=device` with `device` answers the VMs the
-member sees on that device (`of_device`), `part=vm` with `vm` the visible sessions on that VM with their work VMs
-(`of_vm`), each with `total` and in the order of the whole overview.
+**One page of a device or a VM** (contracts/changes/LISTS-ADMIN.md): `part=device` with `device` answers that
+device and the VMs the member sees on it (`of_device`), `part=vm` with `vm` the visible sessions on that VM with their
+work VMs, at most `limit` of each session (`of_vm`), each with `total` and in the order of the whole overview.
 
 **CPU state** (CPU-HEALTH, `cpu_state`): every VM and work VM of the overview carries `ok`, `tight` or `full` from its
 newest fresh sample when that measured the CPU (`cpu_state`, thresholds as constants), null without one; a work VM is
@@ -702,6 +702,18 @@ def _vm_json(vm: tuple[str, str, str, str], samples: Mapping[str, dict[str, Any]
     }
 
 
+def _device_json(item: Mapping[str, Any], latest: dict[str, Any] | None, is_old: Staleness) -> dict[str, Any]:
+    """One device of `org_devices` in the overview, with its newest sample and without the numbers of its VMs."""
+    return {
+        "device_id": item["device_id"],
+        "online": item["online"],
+        **{key: item[key] for key in CAPACITY_FIELDS},
+        "latest": latest,
+        "stale": is_old(latest),
+        **({"name_hint": item["name_hint"]} if "name_hint" in item else {}),
+    }
+
+
 def _session_json(
     session: tuple[str, str, str, str, str | None],
     samples: Mapping[str, dict[str, Any]],
@@ -760,9 +772,20 @@ def _workvms_json(
 
 
 def _with_workvms(sessions: list[dict[str, Any]], workvms: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The sessions of an answer, each with the number of its work VMs (`workvms_total`), all of which are in it."""
+    """The sessions of an answer, each with the number of its work VMs `workvms` (`workvms_total`)."""
     count = Counter(workvm["session_id"] for workvm in workvms)
     return [{**session, "workvms_total": count[session["session_id"]]} for session in sessions]
+
+
+def _first_of_each(workvms: Iterable[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """The first `limit` work VMs of each session, in the order of `workvms`."""
+    seen = Counter[str]()
+    first = []
+    for workvm in workvms:
+        seen[workvm["session_id"]] += 1
+        if seen[workvm["session_id"]] <= limit:
+            first.append(workvm)
+    return first
 
 
 def _session_row(row: Sequence[Any]) -> tuple[str, str, str, str, str | None]:
@@ -819,21 +842,14 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     device_sessions = Counter[str]()
     for vm in view.vms:
         device_sessions[vm[1]] += view.vm_sessions.get(vm[0], 0)
-    devices = []
-    for item in view.devices:
-        latest = device_latest.get(item["device_id"])
-        devices.append(
-            {
-                "device_id": item["device_id"],
-                "online": item["online"],
-                **{key: item[key] for key in CAPACITY_FIELDS},
-                "latest": latest,
-                "stale": is_old(latest),
-                "vms_total": device_vms[item["device_id"]],
-                "sessions_total": device_sessions[item["device_id"]],
-                **({"name_hint": item["name_hint"]} if "name_hint" in item else {}),
-            }
-        )
+    devices = [
+        {
+            **_device_json(item, device_latest.get(item["device_id"]), is_old),
+            "vms_total": device_vms[item["device_id"]],
+            "sessions_total": device_sessions[item["device_id"]],
+        }
+        for item in view.devices
+    ]
     vms = [{**_vm_json(vm, vm_latest, is_old), "sessions_total": view.vm_sessions.get(vm[0], 0)} for vm in view.vms]
     sessions = [_session_json(session, session_latest, usage, is_old) for session in view.sessions]
     workvms = _workvms_json(view.workvms, view.sessions, workvm_latest, is_old)
@@ -1036,11 +1052,6 @@ def unassigned(connection: Connection, org: UUID, user: UUID, now: datetime, pag
 
 # --- the VMs of a device and the sessions of a VM, page by page ---
 
-_DEVICE_SQL = (
-    "SELECT 1 FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id WHERE m.org_id = %(org)s"
-    " AND m.principal_id = %(of)s AND m.kind = 'device' AND m.removed_seq IS NULL AND d.retired_at IS NULL"
-)
-"""The device is one of the org's device list (`_UNKNOWN_DEVICE`)."""
 _VMS_SQL = (
     "WITH listed AS MATERIALIZED (SELECT v.id, v.device_id, v.wg_id, v.state, v.created_at FROM hub.vm v"
     " WHERE v.device_id = %(of)s AND v.wg_id = ANY(%(wgs)s::uuid[]) AND v.state <> 'deleted')"
@@ -1064,15 +1075,22 @@ _ON_VM_SQL = (
 of nulls beside that number when none follows. The open ones come from the index `session_wg_vm_active`."""
 
 
-def of_device(connection: Connection, org: UUID, user: UUID, now: datetime, part: Part) -> dict[str, Any]:
-    """`part=device`: one page of the VMs the member sees on a device of the org, each with the number of its visible
-    sessions, but not the sessions themselves. `404 not_found` for any other device."""
+def of_device(
+    connection: Connection, org: UUID, user: UUID, now: datetime, part: Part, online_seconds: int
+) -> dict[str, Any]:
+    """`part=device`: a device of the org as the overview shows it, and one page of the VMs the member sees on it, each
+    with the number of its visible sessions, but not the sessions themselves. `404 not_found` for a device that is not
+    in the org's device list (`_UNKNOWN_DEVICE`)."""
     params: dict[str, Any] = {"org": org, "of": part.of, "limit": part.page.limit + 1}
     at, key = part.page.before if part.page.before is not None else (None, None)
     with connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         params["wgs"] = readable_wgs(connection, org, user)
-        if connection.execute(_DEVICE_SQL, params).fetchone() is None:
+        one = device_window(None, "1")
+        listed = org_devices(
+            connection, org, now, online_seconds, user=user, window=one, retired="none", device=part.of
+        )
+        if not listed["devices"]:
             raise HubError("not_found")
         after = _after("l", "created_at", at, key, params)
         found = connection.execute(_VMS_SQL.format(after=after), params).fetchall()
@@ -1081,21 +1099,24 @@ def of_device(connection: Connection, org: UUID, user: UUID, now: datetime, part
         counts = {"org": org, "wgs": params["wgs"], "grace": now - SESSION_GRACE, "vms": [vm[0] for vm in vms]}
         on_vm = {str(vm): int(number) for vm, number in connection.execute(_VM_SESSIONS_SQL, counts)}
         latest = latest_samples(connection, "vm", (vm[0] for vm in vms))
+        measured = latest_samples(connection, "device", (str(part.of),))
     is_old = Staleness(now)
+    total = int(found[0][0])
+    device = _device_json(listed["devices"][0], measured.get(str(part.of)), is_old)
     return {
-        "devices": [],
+        "devices": [{**device, "vms_total": total}],
         "vms": [{**_vm_json(vm, latest, is_old), "sessions_total": on_vm.get(vm[0], 0)} for vm in vms],
         "sessions": [],
         "workvms": [],
         "truncated": False,
-        "total": int(found[0][0]),
+        "total": total,
         **part.page.extra((rows[-1][4], vms[-1][0]) if more else None),
     }
 
 
 def of_vm(connection: Connection, org: UUID, user: UUID, now: datetime, part: Part) -> dict[str, Any]:
-    """`part=vm`: one page of the visible sessions on a VM the member sees, with their work VMs. `404 not_found` for any
-    other VM."""
+    """`part=vm`: one page of the visible sessions on a VM the member sees, with their work VMs, of each session at most
+    as many as the page has sessions (`workvms_total` counts all of them). `404 not_found` for any other VM."""
     params: dict[str, Any] = {"org": org, "of": part.of, "limit": part.page.limit + 1, "grace": now - SESSION_GRACE}
     at, key = part.page.before if part.page.before is not None else (None, None)
     with connection.transaction():
@@ -1119,7 +1140,7 @@ def of_vm(connection: Connection, org: UUID, user: UUID, now: datetime, part: Pa
         "devices": [],
         "vms": [],
         "sessions": _with_workvms([_session_json(session, latest, usage, is_old) for session in sessions], shown),
-        "workvms": shown,
+        "workvms": _first_of_each(shown, part.page.limit),
         "truncated": False,
         "total": int(found[0][6]),
         **part.page.extra((rows[-1][5], sessions[-1][0]) if more else None),

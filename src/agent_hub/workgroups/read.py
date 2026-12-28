@@ -91,6 +91,8 @@ CURSOR_MAX = 256
 RETIRED = {"none": " AND d.retired_at IS NULL", "only": " AND d.retired_at IS NOT NULL"}
 """The values of the query parameter `retired` of `GET /v1/orgs/{org}/devices` and the condition of each: the list
 without the devices a platform operator retired, or only those (ADR-1006)."""
+ONE = " AND m.principal_id = %(device)s"
+"""The condition of `device` of `org_devices`: the one device of that ID."""
 SEARCHED = " AND strpos(d.id::text, %(search)s) > 0"
 """The condition of `search` of `candidates`: the text anywhere in the device ID, taken as it is (no pattern)."""
 NO_JIT = "SET LOCAL jit = off"
@@ -334,17 +336,20 @@ def org_devices(
     user: UUID,
     window: paging.Window,
     retired: str | None = None,
+    device: str | None = None,
 ) -> dict[str, Any]:
     """The devices of the org (module docstring); the caller checked `org:member`. `retired`: a value of `RETIRED`,
-    None for every device."""
+    None for every device; `device`: the ID of the one device to read."""
     params: dict[str, Any] = {
         "org": org_id,
         "limit": window.limit + 1,
         "bound": DEVICES_TOTAL_MAX + 1,
         "occupying": list(OCCUPYING),
+        "device": device,
     }
+    kept = RETIRED.get(retired or "", "") + ("" if device is None else ONE)
     connection.execute(NO_JIT)
-    answered = connection.execute(_org_devices_sql(_keyset(window, params), RETIRED.get(retired or "", "")), params)
+    answered = connection.execute(_org_devices_sql(_keyset(window, params), kept), params)
     counted = answered.fetchall()
     # the one row of the total stands without a device when the page is empty
     rows, more = paging.cut([row[1:] for row in counted if row[1] is not None], window.limit)
@@ -402,18 +407,18 @@ def _readable_vms(
     return vms
 
 
-def _org_devices_sql(page: str, retired: str) -> str:
+def _org_devices_sql(page: str, kept: str) -> str:
     """The statement of `org_devices`: the bounded total and one page of the org's devices, the total a single row the
     page is joined to, so an empty page still answers it.
 
-    `listed` holds the sort key of every active device member the filter `retired` leaves: the list's order is the
+    `listed` holds the sort key of every active device member the condition `kept` leaves: the list's order is the
     enrolment, which no index holds per organization, so a page reads these keys whatever its size. The total counts
     those same rows, at most `%(bound)s` of them, and reads nothing more. Every other column, the correlated reads
     among them, is read for the devices of the page only."""
     return (
         "WITH listed AS MATERIALIZED (SELECT d.id, d.enrolled_at FROM hub.org_member m"
         " JOIN hub.device d ON d.id = m.principal_id"
-        f" WHERE m.org_id = %(org)s AND m.kind = 'device' AND m.removed_seq IS NULL{retired}),"
+        f" WHERE m.org_id = %(org)s AND m.kind = 'device' AND m.removed_seq IS NULL{kept}),"
         " page AS MATERIALIZED (SELECT d.id, d.enrolled_at FROM listed d WHERE true"
         f"{page} ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %(limit)s)"
         " SELECT t.total, r.device, r.kind, r.state, r.last_heartbeat_at, r.agent_version, r.capacity, r.wgs,"

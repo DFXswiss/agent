@@ -138,6 +138,8 @@ export interface MonitoredDevice extends Sampled, CapacityFigures {
   readonly capacity_low: boolean;
   /** What the hub found short (`capacityReasons`, CAPACITY-STATE; null from an older hub). */
   readonly capacity_reasons: readonly CapacityReason[] | null;
+  /** The hub's number of the listed VMs on the device; absent from older hubs. */
+  readonly vms_total?: number;
   // the hub's `name_hint` of a row is not read here: a device is named on its card from the device list (ADR-760)
 }
 
@@ -148,6 +150,8 @@ export interface MonitoredVm extends Sampled {
   readonly state: string;
   /** The hub's CPU state of the VM; null without a fresh measured sample and from an older hub. */
   readonly cpu_state: CpuState | null;
+  /** The hub's number of the visible sessions on the VM; absent from older hubs. */
+  readonly sessions_total?: number;
   /** The `ts` of the live sample whose CPU state a `metrics` frame brought (absent: that of the read). */
   readonly judged?: string;
 }
@@ -162,6 +166,8 @@ export interface MonitoredSession extends Sampled {
   readonly usage: Usage | null;
   /** The hub's share of the context window the newest request used; null without usage or a window. */
   readonly context_share: number | null;
+  /** The hub's number of the session's work VMs; absent from older hubs. */
+  readonly workvms_total?: number;
 }
 
 export interface MonitoredWorkvm extends Sampled {
@@ -201,7 +207,7 @@ export interface Overview {
   readonly devices_truncated?: boolean;
 }
 
-/** The measured entities of an answer: of the whole overview, or of one page of the unassigned entries. */
+/** The measured entities of an answer: of the whole overview, or of one page of a part of it. */
 export type Entities = Pick<Overview, 'devices' | 'vms' | 'sessions' | 'workvms'>;
 
 export type EntityKind = 'device' | 'vm' | 'session' | 'workvm';
@@ -293,6 +299,7 @@ function device(item: unknown): MonitoredDevice | null {
     capacity_low: item.capacity_low,
     ...figures,
     capacity_reasons: capacityReasons(item.capacity_reasons),
+    ...(isCount(item.vms_total) && { vms_total: item.vms_total }),
     ...part,
   };
 }
@@ -303,7 +310,8 @@ function vm(item: unknown): MonitoredVm | null {
   const part = sampled(item);
   if (part === null) return null;
   const { vm_id, device_id, wg_id, state } = item;
-  return { vm_id, device_id, wg_id, state, cpu_state: cpuState(item.cpu_state), ...part };
+  const total = isCount(item.sessions_total) && { sessions_total: item.sessions_total };
+  return { vm_id, device_id, wg_id, state, cpu_state: cpuState(item.cpu_state), ...total, ...part };
 }
 
 function session(item: unknown): MonitoredSession | null {
@@ -314,7 +322,9 @@ function session(item: unknown): MonitoredSession | null {
   const part = sampled(item);
   if (part === null) return null;
   const { session_id, task_id, wg_id, state, vm_id, usage, context_share } = item;
-  return { session_id, task_id, wg_id, state, vm_id, usage, context_share: context_share as number | null, ...part };
+  const share = context_share as number | null;
+  const total = isCount(item.workvms_total) && { workvms_total: item.workvms_total };
+  return { session_id, task_id, wg_id, state, vm_id, usage, context_share: share, ...total, ...part };
 }
 
 function workvm(item: unknown): MonitoredWorkvm | null {

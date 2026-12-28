@@ -277,11 +277,9 @@ function AllView({ row }: { readonly row: AllRow }) {
       className="inline-flex min-h-11 items-center text-sm text-blue-800 underline"
       to={row.to}
       data-testid="monitoring.all.link"
-      {...(row.total !== null && { 'data-total': row.total })}
+      data-total={row.total}
     >
-      {row.total === null
-        ? t('calm.overview.show-all.more')
-        : t('calm.overview.show-all', { count: units.number(row.total) })}
+      {t('calm.overview.show-all', { count: units.number(row.total) })}
     </Link>
   );
 }

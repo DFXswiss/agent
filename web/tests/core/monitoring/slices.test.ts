@@ -11,7 +11,7 @@ import { createStore } from '../../../src/core/store';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { auditView, loadAudit, verifyAudit, verifyState, viewKey } from '../../../src/core/store/slices/audit';
 import { dropSeries, loadChart, loadSeries, pollCharts, selectChart } from '../../../src/core/monitoring/charts';
-import { frames, loadOverview, orgMonitoring, showUnassigned } from '../../../src/core/store/slices/monitoring';
+import { frames, loadOverview, orgMonitoring, showEntities } from '../../../src/core/store/slices/monitoring';
 import { FakeClient } from '../tasks/world';
 import { auditRow, DEV, iso, jobBody, ORG, overviewBody, S1, S2, sample, T0, TASK } from './fixtures';
 
@@ -37,7 +37,7 @@ describe('monitoring slice', () => {
   it('brings the live samples to the loaded unassigned entries of the open page', () => {
     const t = setup();
     const entities = entitiesOf(overviewBody());
-    const shown = () => t.store.getState().monitoring.unassigned;
+    const shown = () => t.store.getState().monitoring.shown;
     const live = (ts: number) => ({ samples: [{ entity_kind: 'session', entity_id: S1, sample: sample(ts) }] });
     const newest = () => shown()!.entities.sessions.find((item) => item.session_id === S1)!.latest!.ts;
     setActiveOrg(t.store, ORG);
@@ -45,9 +45,9 @@ describe('monitoring slice', () => {
     frames.metrics(t.store, live(T0 + 5000));
     expect(shown()).toBeNull();
     const closed = t.store.getState().monitoring;
-    showUnassigned(t.store, ORG, null);
+    showEntities(t.store, ORG, null);
     expect(t.store.getState().monitoring).toBe(closed);
-    showUnassigned(t.store, ORG, entities);
+    showEntities(t.store, ORG, entities);
     expect(shown()).toEqual({ org: ORG, entities });
     frames.metrics(t.store, live(T0 + 30_000));
     expect(newest()).toBe(iso(T0 + 30_000));
@@ -55,14 +55,14 @@ describe('monitoring slice', () => {
     const before = shown();
     frames.metrics(t.store, live(T0 - 60_000));
     expect(shown()).toBe(before);
-    showUnassigned(t.store, ORG, entities);
+    showEntities(t.store, ORG, entities);
     expect(newest()).toBe(iso(T0 + 30_000));
     // another organization starts with what it read, and takes no frame of this one
-    showUnassigned(t.store, 'org-2', entities);
+    showEntities(t.store, 'org-2', entities);
     expect(shown()).toEqual({ org: 'org-2', entities });
     frames.metrics(t.store, live(T0 + 60_000));
     expect(shown()!.entities).toBe(entities);
-    showUnassigned(t.store, 'org-2', null);
+    showEntities(t.store, 'org-2', null);
     expect(shown()).toBeNull();
   });
 
