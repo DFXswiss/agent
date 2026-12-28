@@ -20,9 +20,10 @@ which subscription a session runs on is the access decision's, made anew for eve
   what the creator holds, else a subscription. A used-up own subscription never turns into an API key or DFX access
   here: a task keeps its kind.
 - **The subscriptions** (`_subscription`): the owner's own one of each program and those of the organization - the
-  further ones the one rule releases for it (`candidate_rows`, `subscriptions.shared.released_in`), the operator's that
-  the platform devices of the workgroup report while the platform log grants them (`_operator`), and the organization's
-  logins of the second program, each also of the organizations an admin's private organization is served for (ADR-1907).
+  further ones the one rule releases for it (`candidate_rows`, `subscriptions.shared.released_in`; those of the
+  operator's pool while the platform log grants it) and the organization's logins of the second program, each also of
+  the organizations an admin's private organization is served for (ADR-1907). A token file of a device is no
+  subscription (ADR-538).
   Each is judged by the limits the hub keeps, its newest reading and its need of a login (`_judged`), like the access
   decision judges it. The free one with the highest selection figure wins, then the fewest placements, then the ID
   (`access.choose`); one without a reading comes after every measured one, whatever its program. An own free one yields
@@ -69,7 +70,7 @@ from agent_hub.device.features import AGENT_CODEX, PROGRAM_RECORDS
 from agent_hub.models import access, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load, settings
-from agent_hub.subscriptions import shared, summary
+from agent_hub.subscriptions import shared
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.store import reading_of, readings_of
 from agent_hub.subscriptions.verdict import VERIFIED
@@ -111,7 +112,7 @@ access names no key, so `access.placements` counts none of them."""
 
 
 DEVICES = (
-    "SELECT d.id::text, d.kind = 'platform', %(second)s = ANY(d.features), %(records)s = ANY(d.features),"
+    "SELECT d.id::text, %(second)s = ANY(d.features), %(records)s = ANY(d.features),"
     " p.disconnected_at IS NULL AND COALESCE(p.last_heartbeat_at > %(after)s, false)"
     " AND d.placement_paused_at IS NULL AND "
     + runner_version.meets_sql("d")
@@ -121,10 +122,6 @@ DEVICES = (
 )
 """The devices of a workgroup the scheduler could place a session on (`load.ASSIGNED`, `load.structural_sql`), each with
 what `Device` holds."""
-
-
-OPERATOR_FILES = "SELECT snapshot FROM hub.operator_quota WHERE device_id = ANY(%s::uuid[]) ORDER BY device_id"
-"""The token files of the operator's subscriptions some platform devices report."""
 
 
 @dataclass(frozen=True)
@@ -162,7 +159,6 @@ class Device:
     """A device of the workgroup a session can run on."""
 
     id: str
-    platform: bool
     second: bool
     """It runs the second program (`AGENT_CODEX`)."""
     records: bool
@@ -223,7 +219,7 @@ class Draft:
     key: str
     """The key its limits and placements are kept under."""
     name: str
-    """What a tie goes by: the ID of the record, the label of a token file; it names no program."""
+    """What a tie goes by: the ID of the record; it names no program."""
     source: str
     reason: str | None
     until: datetime | None
@@ -444,7 +440,7 @@ def _login(record: UUID, org: UUID, primary: bool) -> Access:
 def _devices(rows: Iterable[Sequence[Any]]) -> list[Device]:
     """The devices of `DEVICES` a session could run on: the online ones that take new sessions, or all of them while
     there is none - the task waits then for whichever comes back first."""
-    found = [Device(row[0], bool(row[1]), bool(row[2]), bool(row[3]), bool(row[4])) for row in rows]
+    found = [Device(row[0], bool(row[1]), bool(row[2]), bool(row[3])) for row in rows]
     return [device for device in found if device.online] or found
 
 
@@ -513,8 +509,7 @@ def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID]) -> list[
 def _organization(
     connection: Connection, asked: Asked, given: Shared, *, fable: bool
 ) -> list[tuple[str, access.Candidate]]:
-    """The organization's subscriptions of both programs, judged: the released ones, the logins and the operator's
-    (`_operator`)."""
+    """The organization's subscriptions of both programs, judged: the released ones and the logins."""
     platform = platform_state(connection, asked.root_key)
     served, logins, devices = given.served, given.logins, given.seen.devices
     known = settings.access()
@@ -533,47 +528,7 @@ def _organization(
     items = [*released, *(replace(item, reading=readings.get(item.record)) for item in logins)]
     opened = owners_by_device(connection, [device.id for device in devices], {item.owner for item in items})
     drafts = _judged(connection, asked, items, Seen(devices, opened))
-    granted = [] if platform is None else [org for org in served if platform.operator_subscribed(org)]
-    if granted:
-        drafts += _operator(connection, asked, UUID(granted[0]), [device.id for device in devices if device.platform])
     return _ranked(connection, asked, drafts, fable=fable)
-
-
-def _operator(connection: Connection, asked: Asked, org: UUID, devices: Sequence[str]) -> list[Draft]:
-    """The operator's subscriptions the platform devices `devices` of the workgroup report, judged like the access
-    decision judges them (`access._files`): each label once, with its newest reading on a platform device of the granted
-    organization `org` and the limits the hub keeps; free when it is free on one of the devices."""
-    rows = connection.execute(OPERATOR_FILES, (list(devices),)).fetchall() if devices else []
-    entries = [entry for (snapshot,) in rows for entry in snapshot]
-    if not entries:
-        return []
-    now = asked.now
-    reported = quotas.limited_files(connection, entries, now)
-    listed = (reported, quotas.operator_files(connection, org, now))
-    newest = {read["label"]: read for read in summary.newest_files([access._readings(files, now) for files in listed])}
-    found: dict[str, Draft] = {}
-    for entry in reported:
-        draft = _file(entry, newest[entry["name"]], now)
-        if draft.key not in found or draft.reason is None:
-            found[draft.key] = draft
-    return list(found.values())
-
-
-def _file(entry: Mapping[str, Any], read: Mapping[str, Any], now: datetime) -> Draft:
-    """A token file as its device reports it (`entry`), with the newest reading of its label (`read`)."""
-    limit = None if read["until"] is None else parse_time(read["until"])
-    release = quotas.subscription_state(read["windows"], now, limited=read["state"] == limits.EXHAUSTED, until=limit)
-    reason: str | None = None
-    until: datetime | None = None
-    if entry["state"] in access.FILE_STATES:
-        reason = UNUSABLE
-    elif release is not None:
-        reason, until = limits.EXHAUSTED, release if release > now else None
-    elif entry["state"] == limits.DEFERRED:
-        reason, until = limits.DEFERRED, access.deferral(dict(entry), now)
-    windows, read_at = _measured({**read, "unreadable": not read["readable"]})
-    key = limits.operator_key(entry["name"])
-    return Draft(FIRST, key, key, access.FILE, reason, until, windows, read_at)
 
 
 def _judged(connection: Connection, asked: Asked, items: Sequence[Access], seen: Seen) -> list[Draft]:

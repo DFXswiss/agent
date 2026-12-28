@@ -40,6 +40,7 @@ from tests.platform.hub.models.test_binding import _dfx
 from tests.platform.hub.models.test_org_program_records import _further as _login
 from tests.platform.hub.models.test_org_program_records import _mark, _needs_login
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review2_fallback import _fallbacks
 from tests.platform.hub.models.test_review_child import (
     ASTRA,
@@ -560,75 +561,26 @@ def test_a_combination_a_person_or_an_admin_named_is_no_choice_of_the_hub(keys: 
     assert (found.program, found.by_hub) == (PROGRAM[FIRST], False)
 
 
-def _granted(monkeypatch: pytest.MonkeyPatch, granted: bool) -> None:
-    class Granted:
-        @staticmethod
-        def operator_subscribed(_org: str) -> bool:
-            return granted
-
-    monkeypatch.setattr(choice, "platform_state", lambda *_args: Granted())
-    monkeypatch.setattr(defaults, "platform_state", lambda *_args: Granted())
-
-
-SOON = format_time(T0 + timedelta(minutes=30))
-
-
-@pytest.mark.parametrize(
-    ("file", "used", "winner"),
-    [
-        (_file("max-01", 10), 60, FIRST),
-        (_file("max-01", 95), 60, SECOND),  # nearly used up
-        (_file("max-01", 100), 99, SECOND),  # used up by its reading
-        (_file("max-01"), 99, SECOND),  # not measured: after every measured one
-        (_file("max-01", 10, "exhausted", until=SOON), 99, SECOND),
-        (_file("max-01", 10, "deferred", until=SOON), 99, SECOND),
-        (_file("max-01", 10, "blocked"), 99, SECOND),
-        (_file("max-01", 10, "ignored"), 99, SECOND),
-    ],
-)
-def test_the_operators_subscriptions_take_part_by_their_figure(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, file: dict[str, Any], used: float, winner: str
+@pytest.mark.parametrize(("used", "winner"), [(10, FIRST), (95, SECOND)])
+def test_the_operators_pool_takes_part_by_its_figure_once_the_log_grants_it(
+    keys: Keys, used: float, winner: str
 ) -> None:
-    _granted(monkeypatch, True)
-    _shared(keys, SECOND, used)
-    _kind(keys, keys.device, "platform")
-    _files(keys, keys.device, file)
+    """A subscription released for the operator's pool is one of the organization while the platform log grants it."""
+    _shared(keys, SECOND, 60)
+    reader = keys.bill.scene.reader.id
+    _further(keys, reader, used, fetched=keys.hub.clock(), orgs=[], pool=True)
+    assert _decided(keys) == (CODEX, "subscription")
+    _grant_operator_subscriptions(keys, reader)
     assert _decided(keys) == (PROGRAM[winner], "subscription")
 
 
-@pytest.mark.parametrize("state", ["exhausted", "deferred"])
-def test_an_operators_subscription_released_first_decides(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, state: str
-) -> None:
-    _granted(monkeypatch, True)
-    _mark(keys, _shared(keys, SECOND, 10), until=timedelta(hours=9))
-    _kind(keys, keys.device, "platform")
-    until = format_time(keys.hub.clock() + timedelta(minutes=30))
-    _files(keys, keys.device, _file("max-01", 10, state, until=until))
-    assert _decided(keys) == (PROGRAM[FIRST], "subscription")
-
-
-def test_only_the_files_a_platform_device_reports_to_a_granted_organization_take_part(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _granted(monkeypatch, True)
+def test_a_token_file_of_a_device_takes_no_part(keys: Keys) -> None:
+    """A leftover snapshot of a platform device is read by nothing, also with the grant (ADR-538)."""
     _shared(keys, SECOND, 60)
-    _files(keys, keys.device, _file("max-01", 10))
-    assert _decided(keys)[0] == CODEX  # no platform device
     _kind(keys, keys.device, "platform")
-    assert _decided(keys)[0] == PROGRAM[FIRST]
-    _granted(monkeypatch, False)
-    assert _decided(keys)[0] == CODEX
-    _granted(monkeypatch, True)
-    _files(keys, keys.device)
-    assert _decided(keys)[0] == CODEX  # no file
-    # one label on two devices: free on one of them is free
-    _files(keys, keys.device, _file("max-01", 10, "ignored"))
-    _kind(keys, keys.issuer, "platform")
-    _files(keys, keys.issuer, _file("max-01", 10))
-    _features(keys, keys.issuer, *RUNS)
-    _desk(keys).online(keys.issuer, ROOM)
-    assert _decided(keys)[0] == PROGRAM[FIRST]
+    _grant_operator_subscriptions(keys, keys.bill.scene.reader.id)
+    _files(keys, keys.device, _file("max-01", 10))
+    assert _decided(keys) == (CODEX, "subscription")
 
 
 # --- a task a session captures ---

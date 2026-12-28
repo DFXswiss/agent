@@ -198,7 +198,7 @@ The accesses of the first and of the second agent program are treated the same: 
   Own subscriptions and the organization's take part under the same crossing rule for both programs.
   A used-up, deferred or refused subscription yields to a free one of the other program.
   While none is free, the one released first decides; one with an unknown release comes after every known one, then an own one that cannot serve now.
-  The operator's subscriptions take part with the figure, state and release of the token files the workgroup's platform devices report.
+  A subscription its owner released for the operator's pool takes part like every other one of the organization while the platform log grants the pool; a token file of a device takes no part ([ADR-538](538-a-runner-is-only-hardware.md)).
 - **The API key**: an own key of either program counts alike; of two the one with fewer live sessions wins.
 - **A tie favours no program**: it goes to the access with the fewest placements, then to the smallest ID of the record.
 - **Only what can run takes part**: an access counts only while a device of the workgroup runs its program and opens its record - an online one, or any while none is online.
