@@ -48,6 +48,8 @@ import { STATUS_TONE } from './SubscriptionCard';
 import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
+const isWhole = (part: OwnManaged): boolean => part.whole;
+
 /** The user's own subscriptions, each as soon as it is read. */
 function useManaged(): {
   readonly state: Loaded<OwnManaged>;
@@ -56,7 +58,7 @@ function useManaged(): {
 } {
   const { app } = useAppEnv();
   const load = useCallback((reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, reading), [app]);
-  return useLoaded<OwnManaged>(load);
+  return useLoaded<OwnManaged>(load, isWhole);
 }
 
 /** The full list of an organization's subscriptions: the page of the own ones with the organization in its address. */
@@ -86,8 +88,9 @@ export function SubscriptionManager() {
   const room = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
   const { count: listed, shown, limit } = useShortList(items, room, reload, moved);
   const whole = own?.whole === true;
-  // what the own list leaves; none during the first read, so no row goes away again. While the list is read again its
-  // rows stay, and so does what they leave
+  // what the own list leaves; none until the first read has every row, so no row goes away again: what an older hub
+  // still has to say of a login's need changes no number of rows. While the list is read again its rows stay, and so
+  // does what they leave
   const left = ended ? Math.max(0, room - listed) : 0;
   const counts = manageCounts(items ?? []);
   // no number of a list some of which is not read

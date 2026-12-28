@@ -758,6 +758,38 @@ describe("the actions of the organization's subscriptions", () => {
     await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Login needed'));
   });
 
+  it('keeps "Login needed" and its button while the list of an older hub is read again', async () => {
+    let ready = true;
+    const w = await older(() => (ready ? undefined : { order: { id: 'o1' } }));
+    const own = within(await card(MINE));
+    await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Login needed'));
+    ready = false;
+    const reads = () => w.t.client.of('GET /v1/me/credentials/openai_subscription').length;
+    const before = reads();
+    const asked = w.t.client.of(SUMMARY).length;
+    fireEvent.click((await act(SEAT, 'edit')).getByTestId('subcard.save'));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before + 1));
+    await waitFor(() => expect(w.t.client.of(SUMMARY).length).toBeGreaterThan(asked + 1));
+    await waitFor(() => expect(screen.queryByTestId('submanage.loading')).toBeNull());
+    expect(own.getByTestId('subcard.state')).toHaveTextContent('Login needed');
+    expect(own.getByTestId('subcard.login')).toBeVisible();
+  });
+
+  it("shows the organization's rows as soon as the own list is whole, before an older hub's slow figures", async () => {
+    let ready = false;
+    await older(() => (ready ? undefined : { order: { id: 'o1' } }));
+    await waitFor(() => expect(rows('orgmanage.list')).toHaveLength(4));
+    const own = within(await card(MINE));
+    expect(own.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
+    // they stay while the own list is read again before the figures were ever there
+    fireEvent.click((await act(SEAT, 'edit')).getByTestId('subcard.save'));
+    expect(await screen.findByTestId('submanage.loading')).toBeVisible();
+    expect(rows('orgmanage.list')).toHaveLength(4);
+    ready = true;
+    await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Login needed'));
+    expect(rows('orgmanage.list')).toHaveLength(4);
+  });
+
   it('asks an older hub for its figures no more once the page is left', async () => {
     const { t } = await older(() => ({ order: { id: 'o1' } }));
     await card(MINE);
