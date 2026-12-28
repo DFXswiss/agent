@@ -292,9 +292,10 @@ const optional = (list: readonly Alt[], test: ts.Expression): Alt[] => [
   { value: '', when: condition(test, false) },
 ];
 
-/** The texts among alternatives (an object gives none), or one empty text where there is none to know. */
+/** The texts of alternatives under their conditions (an object gives an empty one), or one empty text where there is
+ *  no alternative. */
 const texts = (list: readonly Alt[]): Alt<string>[] => {
-  const found = list.flatMap(({ value, when }) => (typeof value === 'object' ? [] : [{ value: String(value), when }]));
+  const found = list.map(({ value, when }) => ({ value: typeof value === 'object' ? '' : String(value), when }));
   return found.length > 0 ? found : [sure('')];
 };
 
@@ -318,8 +319,18 @@ function joined(parts: readonly (readonly Alt<string>[])[], separator: string): 
  *  reads (`W.sm`, `W['sm']`, `W[1]`; each for another index such as `W[size]`), and every text a template or a `+` with
  *  a text may give; none for what it cannot know (a prop, a call, arithmetic, a `let`). With `classes` (a `className`)
  *  any other expression gives the texts of its parts joined by a space (`cn('w-0', open && 'flex-1')`, `[…].join(' ')`),
- *  so that each class string it may give is judged on its own. */
+ *  so that each class string it may give is judged on its own.
+ *  With `classes` an expression always gives at least one alternative, and the conditions of its alternatives together
+ *  cover every case: what it cannot read (`undefined`, a prop, a property it does not find, a function without a
+ *  return) is an empty class, so an arm or part of it stays under its condition (`open ? undefined : 'p-2'`) and never
+ *  takes the other parts of a join with it. */
 function values(node: ts.Expression, budget: Budget, classes = false, depth = 0): Alt[] {
+  const found = valuesOf(node, budget, classes, depth);
+  return classes && found.length === 0 ? [sure('')] : found;
+}
+
+/** `values` before an empty class stands in for what it cannot read. */
+function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: number): Alt[] {
   spend(budget);
   const plain = unwrap(node);
   if (ts.isNumericLiteral(plain)) return [sure(Number(plain.text))];
@@ -400,12 +411,12 @@ function values(node: ts.Expression, budget: Budget, classes = false, depth = 0)
 }
 
 /** The expressions a function returns: its body where that is an expression, else the value of each `return` of its
- *  own (not of a function inside it). */
+ *  own (not of a function inside it), `undefined` for one without a value. */
 function returns(fn: ts.ArrowFunction | ts.FunctionExpression): ts.Expression[] {
   if (!ts.isBlock(fn.body)) return [fn.body];
   const found: ts.Expression[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isReturnStatement(node) && node.expression !== undefined) found.push(node.expression);
+    if (ts.isReturnStatement(node)) found.push(node.expression ?? ts.factory.createIdentifier('undefined'));
     else if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit);
   };
   ts.forEachChild(fn.body, visit);
@@ -438,25 +449,46 @@ function keyOf(name: ts.PropertyName): string | null {
   return ts.isIdentifier(key) && !ts.isComputedPropertyName(name) ? key.text : null;
 }
 
-/** The values of the property `name` of an object literal (null: of every property), also of every object that may be
- *  spread into it; each property it looks at is a step of the budget, so that spreads repeated in spreads end. */
-function properties(
-  object: ts.ObjectLiteralExpression,
-  name: string | null,
-  budget: Budget,
-  depth = 0,
-): ts.Expression[] {
-  return object.properties.flatMap((property) => {
-    spend(budget);
-    if (ts.isPropertyAssignment(property) && (name === null || keyOf(property.name) === name))
-      return [property.initializer];
-    if (ts.isShorthandPropertyAssignment(property) && (name === null || property.name.text === name))
-      return [property.name];
-    if (!ts.isSpreadAssignment(property)) return [];
-    if (depth >= DEPTH) throw new Unjudged();
-    return objects(property.expression, budget).flatMap((inner) => properties(inner, name, budget, depth + 1));
-  });
+/** A property of an object literal: the expressions it may have, and whether it is there for certain. */
+interface Field {
+  readonly found: readonly ts.Expression[];
+  readonly certain: boolean;
 }
+
+/** The properties of an object literal by name, in the order of the source and with every object spread into it: one
+ *  there for certain replaces the earlier ones of its name (`{ ...BASE, lg: 'w-full' }`), while a spread under a
+ *  condition or one it cannot read, and a computed key that is no literal (under a name of its own), only add. Each
+ *  property it looks at is a step of the budget, so that spreads repeated in spreads end. */
+function fields(object: ts.ObjectLiteralExpression, budget: Budget, depth = 0): Map<string, Field> {
+  const all = new Map<string, Field>();
+  const put = (name: string, field: Field) => {
+    const before = all.get(name);
+    const added = { found: [...(before?.found ?? []), ...field.found], certain: before?.certain ?? false };
+    all.set(name, field.certain ? field : added);
+  };
+  object.properties.forEach((property, at) => {
+    spend(budget);
+    if (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) {
+      const name = keyOf(property.name);
+      const value = ts.isPropertyAssignment(property) ? property.initializer : property.name;
+      put(name ?? `\0${at}`, { found: [value], certain: name !== null });
+      return;
+    }
+    if (!ts.isSpreadAssignment(property)) return;
+    if (depth >= DEPTH) throw new Unjudged();
+    const spread = values(property.expression, budget);
+    const sole = spread.length === 1 && spread[0]!.when.size === 0;
+    for (const { value } of spread)
+      if (typeof value === 'object' && ts.isObjectLiteralExpression(value))
+        for (const [name, field] of fields(value, budget, depth + 1))
+          put(name, { found: field.found, certain: sole && field.certain });
+  });
+  return all;
+}
+
+/** The values of the property `name` of an object literal (null: of every property), as `fields` leaves them. */
+const properties = (object: ts.ObjectLiteralExpression, name: string | null, budget: Budget): ts.Expression[] =>
+  [...fields(object, budget)].flatMap(([key, { found }]) => (name === null || key === name ? found : []));
 
 /** The expressions an element gives its attribute `name`: the attribute itself and the property of every object that
  *  may be spread into it. */
@@ -684,6 +716,12 @@ describe('every chart spans its card (ADR-3670)', () => {
       ["<div className={'w-0 ' + (grow ? 'flex-1' : '')}><Chart id=\"t\" {...props} /></div>", 'a fixed width (w-0)'],
       // parts under two different conditions are combined each way: `w-0` without the growth
       ["<div className={cn(open && 'w-0', grow && 'flex-1')}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      // an arm the guard cannot read is an empty class under its condition and keeps the other part's class
+      [
+        "<div className={cn(open && 'w-32', open ? undefined : 'p-2')}><Chart id=\"t\" /></div>",
+        'a fixed width (w-32)',
+      ],
+      ["<div className={cn(open && 'w-32', open ? extra : 'p-2')}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
       // either side of `??` and `||`, through `satisfies` and `!`
       ['<Chart id="t" height={custom ?? 40} {...props} />', 'height of 40 px'],
       ['<Chart id="t" height={custom || 40} {...props} />', 'height of 40 px'],
@@ -733,6 +771,19 @@ describe('every chart spans its card (ADR-3670)', () => {
       ],
       [
         "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W['sm']}><Chart id=\"t\" /></div>",
+        'a fixed width (w-32)',
+      ],
+      // a property spread in after another of its name replaces it; one spread under a condition only adds
+      [
+        "const BASE = { lg: 'w-32' };\nconst W = { lg: 'w-full', ...BASE };\n<div className={W.lg}><Chart id=\"t\" /></div>",
+        'a fixed width (w-32)',
+      ],
+      [
+        "const BASE = { lg: 'w-32' };\nconst W = { lg: 'w-full', ...BASE };\n<div className={W['lg']}><Chart id=\"t\" /></div>",
+        'a fixed width (w-32)',
+      ],
+      [
+        "const W = { lg: 'w-32', ...(wide ? { lg: 'w-full' } : {}) };\n<div className={W.lg}><Chart id=\"t\" /></div>",
         'a fixed width (w-32)',
       ],
       ['const SIZES = { compact: 40, wide: 200 };\n<Chart id="t" height={SIZES[size]} />', 'height of 40 px'],
@@ -795,6 +846,10 @@ describe('every chart spans its card (ADR-3670)', () => {
       "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W.lg}><Chart id=\"t\" /></div>",
       "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W['lg']}><Chart id=\"t\" /></div>",
       "const W = ['w-32', 'w-full'];\n<div className={W[1]}><Chart id=\"t\" /></div>",
+      // a later property of the same name replaces the one spread in before it, also for a height
+      "const BASE = { lg: 'w-32' };\nconst W = { ...BASE, lg: 'w-full' };\n<div className={W.lg}><Chart id=\"t\" /></div>",
+      "const BASE = { lg: 'w-32' };\nconst W = { ...BASE, lg: 'w-full' };\n<div className={W['lg']}><Chart id=\"t\" /></div>",
+      'const LOW = { height: 40 };\n<Chart id="t" {...{ ...LOW, height: 200 }} />',
       // a computed key is not read as the name of its variable (left to the review)
       '<div style={{ [width]: 120 }}><Chart id="t" {...props} /></div>',
       'function A() { const H = 200; return <Chart id="a" height={H} />; }\nconst H = 40;',
