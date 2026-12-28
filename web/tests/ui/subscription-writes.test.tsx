@@ -6,11 +6,12 @@
 // of the table in pull request 3719: what becomes of the queue, the labels, the form, the message, the list and what is
 // kept. "a record whose read started before a write ended" holds every comparison with a record to one that was read
 // later, and "a save that waits is settled when it is sent" has one test for each write that can wait while its card is
-// replaced or the subscription is logged out, removed or moved. The form "Use" is locked while it is saved and says when there are too many organizations.
+// replaced or the subscription is logged out, removed or moved. "what a save of name and note writes" has every
+// combination of what the person, an own save, somebody else and a later read did. The form "Use" is locked while it is saved and says when there are too many organizations.
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_ORGS, type Subscription } from '../../src/core/credentials/subscriptions';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type Labels, MAX_ORGS, type Subscription } from '../../src/core/credentials/subscriptions';
 import { HubError, type RequestOptions } from '../../src/core/net/signedFetch';
 import { setIdentity } from '../../src/core/store/slices/me';
 import { nextInOrder } from '../../src/core/subscriptions/order';
@@ -1167,6 +1168,202 @@ describe('a record whose read started before a write ended says nothing of that 
       },
     );
   });
+
+  // merge_blocker of the review of 46b994be: a field typed back to what the form opened with was compared with the newer
+  // record of somebody else
+  it.each(LABELLED.flatMap((seat) => (['arrives', 'fails'] as const).map((lists) => ({ ...seat, lists }))))(
+    'a name typed back is no change, so the one somebody else stored meanwhile stays ($provider, the read $lists)',
+    async ({ lists, ...seat }) => {
+      const { id, name, note } = seat;
+      const w = await page();
+      await card(id);
+      const hub = connection(w, id, []);
+      const found = await act(id, 'edit');
+      fireEvent.change(found.getByTestId('subcard.name'), { target: { value: `${name}x` } });
+      fireEvent.change(found.getByTestId('subcard.name'), { target: { value: name } });
+      await byAnother(w, seat, { name: 'New', note });
+      hub.lists = lists;
+      const before = hub.asked;
+      fireEvent(document, new Event('visibilitychange'));
+      await waitFor(() => expect(hub.asked).toBeGreaterThan(before));
+      if (lists === 'arrives')
+        await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^New$/));
+      else await settle();
+      expect(found.getByTestId('subcard.name')).toHaveValue(name);
+      fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'mine' } });
+      fireEvent.click(found.getByTestId('subcard.save'));
+      await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+      expect(await w.opened(id)).toMatchObject({ name: 'New', note: 'mine' });
+    },
+  );
+
+  it.each(LABELLED)('a name typed and emptied again does not lock "Save" ($provider)', async (seat) => {
+    const { id, own } = seat;
+    const content = { email: 'seat@example.com' };
+    const w = await page((world) =>
+      world.put(id, own ? body(content) : programBody(content), own ? { own } : { program: true }),
+    );
+    const found = await act(id, 'edit');
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'x' } });
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: '' } });
+    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'mine' } });
+    await byAnother(w, seat, { name: 'New', note: 'theirs' });
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^New$/));
+    expect(found.getByTestId('subcard.save')).toBeEnabled();
+    fireEvent.click(found.getByTestId('subcard.save'));
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    expect(await w.opened(id)).toMatchObject({ name: 'New', note: 'mine' });
+  });
+});
+
+// The rule: a field the person did not touch is never written; one that differs from what its form opened with is; one
+// typed back to that is written only when an own save may have changed it since. "Save" is locked when it would write an
+// empty name. The expected column follows from these sentences alone: neither what somebody else stored nor what became of
+// a later read has a part in it. The own saves come from a second card of the same subscription, as a save that is stored
+// closes the form it was sent from.
+describe('what a save of name and note writes', () => {
+  /** What an own save of the field does before the form opens and while it is open, and whether it may have changed the
+   *  field since the form opened. `queued`: it waits for a save of the other field. */
+  const OWN_SAVES = [
+    { own: 'none', before: [], since: [], moved: false },
+    { own: 'stored before the opening', before: ['sent', 'stored'], since: [], moved: false },
+    { own: 'running at the opening', before: ['sent'], since: [], moved: true },
+    { own: 'running at the opening, stored since', before: ['sent'], since: ['stored'], moved: true },
+    { own: 'running at the opening, refused since', before: ['sent'], since: ['refused'], moved: false },
+    { own: 'waiting at the opening', before: ['queued'], since: [], moved: true },
+    { own: 'unanswered at the opening', before: ['sent', 'unanswered'], since: [], moved: true },
+    { own: 'sent and stored since', before: [], since: ['sent', 'stored'], moved: true },
+    { own: 'sent and unanswered since', before: [], since: ['sent', 'unanswered'], moved: true },
+    { own: 'sent and refused since', before: [], since: ['sent', 'refused'], moved: false },
+  ] as const;
+  const ROWS = LABELLED.flatMap(({ provider, own: mine }) =>
+    [
+      { field: 'name' as const, held: 'Old' },
+      { field: 'name' as const, held: '' },
+      { field: 'note' as const, held: 'Old' },
+    ].flatMap((one) =>
+      (['untouched', 'changed', 'typed back'] as const).flatMap((touched) =>
+        OWN_SAVES.flatMap((save) =>
+          (['unchanged', 'changed'] as const).flatMap((elsewhere) =>
+            (['arrived', 'failed', 'still running'] as const).map((read) => {
+              const opens = save.own === 'stored before the opening' ? 'Own' : one.held;
+              const value = touched === 'changed' ? 'Typed' : opens;
+              const written = touched === 'changed' || (touched === 'typed back' && save.moved);
+              const locked = written && one.field === 'name' && value === '';
+              return { provider, mine, ...one, touched, ...save, elsewhere, read, opens, value, written, locked };
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  let w: ManageWorld;
+  let rows = 0;
+  const written: Partial<Labels>[] = [];
+  const sends: { readonly resolve: () => void; readonly reject: (error: HubError) => void }[] = [];
+  const ticks = () =>
+    flush(async () => {
+      for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
+    });
+  beforeAll(async () => {
+    w = await manageWorld();
+  });
+  beforeEach(() => {
+    written.length = 0;
+    // every save goes its way, its request alone ends when the test says so
+    const { saveLabels } = Writes.prototype;
+    vi.spyOn(Writes.prototype, 'saveLabels').mockImplementation(function (this: Writes, context, labels) {
+      written.push(labels);
+      const send = () => new Promise<void>((resolve, reject) => sends.push({ resolve, reject }));
+      return saveLabels.call(this, context, labels, send);
+    });
+  });
+  afterEach(async () => {
+    while (sends.length > 0) {
+      for (const { resolve } of sends.splice(0)) resolve();
+      await ticks();
+    }
+  });
+
+  it('has a row for every combination', () => {
+    expect(ROWS).toHaveLength(2 * 3 * 3 * OWN_SAVES.length * 2 * 3);
+  });
+
+  it.each(ROWS)(
+    '$provider, $field "$held" $touched, own save $own, elsewhere $elsewhere, later read $read: written $written',
+    async (row) => {
+      const { provider, mine, field, held, touched, before, since, elsewhere, read } = row;
+      const beside = field === 'name' ? 'note' : 'name';
+      rows += 1;
+      const id = `0190f000-0000-7000-8000-${(0xabc0000 + rows).toString(16).padStart(12, '0')}`;
+      const item = (labels: Partial<Subscription>): Subscription => ({
+        id,
+        provider,
+        primary: false,
+        status: 'logged_in',
+        code: null,
+        name: null,
+        note: null,
+        email: 'seat@example.com',
+        use: null,
+        reading: null,
+        failure: null,
+        mailbox: null,
+        ...(!mine && { owned: { org: w.t.org, sameAs: null } }),
+        readAt: nextInOrder(),
+        ...labels,
+      });
+      let show: (next: Subscription) => void = () => undefined;
+      function Rows() {
+        const [shown, setShown] = useState(() => item({ [field]: held === '' ? null : held }));
+        show = setShown;
+        return [0, 1].map((key) => <SubscriptionCard key={key} item={shown} onChanged={() => undefined} />);
+      }
+      mount(w.t, [{ path: '/s', element: <Rows /> }], '/s');
+      const [form, other] = (await screen.findAllByTestId(`subcard.${id}`)).map((found) => within(found));
+      const open = (one: typeof form) => {
+        fireEvent.click(one!.getByTestId('subcard.actions.more'));
+        fireEvent.click(one!.getByTestId('subcard.edit'));
+      };
+      const type = (one: typeof form, label: 'name' | 'note', value: string) =>
+        fireEvent.change(one!.getByTestId(`subcard.${label}`), { target: { value } });
+      const send = async (label: 'name' | 'note') => {
+        open(other);
+        type(other, label, 'Own');
+        fireEvent.click(other!.getByTestId('subcard.save'));
+        await ticks();
+        fireEvent.click(other!.getByTestId('subcard.cancel'));
+      };
+      const does = async (step: string) => {
+        if (step === 'queued') await send(beside);
+        if (step === 'queued' || step === 'sent') return send(field);
+        const last = sends.at(-1)!;
+        if (step === 'stored') last.resolve();
+        else last.reject(step === 'refused' ? new HubError('forbidden', 403) : new HubError('unavailable', 0));
+        return ticks();
+      };
+
+      for (const step of before) await does(step);
+      open(form);
+      expect(form!.getByTestId(`subcard.${field}`)).toHaveValue(row.opens);
+      type(form, beside, 'Beside');
+      if (touched !== 'untouched') type(form, field, 'Typed');
+      if (touched === 'typed back') type(form, field, row.opens);
+      for (const step of since) await does(step);
+      const stored = [...before, ...since].some((step) => step === 'stored') ? 'Own' : held;
+      const now = elsewhere === 'changed' ? 'Elsewhere' : stored;
+      if (read === 'arrived') flush(() => show(item({ [field]: now === '' ? null : now })));
+      if (read === 'failed') flush(() => show(item({ status: 'unchecked', code: 'unavailable', email: null })));
+
+      const save = form!.getByTestId('subcard.save');
+      if (row.locked) return expect(save).toBeDisabled();
+      expect(save).toBeEnabled();
+      fireEvent.click(save);
+      expect(written.at(-1)).toEqual({ [beside]: 'Beside', ...(row.written && { [field]: row.value }) });
+    },
+  );
 });
 
 describe('a logout or a removal that never ends', () => {

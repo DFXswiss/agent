@@ -850,6 +850,52 @@ describe("the actions of the organization's subscriptions", () => {
     expect(d.sent[0]!.posted).toMatchObject({ slot: P1 });
   });
 
+  // the plain login of the second provider fills the primary record while it has neither a name nor a note, so it is
+  // taken only when that is sure; the first provider's login names the record in every case
+  it.each(
+    [
+      { provider: 'openai', id: P1 },
+      { provider: 'claude', id: A },
+    ].flatMap((one) =>
+      (['name', 'note'] as const).flatMap((field) =>
+        (['runs', 'waits', 'got no answer'] as const).map((save) => ({ ...one, field, save })),
+      ),
+    ),
+  )('logs the primary one in by its ID while a save of its $field $save ($provider)', async ({ id, field, save }) => {
+    const { t, d } = await page({}, undefined, async (world) => {
+      await fill(world);
+      await world.put(A, body({ email: 'claude@example.com' }), { primary: true });
+    });
+    await card(id);
+    const request = t.client.request.bind(t.client);
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let puts = 0;
+    t.client.request = async (...sent: Parameters<typeof request>) => {
+      const [method, target] = sent;
+      if (method === 'GET' && /\/subscriptions(\?|$)/.test(target)) return new Promise(() => undefined);
+      if (method !== 'PUT' || !target.endsWith(`/${id}`)) return request(...sent);
+      puts += 1;
+      if (save === 'got no answer') throw new HubError('unavailable', 0);
+      await released;
+      return request(...sent);
+    };
+    const other = field === 'name' ? 'note' : 'name';
+    for (const typed of save === 'waits' ? [other, field] : [field]) {
+      const found = await act(id, 'edit');
+      fireEvent.change(found.getByTestId(`subcard.${typed}`), { target: { value: 'The main one' } });
+      fireEvent.click(found.getByTestId('subcard.save'));
+      if (save === 'got no answer') await found.findByTestId('subcard.failed');
+      else await waitFor(() => expect(puts).toBe(1));
+      fireEvent.click(found.getByTestId('subcard.cancel'));
+    }
+    await act(id, 'login');
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    expect(await d.opened(0)).toMatchObject({ owner: t.org, subscription_id: id });
+    release();
+    if (save !== 'got no answer') await waitFor(() => expect(puts).toBe(save === 'waits' ? 2 : 1));
+  });
+
   it('changes name and note; one that never had a name may stay without', async () => {
     const { opened, owner } = await page();
     const found = await act(P1, 'edit');

@@ -196,9 +196,9 @@ export function SubscriptionCard({
   }, [busy, id, onOpen]);
   // what the edit form opened with, and the fields the person typed in: only such a one is written, never one that the
   // record holds in another form below the open one
-  const [seen, setSeen] = useState<Labels>({ name: '', note: '' });
+  const [from, setFrom] = useState(() => writes.startLabels(item));
   const [typed, setTyped] = useState<Partial<Labels>>({});
-  const { name, note } = { ...seen, ...typed };
+  const { name, note } = { ...from.values, ...typed };
   const type = (label: Partial<Labels>) => setTyped((before) => ({ ...before, ...label }));
   // the edit forms are counted: a save goes on when its form is closed, and then changes none opened after it
   const [form, setForm] = useState(0);
@@ -216,7 +216,7 @@ export function SubscriptionCard({
   if (item.use !== null && item.use !== lastUse) setLastUse(item.use);
   const edit = () => {
     setForm(form + 1);
-    setSeen(writes.labels(item));
+    setFrom(writes.startLabels(item));
     setTyped({});
     setOpen('edit');
   };
@@ -240,7 +240,7 @@ export function SubscriptionCard({
   const holdFocus = useFocusReturn();
   const saveLabels = (event: FormEvent) => {
     event.preventDefault();
-    const labels = writes.changes(item, typed);
+    const labels = writes.changes(from, typed);
     if (Object.keys(labels).length === 0) {
       // nothing is written, so what failed before is still to say
       setOpen('none');
@@ -262,7 +262,7 @@ export function SubscriptionCard({
       .finally(() => setSaving((now) => (now === form ? null : now)));
   };
   // a new name has to be one; one nobody changed stays as it is, also none (the subscription is titled by its address)
-  const named = writes.changes(item, typed).name === undefined || isLabel(name.trim(), 64);
+  const named = writes.changes(from, typed).name === undefined || isLabel(name.trim(), 64);
   // the one name of a subscription (`subscriptionNames`, owner order of 2026-12-23): its address; its own name or "own
   // sessions" is the second line
   const row = cardRow(item);

@@ -17,7 +17,7 @@
 // started after that write had ended (`core/subscriptions/order.ts`). Until then the last write says what the hub holds
 // (`Known`): what it stored, or that nobody knows, because it got no answer.
 //
-// - `labels`, `changes`: what the form "Name and note" opens with, and what a save has to write.
+// - `startLabels`, `changes`: what the form "Name and note" opens with, and what a save has to write.
 // - `useNow`, `chooseUse`: the same for the form "Use".
 // - `rest`: what of a failure is still to say.
 //
@@ -94,6 +94,19 @@ export const isOpened = (item: Subscription): boolean =>
 /** Whether `item` says what the hub holds after a write that ended `at` (module comment). */
 const proves = (item: Subscription, at: number): boolean => isOpened(item) && (item.readAt ?? 0) > at;
 
+/** The own saves of a value as they stood when a form opened with it: when the last one had ended, and whether nobody
+ *  knew what became of it. */
+interface Mark {
+  readonly ended: number;
+  readonly unclear: boolean;
+}
+
+/** What the form "Name and note" opened with. It stays with the form, whatever record comes below it. */
+export interface LabelStart {
+  readonly values: Labels;
+  readonly marks: Readonly<Record<keyof Labels, Mark>>;
+}
+
 /** What is known of one value of the subscription - its name, its note or its use - beside the record a card shows. */
 class Known<T> {
   /** What the last answered write stored and when it ended, until a record proves more. */
@@ -128,11 +141,26 @@ class Known<T> {
     return this.stored === null || proves(item, this.stored.at) ? read : this.stored.value;
   }
 
+  /** Whether the last write of it got no answer and `item` does not say either what became of it. */
+  private unclear(item: Subscription): boolean {
+    return this.ended !== 0 && this.stored?.at !== this.ended && !proves(item, this.ended);
+  }
+
   /** Whether the hub surely holds `now`, and nothing sent is still to change it. */
   sure(item: Subscription): boolean {
-    if (this.pending > 0) return false;
-    if (this.ended === 0) return isOpened(item);
-    return this.stored?.at === this.ended || proves(item, this.ended);
+    if (this.pending > 0 || this.unclear(item)) return false;
+    return this.stored !== null || isOpened(item);
+  }
+
+  /** What a form that opens with `now` has to remember of the own saves. */
+  mark(item: Subscription): Mark {
+    return { ended: this.ended, unclear: this.unclear(item) };
+  }
+
+  /** Whether an own save may have changed it since a form opened with `mark`: one that runs or waits, whenever it was
+   *  sent, one that ended since, or one in doubt when the form opened. One that was refused changed nothing. */
+  movedSince({ ended, unclear }: Mark): boolean {
+    return this.pending > 0 || unclear || this.ended > ended;
   }
 
   /** Whether a write left something no record has proved yet. */
@@ -147,8 +175,8 @@ class Known<T> {
   }
 }
 
-/** Whether `value` is another text than `held`: a stored one is never written again, also one with spaces around it, and
- *  neither is a change that is stored as `held` (it is stored trimmed). */
+/** Whether `value` is another text than `held`, also one with spaces around it; a change that is stored as `held` is none
+ *  (it is stored trimmed). */
 const edited = (value: string, held: string): boolean => value !== held && value.trim() !== held;
 
 /** What of `failure` is still to say beside `item`: of a write without an answer not what the record holds all the same;
@@ -382,10 +410,16 @@ export class Writes {
       this.set(open.filter((failure) => failure !== null));
   }
 
-  /** The name and the note as they are known now, with which the form opens. */
-  labels(item: Subscription): Labels {
+  /** The name and the note as they are known now. */
+  private labels(item: Subscription): Labels {
     const { name, note } = this.label;
     return { name: name.now(item, item.name ?? ''), note: note.now(item, item.note ?? '') };
+  }
+
+  /** What the form "Name and note" opens with. */
+  startLabels(item: Subscription): LabelStart {
+    const { name, note } = this.label;
+    return { values: this.labels(item), marks: { name: name.mark(item), note: note.mark(item) } };
   }
 
   /** Whether the subscription surely has neither a name nor a note. */
@@ -394,13 +428,13 @@ export class Writes {
     return FIELDS.every((field) => this.label[field].sure(item) && held[field] === '');
   }
 
-  /** What of `typed`, the fields the person typed in, a save sent now has to write: all but what the hub surely holds,
-   *  with no save of it on its way. */
-  changes(item: Subscription, typed: Partial<Labels>): Partial<Labels> {
-    const held = this.labels(item);
+  /** What of `typed`, the fields the person typed in, a save sent now has to write: a field that differs from what its
+   *  form opened with, and one typed back to that only when an own save may have changed it since. Else the person left
+   *  it as it was, and what somebody else stored meanwhile stays. No record is asked, however new. */
+  changes({ values, marks }: LabelStart, typed: Partial<Labels>): Partial<Labels> {
     const open = FIELDS.filter((field) => {
       const value = typed[field];
-      return value !== undefined && (!this.label[field].sure(item) || edited(value, held[field]));
+      return value !== undefined && (edited(value, values[field]) || this.label[field].movedSince(marks[field]));
     });
     return Object.fromEntries(open.map((field) => [field, typed[field]!.trim()]));
   }
