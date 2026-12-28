@@ -1,9 +1,11 @@
 """U-HUB-coordinator: what holds a finished pull request (ADR-3371; `agent_hub.coordinator.machine`, "A finished pull
-request", `agent_hub.coordinator.finish`, `agent_hub.automerge.conditions.holding`)."""
+request", `agent_hub.coordinator.finish`, `agent_hub.automerge.conditions.holding`), and the time of its statements
+(ADR-1191; marked `timing`)."""
 
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -17,11 +19,14 @@ from agent_hub.coordinator import finish, machine, texts
 from agent_hub.coordinator.machine import Facts, State
 from agent_hub.db.pool import transaction
 from tests.platform.hub.automerge import test_conditions as held
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.coordinator import test_finished as rows
 from tests.platform.hub.coordinator.test_coordinator import NUMBER, REPO
+from tests.platform.hub.coordinator.test_coordinator_timing import LINKS, _timed
 from tests.platform.hub.coordinator.test_leads_machine import led, order_of
 from tests.platform.hub.coordinator.test_machine import HEAD, NOW, OTHER, clean, delivered, step
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
 
 MINUTE = timedelta(minutes=1)
 HOUR = machine.HUB_WAIT
@@ -394,16 +399,28 @@ def test_the_first_hold_a_session_can_remove_is_named_first(changes: dict[str, A
     assert conditions.holding(held.broken(**changes), held.NONE, held.NOW) == hold
 
 
-OTHERS = 100
-"""How many rows of others of each kind lie beside the finished pull request's
-(`test_a_named_check_that_is_green_holds_nothing_among_many_rows`)."""
+@dataclass(frozen=True)
+class Beside:
+    """How many rows lie beside the finished pull request (`_read_beside`): checks of its head and older task links of
+    its own; task links and as many pull requests, red checks of other heads and merge orders of others."""
+
+    own_checks: int
+    own_links: int
+    links: int
+    checks: int
+    orders: int
 
 
-def test_a_named_check_that_is_green_holds_nothing_among_many_rows(ops: Ops, owner: psycopg.Connection[Any]) -> None:
-    """`finish.hold_of` of a finished pull request whose link names a check: green among the other checks of the head
-    and red on `OTHERS` other heads (`finish._CHECKS`, read only then), with more older task links than are read
-    (`finish._LINKS`), 20 named earlier pull requests that are merged, and `OTHERS` task links, pull requests and merge
-    orders beside them."""
+FEW = Beside(own_checks=20, own_links=finish._LINKS + 1, links=100, checks=100, orders=100)
+"""One older link more than is read, for the test of every run."""
+MANY = Beside(own_checks=500, own_links=1_000, links=LINKS, checks=20_000, orders=1_000)
+"""A volume like production's, for the measurement marked `timing`."""
+
+
+def _read_beside(ops: Ops, owner: psycopg.Connection[Any], beside: Beside) -> Callable[[], None]:
+    """The read of `finish.hold_of` of a finished pull request whose link names a check, which finds no hold: the check
+    is green among the other checks of the head and red on other heads (`finish._CHECKS`, read only then), and 20 named
+    earlier pull requests are merged, with the rows of `beside`."""
     task, session, repo = rows.finished(ops, admin=False, after_pulls=list(range(1001, 1021)))
     rows.link(ops, task, session, repo)
     rows.ordered(ops, task)
@@ -419,30 +436,53 @@ def test_a_named_check_that_is_green_holds_nothing_among_many_rows(ops: Ops, own
     )
     [(head,)] = ops.desk.rows("SELECT head_sha FROM hub.core_pull WHERE number = %s", NUMBER)
     own = check.format(head=f"'{head}'", name="'check-' || n", conclusion="'success'")
-    owner.execute(own, (ops.desk.org, repo, 20))
+    owner.execute(own, (ops.desk.org, repo, beside.own_checks))
     other = check.format(head="lpad(to_hex(n), 40, '0')", name="'check-7'", conclusion="'failure'")
-    owner.execute(other, (ops.desk.org, repo, OTHERS))
+    owner.execute(other, (ops.desk.org, repo, beside.checks))
     many = (
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
         " SELECT gen_random_uuid(), %s, %s, {number}, gen_random_uuid(), 'title', now() - interval '1 day'"
         " FROM generate_series(1, %s) n"
     )
-    owner.execute(many.format(number="1000 + n"), (ops.desk.org, repo, OTHERS))
-    owner.execute(many.format(number=NUMBER), (ops.desk.org, repo, finish._LINKS + 1))
+    owner.execute(many.format(number="1000 + n"), (ops.desk.org, repo, beside.links))
+    owner.execute(many.format(number=NUMBER), (ops.desk.org, repo, beside.own_links))
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
         " SELECT gen_random_uuid(), %s, %s, 1000 + n, 'Invented change', 'dev-one', false, 'merged', 'develop',"
         " 'feature', %s, now(), now(), 'draft', false, false, false, now(), 'reconcile'"
         " FROM generate_series(1, %s) n",
-        (ops.desk.org, repo, "e" * 40, OTHERS),
+        (ops.desk.org, repo, "e" * 40, beside.links),
     )
     owner.execute(
         "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, set_by, set_at)"
         " SELECT gen_random_uuid(), %s, %s, %s, 'invented-org/invented-' || n, 'develop', %s, now()"
         " FROM generate_series(1, %s) n",
-        (ops.desk.org, ops.desk.wg, ops.scene.writer.id, ops.scene.writer.id, OTHERS),
+        (ops.desk.org, ops.desk.wg, ops.scene.writer.id, ops.scene.writer.id, beside.orders),
     )
     [(kept,)] = ops.desk.rows("SELECT facts FROM hub.core_pull_facts WHERE number = %s", NUMBER)
-    with transaction(ops.hub.pool) as connection:
-        assert finish.hold_of(connection, UUID(task), UUID(repo), NUMBER, "develop", kept=kept) == (True, None)
+
+    def read() -> None:
+        with transaction(ops.hub.pool) as connection:
+            assert finish.hold_of(connection, UUID(task), UUID(repo), NUMBER, "develop", kept=kept) == (True, None)
+
+    return read
+
+
+def test_a_named_check_that_is_green_holds_nothing_among_many_rows(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """Only the check of the right head gives the right answer, and only the links that are read count (`FEW`)."""
+    _read_beside(ops, owner, FEW)()
+
+
+@pytest.mark.timing
+def test_the_read_of_a_hold_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """`finish.hold_of`, its statements per pass and finished pull request, in every one of `CALLS` calls beside `MANY`
+    rows (ADR-1191)."""
+    read = _read_beside(ops, owner, MANY)
+    tables = ("core_pull_task", "core_repo", "core_pull", "core_pull_facts", "pr_link", "pr_involvement")
+    more = ("auto_merge_order", "task", "pr_link_auto_merge", "core_check")
+    quiet(migrated_db, *(f"hub.{table}" for table in (*tables, *more)))
+    measured: tuple[tuple[str, Callable[[], None], Callable[[], None]], ...] = (("hold_of", read, lambda: None),)
+    _timed(measured)
