@@ -100,20 +100,36 @@ def test_a_need_whose_report_could_not_be_stored_is_reported_again(
     run(store_dsn, kind, owner, body, login=login)
 
 
+END = NOW + 30 + 500
+"""The end of the own login `cancelled` cancels."""
+RETRY_AT = END + RETRY_S[unattended.LOGIN_FAILED]
+
+
+async def cancelled(scene: Scene, provider: Provider, elapsed: list[float]) -> None:
+    """An own login that started at `NOW + 30` and is cancelled at `END`; no round took it yet."""
+
+    async def endless(_context: Any, _item: Any) -> str:
+        await asyncio.Event().wait()
+        return unattended.RENEWED
+
+    provider.broken = DENIED
+    scene.further.login, scene.further.clock = endless, lambda: elapsed[0]
+    await scene.tick(NOW)
+    await scene.tick(NOW + 30)  # starts the login
+    [(_version, task)] = scene.further.logins.values()
+    elapsed[0] = 500
+    task.cancel()
+    await asyncio.sleep(0)
+    assert task.cancelled()
+
+
 @OWN_LOGIN
 @pytest.mark.parametrize("lost", [0, 1, 2], ids=["kept", "first-write-lost", "two-writes-lost"])
 def test_the_next_own_login_counts_from_the_end_of_a_cancelled_one(store_dsn: str, owner: str, lost: int) -> None:
-    """The login is cancelled after 500 s and taken by a round only later, whose writes fail `lost` times. A round that
-    meets it in the moment of its end leaves it to the next one."""
-    end = NOW + 30 + 500
-    retry_at = end + RETRY_S[unattended.LOGIN_FAILED]
+    """The login is taken by a round only 200 s after its end or later, and the writes of it fail `lost` times."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         elapsed, writes, keeps = [0.0], [0], refusals.own_login_failed
-
-        async def endless(_context: Any, _item: Any) -> str:
-            await asyncio.Event().wait()
-            return unattended.RENEWED
 
         async def losing(*args: Any) -> None:
             writes[0] += 1
@@ -121,37 +137,43 @@ def test_the_next_own_login_counts_from_the_end_of_a_cancelled_one(store_dsn: st
                 raise RuntimeError("the store is away")
             await keeps(*args)
 
-        provider.broken = DENIED
-        scene.further.login, scene.further.clock = endless, lambda: elapsed[0]
-        await scene.tick(NOW)
-        await scene.tick(NOW + 30)  # starts the login
-        [(_version, task)] = scene.further.logins.values()
-        async with session(scene.env.pool) as conn:
-            [item] = await subscriptions.cached_of(conn, owner)
-        elapsed[0] = 500
-        task.cancel()
-        await asyncio.sleep(0)
-        assert task.cancelled()
-        await scene.further.harvest(item, end)
-        assert (list(scene.further.logins), scene.further.failed) == ([scene.id], {})
+        await cancelled(scene, provider, elapsed)
         await settled(scene.further)
         elapsed[0] = 900
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(refusals, "own_login_failed", losing)
             for failing in range(lost):
                 with pytest.raises(RuntimeError):
-                    await scene.tick(end + 200 + 30 * failing)
-            await scene.tick(end + 300)
+                    await scene.tick(END + 200 + 30 * failing)
+            await scene.tick(END + 300)
         assert writes[0] == lost + 1
-        assert scene.further.failed[scene.id] == (1, unattended.LOGIN_FAILED, retry_at)
+        assert scene.further.failed[scene.id] == (1, unattended.LOGIN_FAILED, RETRY_AT)
         assert (scene.further.logins, scene.further.broken) == ({}, {})
         [(kept,)] = await scene.env.rows("SELECT retry_at FROM runner.login_refusal WHERE failed_version = 1")
-        assert kept.timestamp() == retry_at
+        assert kept.timestamp() == RETRY_AT
         scene.start()
         again = own_login(scene, [unattended.RENEWED])
-        await login_ticks(scene, retry_at - 61, 60)
+        await login_ticks(scene, RETRY_AT - 61, 60)
         assert again == []
-        await login_ticks(scene, retry_at)
+        await login_ticks(scene, RETRY_AT)
         assert again == [scene.id]
+
+    run(store_dsn, KIND, owner, body, login={**login_of(KIND, "0"), "mailbox": MAILBOX})
+
+
+@OWN_LOGIN
+def test_a_round_in_the_moment_an_own_login_is_cancelled_leaves_it_to_the_next_one(store_dsn: str, owner: str) -> None:
+    """The task is cancelled and its end not yet noted: the round takes nothing, the next one the noted end."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        await scene.notice()
+        async with session(scene.env.pool) as conn:
+            [item] = await subscriptions.cached_of(conn, owner)
+        await cancelled(scene, provider, [0.0])
+        await scene.further.harvest(item, END)
+        assert (list(scene.further.logins), scene.further.failed) == ([scene.id], {})
+        await settled(scene.further)
+        await scene.tick(END + 300)
+        assert scene.further.failed[scene.id] == (1, unattended.LOGIN_FAILED, RETRY_AT)
 
     run(store_dsn, KIND, owner, body, login={**login_of(KIND, "0"), "mailbox": MAILBOX})
