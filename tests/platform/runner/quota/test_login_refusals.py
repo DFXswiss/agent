@@ -13,7 +13,6 @@ import pytest
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.login import unattended
 from agent_runner.quota import program_renewal
-from agent_runner.quota.further import RETRY_S as RETRY_LOGIN_S
 from agent_runner.quota.renewal import EARLY_RETRY_S, RENEW_BEFORE_S, RETRY_S
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
 from agent_runner.sessions.records import time_text
@@ -769,9 +768,11 @@ def test_a_failed_own_login_outlives_windows_of_its_version_and_ends_with_those_
 
 
 @OWN_LOGIN
-@pytest.mark.parametrize("blocker", [unattended.HUMAN_CHECK, unattended.LOGIN_FAILED], ids=["outcome", "error"])
+@pytest.mark.parametrize(
+    ("blocker", "hours"), [(unattended.HUMAN_CHECK, 6), (unattended.LOGIN_FAILED, 1)], ids=["outcome", "error"]
+)
 def test_a_failed_own_login_is_kept_when_it_ends_and_not_with_the_next_round(
-    store_dsn: str, owner: str, blocker: str
+    store_dsn: str, owner: str, blocker: str, hours: int
 ) -> None:
     """The daemon restarts after the login ended and before another round: it starts no second one within its time."""
 
@@ -794,7 +795,7 @@ def test_a_failed_own_login_is_kept_when_it_ends_and_not_with_the_next_round(
         await login_ticks(scene, NOW + 60, 600)
         assert again == []
         assert (await quota_items(scene.env))[-1]["need"] == {"cause": "renewal_failed", "blocker": blocker}
-        await login_ticks(scene, NOW + RETRY_LOGIN_S[blocker] + 600)
+        await login_ticks(scene, NOW + hours * 3600 + 600)
         assert again == [scene.id]
 
     run(store_dsn, KIND, owner, body, login={**login_of(KIND, "0"), "mailbox": MAILBOX})
