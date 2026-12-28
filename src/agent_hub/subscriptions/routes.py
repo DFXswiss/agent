@@ -161,7 +161,11 @@ ANSWERED = frozenset({200})
 figure, or hands out an answer whose order's reads are on the disk (`agent_hub.http.readlog.Deferred`). A refusal
 (`403`, `404`, `400`) commits as before."""
 TOLD_TO_REPEAT = frozenset({200, 429})
-"""The same for a page of the hours that names no order: its `429 rate_limited` holds no figure either."""
+"""The same for a page of the hours and an agent tool of `GET /v1/me/subscriptions/usage` that name no order: their
+`429 rate_limited` holds no figure either. It answers a read the hub accepted and ordered figures for, so its audit row
+records the result `ok` (`orders.recording`, `orders.unordered`, `readlog.Deferred.accepted`): an order is durable only
+through such rows, and the figures never leave on the strength of a row that says `rejected` (PR-3797 finding A). The
+hub's own request limit and every refusal keep their result."""
 
 
 def _defer(request: Request, deferred: Deferred) -> None:
@@ -471,6 +475,7 @@ async def get_subscriptions(
 async def get_subscriptions_usage(
     context: Context,
     principal: CurrentPrincipal,
+    request: Request,
     *,
     period: str | None = None,
     since: str | None = None,
@@ -486,7 +491,10 @@ async def get_subscriptions_usage(
     `new` or the ID of the answer before - read no figure: the request leaves an order or fetches the answer of one
     (`agent_hub.subscriptions.orders`). A client from before SUB-USAGE-ORDER names no order for its span: it gets
     `429 rate_limited` with `Retry-After` until the figures are made, and its unchanged repetition fetches them. The
-    agent tool repeats such a request by itself."""
+    agent tool repeats such a request by itself. As for the summary (`get_subscriptions_summary`), the figures of an
+    order leave only once the reads that ordered it are on the disk (`orders.durable`), and no answer of an order holds
+    a figure whose read is not, so its read commits without waiting for the disk (`ANSWERED`, `TOLD_TO_REPEAT`, and
+    the status of a failure of the work, `orders.failed`); the running windows answered at once commit as before."""
     user, narrow = user_id(principal), usage.narrowed(session, task, subscription, by_session, people)
     asked = (period, since, until, session, task, subscription, by_session, people)
 
@@ -509,15 +517,26 @@ async def get_subscriptions_usage(
     if order is None and period != "range":
         return Response(await asyncio.to_thread(leave()), media_type="application/json")
     if order is None:
-        made = orders.repeated(context, user, asked, leave, scope=orders.USAGE)
-        if made is None:
+        repetition = orders.repeated(context, user, asked, leave, scope=orders.USAGE)
+        if repetition.taken is None:
+            if repetition.left is not None:
+                _defer(request, orders.recording(repetition.left, TOLD_TO_REPEAT))
+            else:
+                _defer(request, orders.unordered(context, TOLD_TO_REPEAT))
             raise HubError("rate_limited", headers={"Retry-After": str(REPEAT_AFTER_S)})
-        return Response(made.result(), media_type="application/json")
+        _defer(request, orders.unordered(context, ANSWERED, orders.failed(repetition.taken)))
+        return Response(orders.handed(repetition.taken), media_type="application/json")
     found = orders.find(context, user, None if order == ORDER_NEW else order, scope=orders.USAGE)
+    if found is not None and found.asked == asked and found.answer.done() and orders.durable(found):
+        if orders.taking(found):
+            _defer(request, orders.unordered(context, ANSWERED, orders.failed(found)))
+            return Response(orders.handed(found), media_type="application/json")
+        found = None  # another request took its failure: as for an order no longer kept
     if found is None or found.asked != asked:  # an order answers the parameters it was left for, and no others
-        found = orders.place(context, user, asked, leave(), scope=orders.USAGE)
-    elif found.answer.done():
-        return Response(orders.handed(found), media_type="application/json")
+        found = orders.place(context, user, asked, leave(), scope=orders.USAGE, leaving=True)
+        _defer(request, orders.recording(found, ANSWERED))
+    else:
+        _defer(request, orders.unordered(context, ANSWERED))
     placed = {"id": found.id, "state": found.state}
     return Response(
         _json({"period": period, "subscriptions": None, "people": None, "people_total": None, "order": placed}),
@@ -735,16 +754,18 @@ async def _hours(
     route has checked in this request that the caller may see the answer. The figures are those of the time the work
     begins, so also a request that shares a waiting order gets none older than itself. A page that names no order
     (`Asked.unnamed`) gets `429 rate_limited` instead of the state, and with an answer it takes, the order of its own
-    span is left for its next read. A failed answer is handed out once (`orders.handed`) and leaves no order: the next
-    read leaves one. No answer of these holds a figure whose read is not on the disk, so none waits for the disk
-    (`ANSWERED`)."""
+    span is left for its next read. A failed answer is handed out to one request (`orders.taking`) and leaves no order:
+    the next read, also one at the same time, leaves one. No answer of these holds a figure whose read is not on the
+    disk, so none waits for the disk (`ANSWERED`, and the status of a failure of the work, `orders.failed`)."""
+    if asked.order is not None and asked.made and not orders.taking(asked.order):
+        asked = asked.anew()  # another request took its failure: as for an order no longer kept
     found, kept = asked.order, asked.kept
     if found is not None and asked.made:
         if asked.unnamed is not None and found.answer.exception() is None:
             # the next read of the page takes the answer of this one's span
             _defer(request, orders.recording(_leave(context, user, asked, asked.unnamed, read), asked.statuses))
         else:
-            _defer(request, orders.unordered(context, asked.statuses))
+            _defer(request, orders.unordered(context, asked.statuses, orders.failed(found)))
         return Response(orders.handed(found), media_type="application/json")
     if found is None:
         found = _leave(context, user, asked, kept, read)
@@ -839,6 +860,13 @@ async def get_subscriptions_summary(
     del skip, unloaded, cursor
     user, now, one = user_id(principal), context.clock(), onelist.asked(list)
     found = orders.find(context, user, order)
+    if found is not None and found.answer.done() and orders.durable(found):
+        # the answer is handed out once the reads of its order are on the disk, as this process knows from memory;
+        # until then it is one being made; a failure to one request alone, the next one leaves a new order
+        if orders.taking(found):
+            _defer(request, orders.unordered(context, ANSWERED, orders.failed(found)))
+            return Response(orders.handed(found), media_type="application/json")
+        found = None
     if found is None:
         params = {"names": names, "since": since, "until": until, "step": step, "ahead": ahead, "variant": variant}
         params |= {"limit": limit, "sort": sort, "before": before}
@@ -846,11 +874,7 @@ async def get_subscriptions_summary(
         found = _ordered(context, user, summary.checked(params, now), (*params.values(), list), one=one)
         _defer(request, orders.recording(found, ANSWERED))
     else:
-        # the answer is handed out once the reads of its order are on the disk, as this process knows from memory;
-        # until then it is one being made
         _defer(request, orders.unordered(context, ANSWERED))
-        if found.answer.done() and orders.durable(found):
-            return Response(orders.handed(found), media_type="application/json")
     placed = {"id": found.id, "state": found.state}
     return Response(
         _json({"at": format_time(now), "general": None, "fable": None, "order": placed}), media_type="application/json"
@@ -958,17 +982,22 @@ def _released(
     connection: Any, found: records.Identity, change: records.Change, now: datetime, root_key: bytes
 ) -> records.Change:
     """The owner chose the use of the record (`use`), so it is no primary one any more: it serves whom its use names -
-    the owner's own sessions in those organizations among them - and is measured, limited and renewed under its ID like
+    the owner's own sessions there among them - and is measured, limited and renewed under its ID like
     every other subscription. Its reading and the marks of a used-up quota that hold go with it (`store.carry`). Called
     under the owner's lock (`records.put_identity`) with the record `found` as stored now. A record without the mark
-    stays as it is.
+    stays as it is, so the repeat of a write that ended the mark is answered like any repeat.
+
+    `409 version_conflict` for a repeat of the stored bytes while the record has the mark: `put_identity` answers it
+    before it compares what the client expects, and it stores no version that seals the use.
 
     `409 conflict` with reason `in_use` while a device renews the login of the version this write replaced
     (`claims.running`): the device writes the new token to the record without an ID, where it finds none after this,
     and the token the provider replaced would be lost. The client repeats the write."""
     if not found.primary or found.owner.kind != records.USER:
         return change
-    if claims.running(connection, found.id, change.version - int(change.stored), now):
+    if not change.stored:
+        raise HubError("version_conflict", detail={"expected": change.version})
+    if claims.running(connection, found.id, change.version - 1, now):
         raise HubError("conflict", detail={"reason": "in_use"})
     devices = records.unmark(connection, found, now=now, root_key=root_key)
     store.carry(connection, found.id, found.owner.id, found.kind, now)

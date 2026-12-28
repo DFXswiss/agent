@@ -6,6 +6,7 @@ It succeeds [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) in i
 The principle, the goals and the section "Early stop" of ADR-2194 stay, and so does its switch `work_through`.
 It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (no operation of a session asks a question) and [ADR-351](351-agreements-with-people-on-the-platform.md) sections 1 and 5 (no session requests anything of a person; people assign tasks to each other as before).
 Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): the job `ask` of decision 9 comes again until the pull request has a new head, and the same cause a second time asks for another way.
+Amended on 2026-12-28 by [ADR-3861](3861-start-page-overview-only.md) (decision 7): the start page counts the open steps in a tile and lists none; the tile leads to the full list.
 
 - [KONZEPT](../KONZEPT.md): [E-98](../KONZEPT.md#e-98), [E-76](../KONZEPT.md#e-76), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no

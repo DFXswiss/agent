@@ -14,7 +14,7 @@ test('flow:unlock', async ({ volume }, info) => {
   const page = volume.page;
   await measure(page, info, 'flow:unlock', {
     since,
-    ready: page.getByTestId('home.org-card.tiles').locator('button:not([data-count=""])').first(),
+    ready: page.getByTestId('home.org-card.tiles').locator('a:not([data-count=""])').first(),
     // "New task with agent": the one control of the start page that opens the composer (closed while the org has tasks)
     primary: page.getByTestId('home.new.toggle'),
   });

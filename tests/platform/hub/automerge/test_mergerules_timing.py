@@ -101,6 +101,10 @@ def test_the_routes_of_the_merge_rules_stay_below_100_ms(
     with Holder(migrated_db, AUDIT_LOCK).holds_running():
         measure("changing, audit lock held", changing, HELD_CALLS)
         measure("unchanged, audit lock held", unchanged, HELD_CALLS)
+    # two changing saves last (the rule holds `all`: `admins`, then `all` again; two, as `figures` needs two values):
+    # the newest successful answer of the route is a change, so its row (`scripts/measure_response_time.py`) is never
+    # the unchanged path
+    measure("changing, last", changing, 2)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     statements = [item for item in found.snapshot().statements if "merge-rules" in item.owner]

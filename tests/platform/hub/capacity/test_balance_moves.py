@@ -14,7 +14,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.capacity import balance, marks, room
+from agent_hub.capacity import balance, marks, rebalance, room
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import delivery, occupancy
@@ -144,6 +144,36 @@ def test_the_cooldown_after_busy_counts_from_the_answer_also_under_the_locks(mov
     assert movable()
     assert moves.run() == 1
     assert marked(moves, found) == [first]
+
+
+def test_a_round_judges_only_the_longest_unused_sessions_up_to_its_bound(
+    moves: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Of four idle sessions the longest unused one answered `busy` a minute ago. The balancing step lists no more than
+    `TRIES_PER_DEVICE` of the others (two here), longest unused first (`balance.idle`); the list of a short device
+    (`rebalance.candidates`) has no such bound and names all three."""
+    monkeypatch.setattr(balance, "TRIES_PER_DEVICE", 2)
+    found = []
+    for _index in range(4):
+        found.append(moves.task())
+        moves.desk.hub.clock.advance(1)
+    calm(moves)
+    answered = moves.now() - timedelta(minutes=1)
+    moves.desk.execute(
+        "UPDATE hub.session SET release_requested_at = %s, release_closed_at = %s, release_outcome = 'busy',"
+        " release_target = %s, release_cut = false, release_need_mib = 4096 WHERE id = %s",
+        answered,
+        answered,
+        moves.room.id,
+        found[0][1],
+    )
+    rest = [(UUID(task), UUID(session)) for task, session in found[1:]]
+    with transaction(moves.desk.hub.pool) as connection:
+        listed = balance.idle(connection, moves.short.id, moves.now())
+        assert len(listed) == balance.TRIES_PER_DEVICE
+        assert listed == rest[:2]
+        assert rebalance.candidates(connection, moves.short.id, moves.now()) == rest
+        assert all(balance._movable(connection, *pair, moves.now()) for pair in listed)
 
 
 def test_a_session_with_a_live_work_vm_stays(moves: Moves) -> None:

@@ -6,7 +6,9 @@ repositories with 1,000 open pull requests each, 500,000 changes, about 303,000 
 facts for every pull request, a quarter of them finished by the reader's rows (12,500, far more than are ever open), and
 an involvement and a link for every task link.
 
-Each of `CALLS` calls - every finished pull request, the pull requests of one build, and then with only 50 and with no
+Each of `CALLS` calls - every finished pull request, the pull requests of one build, every finished pull request while
+the hub leaves the links of 1,000 of them alone (`left_alone`) and while every link of one holds a handed attempt whose
+request is open (`hubdecide._ENDED_ATTEMPT`), and then with only 50 and with no
 finished pull request among the 50,000 open ones (the usual state, served by the partial index `core_pull_finished`,
 migration `20261222215219_core_pull_finished`), and with the switch `hub_self_merge` the same for the finished drafts
 (`hubdecide._FINISHED_DRAFTS`, `core_pull_finished_draft`) and the pull requests whose Review 2 follows the merge
@@ -54,6 +56,78 @@ ON CONFLICT DO NOTHING
 """
 SEEDED = (*SEEDED_PULLS, "hub.core_pull_facts", "hub.pr_involvement", "hub.pr_link")
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+
+
+MERGING = """
+INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, head_key, facts_key, attempt, handed, refusals, restarted,
+  classed, updated_at)
+SELECT DISTINCT l.wg_id, l.epoch, l.tag, 'merging', repeat('A', 43), repeat('A', 43),
+  md5(l.wg_id::text || l.epoch::text || l.tag)::uuid, md5(l.wg_id::text || l.epoch::text || l.tag)::uuid, 0, false,
+  false, now()
+FROM hub.core_pull_task ct JOIN hub.pr_involvement i ON i.id = ct.id
+JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag
+WHERE ct.org_id = %(org)s AND ct.number %% 4 = 0
+"""
+"""Every link of a finished pull request holds an attempt handed to the executor whose request is still open (none is
+written, as for a request that waits): `_LINKS_OF` probes each for its ended request (`hubdecide._ENDED_ATTEMPT`)."""
+LEFT_ALONE = hubdecide.TRIED_PULLS_MAX
+"""The finished pull requests whose links the hub leaves alone on their build (`hubdecide.TRIED`, `_TRIED_PULL`): the
+most one statement names, whatever `TRIED` holds (`hubdecide._pulls_left_alone`)."""
+
+
+def values_of(now: datetime) -> dict[str, Any]:
+    """The parameters of a statement of the pull requests (`hubdecide._candidates` of the sweep, nothing left alone)."""
+    return {
+        "fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S),
+        "limit": hubdecide.SCAN_LIMIT,
+        "tried_repos": [],
+        "tried_numbers": [],
+        "tried_builts": [],
+    }
+
+
+def left_alone(
+    owner: psycopg.Connection[Any],
+    hub: Any,
+    now: datetime,
+    scene_: Any,
+    *,
+    database: HubDatabase,
+    measured: dict[str, list[float]],
+) -> None:
+    """The sweep while the hub leaves the links of the `LEFT_ALONE` newest finished pull requests alone on their build
+    (`hubdecide.TRIED`): they come after all others (`_TRIED_PULL`, one hashed look-up per row), and the others are
+    found; then every link of a finished pull request holds a handed attempt whose request is open (`MERGING`), so
+    `_LINKS_OF` probes each of them and finds none."""
+    newest = owner.execute(
+        "SELECT f.repo_id, f.number, f.built_at FROM hub.core_pull_facts f JOIN hub.core_pull p"
+        " ON p.repo_id = f.repo_id AND p.number = f.number WHERE p.org_id = %s AND p.number %% 4 = 0"
+        " ORDER BY f.built_at DESC, f.repo_id, f.number LIMIT %s",
+        (str(scene_.org), LEFT_ALONE),
+    ).fetchall()
+    try:
+        for index, (repo, number, built) in enumerate(newest):
+            hubdecide._remember((str(scene_.wg), 1, f"t{index}"), built, now, (repo, number))
+        with hub.pool.connection() as connection:
+            found = hubdecide._candidates(connection, now, None)
+            assert len(found) == hubdecide.DECIDE_PER_PASS
+            assert {pull for _key, _built, pull in found}.isdisjoint((repo, number) for repo, number, _ in newest)
+            measured[f"every finished pull request, {LEFT_ALONE:,} left alone"] = timed(
+                lambda: hubdecide._candidates(connection, now, None)
+            )
+    finally:
+        hubdecide.TRIED.clear()
+    owner.execute(MERGING, {"org": str(scene_.org)})
+    quiet(database, "hub.auto_merge_state")
+    try:
+        with hub.pool.connection() as connection:
+            assert hubdecide._candidates(connection, now, None) == []
+            measured["every link of a finished pull request merging"] = timed(
+                lambda: hubdecide._candidates(connection, now, None)
+            )
+    finally:
+        owner.execute("DELETE FROM hub.auto_merge_state WHERE wg_id = %s", (str(scene_.wg),))
+        quiet(database, "hub.auto_merge_state")
 
 
 def timed(call: Any) -> list[float]:
@@ -158,10 +232,7 @@ def of_each_rule(
             assert bool(hubdecide._candidates(connection, now, None)) is (person == "admin")
             name = f"every clean Review 1 of one {person}, a rule for {pulls_of}, {state}"
             measured[name] = timed(lambda connection=connection: hubdecide._candidates(connection, now, None))
-        rows = owner.execute(
-            "EXPLAIN " + hubdecide._REVIEWED_ONCE.replace("{pulls}", ""),
-            {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": hubdecide.SCAN_LIMIT},
-        ).fetchall()
+        rows = owner.execute("EXPLAIN " + hubdecide._REVIEWED_ONCE.replace("{pulls}", ""), values_of(now)).fetchall()
         plan = "\n".join(row[0] for row in rows)
         assert "core_pull_review1_clean" in plan
         [(read, key)] = [
@@ -198,7 +269,7 @@ def under_old_statistics(
         admin.execute("VACUUM (FULL, ANALYZE) hub.core_pull_facts")
     quiet(database, "hub.core_pull", "hub.org_member")
     owner.execute("UPDATE hub.core_pull_facts SET built_at = built_at + interval '1 day' WHERE org_id = %s", (org,))
-    values = {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": hubdecide.SCAN_LIMIT}
+    values = values_of(now)
     fresh = owner.execute("SELECT count(*) FROM hub.core_pull_facts WHERE built_at >= %(fresh)s", values).fetchone()
     assert fresh == (2_500,)
     rows = owner.execute("EXPLAIN " + hubdecide._REVIEWED_ONCE.replace("{pulls}", ""), values).fetchall()
@@ -243,6 +314,7 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
         measured["every finished pull request"] = timed(lambda: hubdecide._candidates(connection, now, None))
         assert hubdecide._candidates(connection, now, pulls)
         measured["the pull requests of one build"] = timed(lambda: hubdecide._candidates(connection, now, pulls))
+    left_alone(owner, hub, now, scene_, database=migrated_db, measured=measured)
     of_a_member(owner, hub, now, scene_, database=migrated_db, measured=measured)
     # the usual state of production: few or no finished pull requests among many open ones (Review 2 of #2083 at
     # aa7aca36: without the partial index `core_pull_finished` the statement read every open pull request then)
@@ -261,10 +333,7 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
     with hub.pool.connection() as connection:
         assert hubdecide._candidates(connection, now, None) == []
         measured["no finished pull request"] = timed(lambda: hubdecide._candidates(connection, now, None))
-    plan = owner.execute(
-        "EXPLAIN " + hubdecide._FINISHED_PULLS.replace("{pulls}", ""),
-        {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": hubdecide.SCAN_LIMIT},
-    ).fetchall()
+    plan = owner.execute("EXPLAIN " + hubdecide._FINISHED_PULLS.replace("{pulls}", ""), values_of(now)).fetchall()
     assert "core_pull_finished" in "\n".join(row[0] for row in plan)  # the partial index, not a scan of every row
     # the switch `hub_self_merge`: the finished drafts are read as well, 12,500 of them, then one per repository
     monkeypatch.setattr(selfmerge, "_BOUND", [True])
@@ -284,10 +353,7 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
     quiet(migrated_db, "hub.core_pull")
     with hub.pool.connection() as connection:
         measured["few finished drafts (50)"] = timed(lambda: hubdecide._candidates(connection, now, None))
-    plan = owner.execute(
-        "EXPLAIN " + hubdecide._FINISHED_DRAFTS.replace("{pulls}", ""),
-        {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": hubdecide.SCAN_LIMIT},
-    ).fetchall()
+    plan = owner.execute("EXPLAIN " + hubdecide._FINISHED_DRAFTS.replace("{pulls}", ""), values_of(now)).fetchall()
     assert "core_pull_finished_draft" in "\n".join(row[0] for row in plan)
     reviewed_once(owner, hub, now, scene_, database=migrated_db, measured=measured)
     under_old_statistics(owner, hub, now, scene_, database=migrated_db, measured=measured)

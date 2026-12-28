@@ -1209,11 +1209,13 @@ def test_a_head_with_more_intents_than_the_limit_keeps_its_newest(
     assert (done.last_transition, done.transitions) == ("draft_hold", 1)
 
 
+@pytest.mark.parametrize("numbered", [True, False])
 def test_a_start_that_left_the_window_is_never_planned_under_its_old_key(
-    owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, *, numbered: bool
 ) -> None:
     """Review 2 of #3801: a head whose start ends `stale` again and again. Red before: once the first start was older
-    than the newest `KEYS_LIMIT` intents, its key was planned again, which the unique key refuses for ever."""
+    than the newest `KEYS_LIMIT` intents, its key was planned again, which the unique key refuses for ever. Not
+    `numbered`: the starts were recorded before they named their number (Review 2 of #3852)."""
     repo = _repo(owner)
     _pull(owner, repo, 7)
     monkeypatch.setattr(store, "KEYS_LIMIT", 3)
@@ -1227,6 +1229,9 @@ def test_a_start_that_left_the_window_is_never_planned_under_its_old_key(
         intent = plan.record_dispatch(pull.view, CHAINS[REPO], HEAD, assessment, now=at, light_seen=False, done=done)
         assert intent is not None, number
         assert intent.detail.get(plan.TRY) == (str(number) if number else None)
+        if not numbered:
+            detail = {name: value for name, value in intent.detail.items() if name != plan.TRY}
+            intent = Intent(intent.kind, intent.key, intent.head_sha, detail)
         assert store.record_new(owner, pull, [intent], at) == [intent], number
         owner.execute(
             "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'stale', %s)",

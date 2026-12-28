@@ -77,7 +77,7 @@
                 "type": "null"
               }
             ],
-            "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the free capacity of the platform in the step, 100 less load_pct with one decimal place; null exactly while load_pct is null; absent from an older hub"
+            "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the free capacity of the platform in the step, 100 less load_pct with one decimal place, read as stored with the step; null while load_pct is null; absent from an older hub"
           },
           "devices": {
             "$ref": "../common.json#/$defs/count"
