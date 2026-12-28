@@ -265,7 +265,22 @@ export interface ProgramSubscriptionBody {
   readonly email?: string;
   /** Whom the subscription also serves, as in the first program's body (ADR-1882 as amended on 2026-12-27). */
   readonly use?: SubscriptionUse;
+  /** The subscription's own mailbox for the automatic login, as in the first program's body (`isOwnMailbox`). */
+  readonly mailbox?: unknown;
 }
+
+/** The own mailbox of a subscription of either program (`contracts/credentials/mailbox.json#/$defs/mailbox`): exactly
+ *  its five fields, an IMAP password alone. */
+export const isOwnMailbox = (value: unknown): boolean =>
+  isRecord(value) &&
+  Object.keys(value).length === 5 &&
+  typeof value.imap_host === 'string' &&
+  HOST_RE.test(value.imap_host) &&
+  isPort(value.imap_port) &&
+  typeof value.imap_user === 'string' &&
+  IMAP_USER_RE.test(value.imap_user) &&
+  isPassword(value.imap_password) &&
+  isEmail(value.email);
 
 const PROGRAM_SUBSCRIPTION_KEYS = [
   'token',
@@ -278,6 +293,7 @@ const PROGRAM_SUBSCRIPTION_KEYS = [
   'note',
   'email',
   'use',
+  'mailbox',
 ];
 const LONG_TOKEN_RE = /^[!-~]{1,16384}$/;
 const ACCOUNT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -304,7 +320,8 @@ export const isProgramSubscriptionBody = (value: unknown): value is ProgramSubsc
   optional(value.name, isLabelText(64)) &&
   optional(value.note, isLabelText(500)) &&
   optional(value.email, isEmail) &&
-  optional(value.use, isContractUse);
+  optional(value.use, isContractUse) &&
+  optional(value.mailbox, isOwnMailbox);
 
 /** The `openai_subscription` body of a form (the token trimmed, the expiry only when given, the account's address as
  *  the token itself names it), or null when the contract does not allow it or the token names none. */

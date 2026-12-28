@@ -304,7 +304,8 @@ def test_program_login_on_a_device(tool: Tool, hub: HubFake, account: User) -> N
         {**plain, "url": "http://localhost/x"},
         {**plain, "user_code": "a b"},
         {**plain, "extra": 1},
-        {"step": "progress", "stage": "browser_started"},
+        {**plain, "automation": "done"},
+        {"step": "progress", "stage": "another"},
     ):
         relay(hub).script["program.login"] = [[(body, False)]]
         assert tool.run("program", "login", "--wait", "0")[1]["step"] == "waiting", body
@@ -328,14 +329,47 @@ def test_program_login_only_on_a_hub_with_multi_agent(tool: Tool, hub: HubFake, 
     assert not relay(hub).requests  # nothing was sent to the device
 
 
+@pytest.mark.parametrize("kind", ["anthropic_api_key", "claude_subscription", "openai_subscription"])
+def test_a_stored_credential_is_checked(tool: Tool, hub: HubFake, account: User, kind: str) -> None:
+    """The same request and the same answers for each kind, also a refused credential and a failure."""
+    hub.features = {"multi_agent": True}
+    state_of(hub).announce = True
+    _org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).programs.add(device)
+    state_of(hub).options.add(device)
+    for valid in (True, False):
+        relay(hub).script["credential.check"] = [[({"step": "done", "valid": valid}, True)]]
+        code, checked = tool.run("credentials", "check", "--kind", kind, "--wait", "5")
+        assert code == 0, checked
+        assert (checked["step"], checked["valid"], checked["device_id"]) == ("done", valid, device)
+        assert opened(hub, checked["request_id"]) == {"kind": kind}
+    relay(hub).script["credential.check"] = [[({"step": "failed", "code": "credential_missing"}, True)]]
+    failed = tool.run("credentials", "check", "--kind", kind, "--wait", "5")[1]
+    assert (failed["error"], failed["failure"]) == ("device_request_failed", "credential_missing")
+
+
+def test_the_second_programs_check_goes_to_no_older_runner(tool: Tool, hub: HubFake, account: User) -> None:
+    """A runner that does not know the kind (no `login.program_options`) gets no such request, named or not, and
+    neither does any device while the hub has `multi_agent` off; the first program's check goes there as before."""
+    hub.features = {"multi_agent": True}
+    state_of(hub).announce = True
+    _org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).programs.add(device)
+    for argv in ((), ("--device", device)):
+        code, refused = tool.run("credentials", "check", "--kind", "openai_subscription", "--wait", "5", *argv)
+        assert (code, refused["error"], refused["reason"]) == (1, "no_device", "device_outdated"), argv
+    state_of(hub).options.add(device)
+    hub.features = {"multi_agent": False}
+    refused = tool.run("credentials", "check", "--kind", "openai_subscription", "--wait", "5")[1]
+    assert (refused["error"], refused["reason"]) == ("hub_refused", "multi_agent_off")
+    assert not relay(hub).requests  # nothing was sent to the device
+    state_of(hub).options.clear()
+    started = tool.run("credentials", "check", "--kind", "claude_subscription", "--wait", "0")[1]
+    assert opened(hub, started["request_id"]) == {"kind": "claude_subscription"}
+
+
 def test_credential_checks(tool: Tool, hub: HubFake, account: User) -> None:
     assign_device(tool, hub, account)
-    tool.run("credentials", "set-api-key", stdin="sk-ant-x\n")
-    relay(hub).script["credential.check"] = [[({"step": "done", "valid": True}, True)]]
-    code, checked = tool.run("credentials", "check", "--kind", "anthropic_api_key", "--wait", "5")
-    assert code == 0, checked
-    assert (checked["step"], checked["valid"]) == ("done", True)
-    assert opened(hub, checked["request_id"]) == {"kind": "anthropic_api_key"}
     started = tool.run("credentials", "check", "--kind", "mailbox", "--wait", "0")[1]
     assert opened(hub, started["request_id"]) == {}
     respond(hub, started["request_id"], {"step": "done", "valid": False}, final=True)
