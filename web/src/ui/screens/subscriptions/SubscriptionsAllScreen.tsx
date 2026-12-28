@@ -87,7 +87,7 @@ const lineKey = (line: Line): string => ('entry' in line ? itemKey(line) : line.
 const lineAttributes = (line: Line) => ('entry' in line ? itemAttributes(line) : unfiguredAttributes(line));
 const sameLine = (a: Line, b: Line): boolean =>
   'entry' in a ? 'entry' in b && sameItem(a, b) : !('entry' in b) && sameUnfigured(a, b);
-const SubscriptionLineRow = ({ item }: RowProps<Line>) =>
+const LineRow = ({ item }: RowProps<Line>) =>
   'entry' in item ? <ListRow item={item} /> : <UnfiguredRow item={item} />;
 
 const NO_ROWS: readonly SubscriptionRow[] = [];
@@ -336,7 +336,7 @@ function ListBody({
           listId="subscriptions.all"
           items={items}
           getKey={lineKey}
-          Row={SubscriptionLineRow}
+          Row={LineRow}
           same={sameLine}
           rowAttributes={lineAttributes}
           newest="start"

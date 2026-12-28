@@ -22,7 +22,8 @@ Each of these refusals after the rights check is audited `pr.ci_start` with resu
 
 The CI controller of a device reads the open starts of the workgroups the device is assigned to (`device:wg`,
 `DeviceView.assigned`) whose head is still the head of the open pull request in `hub.core_pull` (`open_starts`,
-the members' before the hub's own, each oldest first, at most `DEVICE_SHOWN` together), and ends each once (`end`,
+the members' before the hub's own, each oldest first, at most `DEVICE_SHOWN` together; when more of the hub's own wait
+than fit, they take turns, `TURN_S`), and ends each once (`end`,
 scoped to the same workgroups): `taken` - then it starts the checks exactly as for a comment (the same `pending` of
 `agent_runner.ci.controller`) - or `refused` `unknown_check`, the one reason only it can judge (a name the definition it
 follows the head with does not hold). The end is one conditional update of an open row of a
@@ -31,8 +32,8 @@ controllers; the same end again by the same device answers the same state (a los
 is `409 conflict` `ended`. What the hub's records decide needs no controller: an open start whose pull request is no
 longer open reads `not_open`, one whose head was pushed over `not_the_head`, one no controller ended within `OPEN_FOR_S`
 `expired` (`state_of`); the device list no longer names it, its end is `409 conflict` with that reason, and a new start
-of the head may be asked. Within a minute the job `cistart.ended` (`agent_hub.cistart.jobs`) stores that state as the
-end of the start (`end_outdated`), so none stays open for ever. The hub deletes no row.
+of the head may be asked. The job `cistart.ended` (`agent_hub.cistart.jobs`) runs every minute and stores that state as
+the end of the start (`end_outdated`), at most 100 starts per run, so none stays open for ever. The hub deletes no row.
 
 The hub orders a start itself when the controller owes a head its light checks (`order`, `agent_hub.cistart.jobs`,
 ADR-3419): such a start has no actor (`actor_id` null) and is ended like any other. It orders the light checks of the
@@ -85,6 +86,14 @@ one start is at most about 1200 bytes as JSON (the ID 36, the repository 140, th
 at most 40 characters with their quotes and commas 860, the time 24, the keys and punctuation about 80), so 20 starts
 are at most about 24 KiB - well below the line with its envelope, while 100 would not fit
 (`agent_runner.ci.starts.STARTS_MAX` bounds the relay the same way)."""
+DEVICE_READ = 100
+"""The most open starts one read of the device looks at to fill its page (`open_starts`): the hub's own ones that wait
+beyond the page take turns in it."""
+TURN_S = 300
+"""How long the page shows the same ones of the hub's own waiting starts while their number stays the same: a few polls
+of the controller. So ten starts no controller takes hide an eleventh for one turn at most. It is no guarantee for every
+number: with many waiting at once, or few places beside the members' starts, one may still expire unseen; the hub then
+orders it again."""
 HUB_REASONS = ("not_open", "not_the_head", "review1_missing", "duplicate")
 """The reasons the hub judges from its own records (`409 conflict`)."""
 CONTROLLER_REASONS = ("unknown_check",)
@@ -464,15 +473,21 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
     number, head_sha, created_at}], cut}`: the members' oldest starts, then the hub's own oldest ones in the places that
     are left (`OPEN_OF_WGS`). A start of the hub's own stands in both lists and takes a place in each, so both together
     hold at most `DEVICE_SHOWN` entries and the runner, which bounds them the same way, never cuts one from
-    `automatic` alone."""
+    `automatic` alone. When more of the hub's own wait than fit, the places go around among them every `TURN_S`."""
     wgs = _wgs(found)
     if not wgs:
         return {"starts": [], "automatic": [], "cut": False}
     since = now - timedelta(seconds=OPEN_FOR_S)
-    rows = connection.execute(OPEN_OF_WGS, (wgs, since, DEVICE_SHOWN + 1)).fetchall()
+    rows = connection.execute(OPEN_OF_WGS, (wgs, since, DEVICE_READ)).fetchall()
+    members = [row for row in rows if row[7] is not None]
+    waiting = rows[len(members) :]
+    places = max(DEVICE_SHOWN - len(members), 0) // 2
+    if len(waiting) > places:
+        turn = int(now.timestamp() // TURN_S) * places % len(waiting)
+        waiting = waiting[turn:] + waiting[:turn]
     starts: list[dict[str, Any]] = []
     automatic: list[dict[str, Any]] = []
-    for row in rows:
+    for row in [*members, *waiting]:
         own = row[7] is None
         if len(starts) + len(automatic) + (2 if own else 1) > DEVICE_SHOWN:
             break

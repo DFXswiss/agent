@@ -2,7 +2,8 @@
 // and – whenever `version` changes (a change, a revocation, the presence poll) – the range loaded so far read again
 // from the newest page. A new `read` (another org or workgroup) starts over with one page and shows nothing of the
 // previous list. Answers can arrive out of order (a slow poll after a change): only the newest request's answer is
-// shown, and a page loaded by `loadMore` is dropped when a re-read started meanwhile.
+// shown, and a page loaded by `loadMore` is dropped when a re-read started meanwhile. The hub's number of the list
+// (`total`) belongs to the rows of the same answer, so it is never the number of another list or of a dropped answer.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ListPaging } from '../../../core/lists/window';
 import { actionErrorCode } from '../../../core/org/batch';
@@ -19,6 +20,8 @@ export interface PagedList<T> {
   readonly more: boolean;
   /** The hub cut its (unpaged) answer at its cap. */
   readonly truncated: boolean;
+  /** The hub's number of the whole list as the newest answer names it; null while none is read or it names none. */
+  readonly total: number | null;
   /** The `version` whose read ended last, answered or failed; undefined before the first one ended. */
   readonly answered: unknown;
   readonly paging: ListPaging;
@@ -30,6 +33,7 @@ interface Loaded<T> {
   readonly rows: T[] | null;
   readonly next: string | null;
   readonly truncated: boolean;
+  readonly total: number | null;
   readonly code: string | null;
   /** The last read was one of the next page and failed; a failed re-read of the rows shown is none. */
   readonly stopped: boolean;
@@ -58,6 +62,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
           rows: found.rows,
           next: found.nextBefore,
           truncated: found.truncated,
+          total: found.total ?? null,
           code: null,
           stopped: false,
         });
@@ -70,7 +75,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
         setLoaded((before) =>
           before?.read === read
             ? { ...before, code, stopped: false }
-            : { read, rows: null, next: null, truncated: false, code, stopped: false },
+            : { read, rows: null, next: null, truncated: false, total: null, code, stopped: false },
         );
       },
     );
@@ -91,6 +96,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
             rows: appendRows(before!.rows!, page.rows, id),
             next: page.nextBefore,
             truncated: before!.truncated || page.truncated,
+            total: page.total ?? null,
             code: null,
             stopped: false,
           }));
@@ -107,6 +113,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
     code: current?.code ?? null,
     more: next !== null,
     truncated: current?.truncated ?? false,
+    total: current?.total ?? null,
     answered,
     paging: { hasMore: next !== null, loading, failed: current?.stopped ?? false, loadMore },
   };

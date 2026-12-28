@@ -36,6 +36,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load
+from agent_hub.subscription_kinds import BY_PROGRAM
 from agent_hub.subscriptions import verdict
 from agent_hub.subscriptions.store import readings_of
 from agent_hub.subscriptions.verdict import VERIFIED
@@ -43,7 +44,6 @@ from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 FIRST, SECOND = combinations.CLAUDE_CODE, combinations.CODEX
-SECOND_KIND = "openai_subscription"
 NOBODY = UUID(int=0)
 """The session the placements are counted for: none yet, so no session is left out."""
 UNUSABLE, REFUSED = "unusable", "refused"
@@ -196,8 +196,9 @@ def _first(connection: Connection, org: UUID, platform: PlatformState | None) ->
 def _second(connection: Connection, org: UUID, platform: PlatformState | None) -> Pool:
     """The second program's: the records the organization holds, the one a form without an ID means first, those the hub
     verified."""
-    held = access.own_records(connection, org, SECOND_KIND)
-    judged = verdict.of_records(connection, ((record, org) for record in held), platform, kinds=(SECOND_KIND,))
+    kind = BY_PROGRAM[SECOND].kind
+    held = access.own_records(connection, org, kind)
+    judged = verdict.of_records(connection, ((record, org) for record in held), platform, kinds=(kind,))
     records = [record for record in held if judged[record] == VERIFIED]
     readings = readings_of(connection, records)
     return Pool([Access(SECOND, org, record, readings.get(record), record != held[0]) for record in records])

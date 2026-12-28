@@ -439,8 +439,10 @@ def _instructions(body: dict[str, Any]) -> bool:
 
 
 PROGRAM_SUBSCRIPTION_FIELDS = frozenset(
-    ("token", "refresh_token", "account_id", "expires_at", "kind", "relogin")
-    + ("name", "note", "email", "use", "own_sessions")
+    (
+        *("token", "refresh_token", "account_id", "expires_at", "kind", "relogin"),
+        *("name", "note", "email", "use", "own_sessions"),
+    )
 )
 PROGRAM_RELOGIN = ("renewal_refused", "logged_out")
 MAX_ORGS = 50

@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from agent_runner.credentials import program_records
-from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
+from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import program_login
 from agent_runner.login.relay import LoginOptions
 from agent_runner.quota import after_login

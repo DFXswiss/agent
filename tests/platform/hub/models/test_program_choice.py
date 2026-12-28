@@ -19,6 +19,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.agents import choice, combinations, defaults, review2_fallback
+from agent_hub.agents.programs import FAMILY_DEFAULTS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import (
     ADMIN_PRIVATE,
@@ -34,7 +35,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.features import OFF
 from agent_hub.models import limits
-from agent_hub.models.access import SHARED
+from agent_hub.models.access import SHARED, facts_of
 from agent_hub.scheduler import settings
 from agent_hub.tasks import requests
 from agent_runner.github import a38_models
@@ -854,6 +855,29 @@ def test_a_subagent_that_names_no_model_takes_part_in_the_same_choice(keys: Keys
     # the model of the task's program is named: the task's program
     named = _subagent(keys, session, child_model=MODEL[kind])
     assert _runs(keys, named["child_session_id"])[0] is None
+
+
+@both
+def test_a_subagent_of_another_program_runs_its_familys_default_and_not_the_tasks_model(keys: Keys, kind: str) -> None:
+    """Its own combination names no model, and the task's belongs to the task's program (`access.OWN_PROGRAM`): the
+    device state and the access decision name the default of the child's family (none for the first program, whose
+    subscription has its own) - also for a model of the task that the child's family has."""
+    mine = _shared(keys, kind, 10)
+    task, session = _new(keys)
+    _working(keys, session)
+    _mark(keys, mine)
+    _shared(keys, OTHER[kind], 0)
+    child = _subagent(keys, session)["child_session_id"]
+    assert _runs(keys, child)[:2] == (PROGRAM[OTHER[kind]], None)
+    default = FAMILY_DEFAULTS["openai"] if OTHER[kind] == SECOND else None
+    for model in (MODEL[kind], ASTRA if OTHER[kind] == SECOND else MODEL[FIRST]):
+        keys.execute("UPDATE hub.task SET model_id = %s, model_by_role = true WHERE id = %s", model, task)
+        [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == child]
+        assert entry["model_id_pref"] == default
+        with keys.hub.pool.connection() as connection:
+            facts = facts_of(connection, child, keys.hub.clock(), keys.hub.config.platform_root_key)
+        assert facts is not None
+        assert facts.model == default
 
 
 @both

@@ -246,9 +246,7 @@ async def pending_by_id(context: Any, *, every: bool, personal: bool) -> list[Pe
     """The pending renewals written by record ID, the oldest first: all of them towards a hub that takes `every` record
     by its ID, else those of the records the form without an ID does not mean."""
     return [
-        item
-        for item, own in await _rows(context)
-        if every or not await _unnamed(context, item, own, personal=personal)
+        item for item, own in await _rows(context) if every or not await _unnamed(context, item, own, personal=personal)
     ]
 
 

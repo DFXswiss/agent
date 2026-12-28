@@ -2,7 +2,7 @@
   "source": "src/agent_hub/models/candidate_rows.py",
   "why": "The candidates of a session are read with the kind of one program.",
   "found": {
-    "alias": 4,
+    "alias": 3,
     "provider": 1
   }
 }

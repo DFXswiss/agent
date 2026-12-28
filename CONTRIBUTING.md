@@ -212,6 +212,7 @@ The review does not change files.
   It never quotes a person, names no speaker and carries no verbatim sentence; the reason and the date of a decision belong in the pull request that brings it, not in the rule text.
   The only exceptions are the bilingual EN/DE review comments on pull requests (`Erster Review mit` / `Zweiter Review mit`), the required labeled `DE:` block of the pull request summary, the German negatives the pull request text check recognises ("Pull request text" below), and the user-facing translations of the web client (`web/src/core/i18n`).
   A further exception are the sentences and headings a test or check requires word for word, such as the heading "Priority 1 owner rules" that `tests/platform/hub/statement_budget.py` cites and the quoted ADR section titles used as references; they change only together with that test or check.
+  The entries of [KONZEPT](docs/platform/KONZEPT.md) part B are an exception as well: each keeps its date and, under `Wortlaut`, the words of the decision in their language, as part D point 1 there requires.
   A pull request brings every line it adds or changes in line with this rule; older text it does not touch is no defect of that pull request and is brought in line when it is next changed.
   The visible pull-request summary is an `EN:` block followed by a `DE:` block with the same content in German; both are required.
 - Do not name private repositories, internal hostnames, or internal infrastructure.
@@ -562,6 +563,10 @@ Mandatory rules of priority 1 for DFXswiss/agent:
   Move longer work out of the request path and expose its status through the Agent API.
   Treat any overrun as a priority 1 defect.
   Never conceal it with a timeout, an error response or a raised limit.
+- The Agent platform is never stricter than GitHub for carrying out merges and comparable actions ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102)).
+  Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss.
+  Where the owner, as an administrator, can bypass or skip a check on GitHub, the owner can do the same on the Agent platform.
+  Until the platform is built to this rule, what it still refuses is an open deviation, and no session and no agent goes around such a refusal.
 
 The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
 

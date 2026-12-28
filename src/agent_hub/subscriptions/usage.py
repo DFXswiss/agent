@@ -40,11 +40,11 @@ used it in the span, also one the caller held at the use and gave away since, wi
 `total` null. An entry of another owner's subscription names the owner of the use the caller sees in its span
 (`HOLDERS`). `token_share` is always over the tokens of
 everybody on the subscription. Numbers only: no content, no name, no address (the clients name the people by the
-organization's member list; the owner's client opens its own records for names; another person's subscription is named
-by its owner, one of `shared` of `GET /v1/me/subscriptions` by its ID instead - ADR-703 section 6 -, which the clients
-tell by the field `primary`: true for the record of another person a form without an ID means,
-`agent_hub.subscriptions.ownuse`, the same for both programs and never for one an organization holds (`FOREIGN`); also
-for one that list does not hold). All of it is read in one snapshot (`answer`).
+organization's member list and title every subscription by its e-mail address or the reason there is none, never by
+its owner, ADR-1892 section 6c; the field `primary` tells them the record of another person a form without an ID means,
+`agent_hub.subscriptions.ownuse`, from every other one, ADR-703 section 6, the same for both programs and never true for
+one an organization holds, `FOREIGN`; also for one that `shared` of `GET /v1/me/subscriptions` does not hold). All of it
+is read in one snapshot (`answer`).
 
 Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first, those of the
 further agent programs after the first program's), then the
@@ -851,7 +851,7 @@ def _shared_rows(
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
     # the address sealed for one of the caller's organizations through which the caller sees the row, or why there is
-    # none (ADR-1892 section 6c): two statements for every row at once
+    # none (ADR-1892 section 6c): read for all rows together (`agent_hub.subscriptions.addresses`, "Reads")
     sealed = addresses.annotate(
         connection, [addresses.Wanted(shared.id, shared.owner, shared.workspace()) for shared in usable]
     )

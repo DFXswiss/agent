@@ -542,3 +542,22 @@ def test_a_refused_subscription_offers_nothing(keys: Keys, program: programs.Pro
     )  # fmt: skip
     _limited(keys, program.shared(keys, 20, 20), limits.BLOCKED)
     assert _shown(keys, program) == (NONE, NONE, ("no_access", None, False))
+
+
+@programs.both
+@pytest.mark.parametrize("why", ["signature", "author"])
+def test_the_picker_offers_only_subscriptions_that_verify(keys: Keys, program: programs.Program, why: str) -> None:
+    """A free subscription of the organization a stranger signed, or one whose author is no writer of its records,
+    offers nothing, as the decision places no session on it - neither alone nor beside a verified one that is
+    used up; a verified free one offers the model."""
+    scene = keys.bill.scene
+    if why == "signature":
+        program.owned(keys, scene.admin, 10, forged=True)
+    else:
+        program.owned(keys, scene.reader, 10)
+    assert _shown(keys, program) == (NONE, NONE, ("no_access", None, False))
+    program.owned(keys, scene.admin, 100)
+    until = format_time(keys.hub.clock() + timedelta(hours=3))
+    assert _shown(keys, program) == (NONE, (False, "quota_used_up", until), ("quota_used_up", until, True))
+    program.owned(keys, scene.admin, 20)
+    assert _shown(keys, program) == (NONE, FREE, ("available", None, True))

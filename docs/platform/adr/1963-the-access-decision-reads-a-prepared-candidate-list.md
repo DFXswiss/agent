@@ -59,9 +59,10 @@ The union is ordered by record ID, newest first; the decision orders its candida
 
 ### 1b. The organization's records of the second agent program
 
-The lists hold only released further records of the first program, because each row is bound to the record's use (`hub.subscription_use`): its release, the version `use_set_at` and the count of the list row come from there.
-An organization's own record of the second program has no such use and is released to every session of its organization ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), so it has no row in them.
-Its verdict is nevertheless the same: the decision asks `agent_hub.subscriptions.verdict.of_records` for all of these records at once (`agent_hub.models.access._program_reads`), the rule that also shows them in "My subscriptions".
+The list of an organization holds a row for each of these records as well (section 1), and the outage check of the organization reads them there (section 5).
+Each of these records is released to every session of its organization while its use (`hub.subscription_use`) names the organization, as the database writes it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)).
+The decision of a session of the second program does not read these rows: it names the records itself, by the session's device and the organizations served, and the union of several lists (section 1a) holds none of them.
+The verdict is the same: the decision asks `agent_hub.subscriptions.verdict.of_records` for all of these records at once (`agent_hub.models.access._program_reads`), the rule that also shows them in "My subscriptions".
 A record that does not verify is `not_eligible` in the walk, for both programs.
 
 - The signature check itself is not made in the request: the process keeps it from the write, from the pass before the hub serves its first request and from the hourly pass (`verdict.keep`, `verdict.warm`), for the records of both programs, by a digest of the stored bytes and the key.
@@ -75,7 +76,7 @@ A record that does not verify is `not_eligible` in the walk, for both programs.
 - A verdict that cannot be given yet refuses no record.
   While a membership log the start of the hub left out is still to be verified (`agent_hub.orgs.logs.LaterLogs`), a request that needs it answers `503 unavailable` with `Retry-After: 1` and changes nothing: the record does not become `not_eligible`, and every session keeps its order.
   The jobs and the notification worker verify the log themselves.
-- Rows for them in the prepared lists were not chosen: they need a second basis for release, version and count beside the use, for a set that small.
+- Reading their rows in the decision as well is not chosen: the union of several lists would have to carry them, for a set that small.
 
 ### 2. Versions, and never a stale row
 

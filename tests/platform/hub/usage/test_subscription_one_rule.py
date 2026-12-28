@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import secrets
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -23,6 +23,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models.choice import shared_with
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import accounts, shared, store
+from tests.platform.hub.models.test_access import _sealed
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter
 from tests.platform.hub.usage.test_subscription_usage import _record, _use
@@ -109,15 +110,35 @@ def _other_kind(meter: Meter, owner: Actor, org: str) -> str:
     return record
 
 
+def _signed(meter: Meter, owner: Actor, *, own: bool = False) -> str:
+    """A record `owner` signed, which with `own` serves the owner's own sessions too: the model picker counts only one
+    the hub's verdict verifies."""
+    record, now = new_id(), meter.hub.clock()
+    header, ct, sig = _sealed(cast(Any, meter), record, owner.id)
+    meter.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, %s, %s)",
+        record,
+        owner.id,
+        header,
+        ct,
+        sig,
+        now,
+        now,
+        own,
+    )
+    return record
+
+
 def test_the_set_placed_equals_the_set_listed_for_every_difference(meter: Meter) -> None:
     writer, reader, admin, stranger = meter.scene.writer, meter.scene.reader, meter.scene.admin, meter.scene.stranger
     org = meter.desk.org
     second = _second_org(meter, stranger)
     _left(meter, stranger)
     # still released: shared with the organization by an active member, the operator's pool by the operator
-    named = _record(meter, reader, primary=False)
+    named = _signed(meter, reader)
     _use(meter, named, reader, orgs=[org])
-    pooled = _record(meter, admin, primary=False)
+    pooled = _signed(meter, admin)
     _use(meter, pooled, admin, pool=True)
     # (a) its owner left the organization its use names; the device still holds the owner's key through another one
     left = _record(meter, stranger, primary=False)
@@ -131,7 +152,7 @@ def test_the_set_placed_equals_the_set_listed_for_every_difference(meter: Meter)
     # (d) another kind with a use mirror; a record "measure only"
     other_kind = _other_kind(meter, reader, org)
     # released as well: a record that serves its owner's own sessions too (ADR-1882: no subscription is a primary one)
-    both = _record(meter, reader, primary=True)
+    both = _signed(meter, reader, own=True)
     _use(meter, both, reader, orgs=[org])
     _record(meter, reader, primary=False)
     platform = _platform(meter, operator=admin, granted=True)

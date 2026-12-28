@@ -153,15 +153,17 @@ def readable(connection: Connection, user: UUID, target_id: UUID) -> Target:
     return found
 
 
-def view(target: Target) -> dict[str, Any]:
-    """The answer form of one target (`contracts/api/objects.json`-style `deploy_target` of the deploy contracts)."""
+def view(target: Target, *, people: int | None = None) -> dict[str, Any]:
+    """The answer form of one target (`contracts/api/objects.json`-style `deploy_target` of the deploy contracts); with
+    `people` only the first so many to ask, and how many there are (contracts/changes/LISTS-REST.md)."""
     return {
         "id": str(target.id),
         "wg": str(target.wg_id),
         "device_sig": target.device_sig,
         "device_kem": b64u_encode(target.device_kem),
         "reader_kem": b64u_encode(target.reader_kem),
-        "ask": [str(user) for user in target.ask],
+        "ask": [str(user) for user in target.ask[:people]],
+        **({} if people is None else {"ask_total": len(target.ask)}),
         "version": target.version,
         "record": {
             "header": _header_of(target.header_text),

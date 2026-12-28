@@ -281,7 +281,7 @@ def test_a_subscription_is_renewed_without_a_request_for_both_programs(
     record, and the device that wrote the stored version may finish its own renewal; every other device is refused. Only
     for the two subscription kinds, only with a stored record, never with a request as well; the record checks and
     `expected_version` hold as for every device write."""
-    writer, device, other = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    writer, reader, device, other = desk.scene.writer, desk.scene.reader, desk.scene.device, desk.scene.other_device
     # no device of the writer is online: the election names none
     online(desk, device, ago=WINDOW)
     online(desk, other, ago=WINDOW)
@@ -336,7 +336,6 @@ def test_a_subscription_is_renewed_without_a_request_for_both_programs(
     assert _renew(desk.client(other), writer, key, 0).json() == {"error": "forbidden"}
     # the measuring device of an owner who holds only the other program's subscription: nothing to renew
     [another] = {"claude_subscription", "openai_subscription"} - {kind}
-    reader = desk.scene.reader
     assert desk.put(reader, desk.record(reader, another), 0).status_code == 200
     assert polls(desk, other) == sorted([writer.id, reader.id])
     alone = desk.record(reader, kind, author=other, body=PROGRAM_LOGIN)

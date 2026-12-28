@@ -743,8 +743,9 @@ def shared_org(via: dict[str, Any]) -> str | None:
 
 def _org_names(account: Account, org: str) -> Names | None:
     """The verified names of one organization of a shared subscription, None when they cannot be read now (its log or
-    its profile events do not verify, the hub refuses): that organization's group and owners stay unnamed and the
-    list goes on, as the page shows an unknown person (`Account.display_name` reads names the same way)."""
+    its profile events do not verify, the hub refuses): that organization's group stays unnamed and the list
+    goes on (`Account.display_name` reads names the same way). No row is named by its owner: its title is its
+    address or the reason there is none (`_shared_entry`)."""
     try:
         return account.names(org)
     except (PlatformError, KeyError, TypeError):
@@ -798,10 +799,10 @@ def overview(
 ) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
-    Without `named` the organizations and owners of `shared` are not read (the callers that need the own entries only:
-    `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
-    each shared row (`_shared_groups`); `versions` the version of the verified header and the signature of every
-    own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write).
+    Without `named` the organizations' names and the titles of `shared` are not read (the callers that need the own
+    entries only: `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's
+    `address` of each shared row (`_shared_groups`); `versions` the version of the verified header and the signature
+    of every own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write).
     `needs`: the caller shows the status of the own entries, for which an older hub may first have to make its figures
     (`listing`); without it such a hub's login of the second provider has a status that says nothing of its need, so
     the caller must not show it. `summary_code`: why those figures could not be read; only then is it there."""

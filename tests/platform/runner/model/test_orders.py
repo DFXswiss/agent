@@ -955,9 +955,13 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
         # a session the hub sent no order for keeps what it holds, renewed from the same record only
         # (a hub that obeys orders: `ordered.current` falls back to the order the session's entry names, none here)
         found.set_desired(obeying(listed(1, None)))
-        record_id = await own_record(found)
-        login = {"token": token(9), "email": None, "kind": "setup_token"}
-        store_record(found.env, "claude_subscription", login, version=2, record_id=record_id)
+        store_record(
+            found.env,
+            "claude_subscription",
+            {"token": token(9), "email": None, "kind": "setup_token"},
+            version=2,
+            record_id=own[1],
+        )
         await cache.refresh_owner(found.context, ALICE)
         await renew(found, sid)
         assert secret(found.credentials()[-1][1]) == token(9)
@@ -965,8 +969,13 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
         assert ordered.away(env, "subscription", desired_of(env, await found.stored(sid))) is False
         # ... and the same towards a hub that sends no orders at all (`orders.obeys` false)
         found.set_desired(state(listed(1, None), subscriptions=OLD_HUB))
-        login = {"token": token(10), "email": None, "kind": "setup_token"}
-        store_record(found.env, "claude_subscription", login, version=3, record_id=record_id)
+        store_record(
+            found.env,
+            "claude_subscription",
+            {"token": token(10), "email": None, "kind": "setup_token"},
+            version=3,
+            record_id=own[1],
+        )
         await cache.refresh_owner(found.context, ALICE)
         await renew(found, sid)
         assert secret(found.credentials()[-1][1]) == token(10)

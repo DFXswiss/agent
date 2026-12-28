@@ -1389,11 +1389,11 @@ def test_leaving_the_admins_organizations_record_names_its_release(keys: Keys, b
     _limit(keys, own, "exhausted", session, until=LATER + timedelta(hours=1))
     _obeying(keys)
     assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
-    _program_record(keys, keys.bill.scene.writer.id, owner_kind="user")
+    mine = _program_record(keys, keys.bill.scene.writer.id, owner_kind="user")
     until = LATER.replace(microsecond=0)
     _limit(keys, record, "exhausted", session, until=until)
     assert _decide(keys, session, T0 + timedelta(seconds=1), trigger=access.REFUSAL, again=True) == Order(
-        "subscription", "own"
+        "subscription", "own", mine
     )
     [(cause,)] = keys.rows("SELECT cause FROM hub.session_access WHERE session_id = %s", session)
     assert cause["former"] == {"access": "operator", "why": "exhausted", "until": format_time(until)}

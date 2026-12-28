@@ -15,15 +15,16 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import combinations
+from agent_hub.agents import combinations, programs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access, limits, moves, pending
-from agent_hub.models.access import Order
+from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
+from tests.platform.hub.models import programs as kinds
 from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys, own_order, own_record
-from tests.platform.hub.models.test_access import _current, _decide, _limit, _session
+from tests.platform.hub.models.test_access import _current, _decide, _limit, _session, _settings, _task
 
 FAMILY = "openai"
 REFUSED = "gpt-refused"
@@ -351,6 +352,52 @@ def test_a_runner_refusal_bars_only_the_refused_programs_own_step(keys: Keys, ki
     assert _decide(keys, claude, _now(keys)) == own_order(keys)
 
 
+DEFAULT = programs.FAMILY_DEFAULTS[FAMILY]
+"""The model a session of the family runs when its task names none."""
+
+
+@pytest.mark.parametrize("of", ["own", "organization"])
+@pytest.mark.parametrize(
+    ("named", "setting", "task", "ran"),
+    [
+        ({}, None, None, DEFAULT),
+        ({}, kinds.SECOND.model, None, DEFAULT),
+        ({}, None, kinds.SECOND.model, kinds.SECOND.model),
+        ({"requested_model": kinds.SECOND.model}, None, DEFAULT, kinds.SECOND.model),
+        ({"subagent_setting_model": kinds.SECOND.model}, None, DEFAULT, kinds.SECOND.model),
+    ],
+    ids=["no-model", "the-owners-default", "the-tasks-model", "the-requests-model", "the-setting-for-subagents"],
+)
+def test_a_refused_model_is_judged_by_the_model_the_device_runs(
+    keys: Keys, named: dict[str, Any], setting: str | None, task: str | None, *, ran: str, of: str
+) -> None:
+    """A `refused_model` limit names the model the session ran, so the decision reads it for the model the hub sends to
+    the device (`access.PROGRAM_MODELS`, `programs.session_model`): the one its request or its owner's setting for
+    subagents names, else the task's, else the family's default, never the owner's default model. A limit of that model
+    takes the own subscription - or the organization's - out for the session, and one of another model does not."""
+    if of == "own":
+        _record(keys, "subscription")
+        key = own_record(keys, keys.bill.scene.writer.id, FAMILY)
+        order = own_order(keys, program=FAMILY)
+    else:
+        key = kinds.SECOND.shared(keys)
+        order = Order("subscription", SHARED, key)
+    _settings(keys, "auto", setting)
+    session = kinds.SECOND.session(keys, **named)
+    _task(keys, session, model_id=task)
+    now = _now(keys)
+    assert _decide(keys, session, now, applied=True) == order
+    [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
+    assert entry["program"]["model_id"] == ran
+    at, until = now - timedelta(seconds=1), now + timedelta(hours=1)
+    _limit(keys, key, "refused_model", session, at=at, until=until, model=REFUSED)
+    assert _decide(keys, session, now, again=True) == order
+    _limit(keys, key, "refused_model", session, at=at, until=until, model=ran)
+    waits = _decide(keys, session, now, again=True)
+    assert waits is not None
+    assert (waits.kind, waits.source, waits.key, waits.wait_until) == (order.kind, order.source, order.key, until)
+
+
 def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys) -> None:
     """`own_step` with the limits the hub keeps of the second program's subscription: used up until the end of a
     streak mark or of a refused model (for the session's model), refused for the session that runs on it while its
@@ -375,9 +422,9 @@ def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys)
         assert facts is not None
         assert facts.model != REFUSED
         assert access.own_step(connection, facts, "subscription") == access.Step(access.USED_UP, key=second, until=soon)
-        # the refused model of the session's model ends later: the latest end counts
+        # the session's own model is refused until later besides: the state of the whole subscription counts first
         found = access.own_step(connection, dataclasses.replace(facts, model=REFUSED), "subscription", REFUSED)
-        assert found == access.Step(access.USED_UP, key=second, until=later)
+        assert found == access.Step(access.USED_UP, key=second, until=soon)
         # a block of its provider: refused, with the release besides it
         _limit(keys, second, "blocked", codex, at=now - timedelta(seconds=1))
         found = access.own_step(connection, facts, "subscription")
