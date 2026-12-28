@@ -2088,11 +2088,11 @@ describe("the person's own act (ADR-3726)", () => {
         { account },
       );
       inApp(made.t, made.auth.credentials, null);
-      expect(await screen.findByTestId('release.exception.open')).toHaveTextContent('Release anyway (1 check open)');
+      expect(await screen.findByTestId('release.approve.open')).toHaveTextContent('Release anyway (1 check open)');
       expect(screen.queryByTestId('release.locked')).toBeNull();
       expect(screen.queryByTestId('release.own')).toBeNull();
-      fireEvent.click(screen.getByTestId('release.exception.open'));
-      fireEvent.click(await screen.findByTestId('release.exception.confirm'));
+      fireEvent.click(screen.getByTestId('release.approve.open'));
+      expect(await give()).toHaveTextContent('Release anyway (1 check open)');
       fireEvent.click(await give());
       await waitFor(() => expect(made.bodies).toHaveLength(1));
       expect(made.bodies[0]!.exception).toEqual([check]);
