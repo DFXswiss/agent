@@ -1370,6 +1370,7 @@ Only an admin of the organization sets it; the hub refuses everyone else and an 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
 An admin's pull request is one that a task of an admin of the organization created; every other one waits `not_admin`, and a person asks for its merge with the commands below.
+A merge owner's pull request (`repo merge-owner`, ADR-695 addendum of 2026-12-28) the hub merges at once also with a protected path, without a class and without a link to a task; it orders one without a link itself, with the origin `owner`.
 The commands below then serve what the hub does not merge by itself, and show what it does.
 A person with a merge grant asks it to merge exactly one head of one pull request; no agent merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
@@ -1525,6 +1526,8 @@ stays off on staging and production -, whatever the pull request's setting or th
 Since the owner's decision of 2026-12-26 (ADR-695) it merges by itself, and takes out of draft for that, only a pull
 request that a task of an admin of the organization created; every other one waits `not_admin`, also with `on`, and a
 person merges it.
+Since the owner's decision of 2026-12-28 a merge owner's pull request (`repo merge-owner`) waits for neither
+`not_admin`, `not_eligible` nor `protected_path`; `off`, the draft hold, the freeze and a fork still hold it.
 A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no admin's task and no class: the hub merges it on the
 same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line

@@ -163,6 +163,7 @@ built-in list cannot be shortened.
 Such a pull request shows "auto-merge: protected path, a person merges it".
 Otherwise
 an agent could merge a change that switches its own gate off (decision D2).
+Since the addendum of 2026-12-28 this no longer holds a pull request of a person whose pull requests the hub merges at once (`agent_hub.automerge.owners`).
 
 ### 5. Who merges
 
@@ -238,7 +239,7 @@ The owner answered on 2026-12-11 "Ja, wie vorgeschlagen": every decision is take
 - #: D2
   - Question: Do the protected paths of §4 always stay with a person?
   - Proposal: yes
-  - Owner's answer (2026-12-11): yes
+  - Owner's answer (2026-12-11): yes; superseded on 2026-12-28 for the pull requests of a person whose pull requests the hub merges at once (addendum of that day)
 - #: D3
   - Question: May a pull request from a fork be merged automatically?
   - Proposal: no
@@ -758,6 +759,46 @@ There a draft still leaves draft only when a session asks for it.
 Reads: index probes on the rows of one pull request, in the statements that decide already (ADR-1191).
 Data: hub migration `20261226091500_auto_merge_not_admin` adds the reason to the reason check; no row changes.
 There is no new feature switch, since the owner asked for none.
+
+## Addendum of 2026-12-28: the owner's pull requests are merged at once, without any further hold
+
+The owner, 2026-12-28, verbatim:
+
+> ich will das der hub immer sofort instant merged
+
+> er soll alles direkt mergen, was die bedingungen zum mergen erfüllt. pr die von mir erstellt wurden bzw aus tasks erstellt worden sind die von mir gestartet wurden, sollen uneingeschränkt sofort gemerged werden, ausser ich habe eine andere anweisung gegeben. Workflows, CI-Regeln, Guard-Konfiguration machen keinen unterschied, wenn es von mir kommt
+
+**Who** (`agent_hub.automerge.owners`).
+The persons this holds for are a setting of the organization, never a constant: `hub.org_merge_owner`, one row per person, set by an admin with `PUT /v1/orgs/{org}/merge-owners` or `agent-platform repo merge-owner set`, ended and never deleted.
+A row counts only while its person is an active admin of the organization, read in the statement that decides.
+The migration `20261228161500_org_merge_owner` names, for every organization that is not private, the person who created it, while that person is an active admin of it.
+
+**Whose pull request** (the fact `from_owner`, read live with every decision, `holds.FACTS`).
+- A task created it: every creating task (`hub.core_pull_task`, role `created`) is such a person's.
+- No task created it: the author GitHub names is the account such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the person's own sealed record), and no other person confirmed the same account.
+- A task of a member that created the pull request through a shared account is the member's creating task, so it never counts; an account only named, not confirmed, proves nothing.
+- Outside the core repositories only the creating task counts, by the rows its session wrote, as for an admin.
+
+**What falls away for such a pull request** (`conditions.CHECKS`): `not_admin`, `not_eligible` (the class) and `protected_path`, the built-in list and the repository's `auto_merge.protected_paths` alike.
+This supersedes decision D2 of §9 and the protected paths of §4 for these pull requests.
+
+**What stays**: the reviews as the merge rule of the repository and base asks them (ADR-1153), the checks, no conflict, no change request, the text, the merge method, the workgroup's switch, merge account and criteria, never `staging` or `main` (§2), and every other instruction of the person: `off` on any link, a person's draft hold, `waits_for`, an open earlier pull request, a link's conditions and the merge freeze.
+A pull request from a fork stays with a person (decision D3): the light checks cannot start on a fork's branch, so its checks are never the platform's.
+Other persons, other admins included, keep the rules of the addenda before this one.
+
+**Said openly**: a session of a task of such a person can now change the gate itself - the guard, the workflows, `.github/pr-guard.json`, the driver, this ADR - and the hub merges that change once its two reviews and its checks pass; between such a change and `develop` stand only the two reviews and the checks.
+The release into `staging` and `main` stays a person's.
+
+**Without a link** (`agent_hub.automerge.unlinked`).
+A pull request such a person opened on github.com, or whose task ended, has no link auto-merge would take.
+The hub's own pass (`automerge.hub_decide`) takes it with the same facts, conditions and Ready, in the organization's default workgroup, and hands it to the merge executor with the origin `owner`, at most once per head (the unique index `merge_request_owner_head`; a link that appears later orders nothing for that head).
+Why such a head waits is audited `pr.merge_held` on the pull request, once per head and reason.
+
+**After the release**: a link that waits `protected_path`, `not_admin` or `not_eligible` today is decided again by the hub's sweep with the new fact, without a new event.
+
+Reads: index probes on the rows of one pull request in the statements that decide already, and per pass the statements of `hubdecide` with the bound `SCAN_LIMIT` (ADR-1191).
+Data: hub migration `20261228161500_org_merge_owner`.
+There is no new feature switch, since the owner asked for none; there is no web page in this order, the routes and the agent tool carry the setting.
 
 ## Consequences
 

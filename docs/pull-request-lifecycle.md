@@ -378,6 +378,13 @@ While it is off, the rules above hold as written.
   Every other pull request waits `not_admin`: one of a member, and one no task of the platform created, since the hub then cannot tell whose it is.
   The setting `on`, the working mode `auto_merge` and a class lift nothing of it.
   A person merges such a pull request as before, by a request under a merge grant or through their own GitHub account, or an admin's merge order covers it.
+- **A merge owner's pull request without any further hold** (the owner's decision of 2026-12-28, [ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of that day).
+  The organization names the persons whose pull requests the hub merges at once (`agent-platform repo merge-owner`, `GET`/`PUT /v1/orgs/{org}/merge-owners`); a name counts only while its person is an active admin, and the organization's creator is one from the migration on.
+  Such a pull request is one whose every creating task is such a person's, or, with no creating task, one whose author on GitHub is that person's confirmed account and nobody else's.
+  For it `not_admin`, `not_eligible` and `protected_path` fall away, the built-in list and `auto_merge.protected_paths` alike: a change of `.github/`, of the guard or of the auto-merge code is merged after its reviews and checks like any other.
+  So a session of such a task can change the merge gate itself, with only the reviews and the checks in between; the owner accepted that.
+  What stays: the reviews the setting asks for, green checks, no conflict and no change request, the text, the merge method, the workgroup's criteria and switch, `off`, the draft hold, `waits_for`, `earlier_open`, the freeze, a fork and every release base.
+  A pull request with no link to a task the hub decides in its own pass, in the organization's default workgroup, once per head; why it waits stands in the audit row `pr.merge_held`.
 - **Every finished pull request of an admin.**
   No class of ADR-1276 is needed: the class stays in the facts and in the audit as information, and neither `not_eligible` nor a missing request holds a merge.
   Every other condition of "Finished" above holds unchanged, on exactly the current head.
