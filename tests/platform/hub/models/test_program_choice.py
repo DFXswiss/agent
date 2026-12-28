@@ -895,16 +895,12 @@ def test_a_review_subagent_runs_the_model_it_names_and_the_gates_count_it(
     task, session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
     _working(keys, session)
-    answer = _subagent(keys, session, child_model=ASTRA, child_profile="review")
-    child = answer["child_session_id"]
+    child = _subagent(keys, session, child_model=ASTRA, child_profile="review")["child_session_id"]
     # its own combination only beside a task of the other program
     own, _model, device = _runs(keys, child)
     assert own == (CODEX if kind == FIRST else None)
     entry = _entry(keys, child)
     assert (entry["agent_program"], entry["program"]["model_id"], entry["model_required"]) == (CODEX, ASTRA, True)
-    if "child_program" in answer:
-        assert answer["child_program"]["program"]["model_id"] == ASTRA
-        assert answer["child_model"] == {"model_id": ASTRA, "required": True}
     ran_on = keys.issuer if device == keys.issuer.id else keys.device
     desk, ops = _desk(keys), keys.bill.meter.ops
     desk.walk(child, "vm_assigning", "prompt_delivering", device=ran_on)
@@ -915,6 +911,24 @@ def test_a_review_subagent_runs_the_model_it_names_and_the_gates_count_it(
     assert a38_models.verdict(_record_of(ASTRA), ran)[0] == []
     _gates(keys.state(keys.device), ASTRA)
     assert _fallbacks(keys, task) == []
+
+
+def test_the_answer_names_the_model_of_a_reviewer_its_parents_device_starts(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the parent's device is online, so the reviewer of a second-program task stays there and starts from the
+    answer: it names the requested model, as the device state does, never the family's default."""
+    _accepted(monkeypatch, accepted=True)
+    _shared(keys, SECOND, 10)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (CODEX, "subscription", True)
+    _working(keys, session)
+    answer = _subagent(keys, session, child_model=ASTRA, child_profile="review")
+    child = answer["child_session_id"]
+    assert _runs(keys, child) == (None, None, keys.device.id)
+    assert answer["child_program"] == {"agent_program": CODEX, "program": _entry(keys, child)["program"]}
+    assert answer["child_program"]["program"]["model_id"] == ASTRA
+    assert answer["child_model"] == {"model_id": ASTRA, "required": True}
 
 
 @both
