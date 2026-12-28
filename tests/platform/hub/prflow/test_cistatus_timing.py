@@ -22,6 +22,7 @@ measures; the test of every run holds the same answers and plans at the volumes 
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -251,6 +252,26 @@ def planned(monkeypatch: pytest.MonkeyPatch) -> None:
     for name, value in PLANNED.items():
         monkeypatch.setattr(module, name, value)
     monkeypatch.setattr(module, "_each_call", _once)
+    monkeypatch.setattr(module, "quiet", _vacuumed)
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+def _enters(plan: list[Any], index: str, *conditions: str) -> None:
+    """Every scan of `index` in the rows of `plan` enters it by `conditions`: the line below the scan is its
+    `Index Cond` and holds each of them, so a walk of the whole index that only names it fails."""
+    lines = [str(row[0]) for row in plan]
+    keys = [lines[number + 1] for number, line in enumerate(lines[:-1]) if re.search(rf"\b{index}\b", line)]
+    assert keys != [], "\n".join(lines)
+    for key in keys:
+        assert key.strip().startswith("Index Cond: "), "\n".join(lines)
+        assert [condition for condition in conditions if condition not in key] == [], "\n".join(lines)
 
 
 def _once(_label: str, call: Callable[[], object]) -> None:
@@ -278,8 +299,7 @@ def _heads_behind(
     left |= {"repo": store.FIRST[0], "number": store.FIRST[1], "head": ""}
     page = fetched(cistatus._LEFT, left)
     assert len(page) == cistatus.PAGE
-    plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + cistatus._LEFT, left).fetchall())
-    assert "core_head_light_running" in plan
+    _enters(writer.execute("EXPLAIN " + cistatus._LEFT, left).fetchall(), "core_head_light_running", "(posted_at > ")
     second = {**left, "at": page[-1][14], "repo": page[-1][1], "head": page[-1][4]}
     assert fetched(cistatus._LEFT, second)[0][4] > page[-1][4]
     _each_call("heads left behind, first page", lambda: fetched(cistatus._LEFT, left))
@@ -334,8 +354,8 @@ def _statements(
         rows = fetched(cistatus._HEADS, params)
         assert len(rows) == cistatus.PAGE
         assert all(row[17] is not None and row[20] == "success" for row in rows)
-        reads = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + cistatus._HEADS, params).fetchall())
-        assert "core_pull_change_cycle" in reads
+        reads = writer.execute("EXPLAIN " + cistatus._HEADS, params).fetchall()
+        _enters(reads, "core_pull_change_cycle", "(repo_id = p.repo_id)", "(number = p.number)", "(kind = 'reopened'")
         # all of the open cycle, by the count of the reopenings; the refused starts of the even ones are counted, those
         # never sent looked up
         assert all((row[26], row[27]) == (True, row[2] % 2 == 0) for row in rows)
