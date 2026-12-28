@@ -977,12 +977,6 @@ Two people with one subscription each could therefore not lend it, while a secon
 
 Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
 
-### Built: the login of the computer finds its record by its ID (2026-12-28)
-
-The agent tool opens the person's own records before it creates one from the login of this computer, and writes into the one of the same token, else of the same address.
-The name, the note, the use and the mailbox stay, and a login that is no login token is replaced only with `--replace`, as in the primary record.
-While an own record does not open or names no address, `claude sync` stores nothing (`own_unreadable`), because nobody asked for a second record; `claude connect` and `claude setup-token` create one.
-
 ### Built: one list and one shape
 
 The owner's order of 2026-12-27: a subscription of the second provider and one of the first are treated the same in every part of the platform, with no path, right, limit, state, text or figure for one and not for the other.
@@ -1026,6 +1020,12 @@ A person's own login of the second provider was in the figures alone, with the s
    A false statement keeps limits and addresses of the writer's own subscription only, and a login by a device or a write without the field has the effects of before.
    Chosen over a digest of the account as `account_ref`, because a digest recognises an upload that names its account and never a record a device's login stored.
    A write with `same_login` that names no account leaves the account the last upload named, so the next upload of that account is still the same login (`accounts.login_kept`, #3378).
+
+### Built: the login of the computer finds its record by its ID (2026-12-28)
+
+The agent tool opens the person's own records before it creates one from the login of this computer, and writes into the one of the same token, else of the same address.
+The name, the note, the use and the mailbox stay, and a login that is no login token is replaced only with `--replace`, as in the primary record.
+While an own record does not open or names no address, `claude sync` stores nothing (`own_unreadable`), because nobody asked for a second record; `claude connect` and `claude setup-token` create one.
 
 ### Built: the need of every login
 
