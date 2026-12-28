@@ -2,10 +2,10 @@
 // /v1/orgs/{org}/quotas`), on the page "Model access" of the category "AI subscriptions" (ADR-642): first the link to
 // the overview of the user's subscriptions (the own one included; until ADR-642 this section repeated the card "My
 // subscriptions" and the own subscription's windows), the last observed limit of the own subscription (shown here
-// only), then whether the organization may use shared subscriptions (they are rows of that list, never repeated here)
-// and whether DFX access over OpenRouter is available. Read when the organization changes, on "Reload" and again while
-// the page is open (`useFreshReload`). The
-// organization is named and can be chosen in place (`ActiveOrg`, KOR-68).
+// only), then whether the organization may use the operator's pool - the permission alone: it says nothing of the
+// subscriptions released, through the pool or for the organization itself, which are rows of that list - and whether
+// DFX access over OpenRouter is available. Read when the organization changes, on "Reload" and again while the page is
+// open (`useFreshReload`). The organization is named and can be chosen in place (`ActiveOrg`, KOR-68).
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type Limited, loadOrgQuotas, type OrgQuotas } from '../../../../core/credentials/orgQuotas';

@@ -211,6 +211,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // (its line and settings, a part of the one row of a link)
   AutoMergeSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   AutoMergeBlock: 'src/ui/pulls/PullRow.tsx',
+  // the owner order of 2026-12-28: whether the hub leads the pull requests of a workgroup, in its settings only
+  HubLeadsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-1088: the automatic conflict resolution of one linked pull request (its line and its opt-out), a part of the
   // one row of a link
   AutoFixBlock: 'src/ui/pulls/PullRow.tsx',

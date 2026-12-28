@@ -5038,7 +5038,7 @@ German addresses the person as "du" and says "Session".
   `/subscriptions/all`, the one place of the single subscriptions with what is left, the own one included (ADR-642: the card
   and the own subscription's windows that stood here are gone; the answer has no count of its own), then "Your
   subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
-  on that list), then "The organization's subscriptions" (the operator's pool): whether shared subscriptions are released for the organization; the list shows them one by one, this section none –
+  on that list), then "The operator's pool": whether the organization may use the operator's pool (`operator.granted`, the permission alone, which says nothing of a released subscription); the list shows which are released, this section none –
   and whether DFX access over OpenRouter is available.
   The section reads again while it is open.
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
@@ -7666,6 +7666,17 @@ of them (`14-community.md` §4.2).
   The
   agent tool shows and sets the same with `agent-platform wg auto-merge --wg <id> [--on|--off] [--identity <id> |
   --no-identity]`.
+
+### 12.8d The hub leads the pull requests of a workgroup (ADR-1417, addendum of 2026-12-28)
+
+- **Workgroup settings, section "Hub leads pull requests"** next to "Auto-merge" (readers of the workgroup; the switch
+  only for admins of the organization; `ui/screens/wg-settings/HubLeadsSection.tsx`, `core/wg-settings/hubLeads.ts`):
+  whether the hub leads the pull requests of the workgroup, and since when; a setting never set reads off without a
+  time.
+  `GET /v1/workgroups/{wg}/hub-leads` reads `{enabled, set_by, set_at}`; a change sends
+  `PUT /v1/workgroups/{wg}/hub-leads {enabled}` and shows the answer; a refusal is shown in words.
+  Readers see the state without a control.
+  The agent tool shows and sets the same with `agent-platform wg hub-leads --wg <wg_id> [--on|--off]`.
 
 ### 12.9 UI health (early warning, ADR-086 §5)
 

@@ -3911,6 +3911,44 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workgroups/{wg}/hub-leads",
+      "name": "workgroup-hub-leads",
+      "section": "4.15",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-hub-leads.request.json",
+      "response": "api/workgroup-hub-leads.response.json",
+      "read_resource": "workgroup.hub_leads",
+      "streaming": false,
+      "owner": "ADR-1417"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/hub-leads",
+      "name": "workgroup-hub-leads-put",
+      "section": "4.15",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-hub-leads-put.request.json",
+      "response": "api/workgroup-hub-leads-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1417"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/merge-orders",
       "name": "workgroup-merge-orders",
       "section": "4.5",
