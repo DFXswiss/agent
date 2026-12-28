@@ -46,9 +46,10 @@ for all identities together the free share now, the ten scarcest identities (`ov
 the current ones (`kept`, `quota` module docstring). The section "GitHub quota" of the organization's page and the agent
 tool's `github quota` show it.
 
-**Its identities** (`GET /v1/platform/github-quota/identities?range=<as above>&sort=<scarcest|name>&after=<identity>`,
+**Its identities** (`GET /v1/platform/github-quota/identities?range=<as above>&sort=<scarcest|name>&after=<next_after>`,
 defaults `24h` and `scarcest`): every identity of the period with its name and its current figure, in pages of
-`quota.ROWS` in the order the job `github_budgets.quota` kept. The full list behind that section shows it.
+`quota.ROWS` in the order the job `github_budgets.quota` kept. The full list behind that section shows it. Every page of
+one read is of one kept order, which `next_after` names; `409 conflict` once that order is no longer kept.
 """
 
 from __future__ import annotations
@@ -64,6 +65,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -442,9 +444,15 @@ def line_shown(found: quota.Line) -> dict[str, Any]:
     return {**row_shown(found.row), "held": found.held, "values": found.values}
 
 
-def kept_shown(found: quota.Kept) -> dict[str, Any]:
-    """Whether the kept figures are the current ones, and when they were kept."""
-    return {"state": found.state, "as_of": None if found.as_of is None else format_time(found.as_of)}
+def kept_shown(found: quota.Kept, now: datetime) -> dict[str, Any]:
+    """Whether the kept figures are the current ones, when they were kept and until when that holds, beside the hub's
+    clock `now`: a reader whose clock differs knows how long from the two."""
+    return {
+        "state": found.state,
+        "as_of": None if found.as_of is None else format_time(found.as_of),
+        "valid_until": None if found.until is None else format_time(found.until),
+        "read_at": format_time(now),
+    }
 
 
 def free_shown(found: quota.Free | None) -> dict[str, Any] | None:
@@ -462,6 +470,21 @@ def free_shown(found: quota.Free | None) -> dict[str, Any] | None:
 
 
 QuotaRange = Annotated[Literal["1h", "5h", "24h", "7d", "30d", "90d"], Query(alias="range")]
+QuotaAfter = Annotated[str | None, Query(pattern=quota.CURSOR_PATTERN)]
+
+
+async def _quota_read(context: HubContext, user: UUID, work: Callable[[Any], dict[str, Any]]) -> dict[str, Any]:
+    """The answer of `work` for a platform admin, all of it from one snapshot, so of one pass of the job; a page of an
+    order that is no longer kept is `conflict`, and the client reads from the first page again."""
+
+    def checked(connection: Any) -> dict[str, Any]:
+        require_admin(connection, user)
+        return work(connection)
+
+    try:
+        return await asyncio.to_thread(snapshot.read, context.pool, checked)
+    except quota.Gone:
+        raise HubError("conflict") from None
 
 
 @router.get("/v1/platform/github-quota", auth="browser", right="platform:admin", read_resource="platform.github_quota")
@@ -469,11 +492,11 @@ async def get_quota(
     context: Context,
     principal: CurrentPrincipal,
     range_id: QuotaRange = "24h",
-    after: Annotated[str | None, Query(pattern=IDENTITY_PATTERN)] = None,
+    after: QuotaAfter = None,
     to: Annotated[str | None, Query(max_length=24)] = None,
 ) -> dict[str, Any]:
-    """The share of the hourly `core` quota left over time, one line per GitHub identity, a page of them after `after`
-    in the window that ends at `to` (`quota` module docstring)."""
+    """The share of the hourly `core` quota left over time, one line per GitHub identity, a page of them from `after`
+    on in the window that ends at `to` (`quota` module docstring)."""
     user, now = cast(UUID, principal.principal_id), context.clock()
     try:
         window = quota.window(range_id, now, None if to is None else parse_time(to))
@@ -483,10 +506,7 @@ async def get_quota(
         raise HubError("request_invalid", detail={"pointers": ["/to"]})
 
     def work(connection: Any) -> dict[str, Any]:
-        require_admin(connection, user)
-        found = quota.read(connection, window, now, after)
-        if found is None:
-            raise HubError("request_invalid", detail={"pointers": ["/after"]})
+        found = quota.read(connection, range_id, window, now, None if after is None else quota.Cursor.of(after))
         return {
             "range": range_id,
             "from": format_time(found.start),
@@ -496,17 +516,17 @@ async def get_quota(
             "held": found.held,
             "scarcest": found.scarcest,
             "free": free_shown(found.free),
-            "kept": kept_shown(found.overview.kept),
+            "kept": kept_shown(found.overview.kept, now),
             "overview": {
                 "identities": [row_shown(row) for row in found.overview.rows],
-                "more": found.overview.more,
+                "more": found.overview.following is not None,
             },
             "times": found.times,
             "lines": [line_shown(line) for line in found.lines],
-            "next_after": found.next_after,
+            "next_after": None if found.following is None else str(found.following),
         }
 
-    return await _in_transaction(context, work)
+    return await _quota_read(context, user, work)
 
 
 @router.get(
@@ -520,24 +540,21 @@ async def get_quota_identities(
     principal: CurrentPrincipal,
     range_id: QuotaRange = "24h",
     sort: Annotated[quota.Sort, Query()] = "scarcest",
-    after: Annotated[str | None, Query(pattern=IDENTITY_PATTERN)] = None,
+    after: QuotaAfter = None,
 ) -> dict[str, Any]:
-    """Every GitHub identity of the period with its current figure in the kept order, a page of them after `after`
+    """Every GitHub identity of the period with its current figure in the kept order, a page of them from `after` on
     (`quota` module docstring)."""
     user, now = cast(UUID, principal.principal_id), context.clock()
 
     def work(connection: Any) -> dict[str, Any]:
-        require_admin(connection, user)
-        found = quota.identities(connection, range_id, now, sort, after)
-        if found is None:
-            raise HubError("request_invalid", detail={"pointers": ["/after"]})
+        found = quota.identities(connection, range_id, now, sort, None if after is None else quota.Cursor.of(after))
         return {
             "range": range_id,
             "sort": sort,
             "resource": quota.RESOURCE,
-            "kept": kept_shown(found.kept),
+            "kept": kept_shown(found.kept, now),
             "identities": [row_shown(row) for row in found.rows],
-            "next_after": found.rows[-1].identity if found.more else None,
+            "next_after": None if found.following is None else str(found.following),
         }
 
-    return await _in_transaction(context, work)
+    return await _quota_read(context, user, work)

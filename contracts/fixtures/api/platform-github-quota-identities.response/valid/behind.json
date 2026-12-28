@@ -4,7 +4,9 @@
   "resource": "core",
   "kept": {
     "state": "behind",
-    "as_of": null
+    "as_of": null,
+    "valid_until": null,
+    "read_at": "2026-12-27T10:00:03.000Z"
   },
   "identities": [],
   "next_after": null

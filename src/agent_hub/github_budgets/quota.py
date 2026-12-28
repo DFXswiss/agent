@@ -1,6 +1,6 @@
 """The GitHub quota over time: the share of the hourly `core` quota left, one line per identity (ADR-1914).
 
-`GET /v1/platform/github-quota?range=<id>&after=<identity>&to=<time>` answers the chart "GitHub quota" of the
+`GET /v1/platform/github-quota?range=<id>&after=<next_after>&to=<time>` answers the chart "GitHub quota" of the
 organization's page: per GitHub identity the platform uses (an App installation, an App's own bucket, an account, a
 token) the lowest share of its hourly quota that was left in each step of the window, in percent.
 
@@ -45,8 +45,17 @@ bound. `held` adds the kept totals per hour and per minute (`hub.github_held_tot
 `github_budget_hour_kept` adds each change of an hour's holds, and the fold those of a report in its minute, so a
 total follows a report as the hour does, within seconds. `scarcest` and `free` are what the job `github_budgets.quota`
 found within the last ten seconds (`hub.github_quota_scarcest`), and so is each identity's own current figure with its
-name and its place in both orders (`hub.github_quota_row`): by what is left and by name. A request reads the rows of its
-page by an index and the hours and minutes of those alone; a client sorts, adds and compares nothing (E-101).
+name (`hub.github_quota_row`). A request reads the rows of its page by an index and the hours and minutes of those
+alone; a client sorts, adds and compares nothing (E-101).
+
+**The order is kept in generations** (`hub.github_quota_order`, `hub.github_quota_page`): which identities each period
+shows, by what is left (`scarcest`: the share before its rounding, the identity breaking a tie, those without a live
+window last) and by name (`name`). A period shows an identity with a value or a held request in it, exactly
+(`_seen`): the chart, the overview and the full list have the same ones. A pass writes a new generation only when one of
+these orders changed, and a replaced one stays for `GENERATION_KEPT`. The first page of a read takes the newest and
+`next_after` names it with the place the page ended at (`Cursor`), so every page of one read is of one order, however
+long it takes and whatever is renamed, moves or joins meanwhile. A page of a generation that is gone is refused
+(`Gone`), and the client starts again. The figures beside the order are the current ones on every page.
 
 **Whether the kept figures are the current ones** (`kept`): `as_of` is the time of the last pass and `state` one of
 
@@ -57,35 +66,41 @@ page by an index and the hours and minutes of those alone; a client sorts, adds 
   next pass, ten seconds later at most, works them out again;
 - `behind`: no pass kept them for `KEPT_FOR`: the job stands still.
 
-So a client never takes a figure that is no longer kept for the current one, nor for the word that no identity has a
-live window. An identity's own window that ended is null in its row at once; the rows keep the order of `as_of`.
+The pass keeps each state with the time it ends (`hub.github_quota_phase`), and a request selects the one of its moment;
+`valid_until` is that end, null for `behind`, which only a pass ends. So a client never takes a figure that is no longer
+kept for the current one, nor for the word that no identity has a live window. An identity's own window that ended is
+null in its row at once; the rows keep their order until the next pass.
 
-**In pages** of at most `PAGE` identities in their order by name (installations, Apps, accounts, tokens): `next_after`
-names the last one while more follow, and the next page begins after it. So no identity is ever left out, however many
-there are and whatever the others have left. `held`, `scarcest`, `free`, `kept` and `overview` are those of all
-identities on every page. The next page names the window of the first one (`to`), so a step that begins between two
-pages moves no page (`window`).
+**In pages** of at most `PAGE` identities in their order by name (installations, Apps, accounts, tokens); no identity is
+ever left out, however many there are and whatever the others have left. `held`, `scarcest`, `free`, `kept` and
+`overview` are those of all identities on every page. The next page names the window of the first one (`to`), so a step
+that begins between two pages moves no page (`window`).
 
 **The rows without a chart**: `overview` is the first `OVERVIEW` identities of the window, the scarcest first and those
 without a live window last, and whether more follow.
-`GET /v1/platform/github-quota/identities?range=<id>&sort=<order>&after=<identity>` answers all of them in pages of
+`GET /v1/platform/github-quota/identities?range=<id>&sort=<order>&after=<next_after>` answers all of them in pages of
 `ROWS`, in that order (`scarcest`) or by name (`name`) (`identities`).
+
+**One snapshot**: a pass writes all of this in one transaction and a request reads it in one snapshot
+(`agent_hub.db.snapshot`), so the headline, its state, the order and the rows of an answer are of one pass.
 
 **The names** (`names`): an installation is named by its App's slug and the GitHub account it is installed on, an
 account by its login, both from what the hub holds already (`hub.github_app`, `hub.gh_repo`, `hub.gh_pull`); what the
 hub cannot name stays null and the client writes the kind with the ID. Nothing is read at GitHub. The job looks them up
 with the current figures, no request does.
 
-Every statement reaches its rows through a primary key per identity, so the read of 90 days costs the hours of `core`
-and not those of every resource (ADR-1191: the request and each statement within 100 ms).
+Every statement reaches its rows through a primary key, so the read of 90 days costs the hours of `core` and not those of
+every resource (ADR-1191: the request and each statement within 100 ms). The job's statements name at most `CHUNK`
+identities or `SLICES` slices each, so more identities make a pass longer and no statement of it.
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from agent_hub.dfx_app import identity as dfx_app
 from agent_hub.github_budgets import store, view
@@ -113,7 +128,19 @@ ROWS = 100
 """The identities of one page of the full list, which reads one kept row each."""
 CHUNK = 200
 """The identities one statement of the job's pass names, so each statement stays within the bound (E-87)."""
+SLICE = 100
+"""The identities of one row of the kept order (`hub.github_quota_page`)."""
+SLICES = 50
+"""The rows of the kept order one statement of the job writes."""
+SLICES_REMOVED = 500
+"""The rows of replaced orders one statement of the job removes."""
+GENERATION_KEPT = timedelta(minutes=5)
+"""How long a replaced order stays for the reads that began with it: far longer than one takes, and at a pass every ten
+seconds at most 31 generations of it."""
 Sort = Literal["scarcest", "name"]
+State = Literal["current", "none", "renewing", "behind"]
+CURSOR_PATTERN = r"^[0-9]{1,16}[.][0-9]{1,9}$"
+"""`next_after`: the generation and the place in it (`Cursor`)."""
 
 OWN_APP = dfx_app.load()
 """The platform's own App (`dfx_app.json`), read and checked once when the hub starts and never in a request: the file
@@ -124,38 +151,62 @@ _LEFT = "GREATEST(LEAST({0}, 1), 0)"
 
 LISTED = (
     "SELECT identity, last_hour FROM hub.github_quota_identity"
-    " WHERE resource = %s AND last_hour >= %s ORDER BY identity"
+    " WHERE resource = %s AND identity > %s ORDER BY identity LIMIT %s"
 )
-"""The identities a window can show, each with its newest hour with a live word or a held request (`last_hour`, kept by
+"""The next chunk of the identities, each with its newest hour with a live word or a held request (`last_hour`, kept by
 the trigger `github_budget_hour_kept`), for the job alone."""
-LISTED_FOR = timedelta(days=91)
-"""The longest window with its first step and hour."""
 
-_ROW = "SELECT identity, app, account, rate_limit, remaining, free_percent, reset_at FROM hub.github_quota_row"
-BY_NAME = _ROW + " WHERE resource = %s AND place > %s AND last_hour >= %s ORDER BY place LIMIT %s"
-BY_SCARCITY = (
-    _ROW + " WHERE resource = %s AND (scarcity, identity) > (%s, %s) AND last_hour >= %s"
-    " ORDER BY scarcity, identity LIMIT %s"
+FIGURES = (
+    "SELECT r.identity, r.app, r.account, w.rate_limit, w.remaining, w.free_percent, w.reset_at"
+    " FROM unnest(%s::text[]) WITH ORDINALITY AS n(identity, position)"
+    " JOIN hub.github_quota_row r ON r.resource = %s AND r.identity = n.identity"
+    " LEFT JOIN LATERAL (SELECT r.rate_limit, r.remaining, r.free_percent, r.reset_at WHERE r.reset_at > %s) w ON true"
+    " ORDER BY n.position"
 )
-"""The kept rows of a page and the one after them, in the kept order from a place on, those the window shows."""
-PLACE = "SELECT place, scarcity FROM hub.github_quota_row WHERE resource = %s AND identity = %s"
-"""The place of the identity a page follows in both orders."""
+"""The kept rows of the identities of a page, in its order, each with its window while that lasts."""
 ROWS_UPSERT = (
-    "INSERT INTO hub.github_quota_row AS k (resource, identity, last_hour, app, account, place, rate_limit, remaining,"
-    " free_percent, reset_at, scarcity)"
-    " SELECT %s, n.* FROM unnest(%s::text[], %s::timestamptz[], %s::text[], %s::text[], %s::text[], %s::int[],"
-    " %s::int[], %s::float8[], %s::timestamptz[], %s::float8[]) AS n"
-    " ON CONFLICT (resource, identity) DO UPDATE SET last_hour = EXCLUDED.last_hour, app = EXCLUDED.app,"
-    " account = EXCLUDED.account, place = EXCLUDED.place, rate_limit = EXCLUDED.rate_limit,"
-    " remaining = EXCLUDED.remaining, free_percent = EXCLUDED.free_percent, reset_at = EXCLUDED.reset_at,"
-    " scarcity = EXCLUDED.scarcity"
-    " WHERE (k.last_hour, k.app, k.account, k.place, k.rate_limit, k.remaining, k.free_percent, k.reset_at, k.scarcity)"
-    " IS DISTINCT FROM (EXCLUDED.last_hour, EXCLUDED.app, EXCLUDED.account, EXCLUDED.place, EXCLUDED.rate_limit,"
-    " EXCLUDED.remaining, EXCLUDED.free_percent, EXCLUDED.reset_at, EXCLUDED.scarcity)"
+    "INSERT INTO hub.github_quota_row AS k (resource, identity, app, account, rate_limit, remaining, free_percent,"
+    " reset_at)"
+    " SELECT %s, n.* FROM unnest(%s::text[], %s::text[], %s::text[], %s::int[], %s::int[], %s::float8[],"
+    " %s::timestamptz[]) AS n"
+    " ON CONFLICT (resource, identity) DO UPDATE SET app = EXCLUDED.app, account = EXCLUDED.account,"
+    " rate_limit = EXCLUDED.rate_limit, remaining = EXCLUDED.remaining, free_percent = EXCLUDED.free_percent,"
+    " reset_at = EXCLUDED.reset_at"
+    " WHERE (k.app, k.account, k.rate_limit, k.remaining, k.free_percent, k.reset_at)"
+    " IS DISTINCT FROM (EXCLUDED.app, EXCLUDED.account, EXCLUDED.rate_limit, EXCLUDED.remaining,"
+    " EXCLUDED.free_percent, EXCLUDED.reset_at)"
 )
 """The rows of a chunk of identities; one that did not change is not written."""
 NO_WINDOW = 2.0
-"""The `scarcity` of an identity without a live window: after every share, 0 to 1."""
+"""Where an identity without a live window stands by what is left: after every share, 0 to 1."""
+
+NEWEST = (
+    "SELECT generation, digest FROM hub.github_quota_order WHERE resource = %s ORDER BY generation DESC LIMIT 1"
+)
+"""The newest generation of the kept order."""
+PINNED = "SELECT generation FROM hub.github_quota_order WHERE resource = %s AND generation = %s"
+"""The generation a page names, none when it is gone."""
+PAGES = (
+    "SELECT identities FROM hub.github_quota_page"
+    " WHERE resource = %s AND generation = %s AND range_id = %s AND sort = %s AND page BETWEEN %s AND %s ORDER BY page"
+)
+"""The slices of the kept order that hold a page, two at most."""
+REPLACED = "UPDATE hub.github_quota_order SET replaced_at = %s WHERE resource = %s AND generation = %s"
+ORDER_INSERT = "INSERT INTO hub.github_quota_order (resource, generation, digest, kept_at) VALUES (%s, %s, %s, %s)"
+PAGES_INSERT = (
+    "INSERT INTO hub.github_quota_page (resource, generation, range_id, sort, page, identities)"
+    " SELECT %s, %s, n.range_id, n.sort, n.page, string_to_array(n.listed, ' ')"
+    " FROM unnest(%s::text[], %s::text[], %s::int[], %s::text[]) AS n(range_id, sort, page, listed)"
+)
+"""Slices of a new generation; an identity holds no space."""
+ORDERS_REMOVED = "DELETE FROM hub.github_quota_order WHERE resource = %s AND replaced_at < %s"
+"""The generations no read may hold any more; from then on a page that names one is refused."""
+PAGES_REMOVED = (
+    "DELETE FROM hub.github_quota_page WHERE ctid = ANY(ARRAY(SELECT ctid FROM hub.github_quota_page"
+    " WHERE resource = %s AND generation < (SELECT min(generation) FROM hub.github_quota_order WHERE resource = %s)"
+    " ORDER BY resource, generation, range_id, sort, page LIMIT %s))"
+)
+"""The slices older than every kept generation, at most `SLICES_REMOVED` of them."""
 
 HOURS = (
     "SELECT n.position, floor(extract(epoch FROM h.hour - %s) / %s)::int AS step,"
@@ -187,6 +238,26 @@ MINUTES = (
 )
 """As `HOURS`, from the minutes, each beside its hour; the hub writes no minute."""
 
+SEEN = (
+    "SELECT n.identity, h.hour,"
+    # the hub's own holds, or its word (without a minute the hour's) where no minute has a live one: the whole hour
+    " CASE WHEN h.held > COALESCE(m.held, 0) OR (m.live IS NULL"
+    " AND (h.hub_share_min IS NOT NULL OR (h.limit_live AND m.held IS NULL)))"
+    " THEN h.hour + interval '59 minutes' ELSE m.shown END"
+    " FROM unnest(%s::text[], %s::timestamptz[]) AS n(identity, before)"
+    " JOIN LATERAL (SELECT b.hour, b.limit_live, b.hub_share_min, " + _HELD.format("b") + " AS held"
+    " FROM hub.github_budget_hour b WHERE b.identity = n.identity AND b.resource = %s AND b.hour >= %s"
+    " AND b.hour < n.before AND (b.limit_live OR " + _HELD.format("b") + " > 0) ORDER BY b.hour DESC LIMIT 1) h ON true"
+    " LEFT JOIN LATERAL (SELECT max(c.minute) FILTER (WHERE c.live) AS live,"
+    " max(c.minute) FILTER (WHERE c.live OR c.held > 0) AS shown, sum(c.held) AS held"
+    " FROM (SELECT a.minute, " + _HELD.format("a") + " AS held,"
+    " a.share_min IS NOT NULL OR (a.limit_live IS NULL AND h.limit_live) AS live"
+    " FROM hub.github_budget_count a WHERE a.identity = n.identity AND a.resource = %s"
+    " AND a.minute >= h.hour AND a.minute < h.hour + interval '1 hour') c) m ON true"
+)
+"""Per identity its newest hour before a time with a live word or a held request, and the newest minute in it that a
+range read from the minutes shows (`MINUTES` and `_by_minutes`), null when such a range shows nothing of the hour."""
+
 HELD_BY_HOURS = (
     "SELECT COALESCE(sum(held), 0)::bigint FROM hub.github_held_total"
     " WHERE resource = %(resource)s AND seconds = 3600 AND start >= %(start)s AND start < %(end)s"
@@ -208,20 +279,28 @@ total and its minutes' are written in one transaction, so an hour never has less
 totals for a day, whatever the number of identities."""
 
 KEPT = (
-    "SELECT identity, reset_at, written_at, rate_limit, remaining, free_percent, usable, live, first_reset_at"
-    " FROM hub.github_quota_scarcest WHERE resource = %s"
+    "SELECT s.written_at, p.state, p.ends_at, s.identity, s.rate_limit, s.remaining, s.free_percent, s.usable, s.live,"
+    " s.reset_at FROM hub.github_quota_scarcest s LEFT JOIN LATERAL (SELECT f.state, f.ends_at"
+    " FROM hub.github_quota_phase f WHERE f.resource = s.resource AND (f.ends_at > %s OR f.ends_at IS NULL)"
+    " ORDER BY f.ends_at LIMIT 1) p ON true WHERE s.resource = %s"
 )
+"""The figures of all identities as the last pass kept them, with the state of the moment and its end: the kept one that
+ends first after it."""
 KEPT_UPSERT = (
     "INSERT INTO hub.github_quota_scarcest"
-    " (resource, identity, reset_at, written_at, rate_limit, remaining, free_percent, usable, live, first_reset_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " (resource, identity, reset_at, written_at, rate_limit, remaining, free_percent, usable, live)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (resource) DO UPDATE SET identity = EXCLUDED.identity, reset_at = EXCLUDED.reset_at,"
     " written_at = EXCLUDED.written_at, rate_limit = EXCLUDED.rate_limit, remaining = EXCLUDED.remaining,"
-    " free_percent = EXCLUDED.free_percent, usable = EXCLUDED.usable, live = EXCLUDED.live,"
-    " first_reset_at = EXCLUDED.first_reset_at"
+    " free_percent = EXCLUDED.free_percent, usable = EXCLUDED.usable, live = EXCLUDED.live"
 )
-"""The current figures of all identities, one row, written by every pass: `written_at` tells whether they are kept and
-`first_reset_at` how long they are the current ones."""
+"""The current figures of all identities, one row, written by every pass."""
+PHASES_REMOVED = "DELETE FROM hub.github_quota_phase WHERE resource = %s"
+PHASES_INSERT = (
+    "INSERT INTO hub.github_quota_phase (resource, state, ends_at)"
+    " SELECT %s, n.state, n.ends_at FROM unnest(%s::text[], %s::timestamptz[]) AS n(state, ends_at)"
+)
+"""The states of the kept figures from a pass on, each with its end."""
 KEPT_FOR = timedelta(seconds=view.VALID_FOR_S)
 """How long the figures of a pass stand while no newer one follows: as long as an executor goes by a view."""
 
@@ -298,10 +377,32 @@ class Free:
 
 @dataclass(frozen=True)
 class Kept:
-    """Whether the kept figures are the current ones and when a pass last wrote them (module docstring)."""
+    """Whether the kept figures are the current ones, when a pass last wrote them and until when the state holds (module
+    docstring)."""
 
-    state: Literal["current", "none", "renewing", "behind"]
+    state: State
     as_of: datetime | None
+    until: datetime | None
+
+
+class Gone(Exception):
+    """The generation of the order a page names is no longer kept: the read starts again."""
+
+
+class Cursor(NamedTuple):
+    """The place a page begins at: a generation of the kept order and the number of identities before it."""
+
+    generation: int
+    position: int
+
+    @classmethod
+    def of(cls, text: str) -> Cursor:
+        """The cursor of a `next_after` (`CURSOR_PATTERN`)."""
+        generation, _, position = text.partition(".")
+        return cls(int(generation), int(position))
+
+    def __str__(self) -> str:
+        return f"{self.generation}.{self.position}"
 
 
 @dataclass(frozen=True)
@@ -324,11 +425,12 @@ class Line:
 
 @dataclass(frozen=True)
 class Rows:
-    """Identities in a kept order, `more` while others follow them, and whether that order is the current one."""
+    """Identities in a kept order, `following` the place of the next ones while others follow them, and whether the
+    figures are the current ones."""
 
     kept: Kept
     rows: list[Row]
-    more: bool
+    following: Cursor | None
 
 
 @dataclass(frozen=True)
@@ -348,8 +450,8 @@ class Quota:
     """The free share of all identities, as the job kept it; null unless `overview.kept` is `current`."""
     overview: Rows
     """The first `OVERVIEW` identities of the window, the scarcest first."""
-    next_after: str | None
-    """The last identity of the page while more follow it."""
+    following: Cursor | None
+    """The place of the next page while more identities follow."""
 
     @property
     def times(self) -> list[int]:
@@ -527,110 +629,203 @@ def _held(connection: Any, start: datetime, end: datetime, step: int) -> int:
     return int(row[0])
 
 
+@dataclass(frozen=True)
+class _Member:
+    """An identity as a pass orders it: its place by name, by what is left (`NO_WINDOW` without a live window) and the
+    ranges that show it."""
+
+    identity: str
+    place: str
+    scarcity: float
+    ranges: frozenset[str]
+
+
 def keep_scarcest(connection: Any, now: datetime) -> str | None:
-    """One pass of the job `github_budgets.quota`: the current figure, the name and the place of every identity a window
-    can show (`hub.github_quota_row`), and of all of them together the one with the smallest current share, before its
-    rounding and the first of equal ones, and the free share (`hub.github_quota_scarcest`); returns that identity, none
-    while no identity has a live word."""
-    listed = [(str(row[0]), row[1]) for row in connection.execute(LISTED, (RESOURCE, now - LISTED_FOR)).fetchall()]
+    """One pass of the job `github_budgets.quota`: the current figure and the name of every identity a range shows
+    (`hub.github_quota_row`), of all of them together the one with the smallest current share, before its rounding and
+    the first of equal ones, and the free share (`hub.github_quota_scarcest`), how long these are the current ones
+    (`hub.github_quota_phase`) and the order of the identities (`_keep_order`); returns that identity, none while no
+    identity has a live word."""
+    starts = {range_id: range_window(range_id, now, RANGES)[0] for range_id in RANGES}
     active = _hour(now - timedelta(hours=1))
     current: dict[str, Word] = {}
-    for begun in range(0, len(listed), CHUNK):
-        chunk = listed[begun : begun + CHUNK]
-        live = [identity for identity, last_hour in chunk if last_hour >= active]
+    members: list[_Member] = []
+    after = ""
+    while found := connection.execute(LISTED, (RESOURCE, after, CHUNK)).fetchall():
+        after = str(found[-1][0])
+        chunk = {str(identity): last_hour for identity, last_hour in found if last_hour >= min(starts.values())}
+        if not chunk:
+            continue
+        live = [identity for identity, last_hour in chunk.items() if last_hour >= active]
         words = _now(connection, now, live) if live else {}
         current.update(words)
-        _keep_rows(connection, chunk, words)
-    found = min(current, key=lambda identity: (current[identity].share, identity), default=None)
-    free: tuple[object, ...] = (None,) * 6
-    if found is not None:
+        members += _keep_rows(connection, _shown_in(connection, chunk, starts, now), words)
+    scarcest = min(current, key=lambda identity: (current[identity].share, identity), default=None)
+    free: tuple[object, ...] = (None,) * 5
+    reset: datetime | None = None
+    overdue = now + KEPT_FOR
+    phases: list[tuple[State, datetime | None]] = [("none", overdue)]
+    if scarcest is not None:
+        reset = current[scarcest].reset
         limit = sum(one.limit for one in current.values())
         left = sum(one.left for one in current.values())
-        usable = sum(one.usable for one in current.values())
+        free = (limit, left, percent(left / limit), sum(one.usable for one in current.values()), len(current))
         first = min(one.reset for one in current.values())
-        free = (limit, left, percent(left / limit), usable, len(current), first)
-    reset = None if found is None else current[found].reset
-    connection.execute(KEPT_UPSERT, (RESOURCE, found, reset, now, *free))
+        phases = [("current", first), ("renewing", overdue)] if first < overdue else [("current", overdue)]
+    phases.append(("behind", None))
+    connection.execute(KEPT_UPSERT, (RESOURCE, scarcest, reset, now, *free))
+    connection.execute(PHASES_REMOVED, (RESOURCE,))
+    connection.execute(PHASES_INSERT, (RESOURCE, [state for state, _end in phases], [end for _state, end in phases]))
+    _keep_order(connection, now, members)
+    return scarcest
+
+
+def _shown_in(
+    connection: Any, listed: Mapping[str, datetime], starts: Mapping[str, datetime], now: datetime
+) -> dict[str, frozenset[str]]:
+    """The ranges that show each of `listed`, given with its newest hour: one read from the hours when that hour lies in
+    it, one read from the minutes when the newest minute it would show does."""
+    begun = _hour(min(start for range_id, start in starts.items() if RANGES[range_id][1] < HOUR_S))
+    minutes: dict[str, datetime] = {}
+    # hour by hour back, for the few whose newest hour shows nothing by the minute
+    before = {identity: now + timedelta(hours=1) for identity, last_hour in listed.items() if last_hour >= begun}
+    while before:
+        asked = (list(before), list(before.values()), RESOURCE, begun, RESOURCE)
+        before = {}
+        for identity, hour, minute in connection.execute(SEEN, asked).fetchall():
+            if minute is None:
+                before[str(identity)] = hour
+            else:
+                minutes[str(identity)] = minute
+    found: dict[str, frozenset[str]] = {}
+    for identity, last_hour in listed.items():
+        newest = {True: minutes.get(identity), False: last_hour}
+        shown = {range_id: newest[RANGES[range_id][1] < HOUR_S] for range_id in starts}
+        found[identity] = frozenset(
+            range_id for range_id, at in shown.items() if at is not None and at >= starts[range_id]
+        )
     return found
 
 
-def _keep_rows(connection: Any, listed: Sequence[tuple[str, datetime]], current: Mapping[str, Word]) -> None:
-    """The rows of `listed` as the pass found them."""
-    named = names(connection, [identity for identity, _last_hour in listed])
+def _keep_rows(
+    connection: Any, listed: Mapping[str, frozenset[str]], current: Mapping[str, Word]
+) -> Iterable[_Member]:
+    """The rows of `listed` as the pass found them, and their places in both orders."""
+    named = names(connection, listed)
     rows: list[tuple[object, ...]] = []
-    for identity, last_hour in listed:
+    members: list[_Member] = []
+    for identity, ranges in listed.items():
         name, word = named[identity], current.get(identity)
         window: tuple[object, ...] = (None,) * 4
         if word is not None:
             window = (word.limit, word.remaining, word.percent, word.reset)
-        scarcity = NO_WINDOW if word is None else word.share
-        rows.append((identity, last_hour, name.app, name.account, place(identity, name), *window, scarcity))
+        rows.append((identity, name.app, name.account, *window))
+        members.append(_Member(identity, place(identity, name), NO_WINDOW if word is None else word.share, ranges))
     connection.execute(ROWS_UPSERT, (RESOURCE, *(list(column) for column in zip(*rows, strict=True))))
+    return members
+
+
+def _keep_order(connection: Any, now: datetime, members: Iterable[_Member]) -> None:
+    """The identities of every range in both orders, as a new generation when any of it changed, and the end of the
+    generations no read may hold any more (module docstring)."""
+    listed = list(members)
+    orders: dict[Sort, list[_Member]] = {
+        "scarcest": sorted(listed, key=lambda one: (one.scarcity, one.identity)),
+        "name": sorted(listed, key=lambda one: one.place),
+    }
+    slices: list[tuple[str, str, int, str]] = []
+    for range_id in RANGES:
+        for sort, order in orders.items():
+            shown = [one.identity for one in order if range_id in one.ranges]
+            slices += [
+                (range_id, sort, begun // SLICE, " ".join(shown[begun : begun + SLICE]))
+                for begun in range(0, len(shown), SLICE)
+            ]
+    digest = hashlib.sha256("\n".join(" ".join(map(str, one)) for one in slices).encode()).digest()
+    newest = connection.execute(NEWEST, (RESOURCE,)).fetchone()
+    if newest is None or bytes(newest[1]) != digest:
+        # by the clock, so a hub restored without these tables names no generation a second time
+        generation = int(now.timestamp() * 1000)
+        if newest is not None:
+            generation = max(generation, int(newest[0]) + 1)
+            connection.execute(REPLACED, (now, RESOURCE, newest[0]))
+        connection.execute(ORDER_INSERT, (RESOURCE, generation, digest, now))
+        for begun in range(0, len(slices), SLICES):
+            columns = zip(*slices[begun : begun + SLICES], strict=True)
+            connection.execute(PAGES_INSERT, (RESOURCE, generation, *(list(column) for column in columns)))
+    if connection.execute(ORDERS_REMOVED, (RESOURCE, now - GENERATION_KEPT)).rowcount:
+        while connection.execute(PAGES_REMOVED, (RESOURCE, RESOURCE, SLICES_REMOVED)).rowcount == SLICES_REMOVED:
+            pass
 
 
 def _kept(connection: Any, now: datetime) -> tuple[Kept, str | None, Free | None]:
-    """Whether the kept figures are the current ones and, only then, the scarcest identity and the free share (module
-    docstring)."""
-    row = connection.execute(KEPT, (RESOURCE,)).fetchone()
+    """The state of the kept figures as the job kept it and, only while they are the current ones, the scarcest identity
+    and the free share (module docstring)."""
+    row = connection.execute(KEPT, (now, RESOURCE)).fetchone()
     if row is None:
-        return Kept("behind", None), None, None
-    identity, reset, written, limit, remaining, share, usable, live, first = row
-    if now - written > KEPT_FOR:
-        return Kept("behind", written), None, None
-    if identity is None:
-        return Kept("none", written), None, None
-    if live is None or first is None or first <= now:
-        return Kept("renewing", written), None, None
-    free = Free(int(limit), int(remaining), float(share), int(usable), int(live), reset)
-    return Kept("current", written), str(identity), free
+        return Kept("behind", None, None), None, None
+    written, state, until, identity, limit, remaining, share, usable, live, reset = row
+    kept = Kept("behind" if state is None else state, written, until)  # none kept: no pass of this hub yet
+    if state != "current":
+        return kept, None, None
+    return kept, str(identity), Free(int(limit), int(remaining), float(share), int(usable), int(live), reset)
 
 
-def _row(found: Sequence[Any], now: datetime) -> Row:
+def _generation(connection: Any, at: Cursor | None) -> Cursor | None:
+    """The place a page begins at: `at`, or the start of the newest generation, None before the first pass. Raises
+    `Gone` for a generation that is no longer kept."""
+    if at is None:
+        newest = connection.execute(NEWEST, (RESOURCE,)).fetchone()
+        return None if newest is None else Cursor(int(newest[0]), 0)
+    if connection.execute(PINNED, (RESOURCE, at.generation)).fetchone() is None:
+        raise Gone
+    return at
+
+
+def _row(found: Sequence[Any]) -> Row:
     identity, app, account, limit, remaining, share, reset = found
-    live = None if reset is None or reset <= now else Now(int(limit), int(remaining), float(share), reset)
+    live = None if reset is None else Now(int(limit), int(remaining), float(share), reset)
     return Row(str(identity), Name(str(identity).partition(":")[0], app, account), live)
 
 
 def _page(
-    connection: Any, now: datetime, start: datetime, sort: Sort, after: str | None, *, count: int
-) -> tuple[list[Row], bool] | None:
-    """At most `count` kept rows of the window from `start` on in the order `sort` after `after`, and whether more
-    follow; None when the hub knows no such identity."""
-    at_place, scarcity, identity = "", -1.0, ""
-    if after is not None:
-        found = connection.execute(PLACE, (RESOURCE, after)).fetchone()
-        if found is None:
-            return None
-        (at_place, scarcity), identity = found, after
-    first = _hour(start)
-    if sort == "name":
-        rows = connection.execute(BY_NAME, (RESOURCE, at_place, first, count + 1)).fetchall()
-    else:
-        rows = connection.execute(BY_SCARCITY, (RESOURCE, scarcity, identity, first, count + 1)).fetchall()
-    return [_row(row, now) for row in rows[:count]], len(rows) > count
+    connection: Any, now: datetime, at: Cursor | None, order: tuple[str, Sort], count: int
+) -> tuple[list[Row], Cursor | None]:
+    """At most `count` rows of the range in the kept order (`order`: both) from `at` on, and the place of the next ones
+    while more follow."""
+    if at is None:
+        return [], None
+    first, end = at.position // SLICE, at.position + count
+    slices = connection.execute(PAGES, (RESOURCE, at.generation, *order, first, end // SLICE)).fetchall()
+    listed = [identity for row in slices for identity in row[0]][at.position - first * SLICE :]
+    if not listed:
+        return [], None
+    rows = connection.execute(FIGURES, (listed[:count], RESOURCE, now)).fetchall()
+    return [_row(row) for row in rows], Cursor(at.generation, end) if len(listed) > count else None
 
 
-def identities(connection: Any, range_id: str, now: datetime, sort: Sort, after: str | None = None) -> Rows | None:
-    """A page of all identities of the range as the job kept them (module docstring); None for an unknown `after`."""
-    kept, _scarcest, _free = _kept(connection, now)  # before the rows: a pass in between shows on the next page
-    found = _page(connection, now, range_window(range_id, now, RANGES)[0], sort, after, count=ROWS)
-    return None if found is None else Rows(kept, *found)
+def identities(connection: Any, range_id: str, now: datetime, sort: Sort, at: Cursor | None = None) -> Rows:
+    """A page of all identities of the range as the job kept them (module docstring); raises `Gone`."""
+    kept, _scarcest, _free = _kept(connection, now)
+    return Rows(kept, *_page(connection, now, _generation(connection, at), (range_id, sort), ROWS))
 
 
 def read(
-    connection: Any, found_window: tuple[datetime, datetime, int], now: datetime, after: str | None = None
-) -> Quota | None:
-    """A page of the quota in the window: the identities after `after` with a word of GitHub or a held request in it,
-    and the kept figures of all of them (module docstring); None for an unknown `after`."""
+    connection: Any,
+    range_id: str,
+    found_window: tuple[datetime, datetime, int],
+    now: datetime,
+    at: Cursor | None = None,
+) -> Quota:
+    """A page of the quota in the window of the range: the identities from `at` on that the range shows, and the kept
+    figures of all of them (module docstring); raises `Gone`."""
     start, end, step = found_window
     kept, scarcest, free = _kept(connection, now)
-    listed = _page(connection, now, start, "name", after, count=PAGE)
-    if listed is None:
-        return None
-    rows, more = listed
+    begins = _generation(connection, at)
+    rows, following = _page(connection, now, begins, (range_id, "name"), PAGE)
     held = _held(connection, start, end, step)
-    scarce = _page(connection, now, start, "scarcest", None, count=OVERVIEW)
-    overview = Rows(kept, *(scarce or ([], False)))
+    whole = None if begins is None else Cursor(begins.generation, 0)
+    overview = Rows(kept, *_page(connection, now, whole, (range_id, "scarcest"), OVERVIEW))
     on_page = [row.identity for row in rows]
     if not on_page:
         found: dict[str, _Steps] = {}
@@ -641,9 +836,8 @@ def read(
     count = int((end - start).total_seconds()) // step
     lines = []
     for row in rows:
-        steps = found.get(row.identity)
-        if steps is None or not (steps.shares or steps.held_sum):
-            continue
+        # one whose last value left the window since the pass keeps its line, as it keeps its row, until the next pass
+        steps = found.get(row.identity, _Steps())
         values = [percent(steps.shares[index]) if index in steps.shares else None for index in range(count)]
         lines.append(Line(row, steps.held_sum, values))
-    return Quota(start, end, step, lines, held, scarcest, free, overview, on_page[-1] if more else None)
+    return Quota(start, end, step, lines, held, scarcest, free, overview, following)

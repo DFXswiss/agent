@@ -1301,14 +1301,20 @@ const quotaOf = (
   lines: readonly Record<string, unknown>[],
   scarcest: string | null,
   held = 1234,
-  { rows = lines, state = scarcest === null ? 'none' : 'current', asOf = iso(NOW - 5000) as string | null } = {},
+  {
+    rows = lines,
+    state = scarcest === null ? 'none' : 'current',
+    asOf = iso(NOW - 5000) as string | null,
+    until = iso(NOW + 55_000),
+  } = {},
 ) => ({
   to: new Date(NOW + 300_000).toISOString(),
   times: [NOW / 1000 - 300, NOW / 1000],
   lines,
   scarcest,
   free: state === 'current' ? FREE_QUOTA : null,
-  kept: { state, as_of: asOf },
+  // the hub's clock runs with the browser's here
+  kept: { state, as_of: asOf, valid_until: state === 'behind' ? null : until, read_at: iso(Date.now()) },
   overview: {
     identities: rows
       .slice(0, 10)
@@ -1461,6 +1467,61 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
     expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^34.9% free$/);
     expect(t.client.of(QUOTA)).toHaveLength(reads + 1);
     // once they are the current ones, the next read is the one of every minute
+    expect(timeouts.mock.calls.filter(([, delay]) => delay === RENEW_MS)).toHaveLength(1);
+    timeouts.mockRestore();
+  });
+
+  it('takes the figure away at the moment the hub names as its end and reads again at once', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    const timeouts = vi.spyOn(globalThis, 'setTimeout');
+    /** Runs what the page set for `delay` from its last read, at `at` on the mounted clock. */
+    const elapse = async (delay: number, at: number) => {
+      const due = timeouts.mock.calls.filter(([, wait]) => wait === delay);
+      expect(due).toHaveLength(1);
+      vi.setSystemTime(at);
+      await act(async () => (due[0]![0] as () => void)());
+    };
+    let until = NOW + 30_007;
+    let held: Promise<void> | null = null;
+    let release: () => void = () => undefined;
+    t.client.on(QUOTA, async () => {
+      await held;
+      return quotaOf([EMPTY_INSTALLATION], 'installation:31', 0, { until: iso(until) });
+    });
+    start(t);
+    await screen.findByTestId('subscriptions.github.free');
+    const reads = t.client.of(QUOTA).length;
+    // five seconds ahead of it: no pass has renewed the figure, so it keeps its end
+    await elapse(25_007, NOW + 25_009);
+    await waitFor(() => expect(timeouts.mock.calls.some(([, wait]) => wait === 4_998)).toBe(true));
+    expect(t.client.of(QUOTA)).toHaveLength(reads + 1);
+    expect(screen.getByTestId('subscriptions.github.free')).toBeInTheDocument();
+    held = new Promise<void>((done) => (release = done));
+    await elapse(4_998, until);
+    // gone before the hub has answered, with the reason in words
+    expect(screen.queryByTestId('subscriptions.github.free')).toBeNull();
+    expect(screen.getByTestId('subscriptions.github.outdated')).toHaveAttribute('data-state', 'renewing');
+    expect(t.client.of(QUOTA)).toHaveLength(reads + 2);
+    until = NOW + 90_000;
+    await act(async () => release());
+    expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^34.9% free$/);
+    expect(screen.queryByTestId('subscriptions.github.outdated')).toBeNull();
+    timeouts.mockRestore();
+  });
+
+  it('shows no figure whose end came while it was read, and reads again seconds later', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    const timeouts = vi.spyOn(globalThis, 'setTimeout');
+    t.client.on(QUOTA, () => {
+      const answer = quotaOf([EMPTY_INSTALLATION], 'installation:31', 0, { until: iso(NOW + 1_000) });
+      vi.setSystemTime(NOW + 2_000);
+      return answer;
+    });
+    start(t);
+    expect(await screen.findByTestId('subscriptions.github.outdated')).toHaveAttribute('data-state', 'renewing');
+    expect(screen.queryByTestId('subscriptions.github.free')).toBeNull();
     expect(timeouts.mock.calls.filter(([, delay]) => delay === RENEW_MS)).toHaveLength(1);
     timeouts.mockRestore();
   });

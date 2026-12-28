@@ -101,14 +101,14 @@
       }
     },
     "next_after": {
-      "description": "The `after` of the next page; null on the last one.",
+      "description": "The `after` of the next page: the kept order this read is of and the place in it; null on the last page.",
       "anyOf": [
         {
           "type": "null"
         },
         {
           "type": "string",
-          "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+          "pattern": "^[0-9]{1,16}[.][0-9]{1,9}$"
         }
       ]
     }
@@ -308,11 +308,28 @@
               "$ref": "../common.json#/$defs/time"
             }
           ]
+        },
+        "valid_until": {
+          "description": "When `state` stops being the one that applies, as the hub keeps it: for `current` the first end of a window the figures count, or the time the next pass is overdue when that is earlier; null exactly for `behind`, which only a pass ends.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "../common.json#/$defs/time"
+            }
+          ]
+        },
+        "read_at": {
+          "description": "The hub's clock at this answer, so a client knows how long `valid_until` is away whatever its own clock says.",
+          "$ref": "../common.json#/$defs/time"
         }
       },
       "required": [
         "state",
-        "as_of"
+        "as_of",
+        "valid_until",
+        "read_at"
       ],
       "additionalProperties": false
     },

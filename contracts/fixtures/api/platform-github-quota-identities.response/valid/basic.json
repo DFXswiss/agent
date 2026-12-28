@@ -4,7 +4,9 @@
   "resource": "core",
   "kept": {
     "state": "current",
-    "as_of": "2026-12-27T09:59:58.000Z"
+    "as_of": "2026-12-27T09:59:58.000Z",
+    "valid_until": "2026-12-27T10:00:58.000Z",
+    "read_at": "2026-12-27T10:00:03.000Z"
   },
   "identities": [
     {
@@ -27,5 +29,5 @@
       "now": null
     }
   ],
-  "next_after": "account:7"
+  "next_after": "1798365598000.100"
 }

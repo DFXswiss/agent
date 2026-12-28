@@ -56,6 +56,8 @@ export interface Kept {
   readonly state: KeptState;
   /** When the hub last worked the figures out (Unix ms); null while it never did. */
   readonly asOf: number | null;
+  /** When `state` stops being the one that applies, on this browser's clock (Unix ms); null exactly for `behind`. */
+  readonly until: number | null;
 }
 
 export interface GitHubQuota {
@@ -113,12 +115,17 @@ function freeOf(value: unknown): FreeQuota | null {
   return isCount(usable) && isCount(live) && live > 0 && usable <= live ? { ...now, usable, live } : malformed();
 }
 
-function keptOf(value: unknown): Kept {
+/** The hub's word on its kept figures. How long it holds is the hub's `valid_until` seen from its own clock at the answer,
+ *  counted here from `askedAt`, before the request went out: so it never holds too long, whatever this clock says. */
+function keptOf(value: unknown, askedAt: number): Kept {
   if (!isRecord(value) || !(KEPT_STATES as readonly unknown[]).includes(value.state)) return malformed();
   const state = value.state as KeptState;
-  // only a job that never ran has no time
-  if (value.as_of === null && state === 'behind') return { state, asOf: null };
-  return { state, asOf: timeOf(value.as_of) };
+  const readAt = timeOf(value.read_at);
+  // only a pass of the job ends "behind", and only a job that never ran has no time
+  if (state === 'behind' && value.valid_until === null)
+    return { state, asOf: value.as_of === null ? null : timeOf(value.as_of), until: null };
+  if (state === 'behind') return malformed();
+  return { state, asOf: timeOf(value.as_of), until: askedAt + timeOf(value.valid_until) - readAt };
 }
 
 function identityOf(value: unknown): QuotaIdentity {
@@ -146,8 +153,8 @@ function lineOf(value: unknown, steps: number): QuotaLine {
   return { ...identity, values: values as (number | null)[] };
 }
 
-/** One page of the hub's answer; a malformed one is `unavailable`. */
-export function parseGitHubQuota(body: unknown): QuotaPage {
+/** One page of the hub's answer to a request of `askedAt` (Unix ms); a malformed one is `unavailable`. */
+export function parseGitHubQuota(body: unknown, askedAt: number): QuotaPage {
   if (
     !isRecord(body) ||
     typeof body.to !== 'string' ||
@@ -163,27 +170,52 @@ export function parseGitHubQuota(body: unknown): QuotaPage {
     return malformed();
   const times = body.times as number[];
   const lines = body.lines.map((line: unknown) => lineOf(line, times.length));
-  const [kept, free] = [keptOf(body.kept), freeOf(body.free)];
+  const [kept, free] = [keptOf(body.kept, askedAt), freeOf(body.free)];
   // a figure stands beside "current" alone: no other state has one, and this one always has
   if ((free !== null) !== (kept.state === 'current')) return malformed();
   const overview = { identities: body.overview.identities.map(rowOf), more: body.overview.more };
   return { times, lines, kept, free, held: body.held, overview, to: body.to, after: body.next_after };
 }
 
-/** One page of the full list; a malformed one is `unavailable`. */
-export function parseQuotaIdentities(body: unknown): QuotaIdentities & { readonly after: string | null } {
+/** One page of the full list, asked for at `askedAt`; a malformed one is `unavailable`. */
+export function parseQuotaIdentities(
+  body: unknown,
+  askedAt: number,
+): QuotaIdentities & { readonly after: string | null } {
   if (!isRecord(body) || !Array.isArray(body.identities) || !isName(body.next_after)) return malformed();
-  return { kept: keptOf(body.kept), identities: body.identities.map(rowOf), after: body.next_after };
+  return { kept: keptOf(body.kept, askedAt), identities: body.identities.map(rowOf), after: body.next_after };
 }
 
-/** Every page from `first` on, each asked for by the one before it. */
+/** How often a read begins: once more when the hub no longer keeps the order its first page was of. */
+const READS = 2;
+
+/** Every page from `first` on, each asked for by the one before it. `after` names the hub's order of the first page, so
+ *  all of them are of that one, whatever the hub works out meanwhile; it answers `conflict` once that order is gone. */
 async function everyPage<T extends { readonly after: string | null }>(
   context: RequestsContext,
-  parse: (body: unknown) => T,
+  parse: (body: unknown, askedAt: number) => T,
   first: string,
   following: (after: string, first: T) => string,
 ): Promise<readonly [T, ...T[]]> {
-  const read = async (target: string) => parse(await context.client.request('GET', target));
+  for (let begun = 1; ; begun += 1) {
+    try {
+      return await pagesOnce(context, parse, first, following);
+    } catch (failure) {
+      if (begun === READS || !(failure instanceof HubError) || failure.code !== 'conflict') throw failure;
+    }
+  }
+}
+
+async function pagesOnce<T extends { readonly after: string | null }>(
+  context: RequestsContext,
+  parse: (body: unknown, askedAt: number) => T,
+  first: string,
+  following: (after: string, first: T) => string,
+): Promise<readonly [T, ...T[]]> {
+  const read = async (target: string) => {
+    const askedAt = Date.now();
+    return parse(await context.client.request('GET', target), askedAt);
+  };
   const pages: [T, ...T[]] = [await read(first)];
   for (let after = pages[0].after; after !== null;) {
     const page = await read(following(after, pages[0]));
@@ -210,31 +242,22 @@ export async function loadGitHubQuota(context: RequestsContext, range: string): 
   return { times, lines: pages.flatMap((page) => page.lines), kept, free, held, overview };
 }
 
-/** How often the full list is read from its start when the hub works its order out anew between two pages, which it does
- *  every ten seconds. */
-const READS = 3;
-
-/** Every identity of the period in the order `sort`, as the hub gives it. The pages are of one order: a later one of
- *  another pass of the hub starts the read again. */
+/** Every identity of the period in the order `sort`, as the hub gives it, with the first page's word on the figures. */
 export async function loadQuotaIdentities(
   context: RequestsContext,
   range: string,
   sort: QuotaSort,
 ): Promise<QuotaIdentities> {
   const target = `/v1/platform/github-quota/identities?range=${encodeURIComponent(range)}&sort=${sort}`;
-  for (let read = 0; read < READS; read += 1) {
-    const pages = await everyPage(
-      context,
-      parseQuotaIdentities,
-      target,
-      (after) => `${target}&after=${encodeURIComponent(after)}`,
-    );
-    const { kept } = pages[0];
-    const identities = pages.flatMap((page) => page.identities);
-    const once = new Set(identities.map(({ identity }) => identity)).size === identities.length;
-    if (once && pages.every((page) => page.kept.asOf === kept.asOf)) return { kept, identities };
-  }
-  return malformed();
+  const pages = await everyPage(
+    context,
+    parseQuotaIdentities,
+    target,
+    (after) => `${target}&after=${encodeURIComponent(after)}`,
+  );
+  const identities = pages.flatMap((page) => page.identities);
+  if (new Set(identities.map(({ identity }) => identity)).size !== identities.length) return malformed();
+  return { kept: pages[0].kept, identities };
 }
 
 /** The chart data: one series per identity, in the hub's order. */

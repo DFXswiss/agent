@@ -816,10 +816,13 @@ github_hub_word: metrics | identity:code resource:code rate_limit:number remaini
 github_limit_change: metrics | identity:code resource:code at:time rate_limit:number
 github_owner_word: webhooks | device_id:uuid owner:code open_changes:number received_at:time
 github_quota_identity: metrics | resource:code identity:code last_hour:time
-github_quota_row: metrics | resource:code identity:code last_hour:time app:code account:code place:code
-  rate_limit:number remaining:number free_percent:number reset_at:time scarcity:number
+github_quota_order: metrics | resource:code generation:number digest:bytes kept_at:time replaced_at:time
+github_quota_page: metrics | resource:code generation:number range_id:code sort:code page:number identities:codes
+github_quota_phase: metrics | resource:code state:code ends_at:time
+github_quota_row: metrics | resource:code identity:code app:code account:code rate_limit:number remaining:number
+  free_percent:number reset_at:time
 github_quota_scarcest: metrics | resource:code identity:code reset_at:time written_at:time rate_limit:number
-  remaining:number free_percent:number usable:number live:number first_reset_at:time
+  remaining:number free_percent:number usable:number live:number
 github_quota_wait: metrics | identity:code resource:code lane:code waits:number longest_s:number first_at:time
   last_at:time
 github_task_hour: metrics | identity:code resource:code hour:time task_id:uuid calls:number

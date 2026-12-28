@@ -9,7 +9,7 @@
 // place of the figure (`QuotaNote`), never a share and never that nothing runs. A quota that is used up is a line on
 // the ground of the axis and "0 %" in its row; a step without a word of GitHub is a gap, an identity without a live
 // window says so in words. Only for platform admins, whose right the hub's route asks for: nobody else sees it or asks
-// for it. Read with the page, when the period changes and every `REFRESH_MS`; loading, a failure with "Reload" and the
+// for it. Read with the page, when the period changes, every `REFRESH_MS` and when the hub's figures end; loading, a failure with "Reload" and the
 // empty state as the token use shows them.
 import '../../core/i18n/lazy/monitoring';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
@@ -58,10 +58,14 @@ export const QUOTA_PALETTE: readonly SeriesToken[] = [
 
 /** How soon figures the hub is about to work out anew are read again: its job runs every ten seconds. */
 export const RENEW_MS = 10_000;
+/** How long before the hub's figures stop being the current ones they are read again: a pass of its job has mostly
+ *  renewed them by then, so the figure stays in its place. */
+export const AHEAD_MS = 5_000;
 
 /** What `load` reads, at once and every `REFRESH_MS` while `on` (the reader is a platform admin), sooner while the hub
- *  works its figures out anew. `load` is a stable function; its answer stands under `range`, so the list stays while only
- *  its order changes and another period never shows the figures of this one. */
+ *  works its figures out anew. At the moment the hub names as their end (`kept.until`) they are no longer the current
+ *  ones: the figure goes at once and is read again. `load` is a stable function; its answer stands under `range`, so the
+ *  list stays while only its order changes and another period never shows the figures of this one. */
 function useQuotaRead<T extends { readonly kept: Kept }>(on: boolean, range: string, load: () => Promise<T>) {
   const [found, setFound] = useState<{ readonly range: string; readonly answer: T } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,17 +74,42 @@ function useQuotaRead<T extends { readonly kept: Kept }>(on: boolean, range: str
     if (!on) return;
     let live = true;
     let soon: ReturnType<typeof setTimeout> | undefined;
+    let end: ReturnType<typeof setTimeout> | undefined;
+    const settle = () => {
+      clearTimeout(soon);
+      clearTimeout(end);
+    };
+    const readIn = (delay: number) => {
+      soon = setTimeout(() => void read(), delay);
+    };
+    /** The answer without its word that the figures are the current ones: their end has come. */
+    const outdate = (answer: T) =>
+      setFound({ range, answer: { ...answer, kept: { ...answer.kept, state: 'renewing' } } });
     const read = () =>
       load().then(
         (answer) => {
           if (!live) return;
+          settle();
           setFound({ range, answer });
           setError(null);
-          clearTimeout(soon);
-          if (answer.kept.state === 'renewing') soon = setTimeout(() => void read(), RENEW_MS);
+          const { state, until } = answer.kept;
+          const left = until === null ? null : until - Date.now();
+          if (state === 'renewing') readIn(RENEW_MS);
+          else if (left !== null && left <= 0) {
+            // it ended while its pages were read
+            outdate(answer);
+            readIn(RENEW_MS);
+          } else if (left !== null) {
+            if (left > AHEAD_MS) readIn(left - AHEAD_MS);
+            end = setTimeout(() => {
+              outdate(answer);
+              void read();
+            }, left);
+          }
         },
         (failure: unknown) => {
           if (!live) return;
+          settle();
           // figures of an earlier read never stand as the current ones, above all not after the right is gone
           setFound(null);
           setError(requestErrorCode(failure));
@@ -91,7 +120,7 @@ function useQuotaRead<T extends { readonly kept: Kept }>(on: boolean, range: str
     return () => {
       live = false;
       clearInterval(timer);
-      clearTimeout(soon);
+      settle();
     };
   }, [on, range, load, round]);
   const reload = useCallback(() => {
@@ -183,7 +212,7 @@ function Figures({ quota: { free, held, kept } }: { readonly quota: GitHubQuota 
   const { t, locale, percent } = useTexts();
   return (
     <div className={FREE_ROW} data-testid="subscriptions.github.summary">
-      {free !== null ? (
+      {free !== null && kept.state === 'current' ? (
         <>
           <FreeShare
             text={t('subscriptions.github.now', { percent: percent(free.percent) })}

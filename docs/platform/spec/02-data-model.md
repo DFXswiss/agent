@@ -2174,17 +2174,29 @@ The backup exports none of them: a restored hub projects its audit again.
     The trigger `github_budget_hour_kept` adds what a statement changes in the holds of `github_budget_hour`, the fold adds those of a report to the minute of its receipt in the same transaction (`store.HELD_UPSERT`); not exported
 - Table: `github_quota_identity`
   - Columns: (`resource`, `identity`) PK, `last_hour`
-  - Notes: each identity's newest hour with a live word or a held request, moved forward by the trigger `github_budget_hour_kept` alone (the writer only reads it; class `cursor`, same migration): a page of the quota chart lists its identities from it; not exported
+  - Notes: each identity's newest hour with a live word or a held request, moved forward by the trigger `github_budget_hour_kept` alone (the writer only reads it; class `cursor`, same migration): the job `github_budgets.quota` goes through it in chunks to find the identities each period shows, no request reads it; not exported
 - Table: `github_quota_row`
-  - Columns: (`resource`, `identity`) PK, `last_hour`, `app`, `account` NULL, `place`, `rate_limit`, `remaining` integer NULL, `free_percent` double precision NULL, `reset_at` NULL, `scarcity` double precision; indexes (`resource`, `scarcity`, `identity`) and (`resource`, `place`)
-  - Notes: each identity's current figure, name and place in both orders of the quota's rows, computed from the kept words by the job `github_budgets.quota` every ten seconds and written where it changed (`quota.keep_scarcest`; class `3c`; ADR-1914, hub migration `20261228173500_github_quota_rows`); not exported.
-    `scarcity` is the share left before its rounding (0 to 1), and 2 without a live window, whose four figures are then NULL; `place` is the kind, the account, the App and the identity, compared byte by byte.
-    So a request reads the rows of its page by an index and computes neither a figure nor an order
+  - Columns: (`resource`, `identity`) PK, `app`, `account` NULL, `rate_limit`, `remaining` integer NULL, `free_percent` double precision NULL, `reset_at` NULL
+  - Notes: each identity's current figure and name, computed from the kept words by the job `github_budgets.quota` every ten seconds and written where it changed (`quota.keep_scarcest`; class `3c`; ADR-1914, hub migration `20261228173500_github_quota_rows`); the four figures are NULL without a live window; not exported.
+    A request reads the rows of its page by the key and computes neither a figure nor an order
+- Table: `github_quota_order`
+  - Columns: (`resource`, `generation` bigint) PK, `digest` bytea (32 bytes), `kept_at`, `replaced_at` NULL
+  - Notes: the generations of the order of the identities, one written by the same job only when an identity joined, left or moved in one of its lists (`digest` is the SHA-256 of all of them; `quota._keep_order`; class `3c`, same migration); `replaced_at` is NULL for the newest; not exported.
+    A replaced generation stays for five minutes (`quota.GENERATION_KEPT`) for the reads that began with it, then the job deletes it and its pages, those in statements of at most 500 rows
+- Table: `github_quota_page`
+  - Columns: (`resource`, `generation`, `range_id`, `sort` CHECK in (`scarcest`, `name`), `page`) PK, `identities` text[]
+  - Notes: the identities each period (`range_id`) of the quota chart shows, exactly those with a value or a held request in it, in both orders, 100 per row (`quota.SLICE`; class `3c`, same migration); not exported.
+    `scarcest` orders by the share left before its rounding, then by the identity, those without a live window last; `name` by the kind, the account, the App and the identity, compared byte by byte.
+    A page of a request is a place in one generation, so it reads two rows at most by the key
+- Table: `github_quota_phase`
+  - Columns: (`resource`, `state` CHECK in (`current`, `none`, `renewing`, `behind`)) PK, `ends_at` (NULL exactly for `behind`)
+  - Notes: what the figures of `github_quota_scarcest` are from the pass on, each state until its end, replaced by every pass (class `3c`, same migration): `current` until the first window they count ends, `renewing` until a pass is overdue (60 seconds), then `behind`; `none` in place of the first two while no identity has a live window; not exported.
+    A request selects the state that ends first after its moment and works none out
 - Table: `github_quota_scarcest`
-  - Columns: `resource` PK, `identity` NULL, `reset_at` NULL, `written_at`, `rate_limit`, `remaining` bigint NULL, `free_percent` double precision NULL, `usable`, `live` integer NULL, `first_reset_at` NULL
+  - Columns: `resource` PK, `identity` NULL, `reset_at` NULL, `written_at`, `rate_limit`, `remaining` bigint NULL, `free_percent` double precision NULL, `usable`, `live` integer NULL
   - Notes: the identity with the smallest current share of the quota left and the reset of its window, computed from the kept words by the job `github_budgets.quota` every ten seconds (`quota.keep_scarcest`; class `3c`, same migration); both NULL while no identity has a live word; not exported.
     Beside them the free share of all identities with a live word together: the sums of their limits and of what is left, its percentage, and how many are usable of how many (hub migration `20261228161000_github_quota_free`); all five NULL while none has one, or in a row from before that migration.
-    `first_reset_at` is the earliest reset of the windows they count (hub migration `20261228173500_github_quota_rows`): from then on the figures are no longer the current ones
+    How long they are the current ones is in `github_quota_phase`
 - Table: `github_budget_hour`
   - Columns: (`identity`, `resource`, `hour`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*` bigint, `longest_*` (per lane `write`, `read`, `background`), `limit_live` boolean, `share_min`, `hub_share_min` double precision NULL (0 to 1); index (`hour`)
   - Notes: the executors' reports and the passes of the hub's own meter (`hub_meter`, ADR-1914 section 2a) added up per hour as `github_budget_count` per minute (class `additive`; ADR-1914, hub migration `20261221151506_github_capacity`, starts empty); the capacity view `GET /v1/platform/github-capacity`; not exported.
@@ -3464,7 +3476,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)
-  - Tables (ADR-1914): `github_quota_row`, `github_quota_scarcest` (computed anew every ten seconds by the job `github_budgets.quota` from the kept words of GitHub, `github_budget_word` and `github_hub_word`)
+  - Tables (ADR-1914): `github_quota_row`, `github_quota_order`, `github_quota_page`, `github_quota_phase`, `github_quota_scarcest` (computed anew every ten seconds by the job `github_budgets.quota` from the kept words of GitHub, `github_budget_word` and `github_hub_word`, and the kept hours and minutes)
   - Tables (ADR-108 section 1b): `task_count`, `task_count_closed`, `task_count_key`, `task_count_wg`, `task_count_job`, `task_count_by`, `task_count_by_closed` (counted again by the job `tasks.counts` from `task` and `task_attention`)
   - Tables (ADR-1010 §4a): `cost_day_delta`, `cost_day`, `cost_day_task`, `cost_day_task_hours`, `cost_day_session`, `cost_day_model`, `cost_day_task_model`, `cost_day_org` (summed again by the job `costs.days` from `cost_hour`)
   - Tables ([pull request records](../pull-request-records.md), section "Releases"): `release_todos_due` (the open request of a repository's count, overwritten by every request; the count is in `core_pull.contained_open_todos`, whose changes `core_pull` keeps)

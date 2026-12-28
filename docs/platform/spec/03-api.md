@@ -5552,7 +5552,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     `outcomes` counts `counted` (asked GitHub, cost the quota) and `not_modified`, `cached`, `fresh`, `coalesced`, `batched` (no request of the quota); `saved` is all but `counted`; `untasked` the counted requests of no task.
     `background_share` is the background lane's share of the hour's counted requests (`hub.github_budget_hour`: the executors' and the hub's own clients', ADR-1914 section 2a); endpoints and callers name the requests of both, the hub's callers beginning with `hub.`, and tasks the executors' only.
     Defaults: `resource` `core`, `hours` 24, `top` 10; another value is `400 request_invalid` (read resource `platform.github_capacity_breakdown`; the agent tool's `github capacity --identity <id>` prints it)
-- Method and path: `GET /v1/platform/github-quota?range=<1h|5h|24h|7d|30d|90d>&after=<identity>&to=<time>` **(new, the owner's order of 2026-12-27)**
+- Method and path: `GET /v1/platform/github-quota?range=<1h|5h|24h|7d|30d|90d>&after=<next_after>&to=<time>` **(new, the owner's order of 2026-12-27)**
   - Auth, right: browser, `platform:admin`
   - Answer: `{range, from, to, step, resource, held, scarcest, free, kept, overview, times, lines:[{identity, kind, app, account, now, held, values}], next_after}`: the share of the hourly `core` quota left over time, one line per GitHub identity with a report in the window (`agent_hub.github_budgets.quota`, read resource `platform.github_quota`).
     `values` is the lowest share left in each step of `times`, in percent; null in a step without a live word of GitHub, and 0 only when nothing was left (a smaller share than 0.1 % reads as 0.1).
@@ -5563,23 +5563,31 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     `free` is `{limit, remaining, percent, usable, live, reset_at}` of all identities with a live word together, or null unless `kept.state` is `current`.
     `limit` and `remaining` are the sums over those identities, `percent` the free share of them (rounded as `values`), `live` their number and `reset_at` the reset of the scarcest one.
     `usable` counts those with something left and not below the floor under which a read is held (`view.floors`).
-    `kept` is `{state, as_of}`: whether these kept figures are the current ones, and the time of the job's last pass (null while there was none).
+    `kept` is `{state, as_of, valid_until, read_at}`: whether these kept figures are the current ones, and the time of the job's last pass (null while there was none).
     `current`: a pass of the last 60 seconds found live windows and none has ended since; `none`: such a pass found no identity with a live window; `renewing`: a window the figures count ended since, and the next pass within ten seconds works them out again; `behind`: no pass for 60 seconds.
+    The job keeps each state with its end (`hub.github_quota_phase`) and the request selects the one of its moment.
+    `valid_until` is that end, null for `behind`, and `read_at` the hub's clock at the answer: from `valid_until` on a client shows `free` no longer and reads again.
     `overview` is `{identities:[{identity, kind, app, account, now}], more}`: the first ten identities of the window, the smallest share left first, of equal ones by the identity, those without a live window last, and whether more follow.
-    A page has at most 16 identities in their order by name (installations, Apps, accounts, tokens), those with a live word or a held request in the window; `next_after` is the `after` of the next page and null on the last one, so none is left out.
+    A page has at most 16 identities in their order by name (installations, Apps, accounts, tokens), those with a value or a held request in the window; `next_after` is the `after` of the next page and null on the last one, so none is left out.
+    The same identities are in `overview` and in the full list below: the job keeps per period which ones it shows and both orders (`hub.github_quota_order`, `hub.github_quota_page`), as of its last pass within ten seconds.
+    It writes a new generation of them only when an identity joined, left or moved, and `next_after` names the generation of the first page and the place in it, so every page of a read is of one order, however long the read takes and whatever is renamed or moves meanwhile.
+    A replaced generation is kept for five minutes; a page of one that is gone is `409 conflict`, and the client reads from the first page again.
     `held`, `scarcest`, `free`, `kept` and `overview` are those of all identities on every page, so a client sorts, adds and compares nothing.
     The hub keeps them, each identity's `now` and its name outside the request (`hub.github_held_total`, `hub.github_quota_scarcest`, `hub.github_quota_row`), so `held` follows a report within seconds and the others within ten.
+    A pass is one transaction and a request one snapshot, so the headline, its state, the order and the rows of an answer are of one pass.
     `scarcest` is null like `free`; the `now` of an identity is null from the reset of its window on.
     The web client and the agent tool read every page and show the lines together.
-    The next page is asked for with the `to` of the first one, so every page has the same window also when a step begins between them; a `to` that is no end of a step, lies ahead or is older than an hour (or a step, when that is longer) is `400 request_invalid`, and so is an `after` the hub does not know.
+    The next page is asked for with the `to` of the first one, so every page has the same window also when a step begins between them; a `to` that is no end of a step, lies ahead or is older than an hour (or a step, when that is longer) is `400 request_invalid`, and so is an `after` that is no `next_after`.
     `kind` is `installation`, `app`, `account` or `key`; `app` is the slug of the App and `account` the login of the GitHub account, both from the hub's own tables and null when it does not know them; nothing is read at GitHub.
     Default `24h`; another `range` is `400 request_invalid`; the agent tool's `github quota` prints it.
-- Method and path: `GET /v1/platform/github-quota/identities?range=<as above>&sort=<scarcest|name>&after=<identity>` **(new, ADR-1914)**
+- Method and path: `GET /v1/platform/github-quota/identities?range=<as above>&sort=<scarcest|name>&after=<next_after>` **(new, ADR-1914)**
   - Auth, right: browser, `platform:admin`
   - Answer: `{range, sort, resource, kept, identities:[{identity, kind, app, account, now}], next_after}`: every GitHub identity of the period with its name and current figure, as in the route above, at most 100 a page (read resource `platform.github_quota_identities`).
-    `sort` `scarcest` (default) is the order of `overview`, `name` that of `lines`; the database reads the kept order by an index, whatever the number of identities.
-    A page whose `kept.as_of` differs from the first one's is of another order: the client reads the list from its start again.
-    Default `24h`; another `range` or `sort` and an `after` the hub does not know are `400 request_invalid`.
+    `sort` `scarcest` (default) is the order of `overview`, `name` that of `lines`.
+    A request reads at most two rows of the kept order and the 100 of its page by their keys, so the number of identities, listed or not, changes no statement of it.
+    The job goes through them 200 at a time; more of them make its pass longer and so the figures older, never one of its statements.
+    The pages of a read are of one generation as in the route above, each `now` the current one; `409 conflict` when that generation is gone.
+    Default `24h`; another `range` or `sort` and an `after` that is no `next_after` are `400 request_invalid`.
 
 - `POST /v1/device/github-budgets` (ADR-1914 addendum): a budget item may carry `calls:[{kind, endpoint, outcome, count}]` and `session_calls:[{session, count}]` - at most 400 and 200 in all budgets of the report together, otherwise `400 request_invalid` -, and the answer names `breakdown: true`, after which the executor sends them.
 

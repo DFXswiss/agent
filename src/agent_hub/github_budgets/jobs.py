@@ -10,10 +10,11 @@
   request does only what ADR-1051 did and each pass stays within 100 ms (ADR-1191), and deletes the reports it folded
   in that transaction (the owner's exception to E-66 of 2026-12-22, ADR-1914 gap G6). A failed pass folds and deletes
   nothing; the next one takes the same reports.
-- `github_budgets.quota` (every `QUOTA_SECONDS`): keeps each identity's current share of the `core` quota with its name
-  and its place in the order, the identity with the smallest one and the free share of all of them together
-  (`quota.keep_scarcest`), figures and orders over all identities that no request of `GET /v1/platform/github-quota` and
-  `GET /v1/platform/github-quota/identities` computes.
+- `github_budgets.quota` (every `QUOTA_SECONDS`): keeps each identity's current share of the `core` quota with its name,
+  the identity with the smallest one and the free share of all of them together, how long these are the current ones, and
+  the order of the identities of each period as a new generation when it changed (`quota.keep_scarcest`), all in one
+  transaction: figures and orders over all identities that no request of `GET /v1/platform/github-quota` and
+  `GET /v1/platform/github-quota/identities` computes. It removes the generations no read may hold any more.
 """
 
 from __future__ import annotations

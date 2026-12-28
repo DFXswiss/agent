@@ -9,7 +9,9 @@
   "free": null,
   "kept": {
     "state": "behind",
-    "as_of": null
+    "as_of": null,
+    "valid_until": null,
+    "read_at": "2026-12-27T10:00:03.000Z"
   },
   "overview": {
     "identities": [
@@ -70,5 +72,5 @@
       ]
     }
   ],
-  "next_after": "installation:31"
+  "next_after": "1798365598000.2"
 }

@@ -2,13 +2,13 @@
 // its identities, the hub's answer line by line with its zeros and gaps, the free share of all identities and whether it
 // is the current one as the hub names them, lines and rows in the order the hub gives them and in no other (E-101), one
 // series per identity, and a malformed answer as `unavailable`.
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   loadGitHubQuota,
   loadQuotaIdentities,
-  parseGitHubQuota,
-  parseQuotaIdentities,
+  parseGitHubQuota as parsePage,
+  parseQuotaIdentities as parseRows,
   quotaChart,
 } from '../../../src/core/platform/github-quota';
 import type { RequestsContext } from '../../../src/core/requests/client';
@@ -25,7 +25,18 @@ const LINE = {
 const OTHER = { ...LINE, identity: 'account:7', kind: 'account', app: null, now: null, held: 0, values: [100, 0.1] };
 const TO = '2026-12-27T11:00:00.000Z';
 const FREE = { limit: 18_500, remaining: 6450, percent: 34.9, usable: 1, live: 3, reset_at: TO };
-const KEPT = { state: 'current', as_of: '2026-12-27T10:59:50.000Z' };
+const KEPT = {
+  state: 'current',
+  as_of: '2026-12-27T10:59:50.000Z',
+  valid_until: '2026-12-27T11:00:20.000Z',
+  read_at: '2026-12-27T10:59:55.000Z',
+};
+/** The browser's clock when it asks: two hours behind the hub's. */
+const ASKED = Date.parse('2026-12-27T08:59:55.000Z');
+/** The hub's word holds 25 seconds from its answer on. */
+const UNTIL = ASKED + 25_000;
+const parseGitHubQuota = (body: unknown) => parsePage(body, ASKED);
+const parseQuotaIdentities = (body: unknown) => parseRows(body, ASKED);
 const row = (identity: string, percent: number | null = null) => ({
   identity,
   kind: identity.split(':')[0],
@@ -45,6 +56,10 @@ const ANSWER = {
   next_after: null,
 };
 const NOT_CURRENT = { ...ANSWER, free: null, scarcest: null };
+const BEHIND = { ...KEPT, state: 'behind', valid_until: null };
+
+beforeEach(() => vi.useFakeTimers({ now: ASKED, toFake: ['Date'] }));
+afterEach(() => vi.useRealTimers());
 
 describe('the GitHub quota over time', () => {
   it('keeps the figures of the hub: a zero stays a zero and a gap a gap', () => {
@@ -74,11 +89,29 @@ describe('the GitHub quota over time', () => {
 
   it('tells a kept figure that is not the current one from the word that no identity has a live window', () => {
     const asOf = Date.parse(KEPT.as_of);
-    for (const state of ['none', 'renewing', 'behind'])
-      expect(parseGitHubQuota({ ...NOT_CURRENT, kept: { ...KEPT, state } }).kept).toEqual({ state, asOf });
+    for (const state of ['none', 'renewing'])
+      expect(parseGitHubQuota({ ...NOT_CURRENT, kept: { ...KEPT, state } }).kept).toEqual({
+        state,
+        asOf,
+        until: UNTIL,
+      });
+    // only a pass of the hub's job ends this one
+    const behind = { state: 'behind', asOf, until: null };
+    expect(parseGitHubQuota({ ...NOT_CURRENT, kept: BEHIND }).kept).toEqual(behind);
     // a job that never ran has no time
-    const never = parseGitHubQuota({ ...NOT_CURRENT, kept: { state: 'behind', as_of: null } });
-    expect([never.kept, never.free]).toEqual([{ state: 'behind', asOf: null }, null]);
+    const never = parseGitHubQuota({ ...NOT_CURRENT, kept: { ...BEHIND, as_of: null } });
+    expect([never.kept, never.free]).toEqual([{ ...behind, asOf: null }, null]);
+  });
+
+  it("counts how long the hub's word holds from its own clock and from before the request went out", async () => {
+    const client = {
+      request: () => {
+        vi.setSystemTime(ASKED + 4000); // a slow answer makes it hold no longer
+        return Promise.resolve(ANSWER);
+      },
+    };
+    const found = await loadGitHubQuota({ client } as unknown as RequestsContext, '1h');
+    expect(found.kept.until).toBe(UNTIL);
   });
 
   it('asks the hub for the period', async () => {
@@ -175,8 +208,11 @@ describe('the GitHub quota over time', () => {
     ['an unknown word on it', { ...ANSWER, kept: { ...KEPT, state: 'stale' } }],
     ['current figures without their time', { ...ANSWER, kept: { ...KEPT, as_of: null } }],
     ['a time that is none', { ...ANSWER, kept: { ...KEPT, as_of: 'x' } }],
+    ['current figures without their end', { ...ANSWER, kept: { ...KEPT, valid_until: null } }],
+    ["no clock of the hub's", { ...ANSWER, kept: { ...KEPT, read_at: undefined } }],
+    ['an end of what only a pass ends', { ...NOT_CURRENT, kept: { ...BEHIND, valid_until: TO } }],
     ['no free share beside "current"', { ...ANSWER, free: null }],
-    ['a free share the hub no longer keeps', { ...ANSWER, kept: { ...KEPT, state: 'behind' } }],
+    ['a free share the hub no longer keeps', { ...ANSWER, kept: BEHIND }],
     ['no rows', { ...ANSWER, overview: undefined }],
     ['rows that are no list', { ...ANSWER, overview: { identities: 1, more: false } }],
     ['no word on further rows', { ...ANSWER, overview: { identities: [] } }],
@@ -205,7 +241,8 @@ describe('every GitHub identity of a period', () => {
     const client = {
       request: (method: string, target: string) => {
         asked.push(`${method} ${target}`);
-        return Promise.resolve(pages[Math.min(asked.length, pages.length) - 1]);
+        const next = pages[Math.min(asked.length, pages.length) - 1];
+        return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
       },
     };
     const load = (sort: 'scarcest' | 'name') =>
@@ -227,26 +264,50 @@ describe('every GitHub identity of a period', () => {
     );
     const found = await load('name');
     expect(found.identities.map((item) => item.identity)).toEqual(['key:0', 'account:7', 'app:3', 'account:2']);
-    expect(found.kept).toEqual({ state: 'current', asOf: Date.parse(KEPT.as_of) });
+    expect(found.kept).toEqual({ state: 'current', asOf: Date.parse(KEPT.as_of), until: UNTIL });
     expect(asked).toEqual([`${TARGET}&sort=name`, `${TARGET}&sort=name&after=account%3A7`]);
   });
 
-  it('starts again when the hub worked its order out anew between two pages', async () => {
+  it('reads on when a pass of the hub comes between two pages: they are of one order', async () => {
     const { asked, load } = hub(
-      page([row('account:1', 1)], 'account:1'),
-      page([row('account:1', 9)], null, LATER),
-      page([row('account:2', 2)], 'account:2', LATER),
+      page([row('account:1', 1)], '5.100'),
+      page([row('account:2', 0)], '5.200', LATER),
+      page([row('account:3', 9)], null, LATER),
+    );
+    const found = await load('scarcest');
+    expect(found.identities.map((item) => item.identity)).toEqual(['account:1', 'account:2', 'account:3']);
+    expect(found.kept.asOf).toBe(Date.parse(KEPT.as_of)); // the first page's word
+    expect(asked).toHaveLength(3);
+  });
+
+  it('starts again once when the hub no longer keeps the order, and only then', async () => {
+    const gone = new HubError('conflict', 409);
+    const { asked, load } = hub(
+      page([row('account:1', 1)], '5.100'),
+      gone,
+      page([row('account:2', 2)], '6.100', LATER),
       page([row('account:1', 9)], null, LATER),
     );
     expect((await load('scarcest')).identities.map((item) => item.identity)).toEqual(['account:2', 'account:1']);
-    expect(asked).toHaveLength(4);
+    expect(asked.map((target) => new URL(target.slice(4), 'https://hub.test').searchParams.get('after'))).toEqual([
+      null,
+      '5.100',
+      null,
+      '6.100',
+    ]);
+    const never = hub(page([row('account:1', 1)], '5.100'), gone, page([row('account:1', 1)], '6.100'), gone);
+    await expect(never.load('scarcest')).rejects.toBe(gone);
+    expect(never.asked).toHaveLength(4);
+    const down = hub(new HubError('unavailable', 503));
+    await expect(down.load('scarcest')).rejects.toThrow(HubError);
+    expect(down.asked).toHaveLength(1);
   });
 
-  it('gives up on a list that never holds still, that names one identity twice or that leads back to itself', async () => {
+  it('refuses a list that names one identity twice or that leads back to itself', async () => {
     const twice = hub(page([row('account:1', 1), row('account:1', 1)], null));
     await expect(twice.load('scarcest')).rejects.toThrow(HubError);
-    expect(twice.asked).toHaveLength(3);
-    const endless = hub(page([row('account:1', 1)], 'account:1'));
+    expect(twice.asked).toHaveLength(1);
+    const endless = hub(page([row('account:1', 1)], '5.100'));
     await expect(endless.load('scarcest')).rejects.toThrow(HubError);
     expect(endless.asked).toHaveLength(2);
   });

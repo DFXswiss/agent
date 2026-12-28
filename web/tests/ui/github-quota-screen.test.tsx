@@ -26,7 +26,12 @@ const row = (login: string, percent: number | null) => ({
   account: login,
   now: percent === null ? null : { limit: 1000, remaining: percent * 10, percent, reset_at: RESET },
 });
-const CURRENT = { state: 'current', as_of: '2026-12-28T09:59:55.000Z' };
+const CURRENT = {
+  state: 'current',
+  as_of: '2026-12-28T09:59:55.000Z',
+  valid_until: '2026-12-28T10:00:55.000Z',
+  read_at: '2026-12-28T10:00:00.000Z',
+};
 const answer = (identities: readonly unknown[], kept: unknown = CURRENT) => ({ kept, identities, next_after: null });
 /** The orders of the hub, neither of which a sort in the browser would give: by name it puts "Bravo" last here. */
 const SCARCEST = [row('Charlie', 2.5), row('Alpha', 80), row('Bravo', null)];
@@ -101,7 +106,7 @@ describe('the sub-page of every GitHub identity', () => {
 
   it("says above the list that the hub's order is not the current one, in German", async () => {
     const t = await world();
-    const kept = { state: 'behind', as_of: '2026-12-28T09:55:00.000Z' };
+    const kept = { ...CURRENT, state: 'behind', as_of: '2026-12-28T09:55:00.000Z', valid_until: null };
     t.client.on(GET, () => answer(SCARCEST, kept));
     open(t, '', 'de');
     expect(await screen.findByTestId('subscriptions.github.outdated')).toHaveTextContent(
