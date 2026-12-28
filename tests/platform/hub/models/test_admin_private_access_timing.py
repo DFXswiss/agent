@@ -49,7 +49,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -63,7 +63,7 @@ from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER, TASK_MO
 from agent_hub.http import timing
 from agent_hub.models import access, jobs
 from agent_hub.operations import placement
-from agent_hub.scheduler import load, reach, settings
+from agent_hub.scheduler import load, reach, sessionvms, settings
 from agent_hub.subscriptions import shared, verdict
 from agent_hub.urgency import store as urgency_store
 from tests.platform.hub import statement_budget
@@ -105,8 +105,11 @@ NOISE = 20_000
 SEEDED = ("hub.org", "hub.org_member", "hub.credential", "hub.subscription_use", "hub.subscription_quota")
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 SMALL = {"TRIES": 2, "ADMIN_ORGS": 2, "RELEASED": 2, "NOISE": 2_000}
-"""The sizes above for the tests that judge no time (`small`): two calls, so that a device passed over once stands there
-with the lower load at the second, and noise enough that a scan of the memberships would cost more than its index."""
+"""The sizes above for the tests that judge no time (`small`): two calls, so that what is counted per request differs
+from what is counted once, and noise enough that a scan of the memberships would cost more than its index. The number of
+calls does not show that a device is passed over: `private_only_first` does."""
+CORES, FIRST_CORES = 16, 1024
+"""The CPU cores a device and the private-only device report in the tests of `private_only_first`."""
 BEFORE_JOB = 3
 """Requests of the series right after a restart before the job (module docstring, "The state before the job")."""
 
@@ -140,6 +143,24 @@ def small(monkeypatch: pytest.MonkeyPatch) -> None:
 
     for name, value in {**SMALL, "quiet": analyzed}.items():
         monkeypatch.setitem(globals(), name, value)
+
+
+@pytest.fixture
+def private_only_first(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The private-only device is the one the hub's order takes for every call, so only the rule moves a session off it:
+    it reports far more cores than the others (`FIRST_CORES`; the order takes the fewest work units per core,
+    `occupancy.after`), and no session placed before counts as one whose VM the next one joins (`sessionvms.AWAIT`),
+    which would keep every later session on the first one's device. Requested ahead of the scene (`usefixtures`)."""
+    desk, first = keys.bill.meter.desk, keys.bill.scene.other_device
+    stored = desk.set_capacity
+
+    def reported(device: Actor, capacity: Mapping[str, int]) -> None:
+        stored(device, {**capacity, "cpus": FIRST_CORES if device.id == first.id else CORES})
+
+    monkeypatch.setattr(desk, "set_capacity", reported)
+    monkeypatch.setattr(sessionvms, "AWAIT", timedelta(0))
+    for device in (keys.device, first):
+        desk.online(device)
 
 
 def _within(figures: dict[str, float]) -> None:
@@ -548,7 +569,7 @@ def test_a_new_task_of_the_private_organization_beside_a_private_only_device_is_
     _within(_new_tasks_beside(keys, private_estate, caplog))
 
 
-@pytest.mark.usefixtures("small")
+@pytest.mark.usefixtures("small", "private_only_first")
 def test_a_new_task_of_the_private_organization_passes_over_a_private_only_device(
     keys: Keys, private_estate: str, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -799,7 +820,7 @@ def test_a_follow_up_of_the_private_organization_beside_a_private_only_device_is
     _within(_follow_ups_beside(keys, ended_tasks, caplog, monkeypatch))
 
 
-@pytest.mark.usefixtures("small")
+@pytest.mark.usefixtures("small", "private_only_first")
 def test_a_follow_up_of_the_private_organization_passes_over_a_private_only_device(
     keys: Keys, ended_tasks: list[str], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -876,7 +897,7 @@ def test_a_second_program_follow_up_beside_a_private_only_device_is_measured(
 
 
 @pytest.mark.parametrize("program_task_scene", [(3, "last")], indirect=True, ids=["3-orgs-last-free"])
-@pytest.mark.usefixtures("small")
+@pytest.mark.usefixtures("small", "private_only_first")
 def test_a_second_program_follow_up_passes_over_a_private_only_device(
     keys: Keys,
     program_ended_tasks: tuple[str, list[str], list[str]],
@@ -1567,7 +1588,7 @@ def test_a_model_choice_of_the_private_organization_beside_a_private_only_device
     _within(_model_choices_beside(keys, model_tasks, caplog, monkeypatch))
 
 
-@pytest.mark.usefixtures("small")
+@pytest.mark.usefixtures("small", "private_only_first")
 def test_the_successor_after_a_model_choice_passes_over_a_private_only_device(
     keys: Keys,
     model_tasks: tuple[Trio, list[str]],
@@ -1697,7 +1718,7 @@ def test_the_outbox_transitions_of_the_private_organization_beside_a_private_onl
     _within(_transitions_beside(keys, outbox_tasks, caplog, monkeypatch))
 
 
-@pytest.mark.usefixtures("small")
+@pytest.mark.usefixtures("small", "private_only_first")
 def test_the_successor_after_an_outbox_transition_passes_over_a_private_only_device(
     keys: Keys,
     outbox_tasks: tuple[Trio, dict[str, list[tuple[str, str]]]],
@@ -1776,7 +1797,7 @@ def test_a_follow_up_after_a_move_of_the_private_organization_beside_a_private_o
     _within(_follow_ups_after_a_move(keys, released_tasks, caplog, monkeypatch))
 
 
-@pytest.mark.usefixtures("small")
+@pytest.mark.usefixtures("small", "private_only_first")
 def test_a_follow_up_after_a_move_passes_over_a_private_only_device(
     keys: Keys,
     released_tasks: tuple[Trio, list[str]],
