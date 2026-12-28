@@ -198,8 +198,9 @@ DYNAMIC: dict[str, dict[str, str]] = {}
 # proves for each event and test_600_seconds_pass_601_fail_and_an_unknown_time_never_counts at its limit. The private API
 # repository also proves its budget with measured pairs, the times of its two light platform checks on one head. Such
 # pairs do not apply here: .agent/ci.json has one light check, the controller does not serve this repository
-# (PLATFORM_CI), so no event starts a platform check, and none has a sample (PLATFORM_SAMPLES). Once the controller
-# serves it, test_no_unaccounted_automatic_or_heavy_work fails until the light check is in the inventory.
+# (PLATFORM_CI), so no event starts a platform check, and none has a sample (PLATFORM_SAMPLES).
+# test_no_unaccounted_automatic_or_heavy_work there holds PLATFORM_CI to False: once the controller serves the
+# repository, that test fails, and the light check needs a measured time in the budget of each event that starts it.
 #
 # The runs measured on 2026-12-17 (created 2026-11-18 to 2026-12-17T22:14:17Z) do not count and are not recorded: their
 # created_at was not recorded, so no window holds them, and each of their files runs other jobs or steps since:
