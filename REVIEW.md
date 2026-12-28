@@ -623,8 +623,8 @@ Each of these is a defect of a change:
 - The change hides a failed or missing background fetch instead of showing the stored state with its time and outcome.
 - The change adds an exception the owner did not decide, or cites an older text as a permission to compute or fetch at request time.
 
-Not a defect of a change: the display of a stored value (layout, the format of a number or a time, the language), the decryption of a stored end-to-end-encrypted field, and the client's own check of the verified log (E-58).
-Not a defect either: a place listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as it is.
+Not a defect of a change is what [E-58](docs/platform/KONZEPT.md#e-58) already leaves in the client: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
+Not a defect of a change either: a place the target branch already has, listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) or not, that the change leaves as it is; it stays a defect of the platform.
 
 ## No work below the minimum runner version (E-89)
 

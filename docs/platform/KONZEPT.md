@@ -4636,6 +4636,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   2. **Nothing is computed for the display.**
      Neither the client nor the hub computes a shown figure, total, count, order or state when a page asks for it.
      A value derived from other data is computed by the hub in the background when that data changes, and stored; the request reads the stored result.
+     Only what [E-58](#e-58) already leaves in the client stays there, as named under "Bezug".
   3. **Nothing is fetched for the display.**
      Neither the client nor the hub asks GitHub or any other system when a page asks for data.
      The hub fetches such data in the background and stores it with the time and the outcome of the fetch.
@@ -5270,6 +5271,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: Die Pull Requests je Bereich in frontend-logic-inventory.md
 - Regel / Stelle: [E-101](#e-101) Berechnen und Abfragen beim Abruf
   - Gebauter Stand heute: The hub still computes shown values while it answers a request, for example the figures of the AI value overview ([ADR-1164](adr/1164-ai-value-overview.md)) and of the cost monitoring ([ADR-1010](adr/1010-cost-monitoring.md)), which their records describe as computed or summed in SQL from one snapshot of the request.
+    The live picture of the platform browser ([13-work-vm.md](spec/13-work-vm.md) section 13.6, [E-39](#e-39)) is streamed only while a page watches it.
     No complete list of such places exists yet.
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
