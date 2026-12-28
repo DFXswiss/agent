@@ -68,7 +68,12 @@ The word "closed" means: after the named package the platform refuses it, and a 
 | T27 | A notice the hub writes into another task names it, also a note to the responsible task of another workgroup | RA-06: the notice is built after the decision for the receiving task's workgroup |
 | T28 | The responsible task of a pull request, in a workgroup without the assignment, steers auto-fix and check starts | RA-06: chosen only among assigned workgroups |
 | T29 | The export of one organization holds the audit rows of all | RA-07: only the hashes of foreign rows; until then an export goes to operators only (below) |
+| T72 | A person's own act on GitHub (ADR-3726): the page shows a repository they do not reach, or the order acts on it | RA-07 for the page, RA-06 for the order and the question before the write (below) |
 
+- **T72:** today every member of the organization reads the page and orders an act, for every coordinated repository.
+  From then on a person outside the reach gets the answer of an unknown repository, whatever right GitHub gives their account.
+  Between RA-06 and RA-07 the page still shows the pull request, and no act passes.
+  The person can still act on github.com with their own right (section 6).
 - **T21:** the person needs the right to write in a workgroup, not archived, that holds the assignment, or the role admin.
   Reading there and writing elsewhere is not enough.
 - **T24:** an assignment alone allows no rollout.
@@ -193,6 +198,9 @@ Each line is a test of the named package, beside its acceptance criteria.
 - RA-05: for every type that names a repository, a device registers the operation without `repositories`, with a wrong list, with a foreign session and with a foreign ID.
 - RA-05: `web.request` with a released vault item names each host of GitHub, also in capitals, with a port and by a redirect; the item is never sent.
 - RA-06: the assignment is removed between every two steps of a merge, and so is the write right of the person who asked.
+- RA-06: a member with admin rights at GitHub and without reach orders every act of a person, on a hidden and on an unknown repository; the answers are the same bytes.
+- RA-06: the assignment is removed between the order of a person's act and the question before the write; nothing is written.
+- RA-07: the same member reads the page of the acts for a hidden and for an unknown repository; the answers are the same bytes.
 - RA-06: after a revert on a database with an `off` set since the deployment, also on a link made later, auto-merge merges nothing of it.
 - RA-07: an assignment is removed while the job of the figures is stopped; no answer holds a number that counts the repository.
 - RA-07: two databases that differ only in one hidden private repository; every answer of every route, every notification and every frame for a member is the same in both, except the missing notification of a milestone (T64).

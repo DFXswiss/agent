@@ -18,7 +18,7 @@ They are recorded in E-103 of `docs/platform/KONZEPT.md` and in `docs/platform/a
 5. The rollout restores today's state; the new rule applies to what appears afterwards.
 
 Everything else in these documents was decided for the platform, not by the owner.
-What still waits for the owner's confirmation is in section 9 of the decision record: public repositories, deploy targets, existing contents, the default workgroup and further organizations.
+What still waits for the owner's confirmation is in section 9 of the decision record: public repositories, deploy targets, existing contents, the default workgroup, further organizations and a person's own act outside their reach.
 
 ## The model in short
 

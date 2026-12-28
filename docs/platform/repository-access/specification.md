@@ -411,8 +411,10 @@ Each is `repository_id`, a reference, `uuid`, NULL, default none, `REFERENCES hu
 | `hub.core_merge_rule` | `UNIQUE (org_id, repository_id, base) WHERE repository_id IS NOT NULL` | RA-06 |
 | `hub.pull_record_pull` | `UNIQUE (org_id, repository_id, number) WHERE repository_id IS NOT NULL` | RA-06 |
 | `hub.release_request`, `hub.release_fact`, `hub.release_overview`, `hub.release_exception` | `(repository_id)` | RA-06 |
+| `hub.person_act` | `(repository_id, number, created_at DESC, id DESC)` | RA-06 |
 | `hub.audit` | `(org_id, repository_id, seq DESC) WHERE repository_id IS NOT NULL` | RA-07; new rows only |
 
+- Of the other tables of `20261228123000_person_acts`, `hub.github_right` needs no column, because its `repo_id` is a row of `hub.core_repo`, which has one; `hub.github_account` names no repository.
 - `hub.audit` is append-only, so old rows stay without the column; it is a search column outside the hash of the row (`src/agent_hub/audit/chain.py`).
   An old row whose detail names a repository is shown to admins and to its actor only.
 - `hub.review_claim` gains `repository_id` as above and `number`, a key, `integer`, NULL, default none, `CHECK (number > 0)` (RA-06), so two workgroups do not review the same head twice.
@@ -724,6 +726,9 @@ That also serves a support person (ADR-096): while the release lasts, they see t
 | reads of the hub's mirror for an operation (section 6.2, RA-05) | workgroup of the operation | read |
 | every other read of a device (section 6.2, RA-06) | the session's workgroup, without a session the workgroups of the device | read |
 | merge, auto-merge, release, check start, watch, link (section 5) | section 5 | write or read |
+| `GET /v1/orgs/{org}/person-acts` (RA-07) | the person | read |
+| `POST /v1/orgs/{org}/person-acts` (RA-06), with the locks of section 3.5 | the person | read |
+| `POST /v1/device/requests/{id}/person-act` (RA-06), the same locks, before `written_at` is set | the person of the act | read |
 | every read route and every way out (section 6) | the person, or the session's workgroup | read |
 
 ### 3.5 A removal holds from its commit
@@ -875,7 +880,7 @@ Work for a workgroup, a task or a person passes the decision before it starts an
 ### 5.2 Merge requests, merge grants, auto-merge, release
 
 - A merge request a session makes belongs to its task and is judged for the task's workgroup, with `write`.
-- A merge request a person makes has no task in this sense, whichever link it was opened from, and is judged by the person's own decision for `write` (section 3.2).
+- A merge request a person asks the hub to carry out has no task in this sense, whichever link it was opened from, and is judged by the person's own decision for `write` (section 3.2).
   The person needs `access = 'write'` in a workgroup, not archived, that holds the assignment; reading there is not enough.
   An admin's own merge needs no assignment (E-102).
   The grant or the role the request needs today stays a second condition.
@@ -891,6 +896,24 @@ Work for a workgroup, a task or a person passes the decision before it starts an
 - Auto-merge reads `auto_merge`, its merge account and the merge criteria from `hub.org_repository_rule`.
 - The merge executor (ADR-1660) decides once more in the transaction that takes the merge request, and again right before its write to GitHub, because the assignment may have been removed since.
 - Release requests, approvals and exceptions are shown by the reach of their repository; the passkeys and the people who may approve stay as they are.
+
+**A person's own act on GitHub** (ADR-3726, `src/agent_hub/personacts/`) is written with the person's own account, and GitHub judges its right at the write.
+
+- It needs only that the person reaches the repository: `read` of section 3.2, and an admin always.
+  The rule for `write` above does not hold for it, nor for a `hub.merge_request` with `person_act` set, which the merge executor never claims.
+- **The order** (`POST /v1/orgs/{org}/person-acts`).
+  The decision comes right after the checks that name no repository: the membership, the form of the body, and that no session asks.
+  It comes before `release_approval_required`, the GitHub right, the conditions of the pull request, and the lookup of a run or a workflow.
+  - A hidden repository and one the hub does not know are both answered `404 not_found`; today an unknown one gives `409` with `pull_unknown` for an act on a pull request.
+  - `pull_unknown` stays for an unknown number in a repository the person reaches.
+- **The question before the write** (`POST /v1/device/requests/{id}/person-act`).
+  The hub decides again once it knows that the act was neither replaced nor written, before it judges anything else, and in the transaction that sets `written_at`.
+  - Without the reach the answer is `ended` with the existing reason `right_missing`; `written_at` stays NULL, nothing is written, and no text names the repository.
+    The executor reports it as `act_no_access`, as today.
+  - An assignment removed between the order and the write therefore stops the write.
+- **GitHub's right** (`hub.github_right`) decides only which acts the page offers and never gives reach.
+- **A release** goes on through `POST /v1/workgroups/{wg}/release-approvals` with its own conditions: `wg:write`, the deploy target and the passkey.
+  Its merge by the person's own account passes the same question before the write.
 
 ### 5.3 Check starts and workflow dispatch
 
@@ -974,6 +997,7 @@ The groups in short; the numbers in brackets are the notes below the table:
 |---|---|---|
 | the lists of pull requests, `/v1/orgs/{org}/pulls` and below (1) | `org:member` | lists over the reach, and its stored figures |
 | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` with `/records`, `/todos`, `/notes`, `/auto-fix` | `org:member` | `404` without reach |
+| `GET /v1/orgs/{org}/person-acts` (10) | `org:member` | `404` without reach, before the right at GitHub is read |
 | `/v1/orgs/{org}/github/{owner}`, `/entries` | `org:member` | everything over the reach; an owner without a visible repository is `404` (2) |
 | `PUT` and `DELETE /v1/orgs/{org}/github-owners/{owner}` | `org:admin`; the end also an operator | no filter, also for a new owner; no word of another organization (3) |
 | other lists and settings of the organization that name repositories (4) | organization or workgroup right | entries over the reach; an admin's list with hidden entries is shortened for a member |
@@ -1007,6 +1031,12 @@ The groups in short; the numbers in brackets are the notes below the table:
    Their rows hold a number of pull requests and reasons, which follow the reach of the task's workgroup.
 9. The reads of hooks, quota, capacity, mirror, build rules and images, and three writes: `POST /v1/platform/github-owners/{owner}/confirm`, `POST /v1/platform/github-hooks` and `POST /v1/platform/image-builds`.
    The writes name an owner or a commit of the platform's own images and need no filter; RA-07 changes only when the confirmation answers `409` (section 5.7).
+10. The page shows the pull request, its open conditions, the person's right at GitHub and earlier acts.
+    An agent paired to a session may read it and gets the reach of the session's workgroup (section 1, rule 5); ordering an act stays closed to every agent (`src/agent_hub/agents/scope.py`).
+    The audit rows of the acts follow the filter of the audit.
+    - `pr.person_act` gets the `repository_id` of its act.
+      Its detail names number and head but no repository, so an old row counts as one that names a repository: only admins and its actor see it.
+    - `read.org.person_acts` has an empty detail; from RA-07 on the row gets the `repository_id` of the repository that was read.
 
 Three exits need more than a filter:
 
@@ -1200,6 +1230,7 @@ An admin can publish because an admin can read every workgroup; a publication of
 | `PUT /v1/workgroups/{wg}/merge-constraints` | stays until RA-10, decides nothing from RA-05 on | RA-05, RA-10 |
 | `PUT /v1/workgroups/{wg}/auto-merge` | `409 moved`, naming the rules of the repository, once the cutover made them effective (below) | RA-04 |
 | `/v1/workgroups/{wg}/merge-grants`, `/merge-orders`, `/merge-requests`, `/pr-links/…` | the decision; grants and orders by repository | RA-06 |
+| `POST /v1/orgs/{org}/person-acts`, `POST /v1/device/requests/{id}/person-act` | the decision for `read` (section 5.2) | RA-06 |
 | every route of section 6.2 | the filter | RA-07; reads of a device RA-05 and RA-06 as named there |
 | `PUT /v1/orgs/{org}/github-owners/{owner}`, `POST /v1/platform/github-owners/{owner}/confirm` | only the confirmation answers `409` for another organization's owner (section 5.7) | RA-07 |
 | `/v1/workgroups/{wg}/deploy-targets`, `/v1/deploy-targets/{id}/…`, `/v1/orgs/{org}/deploy-attention` | access by release instead of the owning workgroup | RA-09 |
@@ -1512,7 +1543,7 @@ Deployed before RA-05.
 
 - **Goal:** no work of the hub for a workgroup or a person goes round the decision.
 - **Modules:**
-  - executors and readers: `merging/`, `automerge/`, `autofix/`, `coordinator/`, `cistart/`, `workflowruns/`, `release/`, `contexts/`, `openpulls/`, `github_access.py` (clients for a workgroup's order);
+  - executors and readers: `merging/`, `personacts/`, `automerge/`, `autofix/`, `coordinator/`, `cistart/`, `workflowruns/`, `release/`, `contexts/`, `openpulls/`, `github_access.py` (clients for a workgroup's order);
   - the other reads of a device: `contexts/`, `cistart/`, `autofix/`, `notices/`, `device/`, `analysis/`;
   - writes whose answer tells that something exists or shows a pull request: `workflowruns/`, `merging/`, `automerge/`, `release/`, `cistart/`, `contexts/`, `tasks/` (a new task, outcomes of a device), `orchestration/`, `measuring/`, `requests/`.
 - **Tables:** the columns of section 2.14, `hub.repository_pull_merge` with the trigger on `hub.pr_link_pull`; no more writes to `hub.repo_watch`.
@@ -1523,6 +1554,9 @@ Deployed before RA-05.
 - **Acceptance:**
   - an assignment removed between request and merge stops the merge;
   - a session's request is judged by its task's workgroup, a person's by the person's decision for `write`, so a reader's merge request is refused and an admin's own merge needs no assignment;
+  - a person's own act: a member with admin rights at GitHub and without reach gets from the order the same bytes as for an unknown repository, for every act;
+  - a member who only reads in the workgroup with the assignment can act, and an admin acts without an assignment;
+  - an assignment removed between order and write stops the write: the question answers `ended`, and `written_at` stays NULL; the same with both transactions running against each other;
   - a grant decides by `repository_id`, also after a rename;
   - auto-merge follows the rule of the repository, and an `off` set at any place, before or after a link was made, is in the new and in the old table;
   - a Review 2 of another known model on the same head is accepted, and one of an unknown model is held, from two workgroups as from one;
@@ -1536,7 +1570,7 @@ Deployed before RA-05.
 - **Goal:** nobody learns of a repository they do not reach.
 - **Modules:**
   - `repoaccess/filtered.py`, the register of the filters, and `repoaccess/figures.py`, the job of section 2.17;
-  - pull requests and what hangs on them: `pulls/`, `prflow/`, `records/`, `autofix/`, `automerge/`, `merging/`, `release/`, `measuring/`, `workflowruns/`, `contexts/`, `orchestration/`;
+  - pull requests and what hangs on them: `pulls/`, `personacts/`, `prflow/`, `records/`, `autofix/`, `automerge/`, `merging/`, `release/`, `measuring/`, `workflowruns/`, `contexts/`, `orchestration/`;
   - tasks and what counts them: `tasks/`, `sessions/` (session starts), `workplan/` (backlog), `attention/`, `boards/`, `milestones/`, `mainagents/`, `dates/`, `automation/`, `glance/`, `modes/`;
   - the operator's routes and `github-events`: `platform/`, `webhooks/`, `deliveryledger/`, `github_budgets/`, `central/`, `images/`;
   - the mapping of an owner (section 5.7): `ghmirror/`;
@@ -1556,6 +1590,7 @@ Deployed before RA-05.
   - no route of section 6.2 computes a figure: the test of the statements of section 8.3;
   - a milestone with a pull request of a hidden repository has for a member the state and the figures of a milestone without it, and no notification names or counts that pull request;
   - a notification of a milestone is sent only when the recorded transition and the state within the recipient's reach agree;
+  - a member with admin rights at GitHub and without reach gets from `GET /v1/orgs/{org}/person-acts` the same bytes as for an unknown repository;
   - the walk over the route table of section 6.2;
   - the tests of the export of section 6.3;
   - an admin maps an owner without a record, and the answer is the same, apart from the ID, when another organization has the owner.
@@ -1599,7 +1634,8 @@ Deployed before RA-05.
 ### RA-11 Narrow the wide tokens (added)
 
 - **Goal:** no token of the platform reaches more than the repository it is used for.
-- **Modules:** `src/agent_hub/pulls/github_app.py`, `src/agent_runner/ci/github.py`, `src/agent_hub/github_access.py`.
+- **Modules:** `src/agent_hub/pulls/github_app.py`, `src/agent_hub/personacts/` (`jobs.py`, `rights.py`), `src/agent_runner/ci/github.py`, `src/agent_hub/github_access.py`.
+  The job `personacts.rights` reads the collaborators of each coordinated repository with the reader App; each read gets a token for that one repository.
 - **Tables, routes, command line, web, migration:** none.
 - **Acceptance:** a test over every place that mints requires `repository_ids`; the only exception is the list of repositories, with `metadata: read` on the hub; the use of GitHub's limits is measured, because more tokens are minted.
 - **Depends on:** RA-01; it may run beside every package after it.
@@ -1626,6 +1662,7 @@ They complete the frame of ADR-3765 and are not the owner's decisions.
 5. RA-08 is deployed before RA-05.
 6. Rules without an order of strictness are chosen by an admin, and the cutover waits for that choice and for every rule that would stop merges.
 7. A merge an admin asks for in person needs no assignment.
+   A person's own act on GitHub needs the reach alone, as ADR-3765 section 6 decides (section 5.2).
 8. A session is judged for its workgroup also on routes of the organization.
 9. A write to a repository out of reach answers `404`, not `403`.
 10. A dispute about a published list is settled by an admin's publication.
