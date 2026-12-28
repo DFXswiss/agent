@@ -138,19 +138,19 @@ def test_the_usual_time_of_a_running_check_is_read_by_its_own_index(
     owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """`conditions.CHECKS` answers a running check with the median of its last successful runs and finds them by
-    `core_check_usual`, the index of exactly these runs, never by the checks of every head. Sequential scans are
-    switched off, so the small table is read whole only where no index serves the statement."""
+    `core_check_usual`, the index of exactly these runs, never by the checks of every head. The plan must enter the
+    index by the repository, the workflow and the name: a read that walks the whole index names it too."""
     values = {"org": uuid7(), "repo": uuid7(), "head": HEAD}
     for statement in (REPOSITORY, RUNS_OF_OTHER_HEADS, RUNNING_CHECK):
         owner.execute(statement, values)
     owner.execute("ANALYZE hub.core_check")
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
-        writer.execute("SET enable_seqscan = off")
         [check] = writer.execute(conditions.CHECKS, (values["repo"], [HEAD])).fetchall()
         rows = writer.execute(f"EXPLAIN {conditions.CHECKS}", (values["repo"], [HEAD])).fetchall()
     plan = " ".join(str(row[0]) for row in rows)
     assert (check[1], check[3], float(check[8])) == ("check-1", "in_progress", 300.0)
     assert "core_check_usual" in plan, plan
+    assert "Index Cond: ((repo_id = c.repo_id) AND (workflow = c.workflow) AND (name = c.name))" in plan, plan
     assert "Seq Scan" not in plan, plan
 
 
