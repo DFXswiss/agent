@@ -21,7 +21,7 @@ An older hub sends no `ai_value`, which every client reads as "the AI value over
 - Caps are named as in COST-MON: `limits` (`tasks`, `people`, `models`, `subscriptions`), `tasks_more`, `people_more`, `models_count`, and the optional `tasks_truncated`, `people_truncated`, `models_truncated`, `subscriptions_truncated` (`true` only); fixture `org-costs-value.response/valid/truncated.json`.
 - A subscription counts for the organization when the one rule of the shared subscriptions releases it for the organization (ADR-788 section 1: a further record whose use mirror names the organization while its owner is an active member of it, or one the operator's pool reaches it through), or when it served one of its sessions in the span (ADR-1164 section 3); `counted_by` `use` names the first.
 - `subscriptions` (each counted subscription with its tier and cost) is optional: the hub sends it only to an `org:admin`, who assigns the tiers, and leaves it out for every other member (fixture `valid/member-without-subscriptions.json`).
-- Each entry of `subscriptions` names `owner_id` (the record's owner while an active member of the organization, else null) and `pool` (the operator's pool reaches the organization through the record under the one rule); fixtures `invalid/subscription-without-owner.json`, `invalid/subscription-with-owner-name.json`.
+- Each entry of `subscriptions` names `owner_id` (the organization's ID when it holds the record itself, the record's owner while an active member of the organization, else null) and `pool` (the operator's pool reaches the organization through the record under the one rule); fixtures `invalid/subscription-without-owner.json`, `invalid/subscription-with-owner-name.json`.
 - `tiers`, `unassigned` and `assumptions` name the subscription assumptions and every remaining assumption as codes (closed list in the schema, among them `view_only_not_counted`), which the clients translate.
 - Both prices per million tokens (`api.per_million_micro_usd`, `subscription.per_million_micro_usd`) are null only when the span has no tokens; `factor` is null when the span has no tokens or no subscription cost (fixture `valid/no-tokens.json`).
 - `factor_reason` (required) is null when `factor` is a number, else why it is null.
@@ -38,6 +38,30 @@ An older hub sends no `ai_value`, which every client reads as "the AI value over
 - The settings read follows the read rule of 03-api.md section 1: anyone but an active member, an unknown or a malformed organization `404 not_found`; an active member who is no admin `403 forbidden` (`agent_hub.orgs.rights.require` with `org:member`, then with `org:admin` and `write`).
 - The settings write follows the write rule: a caller who is no admin of a known organization `403 forbidden` (`agent_hub.orgs.rights.require` with `write`, as `PUT /v1/orgs/{org}/task-handling`), an unknown or malformed one `404 not_found`.
 - Audit: `read.org.costs.value` and `read.org.costs.value.settings` (empty detail, `audit/read.org.costs.value.json`, `audit/read.org.costs.value.settings.json`), `org.ai_value_settings` (the number of rows written and the tiers whose price changed, `audit/org.ai_value_settings.json`).
+
+## Both programs (amendment of 2026-12-27)
+
+The overview counts the records of both kinds, `claude_subscription` and `openai_subscription`, and offers the plans of both providers (ADR-1164 section 3).
+The hub migration `20261227164258_ai_value_second_program_tiers` only widens the two CHECKs of the tiers; every stored price and assignment keeps its value and its meaning.
+
+- `api/org-costs-value.response.json`: `$defs/tier` has eight more values: `openai_plus`, `openai_pro_100`, `openai_pro_200`, `openai_pro_500`, `openai_business_standard`, `openai_business_premium`, `openai_enterprise` and `openai_edu`.
+  `tiers` and the `prices` of the settings answers and of the write hold at most 14 entries instead of 6.
+- `api/org-costs-value.response.json`: each entry of `subscriptions` names `offered_tiers` (optional), the plans of the record's provider, the only tiers an assignment of it takes.
+- A record the organization owns counts for it by the ownership, for either kind, with `counted_by` `use`.
+  Its `owner_id` is the organization's own ID, in `subscriptions` and in both settings answers; the clients compare it with `org_id` and name the organization as the owner.
+  The hub sent this ID before the change already, and the schema allowed it; only its description did not say so.
+- `PUT /v1/orgs/{org}/costs/value/settings` refuses a plan of the other provider with `400 request_invalid` and the pointer `/assignments/<i>/tier`, for either kind; `null` is always taken.
+- `audit/org.ai_value_settings.json`: `tiers` takes the 14 names.
+- Fixtures: `both-programs.json` of the answer, of both settings answers and of the write, `org-costs-value.response/invalid/offered-tier-unknown.json`, `audit/org.ai_value_settings/valid/every-tier.json`.
+
+Mixed versions:
+
+- A web page loaded before the change leaves out the rows whose tier it does not know until it is reloaded; the sums are the hub's and stay right.
+  It offers the first six tiers for every record, and the hub refuses one of them for a record of the second program.
+  It names the owner of a record the organization holds as a member whose name is not known yet; the row, its figures and its tier stay usable.
+- An agent tool from before the change prints and sends the tier names as they come; it holds no list of its own.
+  It prints `owner_name` null for a record the organization holds.
+- A hub from before the change sends no `offered_tiers` and counts records of the first kind only, so a client then offers the first six tiers; it refuses a new tier with `400 request_invalid`.
 
 ## The view types (UI health report)
 

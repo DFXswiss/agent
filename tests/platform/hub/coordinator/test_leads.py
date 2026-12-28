@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.autofix import store as autofix
-from agent_hub.coordinator import enrol, light, machine, store, texts
+from agent_hub.coordinator import enrol, light, light_begun, machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import handoff
@@ -328,6 +328,42 @@ def test_a_review_of_a_job_stays_on_its_pull_request_whatever_it_reads(ops: Ops)
     assert (older["order"]["id"], older["wait_reason"]) == (given["id"], "review_running")
 
 
+@pytest.mark.parametrize("pushed", [False, True], ids=["alone", "beside-a-push"])
+@pytest.mark.parametrize("records", [False, True], ids=["no-profile", "records"])
+def test_a_stored_review_2_job_without_a_profile_makes_its_subagent_a_review(
+    ops: Ops, pushed: bool, records: bool
+) -> None:
+    """The stored job of a Review 2 whose text names no profile (`texts.answers`: the policy names no model for the
+    base) is read from the driver state, so the subagent it was started with is its review, whatever its profile. Red on
+    the old state with a push of another subagent in between. A job with a record names the profile `review`, so a
+    subagent without it is no review."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    given = _driver(ops, task)
+    assert (given["number"], given["order"]["id"]) == (NUMBER + 1, job["id"])
+    order = {key: value for key, value in given["order"].items() if key not in ("base", "records")}
+    order |= {"kind": machine.REVIEW_2, "run": 2, **({"records": True} if records else {})}
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s AND mode = 'coordinator'",
+        *(Jsonb({**given, "order": order}), task),
+    )
+    began = datetime.fromisoformat(order["delivered_at"])
+    if pushed:
+        writer = _helper(ops, session, began - timedelta(minutes=1), profile="development")
+        [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+        _wrote(ops, task, writer, repo, number=NUMBER, at=began + timedelta(seconds=1))
+    reviewer = began + timedelta(seconds=2)
+    _helper(ops, session, reviewer, profile="development")
+    with transaction(ops.hub.pool) as connection:
+        found = store.working_of(connection, UUID(task), reviewer + timedelta(minutes=1))
+    works = [store.work_on(found, store.key_of(REPO, number)) for number in (NUMBER + 1, NUMBER)]
+    assert [work.busy_since for work in works] == [None if records else reviewer, None]
+    assert [work.helping for work in works] == [not records, pushed]
+
+
 @pytest.mark.parametrize(("newer", "other"), [(997, False), (999, True)])
 def test_a_read_of_links_that_reached_its_bound_is_not_taken_for_complete(ops: Ops, newer: int, other: bool) -> None:
     """A review without a job read its pull request, then another one that is not the task's. With 997 newer links of
@@ -528,6 +564,11 @@ def test_work_belongs_to_the_pull_request_its_session_turned_to_last() -> None:
     asked = store.Touches([*touches, plain], subagents)
     assert (asked.on(fresh, None), asked.reviews(fresh)) == ("o/r#1", True)
     assert not asked.reviews(writer)
+    # another subagent's push between the job and the review's start hides the job no longer; the main session's does
+    pushed = store.Touches([*touches, plain, store.Touch(writer, "o/r#2", at(8))], subagents)
+    assert (pushed.on(fresh, None), pushed.reviews(fresh)) == ("o/r#1", True)
+    turned = store.Touches([*touches, plain, store.Touch(main, "o/r#3", at(8))], subagents)
+    assert (turned.on(fresh, None), turned.reviews(fresh)) == (store.ELSEWHERE, False)
     # what a review read counts only without a job, and then all of it; a main session's reads count for nothing
     read = {reviewer: {"o/r#5", "o/r#4"}, main: {"o/r#4"}}
     assert store.Touches([*touches, *jobs], subagents, read).every(reviewer, None) == ["o/r#1"]
@@ -798,6 +839,45 @@ def test_a_start_that_is_late_is_logged_audited_and_named_once(ops: Ops, caplog:
     assert [record.message for record in caplog.records if "light_late" in record.message] == [
         f"coordinator task={task} pull={REPO}#{NUMBER} light_late cause=light_missing"
     ]
+
+
+def test_a_pending_status_of_a_stopped_controller_ends_no_late_start(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-3419: where the platform runs the light checks, `agent/ci` posted before the Review 1 only says that the
+    controller had seen the head, and one pending for `PENDING_FOR_S` without a change that it stopped: the start stays
+    late until the checks have begun."""
+    monkeypatch.setattr(light, "PLATFORM", {REPO.lower(): ("checks",)})
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+
+    def posted(at: datetime) -> None:
+        ops.desk.execute(
+            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, github_id, started_at,"
+            " read_at) SELECT gen_random_uuid(), org_id, id, %s, 'status', %s, 'pending', 5, %s, %s FROM hub.core_repo"
+            " WHERE id = %s ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE"
+            " SET started_at = EXCLUDED.started_at",
+            HEAD,
+            light.STATUS,
+            at,
+            at,
+            repo,
+        )
+
+    def late(at: datetime) -> str | None:
+        _checks(ops, repo, "none", built=at, light_missing=True)
+        _sweep(ops, at)
+        found: str | None = _state(ops, task).late
+        return found
+
+    posted(now - timedelta(minutes=1))
+    assert late(now) is None
+    after = now + machine.LATE_AFTER + timedelta(minutes=1)
+    assert late(after) == "light_missing"
+    posted(after)
+    assert late(after + timedelta(minutes=1)) is None
+    assert late(after + timedelta(seconds=light_begun.PENDING_FOR_S)) == "light_missing"
 
 
 BOTH = ["platform-pr-check", "platform-static"]

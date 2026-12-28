@@ -26,7 +26,8 @@ readings are kept with the record (`subscription_quota`), those of its primary o
   record. `need` is what the record needs before it can be measured or used again (`{cause, blocker, since}`,
   `need_of`): the measuring device's (`agent_hub.subscriptions.need`), else a login by its owner while the provider
   refuses it (a `blocked` limit of `agent_hub.models.limits`: a further record's by its ID, the primary record's by
-  `limits.own_key`) or for an unreadable reading an older device reported without a need; null when it needs nothing.
+  `limits.own_key`) or for an unreadable reading that came without a need and without a stored one; null when it needs
+  nothing.
   `reading_of(...)`: that reading of one record (also
   of another owner's record, for the usage overview of ADR-103); `readings_of(...)` those of many further records in
   one read (the subscriptions of other owners of the list and the summary, ADR-703); `readings_for(...)` those of any
@@ -229,11 +230,13 @@ def need_of(
       an answered request that shows its current version works after the block - unless the block is confirmed
       (`agent_hub.models.limits`, "A record that works again") -, never a reset. It is never stored, so it ends with
       the block;
-    - else, for a reading that could not be read, reported without a need by an older device, a login by its owner
-      since that reading (cause `unreadable`, blocker `manual`). The hub cannot see whether the sealed record still
-      holds a token, so this need also stands for a record whose token its owner removed after such a reading (the
-      browser's former rule asked only when the opened record held one): it asks for a login until a device reads the
-      subscription again."""
+    - else, for a reading that could not be read and came without a need, a login by its owner since that reading
+      (cause `unreadable`, blocker `manual`): the usage endpoint refused the reading alone (`403`), so the record may
+      still work, or an older device reported it, which names no need. A stored need wins, also while the platform's own
+      login runs (blocker null) or after it stopped at a check for humans (`human_check`). The hub cannot see whether
+      the sealed record still holds a token, so this need also stands for a record whose token its owner removed after
+      such a reading (the browser's former rule asked only when the opened record held one): it asks for a login until
+      a device reads the subscription again."""
     if stored is not None:
         return stored
     if blocked is not None:

@@ -144,14 +144,34 @@ def test_a_head_in_no_class_shows_why() -> None:
     """ADR-1276: `not_eligible` with the hub's `class_reason`; a hub before it sends no field."""
     waiting = {**MERGE, "reason": "not_eligible", "class_reason": "no_class"}
     assert pulls.valid_auto_merge(waiting)
-    assert pulls.auto_merge_line(waiting) == "Auto-merge: waiting - not_eligible: no_class"
+    who = f" ({pulls.AUTO_MERGE_PERSON['not_eligible']})"
+    assert pulls.auto_merge_line(waiting) == f"Auto-merge: waiting - not_eligible: no_class{who}"
     for why in pulls.AUTO_MERGE_CLASS_REASONS:
         assert pulls.valid_auto_merge({**waiting, "class_reason": why})
     assert pulls.valid_auto_merge({**MERGE, "class_reason": None})
-    assert pulls.auto_merge_line({**waiting, "class_reason": None}) == "Auto-merge: waiting - not_eligible"
-    assert pulls.auto_merge_line({**MERGE, "reason": "not_eligible"}) == "Auto-merge: waiting - not_eligible"
+    assert pulls.auto_merge_line({**waiting, "class_reason": None}) == f"Auto-merge: waiting - not_eligible{who}"
+    assert pulls.auto_merge_line({**MERGE, "reason": "not_eligible"}) == f"Auto-merge: waiting - not_eligible{who}"
     for wrong in ("because", 1, "not_eligible"):
         assert not pulls.valid_auto_merge({**waiting, "class_reason": wrong}), wrong
+
+
+def test_auto_merge_line_names_who_can_merge_what_the_hub_does_not() -> None:
+    """A head that waits for a reason only a person ends names who can merge it; every other reason, and a link the hub
+    no longer waits for, stays the hub's answer alone."""
+    assert pulls.auto_merge_line({**MERGE, "reason": "not_admin"}) == (
+        "Auto-merge: waiting - not_admin (the hub could not confirm that a task of an admin created it: a person with a"
+        " merge grant asks for the merge (pr merge), or an admin sets a merge order (wg merge-orders))"
+    )
+    assert pulls.auto_merge_line({**MERGE, "reason": "protected_path"}) == (
+        "Auto-merge: waiting - protected_path (it changes a protected path, or the hub could not rule that out: a"
+        " person merges it)"
+    )
+    assert set(pulls.AUTO_MERGE_PERSON) <= set(pulls.AUTO_MERGE_REASONS)
+    for reason in pulls.AUTO_MERGE_REASONS:
+        line = pulls.auto_merge_line({**MERGE, "reason": reason}) or ""
+        assert ("a person" in line) is (reason in pulls.AUTO_MERGE_PERSON), reason
+    off = {**MERGE, "effective": False, "state": None, "reason": "not_admin"}
+    assert pulls.auto_merge_line(off) == "Auto-merge: on (not in effect) - not_admin"
 
 
 @pytest.mark.parametrize(

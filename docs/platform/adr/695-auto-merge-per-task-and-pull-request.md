@@ -742,7 +742,7 @@ A merge order lifts the condition, because only an admin sets one (ADR-1433).
 A request under a merge grant (ADR-1905) and a Ready a session asks for are decided as before.
 
 **A Ready the hub already recorded** (added on 2026-12-27).
-The job that writes it asks again right before the write: when the role was taken or the merge order ended meanwhile, the Ready ends `stale` and is not written.
+The job that writes it asks again before it claims the Ready and once more under the lock of that claim: when the role was taken or the merge order ended meanwhile, the Ready ends `stale` and is not written.
 
 **At once.**
 The rule that a draft waits while a session works on it is gone (`selfmerge.worked_on` is removed): the two reviews name exactly the head, and a new commit starts the conditions anew.
