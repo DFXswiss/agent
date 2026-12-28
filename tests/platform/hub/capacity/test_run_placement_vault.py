@@ -210,7 +210,7 @@ def test_an_attempt_that_holds_no_longer_opens_nothing(scene: Moves, ending: str
     elif ending == "operation":
         scene.desk.execute("UPDATE hub.operation SET state = 'failed' WHERE id = %s", op)
     elif ending == "device":
-        scene.desk.execute("UPDATE hub.device SET state = 'revoked' WHERE id = %s", scene.room.id)
+        scene.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", scene.room.id)
     else:
         scene.desk.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", scene.room.id)
     assert use(scene, scene.room, item, session)[0] in ((401, 403) if ending == "device" else (403,))
@@ -223,7 +223,7 @@ def test_a_run_with_vault_items_goes_to_own_devices_of_the_organization_only(sce
     third = scene.device(ROOMY)
     placed(scene, third)  # a platform device
     task, session = working(scene, third)
-    scene.desk.offline(scene.room)
+    scene.desk.online(scene.room, FULL)
     item, _ = item_of(scene, task)
     assert ask(scene, session, operation(scene, session), None).json()["device_id"] == third.id
     op = operation(scene, session)

@@ -53,7 +53,7 @@ from tests.platform.hub.capacity.test_work_start_placed import CANCEL, REPORT, a
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import started_run
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.orgs.support import World
+from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import Desk
 
 pytestmark = pytest.mark.usefixtures("work_start_tries")
@@ -603,7 +603,7 @@ def test_a_poll_with_other_vault_items_than_its_ticket_is_refused_on_every_path(
         scene.desk.org,
         [scene.short.id, scene.room.id],
     )
-    items, others = [str(uuid.uuid4())], ([str(uuid.uuid4())], None)
+    items, others = [new_id()], ([new_id()], None)
     found.vault = items
 
     def refused() -> None:
