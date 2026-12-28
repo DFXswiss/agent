@@ -18,6 +18,13 @@ placements (`PARTICIPANT_SQL`: an active certified platform device or an own dev
 keys the source reads from its own verified logs) and have a known class. Every other runner keeps today's answers
 (`agent_hub.capacity.starts`), and the hub places no start on a target without the feature.
 
+**A session on an own device stays with its organization** (rule E-62, ADR-101): a start whose caller is an own device
+goes only to own devices of that organization, each judged alike (`eligible`). A command of its session may name vault
+items or SSH keys, which such a device opens, and that is known only after the VM was placed; a platform device never
+gets a credential in a form it can use. The runner that opens the item checks the target itself
+(`agent_runner.workvm.manager.WorkVms.credentials_allowed`) and does not rely on this choice. A start of a session on a
+platform device, which gets no item for a VM, may take every device as before.
+
 **The life of a placement** (each step one guarded `UPDATE`; a repetition or a race changes nothing twice):
 
 - `placed`: the target lists it in `work_placements` of its desired state (`orders`) and gets the hint `reconcile`.
@@ -180,7 +187,12 @@ work VM uses the same reason)."""
 PARTICIPANT_SQL = "d.state = 'active' AND (d.kind = 'platform' OR (d.kind = 'org' AND d.owner_org = %s))"
 """The devices that may take part in the placed work VMs of an organization's task: active certified platform devices
 (their keys are in every runner's verified platform log) and active own devices of that organization (their keys are in
-its verified membership log, which every device of its workgroups holds) - each judged alike."""
+its verified membership log, which every device of its workgroups holds) - each judged alike; `eligible` leaves the
+platform devices out for a caller that is an own device."""
+PLATFORM = "platform"
+"""`hub.device.kind` of a platform device; `eligible` takes every other kind of a caller for an own device."""
+OWN = "org"
+"""`hub.device.kind` of an organization's own device."""
 
 
 def anywhere(db: Connection, switches: Switches | None, device: UUID) -> bool:
@@ -230,7 +242,7 @@ def _placement(row: Sequence[Any]) -> Placement:
 
 ELIGIBLE_SQL = (
     "SELECT d.id::text, d.vm_class, EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = %s"
-    " AND p.target = d.id AND p.state IN ('refused', 'lost') AND p.ended_at > %s) FROM hub.device d"
+    " AND p.target = d.id AND p.state IN ('refused', 'lost') AND p.ended_at > %s), d.kind FROM hub.device d"
     f" WHERE d.id = ANY(%s::uuid[]) AND {PARTICIPANT_SQL} AND %s = ANY(d.features)"
 )
 """The devices that may take a placed work VM of the ticket (`eligible`): one statement over the device's primary key
@@ -243,12 +255,15 @@ def eligible(
     """`device -> vm_class` of the devices of `devices` and the caller a work VM of the ticket may be placed on - the
     caller among them, judged like every other (rule E-92) - and of those left out only by a refusal or loss of this
     ticket within `REFUSAL_HOLD` (judged again after it, never for good): devices that take part in placements of
-    `org`, of a known class, that announced `work.placed`. Empty while the caller itself is no such device. One
-    statement."""
+    `org`, of a known class, that announced `work.placed`, and for a caller that is an own device only own devices
+    (module docstring). Empty while the caller itself is no such device. One statement."""
     wanted = sorted({str(item) for item in devices} | {caller})
     rows = db.execute(ELIGIBLE_SQL, (work_start, now - REFUSAL_HOLD, wanted, org, WORK_PLACED)).fetchall()
-    if caller not in {str(row[0]) for row in rows}:
+    kinds = {str(row[0]): row[3] for row in rows}
+    if caller not in kinds:
         return {}, {}
+    if kinds[caller] != PLATFORM:
+        rows = [row for row in rows if row[3] == OWN]
     known = [row for row in rows if row[1] is not None and row[1] in CLASSES]
     held = {str(row[0]): str(row[1]) for row in known if row[2]}
     return {str(row[0]): str(row[1]) for row in known if not row[2]}, held
