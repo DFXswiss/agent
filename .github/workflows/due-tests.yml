@@ -4,6 +4,9 @@
 # comment, push or schedule starts it. On a pull request it starts only after a Review 1 of the head without a defect
 # and once every light check of that head is green (ADR-3478). It never runs a whole suite: the runs come from
 # `scripts/due_tests.py select`.
+# The branch is the one of the pull request itself (ADR-3794): a run on any other ref is on no head of a pull request, so
+# nobody who looks at the pull request sees it. The first step refuses such a ref before anything of it is checked out,
+# also when GitHub gives no usable answer. The token reaches that step alone, which runs no code of the branch.
 # What a pull request runs says "What a pull request tests and measures":
 # https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 #
@@ -27,6 +30,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read # the first step asks whether the branch belongs to an open pull request
 
 # one run per branch: a newer manual start on the same branch cancels the older one, as for the heavy suites
 concurrency:
@@ -52,6 +56,24 @@ jobs:
       # tests/platform/monitoring puts on the path; a run that starts without that folder needs it here
       PYTHONPATH: deploy/monitoring
     steps:
+      - name: Refuse a branch that is not the head of an open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          refuse() {
+            echo "::error::$1 Start due-tests on the branch of the pull request itself (ADR-3794)."
+            exit 1
+          }
+          if [ -z "$GITHUB_REF_NAME" ] || [ "$GITHUB_REF" != "refs/heads/$GITHUB_REF_NAME" ]; then
+            refuse "$GITHUB_REF is no branch."
+          fi
+          # the filter of the address alone is not trusted: each answer must name this repository and exactly this branch
+          found=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+            -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq '.[] | select(.state == "open"
+              and .head.ref == env.GITHUB_REF_NAME and .head.repo.full_name == env.GITHUB_REPOSITORY) | .number') ||
+            refuse "GitHub did not say whether $GITHUB_REF_NAME is the head of an open pull request."
+          [[ "$found" =~ ^[0-9]+ ]] || refuse "$GITHUB_REF_NAME is the head of no open pull request of $GITHUB_REPOSITORY."
+          echo "Open pull request: ${found//$'\n'/, }"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # the comparison with origin/develop, here and in test_legacy_untouched

@@ -318,9 +318,10 @@ class Stored:
     count (`review_source.stale`: columns counted from comments before the activation, or from records before the way
     back): the reconciliation reads the pull request once more (`reader._differs`), which writes the columns from the
     counted source."""
-    light: str | None = None
-    """The state of the hub's own entry of the light checks on the head (`derive.LIGHT_STATUS`), None without one: the
-    stored `ci` leaves it out and GitHub's rollup counts it (`derive.with_light`)."""
+    shown: tuple[str, ...] = ()
+    """The results of the hub's own entries on the head: the entry of the light checks (`derive.LIGHT_STATUS`) and the
+    newest shown run of each name (ADR-3794). The stored `ci` leaves them out and GitHub's rollup counts them
+    (`derive.with_shown`)."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -353,8 +354,13 @@ def _stored(records: bool) -> str:
         " review2_result, review2_head_sha, class, merge_ready, h.model_unread, p.review2_count > 0, p.review2_model,"
         " (p.state = 'open' AND h.unflagged), "
         + review_source.stale("h")
-        + ", (SELECT COALESCE(c.conclusion, 'pending') FROM hub.core_check c WHERE c.repo_id = p.repo_id"
-        " AND c.head_sha = p.head_sha AND c.kind = 'status' AND c.name = %s LIMIT 1)"
+        + ", ARRAY(SELECT COALESCE(c.conclusion, 'pending') FROM hub.core_check c WHERE c.repo_id = p.repo_id"
+        " AND c.head_sha = p.head_sha AND c.kind = 'status' AND c.name = %s"
+        " UNION ALL SELECT l.state FROM hub.core_head_light l WHERE l.repo_id = p.repo_id AND l.head_sha = p.head_sha"
+        " AND l.check_run_id IS NOT NULL"
+        " UNION ALL (SELECT DISTINCT ON (d.name) COALESCE(d.conclusion, 'pending') FROM hub.core_run_check d"
+        " WHERE d.repo_id = p.repo_id AND d.head_sha = p.head_sha AND d.check_run_id IS NOT NULL"
+        " ORDER BY d.name, d.check_run_id DESC))"
         " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT"
         " coalesce(bool_or(v.run = 2 AND v.result <> 'invalid' AND NOT v.model_read), false) AS model_unread,"
         " coalesce(bool_or(v.run = 2 AND v.result = 'defects' AND v.blocks_merge IS NULL), false) AS unflagged, "
@@ -373,6 +379,7 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[
     found: dict[int, Stored] = {}
     for number, *values in rows:
         values[14] = tuple(values[14])  # labels
+        values[-1] = tuple(values[-1])  # shown
         found[number] = Stored(*values)
     return found
 

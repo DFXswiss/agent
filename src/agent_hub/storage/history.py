@@ -943,6 +943,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the CI entry posted on a head (PR-2915, 20261226132046_core_head_light): a failed post that changes only its
         # retry keeps nothing
         "core_head_light": (Kept(ORG, ("repo_id", "head_sha"), bumped=("posted_at", "tries", "next_at", "failure")),),
+        # the check run that shows a dispatched run (ADR-3794, 20261228095911_core_run_check): a change of only its
+        # retry or of the next question about the run keeps nothing
+        "core_run_check": (
+            Kept(ORG, ("repo_id", "run_id"), bumped=("posted_at", "ask_at", "asks", "tries", "next_at", "failure")),
+        ),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only

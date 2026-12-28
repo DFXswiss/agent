@@ -50,6 +50,7 @@ from typing import Any, cast
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.dfx_app import display
 from agent_hub.ghmirror import ci, losses, sessionread
 from agent_hub.pulls import derive
 
@@ -229,6 +230,7 @@ def checks(found: Head) -> dict[str, Any]:
         check_runs=[
             {"name": run.name, "status": run.status, "conclusion": run.conclusion}
             for run in latest_runs(found.checks.runs)
+            if not display.shown(run.app_id, run.app_slug, run.name)  # no check of the head (ADR-3794)
         ],
         statuses=[{"context": context, "state": state} for context, state in newest.items()],
     )

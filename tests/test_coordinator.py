@@ -2026,6 +2026,33 @@ def test_the_hubs_entry_of_the_light_checks_is_no_check() -> None:
     assert _classify_rollup_and_inventory([*checks, entry], latest) == alone
 
 
+def test_the_hubs_shown_runs_are_no_checks() -> None:
+    from agent_cli.coordinator_github import _classify_rollup_and_inventory
+
+    run = "https://github.com/DFXswiss/agent/actions/runs/9"
+    checks = [{"name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS",
+               "workflowName": "ci", "detailsUrl": run + "/job/1"}]
+    latest = {
+        ".github/workflows/ci.yml|pull_request": {
+            "path": ".github/workflows/ci.yml",
+            "status": "completed",
+            "conclusion": "success",
+        }
+    }
+    alone = _classify_rollup_and_inventory(checks, latest)
+    for shown in (
+        {"name": "test", "workflowName": "", "detailsUrl": run},
+        {"name": "agent/light-checks", "workflowName": "", "detailsUrl": "https://agent.dfx.swiss/github"},
+    ):
+        for state in ({"status": "IN_PROGRESS", "conclusion": ""},
+                      {"status": "COMPLETED", "conclusion": "FAILURE"}):
+            assert _classify_rollup_and_inventory([*checks, {**shown, **state}], latest) == alone
+    # a check run of an App that links something else is a check
+    other = {"name": "scan", "workflowName": "", "detailsUrl": "https://github.com/DFXswiss/agent/runs/5",
+             "status": "COMPLETED", "conclusion": "FAILURE"}
+    assert _classify_rollup_and_inventory([*checks, other], latest) != alone
+
+
 def test_failed_workflow_log_redacts_token_crossing_output_cut() -> None:
     from agent_cli.coordinator_github import fetch_failure_logs
 

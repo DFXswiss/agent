@@ -29,9 +29,10 @@ name: Auto Release PR
 #
 # On a push to develop the job then posts the commit status `light checks of develop` as `pending` on the pushed commit
 # and on the tip of develop, the head of the release pull request develop -> staging (ADR-957, addendum "Every head of
-# develop gets its light result"). The run of platform-pr-check.yml for that commit replaces it, by `running` at its
-# start and by its result at its end, so a head without a finished light run shows there as not passed instead of not
-# at all; that addendum names the exceptions under "Limits". No ruleset requires it.
+# develop gets its light result"). The run of platform-pr-check.yml for that commit replaces it by its result at its
+# end, so a head without a finished light run shows there as not passed instead of not at all; that addendum names the
+# exceptions under "Limits". While the run goes GitHub lists it there as a check run in progress (ADR-3794). No ruleset
+# requires it.
 on:
   push:
     branches: [develop, staging]
@@ -176,7 +177,7 @@ jobs:
           fi
 
       # After the release pull requests, so they still open within seconds, and also when that step failed. The runs of
-      # platform-pr-check.yml for the commit post `running` and their result; the newest of those always stands on top:
+      # platform-pr-check.yml for the commit post their result; the newest of those always stands on top:
       # the step posts nothing where one is there, and one that came between its read and its post it posts again, with
       # `#shown-again` at its link: so the step knows a post of its own also when GitHub's answer to it was lost.
       # It also opens the tip of develop: a run of this workflow for an older commit may have replaced the waiting one

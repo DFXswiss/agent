@@ -89,6 +89,7 @@ from uuid import UUID
 from agent_hub.automerge import buildhours, heldchecks
 from agent_hub.deliveryledger import ledger
 from agent_hub.deliveryledger import store as ledger_store
+from agent_hub.dfx_app import display
 from agent_hub.ghmirror import ci, sessionread
 from agent_hub.pulls import derive
 
@@ -318,6 +319,8 @@ class Mirrored:
         if path.endswith(("/status", "/statuses")):
             light = any(item.context == derive.LIGHT_STATUS for item in self.head.checks.statuses)
             return found if light else None
+        if path.endswith("/check-runs") and not any(not display.is_display(run) for run in found):
+            return None  # the hub's own displays alone prove no check (ADR-3794)
         return found or None
 
     def _list(self, kind: str) -> list[dict[str, Any]] | None:

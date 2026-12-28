@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge.rules import checks, gate
+from agent_hub.dfx_app import display
 from agent_runner import vm_size as device_vm_size
 from agent_runner.ci import definition as device_definition
 from agent_runner.github import merge as device_merge
@@ -169,6 +170,7 @@ def hub_refusal(client: FakeGitHub, login: str | None, raw: bytes | None) -> str
     runs = [
         {"name": item["name"], "status": item["status"], "conclusion": item["conclusion"]}
         for item in lists[f"/repos/{REPO}/commits/{HEAD}/check-runs"]
+        if not display.is_display(item)  # as `gate.checks_of` reads them (ADR-3794)
     ]
     found = tuple(gate.status_of(item) for item in lists[f"/repos/{REPO}/commits/{HEAD}/statuses"])
     found += gate.app_runs_of(lists[f"/repos/{REPO}/commits/{HEAD}/check-runs?all"])

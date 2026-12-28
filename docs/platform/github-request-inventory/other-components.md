@@ -24,7 +24,7 @@ Packages under `src/`:
 Top-level directories and files:
 
 - `.agent/`: no request (`P1`: 0 files); `ci.json` names four commands of `scripts/agent_ci_check.py`, whose one fetch is row X-191.
-- `.github/workflows/`: calls GitHub at run time (rows X-201 to X-232, X-238 to X-250 and X-253 to X-257 below).
+- `.github/workflows/`: calls GitHub at run time (rows X-201 to X-232, X-238 to X-250 and X-253 to X-258 below).
 - `.github/actions/a38-guard/`: calls GitHub at run time through the guard of `src/agent_cli` (rows X-001 to X-071); no workflow of this repository uses the action.
 - `contracts/`: no request (`P1`: 3 files, all schema descriptions and change notes that name operations).
 - `deploy/`: calls GitHub at run time (row X-200, the queue exporter of the monitoring host); the monitoring test stack downloads release archives from `github.com` (row X-236), and `deploy/runner/Dockerfile` downloads the `gh` program from a GitHub host at image build (row X-237).
@@ -126,7 +126,7 @@ Files of `deploy/` and `e2e/`:
 
 Workflows:
 
-- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `heavy-results.yml`, `platform-release-gate.yml`, `platform-heavy-results-check.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (rows X-201 to X-224, X-230, X-231, X-239 to X-250 and X-253 to X-257; X-225 to X-229 were removed with their workflow, ADR-2559).
+- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `due-tests.yml`, `heavy-results.yml`, `platform-release-gate.yml`, `platform-heavy-results-check.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (X-201 to X-224, X-230, X-231, X-239 to X-250, X-253 to X-258; X-225 to X-229 went with their workflow, ADR-2559).
 - `platform-guest-linux.yml`, `platform-hub-volume.yml`, `platform-runner.yml`, `platform-static.yml`, `platform-web-e2e.yml`, `platform-web.yml`, `test.yml`: only `actions/checkout` and the artifact and cache actions (row X-232).
 - `ci-cancel.yml`, `ci-cancel-nothing.yml`: no step that calls GitHub.
 - No workflow uses `actions/github-script`, an App token action or `curl` to `api.github.com`.
@@ -401,7 +401,7 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-221 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | `pull_request` from `staging` into `main`, the dispatch X-257, a re-run | per status that changed | workflow `GITHUB_TOKEN` (note 3); not counted | posts a release gate status | none (write) |
 | X-222 | `.github/workflows/platform-heavy-results-check.yml` | check / Judge the head of the release pull request develop -> staging and post the status | gh CLI | `gh api repos/{repo}/pulls?state=open&base=staging&head={owner}:develop` | `workflow_dispatch` by a person | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the head of the release pull request | at the judgment |
 | X-223 | `scripts/heavy_results_check.py` | fetch of `--commit` | git | `git fetch --depth=1 --filter=blob:none {repository address} {sha}`, then `git checkout` and `git sparse-checkout add` | the run of row X-222 and every judging run of the release gate | three transfers per judged head | anonymous (public repository); not counted | the files of the release head | immutable |
-| X-224 | `.github/workflows/platform-heavy-results-check.yml` | same job and step as X-222 | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | `workflow_dispatch` by a person | twice per run: `pending`, then the verdict | workflow `GITHUB_TOKEN` (note 3); not counted | posts the status `heavy results check` | none (write) |
+| X-224 | `.github/workflows/platform-heavy-results-check.yml` | same job and step as X-222 | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | `workflow_dispatch` by a person | once per run: the verdict | workflow `GITHUB_TOKEN` (note 3); not counted | posts the status `heavy results check` | none (write) |
 | X-230 | `.github/workflows/platform-pr-check.yml` | check / the step with the consistency tests | git | `git fetch --filter=blob:none origin +refs/heads/develop` | `workflow_dispatch` on a feature branch | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | develop's history without file contents, for the merge base | current at the judgment |
 | X-231 | `.github/workflows/platform-release-source.yml` | source / The head has one merge base with the base branch | git | `git fetch origin +refs/heads/{base}` | `pull_request` into `staging` or `main`, `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the base branch for the ancestry check | current at the judgment |
 | X-232 | .github/workflows/ (twelve workflow files) | every job step `actions/checkout` | git | `git fetch` of the run's commit or of the one an input names (23 steps, note 11) | each run of the workflow | once per job | workflow `GITHUB_TOKEN` (note 3); not counted | the working tree of the job | immutable |
@@ -428,8 +428,9 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-253 | `.github/workflows/platform-pr-check.yml` | platform tests / The two lists of the release gate | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | push to `develop`, `workflow_dispatch` on a feature branch | once per status and run, up to three tries | workflow `GITHUB_TOKEN` (note 3); not counted | posts the statuses of the two lists and `heavy test rows` | none (write) |
 | X-254 | `.github/workflows/auto-release-pr.yaml` | create-release-pr / Show the light checks as open | gh CLI | `gh api --paginate repos/{repo}/commits/{sha}/statuses`, `.../git/ref/heads/develop` | push to `develop`, `workflow_dispatch` on it | up to six reads per commit | workflow `GITHUB_TOKEN` (note 3); not counted | the status on top | current at the judgment |
 | X-255 | `.github/workflows/auto-release-pr.yaml` | create-release-pr / Show the light checks as open | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | push to `develop`, `workflow_dispatch` on it | once per commit without the status, up to six | workflow `GITHUB_TOKEN` (note 3); not counted | posts `light checks of develop` as `pending`, or a light run's status again | none (write) |
-| X-256 | `.github/workflows/platform-pr-check.yml` | platform, check / the light result of this head of develop | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | push to `develop`, `workflow_dispatch` on its head | twice per run, up to three tries each | workflow `GITHUB_TOKEN` (note 3); not counted | posts `light checks of develop`: running, then the result | none (write) |
+| X-256 | `.github/workflows/platform-pr-check.yml` | platform, check / the light result of this head of develop | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | push to `develop`, `workflow_dispatch` on its head | once per run, up to three tries | workflow `GITHUB_TOKEN` (note 3); not counted | posts `light checks of develop`: the result | none (write) |
 | X-257 | `.github/workflows/auto-release-pr.yaml` | create-release-pr / Open the missing release pull requests | gh CLI | `gh workflow run platform-release-gate.yml --ref {head} -f pr={n}` | push to `develop` or `staging`, `workflow_dispatch` | once per release pull request into `main` it opened | workflow `GITHUB_TOKEN` (note 3); not counted | starts the release gate | none (write) |
+| X-258 | `.github/workflows/due-tests.yml` | due-tests / the first step | gh CLI | `gh api repos/{repo}/pulls?state=open&head={owner}:{branch}` | `workflow_dispatch` by a person or on a person's order | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | whether the branch is the head of an open pull request (ADR-3794) | current at the start |
 
 Notes:
 
@@ -455,7 +456,7 @@ Notes:
 
 Runs on the platform or in its CI today:
 
-- The workflows of rows X-201 to X-232, X-239 to X-250 and X-253 to X-257; they are the CI and release automation of this repository.
+- The workflows of rows X-201 to X-232, X-239 to X-250 and X-253 to X-258; they are the CI and release automation of this repository.
 - `scripts/agent_ci_check.py` (row X-191): the commands of `.agent/ci.json`, run by the platform's CI controller in a test VM.
 - `scripts/light_consistency.py` (row X-192): run by `platform-pr-check`.
 - `scripts/release/runner_update.py` (rows X-193, X-194, X-233 and X-252): run on a device when a release is rolled out.

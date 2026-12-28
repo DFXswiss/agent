@@ -107,7 +107,7 @@ jobs:
   # Every run has this part, a push and a dispatch on staging this part alone. The static checks run here since
   # ADR-2775, on every event platform-static.yml runs for, with one checkout, one Python and one environment; a failure
   # of them fails this part and so `check`, and on a dispatch this part posts their commit status
-  # `platform-static / static (workflow_dispatch)` itself, `pending` before them and their result last.
+  # `platform-static / static (workflow_dispatch)` itself, their result as its last step.
   platform:
     name: platform tests
     # No CI before Review 1 (ADR-902): a push to develop, staging or main, the dispatch of the gate (or a person), or
@@ -120,9 +120,9 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
-    # statuses: the pending commit status of a dispatched run and the status of its static checks (ADR-2111,
-    # ADR-2775), which a push or merge queue run posts none of, the statuses of the two lists of the release gate and,
-    # on a branch, the one of the check `heavy test rows`, which is no light check (ADR-3478)
+    # statuses: the commit status of the static checks of a dispatched run (ADR-2111, ADR-2775), of which a push or
+    # merge queue run posts none, the statuses of the two lists of the release gate and, on a branch, the one of the
+    # check `heavy test rows`, which is no light check (ADR-3478)
     permissions:
       actions: read
       checks: read
@@ -166,231 +166,6 @@ jobs:
               exit 1
               ;;
           esac
-      # A dispatched run reports itself as a commit status (ADR-2111): GitHub lists no check run of a workflow_dispatch
-      # run in a pull request's checks. Second, right after the fail-closed head check; the last step of the job
-      # `check` posts the result.
-      - name: Report the dispatched run as a commit status
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTEXT: platform-pr-check / check (workflow_dispatch)
-          RESULT: pending
-          HEAD_INPUT: ${{ inputs.head }}
-          COMMIT: ${{ github.sha }}
-          BRANCH: ${{ github.ref_name }}
-          OWN_JOB: ${{ job.check_run_id }}
-        run: |
-          # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
-          sha="$COMMIT"
-          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          api="repos/$GITHUB_REPOSITORY"
-          jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
-          now=$(date -u +%s)
-          # the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
-          # (`job.check_run_id`, the ID the jobs API lists for this job)
-          read -r start ids < <(gh api "$jobs" \
-            --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
-              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
-            2> /dev/null || true) || true
-          if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
-          job="${OWN_JOB:-}"
-          if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
-          case "$RESULT" in
-            pending)
-              state=pending description=running
-              if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
-              # the usual time of a whole run of this workflow, so only for a context of this workflow's own name: the
-              # context of the static checks, which take a part of the run, says no time it does not measure
-              if [[ "$CONTEXT" == "${GITHUB_WORKFLOW:-none} / "* ]]; then
-                file="${GITHUB_WORKFLOW_REF%%@*}"
-                usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
-                  --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
-                    | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
-                if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
-              fi
-              ;;
-            success)
-              state=success description=passed
-              if [ -n "$start" ]; then
-                took=$((now - start))
-                description="passed in $((took / 60)):$(printf %02d $((took % 60)))"
-              fi
-              ;;
-            failure)
-              state=failure description=failed
-              part="${FAILED_PART:-}"
-              if [ -z "$part" ] && [ -n "$job" ]; then
-                part=$(JOB_ID="$job" gh api "$jobs" --jq '[.jobs[] | select((.id | tostring) == $ENV.JOB_ID) | .steps[]?
-                  | select(.conclusion == "failure") | .name][0] // empty' 2> /dev/null || true)
-              fi
-              if [ -n "$part" ]; then description="failed: $part"; fi
-              ;;
-            cancelled)
-              state=error description=cancelled
-              tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
-              limit=""
-              read -ra list <<< "${ids:-}" || true
-              for one in "${list[@]}"; do
-                if [[ "$one" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
-                  count=$(gh api "$api/check-runs/$one/annotations" \
-                    --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' \
-                    2> /dev/null || true)
-                  if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then limit=yes; fi
-                fi
-              done
-              if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
-                description="cancelled by a newer commit"
-              elif [ -n "$limit" ]; then
-                description="cancelled by the time limit"
-              fi
-              ;;
-            *) state=error description="unknown result" ;;
-          esac
-          description="${description:0:140}"
-          for try in 1 2 3; do
-            if gh api -X POST "$api/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
-              -f description="$description" -f target_url="$url" > /dev/null; then
-              exit 0
-            fi
-            if [ "$try" -lt 3 ]; then sleep 2; fi
-          done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
-          exit 1
-      # The pending commit status of the static checks of this part (ADR-2775), the context platform-static.yml
-      # posted before; the last step of this part posts their result.
-      - name: Report the dispatched run as a commit status
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTEXT: platform-static / static (workflow_dispatch)
-          RESULT: pending
-          HEAD_INPUT: ${{ inputs.head }}
-          COMMIT: ${{ github.sha }}
-          BRANCH: ${{ github.ref_name }}
-          OWN_JOB: ${{ job.check_run_id }}
-        run: |
-          # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
-          sha="$COMMIT"
-          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          api="repos/$GITHUB_REPOSITORY"
-          jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
-          now=$(date -u +%s)
-          # the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
-          # (`job.check_run_id`, the ID the jobs API lists for this job)
-          read -r start ids < <(gh api "$jobs" \
-            --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
-              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
-            2> /dev/null || true) || true
-          if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
-          job="${OWN_JOB:-}"
-          if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
-          case "$RESULT" in
-            pending)
-              state=pending description=running
-              if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
-              # the usual time of a whole run of this workflow, so only for a context of this workflow's own name: the
-              # context of the static checks, which take a part of the run, says no time it does not measure
-              if [[ "$CONTEXT" == "${GITHUB_WORKFLOW:-none} / "* ]]; then
-                file="${GITHUB_WORKFLOW_REF%%@*}"
-                usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
-                  --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
-                    | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
-                if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
-              fi
-              ;;
-            success)
-              state=success description=passed
-              if [ -n "$start" ]; then
-                took=$((now - start))
-                description="passed in $((took / 60)):$(printf %02d $((took % 60)))"
-              fi
-              ;;
-            failure)
-              state=failure description=failed
-              part="${FAILED_PART:-}"
-              if [ -z "$part" ] && [ -n "$job" ]; then
-                part=$(JOB_ID="$job" gh api "$jobs" --jq '[.jobs[] | select((.id | tostring) == $ENV.JOB_ID) | .steps[]?
-                  | select(.conclusion == "failure") | .name][0] // empty' 2> /dev/null || true)
-              fi
-              if [ -n "$part" ]; then description="failed: $part"; fi
-              ;;
-            cancelled)
-              state=error description=cancelled
-              tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
-              limit=""
-              read -ra list <<< "${ids:-}" || true
-              for one in "${list[@]}"; do
-                if [[ "$one" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
-                  count=$(gh api "$api/check-runs/$one/annotations" \
-                    --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' \
-                    2> /dev/null || true)
-                  if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then limit=yes; fi
-                fi
-              done
-              if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
-                description="cancelled by a newer commit"
-              elif [ -n "$limit" ]; then
-                description="cancelled by the time limit"
-              fi
-              ;;
-            *) state=error description="unknown result" ;;
-          esac
-          description="${description:0:140}"
-          for try in 1 2 3; do
-            if gh api -X POST "$api/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
-              -f description="$description" -f target_url="$url" > /dev/null; then
-              exit 0
-            fi
-            if [ "$try" -lt 3 ]; then sleep 2; fi
-          done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
-          exit 1
-      # A head of develop is open once GitHub stored this post (ADR-957, addendum "Every head of develop gets its light
-      # result"), until the job `check` posts the result: a re-run that is cut off in between never leaves the result of
-      # the run before it. Runs of one head wait for each other, so the last stored post decides. A post that fails
-      # three times only warns, and the status before it stays until the result.
-      - name: Open the light result of this head of develop
-        if: github.ref == 'refs/heads/develop' && (github.event_name == 'push' || inputs.head == github.sha)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTEXT: light checks of develop
-          RESULT: pending
-          COMMIT: ${{ github.sha }}
-        run: |
-          # ADR-2111: every value reaches this script through env; the description is fixed words only
-          case "$RESULT" in
-            pending) state=pending description=running ;;
-            success) state=success description=passed ;;
-            failure) state=failure description=failed ;;
-            cancelled) state=error description=cancelled ;;
-            *) state=error description="unknown result" ;;
-          esac
-          sha="$COMMIT"
-          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          for try in 1 2 3; do
-            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
-              -f description="$description" -f target_url="$url" > /dev/null; then
-              exit 0
-            fi
-            if [ "$try" -lt 3 ]; then sleep 2; fi
-          done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
-          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -652,19 +427,6 @@ jobs:
           job="${OWN_JOB:-}"
           if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
           case "$RESULT" in
-            pending)
-              state=pending description=running
-              if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
-              # the usual time of a whole run of this workflow, so only for a context of this workflow's own name: the
-              # context of the static checks, which take a part of the run, says no time it does not measure
-              if [[ "$CONTEXT" == "${GITHUB_WORKFLOW:-none} / "* ]]; then
-                file="${GITHUB_WORKFLOW_REF%%@*}"
-                usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
-                  --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
-                    | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
-                if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
-              fi
-              ;;
             success)
               state=success description=passed
               if [ -n "$start" ]; then
@@ -710,11 +472,7 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1
 
   # The web part: on a feature run and in the merge queue the web and E2E static checks and the web and UI tests, then
@@ -1110,7 +868,6 @@ jobs:
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
-            pending) state=pending description=running ;;
             success) state=success description=passed ;;
             failure) state=failure description=failed ;;
             cancelled) state=error description=cancelled ;;
@@ -1126,11 +883,7 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1
       # The default CI budget counts the running time of every automatic job of the event (CONTRIBUTING.md), 600 s. The
       # step compares the whole event (ADR-2775): the running time of every job of this attempt so far, this one
@@ -1210,19 +963,6 @@ jobs:
           job="${OWN_JOB:-}"
           if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
           case "$RESULT" in
-            pending)
-              state=pending description=running
-              if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
-              # the usual time of a whole run of this workflow, so only for a context of this workflow's own name: the
-              # context of the static checks, which take a part of the run, says no time it does not measure
-              if [[ "$CONTEXT" == "${GITHUB_WORKFLOW:-none} / "* ]]; then
-                file="${GITHUB_WORKFLOW_REF%%@*}"
-                usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
-                  --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
-                    | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
-                if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
-              fi
-              ;;
             success)
               state=success description=passed
               if [ -n "$start" ]; then
@@ -1268,9 +1008,5 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1

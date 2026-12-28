@@ -116,25 +116,28 @@ def test_the_counting_base_is_develop_where_listed_else_the_default_branch() -> 
 
 
 @pytest.mark.parametrize(
-    ("ci", "light", "state"),
+    ("ci", "shown", "state"),
     [
-        ("success", None, "success"),
-        ("none", None, "none"),
-        ("none", "pending", "pending"),
-        ("none", "success", "success"),
-        ("success", "success", "success"),
-        ("success", "pending", "pending"),
-        ("success", "failure", "failure"),
-        ("pending", "error", "failure"),
-        ("failure", "success", "failure"),
-        ("pending", "success", "pending"),
+        ("success", (), "success"),
+        ("none", (), "none"),
+        ("none", ("pending",), "pending"),
+        ("none", ("success",), "success"),
+        ("success", ("success",), "success"),
+        ("success", ("pending",), "pending"),
+        ("success", ("failure",), "failure"),
+        ("pending", ("error",), "failure"),
+        ("failure", ("success",), "failure"),
+        ("pending", ("success",), "pending"),
+        ("success", ("neutral", "pending"), "pending"),
+        ("success", ("pending", "cancelled"), "failure"),
     ],
 )
-def test_github_s_state_of_a_head_is_the_stored_one_and_the_hub_s_own_entry(
-    ci: str, light: str | None, state: str
+def test_github_s_state_of_a_head_is_the_stored_one_and_the_hub_s_own_entries(
+    ci: str, shown: tuple[str, ...], state: str
 ) -> None:
-    """ADR-2915: the stored CI leaves the entry of the light checks out, GitHub's `statusCheckRollup` counts it."""
-    assert derive.with_light(ci, light) == state
+    """ADR-2915, ADR-3794: the stored CI leaves the entry of the light checks and the shown runs out, GitHub's
+    `statusCheckRollup` counts them."""
+    assert derive.with_shown(ci, shown) == state
 
 
 def test_only_the_hub_s_own_entry_is_no_check() -> None:

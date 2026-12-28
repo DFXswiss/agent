@@ -58,7 +58,8 @@ def test_the_writers_scopes_give_a_token_of_exactly_that_scope_and_repository(
 
 
 @pytest.mark.parametrize(
-    "operation", ["pulls.read", "status.hub", "actions.dispatch", "actions.runs", "pull.comment", "approval.check"]
+    "operation",
+    ["pulls.read", "status.hub", "run.display", "actions.dispatch", "actions.runs", "pull.comment", "approval.check"],
 )
 def test_no_other_roles_scope_gives_a_raw_token(hub_tokens: HubTokens, github: GitHub, operation: str) -> None:
     with pytest.raises(TokenUnavailable) as raised:

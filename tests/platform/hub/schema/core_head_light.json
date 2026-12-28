@@ -12,7 +12,9 @@
     ["posted_at", "timestamp with time zone"],
     ["tries", "integer"],
     ["next_at", "timestamp with time zone"],
-    ["failure", "text"]
+    ["failure", "text"],
+    ["form", "text"],
+    ["check_run_id", "bigint"]
   ],
   "primary_key": ["repo_id", "head_sha"],
   "indexes": [
@@ -26,10 +28,11 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the CI entry the hub posted last on a head of a pull request (PR-2915, migration 20261226132046_core_head_light)"
+      "the CI entry the hub posted last on a head of a pull request (PR-2915, migration 20261226132046_core_head_light)",
+      "since 20261228095911_core_run_check its form, a commit status or a check run, and GitHub's ID of the latter (ADR-3794)"
     ],
     "primary_key": [
-      "one per commit of a repository, since a commit status belongs to its commit (PR-2915)"
+      "one per commit of a repository, since the entry belongs to its commit (PR-2915)"
     ],
     "plaintext_allowed": [
       "the repository's row ID, never a name; the fixed words of the entry and the public address it links, which GitHub",

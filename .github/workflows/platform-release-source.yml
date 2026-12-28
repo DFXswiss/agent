@@ -165,7 +165,6 @@ jobs:
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
-            pending) state=pending description=running ;;
             success) state=success description=passed ;;
             failure) state=failure description=failed ;;
             cancelled) state=error description=cancelled ;;
@@ -181,9 +180,5 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1

@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from agent_hub.dfx_app import display
 from agent_hub.pulls.derive import storable
 from agent_hub.pulls.github_app import GraphQLAnswer
 
@@ -62,7 +63,7 @@ _CHECK_FIELDS = """
         __typename
         ... on CheckRun {
           databaseId name status conclusion startedAt completedAt
-          checkSuite { databaseId status conclusion app { name } workflowRun { workflow { name } } }
+          checkSuite { databaseId status conclusion app { databaseId name } workflowRun { workflow { name } } }
         }
         ... on StatusContext { id context state createdAt }"""
 
@@ -326,6 +327,13 @@ def _lower(text: str | None) -> str | None:
     return None if text is None else text.lower()
 
 
+def _app(run: Any) -> object:
+    """GitHub's ID of the App whose check run it is; None where the answer names none."""
+    suite = run.get("checkSuite")
+    app = suite.get("app") if isinstance(suite, dict) else None
+    return app.get("databaseId") if isinstance(app, dict) else None
+
+
 def _suite(run: Any) -> Check | None:
     suite = _get(run, "checkSuite")
     if suite is None:
@@ -347,12 +355,15 @@ def _suite(run: Any) -> Check | None:
 
 
 def parse_checks(nodes: Sequence[Any]) -> list[Check]:
-    """The check runs, their suites and the commit statuses of one page of a head's rollup contexts."""
+    """The check runs, their suites and the commit statuses of one page of a head's rollup contexts, without the check
+    runs of the hub's own App that only show a run (`agent_hub.dfx_app.display`, ADR-3794)."""
     found: dict[tuple[str, str, str], Check] = {}
     for node in nodes:
         kind = _text(node, "__typename")
         checks: list[Check | None]
         if kind == "CheckRun":
+            if display.shown(_app(node), None, node.get("name")):
+                continue
             suite = _suite(node)
             workflow = "" if suite is None else suite.workflow
             run = Check(

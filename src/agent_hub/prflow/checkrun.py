@@ -1,0 +1,85 @@
+"""The hub's writer of the check runs that only show something on the page of a pull request (ADR-3794).
+
+`CheckWriter` is the coordination executor (`coordinator.writes.Coordination`: DFX Agent's App, role `coordinator`)
+with the one operation `run.display`, which sends nothing but a display (`agent_hub.dfx_app.display`).
+`prflow.runchecks` shows the dispatched runs with it and `prflow.cistatus` the state of the light checks.
+
+`send` creates a check run (`POST`) or changes one that has not ended (`PATCH`) and answers the outcome of the write
+with GitHub's ID of the check run: `done`; `held:<code>` for nothing sent; `unclear:<code>` for a request sent without a
+usable answer; `refused:http_<status>`; or `rate_limited`, which holds for every write now. An unclear creation may have
+made a check run whose ID the hub does not know: `ORPHAN` finds it in the mirror of GitHub's deliveries, so it is
+changed and never left behind.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any
+
+from agent_hub.coordinator.writes import RATE_LIMITED, SENT, Coordination
+from agent_hub.dfx_app.provider import DfxAppError
+
+ROLE, OPERATION = "coordinator", "run.display"
+"""The provider's role and operation of the write (`dfx_app.json`, ADR-3794)."""
+LIMITED = frozenset({RATE_LIMITED, "throttled", "provider_busy"})
+"""The provider's failures that hold for every write now: GitHub's rate limit and the provider's own guard of it."""
+DONE = "done"
+UNCLEAR = "unclear:"
+GONE = frozenset({"refused:http_404", "refused:http_422"})
+"""The answers to a change of a check run GitHub changes no more: it has none of that ID, or ended it itself, as it does
+after 14 days. The next write creates a new one."""
+_CODE = re.compile(r"[^a-z0-9_]")
+ORPHAN = (
+    "SELECT c.id FROM hub.gh_check_run c WHERE c.repository_id = %(repository)s AND c.head_sha = %(sha)s"
+    " AND c.owner = %(owner)s AND c.app_id = %(app)s AND c.name = %(name)s"
+    " AND (%(ended)s OR c.status <> 'completed') AND NOT EXISTS (SELECT 1"
+    " FROM hub.core_run_check d WHERE d.repo_id = %(repo)s AND d.head_sha = c.head_sha AND d.check_run_id = c.id)"
+    " ORDER BY c.id DESC LIMIT 1"
+)
+"""The newest check run of the App with this name on the commit that no shown run names, by `gh_check_run_head`; one
+that ended only for a creation that sent an end (`ended`)."""
+
+
+def code(kind: str, found: str) -> str:
+    """`<kind><found>` in the form the hub stores."""
+    return kind + _CODE.sub("_", found.lower())[:40]
+
+
+def stamp(at: datetime) -> str:
+    """A time as GitHub takes it."""
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class CheckWriter(Coordination):
+    """The coordination executor's writer (`Coordination`) of the displays (module docstring)."""
+
+    def send(self, org: str, repo: str, ident: int | None, body: Mapping[str, Any]) -> tuple[str, int | None]:
+        """Create the check run `body`, or change the one of `ident` to it (`head_sha` left out): the outcome and
+        GitHub's ID, None where a creation gave none."""
+        provider = self._source()
+        if provider is None:
+            return "held:no_provider", ident
+        path = f"/repos/{repo}/check-runs"
+        sent = dict(body)
+        if ident is not None:
+            del sent["head_sha"]
+        try:
+            client = provider.role(ROLE).client(OPERATION, repo, tenant=org)
+            if ident is None:
+                answer = client.request("POST", path, json=sent)
+            else:
+                answer = client.request("PATCH", f"{path}/{ident}", json=sent)
+        except DfxAppError as error:
+            if error.code in LIMITED:
+                return RATE_LIMITED, ident
+            unclear = error.code in SENT and not error.unsent
+            return code(UNCLEAR if unclear else "held:", error.code), ident
+        if answer.status in (200, 201):
+            found = answer.data.get("id") if isinstance(answer.data, dict) else None
+            made = found if type(found) is int and found > 0 else None
+            if ident is None and made is None:
+                return f"{UNCLEAR}no_id", None
+            return DONE, ident if made is None else made
+        return f"{UNCLEAR if answer.status >= 500 else 'refused:'}http_{answer.status}", ident

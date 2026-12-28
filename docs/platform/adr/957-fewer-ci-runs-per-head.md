@@ -333,6 +333,8 @@ A run cancelled while it waits lists no check on its commit, so the release pull
    Such a repeated status carries `#shown-again` at the end of its link, so the step knows it as its own also when GitHub's answer to the post was lost.
    It opens the tip of `develop` in the same way, since a re-run for an older commit can replace the waiting run of the tip in the group of that workflow.
 3. The part `platform` of `platform-pr-check` posts `pending` when a run starts, and the job `check` posts the result over it: `success`, `failure`, or `error` for a cancelled part.
+   Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): no part posts `pending` when a run starts; the job `check` posts the result alone.
+   The run of a push shows by its own check runs while it goes, and a run that is cut off leaves the result of the run before it.
    The status is always the last one GitHub stored.
    So a run that is cut off after GitHub stored its `pending` and before it stored its result never leaves the result of the run before it.
    Each post is tried up to three times; when `pending` cannot be posted, the run warns and goes on.

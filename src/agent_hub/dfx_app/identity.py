@@ -14,8 +14,10 @@ the hub's own key comes from (`agent_hub.config`, `AGENT_HUB_DFX_APP_*`).
 - a permission outside `PERMISSIONS` (no administration, members, secrets, variables or organization permission ever),
   a level other than `read` or `write`, and an operation without `metadata: read`;
 - a reader that writes;
-- `checks: write` outside the role `approval`: no writer or coordinator can create the check run `agent/approval`
-  (approval forgery, ADR-871);
+- `checks: write` outside the role `approval`, but for the one operation `run.display` (`DISPLAY`) of the role
+  `coordinator`, which holds nothing else (`DISPLAY_PERMISSIONS`) and sends no GraphQL: no other operation can create a
+  check run at all, and this one never `agent/approval` or another name read as a verdict, since the provider sends for
+  it only the bodies `agent_hub.dfx_app.display.refusal` lets through (approval forgery, ADR-871; ADR-3794);
 - a writer that writes more than `WRITER_WRITES` (contents, pull requests and, for a merge that changes workflows,
   workflows), and a writer operation that is not `protected` or a protected operation of another role: every ref
   update of the hub is a merge of the merge executor, which pins the head itself; a client of the provider carries its
@@ -46,7 +48,10 @@ PERMISSIONS = frozenset(
 environments, hooks and every organization permission) is refused."""
 WRITER_WRITES = frozenset({"contents", "pull_requests", "workflows"})
 APPROVAL_ONLY = "checks"
-"""The permission whose `write` only the role `approval` holds (approval forgery, module docstring)."""
+"""The permission whose `write` only the role `approval` and the operation `DISPLAY` hold (module docstring)."""
+DISPLAY = "run.display"
+"""The one operation that writes the check runs that only show a run on the page of a pull request (ADR-3794)."""
+DISPLAY_PERMISSIONS: Mapping[str, str] = MappingProxyType({"checks": "write", "metadata": "read"})
 _NAME_RE = re.compile(r"[a-z][a-z0-9]*(?:[._][a-z0-9]+)*")
 _SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,33}")
 _CHECK_RE = re.compile(r"[ -~]{1,100}")
@@ -130,7 +135,10 @@ def _operation(name: str, value: object) -> Operation:
     protected = bool(found.get("protected", False))
     if role == "reader" and writes:
         raise IdentityInvalid(f"{where}: a reader never writes")
-    if APPROVAL_ONLY in writes and role != "approval":
+    display = name == DISPLAY and role == "coordinator" and not found.get("graphql", False)
+    if name == DISPLAY and not (display and permissions == DISPLAY_PERMISSIONS):
+        raise IdentityInvalid(f"{where}: it is a coordinator's, writes checks and holds nothing else (ADR-3794)")
+    if APPROVAL_ONLY in writes and role != "approval" and not display:
         raise IdentityInvalid(f"{where}: only the role approval writes checks (approval forgery, ADR-871)")
     if role == "writer" and not writes <= WRITER_WRITES:
         raise IdentityInvalid(f"{where}: a writer writes only {', '.join(sorted(WRITER_WRITES))}")

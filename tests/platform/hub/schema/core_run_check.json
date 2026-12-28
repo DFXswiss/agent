@@ -1,0 +1,49 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["run_id", "bigint"],
+    ["org_id", "uuid"],
+    ["head_sha", "text"],
+    ["attempt", "integer"],
+    ["name", "text"],
+    ["check_run_id", "bigint"],
+    ["state", "text"],
+    ["conclusion", "text"],
+    ["posted_at", "timestamp with time zone"],
+    ["ask_at", "timestamp with time zone"],
+    ["asks", "integer"],
+    ["tries", "integer"],
+    ["next_at", "timestamp with time zone"],
+    ["failure", "text"]
+  ],
+  "primary_key": ["repo_id", "run_id"],
+  "indexes": [
+    "(posted_at) WHERE (state = 'in_progress'::text)",
+    "(repo_id, head_sha, name, check_run_id)"
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "name"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the check run that shows a dispatched run on the page of its pull request (ADR-3794, migration",
+      "20261228095911_core_run_check)"
+    ],
+    "primary_key": [
+      "one per run of a repository; a repeated run overwrites it (ADR-3794)"
+    ],
+    "plaintext_allowed": [
+      "the repository's row ID, never a name; the name of the workflow, which GitHub shows on the page of the pull request",
+      "(ADR-3794, migration 20261228095911_core_run_check)"
+    ],
+    "indexes": [
+      "the check runs that still say their run goes (prflow/runchecks.py _OPEN); the newest of each name on a commit",
+      "(pulls/store.py) and the one GitHub's ID belongs to (prflow/checkrun.py ORPHAN)"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, migration 20261228095911_core_run_check)"
+    ]
+  }
+}

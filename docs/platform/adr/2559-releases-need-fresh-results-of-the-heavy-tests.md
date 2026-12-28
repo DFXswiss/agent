@@ -88,6 +88,7 @@ Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are
     A run after the 72 hours ended is `failure`; without a new run nothing ends a green status, so it can outlive the 72 hours.
     So whoever merges re-runs the check before the merge, at the latest once both reviews are recorded.
     A check that is not done in time turns the status to `pending`: the gate ends it before the limit of its job, because a run that limit kills posts nothing.
+    Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): `platform-heavy-results-check` posts its verdict alone, no `pending` at its start.
     The hub's merge executor does not close the gap: before a merge it reads the state of `release gate` on the head (kept for at most 10 minutes), and never the result file.
 15. The status `release gate` holds a merge on GitHub only once the ruleset of `main` requires it, as `docs/platform/runbooks/ci-rules/main.json` says, and today that ruleset does not ([ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md), [runbook](../runbooks/hub-only-merge-github-enforcement.md)).
     A person can therefore merge `staging` -> `main` on GitHub past a red or pending gate, as happened with #2593, whose head had `release gate` pending.

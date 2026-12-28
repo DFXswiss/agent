@@ -1,16 +1,19 @@
-"""U-HUB-prflow ci_status (ADR-2915; `agent_hub.prflow.cistatus`): the state of the light checks as one commit status on
-the head of each open pull request whose light checks the hub starts.
+"""U-HUB-prflow ci_status (ADR-2915, ADR-3794; `agent_hub.prflow.cistatus`): the state of the light checks as one check
+run on the head of each open pull request whose light checks the hub starts.
 
 Against a real PostgreSQL with a fake writer: what the entry says before a run, while it goes and after it ended, also
 red, cancelled or without a result; a new head, a carried review and a head that moves during the run; a run started by
-hand and a run the pull request started; who gets an entry; what is posted once, tried again or left for the next pass.
+hand and a run the pull request started; who gets an entry; what is posted once, tried again or left for the next pass;
+what of it GitHub gets as a check run, and how a head from before ADR-3794 keeps its commit status.
 The writer (`StatusWriter`) against a fake provider."""
 
 from __future__ import annotations
 
 import ast
 import dataclasses
+import itertools
 import json
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,9 +30,9 @@ from agent_hub.coordinator import light, machine
 from agent_hub.coordinator import store as coordinator
 from agent_hub.coordinator.writes import RATE_LIMITED, SENT
 from agent_hub.crypto.ids import uuid7
-from agent_hub.dfx_app import provider
+from agent_hub.dfx_app import display, provider
 from agent_hub.dfx_app.provider import DfxAppError
-from agent_hub.prflow import cistatus, plan, ready_writer, routes
+from agent_hub.prflow import checkrun, cistatus, plan, ready_writer, routes
 from agent_hub.prflow.cistatus import Entry, StatusWriter
 from agent_hub.pulls import derive
 from tests.platform.hub.conftest import FixedClock
@@ -48,11 +51,28 @@ UNLED = "the start is due"
 """A pull request no task leads: the entry names the start, never the missing task (#3317)."""
 
 
+CONCLUDED = {conclusion: state for state, conclusion in cistatus.CONCLUSIONS.items()}
+
+
+def _entry(body: Mapping[str, Any]) -> Entry:
+    """The entry a check run says, read back from what GitHub gets."""
+    assert body["name"] == cistatus.CONTEXT
+    assert body["output"]["title"] == body["output"]["summary"]
+    run = re.fullmatch(r"https://github\.com/[^/]+/[^/]+/actions/runs/(\d+)", body["details_url"])
+    ident = None if run is None else int(run[1])
+    assert (body["status"] == "queued") is (ident is None and "conclusion" not in body)
+    state = CONCLUDED[body["conclusion"]] if body["status"] == "completed" else "pending"
+    return Entry(state, body["output"]["title"], body["details_url"], ident)
+
+
 class Posting:
-    """The job's writer: keeps every post and answers `outcomes` in turn, then `done`."""
+    """The job's writer: keeps every post and answers `outcomes` in turn, then `done`. `changed` holds the ID each check
+    run was written to, None for a new one; `statuses` counts the posts of a commit status."""
 
     def __init__(self, *outcomes: str, ready: bool = True, known: bool = True, permitted: bool = True) -> None:
         self.posts: list[tuple[str, Entry]] = []
+        self.changed: list[int | None] = []
+        self.statuses = 0
         self.outcomes = list(outcomes)
         self.ready, self.scope_known, self.permitted = ready, known, permitted
         self.org = str(ORG).lower()
@@ -71,8 +91,22 @@ class Posting:
 
     def post(self, org: str, repo: str, sha: str, entry: Entry) -> str:
         assert (org, repo) == (str(ORG).lower(), REPO)
+        assert not entry.runs  # a commit status never says that something runs (ADR-3794)
         self.posts.append((sha, entry))
+        self.statuses += 1
         return self.outcomes.pop(0) if self.outcomes else "done"
+
+    def send(self, org: str, repo: str, ident: int | None, body: Mapping[str, Any]) -> tuple[str, int | None]:
+        assert (org, repo) == (str(ORG).lower(), REPO)
+        assert display.refusal("POST", body, frozenset({"agent/approval"})) is None
+        self.posts.append((body["head_sha"], _entry(body)))
+        self.changed.append(ident)
+        outcome = self.outcomes.pop(0) if self.outcomes else "done"
+        return outcome, ident if ident is not None or outcome != "done" else next(IDENTS)
+
+
+IDENTS = itertools.count(5001)
+"""GitHub's IDs of the check runs the fake creates."""
 
 
 def _run_url(run: int) -> str:
@@ -577,7 +611,7 @@ def test_a_carried_review_is_named_and_the_head_still_needs_its_own_run(clock: F
 def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.MonkeyPatch) -> None:
     """The baseline carry (ADR-1525) keeps Review 1 for a head the reader has no review of."""
     row = [ORG, uuid7(), 7, REPO, None, HEAD, "develop", "feature", [], False, False, None, None, None, False, 70, "x"]
-    row += [None, None, None, None, None, None, None, None, 0, None, [], None, None, False]
+    row += [None, None, None, None, None, None, None, None, 0, None, None, None, [], None, None, False]
     row += ["no_defect", True, None, None, None, None, None]
     monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     found = cistatus._eligible(row, CHAIN[REPO])
@@ -588,12 +622,12 @@ def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.Mo
     assert found is not None
     assert (found.review1, found.carried) == ("clean", False)
     at = datetime(2026, 12, 28, tzinfo=UTC)
-    row[17:20], row[29:31] = [at, at, ["claimed", "refused:limited_github_403"]], [True, True]
+    row[17:20], row[31:33] = [at, at, ["claimed", "refused:limited_github_403"]], [True, True]
     found = cistatus._eligible(row, CHAIN[REPO])
     assert found is not None
     assert found.start is not None
     assert (found.start.last, found.start.repeats, found.earlier_start) == (True, False, None)
-    row[29] = False  # of an earlier open cycle: the reopened pull request waits for a start of its own
+    row[31] = False  # of an earlier open cycle: the reopened pull request waits for a start of its own
     found = cistatus._eligible(row, CHAIN[REPO])
     assert found is not None
     assert (found.start, found.earlier_start) == (None, at)
@@ -852,7 +886,7 @@ def _behind_row(kept: Entry, *starts: Any) -> list[Any]:
     """A row of `cistatus.BEHIND`: `starts` are when the head's own start ran, when that of another head did, with its
     outcomes, and the workflows that ran on that other head."""
     row = [ORG, uuid7(), 7, REPO, HEAD, ["ci.yml"], MIRROR_ID, "invented-org", kept.state, kept.description, kept.url]
-    return [*row, kept.run_id, 0, None, None, 7, *starts]
+    return [*row, kept.run_id, 0, None, None, 7, *starts, "check_run", None]
 
 
 def test_a_head_left_behind_leaves_out_what_it_left_out_while_it_was_open(clock: FixedClock) -> None:
@@ -1498,7 +1532,7 @@ def test_the_shipped_writer_is_the_coordination_executor_s() -> None:
     assert not cistatus.WRITER[0].available()  # no provider outside production
 
 
-ENTRY = Entry("pending", "runs", _run_url(901), 901)
+ENTRY = Entry("success", "passed", _run_url(901), 901)
 STATUS_PATH = f"/repos/{REPO}/statuses/{HEAD}"
 
 
@@ -1513,9 +1547,9 @@ def test_the_write_is_one_status_of_the_coordinator_role() -> None:
     assert outcome == "done"
     assert provider.clients == [("coordinator", "status.hub", REPO, str(ORG))]
     body = {
-        "state": "pending",
+        "state": "success",
         "context": "agent/light-checks",
-        "description": "runs",
+        "description": "passed",
         "target_url": _run_url(901),
     }
     assert provider.calls == [("POST", STATUS_PATH, body)]
@@ -1537,7 +1571,7 @@ def test_a_write_that_did_not_get_through_is_named_by_its_code(answer: Any, outc
 
 
 def test_a_write_without_a_usable_answer_is_unclear_and_one_without_a_provider_is_held() -> None:
-    code = sorted(SENT - cistatus.LIMITED)[0]
+    code = sorted(SENT - checkrun.LIMITED)[0]
     assert _written(DfxAppError(code))[0] == f"unclear:{code}"
     assert _written(DfxAppError(code, unsent=True))[0] == f"held:{code}"  # no connection was made
     none: Any = lambda: None  # noqa: E731 - no provider in this process
@@ -1554,6 +1588,103 @@ def test_the_entry_is_one_context_everywhere_and_no_check_of_the_head() -> None:
     assert checks.HUB_STATUSES == merge.HUB_STATUSES == {"agent/hub", "agent/light-checks"}
     assert cistatus.CONTEXT not in {"agent/approval", "agent/ci", "agent/hub", "agent/migrations"}
     assert checks.checks_state([], [{"context": cistatus.CONTEXT, "state": "pending"}]) == "none"
+
+
+def test_the_check_run_waits_runs_and_ends_as_one_and_a_new_attempt_gets_a_new_one(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """ADR-3794: only a check run in progress is drawn as running, and one that ended never changes back."""
+    now, writer = clock(), Posting()
+    _pass(hub_pool, now, writer)
+    _run(owner, 901, "in_progress", now)
+    _pass(hub_pool, now, writer)
+    [(form, ident)] = owner.execute("SELECT form, check_run_id FROM hub.core_head_light").fetchall()
+    assert form == "check_run"
+    _run(owner, 901, "completed", now, conclusion="failure")
+    _pass(hub_pool, now, writer)
+    _run(owner, 901, "in_progress", now, attempt=2)
+    _pass(hub_pool, now, writer)
+    assert writer.changed == [None, ident, ident, None]
+    assert writer.statuses == 0
+    [(newer,)] = owner.execute("SELECT check_run_id FROM hub.core_head_light").fetchall()
+    assert newer != ident
+
+
+@pytest.mark.parametrize(
+    ("entry", "status", "conclusion"),
+    [
+        (Entry("pending", UNLED, PAGE_URL), "queued", None),
+        (Entry("pending", "runs", _run_url(901), 901), "in_progress", None),
+        (Entry("success", "passed", _run_url(901), 901), "completed", "success"),
+        (Entry("failure", "failed: ci.yml", _run_url(901), 901), "completed", "failure"),
+        (Entry("error", cistatus.UNRUN, PAGE_URL), "completed", "cancelled"),
+    ],
+)
+def test_only_an_entry_that_runs_is_in_progress(entry: Entry, status: str, conclusion: str | None) -> None:
+    body = entry.body(HEAD)
+    assert (body["status"], body.get("conclusion")) == (status, conclusion)
+    assert display.refusal("POST", body, frozenset({"agent/approval"})) is None
+
+
+def test_a_head_from_before_the_check_runs_keeps_its_status_and_never_says_there_that_something_runs(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Posting()
+    owner.execute(
+        "INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, state, description, target_url,"
+        " posted_at) VALUES (%s, %s, %s, 7, '{ci.yml}', 'pending', 'no clean Review 1 yet', %s, now())",
+        (repo, HEAD, ORG, PAGE_URL),
+    )
+    _pass(hub_pool, now, writer)
+    _run(owner, 901, "in_progress", now)
+    assert _pass(hub_pool, now, writer) == {}
+    _run(owner, 901, "completed", now, conclusion="success")
+    _pass(hub_pool, now, writer)
+    assert [entry.state for _, entry in writer.posts] == ["pending", "success"]
+    assert (writer.statuses, writer.changed) == (2, [])
+    _push(owner, repo, NEXT)
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    assert (writer.statuses, writer.changed) == (2, [None])  # the next head has a check run
+
+
+def _made(owner: Connection, ident: int, *, status: str = "queued", app: int | None = None) -> None:
+    """The delivery of a check run of the App with the name of the entry."""
+    found = display.app()[0] if app is None else app
+    owner.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, suite_id, status,"
+        " conclusion, owner, fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, %s,"
+        " 'invented', 5, %s, %s, %s, %s, 1, now(), now(), 'delivery')",
+        (
+            *(ident, MIRROR_ID, HEAD, cistatus.CONTEXT, found, status),
+            *("success" if status == "completed" else None, REPO.split("/", maxsplit=1)[0], b"\x00" * 32),
+        ),
+    )
+
+
+def test_the_check_run_of_a_creation_without_an_answer_is_found_in_the_mirror(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Posting("unclear:timeout")
+    assert _pass(hub_pool, now, writer) == {"unclear:timeout": 1}
+    _made(owner, 41, status="completed")  # one that ended is not the one that waits
+    _made(owner, 42)
+    _made(owner, 43, app=15368)
+    now += cistatus.RETRY_FIRST
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    assert writer.changed == [None, 42]
+
+
+def test_a_check_run_github_changes_no_more_is_followed_by_a_new_one(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Posting("done", "refused:http_404")
+    _pass(hub_pool, now, writer)
+    _run(owner, 901, "in_progress", now)
+    assert _pass(hub_pool, now, writer) == {"refused:http_404": 1}
+    assert _pass(hub_pool, now + cistatus.RETRY_FIRST, writer) == {"done": 1}
+    first, second, third = writer.changed
+    assert (first, third) == (None, None)
+    assert second is not None
 
 
 def _head(**change: Any) -> cistatus.Head:

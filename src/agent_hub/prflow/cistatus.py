@@ -2,9 +2,10 @@
 
 GitHub never lists the check runs of a `workflow_dispatch` run among the checks of a pull request (ADR-2111), and the
 hub starts the light checks exactly so (`prflow.dispatch`). The page of a pull request therefore said "All checks have
-passed" while its CI had not started, ran or was red. This job writes the commit status `CONTEXT` on the head instead,
-the one kind of entry an App can write that GitHub always lists there (its `statusCheckRollup`); a check run of the App
-would land in a check suite of its own that GitHub ties to the pull request only for a run it started itself.
+passed" while its CI had not started, ran or was red. This job writes the check run `CONTEXT` of the App `dfx-agent` on
+the head instead, which GitHub lists there (its `statusCheckRollup`) and draws by its state (ADR-3794): `queued` while
+the light checks wait, with what they wait for as its title, `in_progress` while they run and its conclusion at the end.
+A commit status knows no state "running": its `pending` is the yellow dot of something that waits.
 
 **Who gets an entry** (`_eligible`): every open pull request of a listed, coordinated repository whose light checks the
 hub starts - on the ordinary route of its release chain, not from a fork, with light workflows (`light.LIGHT`, else the
@@ -17,7 +18,8 @@ whose light checks the platform runs itself (`light.platform_runs`).
   `pending` with the true reason, linked to the page of the pull request on agent.dfx.swiss. A new head starts here
   again. Only a review is ever carried to a later head (the visual baseline carry of ADR-1525), never a result of the
   light checks: the entry then says that Review 1 is carried over, and the head still needs a run of its own;
-- a run that has not ended: `pending`, "runs", linked to exactly that run;
+- a run that has not ended: `pending`, "runs", linked to exactly that run - the one entry that is `in_progress` on
+  GitHub, every other `pending` one is `queued`;
 - ended: `success` only when the newest run of every light workflow succeeded; `failure` for a failed one; `error` for a
   run cancelled, skipped or ended without a result. Nothing but `success` is ever green. A run that skipped every job
   ran nothing, so it decides only where no other run of its workflow is there (`_newest`).
@@ -34,7 +36,7 @@ word about the code, so the entry says only that the checks did not start and li
 shows who waits for whom (`ON_PLATFORM`, #3317). It reads
 the state the coordinator keeps of exactly this head (`_LEADS`) and decides nothing. While the task works on it
 (`WORKING`, `WORK_STEPS`), and while the hub itself has to read or judge something, there is no entry at all. GitHub
-deletes no commit status, so a head that has one already gets the true words instead of the outdated ones (`_silent`);
+deletes no check run, so a head that has one already gets the true words instead of the outdated ones (`_silent`);
 the next push starts without any. The hub starts the light checks of a head no task leads without a review (`unled`), so
 the entry names the state of that start in place of `ON_PLATFORM` unless a conflict or a merge blocker is there. The
 words name no moving value, so a wait costs no request while it stays the same.
@@ -64,14 +66,21 @@ no number of them keeps another one from its turn.
 **Writing.** Every `INTERVAL_SECONDS` one pass reads the hub's tables in pages of `PAGE` and posts, outside every
 transaction and every request of the Agent API, only the entries that differ from the last one posted
 (`hub.core_head_light`), at most `POSTS` a pass, runs before waits: a head costs one request of GitHub's quota per
-change of its state. A failed write is tried again after `RETRY_FIRST`, doubled up to `RETRY_MAX`, with the entry of
-that time, also when it is the last one posted: the failed one may have reached GitHub. One sent without a usable
-answer (`unclear:<code>`) is kept as posted when it is the first of its head or says that a run goes, so the entry
-GitHub may show is followed like any other. GitHub's rate limit ends the pass. The writer is the coordination executor's
-(`coordinator.writes.Coordination`: DFX Agent's App, role `coordinator`, operation `status.hub`), only for a repository
-of its organization's scope; a development or staging hub has no provider and reads and writes nothing. While the mirror
+change of its state. A check run that ended never changes back, so a head whose light checks begin again gets a new one,
+and GitHub shows the newest of a name. A failed write is tried again after `RETRY_FIRST`, doubled up to `RETRY_MAX`,
+with the entry of that time, also when it is the last one posted: the failed one may have reached GitHub. One sent
+without a usable answer (`unclear:<code>`) is kept as posted when it is the first of its head or says that a run goes,
+so the entry GitHub may show is followed like any other; its check run is found by its name in the mirror
+(`checkrun.ORPHAN`). GitHub's rate limit ends the pass. The writer is the coordination executor's
+(`checkrun.CheckWriter`: DFX Agent's App, role `coordinator`, operation `run.display`), only for a repository of its
+organization's scope; a development or staging hub has no provider and reads and writes nothing. While the mirror
 is rebuilt the pass does nothing, and an entry with a run is never taken back to "waits" because the mirror holds the
 run no more.
+
+**A head from before ADR-3794** has the entry as a commit status (`Head.status`), which GitHub neither deletes nor turns
+into a check run. It keeps that form until its next push, with the operation `status.hub`: it still says what the head
+waits for and gets its result, but it never says that something runs. The run itself shows as a check run of its own
+(`prflow.runchecks`).
 
 **No check of the head.** Like the hub's `agent/hub` the entry is left out wherever checks are judged
 (`automerge.rules.checks.HUB_STATUSES`), it moves no `changed_at` (`hub.core_pull_changed_by`) and it is not part of
@@ -81,7 +90,6 @@ run no more.
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -93,9 +101,10 @@ from agent_hub.automerge import review_columns
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light, machine
 from agent_hub.coordinator import store as coordinator
-from agent_hub.coordinator.writes import RATE_LIMITED, SENT, Coordination
+from agent_hub.coordinator.writes import RATE_LIMITED, SENT
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.db.pool import transaction
+from agent_hub.dfx_app import display
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.features import HUB_PR_ORCHESTRATION, RECORDS_DECIDE
 from agent_hub.ghmirror import ci
@@ -104,7 +113,8 @@ from agent_hub.mergepolicy import inputs
 from agent_hub.operations.pullpage import prefix
 from agent_hub.pulls.derive import LIGHT_STATUS
 
-from . import dispatch, live, plan, routes, store, unled
+from . import checkrun, dispatch, live, plan, routes, store, unled
+from .checkrun import DONE, GONE, LIMITED, UNCLEAR, CheckWriter
 
 LOG = logging.getLogger("agent_hub.prflow")
 CONTEXT = LIGHT_STATUS
@@ -116,7 +126,10 @@ PAGES = 50
 POSTS = 15
 """The entries one pass posts at most: 60 a minute, below GitHub's secondary limit of 80 content-creating requests."""
 ROLE, OPERATION = "coordinator", "status.hub"
-"""The provider's role and operation of the write (`dfx_app.json`, ADR-1759)."""
+"""The provider's role and operation of the write on a head whose entry is a commit status (`dfx_app.json`,
+ADR-1759)."""
+STATUS, CHECK_RUN = "status", "check_run"
+"""The forms of an entry (`hub.core_head_light.form`)."""
 MOVED = timedelta(minutes=2)
 """How long after a start of another head a run may still be that start's (`_own_runs`)."""
 SKEW = timedelta(seconds=5)
@@ -131,8 +144,6 @@ UNRUN = "ended without a run of the light checks"
 """For a pull request that was closed or merged before its light checks ran."""
 RETRY_FIRST = timedelta(seconds=30)
 RETRY_MAX = timedelta(minutes=15)
-LIMITED = frozenset({RATE_LIMITED, "throttled", "provider_busy"})
-"""The provider's failures that hold for every write now: GitHub's rate limit and the provider's own guard of it."""
 NO_CLIENT = frozenset(
     {
         *("cross_tenant", "role_refused", "unknown_operation", "permission_missing", "head_read_mismatch"),
@@ -181,7 +192,6 @@ RUNS = "runs"
 PENDING, SUCCESS, FAILURE, ERROR = "pending", "success", "failure", "error"
 FAILED = frozenset({"failure", "timed_out", "startup_failure"})
 """The conclusions of a run that failed; every other one but `success` is no result (`ERROR`)."""
-_CODE = re.compile(r"[^a-z0-9_]")
 
 _MIRRORED = (
     " LEFT JOIN LATERAL (SELECT m.id, m.owner FROM hub.gh_repo m WHERE m.full_name = r.full_name"
@@ -224,7 +234,8 @@ _HEADS = (
     " CASE WHEN g.id IS NULL THEN (f.facts ->> 'fork')::boolean"
     "   ELSE g.head_repository_id IS DISTINCT FROM g.repository_id END,"
     " m.id, m.owner, s.recorded_at, s.ran_at, s.outcomes, o.ran_at,"
-    " l.state, l.description, l.target_url, l.run_id, COALESCE(l.tries, 0), l.next_at," + _OTHER_RAN + ", o.outcomes,"
+    " l.state, l.description, l.target_url, l.run_id, COALESCE(l.tries, 0), l.next_at, l.form, l.check_run_id,"
+    " " + _OTHER_RAN.lstrip(", ") + ", o.outcomes,"
     " s.cycle = (SELECT count(*)::text FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id"
     "   AND c.number = p.number AND c.kind = 'reopened'),"
     " CASE WHEN s.limited THEN (SELECT count(*) FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id"
@@ -281,7 +292,7 @@ keeps of the pull request (`coordinator.store.key_of`). A task that handed the p
 counts as one without the mode (`UNHANDED`), behind any task that drives it."""
 _ENTRY = (
     "SELECT l.org_id, l.repo_id, l.number AS named, l.head_sha, l.workflows, l.state, l.description, l.target_url,"
-    " l.run_id, l.tries, l.next_at"
+    " l.run_id, l.tries, l.next_at, l.form, l.check_run_id"
 )
 
 
@@ -294,7 +305,7 @@ def _past(page: str, order: str, bound: str = "") -> str:
         "WITH page AS MATERIALIZED (" + page + " LIMIT %(limit)s)"
         " SELECT p.org_id, p.repo_id, p.named, r.full_name, p.head_sha, p.workflows, m.id, m.owner,"
         " p.state, p.description, p.target_url, p.run_id, p.tries, p.next_at, p.at, p.number,"
-        " s.ran_at, o.ran_at, o.outcomes," + _OTHER_RAN + ""
+        " s.ran_at, o.ran_at, o.outcomes," + _OTHER_RAN + ", p.form, p.check_run_id"
         " FROM page p JOIN hub.core_repo r ON r.id = p.repo_id" + _MIRRORED + ""
         " LEFT JOIN LATERAL (SELECT (SELECT min(x.ran_at) FROM hub.core_pull_intent_run x"
         "   WHERE x.org_id = i.org_id AND x.key = i.key) AS ran_at FROM hub.core_pull_intent i"
@@ -355,19 +366,23 @@ _RUNS = (
 """The runs of the light workflows on the heads of a page, each at its newest attempt (`gh_workflow_run_head`)."""
 _POSTED = (
     "INSERT INTO hub.core_head_light AS l (repo_id, head_sha, org_id, number, workflows, state, description,"
-    " target_url, run_id, posted_at, tries, next_at, failure)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " target_url, run_id, posted_at, form, check_run_id, tries, next_at, failure)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (repo_id, head_sha) DO UPDATE SET number = EXCLUDED.number, workflows = EXCLUDED.workflows,"
     " state = EXCLUDED.state, description = EXCLUDED.description, target_url = EXCLUDED.target_url,"
-    " run_id = EXCLUDED.run_id, posted_at = EXCLUDED.posted_at, tries = EXCLUDED.tries, next_at = EXCLUDED.next_at,"
+    " run_id = EXCLUDED.run_id, posted_at = EXCLUDED.posted_at, form = EXCLUDED.form,"
+    " check_run_id = EXCLUDED.check_run_id, tries = EXCLUDED.tries, next_at = EXCLUDED.next_at,"
     " failure = EXCLUDED.failure"
 )
 _FAILED = (
-    "INSERT INTO hub.core_head_light AS l (repo_id, head_sha, org_id, number, workflows, tries, next_at, failure)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, head_sha) DO UPDATE SET tries = EXCLUDED.tries,"
-    " next_at = EXCLUDED.next_at, failure = EXCLUDED.failure"
+    "INSERT INTO hub.core_head_light AS l (repo_id, head_sha, org_id, number, workflows, form, tries, next_at, failure)"
+    " VALUES (%s, %s, %s, %s, %s, 'check_run', %s, %s, %s) ON CONFLICT (repo_id, head_sha) DO UPDATE SET"
+    " tries = EXCLUDED.tries, next_at = EXCLUDED.next_at, failure = EXCLUDED.failure,"
+    " check_run_id = CASE WHEN EXCLUDED.failure = ANY(%s) THEN NULL ELSE l.check_run_id END"
 )
 STATEMENTS = (_HEADS, _LEADS, *BEHIND, _RUNS, _POSTED, _FAILED)
+CONCLUSIONS: Mapping[str, str] = {SUCCESS: "success", FAILURE: "failure", ERROR: "cancelled"}
+"""What the check run concludes with for each final state of an entry."""
 """`tests/platform/hub/prflow/test_cistatus_timing.py` times each."""
 _AFTER: dict[str, tuple[datetime, UUID, int, str]] = {}
 """Where each scan of `BEHIND` goes on that the pass before did not finish: the time, repository, number and head of its
@@ -413,6 +428,24 @@ class Entry:
     description: str
     url: str
     run_id: int | None = None
+
+    @property
+    def runs(self) -> bool:
+        """The entry says that the light checks run."""
+        return self.state == PENDING and self.run_id is not None
+
+    def body(self, sha: str) -> dict[str, Any]:
+        """The entry as a check run (`display.refusal` holds the form)."""
+        found: dict[str, Any] = {
+            "name": CONTEXT,
+            "head_sha": sha,
+            "status": "in_progress" if self.runs else "queued" if self.state == PENDING else "completed",
+            "details_url": self.url,
+            "output": {"title": self.description, "summary": self.description},
+        }
+        if self.state != PENDING:
+            found["conclusion"] = CONCLUSIONS[self.state]
+        return found
 
 
 @dataclass(frozen=True)
@@ -504,6 +537,10 @@ class Head:
     kept: Entry | None
     tries: int
     next_at: datetime | None
+    form: str = CHECK_RUN
+    """How the entry shows on GitHub: `CHECK_RUN`, `STATUS` for one from before ADR-3794 (`status`)."""
+    ident: int | None = None
+    """GitHub's ID of the check run posted last; None also for a creation without a usable answer."""
     review1: str = "missing"
     carried: bool = False
     conflict: bool = False
@@ -520,6 +557,11 @@ class Head:
     left: bool = False
     lead: Lead | None = None
     """Read only for a head without a clean Review 1 or with a conflict (`_led`)."""
+
+    @property
+    def status(self) -> bool:
+        """The entry is a commit status and stays one (module docstring, "A head from before ADR-3794")."""
+        return self.form == STATUS and self.kept is not None
 
     @property
     def due(self) -> bool:
@@ -717,8 +759,9 @@ def desired(head: Head, runs: Sequence[Run], now: datetime, page: str) -> Entry 
     return waiting(head, now, page)
 
 
-class StatusWriter(Coordination):
-    """The coordination executor's writer (`Coordination`) with the one write of this job."""
+class StatusWriter(CheckWriter):
+    """The writer of the entry: `send` as a check run (`CheckWriter`), `post` as the commit status a head from before
+    ADR-3794 has."""
 
     def post(self, org: str, repo: str, sha: str, entry: Entry) -> str:
         """`POST /repos/{repo}/statuses/{sha}` of the operation `status.hub`: `done` for GitHub's `201`, else
@@ -735,9 +778,9 @@ class StatusWriter(Coordination):
             if error.code in LIMITED:
                 return RATE_LIMITED
             unclear = error.code in SENT and not error.unsent
-            return ("unclear:" if unclear else "held:") + _CODE.sub("_", error.code.lower())[:40]
+            return checkrun.code(UNCLEAR if unclear else "held:", error.code)
         if answer.status == 201:
-            return "done"
+            return DONE
         return f"unclear:http_{answer.status}" if answer.status >= 500 else f"refused:http_{answer.status}"
 
 
@@ -770,10 +813,10 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
     workflows = light.workflows_of(repo) or dispatch.names_of(trusted)
     if chain.is_long_lived(head_ref) or not workflows or not _required(lifecycle, base, row[8] or ()):
         return None
-    columns = row[31:]
+    columns = row[33:]
     review1 = review_columns.words(columns)[0]
-    start = None if row[17] is None else Start(row[17], row[18], tuple(row[19] or ()), last=bool(row[30]))
-    reopened = start is not None and row[29] is not True  # the start is of an earlier open cycle
+    start = None if row[17] is None else Start(row[17], row[18], tuple(row[19] or ()), last=bool(row[32]))
+    reopened = start is not None and row[31] is not True  # the start is of an earlier open cycle
     return Head(
         org_id=row[0],
         repo_id=row[1],
@@ -785,14 +828,16 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
         kept=_kept(*row[21:25]),
         tries=int(row[25]),
         next_at=row[26],
+        form=str(row[27] or CHECK_RUN),
+        ident=row[28],
         review1=review1,
         carried=review1 == "clean" and row[10] is not True,
         conflict=bool(row[9]),
         held=row[11] == "held" and not review_columns.released(row[12], columns),
         start=None if reopened else start,
         earlier_start=row[18] if reopened else None,
-        other_start=_may_have_run(row[20], row[28], len(workflows)),
-        other_ran=_files(row[27]),
+        other_start=_may_have_run(row[20], row[30], len(workflows)),
+        other_ran=_files(row[29]),
     )
 
 
@@ -825,6 +870,8 @@ def _left(row: Sequence[Any]) -> Head | None:
         earlier_start=row[16],
         other_start=_may_have_run(row[17], row[18], len(row[5])),
         other_ran=_files(row[19]),
+        form=str(row[20]),
+        ident=row[21],
         left=True,
     )
 
@@ -928,23 +975,44 @@ def _behind(
     return rows, [(head, runs.get((head.mirror[0], head.sha), [])) for head in heads]
 
 
-def _keep(pool: Any, head: Head, entry: Entry, outcome: str, now: datetime) -> None:
+def _orphan(pool: Any, head: Head) -> int | None:
+    """GitHub's ID of the check run a creation without a usable answer made, from the mirror."""
+    params = {"repository": head.mirror[0], "owner": head.mirror[1], "sha": head.sha, "name": CONTEXT}
+    params |= {"app": display.app()[0], "repo": head.repo_id, "ended": False}
+    with transaction(pool) as connection:
+        row = connection.execute(checkrun.ORPHAN, params).fetchone()
+    return None if row is None else int(row[0])
+
+
+def _send(pool: Any, head: Head, entry: Entry, writer: Any) -> tuple[str, int | None]:
+    """Post the entry in the form of its head: the outcome and GitHub's ID of the check run. A check run that waits or
+    runs is changed; one that ended is followed by a new one."""
+    org = str(head.org_id).lower()
+    if head.status:
+        return str(writer.post(org, head.repo, head.sha, entry)), None
+    ident = None
+    if head.kept is not None and head.kept.state == PENDING:
+        ident = head.ident if head.ident is not None else _orphan(pool, head)
+    outcome, made = writer.send(org, head.repo, ident, entry.body(head.sha))
+    return str(outcome), made
+
+
+def _keep(pool: Any, head: Head, entry: Entry, outcome: str, now: datetime, *, ident: int | None) -> None:
     """Store the posted entry, and when a failed one is tried again. One GitHub may have taken is stored as posted when
     it is the first of the head or says that a run goes: `desired` and `_LEFT` then follow what the page may show.
     Another one is not, so a head left behind whose last entry says "runs" is followed until its end is confirmed."""
     key = (head.repo_id, head.sha, head.org_id, head.number, list(head.workflows))
-    said = (entry.state, entry.description, entry.url, entry.run_id, now)
-    goes = entry.state == PENDING and entry.run_id is not None
+    said = (entry.state, entry.description, entry.url, entry.run_id, now, STATUS if head.status else CHECK_RUN, ident)
     with transaction(pool) as connection:
-        if outcome == "done":
+        if outcome == DONE:
             connection.execute(_POSTED, (*key, *said, 0, None, None))
             return
         wait = min(RETRY_FIRST * 2 ** min(head.tries, 10), RETRY_MAX)
         again = (head.tries + 1, now + wait, outcome)
-        if outcome.startswith("unclear:") and (head.kept is None or goes):
+        if outcome.startswith(UNCLEAR) and (head.kept is None or entry.runs):
             connection.execute(_POSTED, (*key, *said, *again))
         else:
-            connection.execute(_FAILED, (*key, *again))
+            connection.execute(_FAILED, (*key, *again, list(GONE)))
 
 
 def run_pass(
@@ -966,18 +1034,20 @@ def run_pass(
         if org not in writer.organizations() or not writer.permits(org, head.repo):
             continue
         entry = desired(head, runs, now, prefix(origin, head.repo) + str(head.number))
+        if entry is not None and entry.runs and head.status:
+            continue  # a commit status never says that something runs
         # after a failed write GitHub may show what was sent, not the last entry kept: the current one is posted again
         if entry is not None and (entry != head.kept or head.tries > 0):
             due.append((head, entry))
     due.sort(key=lambda found: found[1].run_id is None)  # what runs or ended before what waits; the order else stays
     counted: dict[str, int] = {}
     for head, entry in due[:POSTS]:
-        outcome = str(writer.post(str(head.org_id).lower(), head.repo, head.sha, entry))
+        outcome, ident = _send(pool, head, entry, writer)
         counted[outcome] = counted.get(outcome, 0) + 1
         if outcome == RATE_LIMITED:
             break  # nothing else gets through now; the next pass tries again
-        _keep(pool, head, entry, outcome, now)
-        if outcome != "done":
+        _keep(pool, head, entry, outcome, now, ident=ident)
+        if outcome != DONE:
             LOG.error("prflow.ci_status repo=%s pr=%d head=%s: %s", head.repo, head.number, head.sha, outcome)
     if len(due) > POSTS:
         counted["later"] = len(due) - POSTS

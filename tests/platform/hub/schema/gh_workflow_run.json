@@ -20,9 +20,10 @@
     ["head_branch", "text"],
     ["head_repository_id", "bigint"],
     ["linked_head_sha", "text"],
-    ["linked_base_sha", "text"]
+    ["linked_base_sha", "text"],
+    ["workflow_name", "text"]
   ],
-  "plaintext_allowed": ["head_branch"],
+  "plaintext_allowed": ["head_branch", "workflow_name"],
   "primary_key": ["id", "attempt", "owner"],
   "indexes": [
     "(repository_id, head_sha, owner, id, attempt)",
@@ -36,10 +37,12 @@
     "columns": [
       "a GitHub Actions run at one of its attempts, one row per run and attempt (ADR-2032 S4, migration",
       "20261223164829_github_mirror_checks) and owner whose hook spoke for it (ADR-2032 S3b, migration",
-      "20261223224127_github_mirror_owner); since 20261226095416_github_mirror_run_origin where the run comes from"
+      "20261223224127_github_mirror_owner); since 20261226095416_github_mirror_run_origin where the run comes from,",
+      "since 20261228095911_core_run_check the workflow's name as GitHub shows it (ADR-3794)"
     ],
     "plaintext_allowed": [
-      "the name of the run's head branch, a fact of the mirror like the branch names of gh_pull (E-94; ADR-1661, #2801)"
+      "the name of the run's head branch, a fact of the mirror like the branch names of gh_pull (E-94; ADR-1661, #2801);",
+      "the name of its workflow, which GitHub shows on the page of the run (ADR-3794)"
     ],
     "primary_key": [
       "one row per GitHub run ID, attempt and owner, so the check suite of every attempt stays (ADR-2032 S4, migration",

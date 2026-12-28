@@ -3038,8 +3038,18 @@
    "MAX_SKEW": "time",
    "SEEN_LIMIT": "answer"
   },
+  "src/agent_hub/dfx_app/display.py": {
+   "NAME_MAX": "size",
+   "TEXT_MAX": "size"
+  },
+  "src/agent_hub/prflow/checkrun.py": {
+   "LIMITED": "external"
+  },
+  "src/agent_hub/prflow/runchecks.py": {
+   "ASK_MAX": "time",
+   "RETRY_MAX": "time"
+  },
   "src/agent_hub/prflow/cistatus.py": {
-   "LIMITED": "external",
    "RETRY_MAX": "time"
   },
   "src/agent_hub/prflow/dispatch.py": {
@@ -3395,11 +3405,13 @@
    "(RULE + re.sub('[^a-z_]', '_', unknown[0].lower()))[:40]": "size"
   },
   "src/agent_hub/prflow/cistatus.py": {
-   "_CODE.sub('_', error.code.lower())[:40]": "size",
    "said[:140]": "external"
   },
   "src/agent_hub/coordinator/nextstep.py": {
    "str(self.step)[:64]": "size"
+  },
+  "src/agent_hub/prflow/checkrun.py": {
+   "_CODE.sub('_', found.lower())[:40]": "size"
   },
   "src/agent_hub/prflow/dispatch.py": {
    "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"

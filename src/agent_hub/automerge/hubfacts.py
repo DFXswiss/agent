@@ -1289,6 +1289,7 @@ async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, An
                     "conclusion": None if run.get("conclusion") is None else _word(run.get("conclusion")),
                     "suite": suite if type(suite) is int else None,
                     "id": _github_id(run.get("id")),
+                    **checks.marked(run),
                 }
             )
         statuses = []
@@ -1348,15 +1349,15 @@ def _without_hub_status(
     lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
     """The lists without the hub's own statuses (`checks.HUB_STATUSES`: `HUB_STATUS` and the entry of the light checks),
-    which are no checks of the head (their docstrings)."""
+    which are no checks of the head (their docstrings), and without its displays (`checks.DISPLAY`, ADR-3794)."""
     if lists is None:
         return None
-    return lists[0], [status for status in lists[1] if status.get("context") not in checks.HUB_STATUSES]
+    return checks.judged(lists[0]), [status for status in lists[1] if status.get("context") not in checks.HUB_STATUSES]
 
 
 def _mergeable(pull: Mapping[str, Any], lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None) -> bool:
-    """GitHub merges the head: `clean`, or `unstable` through nothing but the hub's own statuses, which are no checks
-    (ADR-2915); `lists` are the head's check runs and statuses, None unread."""
+    """GitHub merges the head: `clean`, or `unstable` through nothing but the hub's own statuses and displays, which are
+    no checks (ADR-2915, ADR-3794); `lists` are the head's check runs and statuses, None unread."""
     if pull.get("mergeable") is not True:
         return False
     state = pull.get("mergeable_state")

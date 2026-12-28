@@ -389,7 +389,7 @@ def skipped_jobs(jobs: dict[str, Any], event: str, ref: str) -> set[str]:
     return found
 
 
-@pytest.mark.parametrize("name", sorted(dispatch_status.LIGHT_START_JOBS))
+@pytest.mark.parametrize("name", sorted({name for name, _job in dispatch_status.LIGHT_CONTEXTS}))
 @pytest.mark.parametrize(("event", "ref"), GATE_COUNTED)
 def test_no_job_of_a_light_workflow_stands_skipped_on_a_run_the_gate_counts(name: str, event: str, ref: str) -> None:
     """The release gate judges every job of a light run (`suite_item` of platform-release-gate.yml): a job a condition

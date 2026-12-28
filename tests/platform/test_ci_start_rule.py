@@ -160,7 +160,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
     "auto-release-pr.yaml": "7ec1d878725989afd3473b2df27211d3650b12ee3c914150f12b2f994a792570",
-    "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
+    "platform-release-source.yml": "4a0a672ec9b5ee60195a07dfc08a5b1ef765f18a8d7acf1e0e0ee3eaeef58f94",
     RELEASE_GATE_FILE: "d1f0f23747926bab8563a5218f63374b7d508a69073093632bb6b98e6646303e",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
@@ -194,7 +194,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "e559235a915e25bcc0d643907bd47f3f52e2aa2d6ad0cc5bd93b3b93f581c0bb",
+    f"{WF}ci-after-review-1.yml": "5a8644e71693b9c451abfb6858da688b6b003f33f2c6daaa45913100be68f73f",
     f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
     f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
     f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
@@ -203,9 +203,9 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-static.yml": "b0a902181b8d4b23de1977ab811f8ecd0d3253d3600e2f1733ba1c06bd15d00c",
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
-    f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
+    f"{WF}platform-release-source.yml": "8e363aa46f7728e72c89c3c6b6dfcea591a40cb4d9f03d601fd501c2e7dd8598",
     f"{WF}{RELEASE_GATE_FILE}": "2d7bf8cbffccb8be3908efdfa41071f18f535f18c054ceeec638672da00b0692",
-    f"{WF}{HEAVY_CHECK_FILE}": "c6a1cf8fc2b50582d081dc885aa63c4fb98a56c01f06553bcd82bb7b656606c5",
+    f"{WF}{HEAVY_CHECK_FILE}": "52bfb04bcde598ad2d371c4f3300acb874516b326ab5a46f05bf7b7d90078b03",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -216,7 +216,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "503e05ede04b553551ebb9390019e33cafff3e27b84c4437654f159a0d4d3170"
+GATE_SCRIPT_SHA256 = "41a87913435096c058d712c8f248b3b99194bafc47bad46ce1a7199f199f23fc"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -4265,29 +4265,24 @@ def _status(workflow: str, state: str, description: str) -> list[str]:
     ]  # fmt: skip
 
 
-PENDING = "dispatched after Review 1; waiting for the run"
 REFUSED = "the gate's dispatch failed"
 REPORTING = frozenset(
     name
     for name in LIGHT_FILES
     if f"CONTEXT: {dispatch_status.GATE_CONTEXTS[name]}" in (WORKFLOWS / name).read_text(encoding="utf-8")
 )
-"""The committed light workflows whose file names the context the gate posts, so the gate posts `pending` for them."""
+"""The committed light workflows whose file names the context the gate posts, so the gate posts `error` for a refused
+dispatch of them."""
 
 
-def test_each_dispatch_posts_pending_right_before_it_on_the_head(tmp_path: Path) -> None:
-    """ADR-2111: the gate marks the head `pending` with the light job's context right before each dispatch, so the pull
-    request shows the check from the start; the dispatched run then posts its own result under the same context."""
+def test_a_dispatch_posts_no_status(tmp_path: Path) -> None:
+    """ADR-3794: a `pending` status is the yellow dot of something that waits, so the gate posts none for a run it
+    starts: the hub's check run shows that it goes, and the run posts its own result (ADR-2111)."""
     writes: list[list[str]] = []
     calls = run_gate(tmp_path, comments=[review_comment()], writes=writes)
     assert _dispatched(calls) == sorted(LIGHT_FILES)
-    expected: list[list[str]] = []
-    for call in calls:
-        # platform-static names no context since ADR-2775: the part `platform` of platform-pr-check posts it
-        if call[2] in REPORTING:
-            expected.append(_status(call[2], "pending", PENDING))
-        expected.append(call)
-    assert writes == expected
+    assert writes == calls
+    # platform-static names no context since ADR-2775: the part `platform` of platform-pr-check posts it
     assert sorted(REPORTING) == ["platform-pr-check.yml"]
 
 
@@ -4295,13 +4290,14 @@ def test_a_refused_dispatch_posts_error_and_fails_the_gate(tmp_path: Path) -> No
     writes: list[list[str]] = []
     refuse = {"message": "HTTP 403: Resource not accessible by integration", "inputs_only": False}
     assert run_gate(tmp_path, comments=[review_comment()], refuse=refuse, ok=False, writes=writes) == []
-    first = sorted(LIGHT_FILES)[0]
-    assert writes == [_status(first, "pending", PENDING), _status(first, "error", REFUSED)]
+    assert writes == [_status(sorted(LIGHT_FILES)[0], "error", REFUSED)]
 
 
-def test_a_refused_status_fails_the_gate_before_its_dispatch(tmp_path: Path) -> None:
+def test_a_refused_status_fails_the_gate_too(tmp_path: Path) -> None:
     writes: list[list[str]] = []
-    assert run_gate(tmp_path, comments=[review_comment()], refuse_status=True, ok=False, writes=writes) == []
+    refuse = {"message": "HTTP 403: Resource not accessible by integration", "inputs_only": False}
+    found = run_gate(tmp_path, comments=[review_comment()], refuse=refuse, refuse_status=True, ok=False, writes=writes)
+    assert found == []
     assert writes == []
 
 
@@ -4316,14 +4312,14 @@ def test_an_already_dispatched_workflow_gets_no_status(tmp_path: Path) -> None:
     writes: list[list[str]] = []
     calls = run_gate(tmp_path, comments=[review_comment()], dispatches={"platform-static.yml": [run]}, writes=writes)
     assert _dispatched(calls) == ["platform-pr-check.yml"]
-    assert writes == [_status("platform-pr-check.yml", "pending", PENDING), calls[0]]
+    assert writes == calls
 
 
 def test_a_skipped_workflow_and_a_stopped_gate_post_no_status(tmp_path: Path) -> None:
     writes: list[list[str]] = []
     (tmp_path / "a").mkdir()
     run_gate(tmp_path / "a", comments=[review_comment()], workflow_files={"platform-static.yml": None}, writes=writes)
-    assert [call for call in writes if call[0] == "api"] == [_status("platform-pr-check.yml", "pending", PENDING)]
+    assert [call for call in writes if call[0] == "api"] == []
     writes.clear()
     (tmp_path / "b").mkdir()
     run_gate(tmp_path / "b", comments=[review_comment(OLDER)], writes=writes)
@@ -4341,13 +4337,13 @@ def _without_report(name: str) -> str:
         if not line.strip().startswith("CONTEXT: ") or line.strip() == develop
     ]
     contexts = [job for file, job in dispatch_status.LIGHT_CONTEXTS if file == name]
-    assert len(kept) == len(text.splitlines(keepends=True)) - 2 * len(contexts)
+    assert len(kept) == len(text.splitlines(keepends=True)) - len(contexts)
     return "".join(kept)
 
 
 def test_a_head_without_the_report_step_is_dispatched_without_a_status(tmp_path: Path) -> None:
     """ADR-2111: the gate runs from the default branch; a head whose light workflow posts no status itself would keep
-    the gate's `pending` for good and hold the head, so the gate posts none there and dispatches as before."""
+    the gate's `error` for good and hold the head, so the gate posts none there and dispatches as before."""
     writes: list[list[str]] = []
     output: list[str] = []
     files = {name: _without_report(name) for name in LIGHT_FILES}
@@ -4366,19 +4362,14 @@ def test_a_refused_dispatch_of_a_head_without_the_report_step_posts_no_status(tm
     assert writes == []
 
 
-def test_only_the_head_with_the_report_step_gets_the_pending(tmp_path: Path) -> None:
+def test_the_gate_names_who_posts_the_status_of_a_quiet_workflow(tmp_path: Path) -> None:
     writes: list[list[str]] = []
     # the committed platform-static.yml names no context since ADR-2775, so it is its own copy without the report
     files = {"platform-static.yml": _without_report("platform-static.yml")}
     assert files["platform-static.yml"] == (WORKFLOWS / "platform-static.yml").read_text(encoding="utf-8")
     output: list[str] = []
     calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes, output=output)
-    by_name = {call[2]: call for call in calls}
-    assert writes == [
-        _status("platform-pr-check.yml", "pending", PENDING),
-        by_name["platform-pr-check.yml"],
-        by_name["platform-static.yml"],
-    ]
+    assert writes == calls
     # the gate's line names who posts the context instead (ADR-2775), not a branch from before ADR-2111 alone
     assert (
         f"ci after review 1: platform-static.yml at {HEAD} posts no commit status itself: the part `platform` of "

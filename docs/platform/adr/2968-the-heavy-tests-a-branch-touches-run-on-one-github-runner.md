@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-26), decision of the owner of that day.
 It amends point 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) and the start of a run by [ADR-2663](2663-one-row-per-heavy-test-run.md): beside `test.run`, a workflow starts single heavy test runs.
 Its point 1 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request the workflow starts only after a Review 1 without a defect and once every light check of the head is green.
+Its points 1 and 6 are amended by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): the workflow refuses every ref that is not the head branch of an open pull request of this repository, and reads that with `pull-requests: read`.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -22,7 +23,7 @@ Its point 1 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-th
 
 ## Decision
 
-1. `.github/workflows/due-tests.yml` starts only by `workflow_dispatch`, on any branch.
+1. `.github/workflows/due-tests.yml` starts only by `workflow_dispatch`, on the head branch of an open pull request ([ADR-3794](3794-a-run-that-is-running-shows-as-running.md)).
    A person starts it, or an agent on a person's order; no pull request event, label, comment, push or schedule does, so [ADR-902](902-no-ci-before-review-1.md) stays as it is.
    On a pull request it starts after a Review 1 without a defect and green light checks of the head ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 2. `scripts/due_tests.py select` names the runs: those the change since `origin/develop` touches, renewed or not, or those of the input `runs`.
@@ -33,7 +34,7 @@ Its point 1 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-th
    The Python packages of all suites are installed together; databases, browsers, system packages and npm packages only for the suites that need them.
 5. A run that failed, or whose `needs` are missing, is named in the job summary with its reason and stops no other run; the job is red then.
 6. The lines of the runs stand in the job summary, in the log and in the artifact `due-tests`, also after a red run, a cancelled one or the time limit.
-   The workflow commits nothing and holds only `contents: read`.
+   The workflow commits nothing and holds only `contents: read` and `pull-requests: read`.
 7. It posts no commit status, unlike the heavy suites of [ADR-2111](2111-dispatched-runs-report-a-commit-status.md).
    What counts is the row in `docs/platform/test-results.csv`, which the check `heavy test rows` judges; a status would hold the head a second time for the same fact.
 8. A newer start on the same branch cancels the older one, as for the heavy suites.

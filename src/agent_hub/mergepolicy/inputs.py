@@ -28,6 +28,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.automerge.rules import guard_config
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.features import MERGE_EXECUTOR, Switches
@@ -172,7 +173,8 @@ async def release_gate(read: Any, repo: str, base_ref: str, head: str, *, gated:
     if not contexts:
         return "none"
     lists = await check_lists(read, repo, head)
-    return None if lists is None else gate_state(contexts, *lists, gates=gates)
+    # a check run that only shows a run stands in for no check, whatever it is called (ADR-3794)
+    return None if lists is None else gate_state(contexts, check_rules.judged(lists[0]), lists[1], gates=gates)
 
 
 async def with_inputs(read: Any, repo: str, built: Built, *, gated: Collection[str] = ()) -> Built:

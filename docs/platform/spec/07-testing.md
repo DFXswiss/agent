@@ -1127,7 +1127,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; `enter` enters the reports in `docs/platform/test-results.csv` without a write right; `open` runs no code of that commit, checks the file and opens the pull request with it (CONTRIBUTING, "Heavy test suites"); one hosted job at a time
 - Workflow: `due-tests.yml`
   - Trigger: manual only, by a person or on a person's order, on a pull request only after Review 1 and green light checks of the head ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md))
-  - Input: on any branch, with the optional input `runs` ([ADR-2968](../adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md))
+  - Input: the optional input `runs` ([ADR-2968](../adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md))
+  - Branch: a run is started on the branch of the pull request itself; the first step refuses a ref that is not the head branch of an open pull request of this repository, also when GitHub gives no usable answer ([ADR-3794](../adr/3794-a-run-that-is-running-shows-as-running.md))
   - Jobs: `due-tests` (360 minutes) names the heavy test runs with `scripts/due_tests.py select`, prepares what the workflows of their suites prepare, starts them one after the other with `scripts/due_tests.py run` and publishes the lines for `scripts/due_tests.py enter`; it commits nothing and posts no commit status
 - Workflow: `platform-heavy-results-check.yml` (`heavy results check`)
   - Trigger: manual only, by a person on `develop` who wants the same head judged again; it holds nothing, while `check` of `platform-pr-check` judges both lists by itself and holds this merge ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)); on any other branch it fails

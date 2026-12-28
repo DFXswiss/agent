@@ -52,40 +52,6 @@ jobs:
       run:
         working-directory: web
     steps:
-      # the suite's commit status (ADR-2111): GitHub lists no check run of a dispatched run in a pull request
-      - name: Report the dispatched run as a commit status
-        if: github.event_name == 'workflow_dispatch'
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTEXT: platform-web-e2e (workflow_dispatch)
-          RESULT: pending
-          COMMIT: ${{ inputs.commit || github.sha }}
-        run: |
-          # ADR-2111: every value reaches this script through env; the description is fixed words only
-          case "$RESULT" in
-            pending) state=pending description=running ;;
-            success) state=success description=passed ;;
-            failure) state=failure description=failed ;;
-            cancelled) state=error description=cancelled ;;
-            *) state=error description="unknown result" ;;
-          esac
-          sha="$COMMIT"
-          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          for try in 1 2 3; do
-            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
-              -f description="$description" -f target_url="$url" > /dev/null; then
-              exit 0
-            fi
-            if [ "$try" -lt 3 ]; then sleep 2; fi
-          done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
-          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
@@ -104,7 +70,7 @@ jobs:
           path: web/node_modules/.coverage/vitest/raw
           include-hidden-files: true
           if-no-files-found: error
-      # a cancelled run leaves no pending status where this job ran (ADR-2111)
+      # a cancelled run reports its end where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
         if: cancelled() && github.event_name == 'workflow_dispatch'
         working-directory: .
@@ -116,7 +82,6 @@ jobs:
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
-            pending) state=pending description=running ;;
             success) state=success description=passed ;;
             failure) state=failure description=failed ;;
             cancelled) state=error description=cancelled ;;
@@ -132,11 +97,7 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1
 
   shard:
@@ -177,40 +138,6 @@ jobs:
       run:
         working-directory: web
     steps:
-      # the suite's commit status (ADR-2111): GitHub lists no check run of a dispatched run in a pull request
-      - name: Report the dispatched run as a commit status
-        if: github.event_name == 'workflow_dispatch'
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTEXT: platform-web-e2e (workflow_dispatch)
-          RESULT: pending
-          COMMIT: ${{ inputs.commit || github.sha }}
-        run: |
-          # ADR-2111: every value reaches this script through env; the description is fixed words only
-          case "$RESULT" in
-            pending) state=pending description=running ;;
-            success) state=success description=passed ;;
-            failure) state=failure description=failed ;;
-            cancelled) state=error description=cancelled ;;
-            *) state=error description="unknown result" ;;
-          esac
-          sha="$COMMIT"
-          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          for try in 1 2 3; do
-            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
-              -f description="$description" -f target_url="$url" > /dev/null; then
-              exit 0
-            fi
-            if [ "$try" -lt 3 ]; then sleep 2; fi
-          done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
-          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
@@ -266,7 +193,7 @@ jobs:
           name: e2e-shard-${{ matrix.shard }}
           path: web/shard-out
           if-no-files-found: error
-      # a cancelled run leaves no pending status where this job ran (ADR-2111)
+      # a cancelled run reports its end where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
         if: cancelled() && github.event_name == 'workflow_dispatch'
         working-directory: .
@@ -278,7 +205,6 @@ jobs:
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
-            pending) state=pending description=running ;;
             success) state=success description=passed ;;
             failure) state=failure description=failed ;;
             cancelled) state=error description=cancelled ;;
@@ -294,11 +220,7 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1
 
   merge:
@@ -359,7 +281,6 @@ jobs:
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
-            pending) state=pending description=running ;;
             success) state=success description=passed ;;
             failure) state=failure description=failed ;;
             cancelled) state=error description=cancelled ;;
@@ -375,14 +296,10 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1
 
-  # a run cancelled after the jobs before `merge` ended but before it started leaves no pending status (ADR-2111,
+  # a run cancelled after the jobs before `merge` ended but before it started reports its end too (ADR-2111,
   # amendment of 2026-12-23): this job runs in every dispatched run and posts `error` when the aggregator did not run to its result
   cancelled:
     name: cancelled run
@@ -404,7 +321,6 @@ jobs:
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
-            pending) state=pending description=running ;;
             success) state=success description=passed ;;
             failure) state=failure description=failed ;;
             cancelled) state=error description=cancelled ;;
@@ -420,9 +336,5 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1

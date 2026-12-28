@@ -737,6 +737,12 @@ class Estate:
                 (core_repo, "b" * 40, org, now),
             ),
             (
+                # the check run that shows a dispatched run on that head (ADR-3794)
+                "INSERT INTO hub.core_run_check (repo_id, run_id, org_id, head_sha, attempt, name, check_run_id, state,"
+                " posted_at, ask_at) VALUES (%s, 2, %s, %s, 1, 'Tests', 3, 'in_progress', %s, %s)",
+                (core_repo, org, "b" * 40, now, now),
+            ),
+            (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
                 " VALUES (%s, %s, %s, 7, %s, 'opened', 'open', 'reconcile')",
                 (new_id(), org, core_repo, now),

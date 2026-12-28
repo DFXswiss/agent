@@ -302,6 +302,25 @@ def test_the_hub_s_own_explaining_status_is_no_check_of_the_head(rules: Rules, s
     assert build(read).facts == EXPECTED
 
 
+@pytest.mark.parametrize("conclusion", [None, "failure", "success"])
+@pytest.mark.parametrize("name", ["test", "check", "agent/light-checks"])
+def test_a_check_run_that_only_shows_a_run_is_no_check_of_the_head(
+    rules: Rules, name: str, conclusion: str | None
+) -> None:
+    """ADR-3794: it neither holds the head nor stands in for a check, also under the name of a required one."""
+    read = world()
+    shown = {
+        **run_(name, "", ident=77, suite=9, status="in_progress" if conclusion is None else "completed"),
+        "conclusion": conclusion,
+        "app": {"id": 6080269, "slug": "dfx-agent"},
+    }
+    for sha in (HEAD, MERGE):
+        read.answers[f"/repos/{REPO}/commits/{sha}/check-runs"]["check_runs"].append(shown)
+    assert build(read).facts == EXPECTED
+    read.pulls = [pull(mergeable_state="unstable")]  # GitHub counts it in its own word
+    assert build(read).facts == EXPECTED
+
+
 @pytest.mark.parametrize("entry", ["pending", "failure", "error", "success", None])
 @pytest.mark.parametrize(
     ("change", "other"),

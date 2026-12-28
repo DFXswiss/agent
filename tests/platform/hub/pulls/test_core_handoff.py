@@ -658,6 +658,30 @@ def test_check_suites_are_kept_beside_the_rollup_and_a_completed_one_reads_its_p
     assert hand(writer, "check_suite", anonymous, 8) == []
 
 
+def test_a_check_run_of_the_hub_that_only_shows_a_run_writes_nothing_and_reads_nothing(writer: Connection) -> None:
+    """ADR-3794: the hub makes two of them for each dispatched run, and neither costs a read of the pull request; the
+    App's verdict beside them counts as before."""
+    repo = listed(writer)
+    opened(writer)
+    app = {"id": 6080269, "slug": "dfx-agent", "name": "DFX Agent"}
+    seq = 1
+    for name in ("test", "agent/light-checks"):
+        for state, conclusion in (("in_progress", None), ("completed", "failure")):
+            seq += 1
+            payload = gh.check_run(double(), CheckRun(seq, name, HEAD, state, conclusion), "created", 1100 + seq, [12])
+            payload["check_run"]["app"] = app
+            assert hand(writer, "check_run", payload, seq) == []
+    suite = gh.check_suite(double(), HEAD, "completed", 1200, conclusion="failure")
+    suite["check_suite"]["app"] = app
+    assert hand(writer, "check_suite", suite, 10) == []
+    assert checks(writer) == []
+    assert row(writer)["ci"] == "none"
+    verdict = gh.check_run(double(), CheckRun(20, "agent/approval", HEAD, "completed", "failure"), "completed", 1300)
+    verdict["check_run"]["app"] = app
+    assert hand(writer, "check_run", verdict, 11) == [Read(Key.pull(repo, 12), "check", throttled=True)]
+    assert row(writer)["ci"] == "failure"
+
+
 def test_the_suites_of_one_app_on_one_head_share_one_row_and_leave_the_rollup(writer: Connection) -> None:
     """The documented gap of ADR-1137: a suite is named by its app, so one workflow's suite overwrites another's."""
     listed(writer)

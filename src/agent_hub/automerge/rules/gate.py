@@ -43,6 +43,7 @@ from agent_hub import vm_size
 from agent_hub.automerge.rules import guard_config
 from agent_hub.automerge.rules.checks import HUB_STATUSES, checks_state
 from agent_hub.automerge.rules.read import GitHubRead, is_holding
+from agent_hub.dfx_app import display
 from agent_hub.pulls.github_app import GitHubAppError
 
 PATH = ".agent/ci.json"
@@ -404,6 +405,7 @@ async def checks_of(read: GitHubRead, repo: str, ref: str) -> tuple[list[dict[st
             "conclusion": None if _obj(run).get("conclusion") is None else _text(_obj(run).get("conclusion"), WORD_RE),
         }
         for run in found
+        if not display.is_display(_obj(run))  # it only shows a run and is no check of the head (ADR-3794)
     ]
     statuses = [
         {

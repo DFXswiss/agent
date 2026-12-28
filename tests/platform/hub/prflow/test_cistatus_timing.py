@@ -32,7 +32,7 @@ from agent_hub.coordinator import machine
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
-from agent_hub.prflow import cistatus, store
+from agent_hub.prflow import checkrun, cistatus, store
 from agent_hub.prflow.plan import LIMITED_TRIES
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -288,12 +288,12 @@ def test_every_statement_of_the_job_stays_within_100_ms(
         rows = fetched(cistatus._HEADS, params)
         assert len(rows) == cistatus.PAGE
         assert all(row[17] is not None and row[20] is not None and row[21] == "success" for row in rows)
-        assert all(row[27] == [".github/workflows/ci.yml"] for row in rows)
+        assert all(row[29] == [".github/workflows/ci.yml"] for row in rows)
         reads = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + cistatus._HEADS, params).fetchall())
         assert "core_pull_change_cycle" in reads
         # all of the open cycle, by the count of the reopenings; the refused starts of the even ones are counted, those
         # never sent looked up
-        assert all((row[29], row[30]) == (True, row[2] % 2 == 0) for row in rows)
+        assert all((row[31], row[32]) == (True, row[2] % 2 == 0) for row in rows)
         _each_call(f"heads, {label}", lambda params=params: fetched(cistatus._HEADS, params))  # type: ignore[misc]
 
     leads = {"repos": [repo] * cistatus.PAGE, "numbers": list(range(1, cistatus.PAGE + 1))}
@@ -320,14 +320,16 @@ def test_every_statement_of_the_job_stays_within_100_ms(
         timed.add(cistatus._POSTED)
         with writer.transaction():
             sha = f"{next(counter):040x}"
-            url, kept = "https://github.com/invented-org/invented-volume/actions/runs/2", (0, None, None)
-            writer.execute(cistatus._POSTED, (repo, sha, ORG, 7, ["ci.yml"], "pending", "runs", url, 2, now, *kept))
+            url = "https://github.com/invented-org/invented-volume/actions/runs/2"
+            said = ("pending", "runs", url, 2, now, cistatus.CHECK_RUN, 9_000_000_002, 0, None, None)
+            writer.execute(cistatus._POSTED, (repo, sha, ORG, 7, ["ci.yml"], *said))
 
     def failed() -> None:
         timed.add(cistatus._FAILED)
         with writer.transaction():
             sha, again = f"{next(counter):040x}", now + timedelta(seconds=30)
-            writer.execute(cistatus._FAILED, (repo, sha, ORG, 7, ["ci.yml"], 1, again, "held:unreachable"))
+            tried = (1, again, "held:unreachable", list(checkrun.GONE))
+            writer.execute(cistatus._FAILED, (repo, sha, ORG, 7, ["ci.yml"], *tried))
 
     _each_call("a posted entry", posted)
     _each_call("a failed entry", failed)

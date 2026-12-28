@@ -553,9 +553,9 @@ def test_the_hub_s_own_entry_of_the_light_checks_is_no_difference() -> None:
     """ADR-2915: GitHub's rollup counts the entry and the stored CI does not, so it alone causes no read."""
     base = "develop"
     for light, rollup in (("pending", "PENDING"), ("failure", "FAILURE"), ("success", "SUCCESS")):
-        assert not reader._differs(stored(light=light), listed(rollup=rollup), base, no_model)
-    assert reader._differs(stored(light=None), listed(rollup="PENDING"), base, no_model)
-    assert reader._differs(stored(light="success"), listed(rollup="FAILURE"), base, no_model)
+        assert not reader._differs(stored(shown=(light,)), listed(rollup=rollup), base, no_model)
+    assert reader._differs(stored(shown=()), listed(rollup="PENDING"), base, no_model)
+    assert reader._differs(stored(shown=("success",)), listed(rollup="FAILURE"), base, no_model)
 
 
 def test_a_stored_class_or_merge_ready_the_facts_no_longer_give_differs() -> None:

@@ -193,6 +193,7 @@ async def checks_of(github: GitHubClient, repo: str, ref: str, *, suites: bool =
     found_runs = await github.items(
         f"/repos/{repo}/commits/{ref}/check-runs", key="check_runs", max_pages=CHECKS_SHOWN // PER_PAGE
     )
+    found_runs = [run for run in found_runs if not is_display(run)]  # the hub's shown runs are no checks (ADR-3794)
     # the combined status lists 30 contexts unless asked for more (at most 100); `total_count` names them all
     status_answer = await github.request("GET", f"/repos/{repo}/commits/{ref}/status", params={"per_page": PER_PAGE})
     combined = ops.obj(status_answer.data)
@@ -656,6 +657,28 @@ LIGHT_STATUS = "agent/light-checks"
 either."""
 HUB_STATUSES = frozenset({HUB_STATUS, LIGHT_STATUS})
 """The hub's own statuses, left out wherever the checks of a head are judged."""
+APP_ID = 6080269
+APP_SLUG = "dfx-agent"
+"""The one App of DFX Agent (the hub's `agent_hub/dfx_app/dfx_app.json`, ADR-1759)."""
+
+
+def shown(app_id: object, name: object, slug: object = None) -> bool:
+    """Whether a check run is one of the hub's App that only shows a dispatched run or the state of the light checks on
+    the page of the pull request (ADR-3794; the hub's `agent_hub.dfx_app.display.shown`): no check of the head and never
+    a verdict. The App's own verdicts are named `agent/<name>`. `slug` names the App where its ID is not known."""
+    text = str(name).strip().lower()
+    own = app_id == APP_ID or (app_id is None and slug == APP_SLUG)
+    return own and (text == LIGHT_STATUS or not text.startswith("agent/"))
+
+
+def is_display(run: object) -> bool:
+    """`shown` of a check run as GitHub's REST API gives it."""
+    data = ops.obj(run)
+    app_data = data.get("app")
+    app_data = app_data if isinstance(app_data, dict) else {}
+    return shown(app_data.get("id"), data.get("name"), app_data.get("slug"))
+
+
 GATE = (
     "This repository's merges need green checks of agent CI on head_sha, and they are {state}; wait for the checks or"
     " fix them."

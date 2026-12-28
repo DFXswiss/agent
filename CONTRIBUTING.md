@@ -287,7 +287,9 @@ The review does not change files.
   In a listed, coordinated core repository whose reviews are records, this repository among them, the Review 1 record of the head without a merge blocker takes the place of that comment in (1) to (3) ([docs/a38.md](docs/a38.md#review-records)).
   A record the hub carried over to a new head names that head, so nothing asks for a new Review 1 there.
   There the hub itself starts the light checks on that record, on a draft as well, with its job `prflow.dispatch`, where its flow plans the start (among others not for a head of a fork, a head with a conflict or a head whose check runs it already saw, `src/agent_hub/prflow/plan.py`).
-  The commit status `agent/light-checks` shows their state on the page of every such pull request: what the head waits for, the run while it goes and how it ended, and nothing while its own task still works on it; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
+  The check run `agent/light-checks` of the App shows their state on the page of every such pull request: what the head waits for, the run while it goes and how it ended, and nothing while its own task still works on it; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
+  The hub also shows every run started with `workflow_dispatch` on the head as a check run of the App, `in_progress` while it runs and then with its result; it is a display, and no gate and no rule reads it as a check ([ADR-3794](docs/platform/adr/3794-a-run-that-is-running-shows-as-running.md)).
+  Post no commit status `pending` for something that runs: GitHub draws it as the yellow dot of something that waits.
   No review comment, no gate workflow, no label `ci` and no device starts them there, also not for a task in the working mode `coordinator` (ADR-1478, end of this rule), and the paragraphs below about the label `ci` and the gate's dispatch hold only for the other repositories.
   The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
@@ -386,9 +388,9 @@ The review does not change files.
   The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect, like those of every other task ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
   The start on push that ADR-1478 built for that mode is no exception to this rule any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
   While that switch is off, and for a task without the mode always, the platform refuses a session's dispatch of a light check (`light_not_coordinated`).
-  GitHub lists no check run of a dispatched run in a pull request's checks, so every dispatched light check and every heavy suite except `platform-hub-volume` posts a commit status `... (workflow_dispatch)` on its head, `pending` first and its result last ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
-  The gate posts that `pending` of a light check right before its dispatch, and `error` when GitHub refuses the dispatch.
-  It posts neither for a head whose copy of the workflow posts no such status itself (a branch from before ADR-2111), which it dispatches without a status.
+  GitHub lists no check run of a dispatched run in a pull request's checks, so every dispatched light check and every heavy suite except `platform-hub-volume` posts its result at its end as a commit status `... (workflow_dispatch)` on its head ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
+  The gate posts that status of a light check as `error` when GitHub refuses the dispatch.
+  It posts none for a head whose copy of the workflow posts no such status itself (a branch from before ADR-2111), which it dispatches without a status.
 - **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): no merge queue of `develop` is applied, and none is applied again (the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
   A required merge queue would also block a person's direct merge into `develop`.
   `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
@@ -865,6 +867,7 @@ What exists only here:
 - `gh workflow run due-tests.yml --ref <branch>` (Actions -> due-tests -> Run workflow) runs on one GitHub runner, one after the other, exactly the runs the branch touches ([ADR-2968](docs/platform/adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md)).
   With `-f runs="<run>; <run>"` it runs the named ones instead; the names are separated by `;`.
   A person starts it, or an agent on a person's order, and only after Review 1 and the light checks of the head; no event starts it, and it is no suite.
+  Start it on the branch of the pull request itself, never on a helper branch: its first step refuses every ref that is not the head branch of an open pull request of this repository ([ADR-3794](docs/platform/adr/3794-a-run-that-is-running-shows-as-running.md)).
   Its job summary, its log and its artifact `due-tests` hold the lines of the runs: enter them with `python3 scripts/due_tests.py enter` in a checkout of the branch and commit the rows.
   A run that failed or cannot start there is named in the summary and stops no other; the workflow is red then, commits nothing and posts no commit status.
   A newer start on the same branch replaces the older one; a newer commit does not, and `enter` refuses a line whose test files or commands changed since.

@@ -133,6 +133,8 @@ class WorkflowRunFact:
     linked_head_sha: str | None
     """The head the run names for its pull request; None unless it names exactly one (so is `linked_base_sha`)."""
     linked_base_sha: str | None
+    workflow_name: str | None
+    """The workflow's name as GitHub shows it (`workflow.name`, else the run's own `name`)."""
     as_of: datetime
 
     @property
@@ -271,6 +273,7 @@ def _workflow_run(payload: Mapping[str, Any], repository_id: int) -> WorkflowRun
         _text(item.get("head_branch")),
         _id(_obj(item.get("head_repository")).get("id")),
         *_linked(item.get("pull_requests")),
+        _text(_obj(payload.get("workflow")).get("name"), NAME_BYTES) or _text(item.get("name"), NAME_BYTES),
         need(_time(item.get("updated_at")), "updated_at"),
     )
 

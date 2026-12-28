@@ -627,6 +627,59 @@ def test_the_coordinator_writes_its_own_status_and_the_approval_role_its_check(
     ]
 
 
+DISPLAYED = {
+    "name": "test",
+    "status": "in_progress",
+    "details_url": "https://github.com/DFXswiss/agent/actions/runs/1",
+    "output": {"title": "running", "summary": "running"},
+}
+
+
+def test_the_coordinator_shows_a_run_and_changes_what_it_shows(made: DfxAppProvider, github: GitHub) -> None:
+    client = made.role("coordinator").client("run.display", "DFXswiss/agent", tenant=TENANT)
+    client.request("POST", "/repos/DFXswiss/agent/check-runs", json={**DISPLAYED, "head_sha": HEAD})
+    client.request("PATCH", "/repos/DFXswiss/agent/check-runs/7", json=DISPLAYED)
+    assert [(call.method, call.path) for call in github.requests()] == [
+        ("POST", "/repos/DFXswiss/agent/check-runs"),
+        ("PATCH", "/repos/DFXswiss/agent/check-runs/7"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "code"),
+    [
+        ("agent/approval", "approval_forgery"),
+        ("Agent/Approval", "approval_forgery"),
+        ("agent/ci", "display_forgery"),
+        ("agent/hub", "display_forgery"),
+        ("release gate", "display_forgery"),
+        ("Release Record", "display_forgery"),
+        ("heavy test rows", "display_forgery"),
+        ("test (workflow_dispatch)", "display_forgery"),
+        (" agent/approval", "body_refused"),
+        ("", "body_refused"),
+        (None, "body_refused"),
+    ],
+)
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+def test_no_display_carries_the_name_of_a_verdict(
+    made: DfxAppProvider, github: GitHub, method: str, name: str | None, code: str
+) -> None:
+    """ADR-3794: neither a new check run nor a change of one - of the approval's as well - says a verdict's name."""
+    client = made.role("coordinator").client("run.display", "DFXswiss/agent", tenant=TENANT)
+    body = {**DISPLAYED, "name": name, "status": "completed", "conclusion": "success"}
+    path = "/repos/DFXswiss/agent/check-runs"
+    sent = (path, {**body, "head_sha": HEAD}) if method == "POST" else (f"{path}/7", body)
+    with pytest.raises(DfxAppError) as raised:
+        client.request(method, sent[0], json=sent[1])
+    assert raised.value.code == code
+    # and an update may not leave the name out, which would keep the approval's own
+    unnamed = {key: value for key, value in body.items() if key != "name"}
+    with pytest.raises(DfxAppError, match="body_refused"):
+        client.request("PATCH", f"{path}/7", json=unnamed)
+    assert not github.requests()
+
+
 def test_graphql_follows_the_operations_rules(made: DfxAppProvider, github: GitHub) -> None:
     reader = made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=TENANT)
     reader.graphql("query { rateLimit { remaining resetAt } }")

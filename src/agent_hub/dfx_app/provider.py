@@ -39,8 +39,9 @@ the merge writer, the coordination writes and the approval check - takes its tok
   `/git/refs` only by `measuring.results`, to its one branch and with the bodies of `results.Seen`), refuses a
   commit status named like the approval check outside the role `approval` (`approval_forgery`) or like the result of a
   review of a release outside the operation `status.release` (`release_forgery`), which in turn writes only
-  those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends the text write of `pull.text` with exactly the field
-  `body` (`TEXT_ONLY`, `body_refused` otherwise), and sends GraphQL only
+  those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends with `run.display` only check runs that show something
+  and carry no verdict's name (`agent_hub.dfx_app.display.refusal`, ADR-3794), sends the text write of `pull.text`
+  with exactly the field `body` (`TEXT_ONLY`, `body_refused` otherwise), and sends GraphQL only
   for an operation that allows it, a mutation only from the fixed texts of its operation (`MUTATIONS`); a protected
   operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha` the authorized head) and the two queue
   mutations of ADR-1471.
@@ -117,7 +118,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
-from agent_hub.dfx_app import boundary, results
+from agent_hub.dfx_app import boundary, display, results
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.github_access import MAX_INSTALLED
@@ -169,6 +170,12 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
         ("POST", re.compile(r"issues/[0-9]{1,10}/labels")),
     ),
     "approval.check": (
+        ("POST", re.compile(r"check-runs")),
+        ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
+    ),
+    # the check runs that only show a run on the page of a pull request (ADR-3794): only the names and the form of
+    # `display.refusal`, so never `agent/approval` or another verdict
+    "run.display": (
         ("POST", re.compile(r"check-runs")),
         ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
     ),
@@ -1510,6 +1517,15 @@ class ScopedClient:
             raise DfxAppError("body_refused")
         if name == "measuring.results" and not self._results.allowed(method, rest, body):
             raise DfxAppError("body_refused")
+        self._check_named(method, body)
+
+    def _check_named(self, method: str, body: Any) -> None:
+        """What the hub shows on a commit carries no name of a verdict."""
+        name = self.operation.name
+        if name == "run.display":
+            refused = display.refusal(method, body, self._provider.approval_names)
+            if refused is not None:
+                raise DfxAppError(refused)
         if name == "status.hub" and isinstance(body, dict):
             context = str(body.get("context", "")).strip().lower()
             if context in self._provider.approval_names:

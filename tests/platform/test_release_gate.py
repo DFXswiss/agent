@@ -908,16 +908,14 @@ def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_stat
         runs = [str(step.get("run") or "") for step in job["steps"]]
         for command in commands:
             assert command in runs, (name, command)
-        # the only steps with a condition post the commit status of a dispatched run, exactly as pinned (ADR-2111)
+        # the only step with a condition posts the commit status of a dispatched run, exactly as pinned (ADR-2111)
         context = dispatch_status.HEAVY_STEPS["platform-web.yml"][key_of[name]][0]
-        pinned = [
-            dispatch_status.status_step(kind, context, workdir=dispatch_status.needs_workdir(job), called=True)
-            for kind in ("start", "final")
-        ]
+        workdir = dispatch_status.needs_workdir(job)
+        pinned = [dispatch_status.status_step("final", context, workdir=workdir, called=True)]
         conditional = [step for step in job["steps"] if "if" in step]
         if name == "vitest":
             # and the upload of its report, also after a failure (`heavy-results.yml`), which decides nothing
-            assert str(conditional.pop(1)["uses"]).startswith("actions/upload-artifact@")
+            assert str(conditional.pop(0)["uses"]).startswith("actions/upload-artifact@")
         assert conditional == pinned, name
         assert all("continue-on-error" not in step for step in job["steps"]), name
     # the release build check of the push run of `check` was `make platform-web-check`: the same two commands in web/
@@ -2371,7 +2369,7 @@ with open(os.environ["FAKE_LOG"], "a") as log:
 def test_the_manual_check_posts_its_verdict_on_the_head_of_develop_to_staging(
     tmp_path: Path, heavy: dict[str, Any] | None, state: str | None
 ) -> None:
-    """It posts `pending` first, so a run that is killed leaves no older green status. The pull request of a fork whose
+    """It posts its verdict alone and never `pending` (ADR-3794). The pull request of a fork whose
     branch is named develop as well is never the release pull request."""
     job = workflows()[CHECK_FILE]["jobs"]["check"]
     run = job["steps"][-1]["run"]
@@ -2411,25 +2409,22 @@ def test_the_manual_check_posts_its_verdict_on_the_head_of_develop_to_staging(
     message = (
         heavy["verdict"]["message"] if judged else f"this head could not be judged; start the {STAGING_CONTEXT} again"
     )
-    texts = {"pending": f"judging this head; start the {STAGING_CONTEXT} again if this stays", state: message}
     posts = [json.loads(line) for line in (tmp_path / "log").read_text(encoding="utf-8").splitlines()]
     assert posts == [
         [
             f"repos/{REPO}/statuses/{OTHER}",
-            f"state={posted}",
+            f"state={state}",
             f"context={STAGING_CONTEXT}",
-            f"description={text}",
+            f"description={message}",
             f"target_url={RUN_URL}",
         ]
-        for posted, text in texts.items()
     ]
     [call] = [json.loads(line) for line in (tmp_path / "calls").read_text(encoding="utf-8").splitlines()]
     assert call[:5] == ["heavy_results_check.py", "--commit", OTHER, "--url", "https://github.com/DFXswiss/agent.git"]
 
 
-LIGHT_STATUS_JOBS = set(dispatch_status.LIGHT_CONTEXTS) | set(dispatch_status.LIGHT_START_JOBS.items())
-"""The light jobs that post a status: the job of each light context (its result) and the job that posts `pending`,
-in platform-pr-check its part `platform` (ADR-2111, amendment of 2026-12-24)."""
+LIGHT_STATUS_JOBS = set(dispatch_status.LIGHT_CONTEXTS)
+"""The light jobs that post a status: the job of each light context, with its result (ADR-2111)."""
 STATUS_JOBS = (
     LIGHT_STATUS_JOBS
     | {("heavy-results.yml", Path(name).stem) for name in SUITE_FILES}
@@ -2438,9 +2433,10 @@ STATUS_JOBS = (
 )
 """The jobs that may write commit statuses besides the release gate: the commit statuses of dispatched runs (ADR-2111),
 each job with exactly `contents: read` and `statuses: write`, its steps pinned by tests/platform/dispatch_status.py; the
-gate `ci-after-review-1.yml` holds the right at the workflow level for its `pending` before each dispatch; the release
-source check (`dispatch_status.RELEASE_SOURCE`) holds it with `pull-requests: read` for the status of a dispatched
-run, and so does the heavy results check of develop -> staging (`dispatch_status.RESULTS_CHECK`) for its verdict."""
+gate `ci-after-review-1.yml` holds the right at the workflow level for the `error` of a dispatch GitHub refused; the
+release source check (`dispatch_status.RELEASE_SOURCE`) holds it with `pull-requests: read` for the status of a
+dispatched run, and so does the heavy results check of develop -> staging (`dispatch_status.RESULTS_CHECK`) for its
+verdict."""
 
 
 def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:

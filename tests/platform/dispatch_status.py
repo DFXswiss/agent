@@ -2,15 +2,15 @@
 tests/platform/test_ci_start_rule.py.
 
 GitHub lists no check run of a `workflow_dispatch` run in a pull request's checks section, so every job of a light
-workflow and every heavy suite reports a dispatched run as a commit status: the step `start` posts `pending`, the step
-`final` the job's result, the step `cancel` of a job before a suite's aggregator posts `error` when the run is
-cancelled, and the step `not_run` of the job `cancelled` after the aggregator posts the same `error` when the
-aggregator ended `skipped` or `cancelled` (ADR-2111, amendment of 2026-12-23). Each step is pinned whole here; only its
-context, its `RESULT`, the input `head` of a light workflow, the input `commit` of a heavy suite, a
-`working-directory` (in a job whose default directory does not exist before the checkout), the condition of the step
-`not_run` (`not_run_condition`) and that of the steps of platform-runner.yml (`suite_condition`) differ. The two steps
-of each light job run `LIGHT_RUN` instead of `STATUS_RUN`, so their description says what is happening (#2526); the
-heavy suites keep `STATUS_RUN`.
+workflow and every heavy suite reports the end of a dispatched run as a commit status: the step `final` posts the job's
+result, the step `cancel` of a job before a suite's aggregator posts `error` when the run is cancelled, and the step
+`not_run` of the job `cancelled` after the aggregator posts the same `error` when the aggregator ended `skipped` or
+`cancelled` (ADR-2111, amendment of 2026-12-23). No step posts `pending`, which GitHub draws as waiting: that a run goes
+shows the check run the hub makes for it (ADR-3794). Each step is pinned whole here; only its context, its `RESULT`, the
+input `head` of a light workflow, the input `commit` of a heavy suite, a `working-directory` (in a job whose default
+directory does not exist before the checkout), the condition of the step `not_run` (`not_run_condition`) and that of the
+steps of platform-runner.yml (`suite_condition`) differ. The status steps of the light jobs run `LIGHT_RUN` instead of
+`STATUS_RUN`, so their description says what happened (#2526); the heavy suites keep `STATUS_RUN`.
 """
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ STATUS_RUN = "\n".join(
     [
         "# ADR-2111: every value reaches this script through env; the description is fixed words only",
         'case "$RESULT" in',
-        "  pending) state=pending description=running ;;",
         "  success) state=success description=passed ;;",
         "  failure) state=failure description=failed ;;",
         "  cancelled) state=error description=cancelled ;;",
@@ -37,18 +36,14 @@ STATUS_RUN = "\n".join(
         "  fi",
         '  if [ "$try" -lt 3 ]; then sleep 2; fi',
         "done",
-        'if [ "$state" = pending ]; then',
-        '  echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"',
-        "  exit 0",
-        "fi",
-        'echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"',
+        'echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"',
         "exit 1",
         "",
     ]
 )
 """The one script of every status step, the same text in every file: the state and description from the job's result
 (fixed words), the head input of a light workflow when it is a full lower-case SHA (else the run's commit), the run's
-link, three tries two seconds apart; a `pending` that is not posted only warns, any other result fails the step."""
+link, three tries two seconds apart; a result that is not posted fails the step."""
 
 LIGHT_RUN = r"""# ADR-2111: values come through env or a read of the run; a failed read only shortens the text
 sha="$COMMIT"
@@ -67,19 +62,6 @@ if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
 job="${OWN_JOB:-}"
 if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
 case "$RESULT" in
-  pending)
-    state=pending description=running
-    if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
-    # the usual time of a whole run of this workflow, so only for a context of this workflow's own name: the
-    # context of the static checks, which take a part of the run, says no time it does not measure
-    if [[ "$CONTEXT" == "${GITHUB_WORKFLOW:-none} / "* ]]; then
-      file="${GITHUB_WORKFLOW_REF%%@*}"
-      usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
-        --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
-          | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
-      if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
-    fi
-    ;;
   success)
     state=success description=passed
     if [ -n "$start" ]; then
@@ -125,44 +107,29 @@ for try in 1 2 3; do
   fi
   if [ "$try" -lt 3 ]; then sleep 2; fi
 done
-if [ "$state" = pending ]; then
-  echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-  exit 0
-fi
-echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
 exit 1
 """
-"""The script of the two status steps of each light workflow (#2526): the description says what is happening. The times
-start at the earliest start of the attempt's jobs that ran, since the result of platform-pr-check is posted by its last
-job `check`, which starts after the parts (ADR-1998, amendment on runners of their own). `pending` reads
-`running since HH:MM UTC` and, only for a context that starts with the workflow's own name and ` / `
-(`GITHUB_WORKFLOW`), adds `usually about N min`, the median of the last ten successful dispatched runs of the workflow,
-rounded, at least 1 (the workflow's file from `GITHUB_WORKFLOW_REF` up to its first `@`, so a branch name with `@` keeps
-it): that figure is the time of a whole run, so the context `platform-static / static (workflow_dispatch)` that the part
-`platform` of platform-pr-check posts for its static checks (ADR-2775) names no such time and reads no runs; `success`
-reads `passed in M:SS`; without a read start both say only `running` or `passed`, never a time
-they could not read. `failure` names the part `FAILED_PART` the job `check` wrote, fixed words (`failed: <part>`),
-else the first failed step of this job (`failed: <step>`, the attempt's job whose ID is `OWN_JOB`, GitHub's
-`job.check_run_id` of this job, not a match by runner or name), never a step of another job; `cancelled` reads
-`cancelled by a newer commit` when the tip of the branch (`BRANCH`, the run's `github.ref_name`) is no longer the head,
-`cancelled by the time limit` when GitHub's annotation of any job of the attempt says it exceeded its maximum execution
-time, else `cancelled`; it reads no limit of its own, so a change of `timeout-minutes` needs no change here. Every read
-is `|| true`: a read that fails leaves the shorter text, never a failed step. The description is cut to the 140
-characters GitHub keeps; the post, its three tries and the end are those of `STATUS_RUN`. The context names stay."""
+"""The script of the status steps of the light jobs (#2526): the description says what happened. The time starts at the
+earliest start of the attempt's jobs that ran, since the result of platform-pr-check is posted by its last job `check`,
+which starts after the parts (ADR-1998, amendment on runners of their own). `success` reads `passed in M:SS`; without a
+read start it says only `passed`, never a time it could not read. `failure` names the part `FAILED_PART` the job `check`
+wrote, fixed words (`failed: <part>`), else the first failed step of this job (`failed: <step>`, the attempt's job whose
+ID is `OWN_JOB`, GitHub's `job.check_run_id` of this job, not a match by runner or name), never a step of another job;
+`cancelled` reads `cancelled by a newer commit` when the tip of the branch (`BRANCH`, the run's `github.ref_name`) is no
+longer the head, `cancelled by the time limit` when GitHub's annotation of any job of the attempt says it exceeded its
+maximum execution time, else `cancelled`; it reads no limit of its own, so a change of `timeout-minutes` needs no change
+here. Every read is `|| true`: a read that fails leaves the shorter text, never a failed step. The description is cut to
+the 140 characters GitHub keeps; the post, its three tries and the end are those of `STATUS_RUN`. The context names
+stay."""
 
 LIGHT_PERMISSIONS = {"actions": "read", "checks": "read", "contents": "read", "statuses": "write"}
-"""The job permissions of a light job that posts a status: `actions: read` for the reads of its own run's jobs and of
-the workflow's last runs, `checks: read` for the annotations of the run's jobs, which `LIGHT_RUN` makes. A part of
+"""The job permissions of a light job that posts a status: `actions: read` for the reads of its own run's jobs,
+`checks: read` for the annotations of the run's jobs, which `LIGHT_RUN` makes. A part of
 platform-pr-check that posts no status has `PART_PERMISSIONS`."""
 
 PART_PERMISSIONS = {"contents": "read"}
 """The job permissions of the part `web` of platform-pr-check: it reads the checkout and posts nothing."""
-
-LIGHT_START_JOBS = {"platform-pr-check.yml": "platform"}
-"""The job of each light workflow that posts `pending` right after its head check, one step per context of the file in
-the order of `LIGHT_CONTEXTS`: in platform-pr-check the part `platform`, which runs on every event; the job `check`
-after the parts posts the result of the run, and the part `platform` the result of its static checks (ADR-2775).
-platform-static posts no status since ADR-2775 (`QUIET_LIGHT`)."""
 
 QUIET_LIGHT = ("platform-static.yml", "static")
 """The light workflow that posts no status (ADR-2775): its checks run in the part `platform` of platform-pr-check, which
@@ -170,7 +137,6 @@ posts their context; its one job keeps its triggers and name for the readers of 
 
 DISPATCH = "github.event_name == 'workflow_dispatch'"
 STEPS = {
-    "start": ("Report the dispatched run as a commit status", DISPATCH, "pending"),
     "cancel": ("Report the cancelled run as a commit status", f"cancelled() && {DISPATCH}", "cancelled"),
     "final": (
         "Report the result of the dispatched run as a commit status",
@@ -178,7 +144,7 @@ STEPS = {
         "${{ job.status }}",
     ),
 }
-"""The three status steps by kind: name, condition and `RESULT`. Each holds `github.event_name == 'workflow_dispatch'`,
+"""The two status steps by kind: name, condition and `RESULT`. Each holds `github.event_name == 'workflow_dispatch'`,
 so a push or merge queue run posts nothing (in a called run the event is the caller's,
 the dispatch of `heavy-results.yml`)."""
 
@@ -223,13 +189,13 @@ or the part is cancelled after it; `cancelled` when the part was cancelled befor
 
 HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
     "test.yml": {
-        "shard": ("test (workflow_dispatch)", ("start", "cancel")),
-        "timing": ("test (workflow_dispatch)", ("start", "cancel")),
+        "shard": ("test (workflow_dispatch)", ("cancel",)),
+        "timing": ("test (workflow_dispatch)", ("cancel",)),
         "pytest": ("test (workflow_dispatch)", ("final",)),
         "cancelled": ("test (workflow_dispatch)", ("not_run",)),
     },
     "platform-runner.yml": {
-        "plan": ("platform-runner (workflow_dispatch)", ("start", "cancel")),
+        "plan": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "runner": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "realhub": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "timing": ("platform-runner (workflow_dispatch)", ("cancel",)),
@@ -237,27 +203,27 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "cancelled": ("platform-runner (workflow_dispatch)", ("not_run",)),
     },
     "platform-guest-linux.yml": {
-        "guest-linux": ("platform-guest-linux / guest-linux (workflow_dispatch)", ("start", "final")),
-        "linux-root": ("platform-guest-linux / linux-root (workflow_dispatch)", ("start", "final")),
+        "guest-linux": ("platform-guest-linux / guest-linux (workflow_dispatch)", ("final",)),
+        "linux-root": ("platform-guest-linux / linux-root (workflow_dispatch)", ("final",)),
     },
     "platform-web.yml": {
-        "web": ("platform-web / web (workflow_dispatch)", ("start", "final")),
-        "vitest": ("platform-web / vitest (workflow_dispatch)", ("start", "final")),
-        "e2e-static": ("platform-web / e2e static (workflow_dispatch)", ("start", "final")),
+        "web": ("platform-web / web (workflow_dispatch)", ("final",)),
+        "vitest": ("platform-web / vitest (workflow_dispatch)", ("final",)),
+        "e2e-static": ("platform-web / e2e static (workflow_dispatch)", ("final",)),
     },
     "platform-web-e2e.yml": {
-        "vitest": ("platform-web-e2e (workflow_dispatch)", ("start", "cancel")),
-        "shard": ("platform-web-e2e (workflow_dispatch)", ("start", "cancel")),
+        "vitest": ("platform-web-e2e (workflow_dispatch)", ("cancel",)),
+        "shard": ("platform-web-e2e (workflow_dispatch)", ("cancel",)),
         "merge": ("platform-web-e2e (workflow_dispatch)", ("final",)),
         "cancelled": ("platform-web-e2e (workflow_dispatch)", ("not_run",)),
     },
 }
 """Each heavy suite's jobs with their context and status steps: a suite with an aggregator (`pytest`, `combine`,
-`merge`, which runs unless the run was cancelled and fails when a job before it did not pass) has one context, posted
-`pending` by its first jobs and set by the aggregator; each job before the aggregator posts `error` when the run is
+`merge`, which runs unless the run was cancelled and fails when a job before it did not pass) has one context, set by
+the aggregator; each job before the aggregator posts `error` when the run is
 cancelled, and the job `cancelled` after the aggregator posts it when the run was cancelled before the aggregator
 started (`CANCELLED_JOB`). `platform-web` and `platform-guest-linux` have no aggregator, so each of their jobs has a
-context of its own. A `start` step is a job's first step and a `cancel`, `final` or `not_run` step its last."""
+context of its own. A status step is a job's last step."""
 
 CALLERS = {
     ("platform-runner.yml", "guest-linux"): "./.github/workflows/platform-guest-linux.yml",
@@ -271,7 +237,7 @@ AGGREGATORS = {"test.yml": "pytest", "platform-runner.yml": "combine", "platform
 CANCELLED_JOB = "cancelled"
 """The last job of a suite with an aggregator (ADR-2111, amendment of 2026-12-23). A run cancelled after every job
 before the aggregator ended but before the aggregator started skips the aggregator, and no job of the suite runs any
-more to post its `cancel` step, so the `pending` its first jobs posted would stay on the head until a new run. This job
+more to post its `cancel` step, so the head would keep the result of an earlier run. This job
 needs the aggregator and runs in every dispatched run (`always()`), also a cancelled one, so it never stands skipped
 next to a passed suite. Its one step (kind `not_run`) is the `cancel` step with another condition: the aggregator
 ended `skipped` or `cancelled` - skipped when the run was cancelled before GitHub queued it (its one condition is
@@ -350,8 +316,8 @@ RESULTS_CHECK_PERMISSIONS = {"contents": "read", "pull-requests": "read", "statu
 
 DEVELOP_CONTEXT = "light checks of develop"
 """The light result of a head of develop (ADR-957, addendum "Every head of develop gets its light result"): the release
-automation posts it `pending` on every pushed head and on the tip, the part `platform` of platform-pr-check at the start
-of each run, the job `check` its result. No ruleset requires it, and it is no context of `all_contexts`, which holds the
+automation posts it `pending` on every pushed head and on the tip, "no finished run yet", and the job `check` of
+platform-pr-check its result. No ruleset requires it, and it is no context of `all_contexts`, which holds the
 statuses of dispatched runs."""
 
 DEVELOP_OPEN = ("auto-release-pr.yaml", "create-release-pr")
@@ -362,21 +328,10 @@ permissions."""
 
 DEVELOP_RESULT = ("platform-pr-check.yml", "check")
 DEVELOP_RESULT_STEP = "Report the light result of this head of develop"
-DEVELOP_START = ("platform-pr-check.yml", "platform")
-DEVELOP_START_STEP = "Open the light result of this head of develop"
-DEVELOP_STEPS = frozenset({DEVELOP_OPEN_STEP, DEVELOP_START_STEP, DEVELOP_RESULT_STEP})
-"""The three steps, none of `STEPS`: they report a push as well."""
+DEVELOP_STEPS = frozenset({DEVELOP_OPEN_STEP, DEVELOP_RESULT_STEP})
+"""The two steps, none of `STEPS`: they report a push as well."""
 DEVELOP_RUN = "github.ref == 'refs/heads/develop' && (github.event_name == 'push' || inputs.head == github.sha)"
 """The runs whose result is one of a head of develop: a push, and a start by hand for exactly the head it checks."""
-
-
-def develop_start() -> dict[str, Any]:
-    """The step of the part `platform` that opens the result again when a run starts, before the checkout; without a
-    status function in its condition it runs only after the fail-closed head check."""
-    step = status_step("start", DEVELOP_CONTEXT)
-    step["name"] = DEVELOP_START_STEP
-    step["if"] = DEVELOP_RUN
-    return step
 
 
 def develop_result() -> dict[str, Any]:
@@ -440,12 +395,6 @@ def light_final(name: str, job_name: str) -> dict[str, Any]:
     elif name == "platform-pr-check.yml":
         step["env"]["RESULT"] = PARTS_RESULT
     return step
-
-
-def light_start(name: str, job_name: str) -> dict[str, Any]:
-    """The second step of a light workflow's first job, right after the fail-closed head check: `pending` for a
-    dispatched run (`job_name` is the job of `LIGHT_CONTEXTS`; the step is in the job `LIGHT_START_JOBS` names)."""
-    return _light("start", name, job_name)
 
 
 def all_contexts() -> frozenset[str]:

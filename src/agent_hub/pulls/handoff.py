@@ -35,7 +35,10 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   pull request and listed branch with that head is computed again. A suite is named by its app and a new one is stored
   with workflow `''`, so the suites of one app on one head (one per GitHub Actions workflow) share one row, the newest
   suite wins; suites do not count in the rollup, and the reader writes the workflow names on its reads (a gap of
-  ADR-1137, kept on purpose).
+  ADR-1137, kept on purpose). A check run of the hub's own App that only shows a run on the page of the pull request
+  (`agent_hub.dfx_app.display`, ADR-3794) is no check of the head: it writes nothing and queues no read, and neither
+  does the App's own check suite, which ends with every such run; the App's verdicts (`agent/approval`, `agent/<name>`)
+  each come as a check run of their own.
 - `push` to a listed branch: the branch's head SHA and its CI, only while the stored head is NULL or the payload's
   `before` (a late delivery of an older push never sets the head back; the queued read of the branch corrects any other
   case); every open pull request into it whose merge state was
@@ -56,7 +59,7 @@ so the hand-off needs no waiver list. Every real class change is written as a ch
 - `pull_request` (every action): the pull request, `pull_request`;
 - `pull_request_review`, `pull_request_review_comment`: the pull request, `review`;
 - `issue_comment` of a pull request: the pull request, `comment`;
-- `check_suite` `completed`: every open pull request with that head, `check`;
+- `check_suite` `completed`, but the one of the hub's own App: every open pull request with that head, `check`;
 - any other `check_run`, `check_suite` or `status`: an open pull request with that head only when its CI state changed,
   `check`, at most once per `CHECK_EVERY` seconds per pull request (`CheckThrottle`: a later one is delayed, never
   dropped);
@@ -85,6 +88,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, linked, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
@@ -714,10 +718,20 @@ def _issues(hand: Hand) -> list[Read]:
     return [Read(Key.repo(hand.repo.id), "issues")]
 
 
+def _own(event: str, item: Mapping[str, Any]) -> bool:
+    """Whether a delivery is about a display of the hub's own App or about that App's check suite (module docstring)."""
+    if event == "check_suite":
+        found = _obj(item.get("app"))
+        return found.get("id") == display.app()[0]
+    return event == "check_run" and display.is_display(item)
+
+
 def _check(hand: Hand) -> list[Read]:
     connection, repo, event = hand.connection, hand.repo, hand.event
-    check = check_of(event, hand.payload)
     item = _obj(hand.payload.get(event))
+    if _own(event, item):
+        return []
+    check = check_of(event, hand.payload)
     pulls = item.get("pull_requests")
     named = isinstance(pulls, list) and any(_int(_obj(found).get("number"), NUMBER_MAX) is not None for found in pulls)
     changed: list[int] = []

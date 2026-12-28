@@ -631,6 +631,21 @@ def test_the_hub_s_entry_of_the_light_checks_never_counts(writer: Connection) ->
         assert [item.context for item in found.statuses] == ["agent/light-checks"]
 
 
+def test_a_check_run_that_only_shows_a_run_never_counts(writer: Connection) -> None:
+    """ADR-3794: a head with nothing else has no check, and beside a run the run alone decides; the list names each
+    shown name once, at its newest."""
+    app = (6080269, "dfx-agent")
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", run(40, "completed", 2, conclusion="failure", name="test", app=app))])
+        deliver(writer, [Sent("check_run", run(41, "in_progress", 9, name="test", app=app))])
+        found = head(writer)
+        assert (found.state, found.reasons, found.as_of) == ("unknown", ("not_held",), None)
+        deliver(writer, [Sent("check_run", run(1, "completed", 3, conclusion="success", name="test"))])
+        found = head(writer)
+        assert (found.state, found.counts) == ("success", {"success": 1})
+        assert sorted(item.id for item in found.runs) == [1, 41]
+
+
 @pytest.mark.parametrize("case", ["not_held", "switch_off", "unsettled", "projector_behind", "rebuilding"])
 def test_missing_or_outdated_data_is_unknown(writer: Connection, case: str) -> None:
     """E-93: checks that are missing or not current are `unknown` with their reason and no rows, never green."""

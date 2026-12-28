@@ -24,7 +24,9 @@ mirror does not hold makes the state `unknown` (`unsettled`) until that workflow
 whose held workflow run names no readable file (`checks._workflow_run` keeps a missing, empty or too long
 `path` as none), until a workflow run of the suite with a file is held; a run of
 another App has no workflow, as the pull reader keeps it too. The hub's own entry of the light checks is in the list
-of the statuses and never counts, as the pull reader leaves it out (`derive.counts_as_check`, ADR-2915). A run's
+of the statuses and never counts, as the pull reader leaves it out (`derive.counts_as_check`, ADR-2915). A check run of
+the hub's App that only shows a run (`agent_hub.dfx_app.display`, ADR-3794) is in the list of the runs, once per name at
+its newest, and never counts either: not in the state, the counts, the times or the reasons. A run's
 result is its conclusion and none before it completed, a status's its state and none while `pending`. The state is
 `success`, `failure` or `pending` only while the facts are current, and `unknown` with its `reasons` otherwise, the
 lists then empty:
@@ -70,6 +72,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
+from agent_hub.dfx_app import display
 from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL
 from agent_hub.pulls import derive
 
@@ -268,6 +271,12 @@ def head_checks(
     still_rebuilding, rebuilds_after, seq_after = again
     rebuilding = bool(rebuilding or still_rebuilding or rebuilds_after != rebuilds)  # `AGAIN`
     moved = seq_after != seq  # the position changed visibly between the reads (`AGAIN`)
+    held = runs
+    listed: dict[str, int] = {}
+    for row in held:  # newest first: the displays of the hub's App, each name at its newest
+        if display.shown(*row[1:4]):
+            listed.setdefault(row[3], row[0])
+    runs = [row for row in held if not display.shown(*row[1:4])]
     newest_statuses: dict[str, Any] = {}
     for row in statuses:  # newest first: the first status of a context is its newest (the highest ID)
         newest_statuses.setdefault(row[1], row)
@@ -287,7 +296,7 @@ def head_checks(
             ("projector_behind", waiting is not None and now - waiting > timedelta(seconds=LAG_SECONDS)),
             ("not_held", not runs and not counted),
             ("unsettled", bool(unsettled)),
-            ("too_many", max(len(runs), len(statuses), len(flows)) > MAX_ROWS),
+            ("too_many", max(len(held), len(statuses), len(flows)) > MAX_ROWS),
         )
         if holds
     ]
@@ -314,7 +323,7 @@ def head_checks(
         min([*times, *(row[7] for row in flows if row[7] is not None)]),
         counts,
         (),
-        tuple(Run(*row[:7]) for row in runs),
+        tuple(Run(*row[:7]) for row in held if listed.get(row[3]) == row[0] or not display.shown(*row[1:4])),
         tuple(Status(*row[:4]) for row in statuses),
         tuple(_workflow_run(row) for row in flows),
     )

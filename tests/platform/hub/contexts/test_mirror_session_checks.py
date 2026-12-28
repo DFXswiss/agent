@@ -307,6 +307,14 @@ def test_the_hub_s_entry_of_the_light_checks_is_no_check(scene: Checks, state: s
     ]
 
 
+def test_a_check_run_that_only_shows_a_run_is_not_named_to_a_session(scene: Checks) -> None:
+    """ADR-3794: a session waits for the checks of the head, and a shown run is none."""
+    scene.send(("status", status(32, "success", 2)))
+    scene.send(("check_run", run(77, "in_progress", 5, name="test", suite=9, app=(6080269, "dfx-agent"))))
+    scene.reader(ci="success", ci_counts=Jsonb({"success": 1}))
+    assert scene.read()["check_runs"] == []
+
+
 def test_a_step_of_the_projector_between_the_reads(scene: Checks, monkeypatch: pytest.MonkeyPatch) -> None:
     last = scene.send(("status", status(21, "success", 1)))
     scene.agree()

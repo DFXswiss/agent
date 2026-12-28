@@ -9,8 +9,8 @@
 # The result is the commit status `heavy results check` on that head, the one the push run posted, which no ruleset
 # requires. It changes nothing on the job `check` of that run. The limit holds at the moment of judging
 # (ADR-2559 point 10). A green status names no time and nothing ends it, so whoever needs it later starts the check
-# again (ADR-2559 point 14). The run posts `pending` before it judges, so one that is killed or breaks leaves that,
-# never the green status of an earlier run.
+# again (ADR-2559 point 14). The run posts its verdict only: that it goes, and that it was killed or broke, shows the
+# check run the hub makes for it on the same head (ADR-3794).
 #
 # The status alone is forgeable, as `release gate` is (the header of platform-release-gate.yml): every account that
 # can push a branch of this repository can add a workflow with `statuses: write`, or start this one from a branch
@@ -71,7 +71,6 @@ jobs:
             echo "::error::there is no open release pull request develop -> staging"
             exit 1
           fi
-          post pending "judging this head; start the heavy results check again if this stays"
           code=0
           # below the limit of the job, so that the verdict or the error is still posted
           timeout 120 python3 -I scripts/heavy_results_check.py --commit "$head" --url "$SERVER/$REPO.git" \

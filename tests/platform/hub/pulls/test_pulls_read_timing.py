@@ -73,6 +73,15 @@ CROSS JOIN LATERAL (SELECT ({CLASSES})[1 + n %% 7] AS class) c WHERE r.org_id = 
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
 SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'ci', 'check-' || k, 'completed', 'success', k, %(now)s
 FROM hub.core_repo r CROSS JOIN generate_series(1, 20) k WHERE r.org_id = %(org)s;
+INSERT INTO hub.core_run_check (repo_id, run_id, org_id, head_sha, attempt, name, check_run_id, state, conclusion,
+  posted_at)
+SELECT r.id, k, %(org)s, repeat('b', 40), 1, 'run-' || k %% 5, k, 'completed', 'success', %(now)s
+FROM hub.core_repo r CROSS JOIN generate_series(1, 10) k WHERE r.org_id = %(org)s;
+INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, state, description, target_url,
+  posted_at, form, check_run_id)
+SELECT r.id, repeat('b', 40), %(org)s, 1, '{{ci.yml}}', 'success', 'passed', 'https://github.com/x', %(now)s,
+  'check_run', 99
+FROM hub.core_repo r WHERE r.org_id = %(org)s;
 INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)
 SELECT {V7}, %(org)s, r.id, n,
   %(now)s + ((CASE WHEN n <= {IGNORED} THEN {LATE_MS} ELSE 0 END) + k * {PULLS} + n) * interval '1 millisecond',
@@ -108,7 +117,7 @@ SOURCES = {True: COMMENTS, False: RECORDS}
 """The review rows of the source `records_decide` does not count, by the switch's state."""
 ANALYZE = """
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task,
-  hub.core_pull_ignore, hub.core_review, hub.pull_record;
+  hub.core_pull_ignore, hub.core_review, hub.pull_record, hub.core_run_check, hub.core_head_light;
 """
 SEEDED = (
     "hub.core_repo",
@@ -120,6 +129,8 @@ SEEDED = (
     "hub.core_pull_change",
     "hub.core_pull_task",
     "hub.core_pull_ignore",
+    "hub.core_run_check",
+    "hub.core_head_light",
     "hub.task",
 )
 """The tables `SEED` and `SOURCES` fill (with the tasks of `LINKS`), quieted before the first timed read

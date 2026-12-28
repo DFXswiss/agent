@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-26), on the owner's order of 2026-12-26.
 It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every repository whose light checks the hub starts.
+Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) on 2026-12-28: the entry is a check run of the App instead of a commit status.
+Below, `pending` reads `queued` while the checks wait and `in_progress` while they run, and `error` reads `cancelled`; a head whose entry is a status from before keeps it as a status.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -83,5 +85,5 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
 ## Alternatives
 
 - A status from the workflows of each repository: it says nothing before the run starts, and the rules of other repositories forbid it.
-- A check run of the App: see decision 1.
+- A check run of the App: see decision 1; chosen on 2026-12-28 ([ADR-3794](3794-a-run-that-is-running-shows-as-running.md)), since a status cannot show that something runs.
 - Asking GitHub for the runs of each head: a request per head and minute, while the deliveries already arrive.

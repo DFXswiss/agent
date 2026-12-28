@@ -27,7 +27,8 @@ ADR-854), the A38 guard's code the order of 11 December changed so that the plat
 (`.github/auto-merge.json`; `ORDERED_AUTO_MERGE_FILES`), and the guard's
 classifier of a later head with the toolbox command of the reduced review that the order of 14 December added
 (`ORDERED_REDUCED_REVIEW_FILES`, ADR-1193), and the guard's reader of the hub's local CI records that the order of
-23 December on the pull request records added (`ORDERED_RECORD_FILES`).
+23 December on the pull request records added (`ORDERED_RECORD_FILES`), and the coordinator's reader of a head's checks
+that the order of 28 December on running runs changed (`ORDERED_SHOWN_RUN_FILES`, ADR-3794).
 """
 
 from __future__ import annotations
@@ -281,6 +282,9 @@ ORDERED_REDUCED_REVIEW_FILES = frozenset(
 # added (docs/platform/pull-request-records.md, "The local CI record", #2347): it writes each record as the report
 # comment the guard's own report gate judges, with its tests. These may change as well.
 ORDERED_RECORD_FILES = frozenset({"src/agent_cli/local_ci_gate.py", "tests/test_local_ci_gate.py"})
+# The coordinator's reader of a head's checks, which leaves out the check runs the hub shows a dispatched run with; the
+# owner's order of 28 December that a running run shows as running (ADR-3794).
+ORDERED_SHOWN_RUN_FILES = frozenset({"src/agent_cli/coordinator_github.py"})
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -509,6 +513,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
             | ORDERED_AUTO_MERGE_FILES
             | ORDERED_REDUCED_REVIEW_FILES
             | ORDERED_RECORD_FILES
+            | ORDERED_SHOWN_RUN_FILES
         ):
             continue
         if path in agent_paths and path in core_paths:

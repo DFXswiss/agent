@@ -47,7 +47,7 @@ plans the dispatch of the head's light checks at once, as the planner's own tran
 the kept ones, takes the heads with a clean Review 1 and no planned start first, whatever the position of the cycle
 (`store.unstarted`), and records a start still missing two minutes after it became possible as an error
 (`start.overdue`). The job `prflow.ci_status` shows the state of those light checks on the page of each pull request
-(`cistatus`).
+(`cistatus`), and `prflow.run_checks` every run started by `workflow_dispatch` (`runchecks`, ADR-3794).
 """
 
 from __future__ import annotations
@@ -63,7 +63,21 @@ from agent_hub.features import HUB_PR_LIVE, HUB_PR_MERGE_HANDOFF, HUB_PR_ORCHEST
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
-from . import cistatus, dispatch, handoff, live, measured, parity_store, plan, ready, routes, start, store, unled
+from . import (
+    cistatus,
+    dispatch,
+    handoff,
+    live,
+    measured,
+    parity_store,
+    plan,
+    ready,
+    routes,
+    runchecks,
+    start,
+    store,
+    unled,
+)
 from .assessors import Assessor
 from .facts import FactsAssessor
 
@@ -338,9 +352,11 @@ JOBS = (
     *ready.JOBS,
     *dispatch.JOBS,
     *cistatus.JOBS,
+    *runchecks.JOBS,
     *parity_store.JOBS_OF_PARITY,
 )
 """The shadow job of step 2, the live job of step 5 (`live`), the hub's own Ready writes (`ready`, WP-29b of
 ADR-1932), its own start of the light checks while the records decide (`dispatch`), the entry that shows their state on
-the page of a pull request (`cistatus`) and the parity comparison of step 3 (`parity_store`); the hub discovers jobs
+the page of a pull request (`cistatus`), the check runs that show the dispatched runs there (`runchecks`, ADR-3794) and
+the parity comparison of step 3 (`parity_store`); the hub discovers jobs
 only here."""

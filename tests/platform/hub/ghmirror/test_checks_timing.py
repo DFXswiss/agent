@@ -261,7 +261,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         ),
         checkstore.WRITE_WORKFLOW_RUN: (
             MIDDLE, MIDDLE_REPO, MIDDLE_SHA, 2, ".github/workflows/ci.yml", MIDDLE, "completed", "success", [12], NOW,
-            "pull_request", "feature", MIDDLE_REPO, MIDDLE_SHA, MIDDLE_SHA, OWNER, digest, 2, later, later,
+            "pull_request", "feature", MIDDLE_REPO, MIDDLE_SHA, MIDDLE_SHA, "ci", OWNER, digest, 2, later, later,
         ),
         checkstore.ADD_STATUS: (
             HEADS * 10 + 9, MIDDLE_REPO, MIDDLE_SHA, "context-1", "success", "hub[bot]", OWNER, 2, later, later,
