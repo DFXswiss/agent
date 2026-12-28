@@ -42,7 +42,6 @@
         "uptime_seconds": 3600,
         "reachable": true,
         "state": "running",
-        "free_vm_slots": null,
         "free_mem_bytes": null,
         "cpus": 4,
         "guest_mem_total_bytes": 8321499136,

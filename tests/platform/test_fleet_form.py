@@ -15,7 +15,7 @@ from agent_hub.platform import fleet_store
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "api" / "platform-fleet.response.json"
 REFERENCE = "$ref"
 TEXTS = frozenset({"description", "$comment", "title", "examples"})
-FORMS = {1: "e57c2a1678aab01824513f225e06b6641b22fb0966a00dff962fb7c5eab2b393"}
+FORMS = {1: "ff0bdfc3590ad6eee2d73daea62c52fc51aacd80e42badd26ba1ed5eab412661"}
 """The form -> the digest of the contract's fields and of every definition they name, without the texts."""
 
 
