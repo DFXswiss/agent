@@ -277,6 +277,33 @@ def cause(text: str) -> str | None:
         ),
         ("The change now needs a person's approval.", "open"),
         ("The change now needs a person's approval before the merge.", "open"),
+        ("This branch now needs a person's approval before the merge.", "open"),
+        ("My branch now needs a person's approval.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the tests "
+            "I deleted.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the docs "
+            "I published.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the tests "
+            "that delete data.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must approve the "
+            "draft release notes.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the test "
+            "deployment script.",
+            "open",
+        ),
         (
             "I did not merge it, because the merge needs a person's approval, and someone must review the test "
             "changes.",

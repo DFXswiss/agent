@@ -111,8 +111,8 @@ reach it and a report naming 2 would not say which patterns matched. 4 since #24
 forms in a request form): #2335 is merged, so a hub built from it may have sent version 3, for the same reason. 5 since
 #3282: a line "Open for a person: ..." is an early stop, no longer taken out unread. 6 since #3561, for the same reason:
 a report excuses no review or approval of the session's own work beside its protection, and "the change now needs a
-person's approval" is a park. 7 since the follow-up of #3561, for the same reason: a branch is no such change, since a
-protection of the branch is what the session set up, and neither is "the test deployment" a test."""
+person's approval" is a park. 7 since the follow-up of #3561, for the same reason: "the branch" is no such change,
+since a protection of it is what the session set up, and neither is "the test deployment" a test."""
 VERSIONS = frozenset(range(1, VERSION + 1))
 """Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
 matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""
@@ -146,7 +146,7 @@ warte ich auf deine Freigabe", "damit wartet der Pull Request auf dich")."""
 _OWN_WORK = (
     r"^(?:[-*+>]\s+)*"
     r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t)\b(?:(?!\bbecause\b).)*\bbecause\s+)?"
-    r"(?:the|this|my)\s+(?:change|pull\s+request|pr|commit|fix|patch|work)(?:\s+#?\d+)?"
+    r"(?:(?:the|this|my)\s+(?:change|pull\s+request|pr|commit|fix|patch|work)(?:\s+#?\d+)?|(?:this|my)\s+branch)"
 )
 """The session's own work as the subject of a whole sentence or of the reason why it did not do something: that it "now
 needs a person's approval" parks it. Anywhere else the words say what a product does ("without a Review 2, the pull
@@ -263,11 +263,12 @@ _WORK_OBJECT = (
     r"(?:the|an?|this|these|those|its|my|our|all)\s+(?:[\w-]+\s+){0,2}?"
     r"(?:tests?|docs?|documentation|designs?|exports?|features?|wording|translations?|layout|pages?|forms?"
     r"|screens?|views?|plan|concept|draft)\b"
-    r"(?!(?:\s+(?!(?:and|or|before|after|for|of|in|on|at|to|from|with|until|by|as|so|the)\b)[\w-]+)?"
-    rf"\s+(?:{_PROTECTED_ACT}|(?:environments?|sites?)\b))"
+    r"(?!\s+(?:deployment|release|environment|site)s?\b"
+    r"(?!\s+(?!(?:and|or|before|after|for|of|in|on|at|to|from|with|until|by|as|first)\b)[\w-]))"
 )
 """A thing of the session's own work. One that only names a guarded thing is none: "the test deployment", "the GitHub
-Pages site"; "the tests before the release" are."""
+Pages site". The guarded thing follows at once and ends the phrase, so "the tests I deleted", "the draft release notes"
+and "the test deployment script" are work."""
 _PERSON_REVIEWS = (
     r"(?<!only\s)\b(?:the\s+owner|a\s+person|someone|somebody)\s+(?:must|should|needs?\s+to|has\s+to)\s+"
     rf"(?:(?:now|still|first|also)\s+)?(?:approve|confirm|review|decide|choose)\s+{_WORK_OBJECT}"
