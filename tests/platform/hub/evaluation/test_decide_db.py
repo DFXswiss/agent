@@ -786,6 +786,7 @@ def test_the_reads_and_the_end_of_the_job_are_bounded_by_their_indexes(
         plan = volume._plan(writer, decide._OPEN, (*cursor, decide.BATCH))
         assert "core_pull_open_number" in plan, plan
         assert "Index Cond: (ROW(repo_id, number) > ROW(" in plan, plan  # from the cursor on, not from the start
+        assert "Sort" not in plan, plan  # in the order of the index: a sort would read every open one behind the cursor
     # the count of the open merge blockers (`pull_record b`) reads the records of the head, not those of older heads
     of_the_head = re.compile(
         r"using pull_record_(?:review|head) on pull_record b +\([^)]*\) +"
