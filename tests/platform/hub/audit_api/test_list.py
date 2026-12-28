@@ -967,10 +967,11 @@ SELECT 1000000 + n, date_trunc('milliseconds', now()), CASE WHEN n %% 10 = 5 THE
   'operation.accepted', 'ok', CASE WHEN n %% 10 < 4 THEN %(other)s::uuid ELSE %(org)s::uuid END,
   CASE WHEN n %% 10 IN (4, 8) OR n %% 10 < 3 THEN %(wg)s::uuid END,
   CASE WHEN n <= 5000 AND n %% 10 < 7 THEN %(task)s::uuid END, '{}'::jsonb, repeat('a', 64), repeat('b', 64)
-  FROM generate_series(1, 60000) n
+  FROM generate_series(1, 200000) n
 """
-"""The rows of a task, all older than 55,000 others: of ten rows four belong to another organization, one to the
-workgroup and two to no workgroup, of which the member wrote the first."""
+"""The rows of a task, all older than 195,000 others: of ten rows four belong to another organization, one to the
+workgroup and two to no workgroup, of which the member wrote the first. In a table a third as long and
+without statistics the planner holds every index for as good as the other."""
 
 
 def _audit_rows(found: dict[str, Any]) -> int:
@@ -987,7 +988,7 @@ def test_the_first_page_of_an_old_task_reads_its_window_alone(watch: Watch, owne
     and after, with a plan for the task and with one for every task. The task has more rows than that between the ones
     of the window which the reader may not read: of another organization, and for the member of no workgroup."""
     org, task, member = UUID(watch.mine.id), UUID(new_id()), UUID(watch.member.id)
-    wg, head = UUID(watch.mine.default_wg), 1060000
+    wg, head = UUID(watch.mine.default_wg), 1200000
     owner.execute("ALTER TABLE hub.audit SET (autovacuum_enabled = false)")
     owner.execute(OLD_TASK, {"org": org, "other": UUID(watch.other.id), "task": task, "wg": wg, "member": member})
     clauses, params = ["org_id = %s", HIDDEN, "task_id = %s"], [org, task]
@@ -1006,7 +1007,7 @@ def test_the_first_page_of_an_old_task_reads_its_window_alone(watch: Watch, owne
             window = task_window_statement(asked, run, seqs[-1], seqs[0], limit=10)
             records = connection.execute(*window).fetchall()
         assert [record[3] for record in records] == seqs[:11]
-        assert set(record[:3] for record in records) == {(TARGET_SCAN, seqs[-1], TARGET_SCAN)}
+        assert {record[:3] for record in records} == {(TARGET_SCAN, seqs[-1], TARGET_SCAN)}
         steps += [
             (ahead.ON, task_tail_statement(asked, run, head), 0),
             (walk.PINNED, newest, 2 * TARGET_SCAN),

@@ -110,7 +110,9 @@ _FIRST, _LAST = datetime.min.replace(tzinfo=UTC), datetime.max.replace(tzinfo=UT
 class Kind:
     """A kind of index range: its index, whose key is the organization, the columns `key` and `seq`, newest first; the
     columns beside it by which its entries are filtered before a row is read from the table; the condition of a partial
-    index the key does not state; and whether the key holds `(- seq)` in place of `seq DESC`."""
+    index the key does not state; and whether the key holds `(- seq)` in place of `seq DESC`. It does where another
+    index yields the order otherwise: `audit_wg` that of a session's or a task's workgroup, `audit_session` and
+    `audit_task` that of a member's own actions on them, each with the rows of everybody else to pass."""
 
     index: str
     key: tuple[str, ...] = ()
@@ -128,9 +130,9 @@ WG_ACTION = Kind("audit_wg_action", ("wg_id", "action"), frozenset({"at"}))
 ACTOR = Kind("audit_actor", ("actor_id",), _PLACED)
 PERSON = Kind("audit_on_behalf_of", ("on_behalf_of",), _TIMED)
 TASK = Kind("audit_org_task", ("task_id", "wg_id"), _TIMED, negated=True)
-SESSION = Kind("audit_org_session", ("session_id", "wg_id"), _TIMED)
+SESSION = Kind("audit_org_session", ("session_id", "wg_id"), _TIMED, negated=True)
 OWN_TASK = Kind("audit_own_task", ("actor_id", "task_id"), _PLACED, PERSONS, negated=True)
-OWN_SESSION = Kind("audit_own_session", ("actor_id", "session_id"), _PLACED, PERSONS)
+OWN_SESSION = Kind("audit_own_session", ("actor_id", "session_id"), _PLACED, PERSONS, negated=True)
 _NARROW = {"task": (TASK, OWN_TASK), "session": (SESSION, OWN_SESSION)}
 """The filters whose rows are ranges by workgroup, with those of a member's own actions."""
 _BY_ACTOR = (ACTOR, OWN_TASK, OWN_SESSION)
@@ -174,7 +176,9 @@ class Asked:
         if self.reader is None:
             return None
         member, readable = self.reader
-        return member if self.filters.get("actor", member) == member and self.filters.get("wg") not in readable else None
+        return (
+            member if self.filters.get("actor", member) == member and self.filters.get("wg") not in readable else None
+        )
 
 
 @dataclass(frozen=True)
@@ -212,11 +216,13 @@ def occurring_statement(org: UUID, wgs: Sequence[UUID] | None, action: str) -> t
 
 def places_statement(org: UUID, kind: Kind, value: UUID) -> tuple[str, dict[str, Any]]:
     """The statement that finds the workgroups the organization's rows of a task or a session (`kind`) name, one probe
-    of its index each and at most one more than `RANGES`, and its parameters."""
+    of its index each and at most one more than `RANGES`, and its parameters. The order names `(- seq)` as well:
+    `audit_wg` yields that of the workgroups alone, with every other row of them to pass."""
     rows = f"SELECT a.wg_id FROM hub.audit AS a WHERE a.org_id = %(org)s AND a.{kind.key[0]} = %(value)s AND a.wg_id"
+    first = "ORDER BY a.wg_id, (- a.seq) LIMIT 1"
     return (
-        f"WITH RECURSIVE places (id) AS ((SELECT ({rows} IS NOT NULL ORDER BY a.wg_id LIMIT 1))"
-        f" UNION ALL SELECT ({rows} > p.id ORDER BY a.wg_id LIMIT 1) FROM places AS p WHERE p.id IS NOT NULL)"
+        f"WITH RECURSIVE places (id) AS ((SELECT ({rows} IS NOT NULL {first}))"
+        f" UNION ALL SELECT ({rows} > p.id {first}) FROM places AS p WHERE p.id IS NOT NULL)"
         f" SELECT p.id FROM places AS p WHERE p.id IS NOT NULL LIMIT {RANGES + 1}",
         {"org": org, "value": value},
     )
@@ -520,7 +526,8 @@ def _walk(
                 at, passed = max(jumped) + 1, jumped[0] < jumped[1]
         elif look and (top is None or top >= at - 1):
             top = _top(connection, asked, at)
-        low, seqs, found = at - 1, list[int](), list[tuple[Any, ...]]()
+        low: int | None = at - 1
+        seqs, found = list[int](), list[tuple[Any, ...]]()
         if not passed:
             take = max(limit + 1 - len(records), ROWS_MIN)
             low, seqs = _scan(connection, asked, runs, at, top=top, take=take, entries=entries)
@@ -572,7 +579,7 @@ def newest_statement(asked: Asked, run: Run, head: int, most: int) -> tuple[str,
 def task_rows_statement(asked: Asked, run: Run, low: int, high: int, columns: str) -> tuple[str, list[Any]]:
     """The statement that reads `columns` of the rows from `low` to `high` in the ranges of `task_run`, each row once,
     and its parameters: per workgroup a range of `audit_org_task`, and of a member's own actions those outside of these
-    workgroups from `audit_own_task`. The places are bounds of `(- seq)`, which only the keys of these two indexes hold:
+    workgroups from `audit_own_task`. The places are bounds of `(- seq)`, which no other index of these columns holds:
     with `seq` a table without statistics was read by all rows of the workgroup between them (`audit_wg`)."""
     places = [values[1] for kind, values in run if kind is TASK]
     known = [place for place in places if place is not None]
@@ -581,8 +588,7 @@ def task_rows_statement(asked: Asked, run: Run, low: int, high: int, columns: st
     key = [asked.org, asked.filters["task"], -high, -low]
     listed = ", ".join(f"r.{name.strip()}" for name in columns.split(","))
     arms = [
-        f"SELECT {listed} FROM unnest(%s::uuid[]) AS k (id)"
-        f" CROSS JOIN LATERAL ({rows} AND wg_id = k.id OFFSET 0) AS r"
+        f"SELECT {listed} FROM unnest(%s::uuid[]) AS k (id) CROSS JOIN LATERAL ({rows} AND wg_id = k.id OFFSET 0) AS r"
     ]
     params: list[Any] = [known, *key]
     if len(known) < len(places):
