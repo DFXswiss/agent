@@ -3,7 +3,7 @@
 // volume projects, because `measure` (`budget.ts`) calls `calmCheck` for every id that starts with `route:`:
 //
 // - C2 height: `document.documentElement.scrollHeight` at most 1385 px (desktop) and 2532 px (phone), not checked for
-//   the landing pages of `C2_ACCEPTED`;
+//   the landing pages of `C2_ACCEPTED` at the sizes it accepts them (both, or the one it names);
 // - C3 rows, for every landing page without exception (the owner's decision of 2026-12-18 on release #1560): no list
 //   inside `main` with more than 10 rendered, visible direct items (`ul`, `ol`, `tbody`, `[role=list]`,
 //   `[role=rowgroup]`, `[data-calm-list]`; the rows of the shared `WindowedList` count by `data-shown`), and no more
@@ -72,8 +72,10 @@ export const CALM: Readonly<
 /** The landing pages that may be taller than C2 allows, each with the decision that accepts it; every other criterion
  *  still applies to them. A key is the view id the volume spec measures: a registered route, or a registered route
  *  with the feature switch it is measured under (`route:/o/:org (start_net_free)`), so the exception reaches exactly
- *  the page its decision names. */
-export const C2_ACCEPTED: Readonly<Record<string, string>> = {
+ *  the page its decision names. A decision as text holds at both sizes; one that accepts a single size names it
+ *  (`{ reason, only: 'desktop' }`), and C2 still holds at the other. */
+export type C2Acceptance = string | { readonly reason: string; readonly only: CalmSize };
+export const C2_ACCEPTED: Readonly<Record<string, C2Acceptance>> = {
   'route:/subscriptions': 'ADR-796 section 8 point 6: the two charts stand one below the other in the full width',
   // the hubs of the volume suite have `pulls_one_page` on: every view of the pull requests on one page, each of
   // its lists with at most ten entries (C3 applies to it)
@@ -95,17 +97,30 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   'route:/o/:org':
     'ADR-1189 section 11: the start page shows the two charts of the subscriptions and the GitHub quota open, one below the other in the full width',
   // the two charts of the platform open at load (ADR-3035 point 4, the owner's order of 2026-12-26), since #3758 one
-  // below the other: the second chart's card (162 px) on the 1 340 px of `tr-8fd0cb603556`
-  'route:/platform/fleet':
-    'ADR-3757 point 9: the two charts of the platform stand one below the other in the full width, about 1 502 px on the desktop',
+  // below the other: the second chart's card (162 px) on the 1 340 px of `tr-8fd0cb603556`; the phone keeps C2
+  'route:/platform/fleet': {
+    reason:
+      'ADR-3757 point 9: the two charts of the platform stand one below the other in the full width, about 1 502 px on the desktop',
+    only: 'desktop',
+  },
   // the course per bucket and the models, since #3758 one below the other: 1 302 px before, 1 584 px after on the
-  // desktop in the measuring rig of #3758. No other means keeps C2: the course card stands open as the chart card of
-  // the prototype's page "Costs" (the DFX Work design, 06-web.md section 12.3a; no owner's decision beyond it), and
-  // closing it would remove the page's one chart from its first view; one row per list instead of three
-  // (`OVERVIEW_ROWS`) would save only about 170 px
-  'route:/o/:org/costs':
-    'ADR-3757 point 9: the course of the costs stands in the full width with the models below it, about 1 584 px on the desktop',
+  // desktop in the measuring rig of #3758; the phone keeps C2. Closing the course card by default is the one means that
+  // would keep C2 (one row per list instead of three, `OVERVIEW_ROWS`, would save only about 170 px). It is not taken:
+  // the course is the page's only chart, open as the chart card of the prototype's page "Costs" (the DFX Work design,
+  // 06-web.md section 12.3a), and ADR-3757 point 9 puts the rule before C2
+  'route:/o/:org/costs': {
+    reason:
+      'ADR-3757 point 9: the course of the costs stands in the full width with the models below it, about 1 584 px on the desktop',
+    only: 'desktop',
+  },
 };
+
+/** Whether C2 is accepted for the view `id` at `size` (`C2_ACCEPTED`). */
+export function c2Accepted(id: string, size: CalmSize): boolean {
+  if (!Object.hasOwn(C2_ACCEPTED, id)) return false;
+  const acceptance = C2_ACCEPTED[id]!;
+  return typeof acceptance === 'string' || acceptance.only === size;
+}
 /** Why the title of a subscription may be an ID (C9). */
 const NAMELESS =
   'ADR-1892 section 6c: a subscription whose address does not open in this browser is named by its record ID';
@@ -413,12 +428,12 @@ export function askedProblems(raw: Pick<Raw, 'asked'>, id: string, open: readonl
 }
 
 /** The readable problems of what a page showed at `size` (`sideways`: the document's `horizontalOverflow`): C2, C3,
- *  C12, C7, C8 and C9 of a landing page (C2 not for the view `id` of `C2_ACCEPTED`); a full-list sub-page (C4) may be
+ *  C12, C7, C8 and C9 of a landing page (C2 not for the view `id` at a size `C2_ACCEPTED` accepts); a full-list sub-page (C4) may be
  *  long and list every item, so only C12, C7, C8 and C9 of it. Lists in dialogs and "more" controls of both. */
 export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[] | null, id = ''): string[] {
   const { width, height, max } = CALM[size];
   return [
-    ...(!raw.fullList && !(id in C2_ACCEPTED) && raw.height > max
+    ...(!raw.fullList && !c2Accepted(id, size) && raw.height > max
       ? [`C2 height ${raw.height} px > ${max} at ${width} × ${height}`]
       : []),
     ...(raw.fullList ? [] : raw.long.map((item) => `C3 list ${item} > ${MAX_ROWS}`)),

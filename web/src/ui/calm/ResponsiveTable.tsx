@@ -360,7 +360,9 @@ const BodyRow = memo(function BodyRow<T>(props: BodyRowProps<T>) {
 /** What opens below a row (`ResponsiveTableProps.below`): a row of one cell over every column, across the whole table
  *  at every width, so a chart in it fills the table's width and never shares its line with a cell (ADR-3757). Below
  *  `md` it is a line of the card table with the row's inset; from `md` a row of the table with the cells' inset. It is
- *  no item of the list (`data-calm-item`): it belongs to the row above it. */
+ *  no item of the list (`data-calm-item`): it belongs to the row above it. Its content stands in a box with
+ *  `contain: inline-size`, so the chart follows every width, also when the window narrows (Review 1 pass 3 of
+ *  #3758). */
 function BelowRow({
   id,
   columns,
@@ -380,7 +382,11 @@ function BelowRow({
       data-testid={`${testId}.below`}
     >
       <td role="cell" colSpan={columns} className="w-full min-w-0 md:border-b md:border-gray-200 md:px-4 md:py-2">
-        {children}
+        {/* `contain: inline-size`: the content gives the cell no least width of its own, so a chart drawn at its pixel
+            width (uPlot) never holds the table at its old width when the window narrows; it follows the cell's width */}
+        <div className="w-full min-w-0 [contain:inline-size]" data-testid={`${testId}.below.content`}>
+          {children}
+        </div>
       </td>
     </tr>
   );

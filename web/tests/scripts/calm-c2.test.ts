@@ -25,13 +25,24 @@ describe('calm guard: C2 accepted', () => {
     const routes = new Set(discovered(WEB_DIR));
     // every id a volume spec names (`COVERS`)
     const measured = covered(WEB_DIR);
-    for (const [id, reason] of Object.entries(C2_ACCEPTED)) {
+    for (const [id, acceptance] of Object.entries(C2_ACCEPTED)) {
       // a registered route, or one under the feature switch its spec names: `route:<path> (<switch>)`
       const route = /^(route:\S+)(?: \(([a-z_]+)\))?$/.exec(id);
       expect(route, id).not.toBeNull();
       expect(routes.has(route![1]!), id).toBe(true);
       expect(measured.has(id), id).toBe(true);
+      // a decision for both sizes, or for the one size it names
+      const reason = typeof acceptance === 'string' ? acceptance : acceptance.reason;
       expect(reason).toMatch(/^ADR-\d+ /);
+      if (typeof acceptance !== 'string') expect(Object.keys(CALM)).toContain(acceptance.only);
+    }
+  });
+
+  it('skips C2 for the fleet and the cost overview on the desktop only, and keeps the phone limit (ADR-3757 point 9)', () => {
+    for (const id of ['route:/platform/fleet', 'route:/o/:org/costs']) {
+      expect(problemsOf('desktop', raw(CALM.desktop.max + 1), null, id)).toEqual(['C3 list list shows 12 rows > 10']);
+      expect(problemsOf('phone', raw(CALM.phone.max + 1), null, id)[0]).toMatch(/^C2 height 2533 px > 2532 /);
+      expect(problemsOf('phone', raw(CALM.phone.max), null, id)).toEqual(['C3 list list shows 12 rows > 10']);
     }
   });
 

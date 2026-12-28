@@ -2,7 +2,8 @@
 // real hub: at every width the timeline opens in a row of its own right below the check's row, one cell over every
 // column, so each of its three charts fills the width of the table and never shares a line with a cell - at 735 px
 // (the card table, each chart the drawing across its card) and at 861 and 1280 px (the table, uPlot). In English and
-// in German, without sideways scrolling of the page (C12).
+// in German, without sideways scrolling of the page (C12), also when the window narrows from 1280 to 861 px with the
+// timeline open.
 // The check is a `ci.check` event of the task's session device (ADR-691), the timeline a row of `hub.job_memory`.
 import type { Locator } from '@playwright/test';
 import { uuid7 } from '../../src/core/encoding/ids';
@@ -107,6 +108,25 @@ test('the timeline of a check opens below its row across the table at every widt
       }
       expect(await horizontalOverflow(page), `${language} at ${width} px`).toBeNull();
     }
+    // narrowing with the timeline open (Review 1 pass 3 of #3758): uPlot drew at 1280 px, and its canvas must not hold
+    // the cell at that width; each chart follows its row, and the page does not scroll sideways
+    await page.setViewportSize({ width: 861, height: 900 });
+    await settled(page);
+    await expect(async () => {
+      const found = await below.evaluate((node) => {
+        const cell = node.querySelector(':scope > td')!;
+        const style = getComputedStyle(cell);
+        const inner =
+          cell.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const charts = [...node.querySelectorAll('[data-testid="monitoring.chart"]')].map(
+          (chart) => chart.getBoundingClientRect().width,
+        );
+        return { inner, charts };
+      });
+      expect(found.charts).toHaveLength(CHARTS.length);
+      for (const width of found.charts) expect(Math.abs(width - found.inner)).toBeLessThanOrEqual(1);
+    }).toPass();
+    expect(await horizontalOverflow(page), `${language} narrowed from 1280 to 861 px`).toBeNull();
     // below the breakpoint the row below is a line of the card table across the card, and each chart is the drawing
     // across its frame, its frame across that line
     await page.setViewportSize({ width: 735, height: 900 });

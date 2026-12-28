@@ -369,6 +369,12 @@ describe('task tab CI', () => {
     expect(below).toHaveAttribute('data-key', 'ended');
     expect(below.querySelectorAll('td')).toHaveLength(1);
     expect(below.querySelector('td')).toHaveAttribute('colspan', '5');
+    // the cell's content gives it no least width, so the charts follow the window when it narrows
+    expect(below.querySelector(':scope > td > [data-testid="ci.checks.below.content"]')).toHaveClass(
+      'w-full',
+      'min-w-0',
+      '[contain:inline-size]',
+    );
     expect(within(row('ended')).queryByTestId('job.memory')).toBeNull();
     expect(open).toHaveAttribute('aria-expanded', 'true');
     await waitFor(() => expect(within(below).getByTestId('job.memory')).toHaveAttribute('data-status', 'missing'));

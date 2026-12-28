@@ -5785,9 +5785,10 @@ task by its number and, where the caller reads it, its title.
   The course card, which holds the charts, fills the full width at every width and the models card stands below it, never beside it ([ADR-3757](../adr/3757-every-chart-fills-the-full-width.md)).
   Before that rule the two cards stood side by side from `lg`, because stacked in the full width the volume gate had measured 2 160 px on the desktop, over C2.
   With the models below the course the overview is about 1 584 px high on the desktop (1 302 px before, both in the measuring rig of #3758), so it is an accepted exception of C2 on the desktop by ADR-3757 point 9 (`C2_ACCEPTED` of `web/e2e/volume/calm.ts`); on the phone it keeps C2.
-  No other means keeps C2: the course card stands open as the chart card of the prototype's page "Costs" (the DFX Work design, §12.3a), and closing it by default would remove the page's one chart from its first view.
-  Fewer rows do not reach C2 either: even one row per list instead of the three of `OVERVIEW_ROWS` would save about 170 px, and the page would stay above 1 385 px.
+  Closing the course card by default is the one means that would keep C2; fewer rows do not reach it, since even one row per list instead of the three of `OVERVIEW_ROWS` would save about 170 px.
+  That means is not taken: the course is the page's only chart, open as the chart card of the prototype's page "Costs" (the DFX Work design, §12.3a), and ADR-3757 point 9 puts the rule before C2.
   No owner's decision beyond the prototype names the open course card; a decision to close it would let the page keep C2 and end this exception.
+  The exception holds on the desktop only: the volume gate still checks the phone limit of 2 532 px for this page and for `/platform/fleet` (`C2_ACCEPTED` with `only: 'desktop'`).
   The parts:
   1. Two headline figures side by side, never added: "Real costs (charged)" and "Computed costs (equivalent at market
      prices)", each with an (i) that opens the shared `Explain` sheet (`web/src/ui/responsive/Explain`, not
