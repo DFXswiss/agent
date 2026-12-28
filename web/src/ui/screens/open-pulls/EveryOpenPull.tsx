@@ -431,7 +431,6 @@ function Work({ work }: { readonly work: OpenWork | null }) {
       {by !== null && (
         <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="pulls.every.work.by" data-by={by.kind}>
           {t(`pulls.every.work.by.${by.kind}`)}
-          {by.id !== null && ` ${by.id.slice(0, 8)}`}
         </span>
       )}
       {work.since !== null && (

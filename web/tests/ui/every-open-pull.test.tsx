@@ -251,7 +251,7 @@ describe('every open pull request on the one page', () => {
     expect(within(runs).getByTestId('pulls.every.work.kind')).toHaveTextContent('Running');
     expect(within(runs).getByTestId('pulls.every.work.kind')).toHaveAttribute('data-tone', 'busy');
     expect(within(runs).getByTestId('pulls.every.work.step')).toHaveTextContent('Review 1');
-    expect(within(runs).getByTestId('pulls.every.work.by')).toHaveTextContent('Review in session 0190f000');
+    expect(within(runs).getByTestId('pulls.every.work.by')).toHaveTextContent(/^A review$/);
     expect(within(runs).getByTestId('pulls.every.work.since')).toHaveTextContent('Since');
     expect(within(runs).getByTestId('pulls.every.work.until')).toHaveTextContent('Ends at the latest');
     // past its time: said so and never in the tone of a step that goes on

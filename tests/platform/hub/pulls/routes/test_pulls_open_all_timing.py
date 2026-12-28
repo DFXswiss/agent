@@ -230,7 +230,7 @@ def by_age(measured: list[tuple[dict[str, str], list[float]]]) -> str:
 
 
 def figures_of(
-    took: list[float], hub: float, statements: list[Any], passed: list[Any], lists_asked: int, ages: str
+    took: list[float], hub: float, statements: list[Any], passed: list[Any], *, lists_asked: int, ages: str
 ) -> None:
     """Print the figures of the pull request's text and the hub call inventory: the requests' times at the client and
     at the hub, the statements of the route and those of the pass of the job."""
@@ -314,8 +314,7 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     whole, total, _took = pages({})
     release, release_total, _took = pages({"kind": "release"})
     assert (len(whole), total, len(release), release_total) == (total, REPOS * (OPEN - 2), release_total, REPOS * 2)
-    counts = scene.reader.browser.get(f"/v1/orgs/{scene.org}/pulls/open-counts").json()
-    assert counts["total"] == total + release_total
+    assert scene.reader.browser.get(f"/v1/orgs/{scene.org}/pulls/open-counts").json()["total"] == total + release_total
     # the rows of the source that does not count authorize nothing: every run shows as no review, so no pull request
     # waits with both reviews or is ready to merge
     assert {row["state"] for row in whole} == set(every.STATES) - {"waiting", "ready"}
@@ -338,7 +337,7 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     passed = [kept for kept in snapshot.statements if kept.owner == f"job {nextstore.JOB.name}"]
     hub = max(route.largest for route in snapshot.routes if f"{route.method} {route.route}" == ROUTE)
     slowest = max(passed, key=lambda kept: kept.largest)
-    figures_of(took, hub, statements, passed, len(queries), by_age(measured))
+    figures_of(took, hub, statements, passed, lists_asked=len(queries), ages=by_age(measured))
     assert slowest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {slowest}"
     assert snapshot.failures == 0
     assert max(took) <= BOUND_MS, f"a request took {max(took):.1f} ms ({sorted(took)[-10:]})"
