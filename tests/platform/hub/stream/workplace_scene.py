@@ -32,7 +32,6 @@ from tests.platform.hub.stream.support import LiveHub
 from tests.platform.hub.stream.test_run_placed_end_to_end import _database, _spec
 from tests.platform.hub.stream.workplace_side import run_device
 
-BOUND = 0.1
 ROUTES = {
     ("POST", "/v1/device/work-start"),
     ("POST", "/v1/device/work-placements/report"),
@@ -225,15 +224,15 @@ def placed(hub: Any, live: LiveHub, scene: Moves, databases: list[str], tmp_path
             device.process.join(30)
 
 
-def in_the_time(recorded: list[tuple[str, str, str, float]]) -> None:
-    """Every short call of the placed VMs, as the hub measures it, within the bound of a request."""
+def short_calls_reported(recorded: list[tuple[str, str, str, float]]) -> None:
+    """Every short call of the placed VMs made, each route at least once; the slowest of each, as the hub measures it,
+    is printed and judged by no test (ADR-3753)."""
     timed: dict[str, list[float]] = {}
     for method, route, _kind, seconds in recorded:
         if (method, route) in ROUTES:
             timed.setdefault(f"{method} {route}", []).append(seconds)
     print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))
     assert len(timed) == len(ROUTES), timed
-    assert all(max(values) < BOUND for values in timed.values()), timed
 
 
 @contextmanager

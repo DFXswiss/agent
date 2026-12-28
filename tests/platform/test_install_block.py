@@ -3,8 +3,9 @@
 `src/agent_platform/guide.md` section 0 is executed line by line with `sh -e` in an empty environment: a fresh home
 directory, `PATH` of the operating system only (no Homebrew, no Python of the test run). The one substitution is the
 package source: the published archive of the integration branch becomes an archive of this checkout with the same
-layout, so the gate tests the package it is about to ship. The block must end within a minute and leave a working
-`~/.local/bin/agent-platform`.
+layout, so the gate tests the package it is about to ship. The block must end and leave a working
+`~/.local/bin/agent-platform`; its time is printed and judged by no test (ADR-3753), and the run's limit of three
+times `BOUND_SECONDS` only ends a block that hangs.
 
 - On the gate device (macOS with Apple's `python3`, or any other system) as the test user.
 - In the Linux part of the gates (`scripts/guest-ci.sh`, a fresh Ubuntu VM) as a new user without administrator
@@ -88,7 +89,7 @@ def run_block(
 def check(home: Path, elapsed: float, done: subprocess.CompletedProcess[str]) -> None:
     # the block downloads uv, Python and the dependencies: a failure here may also be the device's network
     assert done.returncode == 0, "installation failed (network?): " + done.stdout[-2000:] + done.stderr[-4000:]
-    assert elapsed < BOUND_SECONDS, f"the installation took {elapsed:.0f} s"
+    print(f"the installation took {elapsed:.0f} s")  # reported, never judged (ADR-3753)
     assert '"guide":' in done.stdout
     tool = home / ".local" / "bin" / "agent-platform"
     version = subprocess.run(

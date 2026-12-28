@@ -205,8 +205,8 @@ def _with_later(
 
 def _slowest(ai: Value, ask: Callable[..., dict[str, Any]], choices: list[dict[str, str]], tasks: int) -> None:
     """Ten requests of every choice, and of a later page of its list (`_with_later`), over the longest span in two
-    zones and over 30 days, each within the bound; the figures beside a shortened list are those of the whole
-    span."""
+    zones and over 30 days, each printed and judged by no test (ADR-3753); the figures beside a shortened list are
+    those of the whole span."""
     top = ai.hour()
     long = {"period": "range", "from": format_time(top - VOLUME_HOURS * H), "to": format_time(top)}
     worst: dict[str, float] = {}
@@ -221,8 +221,7 @@ def _slowest(ai: Value, ask: Callable[..., dict[str, Any]], choices: list[dict[s
             worst[f"{span} {choice}"] = max(took)
             if span["period"] == "range" and "part" not in choice:
                 assert body["totals"]["tasks"] == tasks
-    print(worst)
-    assert max(worst.values()) <= BOUND_MS, worst
+    print(worst)  # reported, never judged: the 100 ms rule is the measurement's alone (ADR-3753)
 
 
 def _choices(parts: tuple[str, ...], *whole: dict[str, str]) -> list[dict[str, str]]:
