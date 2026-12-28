@@ -36,15 +36,16 @@ longest step but the current one whose sessions' and work VMs' (`TOTAL_KINDS`) r
 which it writes them (`hub.fleet_work_mark`, `rollup.mark_fleet_steps`): the mark is durable exactly when the rollups
 are, and the raw samples that same transaction may prune are not needed. After a rollup pass that set no marks (the
 release before, also one whose database clock stepped back; `metric_rollup_cursor.fleet_marked_through` NULL or other
-than the cursor) the next one marks every longest step of the rollups' retention. Each pass reads at most `LATE_WINDOWS` open marks (`OPEN_MARKS`: first those whose
-step reaches the retention edge within `EXPIRING`, oldest first, then the newest), the
-count of marks of each as it read it, and recomputes the platform steps of every step length of each marked step it
-computed before - from `backfill_before` up to the longest step the recent steps begin in, which `compute` recomputes
-anyway - that ends after `work_kept` (`LATE`, which keeps the stored work of each step that starts before it). A
-marked step not computed yet takes the work in when the back-fill or the recent steps reach it, one whose rollups may
-all be pruned keeps its stored work; both are marked done unchanged. Right before it moves its cursor the pass sets
-each mark's `done` to the count it read (`take_marks`, `MARK_DONE`): a mark the rollup pass set again meanwhile stays
-open for the next pass, and no row is deleted. `fleet_step_cursor.received_through` is no longer read or written.
+than the cursor) the next one marks every longest step of the rollups' retention. Each pass reads at most
+`LATE_WINDOWS` open marks (`OPEN_MARKS`: first those whose step reaches the retention edge within `EXPIRING`, oldest
+first, then the newest), the count of marks of each as it read it, and recomputes the platform steps of every step
+length of each marked step it computed before - from `backfill_before` up to the longest step the recent steps begin
+in, which `compute` recomputes anyway - that ends after `work_kept` (`LATE`, which keeps the stored work of each step
+that starts before it). A marked step not computed yet takes the work in when the back-fill or the recent steps reach
+it, one whose rollups may all be pruned keeps its stored work; both are marked done unchanged. Right before it moves
+its cursor the pass sets each mark's `done` to the count it read (`take_marks`, `MARK_DONE`): a mark the rollup pass
+set again meanwhile stays open for the next pass, and no row is deleted. `fleet_step_cursor.received_through` is no
+longer read or written.
 
 **Redo.** `redo_before` recomputes the stored steps once more, one longest step per pass backwards down to
 `backfill_before`, then it is NULL (`redo`): migration `20261227221157_fleet_step_late_and_redo` set it so the steps
