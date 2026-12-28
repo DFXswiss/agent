@@ -187,6 +187,13 @@
     "agent_runner.prompts.retention": {
       "RETAIN_S": "MI-19"
     },
+    "agent_runner.quota.claims": {
+      "USE_S": "MQ-56"
+    },
+    "agent_runner.quota.unopened": {
+      "AFTER_S": "MQ-56",
+      "AGAIN_S": "MQ-56"
+    },
     "agent_runner.reconcile.engine": {
       "PERIOD_S": "SE-63",
       "REST_S": "SE-63"
