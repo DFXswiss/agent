@@ -68,10 +68,25 @@ describe('the link shape', () => {
 });
 
 describe('loadLinks', () => {
-  it('reads the links of a task and leaves malformed ones out', async () => {
+  it("reads one page of the links of a task with the hub's total and leaves malformed ones out", async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [LINK, { link_id: 'x' }] }));
-    expect(await loadLinks(t.context, TASK)).toEqual({ supported: true, links: [LINK] });
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({
+      links: [LINK, { link_id: 'x' }],
+      next_before: 'c1',
+      total: 250,
+    }));
+    expect(await loadLinks(t.context, TASK, 10)).toEqual({ supported: true, links: [LINK], next: 'c1', total: 250 });
+    await loadLinks(t.context, TASK, 100, 'c1');
+    expect(t.client.of(`GET /v1/tasks/${TASK}/links`).map((call) => call.target.split('?')[1])).toEqual([
+      'limit=10',
+      'limit=100&before=c1',
+    ]);
+  });
+
+  it('names no total and no further page where the hub names none', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [LINK] }));
+    expect(await loadLinks(t.context, TASK, 10)).toEqual({ supported: true, links: [LINK], next: null, total: null });
   });
 
   it('lists the links newest first, also when an older hub answers another order', async () => {
@@ -84,7 +99,7 @@ describe('loadLinks', () => {
       at('0190f000-0000-7000-8000-0000000000e4', '2026-11-03T10:00:00.000Z'),
     ];
     t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [old, newer, newest, same] }));
-    const read = await loadLinks(t.context, TASK);
+    const read = await loadLinks(t.context, TASK, 10);
     expect(read.supported && read.links.map((link) => link.link_id)).toEqual(
       [newest, same, newer, old].map((link) => link.link_id),
     );
@@ -94,19 +109,19 @@ describe('loadLinks', () => {
     const t = await taskWorld();
     // a 404 of the route while the task itself still reads: a hub without the route
     t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: {}, sessions: [] }));
-    expect(await loadLinks(t.context, TASK)).toEqual({ supported: false });
+    expect(await loadLinks(t.context, TASK, 10)).toEqual({ supported: false });
     // a task that no longer reads (deleted meanwhile): its 404 stays `not_found`, never "unsupported"
     t.client.on(`GET /v1/tasks/${TASK}`, () => {
       throw new HubError('not_found', 404);
     });
-    expect(await rejects(loadLinks(t.context, TASK))).toBe('not_found');
+    expect(await rejects(loadLinks(t.context, TASK, 10))).toBe('not_found');
     t.client.on(`GET /v1/tasks/${TASK}/links`, () => {
       throw new HubError('forbidden', 403);
     });
-    expect(await rejects(loadLinks(t.context, TASK))).toBe('forbidden');
+    expect(await rejects(loadLinks(t.context, TASK, 10))).toBe('forbidden');
     for (const bad of ['x', { links: 'x' }]) {
       t.client.on(`GET /v1/tasks/${TASK}/links`, () => bad);
-      expect(await rejects(loadLinks(t.context, TASK))).toBe('unavailable');
+      expect(await rejects(loadLinks(t.context, TASK, 10))).toBe('unavailable');
     }
   });
 });

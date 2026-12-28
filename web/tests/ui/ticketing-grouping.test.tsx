@@ -1,6 +1,6 @@
 // U-WEB-ui-tasks (ADR-455 section 5a): grouping of the dashboard's list and table – "Group by topic" in one click, the
 // choice "Group by" (topic, label, status, urgency, person, a single-choice field of the topic filter), the group
-// headers with name and count (the group without a value last), collapsing a group, "Load more" below the groups,
+// headers with name and count (the group without a value last), collapsing a group, the further pages read by the list itself,
 // and the grouping kept in a saved view and applied again – in jsdom against the core test world.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -19,6 +19,7 @@ import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { readBack, readOn } from './reach';
 
 const A = '0190f000-0000-7000-8000-00000000000a';
 const B = '0190f000-0000-7000-8000-00000000000b';
@@ -278,26 +279,31 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
     // the plain list is the windowed list (its own window of rows)
     await waitFor(() => expect(screen.getAllByTestId('tasks.row').length).toBeGreaterThan(0));
     fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: 'status' } });
-    await waitFor(() => expect(headers()).toEqual(['▾To do (220)', '▾Completed (30)']));
-    expect(screen.getAllByTestId('tasks.row')).toHaveLength(200);
-    expect(screen.getByTestId('tasks.groups.window')).toHaveTextContent('Rows 1–200 of 250');
+    // the headers are those of the rows in the document, with the count of the whole group
+    await waitFor(() => expect(headers()).toEqual(['▾To do (220)']));
+    const drawn = () => screen.getAllByTestId('tasks.row').length;
+    expect(drawn()).toBe(100);
+    // the window moves as the reader scrolls and never holds more than 200 rows
+    readOn('tasks.groups.rows');
+    readOn('tasks.groups.rows');
+    expect(drawn()).toBe(200);
+    expect(headers()).toEqual(['▾To do (220)']);
+    readOn('tasks.groups.rows');
+    expect(drawn()).toBe(200);
+    // the last rows of "To do" and the 30 of "Completed"
+    expect(headers()).toEqual(['▾To do (220)', '▾Completed (30)']);
+    expect(screen.queryByTestId('tasks.groups.rows.older')).toBeNull();
+    readBack('tasks.groups.rows');
+    expect(drawn()).toBe(200);
     // a collapsed group renders none of its rows, so the rest of the other group fits
     fireEvent.click(header('todo'));
-    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(30));
-    expect(screen.queryByTestId('tasks.groups.next')).toBeNull();
-    fireEvent.click(header('todo'));
-    // the next window: the last 20 of "To do" and the 30 of "Completed" – never more than 200 rows
-    expect(screen.getByTestId('tasks.groups.next')).toHaveTextContent('Next 50');
-    fireEvent.click(screen.getByTestId('tasks.groups.next'));
-    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(50));
-    expect(screen.getByTestId('tasks.groups.window')).toHaveTextContent('Rows 201–250 of 250');
-    expect(screen.queryByTestId('tasks.groups.next')).toBeNull();
-    fireEvent.click(screen.getByTestId('tasks.groups.previous'));
-    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(200));
+    await waitFor(() => expect(drawn()).toBe(30));
+    expect(headers()).toEqual(['▸To do (220)', '▾Completed (30)']);
+    expect(screen.queryByTestId('tasks.groups.rows.older')).toBeNull();
   });
 
-  it('loads more below the groups of the list', async () => {
-    // the next page answers only when the test lets it: the button meanwhile says so and takes no second click
+  it('reads the further pages of a grouped list by itself, one at a time', async () => {
+    // the next page answers only when the test lets it: meanwhile no second one is asked for
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -305,18 +311,17 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
     const t = await world(true, held);
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(4));
+    const further = () =>
+      t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).filter((call) => call.target.includes('before=c1'));
+    expect(further()).toHaveLength(0);
     fireEvent.click(screen.getByTestId('tasks.group.topic'));
-    const more = await screen.findByTestId('tasks.more');
-    expect(more).toHaveTextContent('Load more');
-    expect(more).toBeEnabled();
-    fireEvent.click(more);
-    await waitFor(() => expect(screen.getByTestId('tasks.more')).toHaveTextContent('Loading…'));
-    expect(screen.getByTestId('tasks.more')).toBeDisabled();
-    expect(
-      t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).filter((call) => call.target.includes('before=c1')),
-    ).toHaveLength(1);
+    await waitFor(() => expect(further()).toHaveLength(1));
+    expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'true');
     await act(async () => release());
-    await waitFor(() => expect(screen.queryByTestId('tasks.more')).toBeNull());
+    await waitFor(() => expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'false'));
+    expect(further()).toHaveLength(1);
+    expect(screen.queryByTestId('tasks.groups.rows.older')).toBeNull();
+    expect(titles()).toHaveLength(4);
   });
 
   it("reads the tasks' values only for a grouping by labels or a field, never for the built-in groupings", async () => {

@@ -1216,6 +1216,29 @@ describe('focus when the focused row leaves the list (review KOR-35)', () => {
   });
 });
 
+describe('a window that stands without a row (`frame`)', () => {
+  const renderWindow = (shown: readonly Item[]) => <input data-testid="head" data-rows={shown.length} />;
+
+  it('keeps what the window draws when the last row goes, with its focus and its state', () => {
+    const view = mount({ items: newestFirst(2), renderWindow, frame: true, empty: <p data-testid="none" /> });
+    const head = screen.getByTestId<HTMLInputElement>('head');
+    fireEvent.change(head, { target: { value: 'typed' } });
+    act(() => head.focus());
+    view.update({ items: [], renderWindow, frame: true, empty: <p data-testid="none" /> });
+    expect(screen.getByTestId('head')).toBe(head);
+    expect(head).toHaveValue('typed');
+    expect(head).toHaveFocus();
+    expect(head).toHaveAttribute('data-rows', '0');
+    expect(screen.queryByTestId('none')).toBeNull();
+  });
+
+  it('gives way to the empty text without it', () => {
+    mount({ items: [], renderWindow, empty: <p data-testid="none" /> });
+    expect(screen.getByTestId('none')).toBeInTheDocument();
+    expect(screen.queryByTestId('head')).toBeNull();
+  });
+});
+
 describe('act around state derived in render', () => {
   it('settles the anchor when the list shrinks', () => {
     const view = mount({ items: newestFirst(10) });

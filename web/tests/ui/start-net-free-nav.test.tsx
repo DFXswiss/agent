@@ -130,6 +130,7 @@ async function world(on: boolean, options: { member?: boolean; unnamed?: boolean
   if (!options.unnamed)
     putEvents(t.store, t.org, [event(1, { kind: 'wg.profile', wg: t.wg, author: t.me.id }, { name: 'Default' })]);
   t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
+  t.client.on(`GET /v1/orgs/${t.org}/tasks`, () => ({ tasks: [], next_before: null, total: 0 }));
   t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
   // the reader's waiting tasks (Home's card "Waiting for you" and the badge of Home) are 4; every other list is empty
   t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {

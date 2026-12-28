@@ -906,11 +906,12 @@ class Order:
     """The job reached a session whose turn on other work ran already (`store.delivered`): the session hands it over and
     goes on with that work, so the job does not turn it to this pull request (`store.Touch.mid`)."""
     requests: tuple[int, ...] = ()
-    """The requests for changes the job `changes_requested` came for (`Facts.requests`)."""
+    """The requests for changes the job `changes_requested` came for (`Facts.requests`) as far as they stand; stored
+    also when none does any more, since a job without the field is one of before the IDs (`State.of`)."""
 
     def json(self) -> dict[str, Any]:
         return {
-            **({"requests": list(self.requests)} if self.requests else {}),
+            **({"requests": list(self.requests)} if self.requests or self.reason == CHANGES_REQUESTED else {}),
             **({"parked": True} if self.parked else {}),
             **({"waited": True} if self.waited else {}),
             **({"mid": True} if self.mid else {}),
@@ -1293,9 +1294,11 @@ class State:
         if value.get("changes_asked") is True and not changes:
             # stored before the requests had their IDs: it says only that one was ordered, not that a session got it
             changes = (UNNAMED,)
-            first = given is not None and given.delivered_at is None and not (given.rested or given.reoffered)
-            if given is not None and first and given.reason == CHANGES_REQUESTED:
-                changes, given = (), replace(given, requests=(UNNAMED,))
+        if given is not None and given.reason == CHANGES_REQUESTED and order.get("requests") is None:
+            # the job is that old as well, also in a state stored since: it came for the requests said to be ordered
+            given = replace(given, requests=changes or (UNNAMED,))
+            if given.delivered_at is None and not (given.rested or given.reoffered):
+                changes = ()
         return State(
             reran=runs_of(value.get("reran")),  # a state stored before ADR-1467 has neither
             stale=int(value.get("stale") or 0),
@@ -1372,7 +1375,7 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
         state = _anew(_withdrawn(state), now)  # ordered before ADR-3486: Review 1 waits for no quick checks
     if facts is not None and facts.rested is not None and state.taken is not None and facts.rested > state.taken[1]:
         state = replace(state, taken=None)  # the turn the job began is over
-    state = _requested(None if facts is None else facts.requests, state)
+    state = _requested(facts.requests if facts is not None and facts.hold_read else None, state)
     if facts is None or not facts.leads or not facts.open:
         return replace(_decide(facts, state, now, make_id, why), late_since=None, late=None, unread_since=None)
     earlier = state.order
@@ -1394,21 +1397,28 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
 
 def _requested(stand: tuple[int, ...] | None, state: State) -> State:
     """The state with the requests for changes a session got the job of (`State.changes`). Only the job of the step
-    `asked` counts: one the state still holds in a later step is over, and what it came for may be gone. The first facts
-    that name the requests (`stand`) name an `UNNAMED` one as well, and a job no session got yet comes only for those
-    that still stand."""
-    order = state.order
+    `asked` counts: one the state still holds in a later step is over, and what it came for may be gone. What no longer
+    stands (`stand`, None while the hub could not read it) is forgotten here, also while nothing is decided because the
+    session's turn runs: the next request is then a new one, and a job without a request left is over (`_cause_over`).
+    The first facts that name the requests name an `UNNAMED` one as well: the oldest of them, since a session got one
+    job for it and another reviewer may have asked since; a job no session got yet comes for all of them."""
+    asks = state.step == ASKED and state.order is not None and state.order.reason == CHANGES_REQUESTED
+    order = state.order if asks else None
+    given = order is not None and order.delivered_at is not None
+    changes, requests = set(state.changes), set(() if order is None else order.requests)
     if stand and UNNAMED not in stand:
-        if UNNAMED in state.changes:
-            state = replace(state, changes=stand)
-        if order is not None and UNNAMED in order.requests:
-            order = replace(order, requests=stand)
-    if order is None or state.step != ASKED or not order.requests:
-        return state
-    if order.delivered_at is not None:
-        return replace(state, order=order, changes=tuple(sorted({*state.changes, *order.requests})))
-    left = tuple(one for one in order.requests if one in (stand or ()))
-    return replace(state, order=replace(order, requests=left or order.requests))
+        oldest = {min(stand)}
+        if UNNAMED in changes:
+            changes = changes - {UNNAMED} | oldest
+        if UNNAMED in requests:
+            requests = oldest if given else set(stand)
+    if given:
+        changes |= requests
+    if stand is not None:
+        changes &= set(stand)
+        requests &= set(stand)
+    state = replace(state, changes=tuple(sorted(changes)))
+    return state if order is None else replace(state, order=replace(order, requests=tuple(sorted(requests))))
 
 
 def _finished_in_turn(facts: Facts, state: State, now: datetime) -> bool:
@@ -1580,7 +1590,7 @@ def _cause_over(facts: Facts, state: State) -> bool:
             stand = set(facts.requests or ())
             another = stand - {*order.requests, *state.changes}
             read = read and facts.requests is not None  # reviews nobody could read take no request back
-            back = read and bool(order.requests) and not stand & set(order.requests)
+            back = read and not stand & set(order.requests)
             if another or back or (order.delivered_at is not None and order.rested >= REOFFERS):
                 return True
         now_held = read and facts.hold != (None if order.reason == NOT_MERGED else order.reason)
@@ -2366,8 +2376,7 @@ def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     if not facts.leads:
         return state
     hold = facts.hold  # none while the hub could not read it: its own time counts then as well
-    if facts.requests is not None:  # each request a session got keeps no second job until it is gone
-        state = replace(state, changes=tuple(one for one in state.changes if one in facts.requests))
+    # a request whose job a session got gives no second one until it is gone (`_requested`)
     asked = tuple(one for one in facts.requests or () if one not in state.changes) if hold == CHANGES_REQUESTED else ()
     if hold in SESSION_HOLDS and (hold != CHANGES_REQUESTED or asked):
         return replace(_ask(state, now, make_id, hold, requests=asked), hub_since=None)

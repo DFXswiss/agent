@@ -1,9 +1,9 @@
 // U-WEB-session-graph (06-web.md, the route `/o/:org/s/:session`; the DFX Work design): the card "Sessions" of the
-// session page starts collapsed: the path from the main session down to the page's own, from the rows the store
-// holds, each session above as a plain link named as the task tab "Sessions" names it (with the handle where the task
-// has a number), then the page's session with its state. "Show all" expands the whole tree - the one implementation of
-// the task tab "Sessions" (`TaskSessionTree`), with the page's session marked - and "Hide" collapses it again.
-import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+// session page: the path from the main session down to the page's own, from the rows the store holds, each session
+// above as a plain link named as the task tab "Sessions" names it (with the handle where the task has a number), then
+// the page's session with its state; and "Show all {n}" with the hub's number, which leads to the list page of the
+// task's sessions with this session marked.
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { flatten, sessionTree } from '../../src/core/sessions/tree';
 import { putSession, putTasks, type SessionRow, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -57,12 +57,13 @@ describe('the card "Sessions" of the session page', () => {
     expect(sessionPath(nodes, ORPHAN)).toEqual([]);
   });
 
-  it('starts collapsed with the path down to the page session, and expands to the whole tree of the task tab', async () => {
+  it('shows the path down to the page session and links to the list of all with this one marked', async () => {
     const t = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/sessions`, () => ({ sessions: [], next_before: 'c1', total: 14 }));
     mount(t, <SessionGraph entry={entryOf(t, GRANDCHILD)} />);
     const card = screen.getByTestId('session.graph');
     expect(within(card).getByRole('heading', { level: 2 })).toHaveTextContent('Sessions');
-    // no number of the task's sessions beside the title: the hub lists at most 100 of them (rule E-58)
+    // no number of the task's sessions beside the title: the link names the hub's (rule E-58)
     expect(within(card).queryByTestId('session.graph.count')).toBeNull();
     const path = within(card).getByRole('navigation', { name: 'Path to this session' });
     const steps = within(path).getAllByTestId('session.graph.step');
@@ -76,28 +77,17 @@ describe('the card "Sessions" of the session page', () => {
     expect(here).toHaveTextContent('Subagent 1.1');
     expect(within(here).getByTestId('session.state')).toHaveTextContent('Failed');
     expect(within(card).getByTestId('session.back')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
-    // collapsed: no tree
-    const toggle = within(card).getByTestId('session.graph.all');
-    expect(toggle).toHaveTextContent('Show all');
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(within(card).queryByTestId('sessions.tree')).toBeNull();
-    // expanded: the tree of the task tab, the page's session marked; the path gives way to it
-    fireEvent.click(toggle);
-    expect(toggle).toHaveTextContent('Hide');
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    const tree = within(card).getByTestId('sessions.tree');
-    const nodes = within(tree).getAllByTestId('sessions.node');
-    expect(nodes.map((node) => node.getAttribute('data-session'))).toEqual([MAIN, CHILD, GRANDCHILD]);
-    expect(nodes.map((node) => node.getAttribute('data-depth'))).toEqual(['0', '1', '2']);
-    const marked = within(tree)
-      .getAllByTestId('sessions.link')
-      .filter((link) => link.getAttribute('aria-current') === 'page');
-    expect(marked).toHaveLength(1);
-    expect(marked[0]).toHaveAttribute('href', `/o/${t.org}/s/${GRANDCHILD}`);
-    expect(within(card).queryByTestId('session.graph.path')).toBeNull();
-    fireEvent.click(toggle);
-    expect(within(card).queryByTestId('sessions.tree')).toBeNull();
-    expect(within(card).getByTestId('session.graph.path')).toBeInTheDocument();
+    const all = within(card).getByTestId('session.graph.show-all');
+    await waitFor(() => expect(all).toHaveTextContent('Show all 14'));
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/sessions?session=${GRANDCHILD}`);
+    expect(t.client.of(`GET /v1/tasks/${TASK}/sessions`)[0]!.target).toBe(`/v1/tasks/${TASK}/sessions?limit=1`);
+  });
+
+  it('keeps the link without a number when the hub does not answer', async () => {
+    const t = await world();
+    mount(t, <SessionGraph entry={entryOf(t, GRANDCHILD)} />);
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/sessions`)).toHaveLength(1));
+    expect(screen.getByTestId('session.graph.show-all').textContent).toBe('Show all');
   });
 
   it('shows the main session alone as its path, in German, with the names of the task tab', async () => {
@@ -105,7 +95,7 @@ describe('the card "Sessions" of the session page', () => {
     mount(t, <SessionGraph entry={entryOf(t, MAIN)} />, 'de');
     expect(screen.queryAllByTestId('session.graph.step')).toEqual([]);
     expect(screen.getByTestId('session.graph.current')).toHaveTextContent('Haupt-Session');
-    expect(screen.getByTestId('session.graph.all')).toHaveTextContent('Alle zeigen');
+    expect(screen.getByTestId('session.graph.show-all')).toHaveTextContent('Alle anzeigen');
     cleanup();
     mount(t, <SessionGraph entry={entryOf(t, CHILD)} />, 'de');
     expect(screen.getByTestId('session.graph.step')).toHaveTextContent(/^Haupt-Session$/);

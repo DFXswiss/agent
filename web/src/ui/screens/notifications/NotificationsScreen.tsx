@@ -2,6 +2,8 @@
 // texts and the time; unread rows are marked; a click marks the row read and navigates to its target; "Mark all read";
 // older rows load as the list is scrolled. New rows of the active org arrive live.
 //
+// It is the list page of the notifications: nothing stands below it, so it has no limit of ten entries.
+//
 // Volume (ADR-086 section 1): the rows are a `WindowedList` newest first (`WINDOW` rows at first, `PAGE` per move or
 // loaded page, at most `MAX_ROWS` rendered), memoized on the row and its names; the names of all rows come from one
 // selector of the list, never one per row.
