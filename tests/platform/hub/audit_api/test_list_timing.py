@@ -1,4 +1,4 @@
-"""U-HUB-audit (list, timing; ADR-1191, V-PR3723 of docs/platform/hub-call-inventory): every single request of
+"""U-HUB-audit (list, timing; ADR-1191, V49.PR3723 of docs/platform/hub-call-inventory): every single request of
 `GET /v1/orgs/{org}/audit` without `target` and of the other reads of the commands `audit` and `org skills show`
 answers within 100 ms at the hub, and so does every statement the hub runs for them.
 

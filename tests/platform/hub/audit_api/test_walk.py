@@ -1,4 +1,4 @@
-"""U-HUB-audit (walk): the organization's audit in bounded steps (`agent_hub.audit.walk`, ADR-1191, V-PR3723) - every
+"""U-HUB-audit (walk): the organization's audit in bounded steps (`agent_hub.audit.walk`, ADR-1191, V49.PR3723) - every
 filter and combination against a reading of the whole table in Python, as an admin and as members, with the bounds so
 small that nearly every page ends early; and the index and the number of entries of every statement."""
 

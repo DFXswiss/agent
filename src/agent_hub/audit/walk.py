@@ -1,4 +1,4 @@
-"""A page of an organization's audit in bounded steps, whatever its filters (ADR-1191, V-PR3723 of
+"""A page of an organization's audit in bounded steps, whatever its filters (ADR-1191, V49.PR3723 of
 docs/platform/hub-call-inventory).
 
 One statement with every filter and `ORDER BY seq DESC LIMIT` reads the audit until the page is full: for a rare action,

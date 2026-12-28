@@ -1,7 +1,7 @@
 -- 20261228123116_audit_org_reads: The rows of an organization by action and by day for its bounded audit list (ADR-1191)
 -- transaction: none
 --
--- `GET /v1/orgs/{{org}}/audit` reads bounded steps of the index that gets furthest (`agent_hub.audit.walk`, V-PR3723 of
+-- `GET /v1/orgs/{{org}}/audit` reads bounded steps of the index that gets furthest (`agent_hub.audit.walk`, V49.PR3723 of
 -- docs/platform/hub-call-inventory). No index held the rows of an organization by action or by time in the order of the
 -- list, so a rare action or a time far back read every newer row of the audit.
 --
