@@ -55,10 +55,10 @@ interface Labels {
 const edited = (value: string, seen: string): boolean => value !== seen && value.trim() !== seen;
 
 /** A write of the card that failed: `what` was to be done, of a save the labels that are not stored; one of the mailbox
- *  only when its form was closed before (`SubscriptionMailbox`). */
+ *  or the use only when its form was closed before (`SubscriptionMailbox`, `UseEditor`). */
 interface Failure {
   readonly code: string;
-  readonly what: 'logout' | 'remove' | MailboxWrite | Partial<Labels>;
+  readonly what: 'logout' | 'remove' | 'use' | MailboxWrite | Partial<Labels>;
 }
 
 /** What failed and why, so a late failure below a form opened after it says which write it was. */
@@ -486,7 +486,13 @@ export function SubscriptionCard({
       )}
       {open === 'use' && lastUse !== null && (
         <>
-          <UseEditor id={item.id} use={lastUse} onSaved={onChanged} />
+          <UseEditor
+            id={item.id}
+            use={lastUse}
+            onWrite={() => setFailures([])}
+            onLateFailure={(error) => failed('use', error)}
+            onSaved={onChanged}
+          />
           <button type="button" className={BUTTON} onClick={() => setOpen('none')} data-testid="subcard.use.close">
             {t('subscription-login.close')}
           </button>
