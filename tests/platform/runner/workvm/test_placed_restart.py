@@ -519,6 +519,10 @@ UNPROVEN = (ATTEMPT, {"reason": "restart"})
         (UNPROVEN, "01", {"digest": "1" * 64, "anew": True, "requested": None}, testrun.UNSURE),
         (UNPROVEN, "11", {"digest": "1" * 64, "anew": True, "requested": None}, testrun.UNCHECKED),
         (PROVEN, "11", {"digest": "1" * 64, "anew": True, "requested": None}, testrun.UNCHECKED),
+        # the record of a later attempt, which exported once more and ended before it had a row
+        (UNPROVEN, "11", {"digest": "2" * 64, "anew": True, "requested": None}, testrun.UNCHECKED),
+        (UNPROVEN, "11", {"digest": "1" * 64, "anew": True}, testrun.UNCHECKED),  # of a runner before `requested`
+        (UNPROVEN, "11", {"digest": "2" * 64, "anew": True}, None),
         (UNPROVEN, "00", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, None),
         (UNPROVEN, "00", None, None),
         (PROVEN, "10", {"digest": "0" * 64, "anew": False, "requested": "0" * 64}, testrun.UNSURE),

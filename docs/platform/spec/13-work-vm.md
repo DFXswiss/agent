@@ -1750,7 +1750,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   The workspace is kept with its SHA-256 and with the result files of earlier runs in it; one that is gone or no longer matches (`runner.testrun snapshot_mismatch`) is exported anew, and when that is not the requested state the tail of the result begins with a sentence that says so (`runner.testrun snapshot_anew`).
   Where the kept digest is gone, the row of the operation's first run names it.
   An answer that does not know which run started the command names no workspace for any run: it says that the runs did not all have the requested one only when their digests prove it.
-  Where the requested digest is unknown and the workspace was exported anew, it says only that this could not be checked.
+  Where the requested digest is unknown and the workspace was exported anew, it says only that this could not be checked, unless two runs of the operation have different digests, which proves that not all had the requested one.
   No sentence about the workspace says that the command ran.
   The end of the output is kept every 30 seconds while the job runs, beside the polls, and when the runner stops, so a lost run whose VM cannot be asked any more ends with its last lines.
   A placed run (§12.2a) goes on as well: its record holds the ticket, and the next process follows the attempt with it.

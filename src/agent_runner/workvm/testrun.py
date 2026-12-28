@@ -600,7 +600,8 @@ class TestRuns:
         proof: a digest that is not the requested one or, without that in the record, two different digests among all
         runs of the operation, since no time says which run was the first (the clock may have been set back). A record
         that says `anew` without the requested digest proves no difference: that state could not be read any more, and
-        the one exported in its place may be the same (`UNCHECKED`)."""
+        the one exported in its place may be the same (`UNCHECKED`). The record may be of a later attempt with no row;
+        only one of an older runner, without the field `requested`, speaks for the runs on its own state alone."""
         snapshot = await self._kept(runkeep.SNAPSHOT, ctx.session.task_id, ctx.operation.id) or {}
         digests = await self._digests(ctx.operation.id)
         states = {digest for run_id, digest in digests.items() if run_id in unproven and digest}
@@ -609,7 +610,8 @@ class TestRuns:
             return UNSURE if states - {requested} else ""
         if len({digest for digest in digests.values() if digest}) > 1:
             return UNSURE
-        return UNCHECKED if snapshot.get("anew") and snapshot.get("digest") in states else ""
+        speaks = "requested" in snapshot or snapshot.get("digest") in states
+        return UNCHECKED if snapshot.get("anew") and speaks else ""
 
     async def _ran_anew(self, ctx: OperationContext, result: Mapping[str, Any]) -> bool:
         """Whether the run that answers the operation ran on another state than the requested one: its row's digest
