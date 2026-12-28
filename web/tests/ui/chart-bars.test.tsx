@@ -1,8 +1,9 @@
 // U-WEB-ui-charts (SUB-HOURS, ADR-896): a bar chart – every point a bar from its time for `bars` seconds, several series
 // stacked. The shared parts (`bars.ts`: the time axis up to the end of the last bar, the bar the cursor stands in, the
-// keys that move from bar to bar, the rectangles of a sparkline, the stacking), the uPlot chart as bars whose tooltip names the bar under the
-// cursor and that takes the focus – the arrow keys, Home and End choose a bar, its tooltip is read out, leaving hides it
-// – and the sparkline of a phone. uPlot itself is replaced here (drawn in the browser specs).
+// keys that move from bar to bar, the rectangles of the narrow drawing, the stacking), the uPlot chart as bars whose
+// tooltip names the bar under the cursor and that takes the focus – the arrow keys, Home and End choose a bar, its
+// tooltip is read out, leaving hides it – and the drawing below the wide breakpoint across the card (ADR-3670). uPlot
+// itself is replaced here (drawn in the browser specs).
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartData } from '../../src/core/monitoring/series';
@@ -154,14 +155,16 @@ describe('the parts of a bar chart', () => {
     expect(barKey('PageDown', 90, 100)).toBe(99);
   });
 
-  it('draws the used bars of a sparkline as one path', () => {
+  it('draws the used bars of the narrow drawing as one path', () => {
     expect(sparkBars([10, 0, 5, null], 10, 120, 32)).toBe('M0.0 32 V0.0 H30.0 V32 Z M60.0 32 V16.0 H90.0 V32 Z');
     expect(sparkBars([], 1, 120, 32)).toBe('');
   });
 
-  it('places the bars of a sparkline on a shared time axis, cut at its ends', () => {
+  it('places the bars of the narrow drawing on a shared time axis, cut at its ends', () => {
     // the axis from 1800 to 5400 in a box of 120: a third of it is 1200 seconds
     expect([1800, 3600, 5400, 0, 9000].map((at) => axisPlace(at, [1800, 5400], 120))).toEqual([0, 60, 120, 0, 120]);
+    // an axis without a length (one point) puts every time in the middle, never at a place that is no number
+    expect(axisPlace(1800, [1800, 1800], 120)).toBe(60);
     const place = (index: number) =>
       [axisPlace(DATA.x[index]!, [1800, 5400], 120), axisPlace(DATA.x[index]! + 3600, [1800, 5400], 120)] as const;
     // the first bar is cut by the start of the axis, the second by its end, the third lies beside it
@@ -227,17 +230,18 @@ describe('the bars of several series', () => {
     expect(tooltip.textContent!.split('\n').at(-1)).toBe('Total: –');
   });
 
-  it('are stacked in the sparkline of a phone on the scale of the highest bar', () => {
+  it('are stacked in the narrow drawing on the scale of the highest bar', () => {
     render(<Sparkline {...two()} emptyLabel="–" />);
     const bars = screen.getByTestId('monitoring.chart.sparkline').querySelectorAll('[data-part="bars"]');
     expect([...bars].map((bar) => bar.getAttribute('fill'))).toEqual(['#1d4ed8', '#b45309']);
-    // 1250 tokens fill the box; the second series' part of it is the lower fifth
-    expect(bars[0]).toHaveAttribute('d', sparkBars([1250, 5, 37], 1250, 120, 32));
-    expect(bars[1]).toHaveAttribute('d', sparkBars([250, 5, 7], 1250, 120, 32));
-    expect(bars[0]!.getAttribute('d')).toMatch(/^M0\.0 32 V0\.0 H40\.0 V32 Z/);
-    // labelled with the newest value of each series, not with the tops
+    // 1250 tokens fill the box; the second series' part of it is the lower fifth; three hours on an axis up to the end
+    // of the last bar: thirds of the drawing
+    expect(bars[0]).toHaveAttribute('d', sparkBars([1250, 5, 37], 1250, 1200, 320));
+    expect(bars[1]).toHaveAttribute('d', sparkBars([250, 5, 7], 1250, 1200, 320));
+    expect(bars[0]!.getAttribute('d')).toMatch(/^M0\.0 320 V0\.0 H400\.0 V320 Z/);
+    // named with the newest value of each series, not with the tops, and with the scale of the highest stack
     expect(screen.getByRole('img')).toHaveAccessibleName(
-      'DFX Workspace · Claude: 30 tokens · Other subscriptions (your use) · Claude: 7 tokens',
+      'DFX Workspace · Claude: 30 tokens · Other subscriptions (your use) · Claude: 7 tokens · 0 tokens–1250 tokens · 0 – 10800',
     );
   });
 });
@@ -354,18 +358,22 @@ describe('the uPlot chart as bars', () => {
   });
 });
 
-describe('the sparkline of a bar chart', () => {
-  it('draws the bars of each series as one path with the newest value as its label', () => {
+describe('the narrow drawing of a bar chart', () => {
+  it('draws the bars of each series as one path across the card, named with the newest value and the scale', () => {
     render(<Sparkline {...props()} emptyLabel="–" />);
     const bars = screen.getByTestId('monitoring.chart.sparkline').querySelectorAll('[data-part="bars"]');
     expect(bars).toHaveLength(1);
     expect(bars[0]).toHaveAttribute('fill', '#1d4ed8');
-    // the hour of 1250 tokens fills the box, the hour without use has no bar, 37 tokens a low one
-    expect(bars[0]).toHaveAttribute('d', 'M0.0 32 V0.0 H40.0 V32 Z M80.0 32 V31.1 H120.0 V32 Z');
-    expect(screen.getByRole('img')).toHaveAccessibleName('Tokens: 37 tokens');
-    // the small drawing of every other chart: its size in pixels, its label beside it
-    expect(screen.getByRole('img')).toHaveAttribute('width', '120');
-    expect(screen.getByRole('img')).not.toHaveAttribute('preserveAspectRatio');
+    // the hour of 1250 tokens fills the box, the hour without use has no bar, 37 tokens a low one; each bar from its
+    // time to its end on the axis up to the end of the last bar
+    expect(bars[0]).toHaveAttribute('d', 'M0.0 320 V0.0 H400.0 V320 Z M800.0 320 V310.5 H1200.0 V320 Z');
+    expect(screen.getByRole('img')).toHaveAccessibleName('Tokens: 37 tokens · 0 tokens–1250 tokens · 0 – 10800');
+    // the one form of every chart: stretched to the width of its card, never a size in pixels
+    expect(screen.getByRole('img')).toHaveClass('block', 'w-full', 'h-32');
+    expect(screen.getByRole('img')).not.toHaveAttribute('width');
+    expect(screen.getByRole('img')).toHaveAttribute('preserveAspectRatio', 'none');
+    expect(screen.getByTestId('monitoring.chart.scale.values')).toHaveTextContent('0 tokens–1250 tokens');
+    expect(screen.getByTestId('monitoring.chart.scale.times')).toHaveTextContent('010800');
     expect(document.querySelector('[data-part="now"]')).toBeNull();
   });
 
@@ -374,38 +382,43 @@ describe('the sparkline of a bar chart', () => {
     const view = render(<Sparkline {...props({ axis })} emptyLabel="–" />);
     const part = (name: string) => view.container.querySelector(`[data-part="${name}"]`);
     // three hours of six: the left half of the box; "now" in its middle, the preview's background right of it
-    expect(part('bars')).toHaveAttribute('d', 'M0.0 32 V0.0 H20.0 V32 Z M40.0 32 V31.1 H60.0 V32 Z');
-    expect(part('now')).toHaveAttribute('x1', '60');
-    expect(part('ahead')).toHaveAttribute('x', '60');
-    expect(part('ahead')).toHaveAttribute('width', '60');
+    expect(part('bars')).toHaveAttribute('d', 'M0.0 320 V0.0 H200.0 V320 Z M400.0 320 V310.5 H600.0 V320 Z');
+    expect(part('now')).toHaveAttribute('x1', '600');
+    expect(part('ahead')).toHaveAttribute('x', '600');
+    expect(part('ahead')).toHaveAttribute('width', '600');
+    // the ends of the shared axis are named
+    expect(part('start')).toHaveTextContent('0');
+    expect(part('end')).toHaveTextContent('21600');
     // the preview switched off: the bars on the axis alone
     view.rerender(<Sparkline {...props({ axis: { span: [0, 10_800] } })} emptyLabel="–" />);
-    expect(part('bars')).toHaveAttribute('d', 'M0.0 32 V0.0 H40.0 V32 Z M80.0 32 V31.1 H120.0 V32 Z');
+    expect(part('bars')).toHaveAttribute('d', 'M0.0 320 V0.0 H400.0 V320 Z M800.0 320 V310.5 H1200.0 V320 Z');
     expect(part('now')).toBeNull();
     expect(part('ahead')).toBeNull();
   });
 
-  it('places a line on the shared time axis with `fullSpark`, and spreads the small drawing over its width', () => {
+  it('places a line at the times of its points on the shared axis, else on the axis of its own points', () => {
     // three points of an hour each on an axis that ends one hour after the last: thirds of the box, as the bars
     const line = props({ bars: undefined, isolated: true, axis: { span: [0, 10_800] } });
     const gap: ChartData = { x: DATA.x, series: [{ metric: 'tokens', values: [100, null, 50] }] };
-    const view = render(<Sparkline {...line} emptyLabel="–" fullSpark />);
+    const view = render(<Sparkline {...line} emptyLabel="–" />);
     const path = () => view.container.querySelector('path[stroke-width="2"]');
     expect(path()?.getAttribute('d')).toMatch(/^M0\.0 0\.0 L400\.0 320\.0 L800\.0 /);
     // a point between two gaps stands on the axis as well
-    view.rerender(<Sparkline {...line} data={gap} emptyLabel="–" fullSpark />);
+    view.rerender(<Sparkline {...line} data={gap} emptyLabel="–" />);
     const dots = [...view.container.querySelectorAll('[data-part="isolated"]')];
     expect(dots.map((dot) => dot.getAttribute('d'))).toEqual(['M0.0 0.0 h0.01', 'M800.0 160.0 h0.01']);
-    // without an axis, and in the small drawing whatever its axis, the last point stands at the right end
-    view.rerender(<Sparkline {...line} axis={undefined} emptyLabel="–" fullSpark />);
+    // without an axis the first point stands at the left end and the last at the right end
+    view.rerender(<Sparkline {...line} axis={undefined} emptyLabel="–" />);
     expect(path()?.getAttribute('d')).toMatch(/^M0\.0 0\.0 L600\.0 320\.0 L1200\.0 /);
-    view.rerender(<Sparkline {...line} emptyLabel="–" />);
-    expect(path()?.getAttribute('d')).toMatch(/^M0\.0 0\.0 L60\.0 32\.0 L120\.0 /);
+    // unevenly spaced points stand at their times, not evenly by their index
+    const uneven: ChartData = { x: [0, 1000, 4000], series: [{ metric: 'tokens', values: [10, 10, 10] }] };
+    view.rerender(<Sparkline {...line} axis={undefined} data={uneven} emptyLabel="–" />);
+    expect(path()?.getAttribute('d')).toBe('M0.0 0.0 L300.0 0.0 L1200.0 0.0');
   });
 
-  it('spans the content width with `fullSpark`, the names with their values and colours below it', () => {
+  it('spans the content width, the names with their values and colours below it', () => {
     const axis = { span: [0, 21_600] as const, ahead: { from: 10_800, now: 'now' } };
-    const view = render(<Sparkline {...two()} axis={axis} emptyLabel="–" fullSpark />);
+    const view = render(<Sparkline {...two()} axis={axis} emptyLabel="–" />);
     const svg = screen.getByRole('img');
     // stretched to the width of its card, whatever its label: no width in pixels
     expect(svg).toHaveClass('block', 'w-full', 'h-32');
@@ -417,9 +430,11 @@ describe('the sparkline of a bar chart', () => {
     expect(['x1', 'x2', 'y1', 'y2'].map((name) => now.getAttribute(name))).toEqual(['600', '600', '-8', '328']);
     expect(now).toHaveAttribute('vector-effect', 'non-scaling-stroke');
     const label = 'DFX Workspace · Claude: 30 tokens · Other subscriptions (your use) · Claude: 7 tokens';
-    expect(svg).toHaveAccessibleName(label);
-    const names = svg.nextElementSibling!;
+    expect(svg).toHaveAccessibleName(`${label} · 0 tokens–1250 tokens · 0 – 21600`);
+    const names = screen.getByTestId('monitoring.chart.names');
     expect(names).toHaveTextContent(label);
+    // the visible rows are hidden from a screen reader, which hears the drawing's name once
+    expect(names).toHaveAttribute('aria-hidden', 'true');
     expect([...names.querySelectorAll('span')].map((swatch) => swatch.style.backgroundColor)).toEqual([
       'rgb(29, 78, 216)',
       'rgb(180, 83, 9)',

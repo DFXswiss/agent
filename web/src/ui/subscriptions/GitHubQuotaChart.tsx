@@ -180,7 +180,6 @@ export function GitHubQuotaChart({
             title={title}
             info={<ChartInfo title={title} text={t('subscriptions.github.note')} testId="subscriptions.github.note" />}
             quietTable
-            fullSpark
             isolated
             data={data}
             labels={read.lines.map((line) => quotaName(t, line))}

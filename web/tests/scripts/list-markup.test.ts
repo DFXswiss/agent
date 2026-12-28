@@ -395,7 +395,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the series of one chart (a closed list: the metrics of a chart or the providers of the platform), as lines or ' +
       'as one path of bars each (SUB-HOURS), the dots of its preview (at most one per series, ADR-091 section 3d) and ' +
-      'the names of the series below the drawing over the full width (ADR-1189 section 11)',
+      'the names of the series with the drawing across the card (ADR-3670)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,

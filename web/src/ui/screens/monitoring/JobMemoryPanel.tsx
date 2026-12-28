@@ -87,8 +87,14 @@ function MemoryPanel({ id }: { readonly id: string }) {
   useEffect(() => {
     void loadJob(app.tasks, id);
   }, [app, id]);
+  // the panel spans the width of the card it opens in, so its charts do too (ADR-3670), although its button does not
   return (
-    <div id={`job-memory-${id}`} className="flex flex-col gap-2" data-testid="job.memory" data-status={entry.status}>
+    <div
+      id={`job-memory-${id}`}
+      className="flex min-w-0 flex-col gap-2 self-stretch"
+      data-testid="job.memory"
+      data-status={entry.status}
+    >
       {entry.status === 'loading' && <p className="text-sm text-gray-600">{t('monitoring.chart.loading')}</p>}
       {entry.status === 'missing' && (
         <div className="flex flex-wrap items-center gap-2">
@@ -120,7 +126,7 @@ export default function OpenJobMemory({ id }: { readonly id: string }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return (
-    <div className="flex flex-col items-start gap-1">
+    <div className="flex w-full min-w-0 flex-col items-start gap-1">
       <Toggle open={open} onToggle={() => setOpen(!open)} testId="job.memory.open" controls={`job-memory-${id}`}>
         {t('testrun.memory.open')}
       </Toggle>

@@ -143,7 +143,8 @@ function CheckTable({ run }: { readonly run: CiRun }) {
       ),
     },
     { id: 'duration', header: t('ci.col.duration'), kind: 'num', cell: (check) => <CheckDuration check={check} /> },
-    { id: 'log', header: t('ci.col.log'), cell: (check) => <CheckLog run={run} check={check} /> },
+    // a line of its own on a phone: the memory and CPU timeline opens in it across the card (ADR-3670)
+    { id: 'log', header: t('ci.col.log'), line: true, cell: (check) => <CheckLog run={run} check={check} /> },
   ];
   return (
     <ResponsiveTable
