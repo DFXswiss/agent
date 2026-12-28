@@ -969,6 +969,46 @@ describe('reading position', () => {
     }
   });
 
+  it('keeps the line below a new row in the place of the old one, and below a focused row the window left', () => {
+    // rows 10 px high (t90: 30 px), scrolled by 5 px: the lower half of the first row is in view
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    const heightOf = (row: Element) => (row.textContent === 't90' ? 30 : 10);
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const rows = [...this.parentElement!.children];
+      const top = rows.slice(0, rows.indexOf(this)).reduce((sum, row) => sum + heightOf(row), -5);
+      return { top, bottom: top + heightOf(this) } as DOMRect;
+    };
+    const scrollBy = vi.fn();
+    window.scrollBy = scrollBy;
+    const props = {
+      newest: 'end',
+      rowAttributes: (item: Item) => (item.text === 't0' ? { 'data-standing': true } : {}),
+    } as const;
+    try {
+      // a run that older entries joined has a new key: t2 below it moved from 15 to 35
+      const [head, , ...rest] = make(0, 4);
+      const view = mount({ items: make(0, 4), ...props });
+      view.update({ items: [head!, ...make(90, 1), ...rest], ...props });
+      expect(texts()).toEqual(['t0', 't90', 't2', 't3']);
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 20);
+      view.unmount();
+      // the window moves on to newer rows and leaves the focused row, which stays above it
+      mount({ items: make(0, 20), ...props });
+      for (let step = 0; step < 3; step += 1) readOn('list');
+      expect(texts()).toEqual(['t10', 't11', 't12', 't13', 't14', 't15']);
+      act(() => screen.getByText('t12').closest('li')!.focus());
+      for (let step = 0; step < 2; step += 1) readBack('list');
+      expect(texts()).toEqual(['t12', 't14', 't15', 't16', 't17', 't18', 't19']);
+      scrollBy.mockClear();
+      // the rows between the two come in again: t14 moved from 5 to 15
+      readOn('list');
+      expect(texts()).toEqual(['t12', 't13', 't14', 't15', 't16', 't17']);
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 10);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+  });
+
   it('leaves a reader at the start of a newest-first list there, whatever comes in, and holds the row of one below', () => {
     // rows 10 px high; the list begins at the top of the window, then 15 px above it
     const original = HTMLElement.prototype.getBoundingClientRect;

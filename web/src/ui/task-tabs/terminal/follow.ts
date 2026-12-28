@@ -14,18 +14,18 @@
 // - `FullScreen`: whether the protocol page lies over the whole window (`ProtocolPage` of the task page); the status
 //   line then names what the first Esc does there.
 import { createContext, type RefObject, useLayoutEffect, useRef, useState } from 'react';
-import { rowBelowInserted, type RowInView, rowsInView } from '../../lists/ends';
+import { rowBelowInserted, type RowInView, type View, viewOf } from '../../lists/ends';
 
 /** Whether the protocol page lies over the whole window (module comment). */
 export const FullScreen = createContext(false);
 
 /** The line that is held while the person is away, and the line `over` the top edge above it, when there is one: that
- *  one is held instead once it changes itself (`changed`). `view` are all lines in view: when older lines come in between
- *  two of them, the one below is held (`rowBelowInserted`). */
+ *  one is held instead once it changes itself (`changed`). `view` has all lines in view: when older lines come in between
+ *  two of them, the one below is held (`rowBelowInserted`), and when the held line goes, the next one that stays. */
 interface Anchor {
   readonly held: RowInView;
   readonly over: RowInView | null;
-  readonly view: readonly RowInView[];
+  readonly view: View;
 }
 
 /** A row of the list: a task key inside a line is a link with a `data-key` of its own (`KeyText`), and no line. */
@@ -38,10 +38,10 @@ const rowsOf = (node: Element): HTMLElement[] => [...node.querySelectorAll<HTMLE
  *  view. */
 function firstInView(node: Element): Anchor | null {
   const { top, bottom } = node.getBoundingClientRect();
-  const view = rowsInView(rowsOf(node), top, bottom);
-  const [first] = view;
+  const view = viewOf(rowsOf(node), top, bottom);
+  const [first] = view.rows;
   if (first === undefined) return null;
-  const held = view.find((line) => line.offset >= 0) ?? first;
+  const held = view.rows.find((line) => line.offset >= 0) ?? first;
   return { held, over: held === first ? null : first, view };
 }
 
@@ -69,15 +69,19 @@ function ownChanges(records: readonly MutationRecord[]): Node[] {
   return records.map((record) => record.target).filter((target) => !drawn.has(target));
 }
 
-/** Scrolls `node` so that the line of `anchor` is again at its distance from the top edge (when it is still shown): the
- *  line below the older ones once those came in between two lines in view. */
+/** Scrolls `node` so that the line of `anchor` is again at its distance from the top edge (when one is still shown): the
+ *  line below the older ones once those came in between two lines in view, else the held one or, when that one is gone (a
+ *  run of tool calls that older ones joined is a new row), the first one below it that stays. */
 function keep(node: Element, anchor: Anchor): void {
   const rows = rowsOf(node);
   const now = new Map(rows.map((row, index) => [row.dataset.key!, index]));
-  const line = rowBelowInserted(anchor.view, (key) => now.get(key)) ?? anchor.held;
-  const at = now.get(line.key);
-  if (at === undefined) return;
-  node.scrollTop += rows[at]!.getBoundingClientRect().top - node.getBoundingClientRect().top - line.offset;
+  const { held, view } = anchor;
+  const line =
+    rowBelowInserted(view, (key) => now.get(key)) ??
+    view.rows.find((row) => row.index >= held.index && now.has(row.key));
+  if (line === undefined) return;
+  const row = rows[now.get(line.key)!]!;
+  node.scrollTop += row.getBoundingClientRect().top - node.getBoundingClientRect().top - line.offset;
 }
 
 /** The protocol counts as "at the end" within this many CSS pixels. */

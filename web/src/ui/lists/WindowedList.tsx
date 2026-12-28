@@ -73,8 +73,8 @@ import {
   endMark,
   nearView,
   rowBelowInserted,
-  rowsInView,
   scrollParent,
+  viewOf,
   watchEdges,
   watchEnds,
   watchReturn,
@@ -217,8 +217,9 @@ function sameStart(previous: readonly string[], next: readonly string[]): boolea
  * else of the first row that stays; after the change it scrolls by the distance that row moved. The row in view counts,
  * not the first row of the list: rows may come in below a row above the view (older lines of a session load below its
  * header, pull request #1014), and browsers without scroll anchoring (Safari before 27) move nothing themselves. While
- * that header or another row above the loaded lines is still in view, rows that come in below it would push the lines
- * being read out of the view: then the first line below the rows that came in stays (`belowInserted`).
+ * that header, another row above the loaded lines or a focused row the window left is still in view, rows that come in
+ * below it would push the lines being read out of the view: then the first line below the rows that came in stays
+ * (`belowInserted`).
  *
  * A reader at the start of a newest-first list (its newest row begins in or below the view) stays there: held at the
  * row in view, live inflow would carry the reader down to the oldest row shown, where the window moves on to older rows
@@ -264,7 +265,7 @@ class ScrollKeeper extends Component<KeeperProps> {
     const known = new Set(before);
     const rows = marked.filter((row) => known.has(row.dataset.key!));
     const now = new Map(this.props.shown.map((key, index) => [key, index]));
-    const line = rowBelowInserted(rowsInView(rows, view.top, view.bottom), (key) => now.get(key));
+    const line = rowBelowInserted(viewOf(rows, view.top, view.bottom), (key) => now.get(key));
     return line === undefined ? undefined : rows[line.index];
   }
 

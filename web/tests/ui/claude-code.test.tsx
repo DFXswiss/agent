@@ -745,6 +745,33 @@ describe('the protocol opens at its newest line and follows it (pull request #10
   });
 
   it.each([
+    ['with the header above it in view', LINE * 1.5],
+    ['as the first line in view', LINE * 2],
+  ])('keeps the lines in view when older calls join the first run of tool calls: %s', async (_name, place) => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    const call = (options: { seq?: number }) =>
+      verified(t, 'session.tool', { name: 'Read', input_summary: 'a.ts' }, { session: MAIN, ...options });
+    act(() => putEvents(t.store, t.wg, [call({}), ...outputs(t, 20)]));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    const run = itemsOf(protocol)[1]!;
+    expect(run).toHaveAttribute('data-kind', 'tool-group');
+    expect(itemsOf(protocol)[2]).toHaveTextContent('Line 0');
+    scrollTo(protocol, place);
+    const top = topOf(protocol, 'Line 0');
+    // the run gets the key of its new first call, and is higher (as in the detailed transcript)
+    heights.set('te1', LINE * 3);
+    act(() => putEvents(t.store, t.wg, [call({ seq: 1 })]));
+    expect(itemsOf(protocol)[1]!.dataset.key).toBe('te1');
+    expect(run).not.toBeInTheDocument();
+    expect(itemsOf(protocol)[2]).toHaveTextContent('Line 0');
+    await waitFor(() => expect(protocol.scrollTop).toBe(place + LINE * 2));
+    expect(topOf(protocol, 'Line 0')).toBe(top);
+  });
+
+  it.each([
     [
       'an answer above a prompt written during its turn',
       (t: TaskWorld) => [

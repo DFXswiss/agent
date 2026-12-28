@@ -2841,8 +2841,10 @@ the look of Claude Code started locally.
   scroll and scrolls it back when the content changes or changes its size.
   While a row above the loaded lines is still in view (the header of a main session, a stop or a failure of a session),
   older lines can come in between two lines in view: then both hold the first line below the older ones.
-  What comes in below a loaded line (an answer above a prompt written during its turn, the line of a finished turn) is no
-  older line and changes nothing about which line is held.
+  The same holds below a focused row that the list's window left, and when older calls join the first run of tool calls
+  or file changes: the run is then a new row in the place of the old one, and the first line below it stays.
+  What comes in below a loaded line that stays (an answer above a prompt written during its turn, the line of a finished
+  turn) is no older line and changes nothing about which line is held.
   In full screen the status line says "esc to exit full screen" /
   "esc beendet Vollbild" instead of "esc to interrupt".
   It follows a new main session after a resume or failover and
