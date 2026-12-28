@@ -563,6 +563,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - the target asks for the end (`ending`) before it deletes the disk of a VM the hub may count as running, and the hub decides it under the lock of a stop and a resume (`agent_hub/workplace/store.py` `report`)
     - the target keeps the disk until the hub's `kept_until`, never by a time of its own (`WorkVms._disk_goes`, runner migration `20261228081500_workvm_kept_until`), with the raise files `runner_raises/PR-3644.json` of the kind `rule` (E-89)
     - one guard asks for a stored proof before every deletion of such a disk (`WorkVms._disk_goes`, runner migration `20261228101500_workvm_disk_proof`), pull request #3683
+    - the hub gives a runner below version 141 or unknown no placed work VM, new or resumed (`agent_hub/device/runner_version.py` `KEPT_DISK_VERSION`), pull request #3814
     - the device's disk figures leave such a disk out of the room a start takes back (`WorkVms._reclaimable`), with the raise files `runner_raises/PR-3683.json` of the kind `rule` (pull request #3683)
   - Left (each read again with #3488):
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))

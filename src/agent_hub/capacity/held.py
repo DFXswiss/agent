@@ -57,8 +57,8 @@ load score, repeated start failures beside a device without) or by `starts._offe
 `refused` - only a device left out within `store.REFUSAL_HOLD` after it refused the ticket's placement or the
 placement's lease expired before the VM started (`store.settle` ends it `lost` and gives the open ticket's grant back;
 a running VM that is lost leaves its ticket closed, which `admit` never judges) could;
-`ineligible` - no device of the workgroup that takes part (`store.eligible`: the organization, `work.placed`, a known
-class) offers the size, or the caller itself takes no part, which leaves every device out. The sentence of the
+`ineligible` - no device of the workgroup that takes part (`store.eligible`: the organization, `work.placed`, the
+runner version, a known class) offers the size, or the caller itself takes no part, which leaves every device out. The sentence of the
 caller's device alone (`TEXTS`) would misname each of them; `turn` (an older due start of the caller) reads the same on
 both paths."""
 

@@ -1896,6 +1896,9 @@ Example, two parts and their combination:
 ### 12.2d A work VM the hub placed on a device (rule E-92, ML-18)
 - The hub lists the work VMs it placed on a device in `work_placements` of its desired state (03-api.md, `POST /v1/device/work-placements/report`), only to a device that announces `work.placed`, as every runner does since contracts/changes/ML-18-ANNOUNCED.md.
   While the switch `work_vm_anywhere` is off the hub places none and the list is empty, so nothing else of this section runs.
+- The hub gives a device whose runner is below version 141 or unknown no placed work VM, neither a new one nor a resumed one, because such a runner may delete a disk the hub still keeps (`agent_hub.device.runner_version.KEPT_DISK_VERSION`).
+  The sessions of such a device start their work VMs on it as with the switch off.
+  A device that falls below it keeps the placements it has: they stay in its list, since a disk the list does not name is deleted, and a stopped one is resumed after the update.
 - At the hint `work.call` the device joins the stream of the session's calls; when the hub refuses it `busy`, because the places of its socket are taken, it tries again every 2 s for as long as the session's end waits (60 s).
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
 - Every other failure of the device before it sent `started` is reported `refused` as well, so the hub leaves the device out for a while; when `started` got no answer the VM stops, its disk stays, and the next list decides.

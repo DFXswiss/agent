@@ -18,6 +18,11 @@ placements (`PARTICIPANT_SQL`: an active certified platform device or an own dev
 keys the source reads from its own verified logs) and have a known class. Every other runner keeps today's answers
 (`agent_hub.capacity.starts`), and the hub places no start on a target without the feature.
 
+The runner of both must be at least `agent_hub.device.runner_version.KEPT_DISK_VERSION`; an older one, which may delete
+a disk the hub still keeps, and one of an unknown version count as without the feature for every new start and for a
+resume on their device, so the switch waits for no device's update. A device that falls below it keeps the placements
+it has: its orders still list them, since a disk they do not list is deleted, and its reports count as before.
+
 **The life of a placement** (each step one guarded `UPDATE`; a repetition or a race changes nothing twice):
 
 - `placed`: the target lists it in `work_placements` of its desired state (`orders`) and gets the hint `reconcile`.
@@ -35,7 +40,7 @@ keys the source reads from its own verified logs) and have a known class. Every 
   end of its session), or by the hub on the target's next report once the source is gone (`source_gone`: its session
   ended or its task closed; before the start also its ticket's time lapsed), or because the source no longer knows it
   (`held`), or `withdrawn` before its start when its ticket comes back on the path of today's answers (the switch went
-  off, or the source no longer announces `work.placed`; `withdraw`, called by `agent_hub.capacity.starts.dispatch`).
+  off, or the source no longer takes part; `withdraw`, called by `agent_hub.capacity.starts.dispatch`).
 
 **A stopped VM keeps its disk**, by the rules of a stopped VM on its session's own device (13-work-vm.md section 7):
 
@@ -47,7 +52,7 @@ keys the source reads from its own verified logs) and have a known class. Every 
 - `resume` turns it back into `placed` on the same target, never on another one, and leaves `kept_until` set until the
   VM runs: a `placed` or `accepted` placement with `kept_until` is a resume, and its target starts the kept disk, never
   a new one. As for a local resume no admission runs before it: the target's physical check decides about the room. A
-  target the hub does not see online, whose runner is below the minimum version or that no longer announces
+  target the hub does not see online, whose runner is below `KEPT_DISK_VERSION` or that no longer announces
   `work.placed` is answered at once (`TARGET_OFFLINE`, `TARGET_OUTDATED`), nothing changes.
 - A resume ends: a refusal, a lease that ran out before the VM ran, or `RESUME_WITHIN` since its begin without a VM
   (`settle`) puts the placement back to `stopped` with the reason and the original `kept_until`. The time holds also
@@ -116,7 +121,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device import decisions, runner_version
-from agent_hub.device.features import WORK_PLACED, announced
+from agent_hub.device.features import WORK_PLACED, announced, features_and_version
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, Switches
 from agent_hub.runplace import store as runplace
@@ -146,8 +151,9 @@ SWITCHED_OFF = "switched_off"
 TARGET_OFFLINE = "device_offline"
 """The reason in the answer to a resume whose target the hub does not see online; the placement stays `stopped`."""
 TARGET_OUTDATED = "device_outdated"
-"""The reason in the answer to a resume whose target may get no work VM now: its runner is below the minimum version
-(`agent_hub.device.runner_version`) or no longer announces `work.placed`; the placement stays `stopped`."""
+"""The reason in the answer to a resume whose target may get no work VM now: its runner is below
+`agent_hub.device.runner_version.KEPT_DISK_VERSION` or no longer announces `work.placed`; the placement stays
+`stopped`."""
 RESUME_WITHIN = timedelta(minutes=5)
 """How long a resume may take from `resumed_at` until its VM runs: longer than a source waits for it (180 s), so it ends
 only a resume nobody waits for. A hub that was away meanwhile ends it as well; the disk stays, and the source resumes
@@ -185,9 +191,12 @@ its verified membership log, which every device of its workgroups holds) - each 
 
 def anywhere(db: Connection, switches: Switches | None, device: UUID) -> bool:
     """Whether a start of kind `work` of `device` is placed on any eligible device (module docstring, "Who takes
-    part"): the switch is on and the caller announced `work.placed`. No statement while the switch is off, one while it
-    is on."""
-    return switches is not None and switches.enabled(WORK_VM_ANYWHERE) and announced(db, device, WORK_PLACED)
+    part"): the switch is on, the caller announced `work.placed` and its runner keeps the disks of placed VMs
+    (`runner_version.keeps_disks`). No statement while the switch is off, one while it is on."""
+    if switches is None or not switches.enabled(WORK_VM_ANYWHERE):
+        return False
+    features, version = features_and_version(db, device)
+    return WORK_PLACED in features and runner_version.keeps_disks(version)
 
 
 @dataclass(frozen=True)
@@ -232,6 +241,7 @@ ELIGIBLE_SQL = (
     "SELECT d.id::text, d.vm_class, EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = %s"
     " AND p.target = d.id AND p.state IN ('refused', 'lost') AND p.ended_at > %s) FROM hub.device d"
     f" WHERE d.id = ANY(%s::uuid[]) AND {PARTICIPANT_SQL} AND %s = ANY(d.features)"
+    f" AND {runner_version.keeps_disks_sql('d')}"
 )
 """The devices that may take a placed work VM of the ticket (`eligible`): one statement over the device's primary key
 and the ticket's placements (`work_placement_ticket`)."""
@@ -243,8 +253,8 @@ def eligible(
     """`device -> vm_class` of the devices of `devices` and the caller a work VM of the ticket may be placed on - the
     caller among them, judged like every other (rule E-92) - and of those left out only by a refusal or loss of this
     ticket within `REFUSAL_HOLD` (judged again after it, never for good): devices that take part in placements of
-    `org`, of a known class, that announced `work.placed`. Empty while the caller itself is no such device. One
-    statement."""
+    `org`, of a known class, that announced `work.placed` and whose runner keeps the disks of placed VMs. Empty while
+    the caller itself is no such device. One statement."""
     wanted = sorted({str(item) for item in devices} | {caller})
     rows = db.execute(ELIGIBLE_SQL, (work_start, now - REFUSAL_HOLD, wanted, org, WORK_PLACED)).fetchall()
     if caller not in {str(row[0]) for row in rows}:
@@ -713,11 +723,11 @@ def cancel(db: Connection, device: UUID, *, placement_id: UUID, reason: str, now
 
 TARGET_SQL = (
     "SELECT d.state = 'active' AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s,"
-    f" {runner_version.meets_sql('d')} AND %s = ANY(d.features)"
+    f" {runner_version.keeps_disks_sql('d')} AND %s = ANY(d.features)"
     " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.id = %s"
 )
-"""Whether the hub sees the target online, and whether it may get a placed work VM now: its runner meets the minimum
-version and announces `work.placed` (two primary keys)."""
+"""Whether the hub sees the target online, and whether it may get a placed work VM now: its runner keeps the disks of
+placed VMs (`runner_version.KEPT_DISK_VERSION`) and announces `work.placed` (two primary keys)."""
 RESUME_SQL = (
     "UPDATE hub.work_placement SET state = 'placed', reason = NULL,"
     " resumed_at = greatest(%s, resumed_at + interval '1 millisecond'), expires_at = %s WHERE id = %s"
@@ -1021,7 +1031,7 @@ holds the ticket's row."""
 
 WITHDRAWN = "withdrawn"
 """The reason of a placement ended before its start because the hub no longer places its start: the switch
-`work_vm_anywhere` went off, or its source no longer announces `work.placed` (`withdraw`)."""
+`work_vm_anywhere` went off, or its source no longer takes part (`anywhere`, `withdraw`)."""
 
 
 def withdraw(db: Connection, work_start: int, now: datetime) -> None:

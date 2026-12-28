@@ -202,7 +202,13 @@ refuses a decision of one device whose runner is older and a platform or kind de
 default (`agent_hub.device.decisions`, `409 decision_ignored`), and the migrations' defaults stay the former runner
 defaults (the same test); the pull request that raises `MINIMUM` to it freezes the raise files up to it into `RAISES`
 once every device runs it."""
-VERSION_MAX = 2**31 - 1
+KEPT_DISK_VERSION = 141
+"""The first runner version that takes part in the work VMs the hub places on another device
+(`agent_hub.workplace.store`): the number of the raise `runner_raises/PR-3683.json` in merge order - the frozen 11, then
+the 130 raise files of develop up to and including it (`tests/platform/hub/device/test_runner_minimum_vm_only.py`). An
+older runner may delete the disk of a stopped VM the hub still keeps. `MINIMUM` stays below it: such a runner gets all
+other work, only no placed work VM (`keeps_disks`)."""
+VERSION_MAX =2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"
 """The state of a device whose running runner is below `MINIMUM`, and the point it fails on in the placement log."""
@@ -243,6 +249,16 @@ def below(version: int | None) -> bool:
 def meets_sql(alias: str) -> str:
     """SQL over a device `alias` of `hub.device`: its running runner meets `MINIMUM` (NULL, unknown, does not)."""
     return f"COALESCE({alias}.runner_version >= {MINIMUM:d}, false)"
+
+
+def keeps_disks(version: int | None) -> bool:
+    """The running version takes part in placed work VMs (`KEPT_DISK_VERSION`); an unknown one (None) never does."""
+    return version is not None and version >= KEPT_DISK_VERSION
+
+
+def keeps_disks_sql(alias: str) -> str:
+    """`keeps_disks` as SQL over a device `alias` of `hub.device` (NULL, unknown, does not)."""
+    return f"COALESCE({alias}.runner_version >= {KEPT_DISK_VERSION:d}, false)"
 
 
 def withheld(below: bool, state: str) -> bool:
