@@ -617,6 +617,7 @@ Each of these is a defect of a change:
 
 - The change lets the client compute a figure, total, count, order or state it shows, or take a value from anything but the Agent API.
 - The change adds or changes a hub route a page reads so that the hub computes a shown figure, total, count, order or state while it answers, instead of reading a result stored before.
+  Selecting and sorting stored rows by a stored value in the database is reading, not computing; an order that follows from anything else is computed beforehand and stored.
 - The change lets the hub ask GitHub, a log store or any other system while it answers a request a page reads.
 - The change shows a value that is stored nowhere in the hub database in the form the page shows.
 - The change lets a page wait for a computation or a fetch, or start one, in order to have something to show.

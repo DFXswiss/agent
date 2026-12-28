@@ -572,6 +572,7 @@ Where it does not today, that is a bug.
   The hub answers from no in-memory copy that can differ from the database.
 - The value lies in the database exactly as the page shows it, before the page asks for it ([KONZEPT E-101](docs/platform/KONZEPT.md#e-101)).
   The hub computes no figure, total, count, order or state while it answers a request.
+  Selecting and sorting stored rows by a stored value in the database is reading, not computing; an order that follows from anything else is computed beforehand and stored.
   A value derived from other data is computed by the hub in the background when that data changes and stored; the request reads the stored result.
 - The hub asks no other system while it answers a request: not GitHub, not a log store, not any other service.
   It fetches such data in the background and stores it with the time and the outcome of the fetch.
