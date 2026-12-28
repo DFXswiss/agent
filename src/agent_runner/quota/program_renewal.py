@@ -125,7 +125,7 @@ from agent_runner.login import unattended
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE, TOKEN_RE
 from agent_runner.login.program_login import claims as claims_of
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import claims, need, program_account, refusals, renewal
+from agent_runner.quota import claims, need, program_account, reading, refusals, renewal
 from agent_runner.quota.further import owners
 from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.program_quota import here
@@ -401,6 +401,7 @@ class ProgramRenewer(OwnLogins):
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
         self.desired = desired
+        reading.begin_round(self.context, now)
         if not accepted(desired):
             need.watch_for(self.context, WATCH).keep(set())
             return  # no write path: never rotate at the provider (module docstring)
@@ -572,6 +573,7 @@ class ProgramRenewer(OwnLogins):
             known, record = self.facts.get(record_id), self.items.get(record_id)
             if known is None or record is None:
                 continue
+            at = reading.current(self.context, now)
             if need.waits(self.context, self.desired, (owner, record_id, known[0])):
                 continue
             await self.restore(record)
@@ -596,8 +598,10 @@ class ProgramRenewer(OwnLogins):
                     self.items[record_id], self.facts[record_id] = anew[0], (version, anew[1])
                     self.mailboxes.pop(record_id, None)
                     continue
+                record = anew[0]
             item: dict[str, Any] = {"owner_id": owner, "subscription_id": record_id, "unavailable": True}
-            item["fetched_at"] = time_text(now)
+            item["fetched_at"] = time_text(at)
+            item |= reading.copy_of(self.desired, record.record)
             if wanted is not None:
                 item["need"] = wanted.body()
             if not await self._enqueue(item, version):

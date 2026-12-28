@@ -6192,6 +6192,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `subscriptions.primary_renewal` is the constant true, sent by every hub that accepts the renewal of a person's `claude_subscription` without a request (`renewal: true` of `PUT /v1/device/credentials/{owner}/claude_subscription` below); absent from an older hub, and a runner then renews no such login.
     A runner renews it only as a central executor (05-runner.md §10.6a).
     `subscriptions.renewal_claims` is the constant true, sent by every hub that serves `POST /v1/device/renewal-claims` and takes `quota.unopened`; absent from an older hub, and a runner then reads this state anew right before a renewal and renews only while the answer names it.
+    `subscriptions.read_copies` is the constant true, sent by every hub that takes `quota.read_copy`; absent from an older hub, and a runner then does not name the record it read.
     `subscriptions.admin_private` (ADR-1907) is the constant true, named only while the switch `admin_private_accesses` is on.
     While it is named, the runner and the central relay admit an order of a session of an admin's private organization on a subscription the row releases for an organization its owner is an active admin of in their verified logs, while the sealed use allows that organization (`agent_runner.model.hosted.admin_orgs`).
     Absent (the switch off, or an older hub), they check as before.
@@ -7365,7 +7366,11 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     A reading that worked ends a kept `login_incomplete` whatever the time of either, for both programs, and the record is listed again.
     The removal needs a report more than 120 s later than the last write, so the device repeats it every 900 s.
   - Effect: `quota_snapshot` (an `unavailable` report deletes the owner's rows with `fetched_at` ≤ its own; they stay in `row_history`, E-66); with `subscription_id`: `subscription_quota` of that record (newer fetch wins; a gone or primary record drops it, with `family` only a gone one or one of another owner)
-    A reading, an `unavailable` report or a failure whose `fetched_at` is before the creation of the stored record changes nothing when there was a record before it: one of the same ID, or, without `subscription_id`, one of the owner and the program (ADR-1892 §6d).
+    A reading, an `unavailable` report or a failure about the record before the stored one changes nothing (ADR-1892 §6d).
+    Each of the three may name the record the device read, `read_copy:{id,sig}` (only to a hub whose state carries `subscriptions.read_copies`; `id` equals `subscription_id` where that is given), and then this decides, whatever `fetched_at` says.
+    Without it an item whose `fetched_at` is before the creation of the stored record is dropped when there was a record before it: one of the same ID, or, without `subscription_id`, a primary one of the owner and the program that was removed, moved to another owner or given a use.
+    An item with the `account_ref` of the stored login counts all the same; one with another `account_ref` than the known one of the stored login is dropped up to 120 s after the creation, too.
+    An item about a record the owner no longer holds, by its ID or as the primary one, changes nothing.
     An `unavailable` report of the owner's own subscription ends no limit, but the hub decides again for the sessions that wait on it, since the windows of a former login no longer hold them (ADR-818 §6 amendment 2026-12-17).
 - `item_kind`: `metrics`
   - Body: `{samples:[metric sample]}` (1 to 1000 samples naming at most 256 distinct work VMs, WORKVM-CAP; more is

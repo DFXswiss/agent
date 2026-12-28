@@ -4140,6 +4140,8 @@ An entry under `models` opens no access: the second program's models are listed 
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - A measurement without a reading says why (`quota/outcome.py`, ADR-1892 §6d): towards a hub whose state carries `subscriptions.outcomes` true each poller sends `quota {owner_id, [subscription_id, family], failure, fetched_at}` with the cause;
   a refused login keeps `unavailable`, and a record without a token is reported as `no_login`.
+- `fetched_at` is the time the read of that record began, not the start of the round, which reads many records one after the other (`quota/reading.py`, ADR-1892 §6d); the schedules count from the round.
+  Towards a hub whose state carries `subscriptions.read_copies` every item but one with `unopened` names the record that was read: `read_copy {id, sig}`, for both programs, a person's record and an organization's.
 - Addresses (`quota/addresses.py`, ADR-1892 §6d and §6e): a login stores its address with the record (§11.8); at the start of a round, before the readings, the device writes what is still due.
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.
@@ -4266,7 +4268,7 @@ from the usage endpoint's answer (`quota/need.py`):
   Before every such report the device reads the record from the hub again (`reread`) and reports nothing when that one holds a login, has another version or is not read: a record deleted and stored again has the same ID and version, and the device's copy may be the one before.
   The report carries the time before that read.
   A login found that way is read in the same round like a new version, and no `no_login` is reported for it.
-  A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s.
+  A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s; the round of the owner's own record comes earlier for it.
   It names the `version` of the record the device opened, and no other cause does, and its item always names the `subscription_id`, also of a primary record: the hub removes nothing while another version is stored, and it reads the record's age from its own time, never from the device's.
   The version and the judged body are of one cached row, read once: a login stored before the report leaves the older number in it, so the report changes nothing.
   Without a known version there is no such report.

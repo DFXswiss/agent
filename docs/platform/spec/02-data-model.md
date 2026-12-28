@@ -3352,7 +3352,9 @@ it (only the `ENABLE ALWAYS` refusal of a change to a keep table fires there too
   - Type: bigint NOT NULL, default `txid_current()`
   - Notes: the transaction that changed the row
 
-Indexes `row_history_table` (`table_name`,`changed_at`), `row_history_sel` (`sel_kind`,`sel_id`) and
+Indexes `row_history_table` (`table_name`,`changed_at`), `row_history_sel` (`sel_kind`,`sel_id`),
+two of the kept credential rows for the reports of a subscription (hub migration `20261228215500_credential_former_indexes`, built concurrently; `agent_hub.subscriptions.outcomes`) -
+`row_history_credential_former` (`sel_id`) of the records that were removed, moved or are no more the primary one, and `row_history_credential_sig` (`(old_values->>'sig')`) of the kept versions by their signature - and
 `row_history_credential` (`(row_key->>'id')`) WHERE `table_name = 'credential' AND op = 'delete'` (the kept delete
 row of a credential record, through which a cascade child finds the record's owner).
 Each table of `HISTORY` has an
