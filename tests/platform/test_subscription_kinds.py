@@ -1963,7 +1963,8 @@ def test_a_fetch_that_always_fails_names_what_git_said(
     code, output = check(clone, capsys)
     reason = output.splitlines()[0]
     assert (code, connections(counter)) == (1, 1)
-    assert reason.startswith("the fetch of origin/develop failed (exit 128: ")
+    assert reason.startswith("the fetch of origin/develop failed after 1 attempt (exit 128: ")
+    assert reason.endswith("), no time left for a repeat: compared with the allow-list alone")
     assert "flaky connection 0" in reason
 
 
@@ -2026,6 +2027,18 @@ def test_the_fetch_of_the_files_of_the_merge_base_is_repeated(
     assert "flaky connection 2" in output.splitlines()[0]
     counter = flaky(clone, 1)
     assert (check(clone, capsys), connections(counter)) == ((0, COMPARED), 2)
+
+
+def test_a_command_of_one_attempt_names_its_count_as_well(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`cat-file --batch` runs once: its reason says so, after a failure and after a timeout."""
+    reading = ("reading the files of the merge base", "cat-file", "--batch")
+    with pytest.raises(TOOL.NoBaseError) as failed:
+        TOOL.limited(tmp_path, *reading)  # no repository
+    assert str(failed.value).startswith(f"{reading[0]} failed after 1 attempt (exit 128: fatal: not a git repository")
+    monkeypatch.setattr(TOOL, "attempted", lambda *_: (None, ""))
+    with pytest.raises(TOOL.NoBaseError) as failed:
+        TOOL.limited(tmp_path, *reading)
+    assert str(failed.value) == f"{reading[0]} took longer than 60 s in its only attempt"
 
 
 def test_what_git_said_is_one_bounded_line_without_a_password() -> None:

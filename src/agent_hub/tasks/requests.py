@@ -95,7 +95,8 @@ def combination(
         return None, None
     row = connection.execute("SELECT wg_id, owner_id FROM hub.task WHERE id = %s", (asking,)).fetchone()
     assert row is not None  # the task of a stored session
-    creator = pinning.Creator(row[1], root_key, admin_on=switches.enabled(ADMIN_PRIVATE_ACCESSES), now=now)
+    admin_on = switches.enabled(ADMIN_PRIVATE_ACCESSES)
+    creator = pinning.Creator(row[1], root_key, admin_on=admin_on, now=now, handling=TODO)
     return pinning.for_new_task(connection, row[0], pinning.NONE, None, known.catalog, creator=creator, limited=True)
 
 

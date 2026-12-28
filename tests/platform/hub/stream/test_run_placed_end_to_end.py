@@ -51,13 +51,16 @@ from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.capacity.test_run_placement import ROOMY, busy, operation, placed
 from tests.platform.hub.capacity.test_run_placement_switched_off import OFF, _context
+from tests.platform.hub.capacity.test_run_placement_vault import item_of, only_writer, own
 from tests.platform.hub.conftest import TEST_HUB_SEED, TEST_POSTGRES, TEST_PUBLIC_URL
+from tests.platform.hub.credentials.support import CANARY
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.stream.runplace_side import DELETIONS_KEY, run_device
 from tests.platform.hub.stream.support import LiveHub
 from tests.platform.hub.tasks.conftest import fleet
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.vault.test_vault import KEY
 
 __all__ = ["fleet"]
 
@@ -86,6 +89,7 @@ ROUTES = {
     ("POST", "/v1/device/run-placements/report"),
     ("POST", "/v1/device/run-placements/cancel"),
     ("GET", "/v1/device/state"),
+    ("POST", "/v1/device/vault/items/{id}/use"),
 }
 """The short calls of a placed run, each timed whole (the stream itself passes on the device sockets, no call)."""
 
@@ -392,6 +396,66 @@ def test_a_refusing_target_hands_the_run_to_the_next_eligible_device(  # noqa: P
     assert outs[c.id]["members"] == EXPECTED
     assert outs[b.id]["workvms"] == []
     assert scene.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(a.id,)]
+    timed = _timed(recorded)
+    print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_vault_item_of_the_run_is_opened_by_its_target(  # noqa: PLR0917 - the scene's fixtures
+    hub: Any,
+    live: LiveHub,
+    scene: Moves,
+    databases: list[str],
+    recorded: list[tuple[str, str, str, float]],
+    tmp_path: Path,
+    named: bool,
+) -> None:
+    """ADR-1776 section 5: A's disk is full, so its run with a released item goes to B, an own device of the same
+    organization, which asks the hub with its own signature and opens the item for the run's job. The counter-proof is a
+    source of before the amendment of 2026-12-28, whose ticket names no items (`named` False): the hub refuses B as it
+    refused every target before, and the command never starts."""
+    a, b, writer = scene.short, scene.room, scene.desk.scene.writer
+    own(scene, a, b)
+    only_writer(scene)
+    task, session = scene.task(state="working")
+    scene.desk.online(a, QUOTA_TAKEN)
+    item, _record = item_of(scene, task)
+    op = operation(scene, session)
+    vault = {
+        "vault": [{"item": item, "name": "TOKEN"}],
+        "vault_key": KEY.hex(),
+        "vault_author": writer.identity.sig_public().hex(),
+    }
+    source = vault if named else {**vault, "names_no_items": True}
+    outs = _play(
+        scene,
+        live,
+        tmp_path,
+        databases,
+        [a, b],
+        session=session,
+        op=op,
+        cpus=1,
+        changes={a.id: source, b.id: vault},
+    )
+    result = outs[a.id]["result"]
+    assert scene.desk.rows("SELECT target::text, state FROM hub.run_placement WHERE operation_id = %s", op) == [
+        (b.id, "ended")
+    ]
+    assert outs[a.id]["started"] == 0
+    asked = scene.desk.rows("SELECT device_id::text, result FROM hub.audit WHERE action = 'vault.use' ORDER BY seq")
+    if named:
+        assert (result["state"], result["reason"]) == ("passed", None)
+        assert outs[b.id]["placed_items"] == [[{"name": "TOKEN", "value": CANARY, "as": "env"}]]
+        assert asked == [(a.id, "ok"), (b.id, "ok")]  # A asks before the run is placed and opens nothing
+    else:
+        assert (result["state"], result["reason"]) == ("error", "vault_refused")
+        assert outs[b.id]["started"] == 0
+        assert asked == [(a.id, "ok")]
+    # the value is in no result, no log line and no row of the run at the hub
+    assert CANARY not in json.dumps([result, outs[a.id]["logs"], outs[b.id]["logs"]])
+    for table in ("work_start", "run_placement", "audit", "operation"):
+        assert CANARY not in str(scene.desk.rows(f"SELECT to_jsonb(t)::text FROM hub.{table} t"))
     timed = _timed(recorded)
     print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))
 
