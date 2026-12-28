@@ -14,11 +14,15 @@ A chosen span is ordered and fetched (SUB-USAGE-ORDER, ADR-103 section 9): 30 da
 five-minute rows alone, as a span from before the sums per hour. Its figures take longer than 100 ms to make; every
 request - the one that leaves the order, those that find it in work and the one that fetches the answer - and every
 statement of the work stay within them. So do those of a client that names no order and repeats its request (an agent
-tool from before SUB-USAGE-ORDER)."""
+tool from before SUB-USAGE-ORDER).
+
+The tests marked `timing` hold the bound. The test of every run (ADR-3753) reads both shapes with as many subscriptions
+and few rows (`WEEK_ROWS`, `MANY_SLOTS`) and judges the answers and the number of statements, no time."""
 
 from __future__ import annotations
 
 import secrets
+import sys
 import time
 from datetime import timedelta
 from functools import partial
@@ -41,6 +45,10 @@ from tests.platform.hub.usage.support import Meter
 ROUTE = "/v1/me/subscriptions/usage"
 KINDS = ("claude_subscription", "openai_subscription")
 CALLS = 40
+WEEK_ROWS = 75_073
+"""The five-minute rows of the shape `week`."""
+MANY_SLOTS = 24
+"""The slots of each person of the shape `many`."""
 OF_TASK = 200
 """The sessions of one task, on as many subscriptions."""
 DAY = 24 * 12
@@ -120,14 +128,14 @@ def seed(meter: Meter, database: HubDatabase, shape: str) -> tuple[int, int]:
         if shape == "week":
             records = _records(meter, connection, reader, 82, shared=True)
             people = [writer.id, reader.id, *(new_id() for _ in range(38))]
-            count = 75_073 // 9 + 1
+            count = WEEK_ROWS // 9 + 1
             uses = [(records[at % 82], people[(at // 82) % 40], 1 + (at * 37) % (WEEK - 12)) for at in range(count)]
             return len(records), _use(meter, connection, uses, 9)
         records = _records(meter, connection, writer, 100)
         records += _records(meter, connection, reader, 200, shared=True)
         records += _records(meter, connection, reader, 100)
         uses = [(record, person.id, 1) for record in records for person in (writer, reader)]
-        return len(records), _use(meter, connection, uses, 24)
+        return len(records), _use(meter, connection, uses, MANY_SLOTS)
 
 
 def seed_days(meter: Meter, database: HubDatabase, days: int) -> tuple[list[str], int]:
@@ -198,12 +206,11 @@ def test_a_long_span_is_ordered_and_every_request_and_statement_stays_within_100
     assert over == []
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-@pytest.mark.parametrize("shape", ["week", "many"])
-def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_within_100_ms(
+def _reads(
     meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, shape: str
-) -> None:
+) -> list[tuple[float, str]]:
+    """`CALLS` reads of each kind on a seeded shape, judged by their answers and by fewer statements than
+    subscriptions; the slowest request or statement of each kind in seconds, with its figures."""
     subscriptions, rows = seed(meter, migrated_db, shape)
     tables = ("credential", "subscription_usage", "subscription_usage_hour", "subscription_use", "session")
     quiet(migrated_db, *(f"hub.{table}" for table in tables))
@@ -215,7 +222,7 @@ def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_
         " ORDER BY count(DISTINCT session_id) DESC, 1 LIMIT 1"
     )
     [(task,)] = meter.rows("SELECT task_id::text FROM hub.session GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1")
-    over = []
+    found_slowest = []
     asks = {"all": "", "people": "&people=10", "one": f"&subscription={busiest}", "task": f"&task={task}"}
     for asked, query in asks.items():
         times, longest, statements, listed, size = [], 0.0, 0, 0, 0
@@ -242,6 +249,25 @@ def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_
             f" longest statement {longest * 1000:.1f} ms, {statements} statements"
         )
         print("\n" + figures)
-        if statements >= subscriptions or longest >= BOUND or max(times) >= BOUND:
-            over.append(figures)
-    assert over == []
+        assert statements < subscriptions, figures
+        found_slowest.append((max(longest, *times), figures))
+    return found_slowest
+
+
+@pytest.mark.parametrize("shape", ["week", "many"])
+def test_the_use_of_many_subscriptions_is_read_in_fewer_statements_than_subscriptions(
+    meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    for name, few in {"CALLS": 1, "WEEK_ROWS": 3_000, "MANY_SLOTS": 2}.items():
+        monkeypatch.setattr(sys.modules[__name__], name, few)
+    _reads(meter, migrated_db, monkeypatch, shape)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+@pytest.mark.parametrize("shape", ["week", "many"])
+def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_within_100_ms(
+    meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    slowest = _reads(meter, migrated_db, monkeypatch, shape)
+    assert [figures for seconds, figures in slowest if seconds >= BOUND] == []
