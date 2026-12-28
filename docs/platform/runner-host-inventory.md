@@ -557,7 +557,8 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by, no kept disk is lost by a restart or a refused report: pull request #3629, without effect while the switch `work_vm_anywhere` is off ([contracts/changes/ML-18-KEPT-OVER-RESTART.md](../../contracts/changes/ML-18-KEPT-OVER-RESTART.md))
     - after a restart the target stops a placed VM with its disk and lets the hub decide (`WorkVms._adopt`, `PlacedTarget._left`); one it had stopped itself it reports `stopped`
     - a refused report ends a placement only as `not_found` (`PlacedTarget._report`)
-    - the source stops a VM on its side whose placement the hub names `stopped` (`PlacedSource._follow_stop`)
+    - the source stops a VM on its side whose placement the hub names `stopped` (`PlacedSource._follow_stop`), with the raise files `runner_raises/PR-3629.json` of the kind `rule` (E-89)
+    - of a job a placed VM's device gave no word on, the session hears that it is not known whether it finished (`WorkVms._settle_runs`)
   - Left (each read again with #3488):
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))
       - both ends are wired with #3456 (`PlacedShell.spawn`, and `placed_target` gives `Calls.add` its `spawn`), which also adds the browser's screen and the files of `browser_upload` ([contracts/changes/ML-18-CONNECTED-PROCESSES.md](../../contracts/changes/ML-18-CONNECTED-PROCESSES.md))

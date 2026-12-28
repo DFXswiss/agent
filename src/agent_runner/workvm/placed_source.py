@@ -743,9 +743,9 @@ class PlacedSource:
     async def _follow_stop(self, vms: WorkVms, vm: WorkVm) -> None:
         """The hub holds the placement of the running VM `stopped`: its target had stopped the VM and restarted, and
         serves no call of before. The VM stops here as well, so the next call resumes it. Not one that this device
-        stopped and resumed itself while the hub answered."""
+        stopped itself while the hub answered, resumed since or not."""
         current = await records.get(self.db, vm.id)
-        if current is not None and current.remote_resumed_at == vm.remote_resumed_at:
+        if current is not None and current.state == RUNNING and current.remote_resumed_at == vm.remote_resumed_at:
             await vms.stop(vm, reason="failed")
 
     def _silent(self, vms: WorkVms, vm: WorkVm, state: str) -> None:

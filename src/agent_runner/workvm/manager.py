@@ -1226,7 +1226,8 @@ class Ended:
     by: str | None = None
     """The session whose `workvm.release` deleted the VM."""
     lost: bool = False
-    """The VM ended on another device, or its start got no answer: whether the job still ran then is not known."""
+    """The VM ended on another device or that device gave no word on the job, or the job's start got no answer: whether
+    the job still ran then is not known."""
 
     def message(self, job_id: str) -> str:
         if self.lost:
@@ -4303,7 +4304,8 @@ class WorkVms:
         still running job is `lost` and keeps why (`lost_jobs`, `_end`); `ended` None only takes the jobs that finished.
         A VM whose alarm is raised is not asked (HOT-45: its teardown does not wait for calls that time out), nor one
         that runs no more (`ask` False, `_cut`), and one that did not answer for a job is not asked again for that
-        job's timeline."""
+        job's timeline. Of a job a VM on another device gave no word on nobody says that it did not finish
+        (`Ended.lost`): it may have ended before that device's runner restarted, for example."""
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             silent = False
             try:
@@ -4316,7 +4318,8 @@ class WorkVms:
                 view = JobView(job_id, "", "running", None, "", 0, 0, 0)
                 silent = True
             if view.state == "running" and ended is not None:
-                self._end(job_id, ended)
+                unheard = silent and ask and vm.remote_placement is not None
+                self._end(job_id, replace(ended, lost=True) if unheard else ended)
                 self._record(job_id, view, state="lost", silent=silent)
             else:
                 self._record(job_id, view)

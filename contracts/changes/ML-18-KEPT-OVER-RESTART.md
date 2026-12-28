@@ -7,11 +7,15 @@ Spec: `docs/platform/spec/13-work-vm.md` section 12.2d, `docs/platform/spec/03-a
   The placement becomes `stopped`, and `kept_until` is now plus the target's `decisions.idle.workvm_keep_stopped_s`, as after a `stop` of its source.
   The answer is `{state: "stopped"}`; for a placement that does not run yet it is 400 `request_invalid`.
 - The session's device reads `stopped` from its poll of a VM it counts as running, stops it on its side too, and resumes it at the next call under a new call key.
-  A runner of before does so with its own idle stop.
+  A command before that pass did not run and says so, and it may be run again.
+  Of a job the target gave no word on, `workvm_output` and `workvm_kill` say that it is not known whether it finished, as after any other end of a placed VM whose device does not answer.
+  A runner of before does not follow the stop: its commands are answered that they did not run until the VM is released, stopped for another reason or its kept time ends.
 - After a restart of its runner the target deletes no VM whose row names a placement before the hub's list decides: it stops the VM and keeps the disk.
   Listed `stopped` the disk stays, listed `running` a VM that ran at the restart ends with `restart` as before, and not listed it goes.
 - A refusal of a report ends a placement only as `not_found`.
   Until now every refusal but 429 did, so one 401 or 403 during a resume deleted the kept disk.
 - **Deploy order: the hub first, then the runners.**
   A hub of before refuses `stopped` with 400: the disk stays on the target until the lease ran out and the placement is listed no more.
-- No table, migration or column changes, no new order to a runner, and so no raise of the runner version.
+  The switch `work_vm_anywhere` goes on only after both run everywhere.
+- **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-3629.json`, kind `rule`): there is no new order to a runner.
+- No table, migration or column changes.
