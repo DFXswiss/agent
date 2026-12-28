@@ -807,7 +807,9 @@ class Order:
     """How many main sessions the hub started for this job before `woken`; each more waits longer (`start_wait`)."""
     able_since: datetime | None = None
     """Since when the resting session could have taken the undelivered job without a break, in the last minutes before
-    it is replaced (`untaken.able_since`, ADR-3370); kept only while it is known."""
+    it is replaced (`untaken.able`, ADR-3370); kept only while it is known."""
+    able_seen: datetime | None = None
+    """The newest contact of the session's device a pass saw since `able_since`; kept only with it."""
     involved: tuple[tuple[str, str], ...] = ()
     """The task's involvement rows of the pull request a `hand_back` job names, as `(row ID, role)`: the row ID of a
     device's row is the ID of its operation, by which the session finds the pull request the hub cannot name."""
@@ -844,6 +846,7 @@ class Order:
             **({"told": self.told} if self.told else {}),
             **({"starts": self.starts} if self.starts else {}),
             **({"able_since": format_time(self.able_since)} if self.able_since is not None else {}),
+            **({"able_seen": format_time(self.able_seen)} if self.able_seen is not None else {}),
             **({"rested": self.rested} if self.rested else {}),
             **_records_json(self.carried_records),
             **({"hub": True} if self.hub else {}),
@@ -903,6 +906,7 @@ class Order:
             told=int(value.get("told") or 0),  # neither in a job written before ADR-3370
             starts=int(value.get("starts") or 0),
             able_since=None if value.get("able_since") is None else parse_time(value["able_since"]),
+            able_seen=None if value.get("able_seen") is None else parse_time(value["able_seen"]),
             rested=int(value.get("rested") or 0),  # nor before ADR-3364
             leads=value.get("leads") is True,  # none in a job written before the hub leads
             carried_records=_records_of(value),
@@ -1426,7 +1430,8 @@ _CONFLICT_ENDS = (NO_VERDICT, CHECKS_REASON)
 
 def _cause_over(facts: Facts, state: State) -> bool:
     """While the hub leads, what the job `ask` came for is there by now, without a new head: the checks of the head
-    ended, or the review run has a valid result. The head's steps go on with it."""
+    ended, or the review run has a valid result. The head's steps go on with it. Only these two reasons end so: after
+    any other (`rounds`, `no_push`) the job comes again until there is a new head (`_rested`)."""
     order = state.order
     if not facts.leads or order is None:
         return False
@@ -1623,6 +1628,7 @@ def _offered(facts: Facts, state: State, order: Order, now: datetime, make_id: M
         told=0,
         starts=0,
         able_since=None,
+        able_seen=None,
         light=(),  # the light step reads only this; the base names a review's prompt and Review 2's model
     )
     return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=())
@@ -1968,8 +1974,9 @@ def _merge_unknown(facts: Facts, state: State, now: datetime, make_id: MakeId) -
     ordered. The machine waits with the reason `merge_unknown` for at most `MERGE_WAIT` from the start of that wait
     (`State.merge_since`). Then, where GitHub's last answer for the head was a conflict or an order of auto-fix stands
     (`Facts.fix_open`, whose wait is its `FIX_WAIT`), the session merges the base (the job `conflict` with the reason
-    `merge_unknown`, ADR-1469), and a merge that brings no new head asks the person after `FIX_WAIT` (`no_push`).
-    Without any answer the review is ordered: a head that got a job already waited for one before."""
+    `merge_unknown`, ADR-1469), and a merge that brings no new head asks the person after `FIX_WAIT` (`no_push`); while
+    the hub leads the job is ordered again instead (`_rested`, ADR-3364). Without any answer the review is ordered: a
+    head that got a job already waited for one before."""
     if facts.mergeable == CLEAN:
         return None
     if _conflict_stands(facts, state):
@@ -2190,7 +2197,8 @@ def _red(
     found defects, whose review comment the same fix job names (ADR-1478); `findings`: the same while the record decides
     (`Order.findings`), whose review row names no comment; `left`: the review run whose subagent may
     still run and the start of its wait (ADR-1478) - kept with its tries (`State.running`) and named in the job `rerun`,
-    whose session acts on that review's result; the fix job with run 1 ends Review 1."""
+    whose session acts on that review's result; the fix job with run 1 ends Review 1. While the hub leads, a fix job
+    nobody works on comes again on the same head (`_rested`, ADR-3364)."""
     if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
         return _unpushed(facts, state, now, make_id)
     if facts.timed_out and not review and state.limited in ((), facts.timed_out):
