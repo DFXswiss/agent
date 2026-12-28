@@ -4702,14 +4702,23 @@ It answers `done` with the outcome, which it also posts beside the sealed respon
 `github.person_act` (`agent_runner.github.person_act`, [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) carries out one act of a person on GitHub through that person's own connected account: `merge`, `ready`, `approve`, `close`, `reopen`, `rerun` or `dispatch`.
 Only a central executor carries it out (E-62); any other device answers `failed` `forbidden` before it reads anything.
 It refuses a request an agent or a session signed (`act_invalid`) and a body that is not exactly the form of its act.
+An act an agent asked for reaches it signed by the person like every other one, because the person's browser signs it with the confirmation.
+A `rerun` with `failed_only` runs only the failed jobs again.
 The merge of a release of DFXswiss/agent carries the approval of the release text, which it verifies as `github.release_review` does and which must name exactly this pull request, head and a merge commit; no other act carries one.
 It opens the person's `github` record; a GitHub App's record and the operator's account are never used.
-It then asks the hub once whether it may write and names the account it opened (`POST /v1/device/requests/{id}/person-act`); the hub gives one permission per request and names the act, which must be the one of the body.
+It then asks the hub whether it may write and names the account it opened (`POST /v1/device/requests/{id}/person-act`); the hub gives one permission per request and names the act, which must be the one of the body.
+While the hub reads a pull request outside the kept repositories anew (`read_awaited`), it asks again every 2 seconds for up to 30 seconds, and then ends the act `act_stale` ([ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)).
 A draft the hub names to mark ready must be the `node_id` of the body, which only a merge and `ready` carry, and GitHub's answer must name the pull request of the act before it is merged.
 GitHub pins the head of a merge and an approval only: `ready`, `close` and `reopen` take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
 Then it writes the act within 60 seconds, a merge with the head pinned and a draft marked ready first, with no read before or after it (E-93).
 A lost answer is never followed by a second write.
 It answers `done` with the outcome, which it also posts beside the sealed response: `done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid` or `act_unclear`.
+
+`credential.check` with the kind `github` (`agent_runner.github.account_check`, [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) proves whose GitHub account a person connected.
+Only a central executor carries it out; any other device answers `failed` `forbidden`.
+It opens the person's `github` record, never a GitHub App's record or the operator's account, sends one `GET /user` with that token and hands the number GitHub names to the hub (`POST /v1/device/requests/{id}/github-account`).
+The number the record itself names plays no part.
+It answers `done {valid: true}`, `done {valid: false}` when GitHub refuses the token, and else `failed`; no token, number or login is logged or answered.
 
 ### 11.2 `claude.login` – setup-token relay (default)
 

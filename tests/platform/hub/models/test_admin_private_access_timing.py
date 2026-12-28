@@ -36,7 +36,12 @@ own runs it took 42.1 to 88.7 ms by the hub's measure on 3a2fc45, 43c0321 and 09
 as a violation until a CI run measures the state within the bound. This file lists nothing as a known violation, so
 such a request fails it. The cold first request of a scene that was never warmed (174dbc0, the
 client's measure, 84.3 to 202.9 ms) stays recorded in V7 of `docs/platform/hub-call-inventory.md` as a violation with
-its figures; it is not the state this test measures."""
+its figures; it is not the state this test measures.
+
+**What every test run judges.** The bound is judged only by a measuring run (ADR-3753). What eleven of these scenes
+prove about the software - the plan of the rule, where a session is placed, what its access is, how often the rule is
+read - stands in functions of its own, which a test without the mark `timing` runs as well, over the sizes of `SMALL`
+(`small`)."""
 
 from __future__ import annotations
 
@@ -44,7 +49,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -58,7 +63,7 @@ from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER, TASK_MO
 from agent_hub.http import timing
 from agent_hub.models import access, jobs
 from agent_hub.operations import placement
-from agent_hub.scheduler import load, reach, settings
+from agent_hub.scheduler import load, reach, sessionvms, settings
 from agent_hub.subscriptions import shared, verdict
 from agent_hub.urgency import store as urgency_store
 from tests.platform.hub import statement_budget
@@ -71,6 +76,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
 from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, _restart
 from tests.platform.hub.models.test_admin_private_access import _holds_key, _program_record
+from tests.platform.hub.models.test_program_limits_timing import _plan
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
@@ -98,6 +104,12 @@ NOISE = 20_000
 """Other organizations with three members each, and as many private organizations of one user each."""
 SEEDED = ("hub.org", "hub.org_member", "hub.credential", "hub.subscription_use", "hub.subscription_quota")
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+SMALL = {"TRIES": 2, "ADMIN_ORGS": 2, "RELEASED": 2, "NOISE": 2_000}
+"""The sizes above for the tests that judge no time (`small`): two calls, so that what is counted per request differs
+from what is counted once, and noise enough that a scan of the memberships would cost more than its index. The number of
+calls does not show that a device is passed over: `private_only_first` does."""
+CORES, FIRST_CORES = 16, 1024
+"""The CPU cores a device and the private-only device report in the tests of `private_only_first`."""
 BEFORE_JOB = 3
 """Requests of the series right after a restart before the job (module docstring, "The state before the job")."""
 
@@ -121,6 +133,42 @@ def bound(keys: Keys) -> Iterator[None]:
 
 
 @pytest.fixture
+def small(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scenes of the test at the sizes of `SMALL`, analyzed but not quieted, as nothing is measured; requested ahead
+    of the scene (`usefixtures`)."""
+
+    def analyzed(database: HubDatabase, *tables: str) -> None:
+        with database.admin() as admin:
+            admin.execute("ANALYZE " + ", ".join(tables))
+
+    for name, value in {**SMALL, "quiet": analyzed}.items():
+        monkeypatch.setitem(globals(), name, value)
+
+
+@pytest.fixture
+def private_only_first(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The private-only device is the one the hub's order takes for every call, so only the rule moves a session off it:
+    it reports far more cores than the others (`FIRST_CORES`; the order takes the fewest work units per core,
+    `occupancy.after`), and no session placed before counts as one whose VM the next one joins (`sessionvms.AWAIT`),
+    which would keep every later session on the first one's device. Requested ahead of the scene (`usefixtures`)."""
+    desk, first = keys.bill.meter.desk, keys.bill.scene.other_device
+    stored = desk.set_capacity
+
+    def reported(device: Actor, capacity: Mapping[str, int]) -> None:
+        stored(device, {**capacity, "cpus": FIRST_CORES if device.id == first.id else CORES})
+
+    monkeypatch.setattr(desk, "set_capacity", reported)
+    monkeypatch.setattr(sessionvms, "AWAIT", timedelta(0))
+    for device in (keys.device, first):
+        desk.online(device)
+
+
+def _within(figures: dict[str, float]) -> None:
+    """Every figure (the slowest call of its kind, in seconds) stays below `BOUND`."""
+    assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+@pytest.fixture
 def estate(keys: Keys, migrated_db: HubDatabase, bound: None) -> tuple[str, list[str], str, str]:
     """The volume (module docstring), loaded as the fixture's setup (`statement_budget.fixture_setup`): its bulk loads
     are test data, never a call of the hub."""
@@ -131,12 +179,12 @@ def estate(keys: Keys, migrated_db: HubDatabase, bound: None) -> tuple[str, list
     return found
 
 
-def _warmed(keys: Keys, records: int = ADMIN_ORGS * RELEASED) -> None:
+def _warmed(keys: Keys, records: int | None = None) -> None:
     """The signature checks of every stored record made before the first timed call, as production has them made by
     the write path and the job `subscriptions.warm_signatures` (module docstring, "Warm as production is warm"): the
     job's own work, `verdict.warm`, outside the fixture's setup, so the statement budget judges its statements as a
-    job's; at least `records` are judged."""
-    _checked(keys, records)
+    job's; at least `records` (the scene's, where none is named) are judged."""
+    _checked(keys, ADMIN_ORGS * RELEASED if records is None else records)
     _started(keys)
 
 
@@ -203,12 +251,10 @@ def _estate(keys: Keys) -> tuple[str, list[str], str, str]:
     return private, orgs, session, theirs
 
 
-def _each(call: Callable[[], object], tries: int = TRIES, before: Callable[[], object] = lambda: None) -> list[float]:
-    """The seconds of each of `tries` calls, each measured on its own (ADR-1191 section 2: every single call); `before`
-    runs ahead of each, outside the measure."""
+def _each(call: Callable[[], object]) -> list[float]:
+    """The seconds of each of `TRIES` calls, each measured on its own (ADR-1191 section 2: every single call)."""
     found = []
-    for _ in range(tries):
-        before()
+    for _ in range(TRIES):
         started = time.perf_counter()
         call()
         found.append(time.perf_counter() - started)
@@ -223,19 +269,19 @@ def _slowest(call: Callable[[], object]) -> float:
 def _hub_each(
     call: Callable[[], object],
     caplog: pytest.LogCaptureFixture,
-    tries: int = TRIES,
+    tries: int | None = None,
     before: Callable[[], object] = lambda: None,
     after: Callable[[], object] = lambda: None,
     *,
     line: re.Pattern[str] = HUB_LINE,
 ) -> list[tuple[float, float]]:
-    """`(hub, client)` seconds of each of `tries` requests, as #1942's timing test measures them: the hub's own measure
-    of the request (ADR-1191 section 2, the line `hub.request ... ms=` of `agent_hub.http.timing`: from the hand-over of
-    the request to the last byte of its answer) and the client's; `before` and `after` run around each, outside the
-    measure. Each call makes exactly one request."""
+    """`(hub, client)` seconds of each of `tries` requests (default `TRIES`), as #1942's timing test measures them: the
+    hub's own measure of the request (ADR-1191 section 2, the line `hub.request ... ms=` of `agent_hub.http.timing`:
+    from the hand-over of the request to the last byte of its answer) and the client's; `before` and `after` run around
+    each, outside the measure. Each call makes exactly one request."""
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     found = []
-    for _ in range(tries):
+    for _ in range(TRIES if tries is None else tries):
         before()
         caplog.clear()
         with unwaited():  # the client's time ends with the answer, not with the worker's placement after it
@@ -290,23 +336,27 @@ def _ms(found: list[tuple[float, float]], index: int) -> list[float]:
     return [round(item[index] * 1000, 1) for item in found]
 
 
-def _plan(keys: Keys, statement: str, params: Any) -> str:
+def _members_by_key(keys: Keys, statement: str, params: dict[str, Any]) -> None:
+    """The plan of `statement` reads `hub.org_member`, and every read has an organization or a principal in its index
+    condition: none is a sequential scan or an index read whole."""
     with keys.hub.pool.connection() as connection:
-        found = connection.execute(f"EXPLAIN {statement}", params).fetchall()
-    return "\n".join(str(row[0]) for row in found)
+        nodes = _plan(connection, statement, params)
+    reads = [node for node in nodes if node.get("Relation Name") == "org_member"]
+    assert reads, nodes
+    for node in reads:
+        # a bitmap heap scan carries the condition of its index scan as its recheck condition
+        condition = str(node.get("Index Cond") or node.get("Recheck Cond"))
+        assert ".org_id = " in condition or ".principal_id = " in condition, node
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
+def _selected(
     keys: Keys, estate: tuple[str, list[str], str, str], caplog: pytest.LogCaptureFixture
-) -> None:
+) -> dict[str, float]:
     private, orgs, session, theirs = estate
     writer = keys.bill.scene.writer
     names = {"org": private, "owner": writer.id, "device": keys.device.id, **shared.FEATURE_NAMES}
     for condition in (shared.ON_DEVICE, shared.ON_ORG_DEVICE):
-        plan = _plan(keys, shared.ADMIN_ORGS + condition, names)
-        assert "Seq Scan on org_member" not in plan, plan
+        _members_by_key(keys, shared.ADMIN_ORGS + condition, names)
     with keys.hub.pool.connection() as connection:
         assert shared.admin_orgs(connection, private, writer.id, on=True, device=keys.device.id) == sorted(orgs)
         released = shared.released_in(connection, [private, *orgs], None, kinds=shared.KINDS)
@@ -369,10 +419,24 @@ def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
         )
     )
     print(json.dumps({"admin_orgs": ADMIN_ORGS, "released": ADMIN_ORGS * RELEASED, "noise_orgs": 2 * NOISE}))
-    assert all(seconds < BOUND for seconds in figures.values()), figures
-    assert all(hub < BOUND for found in measured.values() for hub, _client in found), {
-        name: _ms(found, 0) for name, found in measured.items()
-    }
+    return {**figures, **{name: max(hub for hub, _client in found) for name, found in measured.items()}}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
+    keys: Keys, estate: tuple[str, list[str], str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`_selected` at the volume of the module docstring, each figure below `BOUND`."""
+    _within(_selected(keys, estate, caplog))
+
+
+@pytest.mark.usefixtures("small")
+def test_the_selection_of_an_admins_private_organization_scans_no_membership_and_takes_the_admins_releases(
+    keys: Keys, estate: tuple[str, list[str], str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`_selected` in every test run."""
+    _selected(keys, estate, caplog)
 
 
 def _ok(response: Any) -> None:
@@ -462,11 +526,7 @@ def test_a_new_task_of_the_private_organization_is_measured(
     assert figure < BOUND, f"POST /v1/tasks of the private organization: slowest {figure * 1000:.1f} ms (hub)"
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_a_new_task_of_the_private_organization_beside_a_private_only_device_is_measured(
-    keys: Keys, private_estate: str, caplog: pytest.LogCaptureFixture
-) -> None:
+def _new_tasks_beside(keys: Keys, private_estate: str, caplog: pytest.LogCaptureFixture) -> dict[str, float]:
     """#2397: `POST /v1/tasks` in the private organization's workgroup while the scene's other device - which acts in
     the private organization only, in none of the admin organizations - is online beside the scene's device. The
     placement judges both candidates by the one rule of the decision (`agent_hub.scheduler.reach.subscriptions`:
@@ -497,7 +557,24 @@ def test_a_new_task_of_the_private_organization_beside_a_private_only_device_is_
         f" (slowest); placed {placed}; every request hub ms {_ms(found, 0)}, client ms {_ms(found, 1)}"
     )
     assert placed == [(keys.device.id, TRIES)], placed
-    assert figure < BOUND, f"POST /v1/tasks beside a private-only device: slowest {figure * 1000:.1f} ms (hub)"
+    return {"POST /v1/tasks beside a private-only device": figure}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_new_task_of_the_private_organization_beside_a_private_only_device_is_measured(
+    keys: Keys, private_estate: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`_new_tasks_beside` at the volume of the module docstring, each figure below `BOUND`."""
+    _within(_new_tasks_beside(keys, private_estate, caplog))
+
+
+@pytest.mark.usefixtures("small", "private_only_first")
+def test_a_new_task_of_the_private_organization_passes_over_a_private_only_device(
+    keys: Keys, private_estate: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`_new_tasks_beside` in every test run."""
+    _new_tasks_beside(keys, private_estate, caplog)
 
 
 @pytest.mark.timing
@@ -705,11 +782,9 @@ def _followed_beside(
     return found, [(str(device), int(count)) for device, count in placed]
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_a_follow_up_of_the_private_organization_beside_a_private_only_device_is_measured(
+def _follow_ups_beside(
     keys: Keys, ended_tasks: list[str], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> dict[str, float]:
     """#2397 (V6 of `docs/platform/hub-call-inventory`): `POST /v1/tasks/{task}/prompts` to a task of the private
     organization whose main session stopped, while the scene's other device - which acts in the private organization
     only - is online beside the scene's device. The follow-up places its new main session (`sessions.prompts`,
@@ -733,7 +808,24 @@ def test_a_follow_up_of_the_private_organization_beside_a_private_only_device_is
     assert judged == [(both, True)] * TRIES, judged
     # the tasks' first sessions (placed with the other device offline) and their follow-ups
     assert placed == [(keys.device.id, 2 * TRIES)], placed
-    assert figure < BOUND, f"a follow-up beside a private-only device: slowest {figure * 1000:.1f} ms (hub)"
+    return {"a follow-up beside a private-only device": figure}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_follow_up_of_the_private_organization_beside_a_private_only_device_is_measured(
+    keys: Keys, ended_tasks: list[str], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_follow_ups_beside` at the volume of the module docstring, each figure below `BOUND`."""
+    _within(_follow_ups_beside(keys, ended_tasks, caplog, monkeypatch))
+
+
+@pytest.mark.usefixtures("small", "private_only_first")
+def test_a_follow_up_of_the_private_organization_passes_over_a_private_only_device(
+    keys: Keys, ended_tasks: list[str], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_follow_ups_beside` in every test run."""
+    _follow_ups_beside(keys, ended_tasks, caplog, monkeypatch)
 
 
 @pytest.fixture
@@ -755,14 +847,12 @@ def program_ended_tasks(keys: Keys, program_task_scene: tuple[str, list[str]]) -
     return scene, records, tasks
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_a_second_program_follow_up_beside_a_private_only_device_is_measured(
+def _program_follow_ups_beside(
     keys: Keys,
     program_ended_tasks: tuple[str, list[str], list[str]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
+) -> dict[str, float]:
     """#2397 (V6): the follow-up of the test before for a task pinned to the second program's subscription
     (`PROGRAM_ORGS`): its placement judges both candidates by the one rule and reads the records of the private
     organization and of the organizations served (`reach._records`, `shared.admin_records` bound and fail closed) once
@@ -791,7 +881,31 @@ def test_a_second_program_follow_up_beside_a_private_only_device_is_measured(
     assert len(further) == TRIES, further
     assert all(further), further
     assert placed == [(keys.device.id, 2 * TRIES)], placed
-    assert figure < BOUND, f"a second program's follow-up, {scene}: slowest {figure * 1000:.1f} ms (hub)"
+    return {f"a second program's follow-up, {scene}": figure}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_second_program_follow_up_beside_a_private_only_device_is_measured(
+    keys: Keys,
+    program_ended_tasks: tuple[str, list[str], list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_program_follow_ups_beside` at the volume of the module docstring, each figure below `BOUND`."""
+    _within(_program_follow_ups_beside(keys, program_ended_tasks, caplog, monkeypatch))
+
+
+@pytest.mark.parametrize("program_task_scene", [(3, "last")], indirect=True, ids=["3-orgs-last-free"])
+@pytest.mark.usefixtures("small", "private_only_first")
+def test_a_second_program_follow_up_passes_over_a_private_only_device(
+    keys: Keys,
+    program_ended_tasks: tuple[str, list[str], list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_program_follow_ups_beside` in every test run."""
+    _program_follow_ups_beside(keys, program_ended_tasks, caplog, monkeypatch)
 
 
 VOLUME = ((shared.ADMIN_PRIVATE_LIMIT - 1, "just-below"), (shared.ADMIN_PRIVATE_LIMIT + 1, "just-above"))
@@ -1065,11 +1179,9 @@ def _each_ordered(keys: Keys, records: list[str]) -> Callable[[], object]:
     return check
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_a_second_program_task_of_the_private_organization_is_measured(
+def _program_tasks(
     keys: Keys, program_task_scene: tuple[str, list[str]], caplog: pytest.LogCaptureFixture
-) -> None:
+) -> dict[str, float]:
     """`POST /v1/tasks` of a task of the private organization pinned to the second program's subscription (its
     workgroup's default), the request that carries the extended decision (ADR-1907, "The organization's own
     subscription of the second program"): its
@@ -1098,7 +1210,25 @@ def test_a_second_program_task_of_the_private_organization_is_measured(
         f" hub {figure * 1000:.1f} ms (slowest); every request hub ms {_ms(found, 0)}, client ms {_ms(found, 1)}"
     )
     assert set(combinations) == {("openai", "subscription")}
-    assert figure < BOUND, f"POST /v1/tasks, second program, {scene}: slowest {figure * 1000:.1f} ms (hub)"
+    return {f"POST /v1/tasks, second program, {scene}": figure}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_second_program_task_of_the_private_organization_is_measured(
+    keys: Keys, program_task_scene: tuple[str, list[str]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`_program_tasks` at the volume of the module docstring, each figure below `BOUND`."""
+    _within(_program_tasks(keys, program_task_scene, caplog))
+
+
+@pytest.mark.parametrize("program_task_scene", [(3, "last")], indirect=True, ids=["3-orgs-last-free"])
+@pytest.mark.usefixtures("small")
+def test_a_second_program_task_of_the_private_organization_is_ordered_the_free_record(
+    keys: Keys, program_task_scene: tuple[str, list[str]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`_program_tasks` in every test run."""
+    _program_tasks(keys, program_task_scene, caplog)
 
 
 REVIEW_ORGS = ((3, "all", "limits"), (3, "last", "limits"), (20, "last", "limits"), (20, "last", "readings"))
@@ -1192,14 +1322,12 @@ def review_scene(
     return scene, parent, records if free == "all" else records[-1:]
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_a_preferred_reviewer_of_the_private_organization_is_measured(
+def _reviewers(
     keys: Keys,
     review_scene: tuple[str, str, list[str]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
+) -> dict[str, float]:
     """`POST /v1/device/operations` with a Review 2 `subagent.request` for the preferred model of the second program
     (ADR-1882 decision 4) of a task of the private organization, which holds no record of its own (V33): the
     registration's reviewer decision (`review_child._access`) walks the admin organizations' records in the access
@@ -1251,7 +1379,36 @@ def test_a_preferred_reviewer_of_the_private_organization_is_measured(
         children,
     )
     assert ordered == [(access.SHARED, True, TRIES)], ordered
-    assert figure < BOUND, f"subagent.request, preferred reviewer, {scene}: slowest {figure * 1000:.1f} ms (hub)"
+    return {f"subagent.request, preferred reviewer, {scene}": figure}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_preferred_reviewer_of_the_private_organization_is_measured(
+    keys: Keys,
+    review_scene: tuple[str, str, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_reviewers` at the volume of the module docstring, each figure below `BOUND`."""
+    _within(_reviewers(keys, review_scene, caplog, monkeypatch))
+
+
+@pytest.mark.parametrize(
+    "review_scene",
+    [(3, "last", "limits"), (3, "last", "readings")],
+    indirect=True,
+    ids=["3-orgs-last-free-by-limits", "3-orgs-last-free-by-readings"],
+)
+@pytest.mark.usefixtures("small")
+def test_a_preferred_reviewer_of_the_private_organization_takes_the_free_record_without_a_fallback(
+    keys: Keys,
+    review_scene: tuple[str, str, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_reviewers` in every test run, with the earlier records used up by stored limits and by their readings alone."""
+    _reviewers(keys, review_scene, caplog, monkeypatch)
 
 
 @dataclass(frozen=True)
@@ -1384,14 +1541,12 @@ def model_tasks(keys: Keys, trio_estate: Trio) -> tuple[Trio, list[str]]:
     return trio, [task for task, _ in started]
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_a_model_choice_of_the_private_organization_beside_a_private_only_device_is_measured(
+def _model_choices_beside(
     keys: Keys,
     model_tasks: tuple[Trio, list[str]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
+) -> dict[str, float]:
     """#2397 (V25): `PUT /v1/tasks/{task}/model` of a task of the private organization whose main session waits to start
     on a device without `task.model` (`agent_hub.models.choice.replace_outdated`): the hub ends that start and places
     its successor for the task's model (`load.decide` with `model`, `load.choose_reaching`, `load._reached`). With the
@@ -1418,7 +1573,30 @@ def test_a_model_choice_of_the_private_organization_beside_a_private_only_device
     assert len(judged) == TRIES, judged
     assert _beside_each(trio, judged, exactly=True), judged
     assert placed == [(trio.serving.id, TRIES)], placed
-    assert figure < BOUND, f"PUT /v1/tasks/{{task}}/model beside a private-only device: slowest {figure * 1000:.1f} ms"
+    return {"PUT /v1/tasks/{task}/model beside a private-only device": figure}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_model_choice_of_the_private_organization_beside_a_private_only_device_is_measured(
+    keys: Keys,
+    model_tasks: tuple[Trio, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_model_choices_beside` at the volume of the module docstring, each figure below `BOUND`."""
+    _within(_model_choices_beside(keys, model_tasks, caplog, monkeypatch))
+
+
+@pytest.mark.usefixtures("small", "private_only_first")
+def test_the_successor_after_a_model_choice_passes_over_a_private_only_device(
+    keys: Keys,
+    model_tasks: tuple[Trio, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_model_choices_beside` in every test run."""
+    _model_choices_beside(keys, model_tasks, caplog, monkeypatch)
 
 
 RELEASE_ASKED = (
@@ -1480,14 +1658,12 @@ def _pushed_each(
     return _hub_each(pushed, caplog, len(started))
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_the_outbox_transitions_of_the_private_organization_beside_a_private_only_device_are_measured(
+def _transitions_beside(
     keys: Keys,
     outbox_tasks: tuple[Trio, dict[str, list[tuple[str, str]]]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
+) -> dict[str, float]:
     """#2397 (V2): the runner's session transitions through `POST /v1/device/outbox` that place a session of the
     private organization inside the request (`OUTBOX_SERIES`): `failed` `capacity_exhausted` of a waiting start
     (`retry.start`, `load.decide`), `failed` `device_shutdown` of an interrupted session (`transitions._continue`,
@@ -1527,9 +1703,30 @@ def test_the_outbox_transitions_of_the_private_organization_beside_a_private_onl
         assert _beside_each(trio, readings[name], exactly=False), (name, readings[name])
         assert sum(count for _, count in placed[name]) == TRIES, (name, placed[name])
         assert trio.private_only.id not in dict(placed[name]), (name, placed[name])
-    assert all(hub < BOUND for found in measured.values() for hub, _client in found), {
-        name: _ms(found, 0) for name, found in measured.items()
-    }
+    return {name: max(hub for hub, _client in found) for name, found in measured.items()}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_outbox_transitions_of_the_private_organization_beside_a_private_only_device_are_measured(
+    keys: Keys,
+    outbox_tasks: tuple[Trio, dict[str, list[tuple[str, str]]]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_transitions_beside` at the volume of the module docstring, each figure below `BOUND`."""
+    _within(_transitions_beside(keys, outbox_tasks, caplog, monkeypatch))
+
+
+@pytest.mark.usefixtures("small", "private_only_first")
+def test_the_successor_after_an_outbox_transition_passes_over_a_private_only_device(
+    keys: Keys,
+    outbox_tasks: tuple[Trio, dict[str, list[tuple[str, str]]]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_transitions_beside` in every test run."""
+    _transitions_beside(keys, outbox_tasks, caplog, monkeypatch)
 
 
 @pytest.fixture
@@ -1551,14 +1748,12 @@ def released_tasks(keys: Keys, trio_estate: Trio) -> tuple[Trio, list[str]]:
     return trio, [task for task, _ in started]
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_a_follow_up_after_a_move_of_the_private_organization_beside_a_private_only_device_is_measured(
+def _follow_ups_after_a_move(
     keys: Keys,
     released_tasks: tuple[Trio, list[str]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
+) -> dict[str, float]:
     """#2397 (V6): `POST /v1/tasks/{task}/prompts` to a task whose main session a move released and ended without a next
     session: the request computes the room of the move before its locks (`prompts.task_move_plan`, `room.plan`,
     `load.elsewhere`, `load.with_reach`: every usable candidate but the source judged) and places the new main session
@@ -1587,7 +1782,30 @@ def test_a_follow_up_after_a_move_of_the_private_organization_beside_a_private_o
     assert _beside_each(trio, judged, exactly=False), judged
     assert sum(count for _, count in placed) == TRIES, placed
     assert trio.private_only.id not in dict(placed), placed
-    assert figure < BOUND, f"a follow-up after a move beside a private-only device: slowest {figure * 1000:.1f} ms"
+    return {"a follow-up after a move beside a private-only device": figure}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_follow_up_after_a_move_of_the_private_organization_beside_a_private_only_device_is_measured(
+    keys: Keys,
+    released_tasks: tuple[Trio, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_follow_ups_after_a_move` at the volume of the module docstring, each figure below `BOUND`."""
+    _within(_follow_ups_after_a_move(keys, released_tasks, caplog, monkeypatch))
+
+
+@pytest.mark.usefixtures("small", "private_only_first")
+def test_a_follow_up_after_a_move_passes_over_a_private_only_device(
+    keys: Keys,
+    released_tasks: tuple[Trio, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_follow_ups_after_a_move` in every test run."""
+    _follow_ups_after_a_move(keys, released_tasks, caplog, monkeypatch)
 
 
 @pytest.fixture
@@ -1617,14 +1835,12 @@ def start_sessions(keys: Keys, trio_estate: Trio) -> tuple[Trio, list[str]]:
     return trio, sessions
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_a_work_start_of_the_private_organization_beside_a_private_only_device_is_measured(
+def _work_starts_beside(
     keys: Keys,
     start_sessions: tuple[Trio, list[str]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
+) -> dict[str, float]:
     """#2397 (V23): `POST /v1/device/work-start` of a main session of the private organization whose device has no disk
     for the start while other devices have it: the admission weighs a move (`capacity.starts._move`) and computes its
     plan (`room.plan`, `load.elsewhere`, `load.with_reach`), which judges every usable candidate but the source - the
@@ -1652,7 +1868,30 @@ def test_a_work_start_of_the_private_organization_beside_a_private_only_device_i
     )
     assert len(judged) == TRIES, judged
     assert _beside_each(trio, judged, exactly=True), judged
-    assert figure < BOUND, f"POST /v1/device/work-start beside a private-only device: slowest {figure * 1000:.1f} ms"
+    return {"POST /v1/device/work-start beside a private-only device": figure}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_work_start_of_the_private_organization_beside_a_private_only_device_is_measured(
+    keys: Keys,
+    start_sessions: tuple[Trio, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_work_starts_beside` at the volume of the module docstring, each figure below `BOUND`."""
+    _within(_work_starts_beside(keys, start_sessions, caplog, monkeypatch))
+
+
+@pytest.mark.usefixtures("small")
+def test_a_work_start_judges_the_devices_beside_the_source_by_the_rule_once(
+    keys: Keys,
+    start_sessions: tuple[Trio, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_work_starts_beside` in every test run."""
+    _work_starts_beside(keys, start_sessions, caplog, monkeypatch)
 
 
 @pytest.fixture
@@ -1663,11 +1902,7 @@ def placed_task(keys: Keys, trio_estate: Trio) -> tuple[Trio, str]:
     return trio_estate, task
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_the_placement_forms_of_the_private_organization_beside_a_private_only_device_are_measured(
-    keys: Keys, placed_task: tuple[Trio, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _placement_forms(keys: Keys, placed_task: tuple[Trio, str], monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
     """#2397: the two forms of the placement of a new session of the private organization, each call timed on its own
     around the hub's function at the volume bound of 180 candidates, with all three devices online: `load.decide` (its
     candidates the source, the serving and the private-only device; `load.choose_reaching` judges by the one rule once)
@@ -1705,4 +1940,21 @@ def test_the_placement_forms_of_the_private_organization_beside_a_private_only_d
     assert _beside_each(trio, decide_readings, exactly=False), decide_readings
     assert len(judged) == TRIES, judged
     assert _beside_each(trio, judged, exactly=True), judged
-    assert all(seconds < BOUND for found in figures.values() for seconds in found), figures
+    return {name: max(found) for name, found in figures.items()}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_placement_forms_of_the_private_organization_beside_a_private_only_device_are_measured(
+    keys: Keys, placed_task: tuple[Trio, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_placement_forms` at the volume of the module docstring, each figure below `BOUND`."""
+    _within(_placement_forms(keys, placed_task, monkeypatch))
+
+
+@pytest.mark.usefixtures("small")
+def test_both_placement_forms_judge_the_private_only_device_by_the_rule_once(
+    keys: Keys, placed_task: tuple[Trio, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_placement_forms` in every test run."""
+    _placement_forms(keys, placed_task, monkeypatch)
