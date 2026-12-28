@@ -460,7 +460,8 @@ Amended by pull request #3390: every session type runs on both programs, so the 
   A request for it takes only the access kind `subscription` (`400 request_invalid` at `/access_kind`).
   The access kind of a pin decides nothing for it: on neither program does it run on an API key, and which of the organization's subscriptions serves it is decided by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2.
   A request that names no combination takes the default of its workgroup when that is a subscription of the first or the second program, else the program of the model it names.
-  Without either, the hub compares the subscriptions of both programs in the organizations of its owner by one rule for both (`agent_hub.agents.hosted_choice`): the free one with the highest selection figure wins, and while none is free the one released first; a tie goes to the first program.
+  Without either, the hub compares the subscriptions of both programs in the organizations of its owner by one rule for both (`agent_hub.agents.hosted_choice`): the free one with the highest selection figure wins, and while none is free the one released first.
+  A tie favours no program: it goes to the subscription with the fewest placements, then to the smallest ID of the record.
   The second program chosen like this is pinned; the first one needs no pin, because a hosted orchestrator without one walks the subscriptions of the first program.
 - **Devices.**
   A window and a hosted orchestrator of the second program go only to a device whose runner announced `program.sessions`; without one the session waits with `combination_unavailable` (`device_runtime`), as it does without the program's runtime.
