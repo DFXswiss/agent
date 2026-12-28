@@ -2931,7 +2931,7 @@ The backup exports none of them: a restored hub projects its audit again.
     partial index `subscription_need_incomplete` on the rows with the cause `login_incomplete`
   - Notes: what a subscription (a further one or the primary record, of either agent program) needs before it can be measured again, as the measuring device reports it (`quota.need`, SUB-NEED, hub migration 0052, 05-runner.md §10.6a): `since` stays while the row exists, a newer reading without need removes it, it never expires; a new `blocker` notifies the owner (`subscription.attention`)
   - ADR-1892 §6e: a record with `login_incomplete` for its stored version is no subscription: it is in no list from the report on, notifies nobody, and the job `subscriptions.unfinished` removes the record once that version is 30 minutes old by the hub's time (`agent_hub.subscriptions.unfinished.LOGIN`).
-    The row is written only by a report later than the record's `updated_at` and newer than every reading that worked; the job needs `fetched_at` more than 120 s after `updated_at`.
+    The row is written only by a report later than the record's `updated_at` and newer than every reading that worked, and never for a record whose ID was removed before (`row_history`); the job needs `fetched_at` more than 120 s after `updated_at`.
   - ADR-1892 §6f: `unreadable` is the hub's own cause, with the blocker `manual`, for a reading the provider refused without a need of the device; `since` is the first refusal, and the first reading that works ends the row.
 - Table: `renewal_claim`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `device_id`) PK, `version`, `claimed_at`

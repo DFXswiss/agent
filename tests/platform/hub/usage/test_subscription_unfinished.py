@@ -5,6 +5,8 @@ of every list at once; the job `subscriptions.unfinished` removes the first, the
 from __future__ import annotations
 
 import secrets
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -193,17 +195,86 @@ class Held:
 def test_a_late_report_about_a_removed_record_never_removes_the_login_stored_again(
     meter: Meter, which: tuple[str, bool | None], ahead: int
 ) -> None:
-    """The ID and the version are those of the record before; `ahead`: the seconds the device's clock runs ahead. What
-    really never completed goes with the device's next report."""
+    """The ID and the version are those of the record before; `ahead`: the seconds the device's clock runs ahead. Nor
+    does any later report: a runner that started again may still judge its copy of the record before."""
     held = Held(meter, which)
     late = meter.time(ahead)
     held.again()
     held.report(late)
-    assert held.needs() == (1 if ahead > 2 else 0)
     held.waited()
-    assert held.removed() == 0
+    assert (held.needs(), held.removed()) == (0, 0)
     held.report(meter.time(ahead))
-    assert (held.needs(), held.removed()) == (1, 1)
+    assert (held.needs(), held.removed()) == (0, 0)
+
+
+@EVERY
+def test_a_measurement_from_before_a_record_was_stored_again_says_nothing_about_it(
+    meter: Meter, which: tuple[str, bool | None]
+) -> None:
+    held = Held(meter, which)
+    late = meter.time()
+    held.again()
+    for at, kept in ((late, []), (meter.time(), [("unreachable",)])):
+        held.push({"failure": "unreachable", "fetched_at": at})
+        assert meter.rows("SELECT cause FROM hub.subscription_failure") == kept
+
+
+@EVERY
+@pytest.mark.parametrize("about", ["unfinished", "former"])
+def test_no_record_is_removed_while_a_report_about_it_is_being_kept(
+    meter: Meter, which: tuple[str, bool | None], about: str
+) -> None:
+    """Else the report would be kept for the login stored again in between (`need.COUNTS`, `outcomes.STORED`)."""
+    held = Held(meter, which)
+    owner, record, at = UUID(held.owner), UUID(held.record), meter.hub.clock() + timedelta(seconds=1)
+    with meter.hub.pool.connection() as keeping, keeping.transaction():
+        if about == "unfinished":
+            assert need.counts(keeping, owner=owner, subscription=record, version=1, fetched_at=at, now=at)
+        else:
+            assert not outcomes.of_former(keeping, owner=owner, kind=held.kind, record=record, at=at)
+        with (
+            pytest.raises(psycopg.errors.LockNotAvailable),
+            meter.hub.pool.connection() as removing,
+            removing.transaction(),
+        ):
+            removing.execute("SET LOCAL lock_timeout = '200ms'")
+            removing.execute("DELETE FROM hub.credential WHERE id = %s", (record,))
+
+
+def _waits_on_a_lock(meter: Meter) -> None:
+    """Wait until a statement about a credential record waits on a lock; each look is a transaction of its own, since
+    the activity a transaction reads is a snapshot."""
+    waiting = (
+        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        " AND query LIKE '%hub.credential%'"
+    )
+    deadline = time.monotonic() + 10
+    while True:
+        with meter.hub.pool.connection() as watch:
+            if watch.execute(waiting).fetchone() is not None:
+                return
+        assert time.monotonic() < deadline, "the job never waited for the reading"
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize("which", [SHARED, SECOND, ORGANIZATION])
+def test_the_job_waits_for_a_reading_that_is_being_stored(meter: Meter, which: tuple[str, bool | None]) -> None:
+    """Without its own lock (`unfinished.LOCK`) it would judge without the reading and then remove the record."""
+    held = Held(meter, which)
+    held.waited()
+    held.report(meter.time())
+    held.unread()  # what the hub keeps of the refused reading itself
+    with ThreadPoolExecutor(max_workers=1) as pool, meter.hub.pool.connection() as storing:
+        with storing.transaction():
+            storing.execute(
+                "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
+                " device_id) VALUES (%s, %s, '[]', false, %s, %s)",
+                (held.record, held.owner, meter.time(), meter.low.id),
+            )
+            job = pool.submit(remove, meter.hub.app.state.hub)
+            _waits_on_a_lock(meter)
+        assert job.result(timeout=30) == 0
+    assert _stored(meter, held.record)
 
 
 @EVERY

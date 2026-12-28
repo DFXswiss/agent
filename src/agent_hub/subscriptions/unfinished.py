@@ -8,7 +8,8 @@ The hub opens no record, so the device that measures its owner says what it is (
   the stored version is `LOGIN` old by the hub's own time, the job `subscriptions.unfinished` removes the record
   (`remove`), with the audit row of every removal of a record (`credential.delete`, the hub as actor). The report names
   the version of the record the device opened and counts for that version alone: a login stored meanwhile stays. One
-  stored again under the same ID and version stays as well: the job checks under its lock again what the hub checked
+  stored again under the same ID and version stays as well, whatever a device reports: a runner that did not read the
+  record again judges its copy of the one before. The job checks under its lock again what the hub checked
   when the report came (`need.standing`), and removes the record only on a report more than `need.SKEW` later than its
   last write, so that no clock of a device makes an older report look newer than the record. The device repeats its
   report (`agent_runner.quota.need.REPEAT_S`), so a login that really never completed gets such a one.

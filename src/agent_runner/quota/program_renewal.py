@@ -575,10 +575,12 @@ class ProgramRenewer(OwnLogins):
             if wanted is None and found.token and not settled and self._reads(owner, record_id):
                 continue  # only a settled reading of this version withdraws a need
             if wanted is not None and wanted.cause == need.LOGIN_INCOMPLETE:
-                anew = await need.reread(self.context, record) if record.version == version else None
-                if anew is None or not anew.empty:
-                    if anew is not None:
-                        self.facts[record_id] = (version, anew)
+                anew = await need.reread(self.context, record, now) if record.version == version else None
+                if anew is None:
+                    continue
+                if not anew[1].empty:  # another login under the same ID and version: judged at the next tick
+                    self.items[record_id], self.facts[record_id] = anew[0], (version, anew[1])
+                    self.mailboxes.pop(record_id, None)
                     continue
             item: dict[str, Any] = {"owner_id": owner, "subscription_id": record_id, "unavailable": True}
             item["fetched_at"] = time_text(now)

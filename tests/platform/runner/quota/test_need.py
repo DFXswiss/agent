@@ -990,6 +990,76 @@ def test_a_record_the_hub_does_not_answer_for_is_told_with_the_next_tick(store_d
     run(store_dsn, body)
 
 
+OUTCOMES = {**DESIRED, "subscriptions": {"api": need.API, "addresses": True, "outcomes": True}}
+
+
+@pytest.mark.parametrize("primary", [False, True])
+def test_a_login_stored_again_under_the_same_version_is_read_in_the_round_that_finds_it(
+    store_dsn: str, primary: bool
+) -> None:
+    """And never reported as a record without a login, which only the one before was."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(EMPTY, owner=ALICE, primary=primary)
+        polls: FurtherPoller | SubscriptionPoller = poller(env, double, Logins())
+        if primary:
+            await cache.fetch(env.context, ALICE, records.KIND)
+            polls = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
+        await polls.tick(OUTCOMES, NOW)
+        before = await quota_items(env)
+        assert [item.get("failure") for item in before] == [None, "no_login"]
+        assert needs(before[:1]) == [("unavailable", INCOMPLETE)]
+        hub.add(login_token(NOW + 86_400 * 9), owner=ALICE, primary=primary, record_id=record)
+        await polls.tick(OUTCOMES, NOW + POLL_S)
+        [read] = (await quota_items(env))[2:]
+        assert (needs([read]), read["fetched_at"]) == ([("windows", None)], time_text(NOW + POLL_S))
+        await polls.tick(OUTCOMES, NOW + POLL_S + 30)  # and then with its round
+        assert (len(await quota_items(env)), usage_reads(double)) == (3, 1)
+
+    run(store_dsn, body)
+
+
+def test_a_wait_the_endpoint_demanded_holds_for_the_login_stored_again(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(EMPTY, owner=ALICE)
+        polls = poller(env, double, Logins())
+        polls.limited[record] = NOW + 60
+        hub.served[record].record = make_record(login_token(NOW + 86_400), owner=ALICE, record_id=record)
+        item = polls.stored_again(hub_item(hub, record), need.facts(login_token(NOW + 86_400)))
+        polls.desired = OUTCOMES
+        assert await records.sync_owner(env.context, ALICE)
+        await polls.due(item, NOW + 59)
+        assert usage_reads(double) == 0
+        await polls.due(item, NOW + 60)
+        assert usage_reads(double) == 1
+
+    run(store_dsn, body)
+
+
+def test_a_record_the_hub_refuses_is_read_again_with_a_growing_wait(store_dsn: str) -> None:
+    """Not with every tick: each try asks the hub, and a record this device refuses leaves an audit row."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(EMPTY, owner=ALICE)
+        assert await records.sync_owner(env.context, ALICE)
+        polls = poller(env, double, Logins())
+        polls.desired = ADDRESSES
+        hub.refusals[record] = (403, {"error": "forbidden"})
+        tried = []
+        for at in range(0, 3000, 30):
+            before = len(hub.asked)
+            await polls.attend(hub_item(hub, record), NOW + at)
+            tried += [at] * (len(hub.asked) - before)
+        assert tried == [0, 30, 90, 210, 450, 1350, 2250]
+        # another version is another record: nothing holds its first read back
+        hub.add(EMPTY, owner=ALICE, version=2, record_id=record)
+        before = len(hub.asked)
+        assert await need.reread(env.context, hub_item(hub, record), NOW + 3000) is None
+        assert len(hub.asked) == before + 1
+
+    run(store_dsn, body)
+
+
 def test_a_primary_login_stored_again_under_the_same_version_is_never_reported_unfinished(store_dsn: str) -> None:
     async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
         kind = "claude_subscription"

@@ -20,7 +20,7 @@ from agent_hub.subscriptions import hours, outcomes, store, summary
 from agent_hub.subscriptions.shared import usable_by
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.usage.support import Meter, window
+from tests.platform.hub.usage.support import PROGRAMS, Meter, window
 
 CLAUDE, PROGRAM = "claude_subscription", "openai_subscription"
 
@@ -81,6 +81,36 @@ def test_a_record_is_listed_only_with_an_outcome(meter: Meter) -> None:
         failed: (True, {"cause": "unreachable", "at": at}),
     }
     assert _pending(meter, own, read, failed) == set()
+
+
+@pytest.mark.parametrize("gone", ["removed", "moved"])
+@pytest.mark.parametrize("late", ["windows", "unavailable", "failure"])
+@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
+def test_a_measurement_of_the_record_before_says_nothing_about_the_new_one(
+    meter: Meter, kind: str, family: str | None, late: str, gone: str
+) -> None:
+    """The report names no record and waited in the outbox of its device while the owner removed that record, or moved
+    it to another owner, and logged in again."""
+    writer = meter.scene.writer
+    former, before = _record(meter, writer, kind, primary=True), meter.time()
+    said: dict[str, Any] = {
+        "windows": {"windows": [window("seven_day", 12)]},
+        "unavailable": {"unavailable": True},
+        "failure": {"failure": "unreachable"},
+    }[late]
+    body = {"owner_id": writer.id, **({} if family is None else {"family": family}), **said}
+    meter.hub.clock.advance(1)
+    if gone == "removed":
+        meter.execute("DELETE FROM hub.credential WHERE id = %s", former)
+    else:
+        meter.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", meter.scene.reader.id, former)
+    meter.hub.clock.advance(1)
+    record = _record(meter, writer, kind, primary=True)
+    assert meter.status("quota", {**body, "fetched_at": before}, meter.low) == ("ok", None)
+    assert _pending(meter, record) == {record}
+    assert meter.rows("SELECT 1 FROM hub.subscription_need") == []
+    assert meter.status("quota", {**body, "fetched_at": meter.time()}, meter.low) == ("ok", None)
+    assert _pending(meter, record) == set()
 
 
 def test_the_reading_ends_a_failure_and_a_later_failure_stands_beside_the_reading(meter: Meter) -> None:

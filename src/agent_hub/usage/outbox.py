@@ -80,6 +80,10 @@ With `failure` (ADR-1892 section 6d; only from a runner told `subscriptions.outc
 its cause is kept for the record (`agent_hub.subscriptions.outcomes.fail`) and nothing else of the item's owner changes;
 the next reading, or `unavailable: true`, ends it.
 
+A report of a measurement from before the stored record was created changes nothing at all when there was a record
+before it (`agent_hub.subscriptions.outcomes.of_former`; ADR-1892 section 6d): a reading, a refusal or a failure that
+waited in a device's outbox is about that one. It is acknowledged like an item the hub ignores.
+
 Either form may carry `need` (2026-12-01, 05-runner.md section 10.6a): what the subscription - the further one, or the
 owner's primary record - needs before it can be measured again. It is kept, or a report without it clears it
 (`agent_hub.subscriptions.need.store`; a new blocker notifies the owner after the commit); a refused reading without one
@@ -105,7 +109,6 @@ from agent_hub.costs.periods import hour_of
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
-from agent_hub.subscription_kinds import BY_FAMILY
 from agent_hub.subscriptions import accounts, history, need, outcomes
 from agent_hub.subscriptions.outcomes import INCOMPLETE
 from agent_hub.subscriptions.reported import kind_of
@@ -396,12 +399,16 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         return
     fetched = moment(body.fetched_at)
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
-    if not _counts(item, body, subscription, fetched) or _gave_none(item, body, subscription, fetched):
+    owner, kind = UUID(body.owner_id), kind_of(body.family)
+    if (
+        outcomes.of_former(item.connection, owner=owner, kind=kind, record=subscription, at=fetched)
+        or not _counts(item, body, subscription, fetched)
+        or _gave_none(item, body, subscription, fetched)
+    ):
         return  # the stored reading, limit and need stay as they are
     if body.family is not None:
         if body.account_ref is not None:
-            kind = BY_FAMILY[body.family].kind
-            accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched, kind=kind)
+            accounts.measured(item.connection, owner, subscription, body.account_ref, fetched, kind=kind)
         _program_reading(item, body, body.family, subscription)
         return
     if body.account_ref is not None:

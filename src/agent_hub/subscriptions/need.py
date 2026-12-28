@@ -24,6 +24,8 @@ device that renews them, in an item of its own beside their readings:
   nothing (`counts`) without the ID of its record, about another version than the stored one, when it is not later than
   the last write of the record, when a reading of the record that worked is as new, or when it is stamped more than
   `SKEW` in the hub's future: it may be about a record its owner removed and stored again since, with the same version.
+  About a record whose ID was removed before (`outcomes.REMOVED`) it never changes anything, whatever its time: a
+  runner may still judge its copy of the record before, and nothing in the report tells the two apart.
 - a record from before without an address that needs a person leaves every list, whatever its need was before. Its owner
   is told so once (`unlisted`, the job `subscriptions.addresses`), also when an older notification named the same
   blocker.
@@ -46,7 +48,7 @@ from agent_hub.auth.gate import TIME_WINDOW_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
-from agent_hub.subscriptions.outcomes import ADDRESS_UNKNOWN, INCOMPLETE, UNSHOWN
+from agent_hub.subscriptions.outcomes import ADDRESS_UNKNOWN, INCOMPLETE, REMOVED, UNSHOWN
 from agent_hub.subscriptions.reported import KEPT_BY_OWNER, kind_of
 
 Connection = psycopg.Connection[Any]
@@ -93,9 +95,9 @@ SKEW = timedelta(seconds=TIME_WINDOW_SECONDS)
 
 def standing(at: str) -> str:
     """Over a record `c`: a `login_incomplete` report of the time `at`, an SQL expression, is not from the hub's future
-    (the parameter `latest`), and no reading of the record that worked is as new."""
+    (the parameter `latest`), no reading of the record that worked is as new, and no record of its ID was removed."""
     return (
-        f"{at} <= %(latest)s AND NOT EXISTS (SELECT 1 FROM hub.subscription_quota q"
+        f"{at} <= %(latest)s AND NOT {REMOVED} AND NOT EXISTS (SELECT 1 FROM hub.subscription_quota q"
         f" WHERE q.credential_id = c.id AND NOT q.unreadable AND q.fetched_at >= {at})"
         f" AND NOT ({KEPT_BY_OWNER} AND EXISTS (SELECT 1 FROM hub.quota_snapshot s"
         f" WHERE s.owner_id = c.owner_id AND s.fetched_at >= {at}))"

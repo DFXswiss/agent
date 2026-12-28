@@ -356,6 +356,9 @@ It holds for both agent programs and for every record of an owner alike, in ever
 - A failure never hides a reading: a record that has one keeps showing it with its time, the failure of a later measurement stands beside it, and the next reading ends the failure.
   The state and every count stay by the reading.
 - The reading of a person's own record of the first program is kept with its owner, so a new record deletes what the one before left there: neither its reading nor its refusal is an outcome of the new one (`outcomes.forget`).
+- A reading, a refusal or a failure from before the stored record was created changes nothing when there was a record before it (`outcomes.of_former`): it waited in a device's outbox and is about that one.
+  This holds for both programs, for a report that names no record and for one about a record stored again under the same ID.
+  A first record has none before it, so a device whose clock runs behind never loses its first reading.
 - A reading that ends a failure while a list is read leaves no row with neither: the failures are read before the readings, and a row without both is left out.
 - Rejected: a login that completes only with the first reading.
   It would hold the request of the login on the provider's answer, a failed measurement would fail a login that worked, and records that come by a transfer or an upload have no login that could wait.
@@ -417,6 +420,10 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
 - An owner may remove a record and store a login under the same ID and version again, so a late report may be about the record before.
   A report changes nothing (`agent_hub.subscriptions.need.counts`) when it is not later than the last write of the record, not newer than a reading that worked, or stamped more than 120 s in the hub's future.
   The job checks that again under its lock and also needs a report more than 120 s later than the last write.
+  A report about a record whose ID was removed before changes nothing whatever its time, by the history row every removal leaves: a runner that does not read the record again before each report may judge its copy of the one before, also after a restart.
+  A login that never completes under such an ID is therefore never removed by the platform; it stays listed as a record without a login until its owner logs it in or removes it.
+- A device that finds such a login in place of the record it judged reads its quota in the same round and reports no missing login for it.
+  A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s, since each try of a refused record leaves an audit row.
   120 s is the most a device's clock is off, since the hub refuses its requests beyond that (`agent_hub.auth.gate`), so no clock makes an old report remove a new login.
 - The job `subscriptions.addresses` logs the ID of each record that still has no address and their count, never an address.
 
