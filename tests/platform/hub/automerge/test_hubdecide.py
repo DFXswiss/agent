@@ -7,29 +7,34 @@ finished pull request waited for the next tick of a device of its task (two minu
 
 from __future__ import annotations
 
+import itertools
 import logging
 import threading
 import time
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import hubdecide, hubfacts, jobs, store
+from agent_hub.automerge import hubdecide, hubfacts, jobs, selfmerge, store
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.merging import policy
 from agent_hub.operations import readying
-from tests.platform.hub.automerge.support import NUMBER, kept_facts
+from tests.platform.hub.automerge.support import NUMBER, by_admin, kept_facts
 from tests.platform.hub.automerge.test_decision import facts, full, merge_item, ready, setting, switch
 from tests.platform.hub.automerge.test_executor_handover import core_repo, kept, request_of
+from tests.platform.hub.automerge.test_hubdecide_timing import FINISHED
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import BUILT, Scene, built
 from tests.platform.hub.automerge.test_merge_orders import UNCLASSED, order, owner
 from tests.platform.hub.automerge.test_opt_out_per_pull import other_link
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import item, report
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.tasks.support import audit_rows
 
 
@@ -502,3 +507,126 @@ def test_the_memory_of_decisions_without_an_order_is_bounded(monkeypatch: pytest
     # an entry ends with its time: `_left_alone` drops it
     assert hubdecide._left_alone(stamp + timedelta(seconds=hubdecide.TRIED_SECONDS)) == []
     assert hubdecide.TRIED == {}
+
+
+REPOS, PULLS = 50, 50
+"""The open pull requests of `many_pulls`: few enough to seed in a moment, enough that the planner prefers an index."""
+MANY = f"""
+INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, open_issues, reader, reconcile_seconds)
+SELECT {V7}, %(org)s, 'dfxswiss/repo-' || r, %(now)s, %(now)s, 0, 'ok', 60 FROM generate_series(1, {REPOS}) r;
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
+  created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release, read_at, written_by)
+SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author', false, ARRAY['label'], 'open', 'develop', 'feature-' || n,
+  repeat('b', 40), %(now)s, %(now)s, 'clean', repeat('b', 40), 'success', 'waiting', true, false, false, %(now)s,
+  'reconcile'
+FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n WHERE r.org_id = %(org)s;
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, repo_id, number, %(task)s, {V7}, 'created', 'operation', %(now)s
+FROM hub.core_pull WHERE org_id = %(org)s;
+{FINISHED};
+INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_at)
+SELECT org_id, full_name, 'develop', 'review1', 'all', %(now)s FROM hub.core_repo WHERE org_id = %(org)s
+"""
+"""`REPOS` repositories with `PULLS` open pull requests each, all of the task's, every fourth finished, with kept facts,
+a link and the rule that Review 2 follows the merge."""
+
+
+def many_pulls(admin: psycopg.Connection[Any], values: dict[str, Any]) -> None:
+    for statement in MANY.split(";"):
+        admin.execute(statement, values if "%(" in statement else None)
+    analyzed(admin)
+
+
+def analyzed(admin: psycopg.Connection[Any]) -> None:
+    admin.execute("VACUUM (ANALYZE) hub.core_repo, hub.core_pull, hub.core_pull_facts, hub.core_merge_rule")
+
+
+def plan(admin: psycopg.Connection[Any], statement: str, now: datetime) -> list[str]:
+    """The lines of the plan of one statement of the pull requests to decide, as a sweep that leaves none alone asks
+    it."""
+    values = {
+        "fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S),
+        "tried_repos": [],
+        "tried_numbers": [],
+        "tried_builts": [],
+        "limit": hubdecide.SCAN_LIMIT,
+    }
+    return [line for (line,) in admin.execute("EXPLAIN " + statement.replace("{pulls}", ""), values).fetchall()]
+
+
+def reads_facts_by_key(lines: list[str]) -> None:
+    """The facts are read by the key of each pull request, never all fresh ones from the newest build on (#3304)."""
+    text = "\n".join(lines)
+    [(read, key)] = [(line, after) for line, after in itertools.pairwise(lines) if " on core_pull_facts" in line]
+    assert "Index Scan using core_pull_facts_pkey" in read, text
+    assert "Index Cond" in key, text
+    assert "repo_id = " in key, text
+    assert "number = " in key, text
+
+
+def reads_by_partial_indexes(admin: psycopg.Connection[Any], now: datetime) -> None:
+    """Each statement finds its pull requests by its own partial index, whether none, one of each repository or
+    every 25th of the open ones is finished."""
+    for finished_ones in ("false", f"number = {PULLS}", "number % 25 = 0"):
+        for draft, statement, index in (
+            (False, hubdecide._FINISHED_PULLS, "core_pull_finished"),
+            (True, hubdecide._FINISHED_DRAFTS, "core_pull_finished_draft"),
+            (False, hubdecide._REVIEWED_ONCE, "core_pull_review1_clean"),
+        ):
+            admin.execute(
+                "UPDATE hub.core_pull SET review1_on_head = f.done, review1_result = 'no_defect',"
+                " review2_on_head = f.done, review2_result = 'no_defect', draft = f.done AND %s"
+                f" FROM (SELECT id, {finished_ones.replace('%', '%%')} AS done FROM hub.core_pull) f"
+                " WHERE f.id = core_pull.id",
+                (draft,),
+            )
+            analyzed(admin)
+            lines = plan(admin, statement, now)
+            text = "\n".join(lines)
+            assert f" {index} " in text, (finished_ones, text)
+            assert "Seq Scan on core_pull " not in text, (finished_ones, text)
+            if statement == hubdecide._REVIEWED_ONCE:
+                reads_facts_by_key(lines)
+
+
+def reads_facts_by_key_under_old_statistics(admin: psycopg.Connection[Any], now: datetime) -> None:
+    """The statistics say that no fact is fresh, and all are: the index on `built_at` looks cheapest then, and it would
+    read all fresh facts for each pull request (#3323)."""
+    admin.execute(
+        "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = false,"
+        " review2_result = NULL, draft = false"
+    )
+    admin.execute("ALTER TABLE hub.core_pull_facts SET (autovacuum_enabled = false)")
+    admin.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 day'")
+    admin.execute("VACUUM (FULL, ANALYZE) hub.core_pull_facts")
+    admin.execute("VACUUM (ANALYZE) hub.core_pull")
+    admin.execute("UPDATE hub.core_pull_facts SET built_at = built_at + interval '1 day'")
+    lines = plan(admin, hubdecide._REVIEWED_ONCE, now)
+    reads_facts_by_key(lines)
+    assert not [line for line in lines if "core_pull_facts_built" in line], lines
+
+
+def test_the_pull_requests_to_decide_are_found_by_their_indexes(
+    checkpoints: Checkpoints, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Among many open pull requests a pass finds the finished ones by the partial indexes, takes at most
+    `DECIDE_PER_PASS` links of them, none of a member's, and after a build only links of the pull requests it names."""
+    hub, scene = checkpoints.outbox.hub, checkpoints.scene
+    task, _session = checkpoints.outbox.session()
+    now = hub.clock()
+    with migrated_db.admin() as admin:
+        many_pulls(
+            admin, {"org": str(scene.org), "wg": str(scene.wg), "user": scene.reader.id, "now": now, "task": task}
+        )
+        named = admin.execute("SELECT repo_id, number FROM hub.core_pull WHERE number = 4 LIMIT 5").fetchall()
+        for self_merge in (False, True):
+            monkeypatch.setattr(selfmerge, "_BOUND", [self_merge])
+            by_admin(checkpoints, task)
+            with hub.pool.connection() as connection:
+                assert len(hubdecide._candidates(connection, now, None)) == hubdecide.DECIDE_PER_PASS
+                assert len(hubdecide._candidates(connection, now, [(repo, number) for repo, number in named])) == 5
+            by_admin(checkpoints, task, admin=False)
+            with hub.pool.connection() as connection:
+                assert hubdecide._candidates(connection, now, None) == []
+        reads_by_partial_indexes(admin, now)
+        reads_facts_by_key_under_old_statistics(admin, now)

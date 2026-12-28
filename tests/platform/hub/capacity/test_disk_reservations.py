@@ -16,10 +16,13 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.capacity import starts
 from agent_hub.scheduler import diskroom, sessionroom
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
+from tests.platform.hub.capacity.test_work_start_disk import rollout
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
+from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
 GIB = 1024
@@ -258,3 +261,170 @@ def test_a_placement_reads_the_reservations_again_after_the_placement_lock(scene
         after = {item.device_id: item for item in load.refreshed(connection, list(before.values()))}
     assert after[device].reserved.work_mib == START
     assert len(after[device].reserved.pending) == 1  # its own workgroup's placed session counts like every other
+
+
+HISTORY = 500
+"""The deleted VMs of the asked device and the closed tickets, each with a placed run that lives on the other device, in
+`test_the_reservations_and_the_rollout_are_read_by_their_indexes`: enough that an index of the rows a statement asks for
+is cheaper than one that holds them all."""
+_DELETED_VMS = """
+INSERT INTO hub.vm (id, device_id, state, golden_version, cpus, memory_mib, disk_gib, created_at, state_at)
+SELECT 'vm-' || lpad(to_hex(i), 8, '0'), %(asked)s, 'deleted', 'golden-1', 4, 8192, 20, %(now)s, %(now)s
+FROM generate_series(1, %(count)s) i
+"""
+_RUNS_ELSEWHERE = """
+WITH w AS (INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at,
+    expires_at, retry_at, closed_at)
+  SELECT %(session)s, lpad(to_hex(i), 15, '0') || 'f', %(other)s, 'work', 1, 2048, 15360, %(now)s, %(now)s, %(now)s,
+    %(now)s FROM generate_series(1, %(count)s) i
+  RETURNING seq, session_id, caller)
+INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus, memory_mib,
+  disk_mib, state, created_at, expires_at)
+SELECT gen_random_uuid(), w.seq, gen_random_uuid(), w.session_id, %(task)s, w.caller, w.caller, 1, 2048, 15360,
+  'placed', %(now)s, %(now)s FROM w
+"""
+
+
+def _planned(connection: psycopg.Connection[Any], statement: str, params: Any) -> dict[str, Any]:
+    """The plan of `statement` as PostgreSQL explains it (`EXPLAIN (FORMAT JSON)`): `Plan`, and `JIT` where it would
+    compile it."""
+    ((explained,),) = connection.execute("EXPLAIN (FORMAT JSON) " + statement, params).fetchall()
+    return dict(explained[0])
+
+
+def _nodes(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """The node `plan` and every node below it."""
+    return [plan, *(node for below in plan.get("Plans", ()) for node in _nodes(below))]
+
+
+def _conditions(nodes: list[dict[str, Any]], index: str) -> list[str]:
+    """What each scan of `index` looks up in it (`Index Cond`); empty for a scan that walks it from end to end."""
+    return [str(node.get("Index Cond", "")) for node in nodes if node.get("Index Name") == index]
+
+
+def test_the_reservations_and_the_rollout_are_read_by_their_indexes(scene: Moves) -> None:
+    """ADR-1191: every work start reads `diskroom.RESERVED_SQL`, and a waiting one in a rollout `starts.ROLLOUT_SQL`.
+    Neither reads a whole table - the VMs by the partial indexes of the live and of the stopped ones, the sessions
+    without a VM, the granted starts and the live placed runs and work VMs by theirs, the ticket by its primary key. The
+    rows and the look share one transaction that is rolled back, so no statistics of them exist and the planner judges
+    the same scene in every run; `enable_seqscan` is off, as it takes that scan for a test's few devices, sessions and
+    placements. Without its index a table is then walked by another one, so each index is asked for by its name and by
+    the column it looks up: a scan of the whole index has no such condition. What the plan of a whole fleet costs, the
+    next test judges."""
+    now = scene.now()
+    task, session = scene.task()
+    grant(scene, session, 1, gib=15, granted=None)
+    [(seq,)] = scene.desk.rows("SELECT seq FROM hub.work_start WHERE session_id = %s", session)
+    rollout(scene, scene.short)
+    values = {"asked": scene.short.id, "other": scene.room.id, "session": session, "task": task}
+    params = {
+        "ids": [scene.short.id],
+        "floor": now - diskroom.WINDOW,
+        "pending": now - diskroom.PENDING,
+        "skew": diskroom.SKEW.total_seconds(),
+    }
+    with seeding(scene.desk.hub.pool) as connection, connection.transaction(force_rollback=True):
+        for history in (_DELETED_VMS, _RUNS_ELSEWHERE):
+            connection.execute(history, {**values, "now": now, "count": HISTORY})
+        connection.execute("SET LOCAL enable_seqscan = off")
+        reserving = _nodes(_planned(connection, diskroom.RESERVED_SQL, params)["Plan"])
+        marking = _nodes(_planned(connection, starts.ROLLOUT_SQL, (now - starts.ROLLOUT_MAX, seq))["Plan"])
+        assert starts._rollout(connection, seq, now, now) == ({"rollout": True}, now)
+    whole = {node["Relation Name"] for node in (*reserving, *marking) if node["Node Type"] == "Seq Scan"}
+    assert not whole & {"vm", "work_start", "run_placement", "work_placement", "session"}, reserving
+    for index, column in (
+        ("vm_device_counted", "device_id"),
+        ("vm_device_stopped", "device_id"),
+        ("session_vm_awaited", "device_id"),
+        ("run_placement_target", "target"),
+        ("work_start_granted_at", "caller"),
+        ("work_placement_target", "target"),
+    ):
+        found = _conditions(reserving, index)
+        assert found, (index, reserving)
+        assert all(f"({column} = " in condition for condition in found), (index, found)
+    keyed = _conditions(marking, "work_start_pkey")
+    assert keyed, marking
+    assert all("(seq = " in condition for condition in keyed), keyed
+
+
+FLEET = 300
+"""The devices one placement asks for in one statement: at this many the compilation of the plan without the floor took
+93 of 99 ms (`diskroom.RESERVED_SQL`)."""
+OLD_GRANTS = 400
+"""The closed grants of each device from before its measurement and the window: enough that the planner's guess for the
+statement without the floor passes the cost at which PostgreSQL compiles a plan."""
+_FLEET = """
+WITH made AS (INSERT INTO hub.principal (id, kind, created_at)
+  SELECT gen_random_uuid(), 'device', %(now)s FROM generate_series(1, %(devices)s) RETURNING id)
+INSERT INTO hub.device (id, kind, kem_pub, sig_pub, state, enrolled_at, agent_version, os, arch, capacity, updated_at)
+SELECT id, 'platform', sha256(('k' || id::text)::bytea), sha256(('s' || id::text)::bytea), 'active', %(now)s, '0.1.0',
+  'macos', 'arm64', '{}'::jsonb, %(now)s - interval '5 minutes' FROM made
+RETURNING id::text
+"""
+_FLEET_GRANTS = """
+INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at, expires_at,
+  retry_at, closed_at, granted_at)
+SELECT %(session)s, lpad(to_hex(row_number() OVER ()), 16, '0'), f.id, 'work', 1, 2048, 15360, g.at, g.at, g.at, g.at,
+  g.at
+FROM unnest(%(fleet)s::uuid[]) WITH ORDINALITY f (id, place) CROSS JOIN LATERAL (
+  SELECT %(now)s - i * interval '1 hour' AS at FROM generate_series(1, %(old)s) i
+  UNION ALL SELECT %(now)s - i * interval '1 minute' FROM generate_series(1, 1 + mod(f.place, 3)) i) g
+"""
+_FLEET_RUNS = """
+INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus, memory_mib,
+  disk_mib, state, created_at, expires_at)
+SELECT gen_random_uuid(), w.seq, gen_random_uuid(), w.session_id, %(task)s, w.caller, w.caller, 1, 1024, 10240,
+  'placed', w.granted_at, %(now)s
+FROM hub.work_start w WHERE w.granted_at = %(now)s - interval '1 minute' AND w.caller = ANY(%(fleet)s::uuid[])
+"""
+_FLEET_VMS = """
+INSERT INTO hub.vm (id, device_id, state, golden_version, cpus, memory_mib, disk_gib, created_at, state_at)
+SELECT 'vm-' || lpad(to_hex(row_number() OVER ()), 8, '0'), f.id, CASE WHEN i = 1 THEN 'running' ELSE 'deleted' END,
+  'golden-1', 4, 8192, 12, %(now)s - interval '1 minute', %(now)s
+FROM unnest(%(fleet)s::uuid[]) f (id), generate_series(1, 3) i
+"""
+"""Per device of the fleet, measured five minutes ago: `OLD_GRANTS` grants before that, and since then one, two or three
+grants of 15 GiB by its place in the fleet, a live placed run of 10 GiB and a new session VM of 12 GiB beside two
+deleted ones."""
+
+
+def test_a_whole_fleet_is_reserved_per_device_by_a_plan_postgresql_never_compiles(
+    scene: Moves, owner: psycopg.Connection[Any]
+) -> None:
+    """The one statement over every device of a fleet gives each device the sums of its own grants, runs and session
+    VMs, and its plan stays below the cost at which PostgreSQL compiles it, also on a server built without the
+    compilation. The control: the same statement without the floor of the grants passes that cost on the same rows, so
+    the scene is large enough to show the regression. The rows and their statistics are the owner's, in a transaction
+    that is rolled back: PostgreSQL skips the `ANALYZE` of the hub's own role, which owns no table, with a warning."""
+    now = scene.now()
+    task, session = scene.task()
+    values = {"now": now, "devices": FLEET, "old": OLD_GRANTS, "session": session, "task": task}
+    floor = " AND x.granted_at > %(floor)s"
+    assert diskroom.RESERVED_SQL.count(floor) == 1
+    with owner.transaction(force_rollback=True):
+        fleet = [str(row[0]) for row in owner.execute(_FLEET, values).fetchall()]
+        for rows in (_FLEET_GRANTS, _FLEET_RUNS, _FLEET_VMS):
+            owner.execute(rows, {**values, "fleet": fleet})
+        owner.execute("ANALYZE hub.device, hub.work_start, hub.run_placement, hub.vm")
+        found = diskroom.reservations(owner, fleet, now)
+        params = {
+            "ids": fleet,
+            "floor": now - diskroom.WINDOW,
+            "pending": now - diskroom.PENDING,
+            "skew": diskroom.SKEW.total_seconds(),
+        }
+        reserving = _planned(owner, diskroom.RESERVED_SQL, params)
+        unbounded = _planned(owner, diskroom.RESERVED_SQL.replace(floor, ""), params)
+        ((jit_above,),) = owner.execute("SELECT current_setting('jit_above_cost')::float8").fetchall()
+    assert found == {
+        device: diskroom.Reserved(
+            work_mib=(1 + place % 3) * 15 * GIB + 10 * GIB,
+            session_mib=12 * GIB,
+            work_memory_mib=(1 + place % 3) * 2048 + 1024,
+            session_memory_mib=8192,
+        )
+        for place, device in enumerate(fleet, start=1)
+    }
+    assert "JIT" not in reserving, reserving
+    assert reserving["Plan"]["Total Cost"] < jit_above < unbounded["Plan"]["Total Cost"], (reserving, unbounded)

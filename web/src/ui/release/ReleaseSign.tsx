@@ -8,13 +8,17 @@
 // - `required`: the checks GitHub itself requires and that did not pass, for which no exception is possible.
 // - `approvals`: every approval the hub stored for the request.
 //
+//
 // Up to ten open checks are named above the one button, which then says "Release anyway" with their number: pressing it is
 // the confirmation, and the gesture follows. The approval carries exactly the names and states the page showed, and the hub
 // logs them. Only a person who may except them gets that button.
 //
-// A person whom GitHub lets merge releases past every open condition (ADR-3726): the page lists all of them above the
-// one button, which then says "despite open conditions"; the gesture is the explicit act, and the person's own GitHub
-// account merges. A release that was merged on GitHub is rolled out with the same button.
+// The approval needs no GitHub account of the person: the platform's App gives the review GitHub asks for and merges
+// (section 7). Only where that way is closed to a person - no release grant, or a lock no exception lifts - and they
+// connected a GitHub account of their own, the page offers what GitHub lets them do (ADR-3726): it lists every open
+// condition above the one button, ten at a time, and the button stays off until the person opened every page of them; it
+// then says "despite open conditions"; the gesture is the explicit act, and the person's own GitHub account merges. A
+// release that was merged on GitHub is rolled out with the same button.
 //
 // One button: the gesture of one of the person's keys (a passkey they sign in with, or a dedicated key) that has not
 // approved this request, over exactly the shown text; the signature goes to the device's mailbox and to the hub, which
@@ -51,6 +55,8 @@ import { useI18n } from '../i18n';
 import { useHubPages } from '../merges/pages';
 import { ListState } from '../merges/parts';
 import { type PullPlace, pullListPath, releasePlace, usePullPlace } from '../merges/place';
+import { usePlacePages } from '../lists/PlacePages';
+import { Unproven } from '../personacts/words';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
 import { QUIET } from './ApprovalKeys';
@@ -73,10 +79,12 @@ import {
   ReasonWords,
   RequestState,
 } from './ReleaseState';
+import { RolloutSteps } from './RolloutSteps';
 import {
   gateOf,
   type ReadyView,
   type ReleaseFlow,
+  type Rights,
   SIGN_PAGE,
   STEP_KEY,
   useReleaseFlow,
@@ -109,7 +117,7 @@ function Page({ place }: { readonly place: PullPlace | null }) {
   const found = useReleasePull(org, pull.repo, pull.number, held === true);
   const { release } = found;
   if (place !== null && on && held === true && release !== null && release !== undefined)
-    return <Signing place={place} open={release.open} granted={grant.granted} />;
+    return <Signing place={place} open={release.open} rights={grant.rights} />;
   const name = place === null ? '' : pullLabel(pull);
   const loading = held === null || (held && release === undefined);
   const failed = [grant, found].find((read) => read.code !== null);
@@ -130,6 +138,8 @@ function Page({ place }: { readonly place: PullPlace | null }) {
           <p className="text-sm text-gray-700" data-testid="release.sign.invalid">
             {t('release.brings.invalid')}
           </p>
+        ) : grant.unproven ? (
+          <Unproven />
         ) : (
           <ListState
             on={on}
@@ -154,12 +164,11 @@ function Page({ place }: { readonly place: PullPlace | null }) {
 function Signing({
   place,
   open,
-  granted,
+  rights,
 }: {
   readonly place: PullPlace;
   readonly open: boolean;
-  /** The person holds a merge grant of the platform. */
-  readonly granted: boolean;
+  readonly rights: Rights;
 }) {
   const { t } = useI18n();
   const flow = useReleaseFlow(place.org, place.wg, place.pull.number);
@@ -214,7 +223,7 @@ function Signing({
       items={view.kind === 'ready' ? view.proposal.request.lines : NO_LINES}
       getKey={lineKey}
       Row={LineRow}
-      intro={<Approval place={place} open={open} granted={granted} flow={flow} signTo={signTo} />}
+      intro={<Approval place={place} open={open} rights={rights} flow={flow} signTo={signTo} />}
       ready={status === 'ready'}
       testId="release.sign"
       empty={
@@ -233,13 +242,13 @@ function Signing({
 function Approval({
   place,
   open,
-  granted,
+  rights,
   flow,
   signTo,
 }: {
   readonly place: PullPlace;
   readonly open: boolean;
-  readonly granted: boolean;
+  readonly rights: Rights;
   readonly flow: ReleaseFlow;
   readonly signTo: string;
 }) {
@@ -258,9 +267,18 @@ function Approval({
           </Link>
         )}
         {(view.kind === 'no_target' || view.kind === 'none' || view.kind === 'refused') && <NoRequest view={view} />}
-        {view.kind === 'ready' && <Ready view={view} open={open} granted={granted} flow={flow} signTo={signTo} />}
+        {view.kind === 'ready' && <Ready view={view} open={open} rights={rights} flow={flow} signTo={signTo} />}
         {NO_REQUEST.includes(view.kind) && <LockedApproval code={view.kind} />}
         {notice !== null && <NoticeLine notice={notice} />}
+        {view.kind === 'ready' && view.approval?.state === 'ordered' && (
+          // the approval is the last step: its merge and the rollout go on here
+          <RolloutSteps
+            org={place.org}
+            wg={place.wg}
+            number={place.pull.number}
+            refresh={`${flow.attempt} ${view.approval.mergeRequest?.state}`}
+          />
+        )}
         {view.kind !== 'loading' && (
           <button
             type="button"
@@ -280,20 +298,20 @@ function Approval({
 function Ready({
   view,
   open,
-  granted,
+  rights,
   flow,
   signTo,
 }: {
   readonly view: ReadyView;
   readonly open: boolean;
-  readonly granted: boolean;
+  readonly rights: Rights;
   readonly flow: ReleaseFlow;
   readonly signTo: string;
 }) {
   const { exception } = flow;
   const { overview } = flow.state;
   const { request, expired } = view.proposal;
-  const gate = gateOf(view, overview, exception, open, granted);
+  const gate = gateOf(view, overview, exception, open, rights);
   const { lock, wanted, own } = gate;
   const checksTo = addressWith(signTo, { [STEP_KEY]: 'checks' });
   // the open checks are all that holds the release, and this person may release in spite of them: in one step where the
@@ -301,6 +319,8 @@ function Ready({
   const despite = gate.exceptable && lock !== null ? overview : null;
   const shown = despite === null ? null : shownException(despite);
   const words = useDespite();
+  // the conditions of the person's own act, ten at a time
+  const conditions = usePlacePages(own?.conditions ?? []);
   return (
     <>
       <div className="min-w-0" data-testid="release.approve.text" data-request={request.requestId}>
@@ -330,9 +350,10 @@ function Ready({
           {words(despite.totals.open)}
         </Link>
       )}
-      {own !== null && <OwnAct own={own} />}
+      {own !== null && <OwnAct own={own} shown={conditions} confirms />}
       {wanted && own === null && lock !== null && despite === null && <LockedApproval code={lock} />}
-      <Buttons view={view} gate={gate} flow={flow} shown={shown} />
+      {/* a rollout shows no conditions: its sentence says that the release was merged already */}
+      <Buttons view={view} gate={gate} flow={flow} shown={shown} unseen={own?.act === 'merge' && !conditions.all} />
     </>
   );
 }
@@ -375,12 +396,15 @@ function Buttons({
   gate,
   flow,
   shown,
+  unseen,
 }: {
   readonly view: ReadyView;
   readonly gate: ReturnType<typeof gateOf>;
   readonly flow: ReleaseFlow;
   /** The open checks named above the button, which it releases in spite of; null for none. */
   readonly shown: Exception | null;
+  /** The person has not opened every condition of their own act yet: the button waits. */
+  readonly unseen: boolean;
 }) {
   const { t } = useI18n();
   const words = useDespite();
@@ -435,7 +459,7 @@ function Buttons({
         <button
           type="button"
           className={PRIMARY}
-          disabled={busy}
+          disabled={busy || unseen}
           onClick={() => flow.give(view, again, own, shown)}
           aria-describedby={describedBy}
           data-testid="release.approve.again"
@@ -448,7 +472,7 @@ function Buttons({
         <button
           type="button"
           className={PRIMARY}
-          disabled={busy}
+          disabled={busy || unseen}
           onClick={() => flow.give(view, next, own, shown)}
           aria-describedby={describedBy}
           data-testid="release.approve.give"

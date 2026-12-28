@@ -11,6 +11,7 @@ import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putTasks } from '../../src/core/store/slices/tasks';
 import { tab } from '../../src/ui/task-tabs/ci';
 import { CiTab } from '../../src/ui/task-tabs/ci/CiTab';
+import { CiChecksScreen, CiRunsScreen } from '../../src/ui/screens/task/CiScreen';
 import { buildLog, logWorld, OBJECT } from '../core/logs/world';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -66,6 +67,12 @@ function Tab() {
   return <CiTab orgId={org} taskId={task} />;
 }
 
+const PATHS = [
+  { path: '/o/:org/t/:task', element: <Tab /> },
+  { path: '/o/:org/t/:task/ci', element: <CiRunsScreen /> },
+  { path: '/o/:org/t/:task/ci/checks', element: <CiChecksScreen /> },
+];
+
 function show(
   t: TaskWorld,
   search = '?tab=ci',
@@ -73,7 +80,7 @@ function show(
 ) {
   putTasks(t.store, [taskRow(t)]);
   if (events !== null) t.client.on(`GET /v1/scopes/${t.wg}/events`, events);
-  return mount(t, [{ path: '/o/:org/t/:task', element: <Tab /> }], `/o/${t.org}/t/${TASK}${search}`);
+  return mount(t, PATHS, `/o/${t.org}/t/${TASK}${search}`);
 }
 
 const rows = () =>
@@ -165,6 +172,86 @@ describe('task tab CI', () => {
     fireEvent.click(screen.getByTestId('ci.all'));
     await waitFor(() => expect(router.state.location.search).toBe('?tab=ci'));
     expect(screen.getAllByTestId('ci.run')).toHaveLength(2);
+  });
+
+  it('shows ten runs and leads to the page of all of them, with a search and an order', async () => {
+    const { t } = await logWorld();
+    const { router } = show(t);
+    const run = (n: number) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`;
+    act(() =>
+      putEvents(
+        t.store,
+        t.wg,
+        Array.from({ length: 12 }, (_, n) =>
+          entry(
+            t,
+            body({
+              number: n + 1,
+              sha: n.toString(16).padStart(40, '0'),
+              queued_at: `2026-12-06T12:${String(n).padStart(2, '0')}:00.000Z`,
+              state: 'passed',
+            }),
+            run(n),
+          ),
+        ),
+      ),
+    );
+    const shown = () => screen.getAllByTestId('ci.run').map((node) => node.dataset.run);
+    const newest = Array.from({ length: 12 }, (_, n) => run(11 - n));
+    expect(shown()).toEqual(newest.slice(0, 10));
+    expect(screen.getByTestId('ci.runs.overview.show-all')).toHaveTextContent('12');
+    fireEvent.click(screen.getByTestId('ci.runs.overview.show-all'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${TASK}/ci`));
+    expect(await screen.findByTestId('ci.runs.all')).toBeInTheDocument();
+    await waitFor(() => expect(shown()).toEqual(newest));
+    fireEvent.change(screen.getByTestId('ci.runs.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(shown()).toEqual([...newest].reverse()));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'example-repo#12' } });
+    await waitFor(() => expect(shown()).toEqual([run(11)]));
+    // a run leads to itself on the tab
+    fireEvent.click(screen.getByTestId('ci.run.open'));
+    await waitFor(() => expect(router.state.location.search).toBe(`?tab=ci&run=${run(11)}`));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${TASK}`);
+  });
+
+  it('shows ten checks of a run and leads to the page of all of them', async () => {
+    const { t } = await logWorld();
+    const { router } = show(t);
+    const names = Array.from({ length: 12 }, (_, n) => `c${String(n).padStart(2, '0')}`);
+    act(() =>
+      putEvents(
+        t.store,
+        t.wg,
+        [...names].reverse().map((check) => entry(t, body({ check, state: 'passed' }))),
+      ),
+    );
+    const shown = () => screen.getAllByTestId('ci.check').map((node) => node.dataset.check);
+    expect(shown()).toEqual([...names].reverse().slice(0, 10));
+    fireEvent.click(screen.getByTestId('ci.checks.overview.show-all'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${TASK}/ci/checks`));
+    expect(router.state.location.search).toBe(`?run=${RUN}`);
+    expect(await screen.findByTestId('ci.checks.all.title')).toHaveTextContent('example-org/example-repo #7');
+    await waitFor(() => expect(shown()).toEqual([...names].reverse()));
+    fireEvent.change(screen.getByTestId('ci.checks.all.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(shown()).toEqual(names));
+    expect(screen.getByTestId('ci.checks.all.back')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=ci&run=${RUN}`);
+  });
+
+  it('says on both list pages that the first read failed and reads again', async () => {
+    const { t } = await logWorld();
+    let fail = true;
+    const { router } = show(t, '/ci', () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { events: [], next_before: null, head: 0 };
+    });
+    expect(await screen.findByTestId('ci.failed')).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByTestId('load-error.retry'));
+    expect(await screen.findByTestId('ci.empty')).toHaveTextContent('No CI check has run');
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}/ci/checks?run=${NEXT}`));
+    await waitFor(() =>
+      expect(screen.getByTestId('ci.empty')).toHaveTextContent('This run of the CI checks is not known'),
+    );
   });
 
   it('lists the newest run of a head only and sends an older one to it', async () => {

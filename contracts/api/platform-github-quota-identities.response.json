@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-quota-identities.response.json",
+  "title": "GET /v1/platform/github-quota/identities response",
+  "description": "Every GitHub identity the platform used in the period with its current share of the hourly quota (`core`), in the order the hub keeps (03-api.md section 4.17, ADR-1914). 0 always means that nothing is left.",
+  "type": "object",
+  "properties": {
+    "range": {
+      "type": "string",
+      "enum": [
+        "1h",
+        "5h",
+        "24h",
+        "7d",
+        "30d",
+        "90d"
+      ]
+    },
+    "sort": {
+      "description": "`scarcest`: the smallest share left first, identities without a live window last; `name`: installations, Apps, accounts, tokens, each by name.",
+      "type": "string",
+      "enum": [
+        "scarcest",
+        "name"
+      ]
+    },
+    "resource": {
+      "const": "core"
+    },
+    "kept": {
+      "$ref": "#/$defs/kept"
+    },
+    "identities": {
+      "description": "A page of at most 100 identities.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/row"
+      }
+    },
+    "next_after": {
+      "description": "The `after` of the next page: the kept order this read is of and the place in it; null on the last page.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9]{1,16}[.][0-9]{1,9}$"
+        }
+      ]
+    }
+  },
+  "required": [
+    "range",
+    "sort",
+    "resource",
+    "kept",
+    "identities",
+    "next_after"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "percent": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "now": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "remaining": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "percent": {
+          "$ref": "#/$defs/percent"
+        },
+        "reset_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "limit",
+        "remaining",
+        "percent",
+        "reset_at"
+      ],
+      "additionalProperties": false
+    },
+    "kept": {
+      "description": "Whether the kept figures of all identities (`free`, `scarcest` and the order of the rows) are the current ones.",
+      "type": "object",
+      "properties": {
+        "state": {
+          "description": "`current`: they are; `none`: no identity has a live window; `renewing`: a window they count has ended, the next pass seconds later works them out again; `behind`: the hub has not worked them out for a minute.",
+          "type": "string",
+          "enum": [
+            "current",
+            "none",
+            "renewing",
+            "behind"
+          ]
+        },
+        "as_of": {
+          "description": "When the hub last worked them out; null while it never did.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "../common.json#/$defs/time"
+            }
+          ]
+        },
+        "valid_until": {
+          "description": "When `state` stops being the one that applies, as the hub keeps it: for `current` the first end of a window the figures count, or the time the next pass is overdue when that is earlier; null exactly for `behind`, which only a pass ends.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "../common.json#/$defs/time"
+            }
+          ]
+        },
+        "then": {
+          "description": "The state that follows at `valid_until` while no pass comes before it, as the hub keeps it; null exactly for `behind`.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "renewing",
+                "behind"
+              ]
+            }
+          ]
+        },
+        "read_at": {
+          "description": "The hub's clock at this answer, so a client knows how long `valid_until` is away whatever its own clock says.",
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "state",
+        "as_of",
+        "valid_until",
+        "then",
+        "read_at"
+      ],
+      "additionalProperties": false
+    },
+    "row": {
+      "type": "object",
+      "properties": {
+        "identity": {
+          "type": "string",
+          "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "installation",
+            "app",
+            "account",
+            "key"
+          ]
+        },
+        "app": {
+          "description": "The slug of the GitHub App; null for an account, a token or an App the hub does not know.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "account": {
+          "description": "The login of the GitHub account: the one the App is installed on, or the account itself; null when the hub does not know it.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "now": {
+          "description": "The live window as the hub last kept it, which it does every ten seconds; null while neither an executor nor the hub's own clients have one, and from its reset on.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/now"
+            }
+          ]
+        }
+      },
+      "required": [
+        "identity",
+        "kind",
+        "app",
+        "account",
+        "now"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

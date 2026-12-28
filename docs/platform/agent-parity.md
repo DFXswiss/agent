@@ -540,7 +540,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `release rollout --wg --pull` (the same records from the same signed status of the bound target, checked as the client checks them, both against the shared cases of the contracts)
   - State: done
 - Action: release-approve
-  - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub together with the sealed request for the person's GitHub approval, whose state the card shows, ADR-1821 sections 4 and 7)
+  - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub together with the sealed request for the GitHub approval the platform's App gives in the person's name, whose state the card shows, ADR-1821 sections 4 and 7)
   - Command: (none: an approval is the person's gesture with their own approval key, a sign-in passkey or a dedicated one, over exactly the shown text, ADR-849 section 5, ADR-1821, ADR-1528 section 3)
   - State: n/a
 - Action: release-canary
@@ -1098,7 +1098,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `pr ci-starts --wg --before`
   - State: done
 - Action: workflow-run-start
-  - Screen: – (agent only: the hub starts or re-runs a permitted GitHub workflow for the user's local agent and hosted orchestrator, contracts/changes/WORKFLOW-RUNS.md; a person starts one on GitHub)
+  - Screen: – (agent only: the hub starts or re-runs a permitted GitHub workflow for the user's local agent and hosted orchestrator, and re-runs any run of a repository it does not coordinate for an admin (ADR-3800), contracts/changes/WORKFLOW-RUNS.md; a person starts one on GitHub)
   - Command: `workflow-run start --repo --workflow --branch --org --key`, `workflow-run rerun --repo --run --all --org --key`
   - State: done
 - Action: workflow-run-view
@@ -1170,7 +1170,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `platform fleet`
   - State: done
 - Action: platform-fleet-series
-  - Screen: screens/platform-fleet (the charts of the whole platform's load and work on `/platform/fleet` and the CPU, memory, disk and load of one device on `/platform/fleet/:device`, per range; ADR-3035)
+  - Screen: screens/platform-fleet (the charts of the whole platform's free capacity and work on `/platform/fleet` and what is free of one device and of its CPU, memory and disk on `/platform/fleet/:device`, per range; ADR-3035)
   - Command: `platform fleet-series --range --device`
   - State: done
 - Action: platform-github-quota
@@ -1270,9 +1270,9 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: (none: only a person's click starts a review of a release, the hub refuses every agent, so that no session orders its own review; the state is `api GET /v1/orgs/{org}/release-reviews`)
   - State: n/a
 - Action: person-acts
-  - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726)
-  - Command: (none: rule E-102 widens what a person can do, not what agents may; the act is given by the person in the browser alone, the hub refuses every agent, and the central executor takes only a request signed with the person's own identity)
-  - State: n/a
+  - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726, ADR-3819)
+  - Command: `pr merge --own-account --method`, `pr ready --own-account` (the person confirms the act with their passkey and their browser signs it; without the option for a repository the hub does not keep, as `merge target` and `merge request`), `workflow-run rerun --own-account`; approving, closing, reopening and starts: `api POST /v1/orgs/{org}/person-acts`, confirmed alike
+  - State: done
 - Action: error-pages
   - Screen: screens/errors, screens/notfound
   - Command: (no action: every failure of the tool is one JSON object with error and next)
@@ -2030,7 +2030,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: pr-view, pr-records
 - Route: `GET /v1/orgs/{org}/person-acts`
   - Actions: person-acts
+- Route: `GET /v1/orgs/{org}/person-acts/{act}`
+  - Actions: person-acts
 - Route: `POST /v1/orgs/{org}/person-acts`
+  - Actions: person-acts
+- Route: `POST /v1/orgs/{org}/person-pulls`
   - Actions: person-acts
 - Route: `GET /v1/orgs/{org}/workflow-runs`
   - Actions: workflow-run-view, person-acts
@@ -2159,6 +2163,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `GET /v1/platform/fleet/{device}/series`
   - Actions: platform-fleet-series
 - Route: `GET /v1/platform/github-quota`
+  - Actions: platform-github-quota
+- Route: `GET /v1/platform/github-quota/identities`
   - Actions: platform-github-quota
 - Route: `GET /v1/platform/invites`
   - Actions: platform-invites
@@ -2532,6 +2538,9 @@ persons.
   - Way without a person: `github connect --org --app-id --private-key --client-id --installation` (the company account of a team organization is its GitHub App: the admin's App ID and key file, no device page and no person at GitHub, ADR-681);
     a person's token is never a company account (`github connect --org` without the App options stores only the operator's account and refuses every other token with the error github_app_refused)
   - Kind: built
+- Step: action:person-acts
+  - Way without a person: `merge request`, `workflow-run rerun` (in a repository the hub keeps, the hub merges by a merge grant and re-runs under the platform's conditions; an act past them, or in any other repository, is the person's own on GitHub and needs their passkey, ADR-3819)
+  - Kind: outside
 - Step: next:not_paired
   - Way without a person: `register --own-account`, `recover --hub`
   - Kind: built
@@ -2672,4 +2681,10 @@ persons.
   - Kind: built
 - Step: next:orchestrator_only
   - Way without a person: `mission show`, `mission set` (a local agent of the user and the user's hosted orchestrator read and write the shared mission by themselves; the agent of a task's session works on its instruction and needs none of it)
+  - Kind: built
+- Step: next:workflow_run_session
+  - Way without a person: `workflow-run start --repo --workflow --branch`, `workflow-run rerun --repo --run` (a local agent of the user or the user's hosted orchestrator, outside a session); the agent of a task's session uses its operations github.rerun and github.workflow_dispatch (ADR-3800)
+  - Kind: built
+- Step: next:org_admin
+  - Way without a person: `workflow-run rerun --repo --run --org` (the agent of an account that is an admin of the organization, person or agent; ADR-3800)
   - Kind: built

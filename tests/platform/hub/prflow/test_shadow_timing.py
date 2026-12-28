@@ -12,11 +12,14 @@ the heads the view left, read through `core_pull_change_head`. Every open one ha
 so the read whether a task leads it (`prflow.unled`) walks them all through `core_pull_task_pull`. Measured: both
 candidate statements, the view, what was recorded, the shown transition, the insert of a pass's intents and the reads
 of the start of the light checks (`prflow.start`), with a clean Review 1 on every open pull request, its records and its
-starts (`_records`) - every call, never an average.
+starts (`_records`) - every call, never an average. The test marked `timing` measures; the test of every run holds
+the same answers and plans at the volumes `PLANNED` without a clock.
 """
 
 from __future__ import annotations
 
+import re
+import sys
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -70,6 +73,9 @@ LINKS = 5
 to look at every one."""
 TASKS = 1_000
 """The closed tasks these links share: the trigger of a link takes a lock per task, and one statement links them all."""
+PLANNED = {"OPEN": 300, "ENDED_OLD": 2_000, "CLOSED": 2_000 + ENDED_NEW, "TASKS": 200}
+"""The volumes of the test of every run, each of the constant of its name: more than a page of open pull requests, and
+enough rows that the planner reads by the same indexes. Each pull request keeps its `CHANGES` and `HEAD_CHANGES`."""
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
@@ -203,6 +209,40 @@ def _records(owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock) -> N
     )
 
 
+@pytest.fixture
+def planned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scene and the call of the test of every run (ADR-3753): the volumes `PLANNED`, each statement once and no
+    clock."""
+    module = sys.modules[__name__]
+    for name, value in PLANNED.items():
+        monkeypatch.setattr(module, name, value)
+    monkeypatch.setattr(module, "_each_call", _once)
+    monkeypatch.setattr(module, "quiet", _vacuumed)
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+def _enters(plan: list[Any], index: str, *conditions: str) -> None:
+    """Every scan of `index` in the rows of `plan` enters it by `conditions`: the line below the scan is its
+    `Index Cond` and holds each of them, so a walk of the whole index that only names it fails."""
+    lines = [str(row[0]) for row in plan]
+    keys = [lines[number + 1] for number, line in enumerate(lines[:-1]) if re.search(rf"\b{index}\b", line)]
+    assert keys != [], "\n".join(lines)
+    for key in keys:
+        assert key.strip().startswith("Index Cond: "), "\n".join(lines)
+        assert [condition for condition in conditions if condition not in key] == [], "\n".join(lines)
+
+
+def _once(_label: str, call: Callable[[], object]) -> None:
+    call()
+
+
 def _each_call(label: str, call: Callable[[], object]) -> None:
     call()  # the first call warms the plan cache, as the job's first pass does
     for index in range(CALLS):
@@ -212,10 +252,10 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
         assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
 
 
-@pytest.mark.timing
-def test_every_statement_of_the_shadow_job_stays_within_100_ms(
+def _statements(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
+    """Every statement of the job on the seeded volume, its answers and its plans checked, each run by `_each_call`."""
     repo = _seed(owner, clock)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now = clock()
@@ -223,9 +263,9 @@ def test_every_statement_of_the_shadow_job_stays_within_100_ms(
     assert (len(opened), len(ended)) == (200, ENDED_NEW)
     assert opened[0] == (repo, CLOSED + 1)
     plan = writer.execute("EXPLAIN " + store._OPEN, (store.FIRST[0], store.FIRST[1], 200)).fetchall()
-    assert "core_pull_open_number" in " ".join(str(row[0]) for row in plan)
+    _enters(plan, "core_pull_open_number", "(ROW(repo_id, number) > ")
     ended_plan = writer.execute("EXPLAIN " + store._ENDED, (now - store.ENDED_WINDOW, 200)).fetchall()
-    assert "core_pull_ended" in " ".join(str(row[0]) for row in ended_plan)
+    _enters(ended_plan, "core_pull_ended", "(closed_at > ")
     _each_call("candidates", lambda: store.candidates(writer, 200, now))
     _each_call("candidates after", lambda: store.candidates(writer, 200, now, opened[-1]))
     middle = CLOSED + OPEN // 2
@@ -237,18 +277,19 @@ def test_every_statement_of_the_shadow_job_stays_within_100_ms(
     assert len(pull.view.left) == events.LEFT_LIMIT
     assert pull.view.previous_head == pull.view.left[-1] == f"{middle * 1000 + 1:040x}"
     explain = writer.execute("EXPLAIN " + store._PULL, (events.LEFT_LIMIT, repo, middle)).fetchall()
-    pull_plan = " ".join(str(row[0]) for row in explain)
-    assert "core_pull_change_cycle" in pull_plan
-    assert "core_pull_change_head" in pull_plan
-    assert "core_check_repo_id_head_sha_kind_workflow_name_key" in pull_plan  # the head's runs, never a scan
-    assert "core_pull_task_pull" in pull_plan  # the links of the one pull request
+    one = ("(repo_id = p.repo_id)", "(number = p.number)")
+    _enters(explain, "core_pull_change_cycle", *one, "(kind = 'reopened'")
+    _enters(explain, "core_pull_change_head", *one)
+    runs = "core_check_repo_id_head_sha_kind_workflow_name_key"  # the head's runs, never a scan
+    _enters(explain, runs, "(repo_id = p.repo_id)", "(head_sha = p.head_sha)")
+    _enters(explain, "core_pull_task_pull", *one)  # the links of the one pull request
     _each_call("read_pull", lambda: store.read_pull(writer, repo, middle))
     _each_call("read_done", lambda: store.read_done(writer, pull))
     # the shown transition: no draft change after the instant, so the read walks every draft change of the pull request
     shown = (repo, middle, now - timedelta(days=30), "never")
     assert writer.execute(store._SHOWN, shown).fetchone() == (False,)
-    shown_plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + store._SHOWN, shown).fetchall())
-    assert "core_pull_change_cycle" in shown_plan
+    shown_plan = writer.execute("EXPLAIN " + store._SHOWN, shown).fetchall()
+    _enters(shown_plan, "core_pull_change_cycle", "(repo_id = ", "(number = ", "(kind = 'draft'")
     _each_call("shown", lambda: writer.execute(store._SHOWN, shown).fetchone())
     counter = iter(range(10_000))
 
@@ -292,3 +333,17 @@ def _start_calls(
     assert row is not None
     assert row[1:] == (True, False)
     _each_call("started", lambda: writer.execute(start._STARTED, started).fetchone())
+
+
+@pytest.mark.usefixtures("planned")
+def test_every_statement_of_the_shadow_job_answers_rightly_and_its_planned_reads_enter_their_index(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    _statements(writer, owner, clock, migrated_db)
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_shadow_job_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    _statements(writer, owner, clock, migrated_db)

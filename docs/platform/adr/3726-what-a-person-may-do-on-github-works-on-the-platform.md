@@ -82,6 +82,8 @@ Read in the source at `d4304cc5`, before any change.
    A person merges, marks ready, approves, closes or reopens a pull request, re-runs a run (`rerun`) or starts a workflow (`dispatch`) with a device request `github.person_act`, sealed to the central executor.
    Only the central executor carries it out, with the person's own connected GitHub account, never with the App and never on a runner device.
    GitHub judges that account's rights at the write, so nobody gains a right.
+   An account an operator installed for a person is not theirs: the page shows neither its right nor an act, says that no own account is connected and offers the connection.
+   No release needs this act: the passkey approval is enough, and the App writes ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7, amendment of 2026-12-28).
 2. **A lock becomes a warning for the person GitHub would let through.**
    The page shows each condition of the platform that does not hold, and beside it the act.
    It is offered by the right GitHub gives the person's account in that repository.
@@ -107,7 +109,7 @@ Read in the source at `d4304cc5`, before any change.
    The job `personacts.offers` does that every five seconds for every kind of person at once, that is for each role GitHub knows, so a page only selects the row of the asking person.
    An order and the write are still judged from the tables themselves, so a page that is some seconds old lets nothing through.
    Before that write the hub also checks again that the person is still a member of the organization, and for a release that they still write in its workgroup and that the approval, its key and the target still hold, exactly as before a merge of its own.
-   A rollout writes nothing on GitHub, so nothing there would judge the account: without a merge grant of `main` it asks for an account the central executor has confirmed.
+   A rollout writes nothing on GitHub, so nothing there would judge the account: without a merge grant of `main` it asks for an account GitHub itself named for the person's token (ADR-3819).
 6. **A release with open conditions keeps its one button.**
    The approval with the passkey takes the act beside it and orders the merge through the person's account in place of the App's.
    A person whom GitHub lets merge into `main` needs no release grant for it.
@@ -120,10 +122,11 @@ Read in the source at `d4304cc5`, before any change.
    A freeze, an opt-out and the switch hold what the hub does by itself and what sessions ask for.
    They are named in the warning like every other condition.
 9. **Sessions keep their limits.**
-   The browser alone gives such an act: no session, no subagent, no command line and no automatic path does.
+   No session, no subagent and no automatic path gives such an act.
    The central executor takes only a request the person's own identity signed.
    The person signs the pull request's node ID as well, so the hub can name no other draft to mark ready at the write.
    The page has that ID from the hub: a wrong one shown there could mark another draft ready, but nothing is merged then, because GitHub's answer must name the pull request of the act.
+   How the command line asks a person for one is [ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md).
 
 There is no feature switch.
 
@@ -132,7 +135,7 @@ There is no feature switch.
 - The hub does not see who may pass GitHub's own rules.
   The page offers the merge past them to every account that may write, and GitHub refuses the one that may not pass them.
 - After the order, an assessment that can no longer be read holds the act no more either, so a condition it hid is not named again.
-- The acts cover the repositories whose pull requests the hub keeps (listed and coordinated); for another one the hub knows no head and no right.
+- The acts above cover the repositories whose pull requests the hub keeps; [ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md) brings them to every other one.
 - The hub offers an act only while the right it read is not older than 15 minutes.
 - For a merge that is no release, the named conditions come from the stored decision of the pull request, which does not judge the workgroup's own merge criteria ([ADR-094](094-rights-profiles-and-agent-roles.md)).
   Such a criterion neither holds the act nor stands in its list; the approval of a release lists it.

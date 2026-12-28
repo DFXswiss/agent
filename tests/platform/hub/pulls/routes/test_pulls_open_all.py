@@ -403,6 +403,33 @@ def test_the_page_shows_what_the_job_stored_and_works_out_nothing(
     assert works(desk, stored=False)[4]["kind"] == "running"
 
 
+def test_the_list_is_read_whole_while_a_page_of_the_job_is_written_and_not_committed(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A request beside a pass of the job (ADR-1191 section 6): with each page written in a transaction that is still
+    open, the list holds every row, those of the committed pages with their new answers and the others with none yet."""
+    work_world(desk, seed)
+    monkeypatch.setattr(nextstore, "PAGE", 4)
+    keep = nextstore.keep
+    beside: list[Json] = []
+
+    def written(*args: Any, **named: Any) -> Any:
+        found = keep(*args, **named)
+        beside.append(read(desk))  # on another connection: the job commits only after this answer
+        return found
+
+    monkeypatch.setattr(nextstore, "keep", written)
+    assert store(desk) == 8
+    after = read(desk)
+    assert (after["total"], len(after["pulls"])) == (8, 8)
+    assert [(answer["total"], numbers(answer)) for answer in beside] == [(8, numbers(after))] * 2
+    answered = [{item["number"]: item["work"] for item in answer["pulls"] if item["work"]} for answer in beside]
+    assert [len(kept) for kept in answered] == [0, 4]
+    whole = {item["number"]: item["work"] for item in after["pulls"]}
+    assert None not in whole.values()
+    assert answered[1].items() <= whole.items()
+
+
 def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

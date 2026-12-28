@@ -11,6 +11,8 @@ change. Red on the old state: nothing continued a session that stopped early
 
 from __future__ import annotations
 
+import hashlib
+import re
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -42,11 +44,13 @@ from agent_hub.notices import early_stop
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.outbox import bodies
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.coordinator import test_coordinator as coordinated
 from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_leads import _wrote
+from tests.platform.hub.earlystop import test_earlystop_plan_timing as plans
 from tests.platform.hub.movedtarget.test_movedtarget import NUMBER, REPO, _mode, _operation, _pull, _session, _turn
+from tests.platform.hub.movedtarget.test_movedtarget_plan_timing import _plan
 from tests.platform.hub.operations.support import Ops, open_step
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -1258,3 +1262,124 @@ def test_a_coordinator_task_whose_draft_has_no_change_yet_is_continued(ops: Ops)
     _mode(ops, task, "coordinator")
     assert _decide(ops, _now(ops)) == {"ordered": 1}
     assert len(_notices(ops)) == 1
+
+
+VOLUME = {
+    "tasks": 10_000,
+    "devices": plans.DEVICES,
+    "cases": 26_000,
+    "transitions": 10_000,
+    "moving": 250,
+    "operations": 10_000,
+    "listed": plans.LISTED,
+}
+"""The measured scene's volume (`test_earlystop_plan_timing.py`) as small as its plans allow: the last two hours must
+hold clearly more undecided cases than one page (`store.SCAN_PAGE_LIMIT`), and the page must be cheaper by the index."""
+SMALL_HOLDS, SMALL_AUDITS, SMALL_STEPS = 5_100, 20_000, 1_000
+INDEXES = {**plans.INDEXES, "store._PROGRESS": ("operation_session",), "store._RUNNING": ("operation_session",)}
+KEYS = {
+    "audit_org_target_action_newest": ("(org_id = ", "(target_id = ", "(action = "),
+    "audit_session_action": ("(session_id = ", "(action = "),
+    "early_stop_event_decided": ("(case_id = ",),
+    "early_stop_event_delivered": ("(case_id = ",),
+    "early_stop_event_found": ("(ROW(at, id) > ",),
+    "early_stop_event_pkey": ("(id = ",),
+    "early_stop_event_session": ("(session_id = ", "(at >"),
+    "early_stop_event_turn": ("(session_id = ", "(turn_seq > "),
+    "operation_session": ("(session_id = ", "(created_at >"),
+    "session_transition_idle": ("(session_id = ", "(at >"),
+    "urgency_hold_open": ("(session_id = ",),
+}
+"""What the index condition of each index of `INDEXES` holds: by less of its key the index would still be named, but
+give the rows of other sessions or cases too."""
+OWN_OPERATIONS = (
+    "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)"
+    " SELECT gen_random_uuid(), %(org)s, %(wg)s, md5('mt0')::uuid, md5('ms0')::uuid, %(device)s, %(owner)s,"
+    " (ARRAY['github.commit', 'human.question', 'test.run', 'task.complete', 'review.verdict'])[1 + g %% 5],"
+    " (ARRAY['succeeded', 'failed', 'rejected'])[1 + g %% 3], %(now)s - interval '3 days' + make_interval(secs => g)"
+    " FROM generate_series(1, %(own_operations)s) g"
+)
+"""The long history of the measured session, all of it ended before its newest turn: 1,000 of the 11,000 operations,
+every eleventh, are its own, so its values alone make a scan of the whole table look cheap (the measured scene of
+`test_earlystop_timing.py` has such a history too)."""
+
+
+def _filled(database: HubDatabase, now: datetime, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The rows of the measured scene at `VOLUME`, with their statistics; the measured IDs."""
+    monkeypatch.setattr(plans, "HOLDS", SMALL_HOLDS)
+    monkeypatch.setattr(plans, "audit_rows", lambda: SMALL_AUDITS)
+    org, wg, owner, device = (str(uuid7()) for _ in range(4))
+    values = {"org": org, "wg": wg, "owner": owner, "device": device, "now": now, **VOLUME}
+    task, case = (UUID(hashlib.md5(name).hexdigest()) for name in (b"mt0", b"mc0"))
+    sessions = [str(UUID(hashlib.md5(f"ms{index}".encode()).hexdigest())) for index in range(plans.LISTED)]
+    with database.admin() as admin:
+        for statement in plans._SEED:
+            admin.execute(statement, values)
+        plans.seed_holds_and_controls(
+            admin,
+            org=org,
+            wg=wg,
+            owner=owner,
+            now=now,
+            before=now - timedelta(hours=1),  # the measured sessions' turn began ten minutes ago
+            prefixes=("s", "t"),
+            sessions_count=VOLUME["tasks"],
+            measured=sessions,
+        )
+        admin.execute(plans._OWN_STEPS, {**values, "steps": SMALL_STEPS})
+        admin.execute(OWN_OPERATIONS, {**values, "own_operations": SMALL_STEPS})
+        admin.execute(f"VACUUM ANALYZE {', '.join(plans._SEEDED)}")
+    measured = {"session": UUID(sessions[0]), "task": task, "case": case, "sessions": sessions}
+    return {"device": device, "org": org, **measured}
+
+
+def test_every_read_of_the_check_names_its_index_in_its_generic_plan(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once the server keeps a generic plan for a prepared statement of the check, that plan still reads none of the
+    large tables in a sequential scan and reads the statement's index (`INDEXES`) by its key (`KEYS`); both plans answer
+    the same. So do the custom plans of the listing and of the reads that bound a session with a long history of
+    operations. The job's read of undecided cases stops at one page, bounded by its index condition alone."""
+    now = datetime.now().astimezone() - timedelta(seconds=1)
+    ids = _filled(migrated_db, now, monkeypatch)
+    statements = plans._statements(ids, now)
+    assert set(INDEXES) <= set(statements)
+    custom = {name: statements[name][1] for name in (*plans.CUSTOM, "store._ORDERED", "store._RUNNING")}
+    # the whole history came after this time
+    custom["store._PROGRESS"] = (ids["session"], now - timedelta(days=4), list(store.REFUSED))
+    with (
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as default,
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as forced,
+    ):
+        forced.execute("SET plan_cache_mode = force_generic_plan")
+        for name, statement in plans.INSERTS.items():
+            plan = _plan(forced, statement)
+            assert not plans._SCANNED.search(plan), f"{name}\n{plan}"
+        answered = {}
+        for name, (statement, params) in statements.items():
+            shown = [_plan(forced, statement)]
+            if name in custom:
+                rows = default.execute("EXPLAIN " + statement, custom[name]).fetchall()
+                shown.append("\n".join(row[0] for row in rows))
+            for plan in shown:
+                assert not plans._SCANNED.search(plan), f"{name}\n{plan}"
+                for index in INDEXES.get(name, ()):
+                    assert index in plan, f"{name} does not name {index}\n{plan}"
+                    # the line below each scan of the index is its condition
+                    conditions = re.findall(rf" (?:using|on) {index}\b.*\n +Index Cond: (.*)", plan)
+                    assert len(conditions) == plan.count(index), f"{name} reads all of {index}\n{plan}"
+                    for condition in conditions:
+                        assert all(part in condition for part in KEYS[index]), f"{name}, {index}\n{plan}"
+            answered[name] = len(default.execute(statement, params).fetchall())
+            assert len(forced.execute(statement, params, prepare=True).fetchall()) == answered[name], name
+        # the read of the reported turn end finds exactly the turn end the measured case names
+        assert answered["store._TURN_END"] == 1
+        assert answered["notices._LISTED"] == plans.LISTED
+        assert answered["store._PENDING"] == plans.LISTED  # each continuation is ordered and its turn has not begun
+        assert answered["store._UNDECIDED"] == store.SCAN_PAGE_LIMIT
+        listing = _plan(forced, statements["notices._LISTED"][0])
+        assert any(index in listing for index in plans.DEVICE_INDEXES), listing
+        statement, params = statements["store._UNDECIDED"]
+        assert plans.UNDECIDED_COND in _plan(forced, statement)
+        plans._one_page(default, statement, params, generic=False)
+        plans._one_page(forced, statement, params, generic=True)

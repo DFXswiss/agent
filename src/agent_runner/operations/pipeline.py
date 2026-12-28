@@ -64,6 +64,8 @@
    (`guest_features.WAITING`) gets that answer at once (`_tell_waiting`) and the final one with `operation.finished`;
    the earliest end of a session's quota waits goes to the hub (`session_wait` with `cause: github_quota`,
    `_report_wait`), whose overview shows `working/github_wait` with that time.
+   An operation whose VM waits for room (`vm_wait`, contracts/changes/VM-ROOM-WAITING.md) is told the same way: the
+   reason `vm_room`, the hub's sentence with the figures, and when the wait ends.
 2. **Registration** (`register.build`, `register.Registrar`): the encrypted `operation.params` event, the dedupe
    tag with the current workgroup epoch (an idempotency key reused for other content is `params_invalid`, KOR-28),
    `local_check` and the error code, stored before the first attempt; posted
@@ -90,7 +92,7 @@
    S2b) ends `timeout` without a retry and says to check that service first. A planned restart avoids that with a drain
    (`drain.py`): while its marker holds, no executor starts - checked in the transaction that would set `executing` -,
    an accepted operation stays `accepted` until the release ends the drain (`drain_held` in the log, once per
-   operation).
+   operation); a new test run starts all the same (`drain.UNHELD`).
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
    status, connection_of?, dedupe_tag?, result|error}`; `result` is the stored form of `contentfree.result`, without
    file contents - the answer to the session keeps the whole result, owner decision of 2026-12-12; a duplicate on
@@ -154,6 +156,7 @@ from agent_runner.github import (
     quota,
     reach,
     ready_target,
+    rerun_facts,
     review_once,
     rights,
 )
@@ -352,6 +355,12 @@ WAITING_TEXTS = {
     " for the notice that it finished.",
 }
 """The platform's sentence of `waiting.message` in a `pending` answer (HOT-52); `{time}` is `HH:MM:SS`."""
+VM_ROOM_TEXT = (
+    "{said} The platform asks again by itself and ends the wait at {time} UTC at the latest when no room came free. Do"
+    " not request the operation again; read its result with get_operation or wait for the notice that it finished."
+)
+"""`waiting.message` of an operation whose VM waits for room: `{said}` is the hub's sentence with the figures,
+`{time}` this device's own bound; the hub ends a wait for disk earlier (`agent_hub.capacity.starts.BACKSTOP`)."""
 GITHUB_WAIT_API = 3
 """`model_fallback.api` of a hub that takes `cause` in the item `session_wait` (the GitHub quota wait, HOT-52)."""
 TIMEOUT_MESSAGES = {
@@ -453,6 +462,11 @@ class Pipeline:
         self._told: set[str] = set()
         """Operations whose MCP call got the `pending` answer with `waiting` (`_tell_waiting`): the final answer comes
         with `operation.finished`."""
+        self._vm_waits: dict[str, tuple[str, float]] = {}
+        """Operation ID -> (the hub's sentence, wall-clock time the wait ends) of each operation whose VM waits for
+        room now (`vm_wait`)."""
+        self._telling: set[asyncio.Task[None]] = set()
+        """The early answers of `vm_wait` on their way (kept until they end)."""
         self._reported: dict[str, float] = {}
         """Session ID -> the GitHub quota wait last reported to the hub (`_report_wait`)."""
         self.notify = notify
@@ -915,7 +929,14 @@ class Pipeline:
 
     def waiting_of(self, op: Operation) -> dict[str, Any] | None:
         """`waiting` of a `pending` answer: why the operation waits for GitHub and when the platform checks it again,
-        to go on by itself or hold it again (the platform's sentence only); None when it does not wait for GitHub."""
+        to go on by itself or hold it again (the platform's sentence only), or why its VM waits for room (`vm_wait`);
+        None when it waits for neither."""
+        room = self._vm_waits.get(op.id)
+        if room is not None and op.state == "executing":
+            said, end = room
+            clock = datetime.fromtimestamp(end, UTC).strftime("%H:%M:%S")
+            message = VM_ROOM_TEXT.format(said=said, time=clock)
+            return {"reason": guest_features.VM_ROOM, "until": session_records.time_text(end), "message": message}
         found = self._quota_until.get(op.id)
         if found is None or op.state not in ("received", "executing"):
             return None
@@ -934,11 +955,16 @@ class Pipeline:
         `pending` after 20 s. The final answer then comes with `operation.finished` (`_deliver`)."""
         if op.id in self._told or self.elapsed(op) >= PENDING_AFTER_S:
             return
-        waiting = self.waiting_of(op)
+        asked = self.waiting_of(op)
         row = await vm_records.get(self.env.db, op.vm_id)
-        if waiting is None or row is None:
+        if asked is None or row is None:
             return
-        if not await guest_features.current_guest(self.env.db, op.vm_id, guest_features.WAITING):
+        room = asked["reason"] == guest_features.VM_ROOM
+        known = guest_features.VM_ROOM_WAITING if room else guest_features.WAITING
+        if not await guest_features.current_guest(self.env.db, op.vm_id, known):
+            return
+        waiting = self.waiting_of(op)  # the wait may have ended during the two reads: then nothing is left to tell
+        if waiting is None or waiting["reason"] != asked["reason"]:
             return
         self._told.add(op.id)
         answer = {"operation_id": op.id, "status": "pending", "waiting": waiting}
@@ -949,6 +975,30 @@ class Pipeline:
             self.line(f"waiting_answer_failed operation_id={op.id} error={exc.code}")
             return
         self.line(f"waiting_answered operation_id={op.id} reason={waiting['reason']}")
+
+    def vm_wait(self, operation_id: str, said: str | None, end: float) -> None:
+        """The hub's last word on the VM start of an operation (`workvm.manager.Deps.wait_said`, after each poll):
+        `said` is its sentence with the reason and the figures while the start waits for room, None once it waits no
+        more; `end` is the wall-clock time the wait ends. The first sentence answers the open MCP call at once
+        (`_tell_waiting`), in the background: the next poll never waits for the guest."""
+        if said is None:
+            self._vm_waits.pop(operation_id, None)
+            return
+        first = operation_id not in self._vm_waits
+        self._vm_waits[operation_id] = (said, end)
+        if first:
+            telling = asyncio.create_task(self._tell_vm_wait(operation_id), name=f"tell-vm-wait-{operation_id}")
+            self._telling.add(telling)
+            telling.add_done_callback(self._telling.discard)
+
+    async def _tell_vm_wait(self, operation_id: str) -> None:
+        """`_tell_waiting` for `vm_wait`: it only informs, so a failure is logged and never ends the start."""
+        try:
+            op = await self.load(operation_id)
+            if op is not None:
+                await self._tell_waiting(op)
+        except (psycopg.Error, GuestError) as exc:
+            self.line(f"wait_report_failed operation_id={operation_id} error={type(exc).__name__}")
 
     async def _inform_wait(self, op: Operation, *, tell: bool) -> None:
         """`_report_wait` (and `_tell_waiting` when `tell`) while the executor waits for GitHub's quota: they only
@@ -998,7 +1048,12 @@ class Pipeline:
         self, op: Operation, deadline: float, error: dict[str, Any] | None, checked: dict[str, Any]
     ) -> Operation | None:
         """The stored registration body; None when no workgroup key arrived before `deadline`."""
+        refused = error
         while True:
+            # ADR-3800: a hub before `limits.api` 20 does not decide which run a session re-runs. One state of the hub
+            # answers it and builds the facts, read anew after every wait: the hub may have changed in between.
+            desired = self.env.desired
+            error = refused or rerun_facts.older_hub(op.type, checked.get("data", {}), desired)
             try:
                 async with self.env.transaction() as conn:
                     built = await register.build(
@@ -1025,6 +1080,7 @@ class Pipeline:
                         todo_facts=register.hub_takes_todos(self.env.desired),
                         page_facts=pull_page.hub_takes(self.env.desired),
                         mirror_targets=rights.hub_takes(self.env.desired),
+                        rerun_targets=rerun_facts.hub_takes(desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1221,6 +1277,9 @@ class Pipeline:
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", dispatch_facts.TYPE):
             # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code, by its reason
             text = dispatch_facts.sentence(decision.dispatch_refused, data.get(dispatch_facts.BASE))
+        elif (decision.state, code, op.type) == ("rejected", "rights_denied", rerun_facts.TYPE):
+            # the hub's check H4d (ADR-3800): its only rejection of this type with that code, by its reason
+            text = rerun_facts.sentence(decision.rerun_refused)
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", ready_target.TYPE):
             # the hub's check H3e (WP-29b of ADR-1932): its only rejection of this type with that code, by its reason
             text = ready_target.message(decision.ready_refused)
@@ -1300,7 +1359,7 @@ class Pipeline:
         transition = {"operation_id": op.id, "state": "executing", "at": self.env.at()}
         async with self.env.transaction() as conn:
             # a drain and this step serialize on its lock (`drain.py`): held, the operation stays `accepted`
-            held = await drain.hold(conn, self.now())
+            held = await drain.hold(conn, op.type, self.now())
             if not held:
                 await self.env.outbox.enqueue(conn, "operation_transition", transition)
                 await records.update(conn, op.id, state="executing")

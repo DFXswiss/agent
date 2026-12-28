@@ -13,6 +13,7 @@ import { TimeLabel } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
 import { PersonName } from '../merges/parts';
+import type { PlacePages } from '../lists/PlacePages';
 import { ActingAccount, Conditions, OWN, reasonText } from '../personacts/words';
 import type { gateOf, Notice, ReadyView, View } from './useReleaseFlow';
 import '../../core/i18n/lazy/merge';
@@ -172,48 +173,34 @@ export function ApprovalRow({ item }: RowProps<Given>) {
   );
 }
 
-/** The GitHub approval of the ordered release (ADR-1821 section 7): waiting, given with its time, or not given with
- *  what the person does; without a request for one the person approves at GitHub. */
+/** The GitHub approval the platform's App gives for the ordered release (ADR-1821 section 7): waiting, given with its
+ *  time, or not given with why. It never asks the person for a step at GitHub. */
 function GithubLine({
   found,
-  pull,
   shown,
   merged,
 }: {
   readonly found: GithubApproval | null;
-  readonly pull: number;
   /** The reason the card shows already: never the same sentence twice. */
   readonly shown: string | null;
   readonly merged: boolean;
 }) {
   const { t } = useI18n();
   const state = found?.state ?? 'none';
-  const byHand = !merged && (state === 'none' || state === 'refused');
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="release.approve.github" data-state={state}>
       <p className="m-0 flex flex-wrap gap-x-2 text-sm text-gray-800">
         <span>{t(`release.approve.github.${state}`)}</span>
         {state === 'given' && <TimeLabel at={Date.parse(found!.at!)} testId="release.approve.github.at" />}
       </p>
-      {byHand && found !== null && found.reason !== shown && (
+      {!merged && state === 'refused' && found!.reason !== shown && (
         <p
           className="m-0 text-sm text-amber-900"
           data-testid="release.approve.github.reason"
-          data-reason={found.reason}
+          data-reason={found!.reason}
         >
-          <ReasonWords code={found.reason!} />
+          <ReasonWords code={found!.reason!} />
         </p>
-      )}
-      {byHand && (
-        <a
-          className={LINK}
-          href={`https://github.com/${RELEASE_REPOSITORY}/pull/${pull}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-testid="release.approve.github.open"
-        >
-          {t('release.approve.github.open')}
-        </a>
       )}
     </div>
   );
@@ -264,8 +251,18 @@ export function CompareLink({ request }: { readonly request: Proposal['request']
   );
 }
 
-/** The person's own act: what it does, and every condition it passes over (ADR-3726). */
-export function OwnAct({ own }: { readonly own: OwnRelease }) {
+/** The person's own act: what it does, and every condition it passes over (ADR-3726), ten at a time; `confirms`: the
+ *  button of the page waits until the person opened all of them. */
+export function OwnAct({
+  own,
+  shown,
+  confirms = false,
+}: {
+  readonly own: OwnRelease;
+  /** `usePlacePages` of the act's conditions. */
+  readonly shown: PlacePages;
+  readonly confirms?: boolean;
+}) {
   const { t } = useI18n();
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="release.own" data-act={own.act}>
@@ -278,7 +275,7 @@ export function OwnAct({ own }: { readonly own: OwnRelease }) {
       )}
       {own.act === 'merge' && own.conditions.length > 0 && (
         <>
-          <Conditions codes={own.conditions} testId="release.own.conditions" />
+          <Conditions shown={shown} confirms={confirms} testId="release.own.conditions" />
           <p className="m-0 text-sm text-amber-900">{t('release.own.logged')}</p>
         </>
       )}
@@ -298,7 +295,6 @@ export function RequestState({
 }) {
   const { t } = useI18n();
   const { approval } = view;
-  const { request } = view.proposal;
   const { state, count, stalled, renews } = gate;
   // the person's own act names everything that holds the release
   // and so does the warning beside the button that releases in spite of the open checks
@@ -354,12 +350,7 @@ export function RequestState({
         </p>
       )}
       {state === 'ordered' && !byPerson && (merge === null || isLive(merge) || approval!.githubApproval !== null) && (
-        <GithubLine
-          found={approval!.githubApproval}
-          pull={request.pull}
-          shown={reason}
-          merged={merge?.state === 'merged'}
-        />
+        <GithubLine found={approval!.githubApproval} shown={reason} merged={merge?.state === 'merged'} />
       )}
       {children}
     </div>

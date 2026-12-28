@@ -7,10 +7,12 @@ types that write a comment or a pull request text pass the comment gate after th
 ADR-382); `github.comment` then reads the facts of the pull request's review comments for the hub
 (`review_once.checked`, ADR-1145).
 Every type that writes a text - comments, pull requests, issues, commit messages - refuses a vendor or model
-name of AI in it first (`text_gate.vendor_free`, ADR-657). `github.rerun` checks that the run belongs to a pull request
-of the task (`actions.rerun_check`, ADR-552); `github.workflow_dispatch` reads the open pull requests of its branch for
-the hub, which decides whether one is the task's (ADR-1259 section 3, rule E-76), and that the workflow declares
-`workflow_dispatch` there (`dispatch.check`)."""
+name of AI in it first (`text_gate.vendor_free`, ADR-657). `github.rerun` reads the facts of the run for the hub,
+among them whether it belongs to a pull request of the task (`actions.rerun_check`), and the hub decides whether the
+session may re-run it (ADR-3800 section 3, rule E-76); only towards a hub before `limits.api` 20 does the device refuse
+every run but the task's own. `github.workflow_dispatch` reads the open pull requests of its branch for the hub, which
+decides whether one is the task's (ADR-1259 section 3, rule E-76), and that the workflow declares `workflow_dispatch`
+there (`dispatch.check`)."""
 
 from __future__ import annotations
 

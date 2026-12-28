@@ -227,6 +227,8 @@ EXEMPT: Mapping[tuple[str, str], str] = {
     ("POST", "/v1/sessions/{session}/orchestrator"): "a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS)",
     ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"): "a step of the person "
     "(agents.scope.ORCHESTRATOR_EXCEPTIONS)",
+    ("POST", "/v1/orgs/{org}/person-acts"): "a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS)",
+    ("POST", "/v1/orgs/{org}/person-pulls"): "asks the hub to read a pull request, not an act on it",
     ("PUT", "/v1/vault/items/{id}/vm"): "the release of the user's vault item, not the task",
     ("POST", "/v1/me/orchestration/leads"): "the lead itself, which `store` decides",
     ("POST", "/v1/me/orchestration/watched"): "the list of the user's orchestrators, not the task",

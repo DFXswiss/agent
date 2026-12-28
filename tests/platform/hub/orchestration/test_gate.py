@@ -16,6 +16,7 @@ from agent_hub.app import collect_routes, discovered_routers
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.events.routes import MAX_EVENTS
 from agent_hub.http import pipeline
 from agent_hub.http.routing import route_spec
 from agent_hub.http.writelog import WRITE_METHODS
@@ -168,6 +169,19 @@ def test_each_write_of_another_orchestrator_is_refused_while_the_task_is_led(cre
         assert scene.refused(other) == set(GUARDED)
     for free in (crew.release, crew.unnamed, crew.session, crew.person):
         assert scene.refused(free) == set()
+
+
+def test_the_largest_batch_of_events_is_refused_for_the_led_task_at_its_end(crew: Crew) -> None:
+    """The check reads every event of a batch: a led task is found behind as many others as one request takes."""
+    scene = Scene(crew)
+    events = ("POST", "/v1/events")
+    headers = [{"kind": "task.meta", "task": task} for task in (*(uuid7() for _ in range(MAX_EVENTS - 1)), scene.task)]
+    scene.bodies["/v1/events"] = {"events": [{"event": {"header": header}} for header in headers]}
+    assert refusal(scene.send(crew.main, events))[1] != "led_by_other"
+    crew.release.lead("set", {"task_id": scene.task}, until=crew.later(hours=1))
+    for other in (crew.main, crew.away, crew.hosted):
+        assert refusal(scene.send(other, events)) == (409, "led_by_other", crew.release.holder)
+    assert refusal(scene.send(crew.release, events))[1] != "led_by_other"
 
 
 def test_a_refusal_names_the_holder_and_the_end_and_changes_nothing(crew: Crew) -> None:

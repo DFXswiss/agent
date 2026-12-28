@@ -360,5 +360,6 @@
     }
   ],
   "current": true,
-  "cut": false
+  "cut": false,
+  "outside": false
 }

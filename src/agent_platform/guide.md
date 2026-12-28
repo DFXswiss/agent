@@ -496,7 +496,7 @@ Why a platform check of a task failed - the task's tab CI as JSON:
 agent-platform task ci --task <task_id>                   # newest runs, each check's state, exit code, job, check_id
 agent-platform task ci --task <task_id> --log             # and the failure tail of each red check
 agent-platform task ci --task <task_id> --job <check_id>  # one check (or --job <job_id>) with its tail
-agent-platform task ci --task <task_id> --run <run> [--limit 100] [--before <next_before>]
+agent-platform task ci --task <task_id> --run <run> --log # exactly this run, also an old one (the run= of its page)
 ```
 
 A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output with secrets masked (`tail`); the hub keeps no full log, so `log` names only the size of the whole output, which went with the check's VM.
@@ -1403,9 +1403,23 @@ The hub merges no draft: `pr merge` reports a draft as blocked (`draft`) with it
 A Ready order asks for no merge, and the task's own instructions stay binding: the merge is a separate order of your user, given for this pull request or as a standing order, which you carry out with `pr merge` once the pull request is ready and its light checks passed; `pr merge --all` never takes a draft out of draft.
 No extra step of a person is needed because the one who asks is an agent: the hub's grant, opt-outs and conditions decide.
 
+**The person's own GitHub account** (ADR-3819): what GitHub lets your user do, they can do here too, also past the hub's conditions and, as an administrator, past GitHub's own rules.
+`pr merge <pull> --own-account` and `pr ready <pull> --own-account` ask your user for that act; a refused answer names it as `own_way` when it would pass over what refused it.
+Use the option only when your user asked for this merge or this Ready past the hub's refusal; never on your own.
+Your user sees the whole act in the web client (Settings, Confirmations) - repository, base, head, the pull request's ID, method and every open condition - and confirms it with the passkey; their browser signs it, you never do.
+For a repository the hub does not keep, `pr merge`, `pr ready`, `merge target` and `merge request` always go this way: the hub first reads the pull request in the background, which takes a few seconds.
+The first time the central executor asks GitHub whose account your user connected; when that comes to nothing (`account_unconfirmed`), your user connects GitHub anew in the settings.
+There every pull request into `main`, `master` and `staging` is refused (`release_base`); your user does it on github.com.
+The answer is `merged` or `ready` with `own_account`, `passed_over` and `verified`, `blocked` (nothing was ordered), `failed` (GitHub or the executor refused it), `unclear` (look at the pull request before you try again) or `pending`.
+Without `--method` the merge takes the one the hub proposes for the repository; one the repository does not allow is refused with the allowed ones (`allowed_methods`).
+`workflow-run rerun --own-account` runs a run again the same way, in every repository (the failed jobs; `--all`: every job); the hub knows no run outside the ones it keeps, so GitHub decides.
+An agent acting as a session is refused (`mode_needs_instruction`).
+
 ```
 agent-platform pr ready <owner>/<name>#<n>                          # hand a finished draft to its task's session to take it out of draft; the Ready rule decides
 agent-platform pr merge <owner>/<name>#<n>                          # merge now: the merge commit, or one line per blocker; --wg <wg_id> (default: the workgroup of its task), --wait S (0-3600)
+agent-platform pr merge <owner>/<name>#<n> --own-account            # past the hub's conditions with your user's own GitHub account, confirmed with their passkey; --method squash|merge|rebase
+agent-platform pr ready <owner>/<name>#<n> --own-account            # out of draft the same way
 agent-platform pr merge --all --repo <owner>/<name>                 # every open pull request of the repository that is no draft and no release: merged, blocked, pending, unclear, ended
 ```
 
@@ -1434,12 +1448,16 @@ One heavy run at a time holds a branch, whoever started it: a second one is refu
 `runs_unknown` means that the hub's copy of the runs is not current, `head_unknown` the same of the pull request, and `not_the_head` that its head moved: ask again later.
 A re-run keeps the inputs of its run: one the hub cannot vouch for is refused (`inputs_unknown`), so start the workflow anew.
 The hub stores a request at once and sends it within seconds, at most once: `workflow-run show` tells `queued`, `sent` with the run, `refused` with the reason, or `unsettled` (GitHub may have started it: look at `workflow-run list` before you ask anew).
-Your user's local agents and hosted orchestrator have these commands alike; an agent acting as a session of a task is refused (`mode_needs_instruction`).
+Your user's local agents and hosted orchestrator have these commands alike; an agent acting as a session of a task is refused (`workflow_run_session`).
+In a repository the hub does not coordinate but its GitHub installation reaches, an admin of the organization re-runs any run by its ID, also of a release (ADR-3800): GitHub judges it, and `refused` with `http_403` or `http_404` is GitHub's answer.
+`workflow-run list` shows there the runs GitHub's deliveries named, so an older one may be missing; `workflow-run start` is refused (`start_outside`).
+`workflow-run show` names no run of such a request, because GitHub does not say which attempt it made: look at the newest attempt in `workflow-run list`.
 
 ```
 agent-platform workflow-run list --repo <owner>/<name> --branch develop     # permitted workflows with their branches, the newest kept runs; --org <org_id>
 agent-platform workflow-run start --repo <owner>/<name> --workflow platform-web.yml --branch develop  # one start; --key <key> repeats a request, --org <org_id>
 agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id>      # the failed jobs of a finished run again; --all: every job
+agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id> --own-account  # with your user's own GitHub account, in every repository; they confirm it with their passkey
 agent-platform workflow-run show <request_id>                               # state, reason and the run it made
 ```
 
@@ -1546,8 +1564,8 @@ workgroup's switch is off or names no merge account (`wg auto-merge`, a company 
 its admins).
 It never merges into `staging` or `main` by itself: an agent merges a release into `staging` with
 `merge request --release`, and only a person merges one into `main`.
-What the hub refuses you, your user may still merge on the pull request's page through their own GitHub account, as
-GitHub lets them (ADR-3726); no command of this tool does that, so name the page to them and go on.
+What the hub refuses you, your user may still merge through their own GitHub account, as GitHub lets them (ADR-3819):
+on the pull request's page, or with `pr merge ... --own-account`, which they confirm with their passkey.
 It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
@@ -2755,8 +2773,10 @@ since when, which operator or production release and why it is closed for new se
 platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 Each device has one `status` (ADR-3035): its `state` is `offline`, `paused`, `restricted` or `online`, in that precedence, and `reasons` names every reason that applies; `summary.states` counts the devices per state and always adds up to `summary.devices`.
-Each device's `load_use` is its one load figure: `pct` is 100 less the hub's free figure of its newest measurement, with the resource that binds it (`binding`), or null while the device reports no disk figures.
-`platform fleet-series --range` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`) gives per step the platform's load weighted by CPU cores, the devices measured and the CPU core-hours of the sessions and work VMs; with `--device` one device's CPU, memory and disk use and its load figure.
+Each device's `load_use` is its one load figure: `pct` is 100 less the hub's free figure of its newest measurement, with the resource that binds it (`binding`), or null while the device reports no disk figures; `free_pct` beside it is what is free, 100 less `pct`, and `free_shares` the free parts 0 to 1 of its CPU, memory and disk.
+`free` is the free capacity of the whole platform now (`pct`, the newest 300-second step of its series; null without a current measurement), and `summary.usable` counts the devices usable by their state alone: online, or restricted by low capacity alone, also one whose starts keep failing.
+`platform fleet-series --range` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`) gives per step the platform's load weighted by CPU cores and what it leaves free (`load_pct`, `free_pct`), the devices measured and the CPU core-hours of the sessions and work VMs.
+With `--device` it gives one device's CPU, memory and disk use and its load figure, each with its free counterpart (`free_cpu_pct`, `free_memory_pct`, `free_disk_pct`, `free_pct`).
 A step the hub's background pass has not computed, also one before the oldest measurement where its back-fill stops, says `computed: false`.
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
 

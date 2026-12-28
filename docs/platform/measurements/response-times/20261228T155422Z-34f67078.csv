@@ -1,2 +1,0 @@
-34f67078,2026-12-28T15:53:17.760Z,8.9,,POST /v1/device/renewal-claims
-34f67078,2026-12-28T15:53:41.946Z,3.7,,PUT /v1/device/credentials/{owner}/{kind}

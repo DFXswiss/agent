@@ -497,7 +497,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 - Kind: `ci.check` (`task`, `session` set; `ref` = the run, one pull request head as the CI controller follows it; ADR-691)
   - Scope: wg
   - Author: device
-  - Right required at `lh` and at receipt: assigned to wg; at the hub also (like E7): the header's session belongs to its task and runs on the author device or registered a pull-request link, and no stored `ci.check` names the run with another author or task (`device_ci_run`)
+  - Right required at `lh` and at receipt: assigned to wg; at the hub also (like E7): the header's session belongs to its task and runs on the author device (or ran there until the hub moved it) or registered a pull-request link, and no stored `ci.check` names the run with another author or task (`device_ci_run`)
 
 ### 4.4 Credential record **(new)**
 
@@ -733,7 +733,8 @@ Requests from a user to one device (GitHub connect, Claude login, credential and
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
-A person's own act on GitHub, `github.person_act` of ADR-3726, is such a request as well: it goes to a central executor only, and the person's own identity signs it, never an agent.
+A person's own act on GitHub, `github.person_act` of ADR-3726 and ADR-3819, is such a request as well: it goes to a central executor only, and the person's own identity signs it, never an agent.
+When an agent asks for the act, the person's browser seals and signs it for the act its confirmation shows, and the hub keeps the envelope with that confirmation until the agent repeats its request.
 Responses use the same format, encrypted to the user
 identity X25519 key and signed by the device, with the exact header key set
 `{"v","id","user","device","kind","in_reply_to","seq","final","ts","enc_alg"}` (`seq` starting at 1, `final`
@@ -2454,6 +2455,15 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: routing of device requests
 - Data: Device request kind `github.person_act` (ADR-3726): who asked for which act, the repository, pull request, base and head, run or workflow and branch, the conditions the person passed over, the GitHub account and the role GitHub gives it, when, and the outcome; the request's body and the answer are HPKE end to end, and the account's token never reaches the hub
   - Purpose: judging the act and its conditions, the one permission to write, audit `pr.person_act`
+- Data: The run a session's `github.rerun` names (ADR-3800, `rerun_target` of the registration), of any repository: the repository, the run's ID, the event, the branch and the workflow file, and whether the run is of a pull request of the task or of a fork; the hub decides on them and stores none of them
+  - Purpose: deciding whether the session may re-run the run (check H4d)
+- Data: An admin's re-run in a repository outside the list the hub coordinates (ADR-3800, `hub.workflow_run_outside`): the repository, the run's ID and attempt, its branch, workflow file and commit as far as the hub's mirror holds them, whether only the failed jobs run again,
+  who asked with which agent, the key that marks a repetition (`idempotency_key`, chosen by the caller), the state with its reason and the times
+  - Purpose: judging the request, telling a repetition from a new request, sending it to GitHub once, showing its state to the user who asked and to the organization's admins
+- Data: A pull request a person named outside the kept repositories (`hub.person_pull`, ADR-3819): who named it, the repository, number, state, draft, base and head branch, head commit, GitHub's node ID, conflict, its word on the merge, the author's account number, the role of the person's account, the allowed merge methods, and when it was asked and read; never a title, a text or a file name
+  - Purpose: judging that person's act there; shown to that person alone
+- Data: An act on GitHub an agent asks its person for (`act` and `envelope` of `hub.step_confirmation`, ADR-3819): the act as the person sees it, and the HPKE request the person signed for it
+  - Purpose: the person confirms exactly this act; the envelope is never answered
 - Data: The Telegram bot of a user's hosted orchestrator (ADR-706): the record's metadata as for every credential, the columns of `hub.telegram_bot_use` beside its row ID `id`, `credential_id` and `owner_id`:
   `bot_id` (the bot's numeric ID, the token's public prefix), `state` (`unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`), `state_at` (when the state was last set), the counters `refused` and `blocked`, `device_id` (the reporting device), `removed_at` (when the record was deleted or replaced by another bot:
   the row stays, unclaimed, E-66) and `claimed` (the reporting device's `getMe` named the bot with the owner's token: the claim that keeps the bot from other users; the device of an ended newest main session takes no new claim, a held claim stays; a stored mismatch keeps the counters and the `device_id` of the device that counted them;

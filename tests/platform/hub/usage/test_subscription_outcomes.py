@@ -6,18 +6,21 @@ and one no device reported about in time gets the hub's own cause."""
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.central import store as central_store
+from agent_hub.subscriptions import addresses, hours, outcomes, store, summary, usage
 from agent_hub.subscriptions import history as samples
-from agent_hub.subscriptions import hours, outcomes
+from agent_hub.subscriptions.shared import Shared, usable_by
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.usage.support import Meter, window
+from tests.platform.hub.usage.support import PROGRAMS, Meter, window
 
 CLAUDE, PROGRAM = "claude_subscription", "openai_subscription"
 
@@ -78,6 +81,36 @@ def test_a_record_is_listed_only_with_an_outcome(meter: Meter) -> None:
         failed: (True, {"cause": "unreachable", "at": at}),
     }
     assert _pending(meter, own, read, failed) == set()
+
+
+@pytest.mark.parametrize("gone", ["removed", "moved"])
+@pytest.mark.parametrize("late", ["windows", "unavailable", "failure"])
+@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
+def test_a_measurement_of_the_record_before_says_nothing_about_the_new_one(
+    meter: Meter, kind: str, family: str | None, late: str, gone: str
+) -> None:
+    """The report names no record and waited in the outbox of its device while the owner removed that record, or moved
+    it to another owner, and logged in again."""
+    writer = meter.scene.writer
+    former, before = _record(meter, writer, kind, primary=True), meter.time()
+    said: dict[str, dict[str, Any]] = {
+        "windows": {"windows": [window("seven_day", 12)]},
+        "unavailable": {"unavailable": True},
+        "failure": {"failure": "unreachable"},
+    }
+    body = {"owner_id": writer.id, **({} if family is None else {"family": family}), **said[late]}
+    meter.hub.clock.advance(1)
+    if gone == "removed":
+        meter.execute("DELETE FROM hub.credential WHERE id = %s", former)
+    else:
+        meter.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", meter.scene.reader.id, former)
+    meter.hub.clock.advance(1)
+    record = _record(meter, writer, kind, primary=True)
+    assert meter.status("quota", {**body, "fetched_at": before}, meter.low) == ("ok", None)
+    assert _pending(meter, record) == {record}
+    assert meter.rows("SELECT 1 FROM hub.subscription_need") == []
+    assert meter.status("quota", {**body, "fetched_at": meter.time()}, meter.low) == ("ok", None)
+    assert _pending(meter, record) == set()
 
 
 def test_the_reading_ends_a_failure_and_a_later_failure_stands_beside_the_reading(meter: Meter) -> None:
@@ -193,3 +226,109 @@ def test_no_figure_counts_a_record_before_its_outcome(meter: Meter) -> None:
     assert named() == (set(), set())
     assert meter.status("quota", _failure(writer, "no_login", meter.time(-1), record), meter.low) == ("ok", None)
     assert named() == ({record}, {UUID(record)})
+
+
+def _read_meanwhile(meter: Meter, monkeypatch: pytest.MonkeyPatch, record: str, owner: Actor) -> None:
+    """The first reading of the record, which ends its failure, is stored right after the hub read the first of the two
+    for an answer, whichever that is."""
+    left = [True]
+
+    def then(read: Callable[..., Any]) -> Callable[..., Any]:
+        def call(*given: Any) -> Any:
+            found, asked = read(*given), given[-1]
+            its = UUID(record) in asked if isinstance(asked, list) else str(asked) == str(owner.id)
+            if its and left and left.pop():
+                meter.execute("DELETE FROM hub.subscription_failure WHERE credential_id = %s", record)
+                meter.execute(
+                    "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
+                    " device_id) VALUES (%s, %s, %s, false, %s, %s)",
+                    record, owner.id, Jsonb([window("seven_day", 12)]), meter.hub.clock(), meter.low.id,
+                )  # fmt: skip
+            return found
+
+        return call
+
+    monkeypatch.setattr(outcomes, "failures", then(outcomes.failures))
+    monkeypatch.setattr(store, "_further_readings", then(store._further_readings))
+
+
+def _with_failure(meter: Meter, owner: Actor, kind: str) -> str:
+    record = _record(meter, owner, kind)
+    meter.execute(
+        "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at, device_id)"
+        " VALUES (%s, %s, 'unreachable', %s, %s)",
+        record, owner.id, meter.hub.clock() - timedelta(seconds=5), meter.low.id,
+    )  # fmt: skip
+    return record
+
+
+@pytest.mark.parametrize("kind", [CLAUDE, PROGRAM])
+def test_a_reading_stored_while_a_list_is_read_leaves_no_row_without_an_outcome(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    writer = meter.scene.writer
+    record = _with_failure(meter, writer, kind)
+    _read_meanwhile(meter, monkeypatch, record, writer)
+    answer = writer.browser.get("/v1/me/subscriptions", params={"list": "one"})  # the list of both programs
+    assert answer.status_code == 200, answer.text
+    [row] = answer.json()["subscriptions"]
+    assert row["id"] == record
+    assert row["reading"] is not None or row["failure"] is not None
+
+
+@pytest.mark.parametrize("figures", [False, True])
+def test_the_rows_of_shared_subscriptions_have_an_outcome_as_well(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, figures: bool
+) -> None:
+    """The list and the rows the figures of the summary are made of."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    record = _with_failure(meter, writer, CLAUDE)
+    meter.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
+        record, writer.id, Jsonb([str(meter.desk.org)]), meter.hub.clock(),
+    )  # fmt: skip
+    _read_meanwhile(meter, monkeypatch, record, writer)
+    if figures:
+        with meter.hub.pool.connection() as connection:
+            usable = usable_by(connection, UUID(str(reader.id)), None)
+            [row] = summary.shared_rows(connection, usable, meter.hub.clock(), None)
+        assert row.reading is not None or row.failure is not None
+        return
+    [shared] = reader.browser.get("/v1/me/subscriptions").json()["shared"]
+    assert shared["id"] == record
+    assert shared["reading"] is not None or shared["failure"] is not None
+
+
+def test_a_row_without_a_reading_and_without_a_failure_is_left_out(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also where the rule of the lists let it through: its outcome came or went while the answer was read."""
+    writer = meter.scene.writer
+    record = _with_failure(meter, writer, CLAUDE)
+    _record(meter, writer)
+    monkeypatch.setattr(outcomes, "pending", lambda _connection, _records: set())
+    assert set(_listed(writer)) == {record}
+
+
+@pytest.mark.parametrize("figures", [False, True])
+@pytest.mark.parametrize("kind", [CLAUDE, PROGRAM])
+def test_a_shared_subscription_that_goes_while_the_list_is_read_leaves_no_row(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, kind: str, figures: bool
+) -> None:
+    """Its owner removed or replaced it after the hub read which subscriptions the caller may use: neither a reading nor
+    a failure is left of it. The other rows stay, whatever its place among them."""
+    writer, now = meter.scene.writer, meter.hub.clock()
+    kept, gone, last = (_with_failure(meter, writer, of) for of in (CLAUDE, kind, CLAUDE))
+    usable = [
+        Shared(UUID(record), UUID(writer.id), of, False, (meter.desk.org,))
+        for record, of in ((kept, CLAUDE), (gone, kind), (last, CLAUDE))
+    ]
+    meter.execute("DELETE FROM hub.credential WHERE id = %s", gone)
+    monkeypatch.setattr(addresses, "annotate", lambda _connection, wanted: [{} for _ in wanted])
+    with meter.hub.pool.connection() as connection:
+        if figures:
+            rows = [row.key for row in summary.shared_rows(connection, usable, now, None)]
+        else:
+            rows = [row["id"] for row in usage._shared_rows(connection, UUID(writer.id), now, usable, brief=False)]
+            assert usage._shared_rows(connection, UUID(writer.id), now, usable[1:2], brief=False) == []
+    assert rows == [kept, last]

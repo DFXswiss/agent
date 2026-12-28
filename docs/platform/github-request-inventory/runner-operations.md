@@ -298,7 +298,9 @@ Removed by #2106 (2026-12-22): R-115 and R-117 are gone with `checks_rule.py`, a
 
 Added by #2486 (2026-12-24, after this inventory and outside its counts): the device request `github.release_review` (ADR-1821 section 7, `src/agent_runner/github/release_review.py`), sent by the central executor only.
 
-- `_write` is the **WRITE** `POST /repos/{r}/pulls/{n}/reviews` with the event `APPROVE` and the released commit, its only request to GitHub: once per approved release, and at most three times when the hub's facts, read after an unclear write, show no review.
+- `_write` is the **WRITE** `POST /repos/{r}/pulls/{n}/reviews` with the event `APPROVE` and the released commit, since 2026-12-28 with the App `dfx-agent` in place of the person's account.
+  It is the only request about the pull request; beside it is one `POST /app/installations/{id}/access_tokens` per write, for the installation the App's record names; nothing is read.
+  It happens once per approved release, and at most three times when the hub's facts, read after an unclear write, show no review.
 - It reads nothing at GitHub: whether the release is unmoved and whether the review stands comes from the hub's database (`POST /v1/device/requests/{id}/release-review`), which H-61 of [hub.md](hub.md) fills.
 
 Added by #3726 (2026-12-28, after this inventory and outside its counts): the device request `github.person_act` ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), `src/agent_runner/github/person_act.py`), sent by the central executor only, with the person's own account.
@@ -306,8 +308,13 @@ Added by #3726 (2026-12-28, after this inventory and outside its counts): the de
 - Every row is a **WRITE** of one act the person confirmed, sent once per request; the hub gives no second permission, so an unclear answer is never followed by a repeat.
 - `_ready` is the GraphQL mutation `markPullRequestReadyForReview`: for the act `ready`, and before the merge of a draft.
 - `_merge` is `PUT /repos/{r}/pulls/{n}/merge` with the pinned head and the method.
-- `_write` is `POST /repos/{r}/pulls/{n}/reviews` with the event `APPROVE` and the pinned commit, `PATCH /repos/{r}/pulls/{n}` with the state `closed` or `open`, `POST /repos/{r}/actions/runs/{id}/rerun` or `POST /repos/{r}/actions/workflows/{file}/dispatches`.
+- `_write` is `POST /repos/{r}/pulls/{n}/reviews` with the event `APPROVE` and the pinned commit, `PATCH /repos/{r}/pulls/{n}` with the state `closed` or `open`, `POST /repos/{r}/actions/runs/{id}/rerun` or `…/rerun-failed-jobs`, or `POST /repos/{r}/actions/workflows/{file}/dispatches`.
 - It reads nothing at GitHub: the state, the conditions and the right come from the hub's database (`POST /v1/device/requests/{id}/person-act`), and what came of the act the hub's own reader keeps.
+
+Added by #3819 (2026-12-28, after this inventory and outside its counts): the device request `credential.check` with the kind `github` ([ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md), `src/agent_runner/github/account_check.py`), sent by the central executor only, with the person's own account.
+
+- `_account` is `GET /user`, once per check: the page or the command line asks for one while the hub knows no proven account of the person, at most once per visit or command.
+- No delivery names the account of a token, so it cannot be replaced (`c-token`, as R-009).
 
 Notes:
 

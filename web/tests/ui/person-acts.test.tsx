@@ -3,11 +3,13 @@
 // newest acts, the runs of the branch and the start of a workflow - against the simulated routes, in both languages.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type Envelope, openRequest } from '../../src/core/crypto/request';
+import { fromUtf8 } from '../../src/core/encoding/bytes';
 import de from '../../src/core/i18n/lazy/acts.de.json';
 import en from '../../src/core/i18n/lazy/acts.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
-import { ACT_FAILURES } from '../../src/core/personacts/acts';
-import { EVERY_MS, PersonActs, WAITING_MS } from '../../src/ui/personacts/PersonActs';
+import { ACT_FAILURES, nameAccount, PROOF_MS } from '../../src/core/personacts/acts';
+import { ASK_MS, EVERY_MS, PersonActs, WAITING_MS } from '../../src/ui/personacts/PersonActs';
 import { OWN } from '../../src/ui/personacts/words';
 import {
   ACT_ID,
@@ -16,11 +18,16 @@ import {
   actsRoute,
   connectAccount,
   HEAD,
+  NODE,
+  outside,
   PULL,
+  pullsRoute,
   right,
   run,
   runsRoute,
+  unreadPage,
   withExecutor,
+  withProof,
 } from '../core/personacts/acts-hub';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -39,9 +46,13 @@ async function shown(
     unopened = false,
     locale = 'en' as 'en' | 'de',
     onPlaces = undefined as ((places: unknown) => void) | undefined,
+    account = 'device_flow' as string | null,
+    /** What the page asks for at once, set up before it is opened: it asks for it once per visit. */
+    before = undefined as ((t: TaskWorld) => unknown) | undefined,
   } = {},
 ) {
   const t = await taskWorld();
+  if (account !== null) await connectAccount(t, account);
   const ids = [t.org, SECOND].slice(0, orgs);
   act(() =>
     t.store.update('me', (me) => ({
@@ -53,6 +64,7 @@ async function shown(
   if (unopened) t.client.on('GET /v1/me/credentials/github', () => ({ record: null }));
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET ${actsRoute(t)}`, typeof answer === 'function' ? (answer as () => unknown) : () => answer);
+  await before?.(t);
   mount(t, [{ path: '/', element: <PersonActs pull={PULL} {...(onPlaces && { onPlaces })} /> }], '/', locale);
   return t;
 }
@@ -98,7 +110,7 @@ describe('the section', () => {
     expect(screen.queryByTestId('acts.held.merge')).toBeNull();
   });
 
-  it('is not there for a pull request no organization keeps, and is not asked again', async () => {
+  it('is not there where the hub takes no name of a pull request, and is not asked again', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const t = await shown(() => {
       throw new HubError('not_found', 404);
@@ -130,7 +142,7 @@ describe('the section', () => {
     expect(screen.getAllByTestId('acts')).toHaveLength(1);
     expect(places).not.toHaveBeenCalled();
     const click = async () => {
-      fireEvent.click(screen.getByTestId('acts.do.close'));
+      fireEvent.click(await screen.findByTestId('acts.do.close'));
       fireEvent.click(await screen.findByTestId('acts.dialog.cancel'));
     };
     wg = t.wg;
@@ -179,9 +191,41 @@ describe('the section', () => {
     expect(screen.queryByTestId('acts')).toBeNull();
   });
 
-  it('names the account to the hub once, and leads a person without one to the connection', async () => {
+  it("never shows the right of an operator's account as the person's own, and offers the connection", async () => {
+    // red on the old state: "Administrator" stood there, with acts that all ended as not connected
+    const t = await shown(actsPage(), { account: 'operator' });
+    await nameAccount(t.context);
+    expect(await screen.findByTestId('acts.connect')).toHaveAttribute('href', '/settings/connections');
+    expect(screen.getByTestId('acts.right')).toHaveTextContent('A release does not need one');
+    expect(screen.getByTestId('acts')).not.toHaveTextContent('Administrator');
+    expect(screen.queryByTestId('acts.offered')).toBeNull();
+    expect(screen.queryByTestId('acts.branch')).toBeNull();
+    expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(0);
+  });
+
+  it('says no right of an account it cannot tell to be of the person', async () => {
+    await shown(actsPage(), { unopened: true });
+    expect(await screen.findByTestId('acts.offered')).toBeVisible();
+    expect(screen.getByTestId('acts')).not.toHaveTextContent('Administrator');
+    expect(screen.queryByTestId('acts.connect')).toBeNull();
+  });
+
+  it('names the own account in place of another one the hub still knows', async () => {
+    // red on the old state: the other account's right stood there as the person's own until the hub had read the new one
+    const t = await shown(actsPage({ right: right({ account_id: 7 }) }));
+    expect(await screen.findByTestId('acts.right')).toHaveTextContent('in the background');
+    expect(screen.getByTestId('acts')).not.toHaveTextContent('Administrator');
+    expect(screen.queryByTestId('acts.offered')).toBeNull();
+    // nor the runs: an act with the other account's number is refused
+    expect(screen.queryByTestId('acts.branch')).toBeNull();
+    await waitFor(() =>
+      expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]),
+    );
+  });
+
+  it('leads a person without an account to the connection', async () => {
     const unknown = right({ account_id: null, role: null, read_at: null, reason: 'account_unknown' });
-    const t = await shown(actsPage({ right: unknown, acts: [] }));
+    const t = await shown(actsPage({ right: unknown, acts: [] }), { account: null });
     expect(await screen.findByTestId('acts.connect')).toHaveAttribute('href', '/settings/connections');
     expect(screen.getByTestId('acts.right')).toHaveTextContent('No GitHub account of yours is connected');
     expect(t.client.of('GET /v1/me/credentials/github')).toHaveLength(1);
@@ -199,6 +243,100 @@ describe('the section', () => {
     mount(other, [{ path: '/', element: <PersonActs pull={PULL} /> }], '/');
     expect(await screen.findByTestId('acts.right')).toHaveTextContent('in the background');
     expect(screen.queryByTestId('acts.connect')).toBeNull();
+  });
+});
+
+describe('a pull request whose repository the hub does not keep', () => {
+  it('is named once, says that it is read, and then shows the acts without the runs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let page: unknown = null;
+    const t = await shown(() => {
+      if (page === null) throw new HubError('not_found', 404);
+      return page;
+    });
+    t.client.on(pullsRoute(t), () => (page = unreadPage()));
+    expect(await screen.findByTestId('acts.outside')).toHaveTextContent('reads the pull request and your right');
+    expect(t.client.of(pullsRoute(t)).map((call) => call.body)).toEqual([PULL]);
+    expect(screen.queryByTestId('acts.offered')).toBeNull();
+    const merge = { act: 'merge', refusal: null, conditions: ['draft', 'github_unread'] };
+    page = actsPage({ draft: true, acts: [merge], outside: outside() });
+    await act(async () => vi.advanceTimersByTimeAsync(WAITING_MS + 1));
+    fireEvent.click(await screen.findByTestId('acts.do.merge'));
+    expect(screen.getByTestId('acts.dialog.conditions')).toHaveTextContent("GitHub's own rules");
+    fireEvent.click(screen.getByTestId('acts.dialog.cancel'));
+    expect(screen.queryByTestId('acts.branch')).toBeNull();
+    expect(t.client.of(pullsRoute(t))).toHaveLength(1);
+    // while the page stays open the hub reads it again now and then
+    await act(async () => vi.advanceTimersByTimeAsync(ASK_MS + EVERY_MS));
+    await waitFor(() => expect(t.client.of(pullsRoute(t))).toHaveLength(2));
+  });
+
+  it('says when GitHub does not show it and when GitHub did not answer', async () => {
+    for (const [outcome, words] of [
+      ['unknown', 'GitHub does not show this pull request'],
+      ['unread', 'GitHub did not answer'],
+    ] as const) {
+      const page = unreadPage({ outcome, waiting: false });
+      const t = await shown(page);
+      t.client.on(pullsRoute(t), () => page);
+      await waitFor(() => expect(screen.getByTestId('acts.outside')).toHaveTextContent(words));
+      expect(screen.getByTestId('acts.outside')).toHaveAttribute('data-state', outcome);
+      cleanup();
+    }
+  });
+
+  it('is said by the organizations that see it alone, to a person with several', async () => {
+    const t = await shown(unreadPage({ outcome: 'unknown', waiting: false }), { orgs: 2 });
+    t.client.on(pullsRoute(t), () => unreadPage({ outcome: 'unknown', waiting: false }));
+    await waitFor(() => expect(reads(t)).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.queryByTestId('acts')).toBeNull());
+  });
+
+  it('names the way that works for every act on a pull request into a release base', async () => {
+    const acts = ['merge', 'ready'].map((name) => ({ act: name, refusal: 'release_base', conditions: [] }));
+    await shown(actsPage({ base: 'main', acts, outside: outside({ waiting: true }) }));
+    for (const name of ['merge', 'ready'])
+      expect(await screen.findByTestId(`acts.held.${name}`)).toHaveTextContent('Use GitHub for this pull request.');
+    expect(screen.queryByTestId('acts.offered')).toBeNull();
+  });
+
+  describe('for an account GitHub has not confirmed', () => {
+    const unproven = right({ role: null, read_at: null, reason: 'account_unconfirmed' });
+    /** The page before and after the proof, which the executor answers with `valid`. */
+    const start = async (valid: boolean) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      let page = { ...unreadPage(), right: unproven };
+      let taken: string[] = [];
+      const before = async (world: TaskWorld) => {
+        const { device } = await withExecutor(world);
+        taken = withProof(world, device, valid);
+        world.client.on(pullsRoute(world), () => page);
+      };
+      const t = await shown(() => page, { before });
+      return { t, taken, turn: (next: typeof page) => (page = next) };
+    };
+
+    it('has the executor ask GitHub once, and shows the pull request after it', async () => {
+      const { taken, turn } = await start(true);
+      expect(await screen.findByTestId('acts.outside')).toHaveAttribute('data-state', 'waiting');
+      await waitFor(() => expect(taken).toEqual(['credential.check']));
+      turn(actsPage({ outside: outside() }) as never);
+      await act(async () => vi.advanceTimersByTimeAsync(PROOF_MS + 1));
+      expect(await screen.findByTestId('acts.offered')).toBeVisible();
+      expect(taken).toHaveLength(1);
+    });
+
+    it('says that nothing is shown without it, and leads to the connection', async () => {
+      const { taken } = await start(false);
+      await waitFor(() => expect(taken).toHaveLength(1));
+      await act(async () => vi.advanceTimersByTimeAsync(PROOF_MS + 1));
+      expect(await screen.findByTestId('acts.connect')).toHaveAttribute('href', '/settings/connections');
+      expect(screen.getByTestId('acts.right')).toHaveTextContent('GitHub did not confirm the connected account');
+      expect(screen.queryByTestId('acts.outside')).toBeNull();
+      // one try per visit: a page that stays open asks GitHub nothing again and again
+      await act(async () => vi.advanceTimersByTimeAsync(2 * EVERY_MS));
+      expect(taken).toHaveLength(1);
+    });
   });
 });
 
@@ -247,7 +385,7 @@ describe('an act', () => {
   });
 
   it('names the account that writes, and is refused when another one took its place', async () => {
-    const t = await shown(actsPage());
+    const t = await shown(actsPage(), { unopened: true });
     await withExecutor(t);
     t.client.on(`POST ${actsRoute(t)}`, () => {
       throw new HubError('conflict', 409, { reason: 'account_changed' });
@@ -284,6 +422,51 @@ describe('an act', () => {
     expect(orders(t).map((body) => (body.passed_over as unknown[]).length)).toEqual([2, 3]);
   });
 
+  it('shows ten conditions at a time and waits until the person opened every page', async () => {
+    const names = (count: number) => Array.from({ length: count }, (_, place) => `failed: platform / job-${place}`);
+    const conditions = names(12);
+    const t = await shown(actsPage({ acts: [{ act: 'merge', refusal: null, conditions }] }));
+    await withExecutor(t);
+    const open = names(21);
+    t.client.on(`POST ${actsRoute(t)}`, () => {
+      throw new HubError('conflict', 409, { reason: 'conditions_changed', open_conditions: open });
+    });
+    fireEvent.click(await screen.findByTestId('acts.do.merge'));
+    const confirm = await screen.findByTestId('acts.dialog.confirm');
+    const codes = () => screen.getAllByTestId('acts.dialog.conditions.item').map((item) => item.dataset.code);
+    const range = () => screen.getByTestId('acts.dialog.conditions.range').textContent;
+    const next = () => screen.getByTestId('acts.dialog.conditions.next');
+    expect(codes()).toEqual(conditions.slice(0, 10));
+    expect(range()).toBe('1–10 of 12');
+    expect(confirm).toBeDisabled();
+    expect(screen.getByTestId('acts.dialog.conditions.unseen')).toHaveTextContent('Look at every condition first');
+    expect(screen.getByTestId('acts.dialog.conditions.back')).toBeDisabled();
+    fireEvent.click(next());
+    expect(codes()).toEqual(conditions.slice(10));
+    expect(range()).toBe('11–12 of 12');
+    expect(next()).toBeDisabled();
+    expect(confirm).toBeEnabled();
+    expect(screen.queryByTestId('acts.dialog.conditions.unseen')).toBeNull();
+    // back on the first page everything was seen still
+    fireEvent.click(screen.getByTestId('acts.dialog.conditions.back'));
+    expect(codes()).toHaveLength(10);
+    expect(confirm).toBeEnabled();
+    // a longer list starts anew: every page of it is opened before it is confirmed
+    fireEvent.click(confirm);
+    expect(await screen.findByTestId('acts.dialog.error')).toHaveTextContent('More is open than the list showed');
+    expect(range()).toBe('1–10 of 21');
+    expect(confirm).toBeDisabled();
+    fireEvent.click(next());
+    expect(confirm).toBeDisabled();
+    fireEvent.click(next());
+    expect(codes()).toEqual(open.slice(20));
+    expect(confirm).toBeEnabled();
+    t.client.on(`POST ${actsRoute(t)}`, () => ({ act: actRow(t.me.id, { passed_over: open }) }));
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByTestId('acts.dialog')).toBeNull());
+    expect(orders(t).map((body) => (body.passed_over as unknown[]).length)).toEqual([12, 21]);
+  });
+
   it('says every other refusal in words: no executor, a reason of the hub, a code alone', async () => {
     const t = await shown(actsPage());
     const refused = async (words: string) => {
@@ -307,6 +490,45 @@ describe('an act', () => {
     await refused('Another reason (something_new)');
     refuse('rate_limited', 429);
     await refused('Too many attempts');
+  });
+
+  it('signs the node ID the page showed', async () => {
+    const t = await shown(actsPage());
+    const { device } = await withExecutor(t);
+    t.client.on(`POST ${actsRoute(t)}`, () => ({ act: actRow(t.me.id) }));
+    fireEvent.click(await screen.findByTestId('acts.do.merge'));
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    await waitFor(() => expect(orders(t)).toHaveLength(1));
+    const plain = await openRequest(device.identity.kem, orders(t)[0]!.request as Envelope, t.me.identity.sigPublic());
+    expect(JSON.parse(fromUtf8(plain))).toMatchObject({ act: 'merge', node_id: NODE });
+  });
+
+  it('offers the methods the repository allows, and the ones a refusal names', async () => {
+    const merge = { act: 'merge', refusal: null, conditions: [] };
+    const read = outside({ methods: ['merge', 'rebase'], method: 'merge' });
+    const page = actsPage({ acts: [merge], outside: read });
+    // the last read of the hub is over, so the page asks for a new one
+    const t = await shown(page, { before: (world) => world.client.on(pullsRoute(world), () => page) });
+    await withExecutor(t);
+    const options = () =>
+      within(screen.getByTestId('acts.dialog.method'))
+        .getAllByRole('option')
+        .map((option) => (option as HTMLOptionElement).value);
+    fireEvent.click(await screen.findByTestId('acts.do.merge'));
+    expect(screen.getByTestId('acts.dialog.method')).toHaveValue('merge');
+    expect(options()).toEqual(['merge', 'rebase']);
+    // the repository changed since the page read it
+    t.client.on(`POST ${actsRoute(t)}`, () => {
+      throw new HubError('conflict', 409, { reason: 'method_not_allowed', allowed_methods: ['rebase'] });
+    });
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    const words = `It allows: ${en['method.rebase']}.`;
+    expect(await screen.findByTestId('acts.dialog.error')).toHaveTextContent(words);
+    expect(options()).toEqual(['rebase']);
+    t.client.on(`POST ${actsRoute(t)}`, () => ({ act: actRow(t.me.id) }));
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('acts.dialog')).toBeNull());
+    expect(orders(t).map((body) => body.method)).toEqual(['merge', 'rebase']);
   });
 
   it('says before the confirmation what GitHub does not promise', async () => {
@@ -394,6 +616,13 @@ describe('the runs of the branch', () => {
     fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
     await waitFor(() => expect(screen.queryByTestId('acts.dialog')).toBeNull());
     expect(orders(t)[0]).toMatchObject({ act: 'rerun', repo: 'dfxswiss/agent', run_id: 77, passed_over: [] });
+    // the failed jobs alone, for a run with one
+    expect(within(screen.getAllByTestId('acts.run')[2]!).queryByTestId('acts.run.failed')).toBeNull();
+    fireEvent.click(within(screen.getAllByTestId('acts.run')[0]!).getByTestId('acts.run.failed'));
+    expect(screen.getByTestId('acts.dialog.confirm')).toHaveTextContent('Run failed jobs again');
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('acts.dialog')).toBeNull());
+    expect(orders(t)[1]).toMatchObject({ act: 'rerun', run_id: 77, failed_only: true });
     // a run whose workflow the hub does not know is named by its number
     fireEvent.click(within(screen.getAllByTestId('acts.run')[2]!).getByTestId('acts.run.again'));
     expect(screen.getByTestId('acts.dialog.target')).toHaveTextContent('dfxswiss/agent: #79');
@@ -404,8 +633,8 @@ describe('the runs of the branch', () => {
     fireEvent.click(start);
     expect(screen.getByTestId('acts.dialog.target')).toHaveTextContent('dfxswiss/agent: ci.yml @ feature');
     fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
-    await waitFor(() => expect(orders(t)).toHaveLength(2));
-    expect(orders(t)[1]).toMatchObject({ act: 'dispatch', workflow: 'ci.yml', branch: 'feature' });
+    await waitFor(() => expect(orders(t)).toHaveLength(3));
+    expect(orders(t)[2]).toMatchObject({ act: 'dispatch', workflow: 'ci.yml', branch: 'feature' });
   });
 
   it('say that none is known, and a failed read with its way back', async () => {
