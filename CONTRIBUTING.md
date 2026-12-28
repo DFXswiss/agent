@@ -186,6 +186,7 @@ The review does not change files.
   A change reaches `staging` and `main` only through the release pull requests `develop` -> `staging` and `staging` -> `main`, which the release automation (`.github/workflows/auto-release-pr.yaml`) opens.
   Never open a pull request into `staging` or `main` yourself - not on GitHub, not with `gh pr create`, not with an operation of the platform - and never merge into `main`: the owner does.
   The only other merge into `main` is the hub's executor under the exception of ADR-1821 below, once it is accepted and built; no session and no agent ever merges into `main`.
+  A person whom GitHub lets merge there gives the release on the platform as well (**Release flow** below).
 - **Release flow** (the same flow as in app, backend, wallet-api and front-api): Every pull request targets `develop`.
   The release path is `develop` -> `staging` -> `main`: a merge into `develop` releases DEV and a merge into `staging` releases STG; `main` holds what may go to production, and production is released only after the approval named in the point above.
   `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand.
@@ -197,6 +198,9 @@ The review does not change files.
   The one narrow exception is [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) for the release pull request `staging` -> `main` of this repository, in force once that decision is accepted and built; until then a person merges it as above.
   Then the hub's executor merges it once a person with a release grant gave one approval with an allowlisted approval key over its signed release request, and the target deploys only the merge commit that approval names.
   An admin of the organization may give that approval although checks did not pass that GitHub itself does not require on `main`, with a logged exception that names each of them (ADR-1821 section 12).
+  A person whom GitHub lets merge into `main` gives the release with the same button also with any other open condition and without a release grant (ADR-1821 section 16).
+  The approval of the release text with an allowlisted key stays necessary, because it decides what production runs, and the person's own account then writes the merge.
+  A release that was merged on GitHub is rolled out by an approval given after the merge, while its release text is valid (ADR-1821 section 16).
   Nothing else changes: DEV and STG, every other repository, every other merge condition and every refusal of a session stay as they are.
 - Push the branch to this repository or to a fork of it.
   A pull request from a fork gets no CI from the gate (ADR-902), so no held run of it waits for an approval; this repository runs no A38 guard workflow that would approve one ([ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 7, phase 3).
@@ -256,6 +260,7 @@ The review does not change files.
 - **The order of the runs is fixed: Review 1, then the light checks, then the heavy test runs** ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   Only a Review 1 of the current head without a defect lets its light checks start, and only when every one of them is green may a heavy run start.
   Nobody goes around it by a start by hand; [the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md) is the whole rule, with the heads that keep Review 1.
+  Only a person's own start or re-run on the platform passes it over (**A person's own act** below).
   The rows of the heavy runs follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there, also while nobody has judged them yet.
   The commit that enters the rows changes only CSV files, which are no change: its head keeps its reviews and needs only the light checks again.
 - **Pull request CI on GitHub** ([ADR-823](docs/platform/adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md); [ADR-854](docs/platform/adr/854-only-lean-checks-run-automatically.md); [ADR-863](docs/platform/adr/863-heavy-suites-only-by-manual-start.md)).
@@ -385,7 +390,19 @@ The review does not change files.
 - **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): no merge queue of `develop` is applied, and none is applied again (the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
   A required merge queue would also block a person's direct merge into `develop`.
   `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
+- **A person's own act** ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102), [ADR-3726](docs/platform/adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)): what GitHub lets a person do with a pull request, that person can do on its page of agent.dfx.swiss as well, also past the platform's own conditions.
+  This is the one place that says so; every other condition of this file binds the hub's own merges, automatic paths, agents and sessions, and a person as far as they do not pass it over here.
+  - The acts are to merge, mark ready, approve, close and reopen a pull request, to re-run a run and to start a workflow.
+    The central executor writes each one with the person's own connected GitHub account, and GitHub judges that account's right at the write, so whoever GitHub refuses stays refused.
+  - The page shows each open condition of the platform as a warning, for example a check that is not green, a missing review, a draft, a freeze, an opt-out, a protected path, a fork or the form of the text, and the person names every one they pass over.
+    Such an act needs no merge grant.
+  - What GitHub's own rules hold, a head that is blocked or behind its base, needs the role `admin` of the account in that repository.
+  - A merge conflict, the wrong state of the pull request and a right the account does not have stay a lock.
+  - The head is pinned, the act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
+  - Only the person in the browser gives such an act: no session, no subagent, no local agent, no hosted orchestrator, no command line and no automatic path.
+  - The release of this repository into `main` goes with the approval of its release text (**Release flow** above).
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
+  Only **A person's own act** above passes over what this rule and the rules below ask for.
   The exception is a pull request whose Review 2 follows the merge by the organization's setting per repository and target branch ([ADR-1153, amendment of 2026-12-26](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)): it does not wait for Review 2, but a merge blocker any review recorded at the head holds it.
   For `develop` of this repository the setting names every pull request; [the amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) states what such a merge needs and what follows it.
   A heavy suite that did not run is no missing check: it runs only by hand.
@@ -418,12 +435,14 @@ The review does not change files.
 - **No merge without green light checks** ([ADR-1921, amendment of 2026-12-27](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
   Neither a pull request into `develop` nor the release pull request `develop` -> `staging` is merged without green light checks on exactly its head, with or without a task that leads it.
   The hub refuses such a merge, and a person who merges by hand reads the checks on the head first.
+  On the pull request's page a person sees each open check as a warning and may merge past it (**A person's own act** above).
   GitHub never holds the owner's merge by hand: no ruleset that requires a check without a bypass for the owner is written, proposed or applied, and whether one with such a bypass is wanted is open for the owner.
   A light check that never started is started by hand only for a head whose Review 1 has no defect, or for a pull request no task leads: `gh workflow run platform-pr-check.yml --ref <branch> -f head=<head sha> -f pr=<number>`, and the same with `platform-static.yml`.
   The merge queue of [ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) is not applied; its section 5 is withdrawn.
   The hub's own merges still require the light checks of **Merge** above.
 - **A merge never waives Review 2 or any fix** ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
   Where the organization's setting says so, Review 2 and its fixes may follow the merge (the exception of **Merge** above); the conditions on Review 2 below hold for every other merge.
+  A person may merge without it (**A person's own act** above), which waives neither the review nor a fix: both follow the merge as the obligation at the end of this rule says.
   Before a merge, the Review 1 and Review 2 comments name exactly the head that is merged, and Review 2 reports zero defects.
   The two exceptions are the reviews the hub carried over to a head that only takes the base branch in or changes only CSV files (ADR-2930 and ADR-3588, below) and the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
   [ADR-1468](docs/platform/adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md) amends this rule for the working mode `coordinator`.
@@ -489,6 +508,7 @@ The review does not change files.
   - The pull request then shows "Auto-merge: waiting - not_eligible: <reason>" on the platform (`no_class`, or why the declared class does not hold); the task's session is not told of it (ADR-1276 section 4).
   - The hub reads the class itself for every pull request, also one set `on` or of a task with the mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16); `not_eligible: not_asked` stays only for facts the hub kept without a class.
 - **Merging is the hub's work** ([ADR-1433](docs/platform/adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md)): the hub's one merge executor writes every merge ([ADR-1660](docs/platform/adr/1660-merge-requests-merge-grants-and-one-merge-executor.md)); nobody merges on GitHub by hand where the hub may merge.
+  The one other write of a merge is the central executor's for **A person's own act** above.
   - An admin of the organization sets a merge order centrally (`agent-platform wg merge-orders`, `POST /v1/workgroups/{wg}/merge-orders`): every pull request of one person's tasks in one repository into `develop`, opened until an optional end.
   - The hub merges every covered pull request without a class - the hub never judges the kind of a change - once the mechanical conditions of **Auto-merge** below hold; `off` on the pull request still wins.
 - **An authorized agent marks ready and asks the hub to merge** ([ADR-1905](docs/platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), superseding "sessions never merge" of ADR-1433 and the person-only Ready of ADR-1298).
@@ -499,7 +519,7 @@ The review does not change files.
   - An agent takes a draft out of draft once Review 1 and a clean Review 2 name exactly the current head, and asks for the merge when its instructions ask for the merge and the light checks passed on that head.
   - The task's instructions stay binding: an order that says draft only, no merge or Ready only asks for no merge, and a person's hold or opt-out keeps the pull request as it is.
   - Setting a merge grant is no longer kept for a person (ADR-1905, section "Amendment (2026-12-22)"): a locally connected agent or the hosted orchestrator sets and revokes a grant into a base that is no release base, and appoints and ends the merge manager this needs, on its person's word and with that person's rights at the hub.
-  - What stays a person's: grants into a release base (`staging`, `main`), the freeze, holds and the opt-out, and the release route.
+  - What stays a person's: grants into a release base (`staging`, `main`), the freeze, holds and the opt-out, the release route, and **A person's own act** above.
     An agent acting as a platform session stays refused every write of grants, managers and the freeze (`mode_needs_instruction`).
   - A pull request without a grant of its task owner gets `no_grant`, which names who provides the grant.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
@@ -516,6 +536,7 @@ The review does not change files.
   The hub records the class of each head in the audit, and after it merged a head in the class `markdown` or `tests` the merge account posts one comment that names the class and the head.
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that such a change is never tests-only.
   A person still merges the release pull request into `main`, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
+  That person merges them on the pull request's page of the platform or on GitHub (**A person's own act** above).
   The hub merges no release pull request by itself; who merges the one into `staging` says [docs/a38.md](docs/a38.md#ready-and-who-merges).
   A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never writes a merge itself and never switches auto-merge on, and it may switch it off.
   An authorized agent asks the hub's executor for one merge as its person (ADR-1905, above); that is no auto-merge setting.
@@ -566,7 +587,8 @@ Mandatory rules of priority 1 for DFXswiss/agent:
 - The Agent platform is never stricter than GitHub for carrying out merges and comparable actions ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102)).
   Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss.
   Where the owner, as an administrator, can bypass or skip a check on GitHub, the owner can do the same on the Agent platform.
-  Until the platform is built to this rule, what it still refuses is an open deviation, and no session and no agent goes around such a refusal.
+  What a person does with it and how says **A person's own act** above ([ADR-3726](docs/platform/adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
+  Whoever GitHub would refuse stays refused, and no session and no agent goes around a refusal of the platform.
 
 The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
 
@@ -794,7 +816,7 @@ A heavy start without a pull request, for example on `develop`, takes at most on
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
 On a pull request a heavy suite, `due-tests.yml` and every other heavy run start only when Review 1 of its current head has no defect and every light check of that head is green ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
-A person's order to start one means that place in the order, not an earlier one.
+A person's order to start one means that place in the order, not an earlier one; only the person's own start on the platform may come earlier (**A person's own act** above).
 
 Before a heavy suite is started by hand, or a person is asked to start one, the newest run of the same suite without the change is checked.
 If that run is red, the suite starts only when the fixes for its failures are in the exact commit to be tested: a fix merged into `develop` that the branch does not contain is no fix, and neither is an open draft.
@@ -918,7 +940,7 @@ The review gate requests the same `check` for a documentation-only change as for
 A task in the working mode `coordinator` has the same budget: its light jobs start after Review 1 as well (ADR-1478 as amended on 2026-12-24).
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
-A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person.
+A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person, who re-runs it on the platform (**A person's own act** above).
 The one exception, where the hub leads the pull request (the setting `hub_leads` of the workgroup of its responsible task is on): a light run that only its time limit ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; the job `vitest` of `platform-web` runs them as well.
 On `develop` every head keeps its own light run, also in a burst of merges, and no merge waits for one; the budget counts per push, so it holds for each head.
@@ -1075,12 +1097,14 @@ Ready for review requires all of:
    The platform never takes that step without both reviews ([ADR-1298](docs/platform/adr/1298-no-ready-before-review-1-and-review-2.md)): `github.update_pull_request` with `draft` false, every path of the platform and `web.request` are refused with `rights_denied` and `ready_rule=<code>` unless a valid Review 1 and a clean Review 2 comment of exactly the current head exist.
    A Review 1 and a Review 2 of a head the visual baseline carry keeps for the current head, or that the hub carried over to it, count as such (ADR-1525 and ADR-2930, point 2).
    For Ready through the platform `one_review_authors` waives no Review 2 either.
+   Only a person marks a draft ready past these reviews, on the pull request's page (**A person's own act** above).
    Who marks ready is no condition ([ADR-1905](docs/platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)): the authoring task's session takes the finished draft out of draft itself, also where the trusted .github/pr-guard.json sets `lifecycle.auto_ready` (as here); no person's click is needed.
    The pull requests of a task are always opened as drafts (`new_pull_not_draft`); only the release pull requests of the CI controller (ADR-1298 decision 6) and `staging` -> `main` of the release automation are not.
    When spine and pr-review are attached, `agent allow --action pr-ready` only checks task state (`pushing` or `pr-review`); it is not the leave-draft verdict.
    Do not mark ready if it denies.
    Ready for review is still not merge and not completion.
 8. The hub's executor merges, only with every check of the head green and a Review 2 without any defect (**Merge** above): by itself for a pull request in a class or under a merge order (**Auto-merge** above), and on request of an authorized agent or a person under that person's merge grant (ADR-1905); a person merges by hand only what the hub may not merge.
+   On the pull request's page a person may merge past open conditions (**A person's own act** above).
    This holds for every opener: `one_review_authors` does not waive Review 2 for a merge.
    Claim pull-request completion only after that merge is verified.
    When spine is attached, `agent allow --action task-done` still needs the workflow checklist and both summary sentences; that ledger state is not proof of pull-request completion.
@@ -1093,6 +1117,7 @@ A retry reuses the existing draft.
 
 This section is the single binding rule for the title and text of every pull request of this repository.
 The platform reads the lines below from this file on the base branch and refuses a title or text that breaks them: on `github.create_pull_request` and `github.update_pull_request`, on `github.merge` and on auto-merge, also for a text edited on GitHub ([ADR-702](docs/platform/adr/702-pull-request-text-sections.md), refusal codes `comment_rules=<codes>`).
+A person's own merge or Ready on the platform is not refused for the text (**A person's own act** above).
 Review 1 and Review 2 count a text that breaks it as a defect ([docs/a38.md](docs/a38.md)), except a missing `EN:` or `DE:` block, which is no review finding ("Required summary" below).
 
 Title: the first eight characters of the session id, then ` - `, then the title.

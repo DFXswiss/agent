@@ -519,6 +519,8 @@ With `records_decide` and `pull_records_visual_review` on but `pull_records` off
   Every employee works and merges through the platform, where the stored decision binds.
 - An admin can merge on GitHub by hand; that is intended and is no gap of this concept.
   The hub learns of such a merge through its delivery, as of every other.
+- Whoever may merge on GitHub may do it on the pull request's page of the platform as well, through their own GitHub account ([ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
+  The stored decision binds the hub and the sessions; there it shows the person the conditions to name.
 
 ### Repositories that run a guard workflow
 

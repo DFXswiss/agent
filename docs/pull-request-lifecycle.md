@@ -363,6 +363,7 @@ A person merging a finished pull request by hand is a bug of the hub, not the pr
 The hub merges no release pull request by itself.
 An agent merges the finished one `develop` -> `staging`, and only a person the one into a production branch ([the A38 method](a38.md#ready-and-who-merges)).
 A person still merges every pull request from a fork and every pull request that changes a protected path of ADR-695 §4, this document included.
+On agent.dfx.swiss a person does that through their own GitHub account, without a merge grant and also past an open condition they name (`CONTRIBUTING.md`, "A person's own act", [ADR-3726](platform/adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
 The platform's merge is verified like a
 person's: the pull request is completed once GitHub reports it merged.
 
@@ -376,7 +377,7 @@ While it is off, the rules above hold as written.
   A task that pushed to it, reviewed it, fixed it or asked for it says nothing, and neither do the title or the author GitHub shows; with several creating tasks, each must be an admin's.
   Every other pull request waits `not_admin`: one of a member, and one no task of the platform created, since the hub then cannot tell whose it is.
   The setting `on`, the working mode `auto_merge` and a class lift nothing of it.
-  A person merges such a pull request as before, by a request under a merge grant, or an admin's merge order covers it.
+  A person merges such a pull request as before, by a request under a merge grant or through their own GitHub account, or an admin's merge order covers it.
 - **Every finished pull request of an admin.**
   No class of ADR-1276 is needed: the class stays in the facts and in the audit as information, and neither `not_eligible` nor a missing request holds a merge.
   Every other condition of "Finished" above holds unchanged, on exactly the current head.
@@ -398,6 +399,7 @@ While it is off, the rules above hold as written.
   Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
   A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person takes it back.
+  Each holds the hub and the sessions; the merge a person makes through their own GitHub account names it as a condition and goes past it.
 - **A wait for a person the hub keeps, or an earlier pull request, holds Ready and the merge** ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25), whichever way the hub was asked.
   The wait holds until a person ends it on agent.dfx.swiss; a label on GitHub holds nothing.
   A line `Merge order` that names an earlier pull request (`#N first` or `after #N`) holds until that pull request is no longer open; one closed without a merge holds nothing.
