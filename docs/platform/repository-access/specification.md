@@ -570,15 +570,38 @@ Everything else is **ambiguous**:
 - **What restricts keeps restricting.**
   An `off` on a link that is not resolved holds every pull request with that number in each repository that bears or bore the name.
 - **Of an ambiguous merge rule only the restrictive parts hold**, for its base branch in each repository that bears or bore the name (`hub.core_merge_rule`, `src/agent_hub/automerge/mergerules.py`):
-  - `merge_after` `both` and `release_gate`, and `repair_ignores` true, hold, also beside a looser rule that is bound to the repository.
+  - `merge_after` `both` and `release_gate`, and `repair_ignores` true, hold, also beside a looser rule that is bound to the repository, unless an admin set that one after answering "none of these" (below).
   - `merge_after` `review1` grants nothing, because it lifts the condition of Review 2.
-    The default `both` applies until R28 settles the row.
+    The default `both` applies until R28 names the repository, or an admin sets a rule for it anew.
 - R27 lists the ambiguous rows that would have an effect: open merge grants and merge orders, merge rules, links with a setting, and links, records and task links of a pull request not known as merged or closed.
   With R28 an admin says which repository was meant, among those that bore the name; who set the row stays as it was, and the answer is audited.
   One request settles up to 50 rows, because most rows from before RA-05 hold no ID.
   Otherwise the grant is ended or set anew by the people who may do so today; a new row holds the ID.
-- RA-06 is released only when no open merge grant, open merge order or merge rule is ambiguous, and no `off`, record or task link of a pull request that is not known as merged or closed (section 10.1).
-  So no `off` rests on a name whose earlier owner nobody observed, and no review, to-do or responsible task silently drops out with RA-06.
+- **"None of these" is an answer too**, because the repository that was meant may never have been observed under the name.
+  The row then counts as **settled**: it keeps `repository_id` NULL and leaves the list of R27.
+  - It grants nothing, for good.
+  - What it restricts stays: an `off` and the restrictive parts of a merge rule go on holding for every repository that bears or bore the name.
+    An admin can always lift that: for a merge rule by setting the rule of the repository and base anew after the answer, for an `off` by naming the repository with R28 and changing the setting there.
+  - A record, a task link or a link without an `off` counts for no repository any more.
+    A pull request that is still open then needs a new review or a new link, and the page says so before the admin answers.
+  - A later R28 that names a repository replaces the answer.
+- RA-06 is released only when no open merge grant, open merge order or merge rule is ambiguous and not settled, and no `off`, record or task link of a pull request that is not known as merged or closed (section 10.1).
+  So an admin has seen every row that rests on a name whose earlier owner nobody observed, and no review, to-do or responsible task silently drops out with RA-06.
+  Every such row can be settled in one step, so RA-06 never waits for a repository nobody knows.
+
+`hub.ambiguous_repository_none` (RA-05) holds the answers "none of these":
+
+| Column | Kind | Type | NULL | Default | Key or check |
+|---|---|---|---|---|---|
+| `kind` | key | `text` | NOT NULL | none | one of the kinds of R27 |
+| `key` | key of the row | `text` | NOT NULL | none | PRIMARY KEY `(kind, key)` |
+| `org_id` | scope | `uuid` | NOT NULL | none | |
+| `answered_by` | person, an organization admin | `uuid` | NOT NULL | none | |
+| `answered_at` | time | `timestamptz` | NOT NULL | none | |
+| `replaced_at` | time | `timestamptz` | NULL | none | a later R28 named a repository |
+
+A row holds while `replaced_at` is NULL; the same answer again after that clears it.
+History: `hub.keep_row('org','org_id','kind,key','','','')`.
 
 **`hub.core_repo.repository_id`** says which repository a list entry means now, and nothing about older rows.
 
@@ -1506,7 +1529,7 @@ Every write is audited in its transaction.
 | R22 | `PUT /v1/deploy-targets/{id}/workgroups/{wg}` | admin in person | `{epoch, sealed}` | the release; replaces a copy with an older epoch (section 2.13), and the same epoch again changes nothing | `404`, `409 not_assigned`, `409 epoch` | RA-09 |
 | R23 | `DELETE /v1/deploy-targets/{id}/workgroups/{wg}` | admin in person | | `{removed_at}` | `404` | RA-09 |
 | R25 | `PUT /v1/deploy-targets/{id}/repository` | admin in person | `{repository_id}` | the target | `404`, `409 named` | RA-09 |
-| R27 | `GET /v1/orgs/{org}/ambiguous-repositories` | `org:admin` | `kind=merge_grant,merge_order,merge_rule,link,record,task_link`, list | ambiguous rows with the records that bore the name | `404` | RA-05 |
+| R27 | `GET /v1/orgs/{org}/ambiguous-repositories` | `org:admin` | `kind=merge_grant,merge_order,merge_rule,link,record,task_link`, list | ambiguous rows not settled yet, with the records that bore the name | `404` | RA-05 |
 | R28 | `POST /v1/orgs/{org}/ambiguous-repositories` | admin in person | the rows to settle (below) | the rows | `404`; per item `resolved`, `not_a_candidate` | RA-05 |
 
 The bodies too long for the table:
@@ -1521,7 +1544,8 @@ The bodies too long for the table:
 - R20, answer: `{enforced, repositories:[{name, decision, github_id?, current_name?, rules?, held_until?, retry_after_seconds?, text?}]}`.
   `decision` is `allowed`, `public`, `metadata`, `held` or `refused`; the registration never accepts `metadata`.
 - R26, request: `{items:[{wg, digest}]}`, 1 to 50; each is confirmed or refused for itself.
-- R28, request: `{items:[{kind, key, repository_id}]}`, 1 to 50; each is settled or refused for itself.
+- R28, request: `{items:[{kind, key, repository_id or none: true}]}`, 1 to 50; each is settled or refused for itself.
+  `none: true` is the answer "none of these" (section 2.14); `resolved` refuses only a row whose repository is known already.
 
 R24 is not used.
 Every answer with a figure of section 2.17 also has `figures_state`, `ready` or `updating`.
@@ -1569,7 +1593,7 @@ Every route and body gets its entry in `contracts/` (changed in the source the c
 | S13 gain of an admission | R8 | the assignments of at most 50 workgroups, one page, and the reach row | unique assignment, keys of records and reach |
 | S14 decision about a fork | R20, registration | 1 row per table | `(org_id, github_id)`, unique assignment |
 | S15 state of the cutover | R11, R20, R26, registration | 1 row | key of `hub.repository_cutover_state` |
-| S16 ambiguous rows | R27 | one page of one kind | per table `(org_id) WHERE repository_id IS NULL` |
+| S16 ambiguous rows | R27 | one page of one kind | per table `(org_id) WHERE repository_id IS NULL`; key of `hub.ambiguous_repository_none` |
 | S17 incomplete rules | the hub's merges; job | 1 row, and the constraints of the contributing workgroups | keys; unique assignment by repository |
 
 - No route calls GitHub, waits for a device or builds a derived row (E-101).
@@ -1624,7 +1648,7 @@ RA-01 → RA-02 → RA-03 → RA-04 → RA-08 → RA-05 → RA-06 → RA-07 → 
 
 RA-08 comes before RA-05, because a held task needs a request an admin can decide.
 RA-05, RA-06 and RA-07 follow each other in directly following releases; until RA-07 the detours of the read routes stay open as they are today.
-RA-06 waits until the cutover of every workgroup is `done` (section 10.4), and until no open merge grant, no open merge order, no merge rule, and no `off`, record or task link of a pull request not known as merged or closed is ambiguous (section 2.14).
+RA-06 waits until the cutover of every workgroup is `done` (section 10.4), and until no open merge grant, no open merge order, no merge rule, and no `off`, record or task link of a pull request not known as merged or closed is ambiguous without being settled (section 2.14).
 
 | Stage | What decides | Open detours |
 |---|---|---|
@@ -1810,7 +1834,7 @@ Its first use after the cutover is held and can be released in one step.
 - **Measurement against 100 ms** (ADR-1191), with 200 workgroups of 1,000 confirmed repositories each and 50 open requests in the workgroup the job works on:
   - every statement of every step alone, and every transaction from its first lock to its commit, within the bounds of section 10.3;
   - R4, R5, R9, R11, R13, R18, R20, R26, a settings save, the publication of constraints and the registration, each single request while the job runs, for the workgroup it works on and for another one: every answer within 100 ms;
-  - R28 with 50 items of each kind, each single request, also while the job that fills `repository_id` runs: every answer within 100 ms.
+  - R27 for each kind, and R28 with 50 items of each kind, once naming a repository and once with "none of these", each single request, also while the job that fills `repository_id` runs: every answer within 100 ms.
 - **Measurement of the audit lock:** how often `try_audit_lock` succeeds for `done`, with the audit writers of a busy hub at the same time, because a try can find the lock held nearly every time (`src/agent_hub/audit/chain.py`, `brief_audit_lock`).
   - Recorded are tries and successes, and the time from the last assignment to `done` per workgroup.
   - RA-05 leaves its pull request only when every workgroup is `done` within the 10 minutes of section 10.3; otherwise the step is changed, never a limit.
@@ -2011,7 +2035,7 @@ Deployed before RA-05.
   - hub, the reads for an operation (section 6.2): `ghmirror/`, `contexts/`;
   - runner, vault items in `web.request` (`vaultuse/`): refused to the hosts of GitHub;
   - runner: `operations/pipeline.py`, `operations/hold.py`, `github/precheck.py`, `github/app.py`, `github/repos.py`, `github/watch.py`, `github/automerge.py`, `github/stand_in.py`, `github/rebase.py`, `contexts/outcomes.py`.
-- **Tables:** 2.12 and `hub.repository_cutover_state` (2.9); the kind `repository.cutover_stuck` in `notification_kind_check`; the columns of 2.14 marked RA-06, which decide nothing yet; assignments and effective rules by the job of section 10.3.
+- **Tables:** 2.12, `hub.repository_cutover_state` (2.9) and `hub.ambiguous_repository_none` (2.14); the kind `repository.cutover_stuck` in `notification_kind_check`; the columns of 2.14 marked RA-06, which decide nothing yet; assignments and effective rules by the job of section 10.3.
 - **Routes and rights:** R19, R27, R28; R20 with `enforced: true` and the registration binding, for every workgroup that is `done`.
 - **Command line and web:** the waiting card; `repos list` and `wg settings` read the new place; the release of a vault item into a VM says that a key or a token can open repositories the platform does not decide on.
 - **Migration and backfill:** section 10.3; `repository_id` of older rows by the proof of section 2.14, in batches by a job.
@@ -2023,7 +2047,8 @@ Deployed before RA-05.
   - the name goes to a second repository and back to the first, and the hub observed neither: a row written in between stays NULL, although the name had the same ID before and after it;
   - two repositories have a pull request with the same number and the same head: a link, grant, order or use that names only number and head stays NULL, although a stored delivery of one of them matches;
   - a row that refers to the delivery of its own event gets the ID of that delivery, and one that hangs on `hub.core_repo` does not get the ID the entry has now, also not after the reader has read the pull request again;
-  - R28 accepts only a repository that bore the name, only from an admin in person, and is audited;
+  - R28 accepts only a repository that bore the name or "none of these", only from an admin in person, and is audited;
+  - a row of each kind settled with "none of these" leaves R27 and the release condition of RA-06, keeps `repository_id` NULL, and a later R28 that names a repository replaces the answer;
   - every `github.*` type with an unassigned repository sends no request to GitHub that carries a credential able to open it;
   - every type of `contracts/ops/` with a field `repo` or `upstream`, `review.verdict`, `security.report`, `pull.note` and `pull.note_list` included, is refused `runner_outdated` without `repositories` and `repository_not_released` for an unassigned one;
   - `web.request` with a vault item to a host of GitHub is refused before anything is sent (`threat-model.md`, T67);
@@ -2078,6 +2103,8 @@ Deployed before RA-05.
   - a grant decides by `repository_id`, also after a rename;
   - an ambiguous grant, order or request lets nothing be merged, and the `off` of an ambiguous link holds the pull requests of its number in every repository that bore the name;
   - an ambiguous merge rule `review1` lets no pull request merge before Review 2 in any repository that bore the name, while `both`, `release_gate` and `repair_ignores` true of an ambiguous rule hold in each of them;
+  - both hold in the same way after "none of these", until an admin sets the rule of a repository and base anew; that ends it for this repository alone;
+  - a record or task link settled with "none of these" counts for no repository: a pull request still open is not merged on that review, and a new review and a new link count as always;
   - auto-merge follows the rule of the repository, and an `off` set at any place, before or after a link was made, is in the new and in the old table;
   - after the migration a later link of a pull request with an `off` is made without an error, with the same `conditions`, `set_by` and `set_at`;
     the same when its tag was named before the link, when both are written at the same time, and when `repository_id` is filled only afterwards;

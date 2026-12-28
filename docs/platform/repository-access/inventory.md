@@ -588,7 +588,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   The tables that refer to `hub.core_repo` get a column of their own in RA-01, empty for every older row.
   Only pure copies of GitHub (branches, pull requests, checks, review comments, lists, markers and rights) get it when a full read replaces them.
   Settings, records, orders, rules, acts and task links from before are never resolved by a later read.
-  A row without such an ID keeps `repository_id` empty, grants nothing and is shown to admins only, who can name the repository; an "off" on it still holds.
+  A row without such an ID keeps `repository_id` empty, grants nothing and is shown to admins only, who can name the repository or answer "none of these"; an "off" on it still holds in both cases.
   `hub.core_pull_overview` keeps its names, `hub.installation_reach` is replaced by the records in RA-10, and `hub.github_delivery_raw` is never changed after it is written.
 - **Package.**
   RA-01, RA-05, RA-06 and RA-10.
