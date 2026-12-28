@@ -24,6 +24,9 @@
     ["untold", "jsonb"]
   ],
   "primary_key": ["wg_id", "epoch", "tag"],
+  "indexes": [
+    "(wg_id, ordered) WHERE ((state = 'waiting'::text) AND (reason = 'refused'::text) AND (facts_key IS NOT NULL))"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
@@ -39,6 +42,9 @@
       "20261216021500_auto_merge_class_reason",
       "20261219082642_auto_merge_handed (ADR-1660 section 3)",
       "20261228174507_auto_merge_untold (ADR-695 section 10 point 9, amendment of 2026-12-28)"
+    ],
+    "indexes": [
+      "the waiting refusals by their attempt (migration 20261228225500_auto_merge_state_refused, ADR-1759 section 3)"
     ],
     "primary_key": [
       "ADR-695"

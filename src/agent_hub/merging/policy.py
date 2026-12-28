@@ -225,7 +225,6 @@ class _HandOver:
 
     on = False
     writable: Callable[[], frozenset[str]] | None = None
-    granted: Callable[[str], bool | None] | None = None
 
 
 def hands_over() -> bool:
@@ -240,30 +239,12 @@ def hands_over() -> bool:
     return _HandOver.on
 
 
-def set_hand_over(
-    on: bool,
-    *,
-    writable: Callable[[], frozenset[str]] | None = None,
-    granted: Callable[[str], bool | None] | None = None,
-) -> None:
+def set_hand_over(on: bool, *, writable: Callable[[], frozenset[str]] | None = None) -> None:
     """Set `hands_over` at the hub's start (`agent_hub.app`) and back at its stop and in tests; `writable`: the
     organizations the shared provider can give a writer's token for now (`TokenSource.organizations`, memory only),
-    the same source the executor's writer reads (`writable_orgs`); `granted`: whether the installation of a repository
-    grants `workflows` at write as the provider's last verification named it (`HubTokens.granted`, memory only)."""
+    the same source the executor's writer reads (`writable_orgs`)."""
     _HandOver.on = on
     _HandOver.writable = writable if on else None
-    _HandOver.granted = granted if on else None
-
-
-def workflows_granted(repo: str) -> bool | None:
-    """Whether the installation of `repo` grants `workflows` at write, as the hub's synchronized verification of the
-    installation names it (`set_hand_over`, the job `dfx_app.verify`), from memory and with no statement and no
-    request; None while none is kept or without that source. Auto-merge keys a head that changes a workflow file or
-    may with a known lack of it (`automerge.hubfacts.facts_of`), so a head refused with `WORKFLOWS_REFUSED` is decided
-    again without a person once the organization grants the permission, while its head and its facts stay the same
-    (ADR-1759 section 3); a lack not known (after a start, before the first verification) changes no key."""
-    found = _HandOver.granted
-    return None if found is None else found(repo)
 
 
 def hand_over_orgs() -> frozenset[str] | None:

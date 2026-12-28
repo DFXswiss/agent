@@ -7,12 +7,14 @@ provider, records its code (`shared.refusal`: `delivery_unavailable`, `delivery_
 verifies the identity binding (`DfxAppProvider.verify`) in the background, so no token is ever minted on a stale binding
 and no Agent API request waits for GitHub or for the socket (ADR-1191). The key is taken once per process: a new key
 takes effect with the next start of the hub. Without the App's settings the job does nothing. Its lines name the App,
-the installation, the key's fingerprint or a refusal's code; never a key or a token.
+the installation, the key's fingerprint or a refusal's code; never a key or a token. A pass that finds a new grant of
+the permission `workflows` has auto-merge decide again its refusals for the lack of it (`_granted`, `automerge.granted`).
 """
 
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
 
 from agent_hub.dfx_app import shared
@@ -24,7 +26,12 @@ LOG = logging.getLogger("agent_hub.dfx_app")
 INTERVAL_SECONDS = 300.0
 DELAY_SECONDS = 20.0
 WORKFLOWS = "workflows"
-"""The permission whose change of grant wakes auto-merge's decisions (`_granted`)."""
+"""The permission whose new grant decides auto-merge's refusals for its lack again (`_granted`)."""
+GRANTED = "write"
+"""The level of `WORKFLOWS` that lets the App change a workflow file."""
+_PENDING: dict[str, datetime] = {}
+"""The accounts whose grant of `WORKFLOWS` is new and whose refusals were not decided again yet, with the time of the
+pass that found the grant (`_granted`): kept until the statement passed, so a failed one is repeated at the next pass."""
 
 
 def verify(context: Any) -> int:
@@ -55,20 +62,37 @@ def verify(context: Any) -> int:
     )
     _further(provider)
     _head_read(context, provider)
-    _granted(before, provider.granted_levels(WORKFLOWS))
+    try:
+        _granted(context, before, provider.granted_levels(WORKFLOWS))
+    except Exception:  # the verification stands; a pending grant is decided again at the next pass
+        LOG.warning("dfx_app.verify workflows_granted failed pending=%d", len(_PENDING), exc_info=True)
     return 1
 
 
-def _granted(before: dict[str, str | None], after: dict[str, str | None]) -> None:
-    """A grant of `workflows` an installation kept before and names otherwise now: auto-merge's links are decided again
-    at once (`hubdecide.again`), so a head refused for the missing permission is ordered again with the same head and
-    facts (`hubfacts.WORKFLOWS_MISSING`, ADR-1759 section 3). Memory only; an installation verified for the first time
-    after a start changes nothing, since a lack not known never keyed a head."""
-    if not any(account in before and before[account] != level for account, level in after.items()):
+def _granted(context: Any, before: dict[str, str | None], after: dict[str, str | None]) -> None:
+    """An installation whose level of `workflows` became `write` in this pass - also the first pass after a start that
+    finds it, since the hub cannot tell whether it came while the hub was down -: auto-merge's refusals for the missing
+    permission in its repositories that ended before this pass are decided again, exactly once (`automerge.granted`,
+    ADR-1759 section 3), and the hub's decisions are woken (`hubdecide.again`). A pass that finds no new grant does
+    nothing, so no refusal is ordered again while the permission stays missing; an account whose grant is gone again
+    before its statement passed is dropped. From memory, no call to GitHub (KONZEPT E-93)."""
+    new = [account for account, level in after.items() if level == GRANTED and before.get(account) != GRANTED]
+    if new:
+        now = context.clock()
+        for account in new:
+            _PENDING.setdefault(account, now)
+    for account in [account for account in _PENDING if after.get(account) != GRANTED]:
+        del _PENDING[account]
+    if not _PENDING:
         return
-    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - auto-merge's sweep; the provider's module stays light
+    # auto-merge's own modules; the provider's module stays light
+    from agent_hub.automerge import granted, hubdecide  # noqa: PLC0415
 
-    LOG.info("dfx_app.verify workflows_changed")
+    changed = 0
+    for account, since in sorted(_PENDING.items()):
+        changed += granted.decide_again(context.pool, [account], since)
+        del _PENDING[account]
+    LOG.info("dfx_app.verify workflows_granted decided_again=%d", changed)
     hubdecide.again(every=True)
 
 

@@ -1,0 +1,129 @@
+"""U-HUB-automerge (timing, ADR-1759 section 3, ADR-1191): the statement that decides again auto-merge's refusals for the
+missing permission `workflows` after a new grant (`automerge.granted._REFUSED`) runs within 100 ms on every single call,
+also the first cold one after the seed, on a real PostgreSQL, over the volume of the hub decision's own timing test
+(`test_hubdecide_timing.py`: 50 repositories with 1,000 open pull requests each and about 303,000 task links), with an
+auto-merge state for every link, every 25th of them waiting `refused` (about 12,000, far more than ever wait at once) and
+the hub's refused request of each, half of them for the missing permission.
+
+Timed around the hub's own call: the statement that changes `PER_STATEMENT` states, rolled back each time so every call
+finds as many; the statement for an account without a refusal; and then the job's real run (`granted.decide_again`),
+each statement of it timed until no refusal is left. Every call is asserted below 100 ms, and every hub statement of
+the test is held to 100 ms by `tests/platform/hub/statement_budget.py`; the maximum, 99th percentile and median are
+printed only as an aid for reports. The plan reads the waiting refusals by the partial index `auto_merge_state_refused`
+and each request by its unique key `merge_request_key_hub`."""
+
+from __future__ import annotations
+
+import time
+from datetime import timedelta
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.automerge import granted
+from agent_hub.merging.policy import WORKFLOWS_REFUSED
+from tests.platform.hub.automerge.test_hubdecide_timing import FINISHED, SEEDED
+from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, figures
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED
+from tests.platform.hub.quiet import quiet
+
+CALLS = 100
+WARM = 10
+EVERY = 25
+"""Every 25th link waits `refused`."""
+STATES = f"""
+INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, ordered, refusals, restarted,
+  classed, updated_at)
+SELECT l.wg_id, l.epoch, l.tag, 'waiting', CASE WHEN l.n %% {EVERY} = 0 THEN 'refused' ELSE 'checks' END,
+  repeat('A', 43), CASE WHEN l.n %% {EVERY} = 0 THEN repeat('A', 43) END, md5(l.epoch::text || l.tag)::uuid,
+  CASE WHEN l.n %% {EVERY} = 0 THEN 1 ELSE 0 END, false, false, %(now)s
+FROM (SELECT wg_id, epoch, tag, row_number() OVER (ORDER BY tag) AS n FROM hub.pr_link WHERE wg_id = %(wg)s) l;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
+  state, reason, created_at, updated_at, ended_at)
+SELECT gen_random_uuid(), %(org)s, r.wg_id, 'dfxswiss/repo-' || (r.n %% 50), r.n, 'develop', repeat('a', 40), 'hub',
+  'auto_merge', 'auto-' || r.ordered::text, 'refused',
+  CASE WHEN r.n %% 2 = 0 THEN %(reason)s ELSE 'github_refused' END, %(earlier)s, %(earlier)s, %(earlier)s
+FROM (SELECT wg_id, ordered, row_number() OVER (ORDER BY tag) AS n FROM hub.auto_merge_state
+  WHERE wg_id = %(wg)s AND reason = 'refused') r
+"""
+"""An auto-merge state for every link of the seed and the hub's refused request of every waiting refusal."""
+
+
+def timed(call: Any, calls: int = CALLS) -> list[float]:
+    for _ in range(WARM):
+        call()
+    durations = []
+    for _ in range(calls):
+        started = time.perf_counter()
+        call()
+        durations.append(time.perf_counter() - started)
+    return durations
+
+
+@pytest.mark.timing
+def test_the_statement_of_a_new_grant_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    now = hub.clock()
+    values = {"org": str(scene_.org), "wg": str(scene_.wg), "user": scene_.reader.id, "now": now}
+    for statement in (*SEED.split(";"), *FINISHED.split(";")):
+        if statement.strip():
+            owner.execute(statement, values if "%(" in statement else None)
+    for statement in STATES.split(";"):
+        owner.execute(statement, {**values, "reason": WORKFLOWS_REFUSED, "earlier": now - timedelta(hours=1)})
+    quiet(migrated_db, *SEEDED, "hub.auto_merge_state", "hub.merge_request")
+    counted = owner.execute(
+        "SELECT count(*) FILTER (WHERE reason = %s), count(*) FROM hub.merge_request WHERE wg_id = %s",
+        (WORKFLOWS_REFUSED, str(scene_.wg)),
+    ).fetchone()
+    assert counted is not None
+    lacking, refusals = int(counted[0]), int(counted[1])
+    assert lacking > 10 * granted.PER_STATEMENT  # the job's run takes many statements
+    asked = {"reason": WORKFLOWS_REFUSED, "granted": now, "accounts": ["dfxswiss"], "limit": granted.PER_STATEMENT}
+    plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + granted._REFUSED, asked).fetchall())
+    assert "auto_merge_state_refused" in plan, plan
+    assert "merge_request_key_hub" in plan, plan
+    measured: dict[str, list[float]] = {}
+    with hub.pool.connection() as connection:
+
+        def changed(accounts: list[str]) -> int:
+            with connection.transaction(force_rollback=True):
+                return len(connection.execute(granted._REFUSED, {**asked, "accounts": accounts}).fetchall())
+
+        started = time.perf_counter()
+        assert changed(["dfxswiss"]) == granted.PER_STATEMENT  # the first, cold call
+        measured["the first call after the seed"] = [time.perf_counter() - started]
+        measured[f"{granted.PER_STATEMENT} of {lacking:,} refusals changed"] = timed(lambda: changed(["dfxswiss"]))
+        assert changed(["nobody"]) == 0
+        measured["an account without a refusal"] = timed(lambda: changed(["nobody"]))
+        # the job's real run: every statement of it, committed, until no refusal is left
+        run: list[float] = []
+        total = 0
+        while True:
+            started = time.perf_counter()
+            with connection.transaction():
+                found = len(connection.execute(granted._REFUSED, asked).fetchall())
+            run.append(time.perf_counter() - started)
+            total += found
+            if found < granted.PER_STATEMENT:
+                break
+        measured[f"the job's run, {len(run)} statements"] = run
+    assert total == lacking
+    left = owner.execute(
+        "SELECT count(*) FILTER (WHERE facts_key IS NULL), count(*) FROM hub.auto_merge_state"
+        " WHERE wg_id = %s AND reason = 'refused'",
+        (str(scene_.wg),),
+    ).fetchone()
+    assert left == (lacking, refusals)  # the other refusals keep their facts key
+    for name, durations in measured.items():
+        shown = figures(durations) if len(durations) > 1 else (durations[0] * 1000,) * 3
+        print("ms max/p99/median", name, [round(value, 1) for value in shown])
+    over = {
+        name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
+        for name, durations in measured.items()
+    }
+    assert not any(over.values()), {name: found for name, found in over.items() if found}

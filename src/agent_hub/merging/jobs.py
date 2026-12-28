@@ -112,16 +112,6 @@ def writable_of(context: Any, config: Any) -> Callable[[], frozenset[str]] | Non
     return None
 
 
-def granted_of(context: Any, config: Any) -> Callable[[str], bool | None] | None:
-    """Whether the installation of a repository grants `workflows` at write as the shared provider's last verification
-    named it (`HubTokens.granted`, memory only, `merging.policy.set_hand_over`); None for any other token source, which
-    keeps no synchronized permissions."""
-    source, _reason = source_of(context, config)
-    if source != SHARED:
-        return None
-    return cast(Callable[[str], bool | None] | None, getattr(tokens_of(context), "granted", None))
-
-
 def not_wired(context: Any, config: Any) -> str | None:
     """The start's one line when the merge executor is switched on and no writer can be wired (module docstring); None
     otherwise. Never a value."""

@@ -1127,23 +1127,11 @@ class DfxAppProvider:
         wanted = owner.lower()
         return next((found for found in self._further.values() if found.account.login.lower() == wanted), None)
 
-    def granted(self, repo: str) -> Mapping[str, str] | None:
-        """The permissions the installation of the repository `repo` (`owner/name`, any case) grants as its last passed
-        verification named them - the provider's own (`verify`) or a further one's (`verify_further`), both kept by the
-        job `dfx_app.verify` -, None while none is kept for that account. From memory: one read of one reference
-        without the provider's lock, as `ready` and `further_on`, so a request path never waits for GitHub (ADR-1191)
-        and nothing is asked of GitHub for it (KONZEPT E-93)."""
-        owner = repo.partition("/")[0].lower()
-        account, verified = self._account, self._verified
-        if account is not None and owner == account.login.lower():
-            return None if verified is None else verified.permissions
-        further = self.further_on(owner)
-        return None if further is None else further.permissions
-
     def granted_levels(self, permission: str) -> dict[str, str | None]:
         """The level of `permission` per account (its login in lower case) of every installation whose verification is
-        kept, the provider's own and the further ones (`granted`), from memory: the job `dfx_app.verify` compares it
-        before and after its pass, so a change of a grant wakes the decisions that depend on it."""
+        kept, the provider's own (`verify`) and the further ones (`verify_further`), from memory, without the provider's
+        lock and without a call to GitHub (KONZEPT E-93): the job `dfx_app.verify` compares it before and after its
+        pass, so a new grant decides again exactly the refusals that depend on it (`automerge.granted`)."""
         account, verified = self._account, self._verified
         found = {item.account.login.lower(): item.permissions.get(permission) for item in self._further.values()}
         if account is not None and verified is not None:

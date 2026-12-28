@@ -1,25 +1,26 @@
-"""U-HUB-automerge (ADR-1759 section 3, finding 4 of Review 2 of #3831): a head the executor's request ended refused for
-the missing permission `workflows` keeps its facts, so the same facts order nothing again; once the organization grants
-`workflows` to the installation, the hub's synchronized verification of it (the job `dfx_app.verify`, memory only)
-changes the facts key of exactly the heads that need it, and the hub orders the head again with the same head and the
-same kept facts, without a person and without a read of GitHub. The ended request stays as it was.
+"""U-HUB-automerge (ADR-1759 section 3; finding 4 of Review 2 of #3831, finding 1 of Review 1 of #4101): a head the
+executor's request ended refused for the missing permission `workflows` keeps its facts, so the same facts order nothing
+again; once the job `dfx_app.verify` finds that the installation grants `workflows`, exactly that refusal is decided again
+once (`automerge.granted`), and the hub orders the head again with the same head and the same kept facts, without a
+person and without a read of GitHub. No facts key of any head depends on the grant, so nothing else moves: no other
+refusal, no attempt handed over, no stopped link, no request of the merge coordinator. The ended request stays.
 
-Red on the old state: the facts key held no grant, so the link waited `refused` until a new head or new facts came."""
+Red on the state of #3831: the facts key held a known lack, so states keyed before it and attempts handed over before
+the first verification of a start were decided again or stopped as moved; red before it: the link waited `refused`
+until a new head or new facts came."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import conditions, hubdecide, hubfacts
+from agent_hub.automerge import hubdecide, hubfacts, store
 from agent_hub.dfx_app import jobs as verify_jobs
 from agent_hub.dfx_app.provider import Account, DfxAppProvider, Verified
-from agent_hub.dfx_app.tokens import HubTokens
-from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy
 from agent_hub.pulls import told
 from tests.platform.hub.automerge.test_decision import facts, ready
@@ -27,35 +28,40 @@ from tests.platform.hub.automerge.test_executor_handover import core_repo
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests, state_of
 from tests.platform.hub.contexts.support import Checkpoints
 
+ACCOUNT = "dfxswiss"
+"""The account of the repository of the seed's pull request (`dfxswiss/agent`)."""
+MINUTE = timedelta(minutes=1)
+
 
 @pytest.fixture(autouse=True)
-def fresh_memory() -> Iterator[None]:
+def fresh_memory(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    woken: list[str] = []
+    monkeypatch.setattr(hubdecide, "wake", woken.append)
+    monkeypatch.setattr(verify_jobs, "_PENDING", {})
     hubdecide.TRIED.clear()
-    yield
+    yield woken
     hubdecide.TRIED.clear()
     told.TOLD.clear()
     policy.set_hand_over(False)
     policy.configure()
 
 
-class Grant:
-    """The installation's grant of `workflows` as the provider's last verification names it (`HubTokens.granted`):
-    None while none is kept; every repository it is asked for recorded."""
-
-    def __init__(self, level: bool | None) -> None:
-        self.level = level
-        self.asked: list[str] = []
-
-    def __call__(self, repo: str) -> bool | None:
-        self.asked.append(repo)
-        return self.level
+def at(checkpoints: Checkpoints, minutes: float) -> datetime:
+    return checkpoints.outbox.desk.hub.clock() + minutes * MINUTE
 
 
-def ended(checkpoints: Checkpoints, reason: str) -> None:
-    """The executor ends the link's one request refused with `reason` (`merging.executor._record`)."""
+def ended(checkpoints: Checkpoints, reason: str, when: datetime) -> None:
+    """The executor ends the link's open request refused with `reason` at `when` (`merging.executor._record`)."""
     checkpoints.outbox.desk.execute(
-        "UPDATE hub.merge_request SET state = 'refused', reason = %s, ended_at = now() WHERE state = 'queued'", reason
+        "UPDATE hub.merge_request SET state = 'refused', reason = %s, ended_at = %s WHERE state = 'queued'", reason, when
     )
+
+
+def verified(checkpoints: Checkpoints, before: str | None, after: str | None, when: datetime) -> None:
+    """A pass of the job `dfx_app.verify` at `when` whose kept grant of the account's installation was `before` (absent
+    with None: the first pass after a start) and is `after` now (`jobs._granted`)."""
+    context = SimpleNamespace(pool=checkpoints.outbox.desk.hub.pool, clock=lambda: when)
+    verify_jobs._granted(context, {} if before is None else {ACCOUNT: before}, {ACCOUNT: after})
 
 
 def requests_of(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
@@ -63,143 +69,182 @@ def requests_of(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
     return [tuple(row) for row in rows]
 
 
-def refused_for_workflows(checkpoints: Checkpoints, grant: Grant, workflows: bool | None = True) -> None:
-    """The finished link of a head that changes a workflow file (`workflows`: the kept fact) is ordered while the
-    installation lacks `workflows`, and the executor's request ends refused for it; passes after it order nothing."""
+def kept_state(checkpoints: Checkpoints) -> tuple[Any, ...]:
+    """`(state, reason, refusals, facts_key)` of the link."""
+    [row] = checkpoints.outbox.desk.rows("SELECT state, reason, refusals, facts_key FROM hub.auto_merge_state")
+    return tuple(row)
+
+
+def kept_facts(checkpoints: Checkpoints) -> str:
+    [(found,)] = checkpoints.outbox.desk.rows("SELECT facts::text FROM hub.core_pull_facts")
+    return str(found)
+
+
+def ordered(checkpoints: Checkpoints, workflows: bool | None = True) -> None:
+    """The finished link of a head that changes a workflow file (`workflows`: the kept fact) is handed to the executor."""
     ready(checkpoints)
     core_repo(checkpoints)
-    policy.set_hand_over(True, granted=grant)  # as the hub's start wires it (`merging.jobs.granted_of`)
     finished(checkpoints, facts(**{hubfacts.WORKFLOWS: workflows}))
     assert hub_pass(checkpoints) == 1
-    ended(checkpoints, policy.WORKFLOWS_REFUSED)
+    assert state_of(checkpoints)[:4] == ("merging", None, True, True)
+
+
+def refused(checkpoints: Checkpoints, reason: str, when: datetime) -> None:
+    """The open request ends refused with `reason` at `when`, and the hub takes it; passes after it order nothing."""
+    ended(checkpoints, reason, when)
     assert hub_pass(checkpoints) == 0
     assert state_of(checkpoints)[:3] == ("waiting", "refused", False)
-    for _ in range(3):
-        hubdecide.TRIED.clear()  # even without the memory of the hub: the same facts order nothing
-        assert hub_pass(checkpoints) == 0
-    assert requests(checkpoints) == 1
+    hubdecide.TRIED.clear()  # even without the memory of the hub: the same facts order nothing
+    assert hub_pass(checkpoints) == 0
+
+
+def ordered_again(checkpoints: Checkpoints) -> None:
+    hubdecide.TRIED.clear()
+    assert hub_pass(checkpoints) == 1
+    assert state_of(checkpoints)[:4] == ("merging", None, True, True)
+
+
+def nothing_again(checkpoints: Checkpoints) -> None:
+    hubdecide.TRIED.clear()
+    assert hub_pass(checkpoints) == 0
 
 
 @pytest.mark.parametrize("workflows", [True, None])
-def test_granting_workflows_orders_the_refused_head_again_with_the_same_facts(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, workflows: bool | None
+def test_a_new_grant_orders_the_refused_head_again_exactly_once_with_the_same_facts(
+    checkpoints: Checkpoints, fresh_memory: list[str], workflows: bool | None
 ) -> None:
-    grant = Grant(False)
-    refused_for_workflows(checkpoints, grant, workflows)
-    assert "dfxswiss/agent" in grant.asked  # the repository of the kept facts, from memory
-    [(kept_before,)] = checkpoints.outbox.desk.rows("SELECT facts::text FROM hub.core_pull_facts")
-    woken: list[str] = []
-    monkeypatch.setattr(hubdecide, "wake", woken.append)
-    grant.level = True  # the organization granted it; the next verification names it
-    verify_jobs._granted({"dfxswiss": None}, {"dfxswiss": "write"})
-    assert woken == [hubdecide.JOB]  # decided again at once, not after the sweep's wait
-    assert hubdecide.TRIED == {}
-    assert hub_pass(checkpoints) == 1
+    ordered(checkpoints, workflows)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    before, (_state, _reason, refusals, key) = kept_facts(checkpoints), kept_state(checkpoints)
+    assert (refusals, key is not None) == (1, True)
+    verified(checkpoints, None, None, at(checkpoints, 2))  # the lack known: nothing moves, nothing is woken
+    nothing_again(checkpoints)
+    assert fresh_memory == []
+    verified(checkpoints, None, "write", at(checkpoints, 3))  # the organization granted it
+    assert fresh_memory == [hubdecide.JOB]  # decided again at once, not after the sweep's wait
+    assert kept_state(checkpoints) == ("waiting", "refused", 1, None)  # only its facts key; still one refusal
+    ordered_again(checkpoints)
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]  # the end stays
-    assert state_of(checkpoints)[:4] == ("merging", None, True, True)
-    [(kept_after,)] = checkpoints.outbox.desk.rows("SELECT facts::text FROM hub.core_pull_facts")
-    assert kept_after == kept_before  # the same head and the same kept facts
+    assert kept_facts(checkpoints) == before  # the same head and the same kept facts
+    # the same grant again, a pass that keeps it and one more that finds it after a start: nothing is ordered twice
+    for was in ("write", None):
+        verified(checkpoints, was, "write", at(checkpoints, 4))
+        nothing_again(checkpoints)
+    assert requests(checkpoints) == 2
 
 
-def test_a_grant_not_known_decides_nothing_again(checkpoints: Checkpoints) -> None:
-    """After a start of the hub, before the first verification, the grant is not known (None): the key with the known
-    lack names the same facts (`conditions.Facts.facts_alike`), so the refused head is not ordered on a guess; once the
-    verification names the lack again nothing changes either."""
-    grant = Grant(False)
-    refused_for_workflows(checkpoints, grant)
-    for level in (None, False, None):
-        grant.level = level
-        hubdecide.TRIED.clear()
-        assert hub_pass(checkpoints) == 0
-        assert state_of(checkpoints)[:2] == ("waiting", "refused")
-    assert requests(checkpoints) == 1
+def test_a_refusal_for_another_reason_and_its_facts_key_stay(checkpoints: Checkpoints) -> None:
+    """A state refused for another reason, keyed before the lack was known: neither the known lack nor the grant moves
+    its facts key, and nothing is ordered again on the same facts."""
+    ordered(checkpoints)
+    refused(checkpoints, "github_refused", at(checkpoints, 1))
+    kept = kept_state(checkpoints)
+    for before, after in ((None, None), (None, "write"), ("write", None), (None, "write")):
+        verified(checkpoints, before, after, at(checkpoints, 2))
+        nothing_again(checkpoints)
+        assert kept_state(checkpoints) == kept
+    assert requests_of(checkpoints) == [("refused", "github_refused")]
 
 
-def test_a_start_of_the_hub_stops_no_attempt_of_a_granted_installation(checkpoints: Checkpoints) -> None:
-    """A head ordered while `workflows` is granted keeps its attempt while the grant is not known after a start
-    (`store._gone` compares with `same_facts`): its request stays queued, nothing is ordered twice."""
-    grant = Grant(True)
-    ready(checkpoints)
-    core_repo(checkpoints)
-    policy.set_hand_over(True, granted=grant)
-    finished(checkpoints, facts(**{hubfacts.WORKFLOWS: True}))
-    assert hub_pass(checkpoints) == 1
-    for level in (None, True):
-        grant.level = level
-        hubdecide.TRIED.clear()
-        assert hub_pass(checkpoints) == 0
+def test_an_attempt_handed_over_before_the_first_verification_stays_in_the_queue(checkpoints: Checkpoints) -> None:
+    """An attempt handed over between a start and the first verification is not stopped as moved when the verification
+    names the lack or the grant: its request stays queued (in GitHub's merge queue too), nothing is ordered twice."""
+    ordered(checkpoints)
+    kept = kept_state(checkpoints)
+    for before, after in ((None, None), (None, "write"), ("write", None)):
+        verified(checkpoints, before, after, at(checkpoints, 1))
+        nothing_again(checkpoints)
+        assert kept_state(checkpoints) == kept
         assert state_of(checkpoints)[:4] == ("merging", None, True, True)
     assert requests_of(checkpoints) == [("queued", None)]
 
 
-def kept(found: dict[str, Any]) -> hubfacts.Kept:
-    return hubfacts.Kept(UUID(int=1), 7, "a" * 40, found, True, (), "dfxswiss/agent")
+@pytest.mark.parametrize("granted_while_down", [False, True])
+def test_a_restart_between_the_refusal_and_the_grant(checkpoints: Checkpoints, granted_while_down: bool) -> None:
+    """The refusal is kept in the database, the grant only in memory: after a start the first verification knows no
+    grant before it. A lack it finds orders nothing, a later grant orders the head again; a grant it finds itself counts
+    as new (the hub cannot tell whether it came while the hub was down) and orders it again once as well."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    if granted_while_down:
+        verified(checkpoints, None, "write", at(checkpoints, 2))
+    else:
+        verified(checkpoints, None, None, at(checkpoints, 2))
+        nothing_again(checkpoints)
+        verified(checkpoints, None, "write", at(checkpoints, 3))
+    ordered_again(checkpoints)
+    assert requests(checkpoints) == 2
 
 
-@pytest.mark.parametrize("workflows", [True, None, False])
-def test_only_a_known_lack_keys_a_head_that_needs_workflows(workflows: bool | None) -> None:
-    """The part `WORKFLOWS_MISSING` keys exactly the heads that change a workflow file or may, and only while the lack
-    is known; a granted permission and one not known leave the key of every head as it was, so a start of the hub or a
-    granted installation stops no attempt (`store._gone`)."""
-    found = kept({**facts(), hubfacts.WORKFLOWS: workflows})
-    decided = {}
-    for level in (None, True, False):
-        policy.set_hand_over(True, granted=Grant(level))
-        decided[level] = hubfacts.facts_of(found, conditions.Conditions())
-    policy.set_hand_over(False)
-    keys = {level: made.facts_key for level, made in decided.items()}
-    assert keys[None] == keys[True] == hubfacts.facts_of(found, conditions.Conditions()).facts_key
-    assert (keys[False] != keys[True]) is (workflows is not False)
-    # while the grant is not known, the key of the known lack names the same facts, and only then
-    needs = workflows is not False
-    assert decided[None].facts_alike == (frozenset({keys[False]}) if needs else frozenset())
-    assert decided[True].facts_alike == decided[False].facts_alike == frozenset()
-    assert conditions.same_facts(keys[False], decided[None]) is True
-    assert conditions.same_facts(keys[False], decided[True]) is (not needs)
+def test_taken_away_and_granted_again_counts_towards_the_stop(checkpoints: Checkpoints) -> None:
+    """Each new grant decides again the refusals before it once; a refusal after the grant waits for the next one. The
+    refusals stay counted, so a head GitHub keeps refusing stops after `MAX_REFUSALS`, and a stopped link is never
+    decided again by a grant. While the permission stays missing nothing is ordered, however many passes run."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    for _ in range(5):
+        verified(checkpoints, None, None, at(checkpoints, 2))
+        nothing_again(checkpoints)
+    verified(checkpoints, None, "write", at(checkpoints, 3))
+    ordered_again(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 4))  # refused again after the grant
+    assert kept_state(checkpoints)[:3] == ("waiting", "refused", 2)
+    verified(checkpoints, "write", "write", at(checkpoints, 5))  # the grant unchanged: waits
+    nothing_again(checkpoints)
+    verified(checkpoints, "write", "read", at(checkpoints, 6))  # taken away
+    nothing_again(checkpoints)
+    verified(checkpoints, "read", "write", at(checkpoints, 7))  # granted again
+    ordered_again(checkpoints)
+    ended(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 8))
+    assert hub_pass(checkpoints) == 0
+    assert kept_state(checkpoints)[:3] == ("stopped", "stopped", store.MAX_REFUSALS)
+    verified(checkpoints, "read", "write", at(checkpoints, 9))
+    nothing_again(checkpoints)
+    assert kept_state(checkpoints)[:2] == ("stopped", "stopped")
+    assert requests(checkpoints) == 3
 
 
-def test_the_grant_comes_from_the_kept_verification_in_memory() -> None:
-    """`DfxAppProvider.granted` answers the permissions of the provider's own verification for a repository of its
-    account and those of a further installation for one of that account, None while none is kept; `HubTokens.granted`
-    makes of it whether `workflows` is granted at write. No request and no statement (KONZEPT E-93, ADR-1191)."""
-    own = Account(1, "DFXswiss")
-    further = SimpleNamespace(account=Account(2, "other"), permissions={"workflows": "read"})
+def test_a_request_of_the_coordinator_is_not_decided_again(checkpoints: Checkpoints) -> None:
+    """Only the hub's requests of auto-merge (origins `auto_merge`, `merge_order`) are decided again: a request of
+    another origin with the same key, here the merge coordinator's, changes no state."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    checkpoints.outbox.desk.execute("UPDATE hub.merge_request SET origin = 'coordinator'")
+    kept = kept_state(checkpoints)
+    verified(checkpoints, None, "write", at(checkpoints, 2))
+    nothing_again(checkpoints)
+    assert kept_state(checkpoints) == kept
+
+
+def test_a_failed_statement_is_repeated_at_the_next_pass(checkpoints: Checkpoints, fresh_memory: list[str]) -> None:
+    """A new grant whose statement failed stays pending with the time of the pass that found it, and the next pass
+    decides it again although it finds no new grant; a grant gone again before that is dropped."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    broken = SimpleNamespace(pool=None, clock=lambda: at(checkpoints, 2))
+    with pytest.raises(AttributeError):
+        verify_jobs._granted(broken, {ACCOUNT: None}, {ACCOUNT: "write"})
+    assert verify_jobs._PENDING == {ACCOUNT: at(checkpoints, 2)}
+    assert fresh_memory == []
+    verified(checkpoints, "write", "write", at(checkpoints, 3))
+    assert (verify_jobs._PENDING, fresh_memory) == ({}, [hubdecide.JOB])
+    ordered_again(checkpoints)
+    # a pending grant taken away before its next pass is dropped
+    with pytest.raises(AttributeError):
+        verify_jobs._granted(broken, {ACCOUNT: None}, {ACCOUNT: "write"})
+    verified(checkpoints, "write", None, at(checkpoints, 4))
+    assert verify_jobs._PENDING == {}
+
+
+def test_the_grant_levels_come_from_the_kept_verifications_in_memory() -> None:
+    """`DfxAppProvider.granted_levels` names the level of a permission for the provider's own installation and for each
+    further one by its account in lower case, from memory: no request and no statement (KONZEPT E-93, ADR-1191)."""
+    further = SimpleNamespace(account=Account(2, "Other"), permissions={"workflows": "read"})
     provider: Any = SimpleNamespace(
-        _account=own,
+        _account=Account(1, "DFXswiss"),
         _verified=Verified(0.0, {"workflows": "write", "contents": "write"}),
         _further={9: further},
-        further_on=lambda owner: further if owner.lower() == "other" else None,
     )
-    assert DfxAppProvider.granted(provider, "dfxswiss/agent") == {"workflows": "write", "contents": "write"}
-    assert DfxAppProvider.granted(provider, "Other/repo") == {"workflows": "read"}
-    assert DfxAppProvider.granted(provider, "nobody/repo") is None
     assert DfxAppProvider.granted_levels(provider, "workflows") == {"dfxswiss": "write", "other": "read"}
-    provider.granted = lambda repo: DfxAppProvider.granted(provider, repo)
-    tokens = HubTokens(lambda: provider)
-    assert (tokens.granted("dfxswiss/agent"), tokens.granted("other/x"), tokens.granted("nobody/x")) == (
-        True,
-        False,
-        None,
-    )
-    # the hub's start wires exactly that source for the shared provider, and none for any other token source
-    wired = merging_jobs.granted_of(SimpleNamespace(github_tokens=tokens), SimpleNamespace(core_repos_org="o"))
-    assert wired is not None
-    assert wired("dfxswiss/agent") is True
-    invalid = SimpleNamespace(github_tokens=object())  # no provider: the writer stays fail-closed, nothing is wired
-    assert merging_jobs.granted_of(invalid, SimpleNamespace(core_repos_org="o")) is None
     provider._verified = None  # refused: nothing of the own installation is kept
-    assert tokens.granted("dfxswiss/agent") is None
-    assert HubTokens(lambda: None).granted("dfxswiss/agent") is None
-
-
-def test_only_a_changed_grant_wakes_the_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The job `dfx_app.verify` wakes auto-merge's decisions only when an installation it kept names another grant of
-    `workflows` now; a first verification after a start and an unchanged one wake nothing."""
-    woken: list[str] = []
-    monkeypatch.setattr(hubdecide, "wake", woken.append)
-    verify_jobs._granted({}, {"dfxswiss": None})
-    verify_jobs._granted({"dfxswiss": "write"}, {"dfxswiss": "write"})
-    verify_jobs._granted({"dfxswiss": "write"}, {"dfxswiss": "write", "other": None})
-    assert woken == []
-    verify_jobs._granted({"dfxswiss": "write", "other": None}, {"dfxswiss": "write", "other": "write"})
-    assert woken == [hubdecide.JOB]
+    assert DfxAppProvider.granted_levels(provider, "workflows") == {"other": "read"}

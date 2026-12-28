@@ -18,9 +18,6 @@ The integration contract of the merge executor's writer (`agent_hub.merging.gith
 - `HubTokens.organizations() -> frozenset[str]`: the organization the provider acts for while it is ready, else none
   (memory only); the executor claims only requests of these organizations, so a request of another organization is
   never claimed, put back or audited while this one's merges go on.
-- `HubTokens.granted(repo) -> bool | None`: whether the installation of that repository grants `workflows` at write as
-  the last verification named it, None while none is kept (memory only); auto-merge's key of a head that changes a
-  workflow file follows a known lack of it.
 - `HubTokens.drop(repo, permissions, token, *, org)`: forget that token after GitHub's `401`, only while it is still
   the kept one, so the next `token` exchanges a new one for the same scope; another organization drops nothing.
 - Every refusal is the contract's own `merging.policy.TokenUnavailable` with the provider's code (`not_configured`,
@@ -111,16 +108,6 @@ class HubTokens:
         gives no answer (the scope stays unknown or keeps its last answer)."""
         provider = self._source()
         return None if provider is None else provider.installed_repositories()
-
-    def granted(self, repo: str) -> bool | None:
-        """Whether the installation of the repository grants `workflows` at write as the provider's last verification
-        named it (`DfxAppProvider.granted`), memory only; None while the process has no provider or none is kept.
-        Auto-merge keys a head that changes a workflow file with a known lack of it
-        (`merging.policy.workflows_granted`), so a refusal for the missing permission is decided again once the
-        organization grants it (ADR-1759 section 3)."""
-        provider = self._source()
-        permissions = None if provider is None else provider.granted(repo)
-        return None if permissions is None else permissions.get("workflows") == "write"
 
     def reach(self) -> tuple[frozenset[str], bool] | None:
         """`installed` and, in the same answer, whether it may lack a further installation's repositories

@@ -1064,6 +1064,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Notes: the hub's decision of auto-merge of a link (ADR-695 §10 points 4 and 6, `agent_hub.automerge.store.decide`, on `POST /v1/device/pr-watch`): the first missing condition while `waiting`, the ordered `attempt` while `merging`, `merged` after the merge, `stopped` after three refusals of one head (`refusals` counts those of `head_key`, a new head resets them);
     `head_key` and `facts_key` are the hub's own keys since ADR-1316 P5 (`hubfacts.head_key`: the repository, the number and the head SHA hashed; `hubfacts.facts_key`: the hash of the facts it decided on), before it the device's opaque keys under the workgroup key (`04-crypto.md` §4.11);
     `facts_key` names the facts of the last ordered attempt (cleared when it was `outdated`) so the hub orders again only on new facts.
+    It is cleared as well when the GitHub App's installation grants the permission `workflows` and the row waits `refused` after its `ordered` attempt was refused for the missing permission before that grant (`agent_hub.automerge.granted`, ADR-1759 §3).
+    Index `auto_merge_state_refused` (`wg_id`, `ordered`) WHERE `state = 'waiting' AND reason = 'refused' AND facts_key IS NOT NULL` (`20261228225500_auto_merge_state_refused`).
     Written only when a value changes; a person's setting starts a `stopped` link afresh, and keeps the attempt of a `merging` link for the report only (`restarted`: never ordered again; its `merged` is taken, a refusal or an outdated attempt then starts the link afresh).
     An attempt no row is `merging` with any more is one the hub no longer awaits (`POST /v1/device/auto-merge-attempts`, `agent_hub.automerge.store.settled`)
 - Table: `pr_involvement`

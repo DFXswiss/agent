@@ -459,7 +459,7 @@
   "reason.enqueued": "Der Pull Request wartet in der Merge-Queue seiner Basis; GitHub merged ihn, sobald die Prüfung der Queue bestanden ist.",
   "reason.unclear": "Die Antwort von GitHub auf den Merge war unklar; der Hub prüft, bevor er es erneut versucht.",
   "reason.github_refused": "GitHub hat den Merge abgelehnt.",
-  "reason.workflows_permission_missing": "Dem Hub fehlt für diesen Merge, der eine Workflow-Datei ändert oder ändern kann, die Berechtigung „workflows“. Sobald die Organisation sie erteilt, versucht Auto-Merge es von selbst erneut.",
+  "reason.workflows_permission_missing": "Dem Hub fehlt für diesen Merge, der eine Workflow-Datei ändert oder ändern kann, die Berechtigung „workflows“. Sobald die Organisation sie erteilt, beauftragt Auto-Merge seinen eigenen Merge von selbst erneut, solange der Pull Request noch sein Kandidat ist; einen Merge, den eine Person beantragt hat, muss sie erneut beantragen.",
   "reason.not_found": "Der Hub darf in diesem Repository nicht mergen.",
   "reason.attempts_exhausted": "Der Merge ist dreimal fehlgeschlagen.",
   "reason.cancelled": "Der Merge wurde gestoppt.",

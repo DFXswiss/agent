@@ -94,7 +94,9 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
     The workgroup's own criteria refusing exactly the head (ADR-1316 D-7): `branch_protected`, `checks_not_green`, `approvals_missing`.
   - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `writer_unavailable` (the hub's shared credential provider gave no GitHub token, so nothing was written), `read_failed` (GitHub did not answer whether it merged), `unclear`, `github_refused`, `attempts_exhausted`; a request waits without a reason while the hub has no writer (ADR-1660 section 7).
     It also fails with `workflows_permission_missing`: GitHub refused a merge that changes or may change a workflow file for the missing permission `workflows`, or the installation does not grant it for good for a head whose facts name a workflow change (ADR-1759 section 3).
-    That request stays ended; once the organization grants `workflows`, auto-merge orders the same head again in a new request, without a person.
+    That request stays ended.
+    Once the organization grants `workflows`, a new request follows by itself only for a request auto-merge ordered (origin `auto_merge` or `merge_order`) whose link is still a candidate and not stopped, while the hub's shared provider serves the organization.
+    A request a person made (origin `api`) has to be made again; the merge coordinator (origin `coordinator`) asks once per head, so only a new head brings a new request.
   - `facts_pending`: the hub has no fresh facts of the head yet, so the request waits without an attempt and is assessed again once the facts of its head are fresh.
     It ends at once when its head, base, state or authority changed, and after 30 minutes without facts it ends `assessment_failed` with the blocker `facts_pending`.
 - The live request's ID in the detail of `409 conflict` with the reason `duplicate`: ADR-1660 sends none (the error detail has no such key), so the clients point to the workgroup's list of requests.

@@ -356,6 +356,7 @@ Notes:
     Only GitHub's `message` as a string counts, and only with GitHub's wording of that refusal, both parts with word boundaries (`github_writer.workflows_refusal`).
     An error of H-65 naming `workflows` is GitHub's definite refusal and is followed by no H-63; only another error of H-65 is read once, so H-63 goes at most twice per attempt.
     The token of the write with WORKFLOWS is asked where it is sent, also again after a `401`; a lasting refusal of it there ends the request `refused` with `workflows_permission_missing`, and nothing is sent.
+    A new grant of `workflows` adds no request: the job `dfx_app.verify` takes it from the verification it keeps, and auto-merge then orders only its own refused links again, each with the usual H-64 or H-65 (`automerge.granted`).
     H-66 changes no file and always asks for WRITE.
     `AppWriter` has no rate guard and only maps GitHub's rate-limit answers to `unclear` or `rate_limited`.
 11. Since #2801 (2026-12-26) the hub's start sets `live.WRITER` to the full writer `prflow.full_writer` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the one App of DFX Agent is configured.
