@@ -4059,6 +4059,7 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   Only a central executor (`central.role.acting`) renews it; an ordinary runner reports it at its first `401`, and only writes a renewal it stored before.
   Towards an older hub it is not renewed.
   When another record took its place while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
+  Without a waiting renewal the new record takes the old one's place with the next list of its owner that names it and no longer the old one, on every device and for every kind of login, also a setup token or one the provider refused to renew (`credentials/subscriptions.py`).
   Neither request nor answer is logged.
   The provider revokes the former access token with
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the

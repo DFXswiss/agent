@@ -62,7 +62,8 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    (`REPLACED`), the record read after a `version_conflict` has another ID, or this device refuses that record as
    older than the one it holds (`OLDER`). Each asks the owner's list as in step 4; only when it no longer names the
    old record its row goes, and the new record takes the place of the old one in the cache whatever its version, so it
-   is measured and renewed. Without a row the read of step 1 shows it as `OLDER`, with the same proof (`_recreated`).
+   is measured and renewed. Without a row the read of step 1 shows it as `OLDER`, with the same proof (`_recreated`);
+   a login this device does not renew is replaced with the next list of its owner (`subscriptions.sync_owner`).
 
 The tokens exist in memory only for the moment of a request or a seal; the store holds ciphertext only. A guest never
 gets the refresh token (`model.operator` hands out `token` alone).
