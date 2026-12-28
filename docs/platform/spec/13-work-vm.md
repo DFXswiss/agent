@@ -1749,6 +1749,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   A kept record the new process cannot read ends the run like a lost one.
   The workspace is kept with its SHA-256 and with the result files of earlier runs in it; one that is gone or no longer matches (`runner.testrun snapshot_mismatch`) is exported anew, and when that is not the requested state the tail of the result begins with a sentence that says so (`runner.testrun snapshot_anew`).
   Where the kept digest is gone, the row of the operation's first run names it.
+  An answer that does not know which run started the command says only that the runs did not all have the requested workspace, and names none for any run.
   The end of the output is kept every 30 seconds while the job runs, beside the polls, and when the runner stops, so a lost run whose VM cannot be asked any more ends with its last lines.
   A placed run (§12.2a) goes on as well: its record holds the ticket, and the next process follows the attempt with it.
   Its kept workspace is checked against that record as well: when it no longer matches, an attempt whose workspace still has to be sent fails retryable and the next one exports it anew, while a run that already has it goes on.
