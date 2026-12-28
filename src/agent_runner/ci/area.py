@@ -33,10 +33,11 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 - **retry** (contracts/changes/CI-RETRY.md, KONZEPT E-76): the field `ci_retry` of the hub's latest device state,
   handed over unchanged once its shape fits (`schedule_of`: `attempts`, `backoff_s`, `reasons` and, when sent, `heavy`
   in their bounds), else None - also from an older hub; before the first device state after a start of the runner it
-  refuses `not_ready` (not known yet). The area decides nothing about it: the hub chose the schedule, the controller carries it out, and without it repeats nothing. A controller whose links lead to an
-  organization's page names that organization as its configuration writes it (`org`: the ID, the unique name or a former
-  one), and the answer's `org` is `{org_id, unique_name}` of the organization the same device state names behind it
-  (`org_names`, ADR-2813, `org_behind`), None without one - also from an older hub.
+  refuses `not_ready` (not known yet). The area decides nothing about it: the hub chose the schedule, the controller
+  carries it out, and without it repeats nothing. A controller whose links lead to an organization's page names that
+  organization as its configuration writes it (`org`: the ID, the unique name or a former one), and the answer's `org`
+  is `{org_id, unique_name}` of the organization the same device state names behind it (`org_names`, ADR-2813,
+  `org_behind`), None without one - also from an older hub.
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
   controller, run like a check (steps 1, 2 and 4 below, the same end states, `result` and `cancel` with its

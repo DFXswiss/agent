@@ -728,6 +728,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   label or ready for review - with one exception (next point).
 - **The release pull request `staging` -> `main`** ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), the owner's decision of 2026-12-21): the head of the pull request of the release rule `staging>main` (own `staging`, no fork, into `main`) queues every heavy check of `main`'s `.agent/ci.json` by itself, as `/agent-ci run <head sha>` would.
   Each heavy check runs once per head and posts its `agent/<name>`; `agent/ci` counts them, and the merge gate requires them.
+  One exception: a check that a restart of the runner cut (`runner_restarted`) runs once more on the same head by itself (`heavy` of `ci_retry`).
   The log shows `ci.release_heavy number=<n> sha=<head> checks=<k>` once when the heavy checks of the head are first queued: at its acceptance, or when a head accepted as a draft leaves draft or gets the label `ci`.
   A newer head (a further merge into `staging`) ends the older head's checks (`superseded`) and starts them all on the new head.
   Like the light checks they start only while the release pull request is no draft or carries the label `ci`: on a draft without it a queued one waits and a running one is stopped, and a command there starts only what it names.

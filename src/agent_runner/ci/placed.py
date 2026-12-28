@@ -51,7 +51,8 @@ target was offline, or `lost` and run on the controller's device) starts nothing
 row never ran anywhere, a `running` one may have. Only an order in state `placed` starts the claim: a listed `running`
 order this runner knows nothing of (it restarted after its claim, its VM, if any, gone with it) is reported ended with
 a sealed result `error` `runner_restarted` without starting a VM, so the target never runs a check again that may have
-run: only its controller does, by the hub's retry schedule and as a new check (contracts/changes/CI-RETRY.md); a listed `placed` order it does not know was never claimed, so it never ran, and its claim starts it.
+run: only its controller does, by the hub's retry schedule and as a new check (contracts/changes/CI-RETRY.md); a listed
+`placed` order it does not know was never claimed, so it never ran, and its claim starts it.
 
 **Sealing** (04-crypto.md section 4.11e): `MAGIC || epoch (4 bytes) || nonce (12) || AES-256-GCM(k, canonical JSON,
 aad)`, base64url without padding; `k = HKDF(WK_e, info = P || "ci-placement")`; `aad = P || "ci-placement" || 0x00 ||
@@ -98,8 +99,8 @@ UNPLACED = "unplaced"
 BACK = frozenset({"refused", "lost", NO_ROOM, UNPLACED})
 """The reasons of a `gone` placement that never ran: the check goes back to its controller's device."""
 RUNNER_RESTARTED = "runner_restarted"
-"""The reason a target ends a listed `running` check it knows nothing of (its runner restarted, D-14): never run
-again by itself."""
+"""The reason a target ends a listed `running` check it knows nothing of (its runner restarted, D-14). The
+target never runs it again; its controller does, as a new check, by the hub's retry schedule."""
 CODELOAD = "codeload.github.com"
 """The only host a target's CI VM downloads a head from (GitHub's archive host; the link comes from
 `AppGitHub.archive_url`)."""
