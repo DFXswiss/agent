@@ -24,15 +24,18 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   (`agent_hub.orgs.logs.member_orgs`), without the caller's own records (they are listed as such), newest change
   first, then ID descending - every one, never cut (ADR-788 section 2 l: what a session may be placed on is shown;
   the page windows the list, ADR-086 section 2 as amended). The set is complete by design like the membership of an
-  organization: it grows only with releases, each an explicit act of an owner who is an active member, and no count
+  organization: it grows only with releases, each an explicit act of an owner who is an active member, and with the
+  subscriptions those organizations own (ADR-1892), and no count
   bounds it. `SHARED_ANSWER` is the most one answer of the list and of the summary holds within the 8 MiB the signed
   clients accept (the contracts' bound); a caller above it is logged (`subscriptions_shared_over_answer`), never cut -
   the list must then be paged (ADR-788 consequences). `via()`: whether the pool counts for the caller
-  and the organizations the use names that the caller and the owner share, sorted - never another organization of the
-  owner; `workspace()` (ADR-896): the caller's organizations whose sessions may use it, named or through the pool.
-  `owner_shown()` (ADR-754): the owner's ID while one of those organizations makes it usable - the caller reads the
-  owner's member name in that organization anyway -, none when only the pool does (the operator's pool stays without
-  owner). `Shared.kind` names the program of each.
+  and, for a person's subscription, the organizations the use names that the caller and the owner are both active
+  members of, sorted - never another organization of the owner -, for one an organization owns that organization;
+  `workspace()` (ADR-896): the caller's organizations whose sessions may use it, named or through the pool.
+  `owner_shown()` (ADR-754, ADR-1892): the owner's ID while one of those organizations makes it usable - a person's
+  user ID, whose member name the caller reads in that organization anyway, or, for a subscription an organization
+  owns, that organization's ID, which no member has -, none when only the pool does (the operator's pool stays
+  without owner). `Shared.kind` names the program of each.
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 - `admin_orgs(connection, org, owner, on=...)` (ADR-1907, amends ADR-788 section 1): **the organizations an admin's
   private organization is served for besides itself**. While the switch `admin_private_accesses` is on (`on`, read
@@ -340,10 +343,11 @@ class Shared:
         return sorted({*self.orgs, *self.pooled})
 
     def owner_shown(self) -> str | None:
-        """The owner's ID as far as the caller may read it (ADR-754): when the subscription is usable through an
-        organization the caller and the owner are both active members of (`orgs`); None when only the operator's pool
-        makes it usable. The client does not show the owner: it shows the subscription's e-mail address, or the reason
-        why there is none, and the organization that shares it."""
+        """The owner's ID as far as the caller may read it (ADR-754, ADR-1892), when `orgs` names an organization: for
+        a person's subscription the owner's user ID (the caller and the owner are both active members of that
+        organization), for one an organization owns that organization's ID, which `orgs` names and no member has; None
+        when only the operator's pool makes it usable. The client does not show the owner: it shows the subscription's
+        e-mail address, or the reason why there is none, and the organization that shares it."""
         return str(self.owner) if self.orgs else None
 
 

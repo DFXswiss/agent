@@ -143,9 +143,10 @@ export interface Use {
 /** What only a subscription of another owner carries (ADR-703). The user's own use of it and tasks on it are on
  *  "Who used how much" (rule E-61, ADR-642: one place), not here. */
 export interface SharedUse {
-  /** The owner's user ID (`owner_id`, ADR-754). The hub gives it to a reader who is, like the owner, an active member
-   *  of an organization the use names; null for one of the operator's pool and from an older hub. Not shown: the page
-   *  shows `address` and the organization that shares the subscription (`sharedOrg`). */
+  /** Who owns it (`owner_id`, ADR-754, ADR-1892), when the use names an organization: for a person's subscription the
+   *  owner's user ID (the reader and the owner are both active members of that organization), for one an organization
+   *  owns that organization's ID, which no member has; null for one of the operator's pool and from an older hub. Not
+   *  shown: the page shows `address` and the organization that shares the subscription (`sharedOrg`). */
   readonly owner: string | null;
   /** Its address as the hub returns it (`address`, ADR-1892 section 6c): sealed for one of the reader's organizations
    *  or why there is none; null from an older hub. */
@@ -290,9 +291,10 @@ function parseUse(value: unknown): Use | null {
   return { pool: value.pool, orgs: value.orgs.filter((org): org is string => typeof org === 'string') };
 }
 
-/** The owner of a shared row as the hub names it (`owner_id`, ADR-754): a user ID beside an organization, null for
- *  none (the pool, an older hub); undefined for a malformed one (an owner that is no text, or one without an
- *  organization), which leaves the item out. */
+/** The owner of a shared row as the hub names it (`owner_id`, ADR-754, ADR-1892): beside an organization a person's
+ *  user ID or the ID of the organization that owns it, null for none (the pool, an older hub);
+ *  undefined for a malformed one (an owner that is no text, or one without an organization), which leaves the item
+ *  out. */
 function sharedOwner(value: unknown, use: Use): string | null | undefined {
   if (value === undefined || value === null) return null;
   return typeof value === 'string' && use.orgs.length > 0 ? value : undefined;
@@ -304,7 +306,8 @@ function sharedOwner(value: unknown, use: Use): string | null | undefined {
  * (`shared.hub`, sealed for one of the reader's organizations or the reason there is none; ADR-1892 section 6c) and is
  * titled by that address once the load opened it (`shared.address`), else by the sentence of its reason with its ID,
  * and shown with the organization that shares it (`sharedOrg`) or as one of the pool. Its owner is not shown; the ID
- * the hub gives to those who share that organization with the owner (ADR-754) is kept in `shared.owner`. Their use is
+ * the hub gives (ADR-754, ADR-1892: a person's user ID to those who share that organization with the owner, the
+ * organization's ID to its members when it owns the subscription) is kept in `shared.owner`. Their use is
  * `via` (the hub counts them in "DFX Workspace", never "view only"); the reading (without its device) as for an own
  * record – their figures are the hub's (`summary.ts`) –; the hub lists every one, never cut (ADR-788 section 2 l; the
  * page windows them). The hub's `mine` and `tasks` are not read: the user's own use and tasks are on "Who used how
