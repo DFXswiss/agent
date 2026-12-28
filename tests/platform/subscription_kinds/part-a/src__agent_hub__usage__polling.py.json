@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_hub/usage/polling.py",
+  "why": "The quota is polled by a list of its own for the first program.",
+  "found": {
+    "kind": 3,
+    "alias": 1
+  }
+}

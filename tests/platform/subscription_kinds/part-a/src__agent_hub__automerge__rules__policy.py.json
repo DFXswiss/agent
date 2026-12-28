@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/automerge/rules/policy.py",
+  "why": "The next model of a review policy is read only for one program.",
+  "found": {
+    "provider": 1
+  }
+}

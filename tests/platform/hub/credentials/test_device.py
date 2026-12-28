@@ -26,6 +26,7 @@ from tests.platform.hub.conftest import SignedClient, switched_off
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.kind_cases import each_kind
 
 NO_CONTRACT = {"contract": False}
 
@@ -427,18 +428,19 @@ def test_notices_of_ineligible_devices_are_hidden_and_pruned(desk: Desk) -> None
     assert [job.name for job in jobs.JOBS] == ["credentials.prune_notices"]
 
 
-def test_a_re_read_of_one_kind_never_hides_the_change_of_another(desk: Desk) -> None:
+@each_kind()
+def test_a_re_read_of_one_kind_never_hides_the_change_of_another(desk: Desk, subscription_kind: str) -> None:
     """Review M4: notices are kept per kind."""
     writer, device = desk.scene.writer, desk.scene.device
     assert desk.put(writer, desk.record(writer, "github"), 0).status_code == 200
-    assert desk.put(writer, desk.record(writer, "claude_subscription"), 0).status_code == 200
+    assert desk.put(writer, desk.record(writer, subscription_kind), 0).status_code == 200
     client = desk.client(device)
     assert client.get(f"/v1/device/credentials/{writer.id}/github").status_code == 200
     assert _changed(client) == [writer.id]
-    assert writer.browser.delete("/v1/me/credentials/claude_subscription").status_code == 200
+    assert writer.browser.delete(f"/v1/me/credentials/{subscription_kind}").status_code == 200
     assert client.get(f"/v1/device/credentials/{writer.id}/github").status_code == 200
     assert _changed(client) == [writer.id]
-    assert client.get(f"/v1/device/credentials/{writer.id}/claude_subscription").status_code == 404
+    assert client.get(f"/v1/device/credentials/{writer.id}/{subscription_kind}").status_code == 404
     assert _changed(client) == []
 
 
