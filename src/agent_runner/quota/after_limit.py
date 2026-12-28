@@ -12,6 +12,8 @@ access (`key` of `model.limits.access_key`: `own:<owner_id>` or `operator:sub-<r
 one the gateway answered itself (`gateway_refusal`: its `429` of the daily budget is no limit of the provider):
 
 - a successful record (`2xx`) ends the repeats for the access;
+- for every subscription of the second program, a person's own or an organization's, the key is the one of the record
+  the session's login was opened from (`operator:sub-<record ID>`, `key_of`);
 - a `429` starts `measure(context, key)` in a task of its own (never inside the journal's transaction).
 
 `measure` asks the poller that measures the access on this device to read it now (`hasten`) and runs one round of
@@ -23,8 +25,7 @@ and the account the polls report) and its log lines are those of the regular pol
   hub named for the owner (`quota_poll_owners`: the hub takes the `quota` item of that device alone).
   An access no poller of this device measures is not read here: its measuring device polls it;
 - **limits of the read**: at most one per access per `CHECK_S`; never before the wait the usage endpoint demanded
-  after its own `429` (`max(Retry-After, 300 s)`, kept by each poller) and never for a record the endpoint refused
-  (`401`/`403`: 24 h, or until a new login) - a refused `hasten` reads nothing;
+  after its own `429` (`max(Retry-After, 300 s)`, kept by each poller) - a refused `hasten` reads nothing;
 - **repeats**: Claude Code ends its turn after one refused request, so the next `429` may only come with the next
   prompt. A read the endpoint did not answer is therefore asked for again by `recheck` (every round of the task
   `quota`) once per `CHECK_S`, until a poller got an answer for the access (`settled`) or `REPEAT_S` passed since
@@ -83,6 +84,14 @@ def watch_for(context: Any) -> Watch:
 def _line(context: Any, text: str) -> None:
     context.log.write(f"runner.quota {text}\n")
     context.log.flush()
+
+
+def key_of(stamp: Any, key: str | None) -> str | None:
+    """The access key a session's `usage` record is observed under: the one of the record its login was opened from,
+    which `stamp` (`model.access.Stamp`) names for every subscription of the second program - its owner's `own:` key is
+    the first program's subscription -, else `key` (`model.limits.access_key`)."""
+    record = None if stamp is None else stamp.record
+    return key if record is None else limits.operator_key(FURTHER + record)
 
 
 def observe(env: Any, status: object, key: str | None) -> None:

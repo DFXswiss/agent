@@ -1,0 +1,573 @@
+// U-WEB-chart-rule (CONTRIBUTING.md "Every chart spans its card", ADR-3670): every chart of a time series is drawn with
+// the shared `Chart` (`ui/charts`) or `LineChart` (`ui/calm/LineChart.tsx`), which span the content width of their card
+// at every viewport width and name their scale (the shared chart's narrow drawing its value range above and its time
+// range below, `LineChart` its values at its left and its labels below). A guard over `web/src` against the forms a
+// chart drawn past them takes, each a finding with its file:
+//
+// - the chart library (`uplot`) or a presentation of the shared chart (`Sparkline`, `UPlotChart`, also with `.tsx` at
+//   the end of the path and as a lazy import) taken outside `ui/charts`: only `Chart` chooses between them;
+// - another chart library anywhere (recharts, Chart.js, d3, visx, nivo, ECharts, ApexCharts, Highcharts, Plotly and
+//   the others of `LIBRARIES`);
+// - the small form coming back: the switch `fullSpark` anywhere, or a drawing of the shared chart with a size in pixels;
+// - an SVG or canvas drawing of a series outside the shared components: a polyline or polygon, `points={…}`, the
+//   commands of a path built from values - in a template (`M${…}`, `M ${…}`, `… L${…}` after a value, lowercase letters
+//   where the template holds two commands), chosen by a condition (`${open ? 'L' : 'M'}`, `(i ? 'L' : 'M') + …`) or
+//   joined with `+` (`'M' + x`) -, a `<rect>` sized from values (bars), a `Path2D` or a canvas context.
+//
+// What it cannot see by text is for the review: a lowercase command alone in its template (`l${dx}` would also be an
+// ID or a unit), bars of `<div>`s whose height comes from a value in a style, or a path built in a helper of another
+// name. A place that draws such a shape and is no chart of a time series is named in `ACCEPTED` with the exact code
+// that draws it and its reason, so the rest of the file is guarded all the same; an entry whose code is gone is taken
+// out. The fixtures at the end prove that a new offender fails.
+//
+// What a caller imposes on a chart is read from the parsed tree of each file (`callerOffences`, ADR-3670 point 13): every
+// use of `<Chart>` and `<LineChart>` in `web/src`
+//
+// - with a height lower than the rule allows (`LEAST_HEIGHT`): the attribute `height`, or the property `height` of an
+//   object spread into it, each written as a number, as a constant of the same file that holds one, or as a condition
+//   one of whose sides is such a value (`compact ? 40 : 200`);
+// - inside an element of the same file, up the tree of its JSX (also through a callback such as `map` or a prop that
+//   takes it), with a fixed width (`w-<n>`, `w-px`, `w-[<n>px|rem|em]`, `size-…` of these, with or without a variant
+//   such as `md:`; the style `width` as a number or a length) or a maximum width below 18 rem (`max-w-<n>`,
+//   `max-w-[…]`, the style `maxWidth`; the named ones start at `max-w-xs`, 20 rem, and pass), found in the strings of
+//   its `className` or `class`, also in a template, a condition or a constant string of the same file, and in a
+//   `style` written as an object, whose values are read like a height. `w-0` beside `flex-1`, `grow` or `flex-grow` of
+//   the same variant fills the rest of its line and passes; `w-0` alone does not.
+//
+// It leaves to the review: a wrapper in a component of its own (also in the same file) or in another file, a height or
+// a width that comes from a prop, a function or another file or is computed (arithmetic, a call), a width in percent
+// or `calc(…)`, a fraction (`w-1/2`), a column of a grid and a flex item that shrinks.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import ts from 'typescript';
+import { describe, expect, it } from 'vitest';
+
+const ROOT = join(import.meta.dirname, '../../src');
+
+/** Every TypeScript file below `dir`. */
+function files(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return files(path);
+    return /\.tsx?$/.test(name) ? [path] : [];
+  });
+}
+
+/** The shared components that draw charts: they alone may take the chart library and draw a series. */
+const SHARED = (path: string) => path.startsWith('ui/charts/') || path === 'ui/calm/LineChart.tsx';
+
+/** The places that draw a shape of the guarded kind and are no chart of a time series: the exact code of each such
+ *  shape and the reason; the rest of the file is guarded like every other. */
+const ACCEPTED: Readonly<Record<string, { readonly code: readonly string[]; readonly reason: string }>> = {
+  'ui/screens/timeline/TimelineScreen.tsx': {
+    code: ['path: `M${x1},${y1} H${bend} V${y2} H${x2}`', 'd={`M${arrow.tip.x},${arrow.tip.y} l-6,-4 v8 z`}'],
+    reason:
+      'the arrows between the bars of a timeline (a dependency from one task to another), no series of values over time',
+  },
+};
+
+/** The commands of an SVG path that draw a line or a curve, upper case (absolute) and lower case (relative). */
+const COMMAND = '[MLHVCQmlhvcq]';
+
+/** The forms of a series drawn past the shared components (module comment). */
+const DRAWINGS: readonly (readonly [RegExp, string])[] = [
+  [/<polyline[\s>]/, 'an SVG polyline'],
+  [/<polygon[\s>]/, 'an SVG polygon'],
+  [/\bpoints=\{/, 'points of an SVG shape built from values'],
+  // `M${x}`, `M ${x}`: a template that starts with an absolute command before a value
+  [/`\s*[MLHVCQ] ?\$\{/, 'the commands of an SVG path built from values'],
+  // `${a} L${b}`, `${x},${y} H${x2}`: an absolute command after a value
+  [/\}[ ,]*[MLHVCQ] ?\$\{/, 'the commands of an SVG path built from values'],
+  // `m${dx} l${dy}`: relative commands, where the template holds two of them (one alone would also be an ID or a unit)
+  [
+    new RegExp(`\`(?:[^\`]*?[\\s,}])?[mlhvcq] ?\\$\\{[^\`]*?[\\s,}]${COMMAND} ?\\$\\{`),
+    'the commands of an SVG path built from values',
+  ],
+  // `${open ? 'L' : 'M'}${x}`, `(i ? 'L' : 'M') + x`: the command chosen by a condition
+  [new RegExp(`\\?\\s*['"]${COMMAND}['"]\\s*:\\s*['"]${COMMAND}['"]`), 'the commands of an SVG path built from values'],
+  // `'M' + x`: a command joined with a value
+  [new RegExp(`['"]${COMMAND}['"]\\s*\\+`), 'the commands of an SVG path built from values'],
+  // `<rect height={value * scale} …>`: bars sized from values (a number alone is a fixed shape)
+  [/<rect\b[^>]*?\b(?:height|width)=\{(?!\s*-?\d+(?:\.\d+)?\s*\})/, 'bars of an SVG rect sized from values'],
+  [/\bnew Path2D\b/, 'a canvas path'],
+  [/\.getContext\(\s*['"]2d['"]/, 'a canvas drawing'],
+];
+
+/** Chart libraries other than the one of the shared chart: none is taken anywhere. */
+const LIBRARIES =
+  /(?:from\s+|import\(\s*)['"](?:recharts|chart\.js|react-chartjs-2|d3(?:-[\w-]+)?|victory(?:-[\w-]+)?|@nivo\/[\w-]+|echarts(?:-for-react)?|(?:react-)?apexcharts|highcharts(?:-react-official)?|plotly\.js[\w.-]*|react-plotly\.js|@visx\/[\w-]+|lightweight-charts|@tremor\/react|@mui\/x-charts|@antv\/[\w-]+|chartist|frappe-charts|billboard\.js|c3)(?:\/[^'"]*)?['"]/;
+
+/** The text of a file without the accepted code of its place (`ACCEPTED`). */
+const guarded = (path: string, text: string) =>
+  (ACCEPTED[path]?.code ?? []).reduce((rest, code) => rest.split(code).join(''), text);
+
+/** What is wrong with the file at `path` (relative to `web/src`, with `/`) of content `text`, one finding per form. */
+function offences(path: string, text: string): string[] {
+  const found: string[] = [];
+  if (!path.startsWith('ui/charts/')) {
+    if (/(?:from\s+|import\(\s*)['"]uplot(?:\/[^'"]*)?['"]/.test(text))
+      found.push(`${path}: takes the chart library outside ui/charts`);
+    const presentation = /(?:from\s+|import\(\s*)['"][^'"]*\/charts\/(?:Sparkline|UPlotChart)(?:\.[cm]?[jt]sx?)?['"]/;
+    if (presentation.test(text)) found.push(`${path}: draws a presentation of the shared chart instead of \`Chart\``);
+  }
+  if (LIBRARIES.test(text)) found.push(`${path}: takes another chart library instead of \`Chart\``);
+  if (/\bfullSpark\b/.test(text)) found.push(`${path}: brings back the small form (\`fullSpark\`)`);
+  if (path === 'ui/charts/Sparkline.tsx' && /<svg\b[^>]*\s(?:width|height)=/.test(text))
+    found.push(`${path}: draws the narrow chart with a size in pixels instead of across its card`);
+  if (!SHARED(path)) {
+    const rest = guarded(path, text);
+    const forms = new Set(DRAWINGS.filter(([pattern]) => pattern.test(rest)).map(([, what]) => what));
+    for (const what of forms) found.push(`${path}: ${what}`);
+  }
+  return found;
+}
+
+/** The least height a caller may give a chart, in CSS pixels: the wide plot of `Chart` (`ChartProps.height`, at least the
+ *  compact overview's `OVERVIEW_HEIGHT`; below 861 px its drawing has its own height) and `LineChart` at every width
+ *  (its own height below `md`). */
+const LEAST_HEIGHT: Readonly<Record<string, number>> = { Chart: 80, LineChart: 180 };
+
+/** The least maximum width of a place around a chart: the least width of a cell that holds an open chart, 18 rem. */
+const LEAST_WIDTH = 288;
+const REM = 16;
+
+/** The maximum widths of Tailwind by name, in rem (`max-w-xs` …). */
+const NAMED_WIDTH: Readonly<Record<string, number>> = {
+  xs: 20,
+  sm: 24,
+  md: 28,
+  lg: 32,
+  xl: 36,
+  '2xl': 42,
+  '3xl': 48,
+  '4xl': 56,
+  '5xl': 64,
+  '6xl': 72,
+  '7xl': 80,
+};
+
+/** A length in pixels: a number, or a string in px, rem or em; null for anything else (percent, `calc(…)`). */
+function pixels(value: number | string): number | null {
+  if (typeof value === 'number') return value;
+  const length = /^\s*(\d+(?:\.\d+)?)(px|rem|em)\s*$/.exec(value);
+  if (length === null) return null;
+  return Number(length[1]) * (length[2] === 'px' ? 1 : REM);
+}
+
+/** What a class of Tailwind says of the width (its variant such as `md:` and a leading `!` dropped): a fixed width or a
+ *  maximum width with its pixels; null for any other class. */
+function widthClass(name: string): { readonly max: boolean; readonly px: number } | null {
+  const plain = name.slice(name.lastIndexOf(':') + 1).replace(/^!/, '');
+  const scale = /^(max-w|w|size)-(\d+(?:\.\d+)?)$/.exec(plain);
+  if (scale !== null) return { max: scale[1] === 'max-w', px: Number(scale[2]) * 4 };
+  const px = /^(max-w|w|size)-px$/.exec(plain);
+  if (px !== null) return { max: px[1] === 'max-w', px: 1 };
+  const arbitrary = /^(max-w|w|size)-\[([^\]]+)\]$/.exec(plain);
+  if (arbitrary !== null) {
+    const length = pixels(arbitrary[2]!);
+    return length === null ? null : { max: arbitrary[1] === 'max-w', px: length };
+  }
+  const named = /^max-w-(\w+)$/.exec(plain);
+  if (named !== null && NAMED_WIDTH[named[1]!] !== undefined) return { max: true, px: NAMED_WIDTH[named[1]!]! * REM };
+  return null;
+}
+
+/** Whether a width keeps a chart from spanning its card: a fixed one always (it never follows the screen), a maximum one
+ *  below `LEAST_WIDTH`. */
+const narrow = (width: { readonly max: boolean; readonly px: number }) => !width.max || width.px < LEAST_WIDTH;
+
+const parse = (path: string, text: string): ts.SourceFile =>
+  ts.createSourceFile(
+    path,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+
+/** The initializers of the constants of a file by their name (`const X = …`, at any depth; the last of a name wins). */
+function constants(file: ts.SourceFile): ReadonlyMap<string, ts.Expression> {
+  const found = new Map<string, ts.Expression>();
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined &&
+      ts.isVariableDeclarationList(node.parent) &&
+      (node.parent.flags & ts.NodeFlags.Const) !== 0
+    )
+      found.set(node.name.text, node.initializer);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+/** An expression without what does not change its value (`as const`, parentheses, `satisfies`, `!`). */
+const unwrap = (node: ts.Expression): ts.Expression =>
+  ts.isAsExpression(node) ||
+  ts.isParenthesizedExpression(node) ||
+  ts.isSatisfiesExpression(node) ||
+  ts.isNonNullExpression(node)
+    ? unwrap(node.expression)
+    : node;
+
+/** How deep a constant may lead to another before the scan gives up (a constant that names itself). */
+const DEPTH = 8;
+
+/** The plain values an expression may have in its file: a number or a string, also through a constant and on both sides
+ *  of a condition (`compact ? 40 : 200`); none for anything else (arithmetic, a call, a prop). */
+function plainValues(node: ts.Expression, consts: ReadonlyMap<string, ts.Expression>, depth = 0): (number | string)[] {
+  const plain = unwrap(node);
+  if (ts.isNumericLiteral(plain)) return [Number(plain.text)];
+  if (ts.isStringLiteral(plain) || ts.isNoSubstitutionTemplateLiteral(plain)) return [plain.text];
+  if (depth >= DEPTH) return [];
+  if (ts.isConditionalExpression(plain))
+    return [...plainValues(plain.whenTrue, consts, depth + 1), ...plainValues(plain.whenFalse, consts, depth + 1)];
+  if (ts.isIdentifier(plain)) {
+    const init = consts.get(plain.text);
+    return init === undefined ? [] : plainValues(init, consts, depth + 1);
+  }
+  return [];
+}
+
+/** The object literal an expression stands for in its file, also through a constant; null for anything else. */
+function objectOf(
+  node: ts.Expression,
+  consts: ReadonlyMap<string, ts.Expression>,
+  depth = 0,
+): ts.ObjectLiteralExpression | null {
+  const plain = unwrap(node);
+  if (ts.isObjectLiteralExpression(plain)) return plain;
+  if (ts.isIdentifier(plain) && depth < DEPTH) {
+    const init = consts.get(plain.text);
+    return init === undefined ? null : objectOf(init, consts, depth + 1);
+  }
+  return null;
+}
+
+/** The values of the property `name` of an object literal, also of the objects spread into it. */
+function properties(
+  object: ts.ObjectLiteralExpression,
+  name: string,
+  consts: ReadonlyMap<string, ts.Expression>,
+  depth = 0,
+): ts.Expression[] {
+  return object.properties.flatMap((property) => {
+    if (ts.isPropertyAssignment(property) && property.name.getText() === name) return [property.initializer];
+    if (ts.isShorthandPropertyAssignment(property) && property.name.text === name) return [property.name];
+    if (ts.isSpreadAssignment(property) && depth < DEPTH) {
+      const inner = objectOf(property.expression, consts);
+      return inner === null ? [] : properties(inner, name, consts, depth + 1);
+    }
+    return [];
+  });
+}
+
+/** The expressions an element gives its attribute `name`: the attribute itself and the property of an object spread. */
+function attribute(
+  element: ts.JsxOpeningLikeElement,
+  name: string,
+  consts: ReadonlyMap<string, ts.Expression>,
+): ts.Expression[] {
+  return element.attributes.properties.flatMap((item) => {
+    if (ts.isJsxAttribute(item) && item.name.getText() === name && item.initializer !== undefined) {
+      const init = item.initializer;
+      if (ts.isStringLiteral(init)) return [init];
+      return ts.isJsxExpression(init) && init.expression !== undefined ? [init.expression] : [];
+    }
+    if (ts.isJsxSpreadAttribute(item)) {
+      const object = objectOf(item.expression, consts);
+      return object === null ? [] : properties(object, name, consts);
+    }
+    return [];
+  });
+}
+
+/** The strings an expression may give a `className`: its literals, the text of a template, both sides of a condition and
+ *  a constant string of the file; a property of another object is not followed (`styles.wide`). */
+function strings(node: ts.Node, consts: ReadonlyMap<string, ts.Expression>, depth = 0): string[] {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
+  if (ts.isTemplateExpression(node))
+    return [
+      node.head.text,
+      ...node.templateSpans.flatMap((span) => [span.literal.text, ...strings(span.expression, consts, depth)]),
+    ];
+  if (ts.isIdentifier(node)) {
+    const init = consts.get(node.text);
+    return init === undefined || depth >= DEPTH ? [] : strings(init, consts, depth + 1);
+  }
+  if (ts.isPropertyAccessExpression(node)) return [];
+  const found: string[] = [];
+  ts.forEachChild(node, (child) => {
+    found.push(...strings(child, consts, depth));
+  });
+  return found;
+}
+
+/** The classes that let a flex item grow into the rest of its line. */
+const GROW = /^(?:flex-1|grow|flex-grow)$/;
+
+/** The widths an element sets in its classes and its style, each with what names it. */
+function widths(
+  element: ts.JsxOpeningLikeElement,
+  consts: ReadonlyMap<string, ts.Expression>,
+): { readonly what: string; readonly max: boolean; readonly px: number }[] {
+  const names = [...attribute(element, 'className', consts), ...attribute(element, 'class', consts)]
+    .flatMap((value) => strings(value, consts))
+    .flatMap((text) => text.split(/\s+/));
+  // `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant lets the element fill the rest of its line
+  const growing = new Set(
+    names.flatMap((name) => {
+      const variant = name.slice(0, name.lastIndexOf(':') + 1);
+      return GROW.test(name.slice(variant.length).replace(/^!/, '')) ? [variant] : [];
+    }),
+  );
+  const classes = names.flatMap((name) => {
+    const variant = name.slice(0, name.lastIndexOf(':') + 1);
+    if (name.slice(variant.length).replace(/^!/, '') === 'w-0' && growing.has(variant)) return [];
+    const width = widthClass(name);
+    return width === null ? [] : [{ what: name, ...width }];
+  });
+  const styles = attribute(element, 'style', consts).flatMap((value) => {
+    const object = objectOf(value, consts);
+    if (object === null) return [];
+    return (['width', 'maxWidth'] as const).flatMap((name) =>
+      properties(object, name, consts).flatMap((expression) =>
+        plainValues(expression, consts).flatMap((plain) => {
+          const px = pixels(plain);
+          return px === null ? [] : [{ what: `${name}: ${String(plain)}`, max: name === 'maxWidth', px }];
+        }),
+      ),
+    );
+  });
+  return [...classes, ...styles];
+}
+
+/** The elements of the same file a JSX element stands in, from the inside out: its parent elements, also through a
+ *  callback or a prop that takes it. */
+function enclosing(node: ts.Node): ts.JsxOpeningLikeElement[] {
+  const found: ts.JsxOpeningLikeElement[] = [];
+  // the element itself: `<Chart>…</Chart>` is a JsxElement around its opening element
+  const self = ts.isJsxOpeningElement(node) ? node.parent : node;
+  for (let at: ts.Node | undefined = self.parent; at !== undefined; at = at.parent) {
+    if (ts.isJsxElement(at)) found.push(at.openingElement);
+    else if (ts.isJsxSelfClosingElement(at)) found.push(at);
+  }
+  return found;
+}
+
+/** What a caller imposes on a chart in the file at `path` (relative to `web/src`) of content `text`: a height lower than
+ *  the rule allows, and a place of the same file with a fixed width or a maximum width below 18 rem (module comment). */
+function callerOffences(path: string, text: string): string[] {
+  if (!/<(?:Line)?Chart\b/.test(text)) return [];
+  const file = parse(path, text);
+  const consts = constants(file);
+  const found: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      ts.isIdentifier(node.tagName) &&
+      LEAST_HEIGHT[node.tagName.text] !== undefined
+    ) {
+      const name = node.tagName.text;
+      const line = file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
+      for (const expression of attribute(node, 'height', consts))
+        for (const plain of plainValues(expression, consts)) {
+          const px = pixels(plain);
+          if (px !== null && px < LEAST_HEIGHT[name]!)
+            found.push(`${path}:${line}: <${name}> is given a height of ${px} px, lower than ${LEAST_HEIGHT[name]} px`);
+        }
+      for (const outer of enclosing(node))
+        for (const width of widths(outer, consts).filter(narrow))
+          found.push(
+            `${path}:${line}: <${name}> stands in an element of ${width.max ? 'a maximum' : 'a fixed'} width (${width.what})`,
+          );
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+/** The files of `web/src` with their path relative to it. */
+const sources = () =>
+  files(ROOT).map((path) => ({ path: relative(ROOT, path).split(sep).join('/'), text: readFileSync(path, 'utf8') }));
+
+describe('every chart spans its card (ADR-3670)', () => {
+  it('draws every chart of web/src with the shared chart or the line chart', () => {
+    const found = sources().flatMap(({ path, text }) => offences(path, text));
+    expect(
+      found,
+      'a chart drawn past `Chart` or `LineChart`: see CONTRIBUTING.md "Every chart spans its card"',
+    ).toEqual([]);
+  });
+
+  it('keeps the list of accepted places to what the code holds', () => {
+    const texts = new Map(sources().map(({ path, text }) => [path, text]));
+    for (const [path, { code }] of Object.entries(ACCEPTED)) {
+      const text = texts.get(path);
+      expect(text, `${path} is gone: take it out of ACCEPTED`).toBeDefined();
+      for (const shape of code) {
+        expect(text, `${path} no longer holds ${shape}: take it out of ACCEPTED`).toContain(shape);
+        expect(
+          DRAWINGS.some(([pattern]) => pattern.test(shape)),
+          `${shape} draws no guarded shape: take it out of ACCEPTED`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('draws the narrow chart across its card at its readable height, with both rows of its scale', () => {
+    const sparkline = readFileSync(join(ROOT, 'ui/charts/Sparkline.tsx'), 'utf8');
+    expect(sparkline).toMatch(/className=\{`block w-full \$\{/);
+    expect(sparkline).toContain("full: 'h-32'");
+    expect(sparkline).toContain('monitoring.chart.scale.values');
+    expect(sparkline).toContain('monitoring.chart.scale.times');
+    expect(sparkline).not.toMatch(/\bSMALL\b|width: 120\b/);
+  });
+
+  it('gives no chart of web/src a height or a place of its file below the rule', () => {
+    const found = sources().flatMap(({ path, text }) => callerOffences(path, text));
+    expect(found, 'a chart made lower or narrower by its caller: see ADR-3670 point 13').toEqual([]);
+  });
+
+  it('fails on what a caller imposes, and not on what only looks alike', () => {
+    const path = 'ui/screens/x/Trend.tsx';
+    const offenders: readonly (readonly [string, string])[] = [
+      // a fixed wrapper, in a class (also with a variant, in a template, a condition or a constant) and in a style
+      ['<div className="w-[120px]"><Chart id="t" {...props} /></div>', 'a fixed width (w-[120px])'],
+      ['<div className="flex md:w-48"><Chart id="t" {...props} /></div>', 'a fixed width (md:w-48)'],
+      ['<div className="size-32"><Chart id="t" {...props} /></div>', 'a fixed width (size-32)'],
+      ['<div style={{ width: 120 }}><Chart id="t" {...props} /></div>', 'a fixed width (width: 120)'],
+      [
+        "const NARROW = 'w-32';\n<ul className={`flex ${open ? NARROW : ''}`}>{rows.map((row) => <li><Chart id={row} /></li>)}</ul>",
+        'a fixed width (w-32)',
+      ],
+      // a maximum width below 18 rem
+      [
+        '<div className="max-w-40"><LineChart title="t" series={[]} xLabels={[]} /></div>',
+        'a maximum width (max-w-40)',
+      ],
+      ['<div className="max-w-[12rem]"><LineChart title="t" series={[]} xLabels={[]} /></div>', 'max-w-[12rem]'],
+      [
+        '<div style={{ maxWidth: \'200px\' }}><LineChart title="t" series={[]} xLabels={[]} /></div>',
+        'maxWidth: 200px',
+      ],
+      // a prop that takes the chart: the element that gets it encloses it
+      ['<Card className="w-60" body={<Chart id="t" {...props} />} />', 'a fixed width (w-60)'],
+      // a height lower than the rule: a number, a constant, an object spread into the chart
+      ['<LineChart title="t" series={[]} xLabels={[]} height={32} />', 'height of 32 px, lower than 180 px'],
+      ['const LOW = 120;\n<LineChart title="t" series={[]} xLabels={[]} height={LOW} />', 'height of 120 px'],
+      ['<Chart id="t" height={40} {...props} />', 'height of 40 px, lower than 80 px'],
+      ['const SMALL = { height: 48, compact: true } as const;\n<Chart id="t" {...SMALL} />', 'height of 48 px'],
+      // either side of a condition: the low or narrow one is found
+      ['<LineChart title="t" series={[]} xLabels={[]} height={compact ? 40 : 200} />', 'height of 40 px'],
+      ['<div style={{ width: wide ? \'100%\' : 120 }}><Chart id="t" {...props} /></div>', 'a fixed width (width: 120)'],
+      // `w-px` in the attribute `class`, a fixed width in rem
+      ['<div class="w-px"><Chart id="t" {...props} /></div>', 'a fixed width (w-px)'],
+      [
+        '<div className="w-[10rem]"><LineChart title="t" series={[]} xLabels={[]} /></div>',
+        'a fixed width (w-[10rem])',
+      ],
+      // `w-0` alone, or beside a growth of another variant, keeps the chart at no width
+      ['<div className="w-0"><Chart id="t" {...props} /></div>', 'a fixed width (w-0)'],
+      ['<div className="w-0 md:flex-1"><Chart id="t" {...props} /></div>', 'a fixed width (w-0)'],
+    ];
+    for (const [text, what] of offenders) {
+      const found = callerOffences(path, text);
+      expect(found, text).toHaveLength(1);
+      expect(found[0], text).toContain(what);
+    }
+    // what looks alike and is allowed: a least width, a full or a wide maximum width, 18 rem exactly, a height class, a
+    // width on a sibling, the heights of the rule (also on both sides of a condition), the compact overview through its
+    // constants, `w-0` that grows into the rest of its line, other elements and tags
+    const alike = [
+      '<LineChart title="t" series={[]} xLabels={[]} height={compact ? 180 : 220} />',
+      '<div className="flex"><div className="w-0 flex-1"><Chart id="t" {...props} /></div></div>',
+      '<div className="w-0 grow"><Chart id="t" {...props} /></div>',
+      '<div className="md:w-0 md:flex-grow"><Chart id="t" {...props} /></div>',
+      '<div className="w-full min-w-0 md:min-w-[18rem]"><Chart id="t" {...props} /></div>',
+      '<div className="mx-auto max-w-3xl"><Chart id="t" {...props} /></div>',
+      '<div className="max-w-[18rem] max-w-xs"><LineChart title="t" series={[]} xLabels={[]} /></div>',
+      '<div className="h-32 w-full"><Chart id="t" {...props} /></div>',
+      '<div style={{ width: \'100%\' }}><Chart id="t" {...props} /></div>',
+      '<div><span className="w-28 shrink-0" /><Chart id="t" {...props} /></div>',
+      '<Chart id="t" height={80} {...props} />',
+      '<LineChart title="t" series={[]} xLabels={[]} height={180} />',
+      '<LineChart title="t" series={[]} xLabels={[]} />',
+      'const OVERVIEW_HEIGHT = 80;\nconst OVERVIEW = { height: OVERVIEW_HEIGHT, compact: true } as const;\n<Chart id="t" {...OVERVIEW} />',
+      '<div className="w-32"><Chartist height={20} /><svg width={16} height={16} /></div>',
+      '<div className="w-32"><Info /></div>\n<Chart id="t" {...props} />',
+    ];
+    for (const text of alike) expect(callerOffences(path, text), text).toEqual([]);
+  });
+
+  it('fails on a new offender', () => {
+    const fixtures: readonly (readonly [string, string, string])[] = [
+      ['ui/screens/x/Trend.tsx', '<svg><polyline className="trend" /></svg>', 'an SVG polyline'],
+      ['ui/screens/x/Trend.tsx', '<Line points={line(values)} />', 'points of an SVG shape'],
+      ['ui/screens/x/Trend.tsx', 'const d = values.map((v, i) => `L${i} ${v}`);', 'built from values'],
+      ['ui/screens/x/Trend.tsx', "const d = 'M' + x + ' ' + y;", 'built from values'],
+      // a space after the letter, a command after a value, relative (lowercase) commands
+      ['ui/screens/x/Trend.tsx', 'const d = `M ${x} ${y}`;', 'built from values'],
+      ['ui/screens/x/Trend.tsx', 'const d = `${start} L${x},${y}`;', 'built from values'],
+      ['ui/screens/x/Trend.tsx', 'const d = `m${dx},${dy} l${w},0`;', 'built from values'],
+      ['ui/screens/x/Trend.tsx', "const d = 'm' + dx + ' ' + dy;", 'built from values'],
+      // the command chosen by a condition before the value
+      ['ui/screens/x/Trend.tsx', "const d = values.map((v, i) => `${i ? 'L' : 'M'}${i} ${v}`);", 'built from values'],
+      ['ui/screens/x/Trend.tsx', "const d = values.map((v, i) => (i ? 'L' : 'M') + i + ' ' + v);", 'built from values'],
+      // bars as rects sized from values
+      ['ui/screens/x/Trend.tsx', '<rect x={i * 10} y={top - v} width={8} height={v * scale} />', 'rect sized'],
+      ['ui/screens/x/Trend.tsx', "canvas.getContext('2d')!.lineTo(x, y);", 'a canvas drawing'],
+      ['ui/screens/x/Trend.tsx', 'const shape = new Path2D();', 'a canvas path'],
+      ['ui/screens/x/Trend.tsx', "import uPlot from 'uplot';", 'chart library outside'],
+      ['ui/screens/x/Trend.tsx', "const Lazy = lazy(() => import('uplot'));", 'chart library outside'],
+      // another chart library, also inside ui/charts and as a lazy import
+      ['ui/screens/x/Trend.tsx', "import { LineChart, Line } from 'recharts';", 'another chart library'],
+      ['ui/screens/x/Trend.tsx', "import { Line } from 'react-chartjs-2';", 'another chart library'],
+      ['ui/charts/Trend.tsx', "import * as d3 from 'd3-shape';", 'another chart library'],
+      ['ui/screens/x/Trend.tsx', "const Plot = lazy(() => import('@nivo/line'));", 'another chart library'],
+      ['ui/screens/x/Trend.tsx', "import { Sparkline } from '../../charts/Sparkline';", 'instead of `Chart`'],
+      ['ui/screens/x/Trend.tsx', "import { Sparkline } from '../../charts/Sparkline.tsx';", 'instead of `Chart`'],
+      ['ui/screens/x/Trend.tsx', "const Small = lazy(() => import('../../charts/Sparkline'));", 'instead of `Chart`'],
+      ['ui/screens/x/Trend.tsx', "const Plot = lazy(() => import('../../charts/UPlotChart'));", 'instead of `Chart`'],
+      ['ui/screens/x/Trend.tsx', '<Chart id="trend" fullSpark {...props} />', 'small form'],
+      ['ui/charts/Sparkline.tsx', '<svg viewBox="0 0 120 32" width={120} height={32}>', 'size in pixels'],
+      // an accepted place takes no other place with it, and no other drawing of its own file
+      ['ui/screens/timeline/Other.tsx', 'path: `M${x1},${y1} H${x2}`', 'built from values'],
+      [
+        'ui/screens/timeline/TimelineScreen.tsx',
+        'path: `M${x1},${y1} H${bend} V${y2} H${x2}`\nconst trend = `M${0} ${first} L${1} ${second}`;',
+        'built from values',
+      ],
+    ];
+    for (const [path, text, what] of fixtures) {
+      const found = offences(path, text);
+      expect(found, text).toHaveLength(1);
+      expect(found[0], text).toContain(what);
+    }
+    // what the shared components do themselves, and a chart drawn with them, is no finding
+    expect(
+      offences('ui/screens/x/Trend.tsx', 'import { Chart } from \'../../charts/Chart\';\n<Chart id="t" />'),
+    ).toEqual([]);
+    expect(offences('ui/charts/UPlotChart.tsx', "import uPlot from 'uplot';")).toEqual([]);
+    expect(offences('ui/calm/LineChart.tsx', '<polyline points={linePoints(values, count, max)} />')).toEqual([]);
+    expect(
+      offences(
+        'ui/screens/timeline/TimelineScreen.tsx',
+        'path: `M${x1},${y1} H${bend} V${y2} H${x2}`\n<path d={`M${arrow.tip.x},${arrow.tip.y} l-6,-4 v8 z`} />',
+      ),
+    ).toEqual([]);
+    // what looks alike and draws nothing: an ID, a duration, a date and time, a fixed rect, a plural
+    const alike = [
+      'const key = `c${node.entry.row.session_id}`;',
+      'const key = `v ${item.vm_id}`;',
+      'return `${minutes}m ${seconds % 60}s`;',
+      'const at = `${day}T${time}`;',
+      '<rect x="1" y="1" width={12} height={14} rx="2" />',
+      "const word = count === 1 ? 'h' : 'hours';",
+    ];
+    for (const text of alike) expect(offences('ui/screens/x/Trend.tsx', text), text).toEqual([]);
+  });
+});

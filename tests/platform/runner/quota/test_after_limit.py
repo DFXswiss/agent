@@ -1,20 +1,21 @@
 """U-RUN-quota (KOR-50, ADR-081 section 2; KONZEPT E-73, ADR-818 sections 6 and 10): after a `429` of the provider
 on a subscription access this device reads the quota of that access at once and reports it with the items of the
 quota polls - measurement only. It marks nothing, moves no session and touches no order; the read keeps its limits
-(one per access per minute, the wait the usage endpoint demands after its own `429`, no read of a refused token) and
-an unanswered one is asked for again until the endpoint answered or 900 s passed.
+(one per access per minute, the wait the usage endpoint demands after its own `429`) and an
+unanswered one is asked for again until the endpoint answered or 900 s passed.
 """
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_runner.model import limits
+from agent_runner.model import access, limits
 from agent_runner.quota import after_limit, program_quota, tasks
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.quota.subscription import OwnerState, SubscriptionPoller
@@ -155,14 +156,15 @@ def test_a_429_on_the_own_subscription_is_read_by_the_device_that_polls_the_owne
         found.wall.now = T0 + 200 + after_limit.CHECK_S
         await made.run()
         assert (reads(found, TOKEN), watch.pending) == (2, {})
-        # the usage endpoint refuses the token: the record is not read again, whatever the provider answers
+        # the usage endpoint refuses the token: a refusal holds no later read back (ADR-1892 section 6f), so the next
+        # `429` of a session, which shows that the token works, is followed by a read again
         found.quotas.documents.pop(TOKEN)
         found.wall.now = T0 + 300
         await limited(found, sid)
         assert reads(found, TOKEN) == 3
         found.wall.now = T0 + 400
         await limited(found, sid)
-        assert reads(found, TOKEN) == 3
+        assert reads(found, TOKEN) == 4
         assert TOKEN not in found.log()
 
     run(store_dsn, body)
@@ -175,6 +177,7 @@ class Fake:
         self.known = set(known)
         self.asked: list[tuple[str, float]] = []
         self.at = settled
+        self.records: dict[str, OwnerState] = {}
 
     def hasten(self, name: str, now: float) -> bool:
         self.asked.append((name, now))
@@ -246,6 +249,41 @@ def test_each_access_is_read_by_the_poller_that_measures_it() -> None:
     asyncio.run(main())
 
 
+def test_a_429_is_read_for_the_record_the_sessions_login_was_opened_from(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stamp of a direct login of the second program names its record, a person's own or an organization's: that
+    one is read. Every other session is read under its access key, also one no provisioning is known of."""
+    seen: list[tuple[object, str | None]] = []
+    monkeypatch.setattr(after_limit, "observe", lambda _env, status, key: seen.append((status, key)))
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, OWN)
+        await limited(found, sid)
+        stamps = access.provisions(found.context).stamps
+        stamps[sid] = dataclasses.replace(stamps[sid], record=RECORD)
+        await limited(found, sid)
+        del stamps[sid]
+        await limited(found, sid)
+        assert seen == [(429, KEY_OWN), (429, limits.operator_key("sub-" + RECORD)), (429, KEY_OWN)]
+
+    run(store_dsn, body)
+
+
+def test_a_429_of_the_second_program_is_read_by_its_own_poller() -> None:
+    async def main() -> None:
+        context = bare()
+        own, shared, program = Fake(ALICE), Fake(), Fake(RECORD)
+        program.records = {RECORD: OwnerState()}
+        made = fake_round(context, own=own, further=shared, program=program)
+        after_limit.observe(SimpleNamespace(context=context), 429, limits.operator_key("sub-" + RECORD))
+        await after_limit.settle(context)
+        assert (own.asked, shared.asked, program.asked) == ([], [], [(RECORD, 1000.0)])
+        assert made.ran == [1000.0]
+
+    asyncio.run(main())
+
+
 def test_an_answered_read_is_not_repeated_and_a_failing_one_is_logged() -> None:
     async def main() -> None:
         context = bare()
@@ -285,8 +323,8 @@ def test_a_poller_hastens_only_what_it_measures_and_never_into_a_wait() -> None:
     state.limited_until = 400.0
     assert not state.hasten(399.0)
     assert state.hasten(400.0)
-    state.unavailable_version = 3
-    assert not state.hasten(500.0)
+    state.refused_version = 3  # a refused token holds no read back
+    assert state.hasten(500.0)
     context = bare()
     own = SubscriptionPoller(context=context, url="")
     shared = FurtherPoller(context=context, url="")

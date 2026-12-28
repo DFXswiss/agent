@@ -4,7 +4,7 @@
 A further subscription logged in with the full login (`kind: "oauth_login"`, `login/full_login.py`) holds a
 short-lived access token (`token`, `expires_at`) and a refresh token. The `quota` task of the device that measures
 the owner (`further.FurtherPoller`, owners of `quota_poll_owners` - never two devices at once) calls `Renewer.renew`
-for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usage endpoint answered `401`:
+for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usage endpoint answered `401` (step 5a):
 
 1. **Fresh record.** The record is fetched anew (`subscriptions.fetch`); a record without both tokens (not logged
    in, logged out by its owner, refused before) or whose fresh version is not due (a newer login) is not renewed.
@@ -36,18 +36,22 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    key keep it for the next tick, logged with the reason.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"` means the login is dead: the record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` ("log in
-   again"), but only while the current record still holds the refused refresh token. Any other answer, a malformed
-   one or a network error is tried again after `RETRY_S`.
+   again"), but only while the current record still holds the refused refresh token and still is the same record. One
+   that took its place is left as it is, also with the same refresh token: it keeps an access token that may still
+   work, is read at the next tick and marked only for an answer of its own, which costs one more request at most. Any
+   other answer, a malformed one or a network error is tried again after `RETRY_S`.
 5a. **Refused or waiting** (`Renewer.waits`, `Outcome`), for both programs: after a `401` of the usage endpoint the
    login is renewed once. Only the provider's own refusal of that renewal (`REFUSALS`: `400`, `401`) or a `401` for the
-   renewed login settles that the login is refused. The settled login is renewed again after the next settled reading,
-   24 h later; one whose access token ends before that is still renewed `RENEW_BEFORE_S` before its end. All of this
-   belongs to one version of the record (`refusals`; `tried` and `denied` below): another login that takes its place
-   gets its own renewal, and only after a `401` of its own: the record fetched for the renewal is renewed before its
-   time only when it still is the refused version. A renewal that failed for any other reason (a network error, a
+   renewed login settles that the login is refused. It is read on in every round, and the next refusal renews it again
+   only once the endpoint took a token of it, or `REFUSED_AGAIN_S` later: repeated refusals never use up one refresh
+   token after the other. One whose access token ends before that is still renewed `RENEW_BEFORE_S` before its end. All
+   of this belongs to one version of the record (`refusals`; `tried` and `denied` below): another login that takes its
+   place gets its own renewal, and only after a `401` of its own: the record fetched for the renewal is renewed before
+   its time only when it still is the refused version. A renewal that failed for any other reason (a network error, a
    timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) says nothing about the
-   login: nothing is reported, what was reported stays, only the monitoring counts the time (`need.Watch.waits`), and
-   the reading is tried again soon (`EARLY_RETRY_S`), once per outage, then with every round.
+   login: no need is reported, what was reported stays, only the monitoring counts the time (`need.Watch.waits`), and
+   the reading is tried again soon (`EARLY_RETRY_S`), once per outage, then with every round; that the reading failed
+   is told as after any other failure (`outcome`).
 
 6. **Central measurement** (ADR-538 section 6, step P2; `central.renewals`): once the hub says the measurement runs
    centrally, a runner device no longer writes a pending row itself but hands it sealed to the central executor,
@@ -63,7 +67,9 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    older than the one it holds (`OLDER`). Each asks the owner's list as in step 4; only when it no longer names the
    old record its row goes, and the new record takes the place of the old one in the cache whatever its version, so it
    is measured and renewed. Without a row the read of step 1 shows it as `OLDER`, with the same proof (`_recreated`);
-   a login this device does not renew is replaced with the next list of its owner (`subscriptions.sync_owner`).
+   a login this device does not renew is replaced with the next list of its owner (`subscriptions.sync_owner`). A row
+   whose owner the hub no longer names this device for is written as well (`pending_primaries`), as the second
+   program's.
 
 The tokens exist in memory only for the moment of a request or a seal; the store holds ciphertext only. A guest never
 gets the refresh token (`model.operator` hands out `token` alone).
@@ -109,6 +115,8 @@ class Outcome(Enum):
 
 RENEW_BEFORE_S = 1800.0
 """Renew this long before the access token expires (sessions on other devices learn of it through the hint)."""
+REFUSED_AGAIN_S = 86_400.0
+"""How long after a renewal for a refusal the next refusal renews no login, unless the endpoint took a token since."""
 RETRY_S = 60.0
 EARLY_RETRY_S = (30.0, 60.0, 120.0, 240.0)
 """Seconds until the next try after each passing failure of an early reading (together less than the poll interval);
@@ -180,14 +188,21 @@ async def pending(context: Any, record_id: str | None = None) -> list[Pending]:
 
 async def pending_primary(context: Any, owner: str) -> Pending | None:
     """The not yet confirmed renewal of the owner's primary record."""
+    return next(iter(await pending_primaries(context, owner)), None)
+
+
+async def pending_primaries(context: Any, owner: str | None = None) -> list[Pending]:
+    """The not yet confirmed renewals of the primary records of every owner (of one owner), the oldest first."""
+    query = (
+        "SELECT record->'header'->>'id', owner_id::text, base_version, base_record, record"
+        " FROM runner.credential_renewal WHERE kind = %s"
+    )
+    params: tuple[object, ...] = (subscriptions.KIND,)
+    if owner is not None:
+        query, params = query + " AND owner_id = %s", (*params, owner)
     async with store_session(context.pool) as conn:
-        cur = await conn.execute(
-            "SELECT record->'header'->>'id', base_version, base_record, record FROM runner.credential_renewal"
-            " WHERE owner_id = %s AND kind = %s",
-            (owner, subscriptions.KIND),
-        )
-        row = await cur.fetchone()
-    return None if row is None else Pending(str(row[0]), owner, int(row[1]), row[2], row[3], primary=True)
+        rows = await (await conn.execute(query + " ORDER BY created_at, owner_id", params)).fetchall()
+    return [Pending(str(row[0]), str(row[1]), int(row[2]), row[3], row[4], primary=True) for row in rows]
 
 
 async def _keep(context: Any, item: Pending, *, forced: float | None = None, instead_of: int | None = None) -> None:
@@ -461,10 +476,14 @@ class Renewer:
             body.clear()
 
     async def write(self, item: Pending, now: float) -> bool:
-        """Write a pending renewal unless a failed try is too recent; True when no row remains."""
+        """Write a pending renewal unless a failed try is too recent, also one that broke; True when no row remains."""
         if now < self.retry_at.get(item.id, float("-inf")):
             return False
-        return await self._flush(item, now)
+        try:
+            return await self._flush(item, now)
+        except Exception:
+            self._hold(item.id, now)
+            raise
 
     async def _flush(self, item: Pending, now: float) -> bool:
         if await flush(self.context, item):
@@ -550,7 +569,7 @@ class Renewer:
                 return False
             finally:
                 body.clear()
-            if found is None:
+            if found is None or found.id != current.id:  # another record in its place gets its own answer
                 return False
             current = found
         return False

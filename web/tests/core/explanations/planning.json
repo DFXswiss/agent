@@ -204,6 +204,7 @@
     "ticketing.labels.refused": "error",
     "ticketing.labels.too-many": "error",
     "ticketing.links.conflict": "error",
+    "ticketing.links.page.titles-failed": "error",
     "ticketing.links.quota": "error",
     "ticketing.links.unsupported": "state",
     "ticketing.names.unchecked": "error",

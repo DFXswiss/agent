@@ -4,30 +4,26 @@
 // device of the organization's key and names the organization, the picture of the check for humans is shown and the
 // admin's click goes to that device naming the organization again; the own mailbox is set and checked under the
 // organization's key. A row that does not open has no action. The notices above the list: a key whose rotation is due,
-// open signature checks, addresses not stored, a failure. The page is one full list with its search, order, count and,
+// open signature checks, a failure; a visit stores no address (ADR-1892 section 6e). The page is one full list with its search, order, count and,
 // with several organizations, their filter. The list `/subscriptions/all` holds and reads nothing of it.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Secret } from '../../src/core/crypto/secret';
 import type { Sealed } from '../../src/core/crypto/signed';
-import { epochKey, ORG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
-import { addKeys, setLog } from '../../src/core/store/slices/orgs';
+import { setLog } from '../../src/core/store/slices/orgs';
 import { setPhase } from '../../src/core/store/slices/session';
-import type { AddressOutcome } from '../../src/core/subscriptions/addresses';
 import { KIND } from '../../src/core/credentials/subscriptions';
 import { OrgSubscriptionsScreen } from '../../src/ui/screens/subscriptions/OrgSubscriptionsScreen';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
-import { AddressOutcomes, issueLines } from '../../src/ui/subscriptions/AddressOutcomes';
-import { D, GONE, ORG_MAILBOX, orgDevices, orgPrograms, orgWorld } from '../core/credentials/org-hub';
+import { D, ORG_MAILBOX, orgDevices, orgPrograms, orgWorld } from '../core/credentials/org-hub';
 import { A, B, body, C } from '../core/credentials/sub-hub';
 import { type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { putVerified } from '../core/records/fixtures';
 import { sealed } from '../core/github/identity-hub';
 import { T0, TS } from '../core/log/world';
 import { account as sub, asked, SUMMARY, variant } from '../core/subscriptions/answer';
-import { memberKey, missingAddress } from './addresses-world';
+import { memberKey, ownedEntry, sealedAddress } from './addresses-world';
 import { mount } from './chat-world';
 import { device } from './device-requests';
 
@@ -49,6 +45,41 @@ const list = (t: { org: string }) => `GET /v1/orgs/${t.org}/subscriptions`;
 afterEach(cleanup);
 
 describe('the rows and the notices of an organization (ADR-1892)', () => {
+  it('says of a waiting one without a reading why its measurement failed, with the age of the attempt', async () => {
+    const { t, answer } = await orgWorld();
+    const failure = { cause: 'unreachable', at: TS };
+    const subscriptions = (answer.subscriptions as { id: string }[]).map((item) =>
+      item.id === A ? { ...item, reading: null, failure } : item,
+    );
+    t.client.on(list(t), () => ({ ...answer, subscriptions }));
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    expect(within(row(A)).getByTestId('orgsubs.row.failure')).toHaveTextContent(
+      /^Measurement failed: the provider did not answer; the next round reads it\. · /,
+    );
+    expect(within(row(B)).queryByTestId('orgsubs.row.failure')).toBeNull();
+    expect(within(row(C)).queryByTestId('orgsubs.row.failure')).toBeNull();
+  });
+
+  it('says beside an earlier reading that the newest measurement failed', async () => {
+    const { t, answer } = await orgWorld();
+    const reading = { fetched_at: '2026-01-01T00:00:00.000Z', device_id: null, unreadable: false, windows: [] };
+    const subscriptions = (answer.subscriptions as { id: string }[]).map((item) =>
+      item.id === A
+        ? { ...item, reading, failure: { cause: 'provider_error', at: TS } }
+        : item.id === B
+          ? { ...item, reading }
+          : item,
+    );
+    t.client.on(list(t), () => ({ ...answer, subscriptions }));
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    expect(within(row(A)).getByTestId('orgsubs.row.failure')).toHaveTextContent(
+      /^Measurement failed: the provider answered with an error; the next round reads it\. · /,
+    );
+    expect(within(row(B)).queryByTestId('orgsubs.row.failure')).toBeNull();
+  });
+
   it('lists the waiting ones, logs one in and sends the click into its check to the device of the key', async () => {
     const { t } = await orgWorld();
     const d = device(t);
@@ -61,9 +92,13 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(within(row(A)).getByTestId('orgsubs.row.name')).toHaveTextContent(ORG_MAILBOX.email);
     expect(within(row(A)).getByTestId('orgsubs.row.detail')).toHaveTextContent('Tessa');
     expect(within(row(A)).getByTestId('orgsubs.row.need')).toHaveAttribute('data-blocker', 'human_check');
+    // the cause beside what stops the platform, as the owner's own list says it
+    expect(within(row(A)).getByTestId('orgsubs.row.need')).toHaveTextContent(
+      /^the login has ended · the provider asks for a check for humans$/,
+    );
     expect(within(row(A)).getByTestId('orgsubs.row.org')).toHaveAttribute('data-org', t.org);
     expect(within(row(B)).getByTestId('orgsubs.row.name')).toHaveTextContent(/^team@example\.com$/);
-    expect(within(row(C)).getByTestId('orgsubs.row.name')).toHaveTextContent(`(subscription ${C})`);
+    expect(within(row(C)).getByTestId('orgsubs.row.name')).toHaveTextContent(new RegExp(`^${C}$`));
     expect(within(row(B)).queryByTestId('orgsubs.row.need')).toBeNull();
     expect(within(row(C)).getByTestId('orgsubs.row.unopened')).toHaveAttribute('data-code', 'decrypt_failed');
     expect(within(row(C)).queryByTestId('orgsubs.row.login')).toBeNull();
@@ -227,6 +262,31 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(hub.puts.filter((put) => put.id === A)).toHaveLength(2);
   });
 
+  it('says each of two mailbox writes that failed after their forms were closed', async () => {
+    const { t, hub } = await orgWorld();
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    let release: () => void = () => undefined;
+    hub.heldGet.set(A, new Promise<void>((resolve) => (release = resolve)));
+    hub.failPut = [new HubError('forbidden', 403), new HubError('rate_limited', 429)];
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.mailbox'));
+    fireEvent.click(await screen.findByTestId('submailbox.remove'));
+    fireEvent.click(screen.getByTestId('submailbox.close'));
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.mailbox'));
+    for (const [name, value] of Object.entries({ host: 'imap.example.org', user: 'box', password: 'not-real' }))
+      fireEvent.change(await screen.findByTestId(`submailbox.fields.${name}`), { target: { value } });
+    fireEvent.change(screen.getByTestId('submailbox.fields.email'), { target: { value: 'box@example.org' } });
+    fireEvent.click(screen.getByTestId('submailbox.save'));
+    fireEvent.click(screen.getByTestId('submailbox.close'));
+    release();
+    await waitFor(() => expect(within(row(A)).getAllByTestId('orgsubs.row.mailbox.failed')).toHaveLength(2));
+    const [first, second] = within(row(A)).getAllByTestId('orgsubs.row.mailbox.failed');
+    expect(first).toHaveAttribute('data-code', 'forbidden');
+    expect(first).toHaveTextContent(/^The mailbox was not removed: /);
+    expect(second).toHaveAttribute('data-code', 'rate_limited');
+    expect(second).toHaveTextContent(/^The mailbox was not saved: /);
+  });
+
   it('says when the list cannot be read, and that nothing waits only then', async () => {
     const failing = await orgWorld();
     failing.t.client.on(list(failing.t), () => {
@@ -302,159 +362,46 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     }
   });
 
-  it('reads nothing again when the page is closed before the hub refuses an address write', async () => {
-    const { t, answer } = await orgWorld();
+  it('writes no address on a visit: whatever is due, the list is read once and nothing is said', async () => {
+    // ADR-1892 section 6e: the address is stored with the record; what a new key epoch leaves due, the device that
+    // measures the subscription stores
+    const { t, key, answer } = await orgWorld();
     memberKey(t.store, t.org);
-    const entry = { id: B, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] };
-    t.client.on(list(t), () => ({ ...answer, addresses: [entry] }));
-    let refuse: () => void = () => undefined;
-    const write = `PUT /v1/subscriptions/${B}/addresses`;
-    t.client.on(
-      write,
-      () => new Promise((_, reject) => (refuse = () => reject(new HubError('version_conflict', 409)))),
-    );
-    open(t);
-    await waitFor(() => expect(t.client.of(write)).toHaveLength(1));
-    cleanup();
-    refuse();
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
-    expect(t.client.of(list(t))).toHaveLength(1);
-  });
-
-  it('reads the list again when the hub refuses an address write of an opened version a login replaced', async () => {
-    // Review 1 of #2355: the answer names version 2 of B while its record in the same answer is version 1 (a login
-    // stored the new one between the hub's statements); the write names 1, the hub refuses it, and the page reads the
-    // organization's list again, whose record of version 2 is then written
-    const { t, hub, key, answer } = await orgWorld();
-    memberKey(t.store, t.org);
-    const entry = { id: B, kind: 'claude_subscription', version: 2, sealed: [], due: [t.org] };
-    t.client.on(list(t), () => ({ ...answer, addresses: [entry] }));
-    const sent: number[] = [];
-    let reads = 0;
-    t.client.on(`PUT /v1/subscriptions/${B}/addresses`, async (put) => {
-      const { version } = put as { version: number };
-      sent.push(version);
-      if (version === 2) return { written: 1, unchanged: 0 };
-      reads = t.client.of(list(t)).length;
-      // the login's version is the one the hub holds now
-      const login = { id: B, owner: t.org, kind: 'claude_subscription', body: body(), key, version: 2 };
-      hub.rows.set(B, { ...hub.rows.get(B)!, record: await sealed(t, login), version: 2 });
-      throw new HubError('version_conflict', 409);
+    const due = async (id: string) => ({
+      ...(await ownedEntry(t.org, key, id, 'team@example.com')),
+      due: [t.org],
+      owner_due: true,
     });
-    open(t);
-    await waitFor(() => expect(sent).toEqual([1, 2]));
-    expect(t.client.of(list(t)).length).toBeGreaterThan(reads);
-    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, A, C]);
-  });
-
-  it('keeps the list when an address write fails before it reaches the hub, and reads nothing again', async () => {
-    const { t, answer } = await orgWorld();
-    const entry = { id: B, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] };
-    t.client.on(list(t), () => ({ ...answer, addresses: [entry] }));
-    // a member key that cannot seal (of another length): sealing the address throws, the write is dropped quietly
-    const { epoch } = memberKey(t.store, t.org);
-    addKeys(t.store, t.org, new Map([[epochKey(ORG, t.org, epoch), Secret.of(new Uint8Array(5))]]));
+    const entries = [await due(A), await due(B), await due(C)];
+    t.client.on(list(t), () => ({ ...answer, addresses: entries }));
     open(t);
     await screen.findAllByTestId('orgsubs.row');
-    const reads = t.client.of(list(t)).length;
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(t.client.of(`PUT /v1/subscriptions/${B}/addresses`)).toHaveLength(0);
-    expect(t.client.of(list(t))).toHaveLength(reads);
-    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, A, C]);
+    expect(t.client.calls.filter((call) => call.method === 'PUT')).toEqual([]);
+    expect(t.client.of(list(t))).toHaveLength(1);
+    expect(keys()).toEqual([B, A, C]);
   });
 
-  it('counts each kind of address not stored for the members with its step, and each row says why', async () => {
-    // Review 2 of #2312, finding 5: a refused record never stops the others. Review 2 of #2372 at 4ca9ea6, finding 1:
-    // no list of records above the rows (calm pages C3) - one line per kind with the count and the step, and the
-    // record's own row names why its address was not stored
-    const { t, answer } = await orgWorld();
-    memberKey(t.store, t.org);
-    const entry = (id: string) => ({ id, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] });
-    t.client.on(list(t), () => ({ ...answer, addresses: [entry(A), entry(B), entry(C)] }));
-    // A is refused by the hub; C does not open with the organization's key; B is written
-    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
-      throw new HubError('forbidden', 403);
-    });
-    t.client.on(`PUT /v1/subscriptions/${B}/addresses`, () => ({ written: 1, unchanged: 0 }));
+  it('does not list a record without an address for which the hub holds none', async () => {
+    const { t, hub, key, answer } = await orgWorld();
+    const before = { id: B, owner: t.org, kind: 'claude_subscription', body: body({ email: null }), key };
+    hub.rows.set(B, { ...hub.rows.get(B)!, record: await sealed(t, before) });
+    t.client.on(list(t), () => ({ ...answer, addresses: [] }));
     open(t);
-    const shown = await screen.findByTestId('orgsubs.addresses');
-    const lines = within(shown).getAllByTestId('orgsubs.addresses.line');
-    expect(lines.map((line) => [line.dataset.kind, line.dataset.code, line.dataset.count])).toEqual([
-      ['unreadable', undefined, '1'],
-      ['failed', 'forbidden', '1'],
-    ]);
-    // each with the step that works and no ID: the row names the subscription
-    expect(lines[0]).toHaveTextContent('log each subscription whose row says so in again');
-    expect(lines[1]).toHaveTextContent('reload the page');
-    for (const id of [A, B, C]) expect(shown).not.toHaveTextContent(id);
-    // on its own row, where its title already says what it can
-    expect(within(row(C)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'unreadable');
-    expect(within(row(C)).getByTestId('orgsubs.row.address')).toHaveTextContent('could not be opened here');
-    expect(within(row(A)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'failed');
-    expect(within(row(A)).getByTestId('orgsubs.row.address')).toHaveTextContent('Not stored for the members');
-    expect(within(row(B)).queryByTestId('orgsubs.row.address')).toBeNull();
-    // the waiting rows keep their actions
-    expect(within(row(A)).getByTestId('orgsubs.row.login')).toBeVisible();
-    // a page that holds no outcome to show names none
-    cleanup();
-    const quiet = await orgWorld();
-    memberKey(quiet.t.store, quiet.t.org);
-    const due = { ...entry(B), due: [quiet.t.org] };
-    quiet.t.client.on(list(quiet.t), () => ({ ...quiet.answer, addresses: [due] }));
-    quiet.t.client.on(`PUT /v1/subscriptions/${B}/addresses`, () => ({ written: 1, unchanged: 0 }));
-    open(quiet.t);
-    await waitFor(() => expect(quiet.t.client.of(`PUT /v1/subscriptions/${B}/addresses`)).toHaveLength(1));
-    expect(screen.queryByTestId('orgsubs.addresses')).toBeNull();
-    expect(screen.queryByTestId('orgsubs.row.address')).toBeNull();
+    await screen.findAllByTestId('orgsubs.row');
+    expect(keys()).toEqual([A, C]);
+    expect(document.body).not.toHaveTextContent(B);
   });
 
-  it('gives a record that waits for nothing a row of its own for its address, without actions', async () => {
-    // Review 2 of #2372 at 4ca9ea6, finding 1: every outcome stands on its record's row - one the hub does not name as
-    // waiting gets a row after the waiting ones, titled by the address its opened record names, or saying that it did
-    // not open
-    const { t, answer } = await orgWorld();
-    memberKey(t.store, t.org);
-    const entry = (id: string) => ({ id, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] });
-    t.client.on(list(t), () => ({
-      ...answer,
-      owner_requests: { count: 1, subscriptions: [B] },
-      addresses: [entry(A), entry(B), entry(C)],
-    }));
-    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
-      throw new HubError('forbidden', 403);
-    });
-    t.client.on(`PUT /v1/subscriptions/${B}/addresses`, () => ({ written: 1, unchanged: 0 }));
+  it('titles a record whose body names no address by the one stored for the organization', async () => {
+    const { t, hub, key, answer } = await orgWorld();
+    const before = { id: B, owner: t.org, kind: 'claude_subscription', body: body({ email: null }), key };
+    hub.rows.set(B, { ...hub.rows.get(B)!, record: await sealed(t, before) });
+    const entries = [await ownedEntry(t.org, key, B, 'stored@example.com')];
+    t.client.on(list(t), () => ({ ...answer, addresses: entries }));
     open(t);
-    await waitFor(() =>
-      expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, C, A]),
-    );
-    expect(within(row(A)).getByTestId('orgsubs.row.name')).toHaveTextContent(ORG_MAILBOX.email);
-    expect(within(row(A)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'failed');
-    expect(within(row(A)).queryByTestId('orgsubs.row.login')).toBeNull();
-    expect(within(row(A)).queryByTestId('orgsubs.row.mailbox')).toBeNull();
-    expect(within(row(C)).getByTestId('orgsubs.row.unopened')).toHaveAttribute('data-code', 'unverifiable');
-    expect(within(row(C)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'unreadable');
-    expect(within(row(B)).getByTestId('orgsubs.row.login')).toBeVisible();
-  });
-
-  it('names the provider of a row listed only for its address by the kind the hub names, and guesses none', async () => {
-    const { t, answer } = await orgWorld();
-    memberKey(t.store, t.org);
-    const other = '0190f000-0000-7000-8000-0000000000c6';
-    const entry = (id: string, kind: string) => ({ id, kind, version: 1, sealed: [], due: [t.org] });
-    t.client.on(list(t), () => ({
-      ...answer,
-      owner_requests: { count: 1, subscriptions: [B] },
-      // none of the three opens here: `C` is sealed under another key, the answer carries no record of the others
-      addresses: [entry(C, KIND), entry(GONE, 'openai_subscription'), entry(other, 'further_subscription')],
-    }));
-    open(t);
-    await waitFor(() => expect(keys()).toEqual([B, C, GONE, other]));
-    const provider = (key: string) => within(row(key)).getByTestId('orgsubs.row.provider');
-    expect(provider(B)).toHaveTextContent('Claude');
-    expect(provider(C)).toHaveTextContent('Claude');
-    expect(provider(GONE)).toHaveTextContent('ChatGPT');
-    expect(provider(other)).toHaveTextContent('Provider not reported');
+    await screen.findAllByTestId('orgsubs.row');
+    expect(within(row(B)).getByTestId('orgsubs.row.name').textContent).toBe('stored@example.com');
   });
 
   it('names no provider for a waiting one whose provider this version does not know, unless its record opens', async () => {
@@ -467,71 +414,6 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     const shown = screen.getAllByTestId('orgsubs.row.provider').map((item) => item.textContent);
     expect(shown).toEqual(['Claude', 'Claude', 'Provider not reported']);
     expect(within(row(C)).queryByTestId('orgsubs.row.login')).toBeNull();
-  });
-
-  it('keeps the summary at ten lines at most, the further reasons of the hub counted on the last', () => {
-    const codes = Array.from({ length: 12 }, (_, index) => `code_${index}`);
-    const outcomes: AddressOutcome[] = [
-      ...codes.map((code, index) => ({ id: `r${index}`, status: 'failed' as const, code })),
-      { id: 'r20', status: 'unreadable' },
-      { id: 'r21', status: 'written' },
-      { id: 'r22', status: 'stale' },
-      { id: 'r23', status: 'failed', code: 'code_0' },
-    ];
-    const lines = issueLines(outcomes);
-    expect(lines).toHaveLength(10);
-    expect(lines[0]).toEqual({ kind: 'unreadable', code: null, count: 1 });
-    expect(lines[1]).toEqual({ kind: 'failed', code: 'code_0', count: 2 });
-    // the eight reasons that fit, then one line for the four beyond them
-    expect(lines[9]).toEqual({ kind: 'failed', code: null, count: 4 });
-    expect(issueLines(outcomes.slice(12, 15))).toEqual([{ kind: 'unreadable', code: null, count: 1 }]);
-  });
-
-  it('says that the hub refused further ones for other reasons on the last line', async () => {
-    const { t } = await orgWorld();
-    const outcomes = Array.from({ length: 11 }, (_, index) => ({
-      id: `r${index}`,
-      status: 'failed' as const,
-      code: `code_${index}`,
-    }));
-    mount(t, [{ path: '/', element: <AddressOutcomes outcomes={outcomes} testId="written" /> }], '/');
-    const lines = await screen.findAllByTestId('written.line');
-    expect(lines).toHaveLength(10);
-    expect(lines[9]).toHaveAttribute('data-count', '2');
-    expect(lines[9]).not.toHaveAttribute('data-code');
-    expect(lines[9]).toHaveTextContent('other reasons');
-  });
-
-  it('names a record unwritable in one organization and refused in another once on its row', async () => {
-    // Review 1 of #2372 at d9b0e76: one record with two outcomes is counted on both lines and named once on its row,
-    // never with a duplicate key
-    const { t, answer } = await orgWorld();
-    memberKey(t.store, t.org);
-    const elsewhere = '0190f000-0000-7000-8000-0000000000e9';
-    const entry = { id: A, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org, elsewhere] };
-    t.client.on(list(t), () => ({ ...answer, addresses: [entry] }));
-    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
-      throw new HubError('forbidden', 403);
-    });
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    try {
-      open(t);
-      const shown = await screen.findByTestId('orgsubs.addresses');
-      const lines = within(shown).getAllByTestId('orgsubs.addresses.line');
-      expect(lines.map((line) => [line.dataset.kind, line.dataset.count])).toEqual([
-        ['unwritable', '1'],
-        ['failed', '1'],
-      ]);
-      // one note on its row with both sentences
-      const note = within(row(A)).getByTestId('orgsubs.row.address');
-      expect(note).toHaveAttribute('data-status', 'unwritable failed');
-      expect(note).toHaveTextContent('whose key is not in this browser yet');
-      expect(note).toHaveTextContent('Not stored for the members:');
-      const warned = errors.mock.calls.map((call) => call.map(String).join(' '));
-      expect(warned.filter((text) => text.includes('same key'))).toEqual([]);
-    } finally {
-      errors.mockRestore();
-    }
   });
 
   it('tells a plain member that it is for admins, and reads nothing', async () => {
@@ -569,7 +451,7 @@ describe('the page as a full list (ADR-796 section 13)', () => {
     await waitFor(() => expect(keys()).toEqual([B]));
     expect(router.state.location.search + router.state.location.hash).toBe('');
     fireEvent.change(search, { target: { value: '' } });
-    // by the title: the one that did not open by its sentence, "Address …", then "team@…" and "tessa@…"
+    // by the title: the one that did not open by its record ID, then "team@…" and "tessa@…"
     fireEvent.change(screen.getByTestId('orgsubs.sort'), { target: { value: 'name' } });
     await waitFor(() => expect(keys()).toEqual([C, B, A]));
     expect(router.state.location.search).toBe('?sort=name');
@@ -685,11 +567,12 @@ describe('the list of the subscriptions beside it', () => {
     world.hub.rows.set(OWN, { primary: false, record, version: 1, reading: null });
     const need = { cause: 'token_expired', blocker: 'manual', since: TS };
     const via = { pool: false, orgs: [t.org] };
+    const address = await sealedAddress(t.store, t.org, A, 'team@example.com');
     t.client.on('GET /v1/me/subscriptions', () => ({
       subscriptions: [
         { id: OWN, owner_id: t.me.id, primary: false, version: 1, epoch: 1, created_at: TS, updated_at: TS, reading: null, need }, // prettier-ignore
       ],
-      shared: [{ id: A, owner_id: t.org, via, reading: null, address: missingAddress('admins') }],
+      shared: [{ id: A, owner_id: t.org, via, reading: null, address }],
     }));
     t.client.on(SUMMARY, () => asked(NOW, [OWN], variant(NOW, [sub(OWN), sub(A, { source: 'shared' })])));
     for (const address of ['/subscriptions/all', '/subscriptions/all?waiting=1']) {

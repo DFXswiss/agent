@@ -271,6 +271,8 @@ their vectors: [key model](../key-model.md)** (§11).
   - Definition: `HKDF(ikm=WK_e, salt=header.salt (32 B), info=P‖"deploy-target")`: the key of one deploy target record (§4.4b)
 - Name: `k_sa` **(new, ADR-1892 §6c)**
   - Definition: `HKDF(ikm=OK_e, info=P‖"subscription-address")`: the AES-256-GCM key of a subscription's address sealed for the members of an organization (§4.4d)
+- Name: `k_oa` **(new, ADR-1892 §6e)**
+  - Definition: `HKDF(ikm=CK_e or OCK_e, info=P‖"owner-subscription-address")`: the AES-256-GCM key of the address a subscription record carries for its owner (§4.4d)
 - Name: `k_placement` **(new, ML-20)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"ci-placement")`: the AES-256-GCM key of the order and the result of a CI check placed on another device (§4.11e)
 - Name: `k_monitor` **(new, ADR-940 P2)**
@@ -310,6 +312,7 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
 `deploy-target-sig\0` (§4.4b) and `deploy-entry\0` (the HPKE `info` of a mailbox box, §4.4c) **(new, ADR-849)**.
 `subscription-address\0` (the AAD of a sealed address, §4.4d) **(new, ADR-1892 §6c)**.
+`owner-subscription-address\0` (the AAD of the address a record carries for its owner, §4.4d) **(new, ADR-1892 §6e)**.
 With ADR-563 the agent labels `agent-account\0` and
 `agent-recover\0` stay readable for the conversion of ADR-563 §15 and are not used for new accounts.
 
@@ -655,16 +658,25 @@ record's `email` (at most 254 characters); the sealed text is 12 bytes of nonce,
 tag, 496 b64u characters, so its length tells nothing of the address.
 A reader refuses another length (`header_invalid`), a text that does not open (`decrypt_failed`) and a padding or
 plaintext that is not exactly this form (`header_invalid`).
-Writers: the client that opened the record - its owner for a person's record, an active admin for an organization's -
-under the organization's current epoch; the hub checks the length, the target organizations and the epoch and opens
+Writers: whoever creates the record, stores a login or moves it, in the same request (ADR-1892 §6e); later the device that measures the record's owner and holds `OK_e` as an active, assigned device of that organization (ADR-1892 §6d; the hub checks both), and the
+client that opened the record - its owner for a person's record, an active admin for an organization's -, each under the
+organization's current epoch; the hub checks the length, the target organizations and the epoch and opens
 nothing (03-api.md, `PUT /v1/subscriptions/{id}/addresses`).
 Each write names the record version the writer opened and that record's signature; the hub refuses another version or
 signature, so an address sealed from a record a login replaced meanwhile, or from a record deleted and created again
 under the same ID and version, is never stored.
-A writer whose verified record names no address sends `sealed` null for the organization, which ends its stored address;
-nothing is sealed then, and a record that does not verify or open is never written.
+A writer always names a sealed address; a record that does not verify or open is never written.
 Readers: every member of the organization with `OK_e`; a member of another organization holds no key of it.
-Vector: one fixed sealed address (zero nonce) that the reference, its runner copy and the web client each reproduce
+
+**The address of the record itself (new, ADR-1892 §6e).**
+Every subscription record carries its address once more for its owner, `{"epoch":3,"sealed":"<b64u>"}` in `hub.credential.address` and `address_epoch`.
+The form, padding, length and refusals are those above; only the key and the additional data differ:
+`k_oa = HKDF(ikm=CK_e or OCK_e, info=P‖"owner-subscription-address")` with the credential key of `epoch` the record itself is sealed with (`CK` of a person, `OCK` of an organization), and
+`AAD = P‖"owner-subscription-address\0"‖owner_id‖"\0"‖ascii(epoch)‖"\0"‖record_id`.
+Whoever can seal the record can seal it, and whoever can open the record can open it; no key is given to anyone new.
+The database refuses a subscription record without it.
+
+Vectors: one fixed sealed address of each form (zero nonce) that the reference, its runner copy and the web client each reproduce
 byte for byte (`tests/platform/hub/crypto/test_subaddress.py`, `tests/platform/runner/crypto/test_subaddress.py`,
 `web/tests/core/crypto/subaddress.test.ts`).
 
@@ -1474,7 +1486,7 @@ until P6.
   Anything else is `header_invalid`.
 - **Body.**
   Body JSON `{secret}` - one printable token, or null for a removed secret - and for `operator_subscription`
-  also `owner` (the operator's account its `use: pool` record belongs to) and optionally `expires_at`.
+  also `owner` (the operator's account its `use: pool` record belongs to), `email` (the address of the login's account, required beside a token, ADR-1892 §6e) and optionally `expires_at`.
   - `registry_token`: `{secret, username, token_host}` - the token with read and write on the images of the build rules, the account it belongs to and the host of the registry's token service; a removed one is `{secret: null}`.
   - `github_app`: `{secret, app_id}` - a private key of the dedicated GitHub App of the image builds (Contents read and Metadata read only, never the App "agent CI") in PEM form (lines ended by `\n`, at most 60 lines of base64) and the App's numeric ID; a removed one is `{secret: null}`.
     Since the owner's decision of 2026-12-19 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)) no new App of the image builds is created; the single-App work retires it and decides what becomes of this record.
@@ -2337,6 +2349,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: The two lists of a core repository, also of a private one, on `develop` and `staging` (ADR-2784, `hub.core_list`, `hub.core_list_row`): per file its fixed path, blob IDs, times and why it was refused;
   per row the name of the test run or endpoint, its time, duration, cores, result and until when it is ignored; never the file itself
   - Purpose: the overview page of a GitHub owner, what is red, due or ignored
+- Data: What happens next on an open pull request of a core repository (ADR-3368, `hub.core_pull_next`): the kind of its state, the step, the ID of the session or operation that has it, the times since when and until when, and the workgroups it names
+  - Purpose: the list of every open pull request, which reads the stored answer
 - Data: The tests a core repository skips in its code, also a private one (ADR-3234, `hub.core_skip_read`, `hub.core_skip`): the branch and commit read, the number of markers, the times and the code of a failed read;
   per marker the path of the test file, the line and its kind; never the name of a test or a line of code, which only passes through the hub's memory
   - Purpose: the number of ignored tests per repository on the overview page of a GitHub owner
@@ -2360,7 +2374,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   for a GitHub App company record its public `app {app_id, slug}` (hub table `github_app`, ADR-681 – the App's public page is `github.com/apps/<slug>`; never the private key, a token or a person's login)
   - Purpose: lifecycle, identity choice, naming the kind and slug of a company account
 - Data: The number of a user's Claude subscriptions and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note
-  - Purpose: overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use, listing a subscription to the other users whose sessions may use it (`shared` of `GET /v1/me/subscriptions`, ADR-703 §1: its measured use, of the owner only the user ID of an organization share both are active members of, ADR-754)
+  - Purpose: overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use, listing a subscription to the other users whose sessions may use it (`shared` of `GET /v1/me/subscriptions`, ADR-703 §1: its measured use, of the owner only an ID: a person's through an organization both are active members of, ADR-754, the organization's for one it owns, ADR-1892)
 - Data: Subscription addresses sealed for the members (ADR-1892 §6c, §4.4d): per record and organization whether an address is stored, under which epoch, by whom and when, and that a login with a new account cleared it; never the address
   - Purpose: returning each row's address with the row and telling the writers where one is due
 - Data: The shared mission of a user's orchestrators (`orchestrator_*`, §4.4): that a user stored each of its four documents, its version, its size, when it changed and which agent changed it (audit `credential.put`) – never the mission, the repositories, the instructions or the state

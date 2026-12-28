@@ -91,7 +91,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   An invalid size of a CI VM or of the test VM of a `test.run` starts with the fixed sentence of `vm_size.SENTENCE` instead.
   The reasons: `cores missing` for a declaration without cores or while the hub names no default, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`, `size names are gone: <name>`.
   More cores than the hub's limit of the device (`decisions.workvm.max_size`, 1-16, 8 by default; ADR-820) is `limit_exceeded` of `workvm.request` and `test.run` and `params_invalid` of `workvm_exec` and `workvm_browse`, checked before the hub's cap (§2.1); without the hub's value the start fails visibly (`decision_missing workvm.max_size`).
-  For the test VM of a `test.run` that limit counts only where a person set it for this one device (`decisions.workvm.max_size_by_person`); otherwise the largest size the device physically has bounds it (ADR-2054, correction of 2026-12-24).
+  For the test VM of a `test.run` and the VM of a CI check that limit counts only where a person set it for this one device (`decisions.workvm.max_size_by_person`); otherwise the largest size the device physically has bounds it (ADR-2054, corrections of 2026-12-24 and 2026-12-28).
   The cores a job needs may come from the script itself (§2.1, ADR-390): a declaration of `command` may name 1 core (`agent-resources: cpus=1`), and one above 1 core is refused naming its file, line and the rule while the hub caps the request's scope (§12.0a, §12.0b); neither `cpus` nor a declaration gets the default of 1 core (below).
   Default = 1 core when no size is given ([KONZEPT E-84](../KONZEPT.md#e-84) point 2, owner decision of 2026-12-15; [ADR-1085 addendum](../adr/1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest)): a `workvm.request`, a `test.run` or an implicit start that names neither `cpus` nor a declaration gets 1 core, for every guest.
   The hub names it in the device state (`default_cpus`) and the runner applies it; it never replaces a VM the scope already has, and without the hub's value the start fails visibly.
@@ -118,7 +118,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - No fixed number of VMs per task, task owner or organization (ADR-075 addendum 2; the former
   `WORKVM_MAX_PER_TASK`, `WORKVM_MAX_PER_OWNER` and `WORKVM_MAX_PER_ORG` are ignored): the device's free resources
   decide (§7).
-  Unchanged: the cores of one VM at most (`decisions.workvm.max_size`; for a test VM what the device physically has) and the time limits of one request.
+  Unchanged: the cores of one VM at most (`decisions.workvm.max_size`; for a test VM and a CI VM what the device physically has) and the time limits of one request.
 - Device without the work boundary (§6) or without a ready work image: `workvm_unavailable` (new code,
   `retryable:false`).
   Once the runner's connection announced `work.placed` (ML-18, every runner since contracts/changes/ML-18-ANNOUNCED.md) it asks the hub first, also while the volume of the slot homes is away: its polls name the reason as `unready`, and the hub places the start on another device (`WorkVms._elsewhere`, contracts/changes/ML-18-UNREADY-DEVICE.md).
@@ -321,6 +321,7 @@ A new record names no size name; `workvm.state` events carry `cpus`, `memory_mib
 It is in the
 tool result, the `workvm.run` / `test.run` event (the job view of the web) and the result of `workvm.request` with
 `command`; the runner logs `runner.workvm sized` / `runner.testrun sized`.
+The answer of a placed run that may have started before it was lost names the resources and the times of its row; when several runs may have started, it names none.
 A guest before 0.25.0 gets results without
 `resources` and cannot send `command` (`guest_features.RESOURCES`); a test run an older runner began has none either,
 so the field is optional in the contract.
@@ -1748,6 +1749,9 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   A kept record the new process cannot read ends the run like a lost one.
   The workspace is kept with its SHA-256 and with the result files of earlier runs in it; one that is gone or no longer matches (`runner.testrun snapshot_mismatch`) is exported anew, and when that is not the requested state the tail of the result begins with a sentence that says so (`runner.testrun snapshot_anew`).
   Where the kept digest is gone, the row of the operation's first run names it.
+  An answer that does not know which run started the command names no workspace for any run: it says that the runs did not all have the requested one only when their digests prove it.
+  Where the requested digest is unknown and the workspace was exported anew, it says only that this could not be checked, unless two runs of the operation have different digests, which proves that not all had the requested one.
+  No sentence about the workspace says that the command ran.
   The end of the output is kept every 30 seconds while the job runs, beside the polls, and when the runner stops, so a lost run whose VM cannot be asked any more ends with its last lines.
   A placed run (§12.2a) goes on as well: its record holds the ticket, and the next process follows the attempt with it.
   Its kept workspace is checked against that record as well: when it no longer matches, an attempt whose workspace still has to be sent fails retryable and the next one exports it anew, while a run that already has it goes on.
@@ -1910,12 +1914,14 @@ Example, two parts and their combination:
   - `ending` asks for the end of a VM the target can serve no more; the hub decides it under the lock a stop and a resume of the source take, so whichever comes first holds and the other one finds it.
   - Every order of a kept disk and every answer `stopped` names `kept_until`; the target stores it with the VM (`runner.workvm.kept_until`) before it acts on the answer, and only a later one replaces it.
   - While the hub may count the VM as running no time holds: the row has none from before `started` is sent until the hub names the next one, so no failed resume renews or shortens a time.
+    An order `placed` or `accepted` may be older than a `started` whose answer was lost, so it brings no time back: only the hub's `stopped` does, for that attempt (`runner.workvm.started_attempt`) or a later one.
   - Without the hub's word the disk stays: a device that never reaches the hub again keeps a disk for which it heard no time.
-  - After a restart no stored time counts before the new runner followed its first list, because a runner of before the column may have run meanwhile, resumed the disk and left the old time in the row.
-    A restart that finds a VM that ran, and a list that says `running`, clear the time.
+  - After a restart no stored time counts before the new runner stored the hub's `stopped` of that placement with its time, because a runner of before the column may have run meanwhile, resumed the disk and left the old time in the row.
+    A restart that finds a VM that ran, and a list that says `running`, clear the time; when that write fails, the old time stays in the row and still does not count.
     While the hub stays unreachable after a restart, every kept disk stays, also one whose time is over.
   - A VM in a slot the device lost without retiring it (§6.1) is out of reach, not gone: the restart and the guard of the boundary leave its row and its disk, the hub is asked as for every other one, and a resume is `refused`.
-    The hub's word, or `kept_until`, ends it as every other one: its row is `deleting` then, and the disk goes with the next runner that has the slot, or with the slot once `workvm install` retires it.
+    The hub's word ends it, and `kept_until` as well while its row is `stopped`: its row is `deleting` then, and the disk goes with the next runner that has the slot, or with the slot once `workvm install` retires it.
+    A VM that ran at the restart is left `stopping`, because its end is not confirmed; no time ends that row, only the hub's word does.
   - A disk that is physically gone (Lima no longer has the instance, or its slot was retired) is reported `ended`.
 - What the hub holds, what the target does with the disk, and who decides:
   - `placed`, `accepted` without `kept_until`: no VM ran for the session; the target's failure ends it (`refused`), and what a former daemon left goes once the hub answered `ending` with this state.
@@ -1923,8 +1929,12 @@ Example, two parts and their combination:
   - `stopped`: the disk stays until `kept_until`; the hub ends it with that time or before, the target alone only from that time on.
   - `placed`, `accepted` with `kept_until`: a resume, the disk as for `stopped`; the target never ends it for its age while it works on the order.
   - `ended`, `cancelled`, `lost`, `refused`, or not listed: the disk goes.
-- The places that may delete a disk on the target all follow the rule (`WorkVms._kept_for_hub`):
-  - the idle pass, for its age, and a start that needs disk room (`WorkVms._drop_one_stopped`), both again when the VM is marked `deleting`;
+- One guard holds the rule for every deletion of a row with a placement (`WorkVms._disk_goes`), asked before the row is marked `deleting` and again before its instance is deleted.
+  It is closed unless the row itself holds a proof: `disk_proof` (`ended`, `unstarted` or `gone`), or a `kept_until` that is over; the one proof outside the row is that its slot was retired.
+  `unstarted` and `gone` are proofs of one VM and stored by its ID, never for another VM of the same placement; `ended` holds for every VM of the placement.
+  What could not be read or stored leaves no proof, so the disk stays, the log says `disk_held`, and the next list asks again.
+- The places that may ask for the deletion:
+  - the idle pass, for its age, and a start that needs disk room (`WorkVms._drop_one_stopped`), both again when the VM is marked `deleting`; a disk kept so is no room a start takes back in the device's disk figures either;
   - the end of a placement and the pass over VMs without an owner (`PlacedTarget._close`, `_clear`), after the hub's word;
   - the reconciliation after a restart, which only stops the VM, and the first start that finds a VM of a former daemon (`_left`, `_anew`), after the answer to `ending`;
   - the end of the task on this device, which leaves the VM to its placement (`WorkVms.close_task`); the session has no row here.

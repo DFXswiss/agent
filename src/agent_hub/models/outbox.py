@@ -31,9 +31,8 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   program's login
   (`family`) while `multi_agent` is off is ignored, as the usage area's handler drops it
   (`agent_hub.usage.binding.family_ignored`).
-  Such a reading from a device that is no central executor taking the measurement is `403 forbidden`, as the usage
-  area's handler refuses it (`agent_hub.usage.binding.family_refused`, decision of 2026-12-22, variant B): no limit
-  ended and no decision left.
+  A reading of either program from a device that does not poll the owner never arrives here: the usage area's handler
+  refuses the item before (`403 forbidden`).
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
   (`agent_hub.models.dfx.issuer` elects among them).
 - `dfx_key_issued`, `dfx_key_usage` (platform devices only): `agent_hub.models.dfx.issued` and `usage_booked`.
@@ -208,13 +207,10 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     sessions are ordered under the record's ID (`access._program_reads`), so the reading is applied to the record's
     key too (`limits.read`, `limits.sessions_on`, `_serve`; module docstring of `agent_hub.models.limits`, "A record
     that works again")."""
-    if binding.family_ignored(body.family):
-        return
+    if binding.family_ignored(body.family) or body.failure is not None:
+        return  # a failed measurement read nothing: no limit ends and no decision follows from it
     keys: list[str]
     if body.family is not None:
-        # the list the usage area's handler of this item read already (kept on the item context, read once)
-        if binding.family_refused(body.family, item.device, binding.measuring(item)):
-            raise HubError("forbidden")  # only a central executor reads that quota, as the usage area's handler says
         owner = UUID(str(body.owner_id))
         if body.subscription_id is not None:
             keys = store.record_keys(item.connection, owner, body.family, UUID(body.subscription_id))

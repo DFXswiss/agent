@@ -31,6 +31,8 @@ from .test_controller import DEFINITION, HEAVY_DEFINITION, NEW, FakeLink, _contr
 
 START = "01930000-0000-7000-8000-000000000001"
 OTHER = "01930000-0000-7000-8000-000000000002"
+OWN = "own"
+"""The mark of a start the hub ordered itself in this file's `Hub` (`own_start`)."""
 
 
 @dataclass
@@ -88,11 +90,9 @@ class StartsLink(FakeLink):
         if op == "starts":
             listed = self.hub.listed()
             if self.mixed is not None:
-                return {"starts": [{"checks": list(self.mixed), **item} for item in listed], "automatic": None}
-            return {
-                "starts": [item for item in listed if "checks" in item],
-                "automatic": [item for item in listed if "checks" not in item],
-            }
+                return {"starts": [{**item, "checks": list(self.mixed)} for item in listed], "automatic": None}
+            automatic = [{name: item[name] for name in item if name != "checks"} for item in listed if OWN in item]
+            return {"starts": [item for item in listed if "checks" in item], "automatic": automatic}
         state = self.hub.end(self.device, body["start_id"], body["outcome"], body["reason"])
         if self.lose:
             self.lose -= 1
@@ -100,7 +100,7 @@ class StartsLink(FakeLink):
         if self.silent:
             self.silent -= 1
             return {"state": state, "automatic": None}
-        return {"state": state, "automatic": "checks" not in self.hub.starts[body["start_id"]]}
+        return {"state": state, "automatic": OWN in self.hub.starts[body["start_id"]]}
 
 
 def start(ident: str = START, number: int = 7, sha: str = SHA, checks: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -114,9 +114,11 @@ def start(ident: str = START, number: int = 7, sha: str = SHA, checks: tuple[str
     }
 
 
-def own_start(ident: str = START) -> dict[str, Any]:
-    """A start the hub ordered itself (ADR-3419), as the runner relays it: without names."""
-    return {name: value for name, value in start(ident).items() if name != "checks"}
+def own_start(ident: str = START, *, named: bool = True) -> dict[str, Any]:
+    """A start the hub ordered itself (ADR-3419), as the runner relays it: in `automatic` without names and in `starts`
+    with the names the hub knows; `named` false: in `automatic` alone, as a hub before 2026-12-28 answers."""
+    made = {**start(ident, checks=("lint", "unit")), OWN: True}
+    return made if named else {name: value for name, value in made.items() if name != "checks"}
 
 
 MIXED = DEFINITION.replace(b'"lint", "kind": "light"', b'"lint", "kind": "heavy"')
@@ -157,6 +159,7 @@ def _ledger(tmp_path: Path) -> dict[str, Any]:
 
 
 TAKEN = {"start_id": START, "outcome": "taken", "reason": None}
+UNKNOWN = {"start_id": START, "outcome": "refused", "reason": "unknown_check"}
 
 
 def test_a_start_becomes_an_intent_first_and_is_taken_once_its_head_is_followed(tmp_path: Path) -> None:
@@ -186,7 +189,7 @@ def test_a_named_light_check_starts_as_with_the_comment_also_on_a_draft_without_
     github.open = [Pull(7, SHA, "develop", draft=True)]
     link.hub.starts[START] = start(checks=("lint",))
     _ticks(control, clock, 3)
-    assert link.ops("start_end") == [{"start_id": START, "outcome": "taken", "reason": None}]
+    assert link.ops("start_end") == [TAKEN]
     assert _started(link) == [(7, SHA, "lint")]
 
 
@@ -201,24 +204,26 @@ def test_a_name_the_definition_does_not_hold_is_refused_unknown_check(tmp_path: 
     control, link, _github, clock, logs = _setup(tmp_path)
     link.hub.starts[START] = start(checks=("lint", "nonexistent"))
     _ticks(control, clock, 3)
-    assert link.ops("start_end") == [{"start_id": START, "outcome": "refused", "reason": "unknown_check"}]
+    assert link.ops("start_end") == [UNKNOWN]
     assert _started(link) == []
     assert (REPO.lower(), 7) not in control.pending
     assert "ci.start_ended number=7 reason=unknown_check" in logs
     assert control.start_intents == {}
 
 
+@pytest.mark.parametrize("named", [True, False], ids=["in both lists", "in automatic alone"])
 @pytest.mark.parametrize(
     ("definition", "started"), [(MIXED, ["unit"]), (DEFINITION, ["unit", "lint"])], ids=["mixed", "light"]
 )
 def test_the_hub_s_own_start_runs_the_light_checks_of_the_base_and_no_heavy_one(
-    tmp_path: Path, definition: bytes, started: list[str]
+    tmp_path: Path, definition: bytes, started: list[str], named: bool
 ) -> None:
-    """ADR-3419: the base's definition alone says which checks an automatic order starts; the draft without the label
-    `ci` shows that nothing else starts them."""
+    """ADR-3419: the base's definition alone says which checks an automatic order starts, also when the order stands in
+    `starts` with a name that became heavy, and it is taken once; the draft without the label `ci` shows that nothing
+    else starts them."""
     control, link, github, clock, logs = _setup(tmp_path, definition=definition)
     github.open = [Pull(7, SHA, "develop", draft=True)]
-    link.hub.starts[START] = own_start()
+    link.hub.starts[START] = own_start(named=named)
     _ticks(control, clock, 3)
     for number in range(1, len(started) + 1):
         link.finish(f"ck-{number:012d}")
@@ -232,7 +237,7 @@ def test_the_hub_s_own_start_is_refused_where_the_base_has_no_light_check(tmp_pa
     control, link, _github, clock, _logs = _setup(tmp_path, definition=HEAVY_DEFINITION)
     link.hub.starts[START] = own_start()
     _ticks(control, clock, 3)
-    assert link.ops("start_end") == [{"start_id": START, "outcome": "refused", "reason": "unknown_check"}]
+    assert link.ops("start_end") == [UNKNOWN]
     assert _started(link) == []
 
 
@@ -315,6 +320,23 @@ def test_the_answer_to_an_end_says_whose_start_an_older_controller_saved(
     assert control.start_intents == {}
 
 
+def test_the_hub_s_own_start_in_both_lists_is_never_a_member_s(tmp_path: Path) -> None:
+    """The controller from before the list `automatic` asked `taken` and the hub never recorded it, so the hub still
+    lists the start in both lists, and a runner from before the answer's `automatic` does not say whose it is; the base
+    made `lint` heavy meanwhile. Red on the old state: the entry in `starts` made it a member's, so `lint` started."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _saved_with_names(tmp_path)
+    link.hub.starts[START] = own_start()
+    link.silent = 2
+    _ticks(control, clock, 2)
+    assert (link.ops("start_end"), _started(link)) == ([TAKEN] * 2, [])
+    _ticks(control, clock, 2)
+    link.finish("ck-000000000001")
+    _ticks(control, clock, 2)
+    assert _started(link) == [(7, SHA, "unit")]
+
+
 def test_a_start_of_unknown_origin_whose_head_was_pushed_over_is_dropped(tmp_path: Path) -> None:
     control, link, github, clock, logs = _setup(tmp_path, definition=MIXED)
     github.open = [Pull(7, NEW, "develop", draft=True)]
@@ -362,6 +384,75 @@ def test_a_list_that_does_not_tell_the_hub_s_own_starts_apart_makes_nobody_a_mem
         _ticks(control, clock, 2)
         link.finish(f"ck-{number:012d}")
     assert sorted(name for _number, _sha, name in _started(link)) == started
+
+
+@pytest.mark.parametrize(
+    ("own", "end", "started"), [(True, TAKEN, ["unit"]), (False, UNKNOWN, [])], ids=["the hub's own", "a member's"]
+)
+def test_a_renamed_check_refuses_nothing_until_it_is_known_whose_start_it_is(
+    tmp_path: Path, own: bool, end: dict[str, Any], started: list[str]
+) -> None:
+    """A hub from before the list `automatic` lists a start with the names `old-lint` and `unit`; the base renamed the
+    first since. While nothing says whose start it is, no end is asked, because a refusal would be final. After the
+    hub's update its own start runs the light check alone, and a member's is refused. Red on the old state: both were
+    refused at once, so the hub's own light checks did not start."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    names = ("old-lint", "unit")
+    link.hub.starts[START] = own_start() if own else start(checks=names)
+    link.mixed = names
+    _ticks(control, clock, 3)
+    assert (link.ops("start_end"), set(control.start_intents), _started(link)) == ([], {START}, [])
+    link.mixed = None
+    _ticks(control, clock, 3)
+    assert link.ops("start_end") == [end]
+    assert [name for _number, _sha, name in _started(link)] == started
+    assert control.start_intents == {}
+
+
+@pytest.mark.parametrize("wait", ["listed", "first read failed", "list tells nothing apart"])
+def test_a_refusal_an_older_controller_judged_by_a_renamed_check_is_judged_again(tmp_path: Path, wait: str) -> None:
+    """The older controller judged the hub's own start by the names it saved, and its refusal never reached the hub,
+    which still lists the start. The saved refusal is not sent while nothing says whose start it is: neither while the
+    read after the restart fails nor while an older hub's list tells nothing apart. Red on the old state: it was sent
+    at once in every case, and no light check started."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    names = ("old-lint", "unit")
+    _saved_with_names(tmp_path, names=list(names), end="unknown_check")
+    link.hub.starts[START] = own_start()
+    link.fail["starts"] = [LinkDown("x")] if wait == "first read failed" else []
+    link.mixed = names if wait == "list tells nothing apart" else None
+    if wait != "listed":
+        _ticks(control, clock, 1)
+        assert (link.ops("start_end"), set(control.start_intents)) == ([], {START})
+    link.mixed = None
+    _ticks(control, clock, 3)
+    assert link.ops("start_end") == [TAKEN]
+    assert _started(link) == [(7, SHA, "unit")]
+
+
+def test_a_refusal_the_hub_recorded_is_not_asked_again(tmp_path: Path) -> None:
+    """The hub recorded the refusal and its answer was lost: it no longer lists the start, which is dropped."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _saved_with_names(tmp_path, names=["old-lint", "unit"], end="unknown_check")
+    link.hub.starts[START] = own_start()
+    link.hub.ended[START] = ("refused", "unknown_check", "device-a")
+    _ticks(control, clock, 2)
+    assert (control.start_intents, link.ops("start_end"), _started(link)) == ({}, [], [])
+
+
+def test_a_renamed_check_of_a_start_the_hub_lists_no_more_is_dropped(tmp_path: Path) -> None:
+    """The wait for the word whose start it is ends with the hub's expiry."""
+    control, link, _github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    link.hub.starts[START] = own_start()
+    link.mixed = ("old-lint",)
+    _ticks(control, clock, 2)
+    assert set(control.start_intents) == {START}
+    link.hub.hidden = {START}
+    _ticks(control, clock, 1)
+    assert (control.start_intents, link.ops("start_end")) == ({}, [])
 
 
 def test_an_unknown_outcome_keeps_the_intent_and_asks_the_same_end_again(tmp_path: Path) -> None:
@@ -620,7 +711,7 @@ def test_the_ledger_keeps_the_intents_that_fit(tmp_path: Path, monkeypatch: pyte
     control, link, _github, clock, _logs = _setup(tmp_path)
     link.hub.starts[START] = start(checks=("lint",))
     _ticks(control, clock, 2)
-    assert link.ops("start_end") == [{"start_id": START, "outcome": "taken", "reason": None}]
+    assert link.ops("start_end") == [TAKEN]
     assert _started(link) == [(7, SHA, "lint")]
     assert control.start_intents == {}
     monkeypatch.setattr(controller_module, "ORDERS_SEEN_MAX", 0)
@@ -637,7 +728,19 @@ def test_the_ledger_keeps_the_intents_that_fit(tmp_path: Path, monkeypatch: pyte
         ({"id": START, "repo": "A/B", "number": 1, "sha": SHA, "names": []}, StartIntent("a/b", 1, SHA, ())),
         (
             {"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": ["x"], "end": "unknown_check"},
-            StartIntent("a/b", 1, SHA, ("x",), "unknown_check"),
+            StartIntent("a/b", 1, SHA, ("x",)),  # whose start it is, nothing says: judged again
+        ),
+        (
+            {
+                "id": START,
+                "repo": "a/b",
+                "number": 1,
+                "sha": SHA,
+                "names": ["x"],
+                "end": "unknown_check",
+                "member": True,
+            },
+            StartIntent("a/b", 1, SHA, ("x",), "unknown_check", member=True),
         ),
         (
             {"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": ["x"], "end": "taken", "member": True},

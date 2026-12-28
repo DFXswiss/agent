@@ -195,12 +195,12 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 
 - `hub.wg_agent_default.model_id` is checked only when an admin sets it (`checked` and `set_default`, `defaults.py:165-177`, `:180-230`).
 - `defaults.of` reads it back without a check (`defaults.py:73-81`), and `defaults.within` gives it to a new task (`defaults.py:128-140`).
-- A new task reads the default only through `pinning.for_new_task`, which the hub calls only while the feature `multi_agent` is on (`src/agent_hub/tasks/service.py:719-731`); its configuration per environment is `src/agent_hub/features.json`.
+- A new task reads the default only through `pinning.for_new_task`, which the hub calls only while the feature `multi_agent` is on: for a new task (`src/agent_hub/tasks/service.py:719-731`) and for a task a session captures with `person.request` or `task.capture` (`combination` in `src/agent_hub/tasks/requests.py`); its configuration per environment is `src/agent_hub/features.json`.
 - While the feature is off, a new task gets no pin and no default, and only the model its request names is checked against the catalog (`service.py:718`, `:732-733`).
 - While it is on:
   - a new task that names no combination and no model takes the default, and `pinning.for_new_task` refuses it with `400 request_invalid` at `/model_id` (`pinning.py:143-147`); no task is created;
   - that holds for a new task of the web or the agent tool, and for a captured task, an analysis, a task handled by an orchestrator session (`limited`) and a window of the agent tool (`window`) while the default's program is the first or the second;
-  - for a default of the third program those take the creator's current access without a model (`defaults.within`);
+  - for a default of the third program those take the creator's current access, chosen by `agent_hub.agents.choice`, without a model (`defaults.within`);
   - a request that names its own `model_id` replaces the default's model (`pinning.py:145`); it passes only when that model is one of the default's combination (`pinning.py:146-147`) and passes the general check of a task's model.
 - The hosted orchestrator takes the default only when it is a subscription of the first or the second program (`pinning._hosted`), and is then refused in the same way; otherwise it is not affected.
 - The reset: an admin of the workgroup's organization who also writes in the workgroup sets the default again without the model.

@@ -7,7 +7,8 @@ Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windo
 accordingly; "Sorted by"); amended by ADR-703 (2026-12-03): §1, §3b, §3c and §5 - the page also lists and counts
 the subscriptions of other owners the user's sessions may use, from the hub's new `shared` of the list, counted by
 the hub's summary (§3e); §3d changed 2026-12-07 (the switch is called "Preview"); amended by ADR-754 (2026-12-07):
-§5 - one shared with an organization names its owner to the organization's members; amended by ADR-818
+§5 - one shared with an organization names its owner by ID to the organization's members, and its row carries its
+e-mail address, never the owner's member name (ADR-1892 §6c); amended by ADR-818
 (2026-12-08, rule E-73): §3b - the hub decides on the figure of this page, no runner limit and no pool choice; amended by ADR-796
 (2026-12-08): §3 - the presentation of the page: `/subscriptions` opens with the hub's figures and the ten least free
 subscriptions, the three levels with every (i) are its full list `/subscriptions/all` (with a search over the names;
@@ -319,8 +320,8 @@ The further subscriptions of the operator with `use: pool`, records measured by 
      The
      ranges and steps are those of the monitoring charts (24 h in 5 minutes, 7 days in 30 minutes, 30 days in 2 hours,
      90 days in 6 hours), and before them 1 and 5 hours in 5 minutes (the step of the samples; added 2026-12-02); the
-     chart is the monitoring's (uPlot on wide screens with legend and tooltip, a sparkline of
-     every line on a phone, the data table).
+     chart is the monitoring's (uPlot on wide screens with legend and tooltip, every line drawn across the card with
+     its value and time range on a phone since ADR-3670, the data table).
      It stands above the two categories of the page ("DFX Workspace", "View
      only"; 06-web.md §12.3b) with one line per category and provider – each the total that category shows (`sections`),
      each with its own gaps.
@@ -543,7 +544,8 @@ The further subscriptions of the operator with `use: pool`, records measured by 
    its owner and nothing of other people's use; the caller's own use and tasks on it are on "Who used how much"
    (rule E-61).
    Amended by [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md): one shared with an
-   organization names its owner, as that organization's member list names the member; the pool's names nobody.
+   organization names its owner by ID; the pool's names nobody.
+   Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6c: each is named by its e-mail address, never by its owner's member name.
    Amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): "nothing of other
    people's use" no longer holds - every member of a workspace sees the whole use of its subscriptions by the sessions
    of the member's organizations, with every person by name ("Who used how much"), and the bar chart "Token use per

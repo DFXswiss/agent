@@ -92,6 +92,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "api": 11,
         "shared": [],
         "duplicates": [],
+        "outcomes": True,
+        "addresses": True,
         "admin_private": True,
         "usage_unknown": True,
         "primary_renewal": True,  # the renewal of a person's own first-program login
@@ -147,6 +149,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         ],
     },
 }
+EMPTY_SECTIONS["subscriptions"]["family_elected"] = True  # the elected device reads both programs (ADR-1027)
 
 
 PLATFORM_DECISIONS: dict[str, Any] = {

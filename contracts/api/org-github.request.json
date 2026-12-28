@@ -2,8 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-github.request.json",
   "title": "GET /v1/orgs/{org}/github/{owner} request",
-  "description": "no query parameters",
+  "description": "query parameters (ADR-3234, contracts/changes/LISTS-REST.md)",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "limit": {
+      "description": "at most this many rows of ignored_by_repo, the most ignored first, 1 to 50; every row without it. totals.repos counts them all",
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$"
+    }
+  },
   "additionalProperties": false
 }

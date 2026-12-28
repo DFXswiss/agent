@@ -3276,8 +3276,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "pr.ci_start": {
         "properties": {
-            "event": [{"type": "string", "enum": ["requested", "refused", "taken"]}],
-            "state": [{"type": "string", "enum": ["open", "taken", "refused"]}],
+            "event": [{"type": "string", "enum": ["requested", "refused", "taken", "ended"]}],
+            "state": [{"type": "string", "enum": ["open", "taken", "refused", "not_open", "not_the_head", "expired"]}],
             "reason": [
                 {
                     "type": "string",
@@ -3598,6 +3598,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.state": {"properties": {}, "required": []},
     "read.device.subscription": {"properties": {}, "required": []},
     "read.device.subscriptions": {"properties": {}, "required": []},
+    "read.device.subscription_addresses": {"properties": {}, "required": []},
     "read.device.task.ci": {"properties": {}, "required": []},
     "read.device.task": {"properties": {}, "required": []},
     "read.device.workgroup.audit": {"properties": {}, "required": []},

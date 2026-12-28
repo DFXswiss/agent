@@ -298,6 +298,24 @@ Until the guard's list of open places is empty, an existing list or control that
 The guard's list of open places only shrinks; an entry added to it is a defect.
 Not a defect of the pull request either: a visible explanation (C15) that was on the page before and that the change does not touch; it is open work and moves in a pull request of its own.
 
+## Every chart spans its card (web client)
+
+This is a binding rule of the owner of 2026-12-28 ([ADR-3670](docs/platform/adr/3670-every-chart-spans-its-card.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout), CONTRIBUTING.md "Every chart spans its card").
+Each of these is a finding of the class `merge_blocker` with the harm `rule`:
+
+- A change draws a time series past the shared `Chart` (`web/src/ui/charts`) and `LineChart` (`web/src/ui/calm`): its own SVG path, polyline or bars, its own canvas, another chart library, or an import of uPlot, the sparkline or the uPlot chart outside `web/src/ui/charts`.
+  The check finds the forms ADR-3670 points 11 and 13 list; the review looks for the others, such as a relative path command alone in its template, bars of `<div>`s sized in a style or a path built by a helper of another name.
+- At some viewport width a chart does not span the content width of its card or container (`LineChart`: of its card body less the card's inset of 16 px left and right), or is lower than a readable course needs: the shared `Chart` below 861 px 128 px, 64 px in a compact card, and from 861 px a plot of at least 80 px; `LineChart` at least 180 px.
+- Below 861 px a chart is narrower than its card because its container (a table cell, a grid column, a flex item that shrinks) does not give it the card's width, also through a wrapper the check cannot see (in a component of its own or another file, or a height or width from a prop or a function or computed with arithmetic or a call).
+- From 861 px a chart in a cell of a table does not span its cell, or the open chart's cell is narrower than 18 rem (288 px), or it makes the page scroll sideways.
+- A small drawing beside a label is the only drawing of a chart that has a card of its own, or a chart has a fixed width.
+- The narrow drawing of the shared `Chart` lacks the value range above or the time range below it, or a range does not name the real ends of the scale (the fixed top or else the largest value or highest stack, and the axis the wide chart computes), or a point does not stand at its time on that axis, or a point without a neighbour is no dot.
+- `LineChart` lacks its largest value with its unit and 0 at its left or its first and last x label below it, or a page shows it without the table of its figures in the same card.
+- A screen reader hears a text of the narrow drawing of the shared `Chart` twice, or a text of its visible rows is not in the drawing's name; the wide chart and `LineChart` are named by their title, and their table carries the figures.
+- An entry is added to `ACCEPTED` of `web/tests/ui/charts-span-their-card.test.ts` for something that is a time series, or the check is weakened.
+
+Not a defect: a chart that a change does not touch and that met the rule before; an icon, an arrow or an illustration, which is no chart.
+
 ## The hub does not delete (E-66)
 
 This is a general rule of the owner ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)), in the owner's words: „der hub darf

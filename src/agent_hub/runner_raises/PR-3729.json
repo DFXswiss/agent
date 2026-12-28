@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner holds the VM of a CI check to the default limit of work VMs (workvm.max_size, 8 cores), so a check of 12 or 16 cores ends limit_exceeded; since #3729 only a limit a person set for that device or its hardware holds it"}

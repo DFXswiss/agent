@@ -138,7 +138,7 @@ _OWN_TEXT_KINDS = (
 )
 """The credential kinds that are the user's own text, no secret: their history keeps the sealed text
 (`credential`)."""
-CREDENTIAL_UPDATES = ("ct,record_digest", _OWN_TEXT_KINDS.replace("'", "").replace(" ", ""))
+CREDENTIAL_UPDATES = ("address,ct,record_digest", _OWN_TEXT_KINDS.replace("'", "").replace(" ", ""))
 """The arguments of `hub.keep_credential_updates()`, the history of every updated credential record of another kind: the
 excluded columns, and the kinds it leaves to `credential_history_rules`. It runs once per statement, since the end of a
 rotation updates up to 422 records in one (ADR-1191, migration `20261227125214_credential_update_history`)."""
@@ -250,6 +250,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "subscription_use": (Kept(OWNER, ("credential_id",)),),
         "subscription_account": (Kept(OWNER, ("credential_id",), watched=("account_ref", "source")),),
         "subscription_need": (Kept(OWNER, ("credential_id",), watched=("cause", "blocker", "device_id")),),
+        "subscription_failure": (Kept(OWNER, ("credential_id",), watched=("cause", "device_id")),),
         # tokens per person and slot: an update only adds to the counters, so it keeps only a changed attribution
         "subscription_usage": (
             Kept(OWNER, ("credential_id", "slot", "user_id", "session_id"), watched=("owner_id", "org_id")),
@@ -351,7 +352,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
-                excluded=("ct", "record_digest"),
+                excluded=("address", "ct", "record_digest"),
                 events="DELETE",
                 when=f"OLD.kind NOT IN ({_OWN_TEXT_KINDS})",
                 timing="BEFORE",
@@ -535,7 +536,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the current model access order of a session, replaced by its next order (ADR-818 section 5); the history
         # keeps every order it replaced, with `cause` and `placed_at`, which the decision log does not hold
         "session_access": (Kept((("session", "session_id"),), ("session_id",)),),
-        # the own combination of a review subagent of the second program (ADR-1882, 20261221084416_session_combination):
+        # the own combination of a subagent (ADR-1882; ADR-1027 section 5, 20261221084416_session_combination):
         # never changed (its trigger refuses it), it goes only with its session
         "session_combination": (Kept((("session", "session_id"),), ("session_id",)),),
         "wg_placement": (Kept(WG, ("wg_id",)),),
@@ -1293,6 +1294,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the changes of the operations' numbers the triggers of hub.operation insert, deleted when the job"
             " analysis.operation_counts folds them into operation_count; every operation is in hub.operation",
+        ),
+        "core_pull_next": (
+            "3c",
+            "what happens next on an open pull request, replaced when the job coordinator.next_steps works out another"
+            " answer (coordinator.nextstore, 20261228113748_core_pull_next); derived from tables that keep their"
+            " own history",
         ),
         "fleet_answer": (
             "3c",

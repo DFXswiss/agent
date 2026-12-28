@@ -12,6 +12,7 @@ import { setConfig } from '../../../src/core/store/slices/config';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import {
   askedAccess,
+  automaticModels,
   CLAUDE_CODE,
   combinationBody,
   combinationKey,
@@ -126,6 +127,7 @@ describe('the agents of a workgroup', () => {
     expect(setup).toEqual({
       default: { ...CLAUDE, model_id: 'claude-opus-5-5' },
       currentAccess: false,
+      automatic: false,
       combinations: [
         { ...CLAUDE, held: null },
         { ...DFX, held: null },
@@ -151,9 +153,12 @@ describe('the agents of a workgroup', () => {
     ).toBeNull();
   });
 
-  it("reads the migrated default as the creator's current access, never as a combination", () => {
+  it.each([
+    ['auto', true],
+    ['claude-code', false], // a hub of an older release: its migrated default runs the first program
+  ])("reads the migrated default %s as the creator's current access, never as a combination", (program, automatic) => {
     const migrated = {
-      agent_program: 'claude-code',
+      agent_program: program,
       provider_family: null,
       access_kind: null,
       model_id: null,
@@ -167,6 +172,7 @@ describe('the agents of a workgroup', () => {
     expect(parseAgentSetup({ agent_default: migrated })).toEqual({
       default: null,
       currentAccess: true,
+      automatic,
       combinations: [],
     });
     // only both parts null are the migrated default
@@ -176,10 +182,16 @@ describe('the agents of a workgroup', () => {
   });
 
   it('reads an older hub without either part as no default and no row', () => {
-    expect(parseAgentSetup({ devices: [] })).toEqual({ default: null, currentAccess: false, combinations: [] });
+    expect(parseAgentSetup({ devices: [] })).toEqual({
+      default: null,
+      currentAccess: false,
+      automatic: false,
+      combinations: [],
+    });
     expect(parseAgentSetup({ agent_default: 'x', agent_combinations: 'y' })).toEqual({
       default: null,
       currentAccess: false,
+      automatic: false,
       combinations: [],
     });
     expect(() => parseAgentSetup(null)).toThrow(HubError);
@@ -326,6 +338,14 @@ describe('the models of a family', () => {
     expect(google.withheld).toEqual([]);
     // a relayed model without its own access is not selectable: the hub says why
     expect(list.models[1]!.state).toBe('no_access');
+  });
+
+  it('offers the models of both programs where the hub chooses the program, never those of the third one', () => {
+    const list = parseOrgModels(FAMILIES);
+    expect(automaticModels(list).models.map((item) => item.modelId)).toEqual(['claude-fable-5-2', 'gpt-5.2-codex']);
+    expect(automaticModels(list).withheld).toEqual(list.withheld);
+    const older = parseOrgModels(MODELS);
+    expect(automaticModels(older)).toEqual(older);
   });
 
   it('offers a list of an older hub unchanged for the families of that time, and nothing for a new family', () => {

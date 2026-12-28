@@ -24,8 +24,10 @@ const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 
 const labelOr = (text: string, most: number): boolean => text.trim() === '' || isLabel(text.trim(), most);
 
+type NewTarget = ProgramLoginTarget & { readonly subscriptionId: string };
+
 /** The login of a new subscription of the second provider (module comment). */
-export function programTarget(org: string, name: string, note: string): ProgramLoginTarget {
+export function programTarget(org: string, name: string, note: string): NewTarget {
   return {
     org,
     subscriptionId: newSubscriptionId(),
@@ -40,7 +42,9 @@ export function AddOrgSubscription({
   onClose,
 }: {
   readonly org: string;
-  readonly onAdded: () => void;
+  /** The login ended: the ID of the new subscription, which the list names seconds later (`useAdded`); none when the
+   *  login was taken back. */
+  readonly onAdded: (ids: readonly string[]) => void;
   readonly onClose: () => void;
 }) {
   const { app } = useAppEnv();
@@ -54,7 +58,7 @@ export function AddOrgSubscription({
   const [failure, setFailure] = useState<string | null>(null);
   const [started, setStarted] = useState<
     | { readonly program: 'claude'; readonly id: string }
-    | { readonly program: 'openai'; readonly target: ProgramLoginTarget }
+    | { readonly program: 'openai'; readonly target: NewTarget }
     | null
   >(null);
   const program = both ? picked : 'claude';
@@ -82,11 +86,18 @@ export function AddOrgSubscription({
       <SubscriptionLogin
         org={org}
         input={{ subscriptionId: started.id, mode: 'manual', name, note }}
-        onDone={onAdded}
+        onDone={() => onAdded([started.id])}
         onClose={onClose}
       />
     );
-  if (started !== null) return <OrgProgramLogin target={started.target} onDone={onAdded} onClose={onClose} />;
+  if (started !== null)
+    return (
+      <OrgProgramLogin
+        target={started.target}
+        onDone={(kept) => onAdded(kept ? [started.target.subscriptionId] : [])}
+        onClose={onClose}
+      />
+    );
   return (
     <form
       className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4"

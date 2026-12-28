@@ -32,6 +32,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.costs.support import Costs
 from tests.platform.hub.costs.value_support import Value, month_cost
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.subscription_addresses import org_address
 
 H = timedelta(hours=1)
 PRICE = 200_000_000
@@ -105,6 +106,7 @@ def test_the_same_price_and_active_time_cost_the_same(ai: Value, served: bool) -
         "counted_by": "served" if served else "use",
         "owner_id": owner,
         "pool": False,
+        "address": {"sealed": org_address(ai.org)},
     }
 
 

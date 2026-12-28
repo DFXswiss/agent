@@ -380,6 +380,7 @@
         "state": "exhausted",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       },
       {
@@ -404,6 +405,7 @@
         "state": null,
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       },
       {
@@ -428,6 +430,7 @@
         "state": null,
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "unverifiable"
       },
       {
@@ -464,6 +467,7 @@
         "state": "usable",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       },
       {
@@ -492,6 +496,7 @@
         "state": "usable",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       },
       {
@@ -528,6 +533,7 @@
         "state": "exhausted",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       },
       {
@@ -572,6 +578,7 @@
         "state": "usable",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       }
     ]
@@ -956,6 +963,7 @@
         "state": "exhausted",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       },
       {
@@ -980,6 +988,7 @@
         "state": null,
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       },
       {
@@ -1004,6 +1013,7 @@
         "state": null,
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "unverifiable"
       },
       {
@@ -1040,6 +1050,7 @@
         "state": "usable",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       },
       {
@@ -1068,6 +1079,7 @@
         "state": "usable",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       },
       {
@@ -1104,6 +1116,7 @@
         "state": "exhausted",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       },
       {
@@ -1140,6 +1153,7 @@
         "state": "usable",
         "uncounted": [],
         "unreadable": false,
+        "failure": null,
         "verdict": "verified"
       }
     ]

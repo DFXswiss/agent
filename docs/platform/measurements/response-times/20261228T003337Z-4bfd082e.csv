@@ -1,0 +1,17 @@
+4bfd082e,2026-12-28T00:19:04.685Z,11.7,,DELETE /v1/github-identities/{id}
+4bfd082e,2026-12-28T00:19:25.923Z,9.8,,DELETE /v1/mailboxes/{id}
+4bfd082e,2026-12-28T00:20:04.334Z,7.3,,DELETE /v1/me/credentials/{kind}
+4bfd082e,2026-12-28T00:24:31.945Z,24.3,,DELETE /v1/subscriptions/{id}
+4bfd082e,2026-12-28T00:18:33.669Z,7.6,,GET /v1/device/subscription-addresses
+4bfd082e,2026-12-28T00:24:17.296Z,28.0,,GET /v1/orgs/{org}/subscriptions
+4bfd082e,2026-12-28T00:17:51.169Z,9.4,,PUT /v1/device/credentials/{owner}/{kind}
+4bfd082e,2026-12-28T00:18:04.918Z,12.4,,PUT /v1/device/github-identities/{id}
+4bfd082e,2026-12-28T00:18:20.999Z,8.7,,PUT /v1/device/mailboxes/{id}
+4bfd082e,2026-12-28T00:18:43.605Z,27.9,,PUT /v1/device/subscriptions/{id}
+4bfd082e,2026-12-28T00:18:56.266Z,10.9,,PUT /v1/device/subscriptions/{id}/addresses
+4bfd082e,2026-12-28T00:19:17.698Z,8.9,,PUT /v1/github-identities/{id}
+4bfd082e,2026-12-28T00:19:34.745Z,15.1,,PUT /v1/mailboxes/{id}
+4bfd082e,2026-12-28T00:20:16.222Z,24.9,,PUT /v1/me/credentials/{kind}
+4bfd082e,2026-12-28T00:24:03.788Z,29.4,,PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}
+4bfd082e,2026-12-28T00:24:47.408Z,26.2,,PUT /v1/subscriptions/{id}
+4bfd082e,2026-12-28T00:24:59.200Z,9.6,,PUT /v1/subscriptions/{id}/addresses

@@ -22,6 +22,7 @@ from tests.platform.hub.cistart.support import (
     device_open,
     listed,
     other_workgroup,
+    release,
     review_row,
     reviewed,
     starts_path,
@@ -105,6 +106,43 @@ def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: C
     assert desk.rows("SELECT count(*) FROM hub.ci_start") == [(1,)]
 
 
+@pytest.mark.parametrize("proof", ["facts", "branch"])
+@pytest.mark.parametrize(("head", "base"), [("develop", "staging"), ("staging", "main")])
+def test_the_head_of_a_release_starts_without_a_review_1(
+    checkpoints: Checkpoints, head: str, base: str, proof: str
+) -> None:
+    """A release gets no Review 1, and its head counts as reviewed (ADR-1929 point 4): its checks start, whether the
+    facts or the repository's own branch prove whose branch it is. The current head and `duplicate` hold as ever.
+
+    Red on the old state: `review1_missing` for every release, so checks that ended `error` could not start again."""
+    writer = checkpoints.scene.writer
+    fork, branch = (False, None) if proof == "facts" else (None, HEAD)
+    release(checkpoints, 70, head, base, fork=fork, branch=branch)
+    assert ask(checkpoints, writer, 70, head_sha="e" * 40) == _refusal("not_the_head")
+    status, body = ask(checkpoints, writer, 70, checks=["test", "coverage"])
+    assert status == 200, body
+    assert (body["head_sha"], body["checks"], body["state"]) == (HEAD, ["coverage", "test"], "open")
+    assert ask(checkpoints, writer, 70) == _refusal("duplicate")
+
+
+@pytest.mark.parametrize(
+    ("head", "base", "fork", "branch"),
+    [
+        ("staging", "main", True, HEAD),  # a fork's branch of that name
+        ("staging", "main", None, None),  # nothing proves whose branch it is
+        ("staging", "main", None, "e" * 40),  # the repository's own branch stands elsewhere
+        ("develop", "main", False, HEAD),  # no pair of a release
+        ("feature", "staging", False, HEAD),
+    ],
+)
+def test_a_head_that_is_no_proven_release_keeps_the_rule_of_the_review_1(
+    checkpoints: Checkpoints, head: str, base: str, fork: bool | None, branch: str | None
+) -> None:
+    release(checkpoints, 71, head, base, fork=fork, branch=branch)
+    assert ask(checkpoints, checkpoints.scene.writer, 71) == _refusal("review1_missing")
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
+
+
 def test_a_reader_a_session_and_an_unknown_pull_request_are_refused(checkpoints: Checkpoints) -> None:
     scene_ = checkpoints.scene
     reviewed(checkpoints, 43)
@@ -179,7 +217,7 @@ def test_the_controller_refuses_with_its_own_reason(checkpoints: Checkpoints) ->
 
 def test_an_open_start_no_controller_took_expires(checkpoints: Checkpoints) -> None:
     """After `OPEN_FOR_S` the device no longer reads it, its end is `expired`, and a new start of the head may be
-    asked; the hub changes nothing of the row."""
+    asked; no request writes the row (the job `cistart.ended` does, `test_ended.py`)."""
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
     reviewed(checkpoints, 50)
     status, made = ask(checkpoints, writer, 50)
@@ -199,7 +237,8 @@ def test_an_unknown_start_is_not_found(checkpoints: Checkpoints) -> None:
 
 def test_a_start_whose_head_was_pushed_over_reads_not_the_head(checkpoints: Checkpoints) -> None:
     """The hub decides the head from its own records: the device no longer reads the start, its end is refused with
-    `not_the_head`, the person reads that state, and the row is not rewritten; back at its head it is open again."""
+    `not_the_head`, the person reads that state, and no request writes the row; back at its head before the job
+    `cistart.ended` ended it, it is open again."""
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
     reviewed(checkpoints, 52)
     status, made = ask(checkpoints, writer, 52)
@@ -230,8 +269,8 @@ def test_a_start_whose_pull_request_closed_reads_not_open(checkpoints: Checkpoin
 
 def test_a_start_of_a_repository_read_only_for_the_overview_reads_not_open(checkpoints: Checkpoints) -> None:
     """A repository switched to the overview only (`coordinated` false, ADR-1516 section 2): its start is neither
-    listed to the device nor ended, the person reads `not_open`, and the row stays open; coordinated again, it is open
-    again."""
+    listed to the device nor ended by it, the person reads `not_open`, and no request writes the row; coordinated again
+    before the job `cistart.ended` ended it, it is open again."""
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
     reviewed(checkpoints, 59)
     status, made = ask(checkpoints, writer, 59)
@@ -301,8 +340,8 @@ def test_the_device_reads_at_most_its_page_of_open_starts(checkpoints: Checkpoin
 
 
 def test_the_hub_s_own_starts_take_only_the_places_the_members_leave(checkpoints: Checkpoints) -> None:
-    """Members' starts are listed first, however many older ones the hub ordered itself. Red on the old state: the
-    oldest came first whoever asked, so a full page of the hub's own starts hid every member's."""
+    """Members' starts are listed first, however many older ones the hub ordered itself. A start of the hub's own takes
+    a place in each list, so both together never pass `DEVICE_SHOWN`, where the runner would cut `automatic`."""
     writer, desk = checkpoints.scene.writer, checkpoints.outbox.desk
     made = []
     for number in range(60, 60 + store.DEVICE_SHOWN + 1):
@@ -314,9 +353,41 @@ def test_the_hub_s_own_starts_take_only_the_places_the_members_leave(checkpoints
     desk.execute("UPDATE hub.ci_start SET actor_id = NULL WHERE id = ANY(%s::uuid[])", own)
     status, page = device_open(checkpoints)
     assert status == 200, page
-    assert [item["id"] for item in page["starts"]] == members
-    assert [item["id"] for item in page["automatic"]] == own[: store.DEVICE_SHOWN - len(members)]
+    shown = [item["id"] for item in page["automatic"]]
+    assert [item["id"] for item in page["starts"]] == members + shown
+    assert (len(shown), set(shown) <= set(own)) == ((store.DEVICE_SHOWN - len(members)) // 2, True)
     assert page["cut"] is True
+
+
+def test_the_hub_s_own_starts_beyond_the_page_take_turns(checkpoints: Checkpoints) -> None:
+    """One more of the hub's own starts waits than the page holds and no controller takes any. The page keeps its starts
+    for `TURN_S`, and the next turns show the one it left out. Every page is oldest first, also one that goes around
+    the end. Red on the old states: the ten oldest stayed on the page until they expired; the newest came first."""
+    writer, desk, clock = checkpoints.scene.writer, checkpoints.outbox.desk, checkpoints.outbox.hub.clock
+    made = []
+    for number in range(60, 60 + store.DEVICE_SHOWN // 2 + 1):
+        reviewed(checkpoints, number)
+        status, body = ask(checkpoints, writer, number)
+        assert status == 200, body
+        made.append(body["id"])
+        clock.advance(1)
+    desk.execute("UPDATE hub.ci_start SET actor_id = NULL WHERE id = ANY(%s::uuid[])", made)
+
+    def shown() -> list[str]:
+        status, page = device_open(checkpoints)
+        assert (status, page["cut"]) == (200, True), page
+        return [item["id"] for item in page["automatic"]]
+
+    clock.advance(store.TURN_S - clock().timestamp() % store.TURN_S)  # the start of a turn
+    first = shown()
+    assert (len(first), shown()) == (store.DEVICE_SHOWN // 2, first)
+    seen = set(first)
+    for _turn in range(3):  # only two of the places a page can begin at do not go around the end
+        clock.advance(store.TURN_S)
+        page = shown()
+        assert page == [start for start in made if start in page]
+        seen.update(page)
+    assert seen == set(made)
 
 
 def test_the_starts_of_a_pull_request_are_paged_newest_first(checkpoints: Checkpoints) -> None:

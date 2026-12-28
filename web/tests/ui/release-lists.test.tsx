@@ -288,7 +288,7 @@ describe('the list page of the deploy targets', () => {
     readOn('release.targets.all.rows');
     await waitFor(() => expect(screen.getByTestId('release.targets.all.count')).toHaveTextContent('52'));
     const asked = t.client.of(`GET /v1/workgroups/${t.wg}/deploy-targets`).map((call) => call.target.split('?')[1]);
-    expect(asked).toEqual(['limit=50', `limit=50&before=${hub.rows[49]!.id}`]);
+    expect(asked).toEqual(['limit=50&people=10', `limit=50&before=${hub.rows[49]!.id}&people=10`]);
     cleanup();
     hub.rows.length = 1;
     open(t, page(t));

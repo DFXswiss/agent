@@ -24,15 +24,18 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   (`agent_hub.orgs.logs.member_orgs`), without the caller's own records (they are listed as such), newest change
   first, then ID descending - every one, never cut (ADR-788 section 2 l: what a session may be placed on is shown;
   the page windows the list, ADR-086 section 2 as amended). The set is complete by design like the membership of an
-  organization: it grows only with releases, each an explicit act of an owner who is an active member, and no count
+  organization: it grows only with releases, each an explicit act of an owner who is an active member, and with the
+  subscriptions those organizations own (ADR-1892), and no count
   bounds it. `SHARED_ANSWER` is the most one answer of the list and of the summary holds within the 8 MiB the signed
   clients accept (the contracts' bound); a caller above it is logged (`subscriptions_shared_over_answer`), never cut -
   the list must then be paged (ADR-788 consequences). `via()`: whether the pool counts for the caller
-  and the organizations the use names that the caller and the owner share, sorted - never another organization of the
-  owner; `workspace()` (ADR-896): the caller's organizations whose sessions may use it, named or through the pool.
-  `owner_shown()` (ADR-754): the owner's ID while one of those organizations makes it usable - the caller reads the
-  owner's member name in that organization anyway -, none when only the pool does (the operator's pool stays without
-  owner). `Shared.kind` names the program of each.
+  and, for a person's subscription, the organizations the use names that the caller and the owner are both active
+  members of, sorted - never another organization of the owner -, for one an organization owns that organization;
+  `workspace()` (ADR-896): the caller's organizations whose sessions may use it, named or through the pool.
+  `owner_shown()` (ADR-754, ADR-1892): the owner's ID while one of those organizations makes it usable - a person's
+  user ID, whose member name the caller reads in that organization anyway, or, for a subscription an organization
+  owns, that organization's ID, which no member has -, none when only the pool does (the operator's pool stays
+  without owner). `Shared.kind` names the program of each.
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 - `admin_orgs(connection, org, owner, on=...)` (ADR-1907, amends ADR-788 section 1): **the organizations an admin's
   private organization is served for besides itself**. While the switch `admin_private_accesses` is on (`on`, read
@@ -77,7 +80,8 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   reads no count: it admits only what the hub orders, and the hub orders nothing of a withheld organization's admin
   organizations.
 
-This module imports nothing of the subscriptions area: `summary`, `usage`, `store` and `accounts` use it.
+This module imports nothing of the subscriptions area but `addresses` and `outcomes`, which import nothing of it:
+`summary`, `usage`, `store` and `accounts` use it.
 """
 
 from __future__ import annotations
@@ -98,6 +102,7 @@ from agent_hub.device import runner_version
 from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs
+from agent_hub.subscriptions import addresses, outcomes
 
 LOG = logging.getLogger("agent_hub.subscriptions")
 RELAY_RUNNER = "model.relay"
@@ -340,9 +345,11 @@ class Shared:
         return sorted({*self.orgs, *self.pooled})
 
     def owner_shown(self) -> str | None:
-        """The owner as the caller may see it (ADR-754): the owner's ID when the subscription is usable through an
-        organization the caller and the owner are both active members of (`orgs`), so the caller's client names the
-        owner as that organization's member list does; None when only the operator's pool makes it usable."""
+        """The owner's ID as far as the caller may read it (ADR-754, ADR-1892), when `orgs` names an organization: for
+        a person's subscription the owner's user ID (the caller and the owner are both active members of that
+        organization), for one an organization owns that organization's ID, which `orgs` names and no member has; None
+        when only the operator's pool makes it usable. The client does not show the owner: it shows the subscription's
+        e-mail address and the organization that shares it."""
         return str(self.owner) if self.orgs else None
 
 
@@ -357,10 +364,21 @@ def usable_by(
         for release in released_in(connection, orgs, platform, kinds=KINDS, jit_off=jit_off)
         if release.owner != user
     ]
-    found = shown(connection, releases)
+    found = listed(connection, shown(connection, releases))
     if len(found) > SHARED_ANSWER:
         LOG.warning("subscriptions_shared_over_answer user=%s count=%d bound=%d", user, len(found), SHARED_ANSWER)
     return found
+
+
+def listed(connection: Connection, found: Sequence[Shared]) -> list[Shared]:
+    """Those of `found` a list shows and a figure counts, in their order (`usable_by` and the figure of an organization,
+    `agent_hub.subscriptions.summary.org_rows`): once the measurement has an outcome (ADR-1892 section 6d), and with the
+    address stored for one of the organizations the subscription is seen through (section 6e)."""
+    waiting = outcomes.pending(connection, [item.id for item in found])
+    measured = [item for item in found if item.id not in waiting]
+    wanted = [addresses.Wanted(item.id, item.workspace()) for item in measured]
+    stored = addresses.shown(connection, wanted) if wanted else set()
+    return [item for item in measured if str(item.id) in stored]
 
 
 def shown(connection: Connection, releases: Sequence[Release]) -> list[Shared]:
@@ -404,9 +422,10 @@ STILL_USABLE = (
     + OWNER_IN_ORG.format(owner="c.owner_id", org="s.org")
     + ") OR (u.pool AND s.org = ANY(%(granted)s::text[]) AND c.owner_id = ANY(%(operators)s::uuid[]))))"
 )
-"""Of the named pairs of a subscription and an organization those `usable_by` lists for the caller: its conditions
+"""Of the named pairs of a subscription and an organization those the caller may still see: the rights `usable_by` asks
 (`RELEASED`, `_releases`), one for both programs, for given pairs, each by its record's primary key and the membership's
-index. A test holds both to the same pairs."""
+index. A test holds both to the same pairs. That a listed record has a measured outcome and a stored address (ADR-1892
+sections 6d and 6e) is no right: the pairs come from an answer that listed them, so it is not asked again."""
 
 
 def usable_names(user: UUID, pairs: Collection[tuple[UUID, str]], platform: PlatformState | None) -> dict[str, Any]:
@@ -1053,8 +1072,13 @@ def admin_orgs_of(connection: Connection, orgs: Sequence[str], *, on: bool) -> l
     docstring), sorted, without those of a private organization the volume bound withholds (`withheld` over exactly
     its organizations read here, one statement more only when there are any); empty while `on` is false or without
     `orgs`."""
+    return sorted({org for found in admin_orgs_by(connection, orgs, on=on).values() for org in found})
+
+
+def admin_orgs_by(connection: Connection, orgs: Sequence[str], *, on: bool) -> dict[str, list[str]]:
+    """`admin_orgs_of` by private organization: each one among `orgs` that is served for others, with those."""
     if not on or not orgs:
-        return []
+        return {}
     served = _pairs_of(connection, orgs)
     over = withheld(connection, served) if served else set()
-    return sorted({org for private, found in served.items() if private not in over for org in found})
+    return {private: found for private, found in served.items() if private not in over}

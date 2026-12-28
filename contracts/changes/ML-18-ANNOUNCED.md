@@ -7,6 +7,7 @@ Spec: `docs/platform/runner-host-inventory.md` (package ML-18), `docs/platform/s
 - No route, table, migration or column changes, and no form of a request or an answer.
 - **The switch `work_vm_anywhere`** (`agent_hub.features.WORK_VM_ANYWHERE`) is not changed here; its environments are in `src/agent_hub/features.json`.
   The acceptance run on `dev` with three devices is the condition for switching it on.
+  In `dev` the switch goes on first, as the means of that run, by the owner's order of 2026-12-26; `stg` and `prd` need the passed run.
   Off, the hub places no work VM, answers every work start as before and keeps the stream of calls closed.
 - **What an updated runner does differently while the switch is off:**
   - the device state lists `work_placements` to it, always empty;

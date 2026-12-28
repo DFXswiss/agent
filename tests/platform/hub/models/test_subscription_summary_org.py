@@ -235,6 +235,54 @@ def test_the_second_programs_subscriptions_make_the_figure_of_their_own_part(key
     assert figures(rows)[1] == _expected(70, 1)
 
 
+@pytest.mark.parametrize("hidden", ["no outcome", "unfinished", "no address"])
+def test_a_subscription_no_list_shows_yet_is_in_no_figure(keys: Keys, hidden: str) -> None:
+    """ADR-1892 sections 6d and 6e: a subscription of either program without an outcome of its measurement, with a login
+    that never completed or without an address stored for the organization is in no list, so the figure of the
+    organization does not count it either."""
+    scene = keys.bill.scene
+    keys.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_RECORDS, keys.device.id
+    )
+    shown = {
+        _further(keys, scene.reader.id, 20),
+        org_further(keys, scene.admin, 30, "openai_subscription", primary=True),
+    }
+    others = {scene.reader.id: _further(keys, scene.reader.id, 90)}
+    others[keys.org] = org_further(keys, scene.admin, 90, "openai_subscription")
+
+    def figures() -> list[tuple[float, str, int] | None]:
+        rows = _rows(keys, None)
+        return [_figure(summary.org_figure(rows, T0, fable=False, provider=name)) for name in ("claude", "openai")]
+
+    assert {row.key for row in _rows(keys, None)} == {*shown, *others.values()}
+    assert figures() == [_expected((80 + 10) / 2, 2), _expected((70 + 10) / 2, 2)]
+    for owner, record in others.items():
+        if hidden == "no outcome":
+            keys.execute("DELETE FROM hub.subscription_quota WHERE credential_id = %s", record)
+            keys.execute("DELETE FROM hub.subscription_failure WHERE credential_id = %s", record)
+        elif hidden == "unfinished":
+            keys.execute(
+                "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, record_version, since, fetched_at,"
+                " device_id) VALUES (%s, %s, 'login_incomplete', 1, %s, %s, %s)",
+                record,
+                owner,
+                T0,
+                T0,
+                keys.device.id,
+            )
+        else:  # a login with a new account ended the stored address
+            keys.execute(
+                "INSERT INTO hub.subscription_address (record_id, org_id, reason, written_at)"
+                " VALUES (%s, %s, 'login', %s)",
+                record,
+                keys.org,
+                T0,
+            )
+    assert {row.key for row in _rows(keys, None)} == shown
+    assert figures() == [_expected(80, 1), _expected(70, 1)]
+
+
 def test_the_figure_of_the_second_program_counts_only_what_a_session_can_get(keys: Keys) -> None:
     """A subscription of the second program whose use names nobody serves nobody, and a member's released one is given
     to no session yet (`Release.orderable`): neither is a row of the organization's figure."""

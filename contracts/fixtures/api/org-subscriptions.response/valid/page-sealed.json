@@ -78,6 +78,8 @@
       "id": "01930050-0000-7000-8000-00000000005b",
       "kind": "claude_subscription",
       "version": 2,
+      "address": null,
+      "owner_due": true,
       "sealed": [],
       "due": [
         "01930000-0000-7000-8000-0000000000a1"
