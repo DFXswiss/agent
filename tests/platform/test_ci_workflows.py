@@ -216,7 +216,7 @@ SETTINGS: dict[str, Any] = {
 }
 STATES = {file: cw.State(cw.ACTIVE, NEW) for file in FILES} | {"prd.yml": cw.State("disabled_manually", "2026-12-01")}
 PRIMARY: dict[str, tuple[cw.Run, ...]] = {
-    **{file: () for file in FILES},
+    **dict.fromkeys(FILES, ()),
     "build.yml": ((2, "push", 60, NEW), (1, "push", 59, NEW)),
     "gate.yml": ((3, "schedule", 2, NEW),),
     "dynamic/q": ((7, "pull_request", 1, NEW),),
