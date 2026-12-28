@@ -288,6 +288,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("device_request_binding_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
+            # the held requests and the newest hour of the GitHub identities (ADR-1914, migration
+            # 20261227150750_github_quota_shares)
+            ("github_quota_kept",),
             # the history of updated credential records, once per statement (ADR-1191, migration
             # 20261227125214_credential_update_history)
             ("keep_credential_updates",),

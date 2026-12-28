@@ -1798,6 +1798,7 @@ In a chat program the tool `send_direct_message` does the same as
 ```sh
 agent-platform member list --org <org_id>                        # "inherited": an admin reads every workgroup
 agent-platform member access --org <org_id>                      # admins: passkeys, agent pairings, valid browser sessions per member; times only of your own account ("restricted")
+agent-platform member access --org <org_id> --user <user_id>     # every passkey, agent pairing and session of one member, each list with its number
 agent-platform member role --org <org_id> --user <user_id> --role admin
 agent-platform member remove --org <org_id> --user <user_id>     # changes the keys: the person reads nothing new
 agent-platform org show --org <org_id>                           # also the invitations with the hub's status: open, opened, registered, settled, accepted
@@ -2766,6 +2767,7 @@ connect`) serves your user's own sessions.
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself), `unverifiable` or, only at a hub before the one list,
 `unchecked` (whether it needs a login could not be read, `code`: run the command again).
+`summary` is null then, and `summary_code` says why.
 `login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`).
 An own subscription the provider refuses is `login_needed` since the block (cause `provider_refused`), unless the
 measuring device stored a need of its own.

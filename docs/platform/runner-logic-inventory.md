@@ -4882,6 +4882,8 @@ covers that.
   - Items: GU-12
 - Module: `src/agent_guest/api_routes/orchestrator_mcp.py`
   - Items: none - forwards to tool
+- Module: `src/agent_guest/answers.py`
+  - Items: none - recognizes the form and the events of a provider's answer; decides nothing
 - Module: `src/agent_guest/antigravity_runtime.py`
   - Items: none - drives the third agent program over ACP with the hub's model and tool lists (rule E-76); checks each location of a permission request against the guest policy (like GU-04)
 - Module: `src/agent_guest/apisock.py`
@@ -6898,7 +6900,7 @@ covers that.
 - Module: `src/agent_runner/workvm/placed_source.py`
   - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM, reports the placements it holds and ends the VM when the hub says that the placement ended; the hub decides what a missing one means, and the idle time is the hub's figure (WV-15)
 - Module: `src/agent_runner/workvm/placed_target.py`
-  - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that a running placement does not outlive a restart of the daemon, so no command runs twice
+  - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that it serves no running placement on after a restart of the daemon, so no command runs twice; whether the disk stays then is the hub's answer
 - Module: `src/agent_runner/workvm/proof.py`
   - Items: WV-52
 - Module: `src/agent_runner/workvm/reconcile.py`
@@ -6911,7 +6913,7 @@ covers that.
   - `TIMEOUT_MAX` (transport): the longest timeout a sealed call may name; the target refuses a call outside the closed shapes of `KINDS` or beyond it (zero trust, ADR-820 section 3)
   - `MARGIN` (transport): how long the source waits beyond the call's own timeout for the next record of its answer before it counts the stream as broken
   - `IDLE_SECONDS` (transport): how long the source keeps the calls stream open after the last call answered, so the calls of one tool call share a stream and an idle session holds no place of a device socket
-  - `START_SECONDS` (transport): how long the source waits for the stream and for the start of a long-lived process (the screencast, the relay of a job's SSH agent) before the start counts as failed; it is never repeated
+  - `START_SECONDS` (transport): how long the source waits for the stream and for the start of a long-lived process (the screencast, the relay of a job's SSH agent, the connection of a person to the browser's screen) before the start counts as failed; it is never repeated
   - `END_SECONDS` (transport): how long a process that was killed waits for its end over the stream before it counts as ended
   - `WINDOW_BYTES`, `PIECE_BYTES` (format): the bytes of one direction of a long-lived process that may be on their way, so a slow reader holds no other call and no memory beyond it
   - `OPEN_PROCESSES` (physics): the processes one placement runs at once on the target, a bound of the device's own processes (ADR-820 section 3); beyond it the start is refused visibly (`process_limit`)

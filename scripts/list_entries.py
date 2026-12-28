@@ -206,13 +206,17 @@ def lines(form: Form, files: Mapping[str, str]) -> dict[str, list[tuple[str, Val
 
 def reason_of(form: Form, named: Iterable[tuple[str, Values, str]], values: Values) -> str:
     """Why the row `values` is ignored until its time, by the lines `named` of its name (`lines`); empty when none says
-    it. Of several the latest one decides (`later`). An overrun counts for the run it was given for alone, so one of
-    another run hides no reason of this one."""
-    found = ""
+    it. Of several of its own run the latest one decides (`later`), whatever a line of another run says. Where none of
+    its own run names a reason, the latest task of another one does; an overrun counts for its own run alone."""
+    own = other = ""
     for file, line, why in named:
-        if line[-1] == values[-1] and (line[form.time] == values[form.time] or not overrun(why)):
-            found = later(file, values[-1], found, why)
-    return found
+        if line[-1] != values[-1]:
+            continue
+        if line[form.time] == values[form.time]:
+            own = later(file, values[-1], own, why)
+        elif not overrun(why):
+            other = later(file, values[-1], other, why)
+    return own or other
 
 
 def _entered(file: str) -> datetime:

@@ -20,9 +20,11 @@ USER = "0193000a-0000-7000-8000-00000000000a"
 ORG = "0193000c-0000-7000-8000-00000000000c"
 RECORD = "0193002d-0000-7000-8000-0000000000c1"
 MINE = "/v1/me/subscriptions"
+CREDENTIALS = "/v1/me/credentials"
 OF_ORG = f"/v1/orgs/{ORG}/subscriptions"
 SUMMARY = "/v1/me/subscriptions/summary"
 BY_ID = f"/v1/subscriptions/{RECORD}"
+LATER = "2026-12-21T18:00:00.000Z"
 SHAPE = {
     *("id", "kind", "provider", "owner_id", "primary", "version", "epoch", "created_at", "updated_at"),
     *("use", "reading", "state", "fable_state", "duplicate", "need", "limits"),
@@ -70,6 +72,11 @@ def fixture(name: str, case: str) -> Json:
 def login(**header: Any) -> Json:
     named = {"id": RECORD, "owner": USER, "kind": PROGRAM_KIND, "version": 4, "epoch": 2}
     return {"header": {**named, "ts": "2026-12-21T12:00:00.000Z", **header}, "ct": "c", "sig": "s"}
+
+
+def stored(changed: object, kind: str = PROGRAM_KIND) -> Json:
+    """`GET /v1/me/credentials` with the time the hub stored the user's record of `kind`."""
+    return {"credentials": [{"kind": kind, "version": 4, "epoch": 2, "updated_at": changed}]}
 
 
 # --- which hub answers ---
@@ -132,7 +139,7 @@ def test_the_users_list_of_an_older_hub_in_the_one_shape(case: str) -> None:
     route of its kind and says what its header does."""
     answers = older("subscriptions-list.response", case, MINE)
     before = answers[("GET", MINE)]
-    account = at({**answers, ("GET", sublist.SECOND_PATH): {"record": login()}})
+    account = at({**answers, ("GET", sublist.SECOND_PATH): {"record": login()}, ("GET", CREDENTIALS): stored(LATER)})
     listed = sublist.mine(account)
     [second] = [row for row in listed["subscriptions"] if row["kind"] == PROGRAM_KIND]
     first = [row for row in listed["subscriptions"] if row["kind"] == CLAUDE_KIND]
@@ -153,7 +160,7 @@ def test_the_users_list_of_an_older_hub_in_the_one_shape(case: str) -> None:
         "version": 4,
         "epoch": 2,
         "created_at": "2026-12-21T12:00:00.000Z",
-        "updated_at": "2026-12-21T12:00:00.000Z",
+        "updated_at": LATER,
     }
     assert sublist.checked(second) is second
     # everything beside the list stays
@@ -178,7 +185,8 @@ def test_the_users_rows_of_both_providers_stand_newest_first_together(seconds: s
     answers = {
         ("GET", f"{MINE}?list=one"): OLDER,
         ("GET", MINE): {"subscriptions": first},
-        ("GET", sublist.SECOND_PATH): {"record": login(id=seconds, ts=times[seconds])},
+        ("GET", sublist.SECOND_PATH): {"record": login(id=seconds)},
+        ("GET", CREDENTIALS): stored(times[seconds]),
     }
     rows = sublist.mine(at(answers))["subscriptions"]
     assert [row["id"] for row in rows] == list(times)
@@ -197,6 +205,46 @@ def test_an_organizations_rows_of_both_providers_stand_newest_first_together(sea
     path, more = (f"{OF_ORG}?records=sealed", "&") if sealed else (OF_ORG, "?")
     listed = sublist.of_org(at({("GET", f"{path}{more}list=one"): OLDER, ("GET", path): answer}), ORG, sealed=sealed)
     assert [row["id"] for row in listed["subscriptions"]] == ["d", "c", "b", "a"]
+
+
+@pytest.mark.parametrize("owner", ["user", "org"])
+@pytest.mark.parametrize("late", [CLAUDE_KIND, PROGRAM_KIND])
+def test_a_record_stored_late_stands_by_the_hubs_time(late: str, owner: str) -> None:
+    """Whichever provider's record was stored late, though it was signed first: the hub's time of the change orders the
+    list, for the user and for an organization."""
+    signed = {"late": "2026-12-21T09:00:00.000Z", "early": "2026-12-21T11:00:00.000Z"}
+    changed = {"late": "2026-12-21T12:00:00.000Z", "early": "2026-12-21T11:00:00.000Z"}
+    first, second = ("late", "early") if late == CLAUDE_KIND else ("early", "late")
+    rows = [row_at(first, changed[first]), row_at("oldest", "2026-12-21T10:00:00.000Z")]
+    record = login(id=second, ts=signed[second])
+    if owner == "org":
+        item = {"kind": PROGRAM_KIND, "record": record, "id": second, "updated_at": changed[second]}
+        answer = {"subscriptions": rows, "program_records": [item]}
+        listed = sublist.of_org(at({("GET", f"{OF_ORG}?list=one"): OLDER, ("GET", OF_ORG): answer}), ORG)
+    else:
+        own = {("GET", sublist.SECOND_PATH): {"record": record}, ("GET", CREDENTIALS): stored(changed[second])}
+        listed = sublist.mine(at({("GET", f"{MINE}?list=one"): OLDER, ("GET", MINE): {"subscriptions": rows}, **own}))
+    found = [(row["id"], row["updated_at"]) for row in listed["subscriptions"]]
+    assert found[:2] == [("late", changed["late"]), ("early", changed["early"])]
+    assert found[2][0] == "oldest"
+
+
+@pytest.mark.parametrize(
+    "named",
+    [refused("unavailable"), {"credentials": "x"}, {"credentials": []}, stored(LATER, "github"), stored(None)],
+    ids=["refused", "malformed", "none", "another-kind", "no-time"],
+)
+def test_without_the_hubs_time_a_login_stands_by_the_time_it_was_signed(named: Any) -> None:
+    """The nearest time known; the list is never lost for it."""
+    answers = {
+        ("GET", f"{MINE}?list=one"): OLDER,
+        ("GET", MINE): {"subscriptions": [row_at("a", "2026-12-21T13:00:00.000Z"), row_at("b", LATER[:11] + "11:00")]},
+        ("GET", sublist.SECOND_PATH): {"record": login()},
+        ("GET", CREDENTIALS): named,
+    }
+    rows = sublist.mine(at(answers))["subscriptions"]
+    assert [row["id"] for row in rows] == ["a", RECORD, "b"]
+    assert rows[1]["updated_at"] == login()["header"]["ts"]
 
 
 NEED = {"cause": "provider_refused", "blocker": "manual", "since": "2026-12-21T12:00:00.000Z"}
@@ -224,7 +272,8 @@ def figures_of(*rows: Json) -> Json:
 )
 def test_what_the_own_login_needs_comes_from_an_older_hubs_figures(figures: Any, named: Json) -> None:
     answers = older("subscriptions-list.response", "basic", MINE)
-    account = at({**answers, ("GET", sublist.SECOND_PATH): {"record": login()}, ("GET", SUMMARY): figures})
+    own = {("GET", sublist.SECOND_PATH): {"record": login()}, ("GET", CREDENTIALS): stored(LATER)}
+    account = at({**answers, **own, ("GET", SUMMARY): figures})
     listed = sublist.mine(account, lambda: account.call("GET", SUMMARY))["subscriptions"]
     [row] = [row for row in listed if row["kind"] == PROGRAM_KIND]
     assert {name: row[name] for name in ("need", sublist.UNREAD) if name in row} == named
@@ -237,11 +286,12 @@ def test_the_figures_are_read_for_that_case_alone() -> None:
     def never() -> Json:
         raise AssertionError("the figures were read")
 
-    own = fixture("subscriptions-list.response", "one-list")
-    assert sublist.mine(at({("GET", f"{MINE}?list=one"): own}), never) == own
+    listed = fixture("subscriptions-list.response", "one-list")
+    assert sublist.mine(at({("GET", f"{MINE}?list=one"): listed}), never) == listed
     answers = older("subscriptions-list.response", "basic", MINE)
     sublist.mine(at({**answers, ("GET", sublist.SECOND_PATH): GONE}), never)
-    sublist.mine(at({**answers, ("GET", sublist.SECOND_PATH): {"record": login()}}))
+    own = {("GET", sublist.SECOND_PATH): {"record": login()}, ("GET", CREDENTIALS): stored(LATER)}
+    sublist.mine(at({**answers, **own}))
 
 
 def test_a_user_without_a_login_of_the_second_provider_and_a_refused_read_of_it() -> None:

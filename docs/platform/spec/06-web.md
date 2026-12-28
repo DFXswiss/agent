@@ -1170,6 +1170,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      set, logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line.
      The third level of an own subscription also leads to its page "Refusals and limits" (`/subscriptions/limits/:subscription`, SUB-LIMITS).
      The own login of the second provider of a hub before the one list has no such link, because that hub serves no limits by its ID.
+     What that login needs such a hub names in its summary alone: the lists show it at once with its name, its address and its actions, without a verdict until the summary is there or when it fails.
+     Its place in the order is the time the hub stored it, from `GET /v1/me/credentials`; only when that cannot be read, or for an organization's record listed without a time, the time it was signed.
      The table
      is gone.
      Every "net x% free" and every "x% free" of a window has an (i) (a button named "How … is computed", a
@@ -1568,11 +1570,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Each is the component of the monitoring page (§9.1) with its read, its range switch and its range in the address, open.
   The part belongs to the lazily loaded chunk of the screens like the start page (§12.2), and its chart code loads on first use; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
 
-  "Model availability" reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the chosen range, first 24 hours, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
+  "Model availability" reads what the list of the subscriptions (`/subscriptions/all`) reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the chosen range, first 24 hours, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
   Below its two charts a platform admin also sees the chart "GitHub quota" (`GitHubQuotaChart.tsx`, the owner's order of 2026-12-27): the share of the hourly GitHub quota left over the chosen period, one line per App installation and account with its name, from `GET /v1/platform/github-quota`.
   It follows the period of the section and its time axis, names the scarcest credential's current share and the requests held back in the period above the lines, and writes 0 % as a line on the ground of the axis, never as a gap.
+  More than four lines take the eight colours of `QUOTA_PALETTE`; from the ninth on they are dashed, dotted, then in dashes and dots, with the same look beside the name, with one dot more for each further round of the colours, so no two lines look alike.
+  The hub answers in pages (`next_after`), all of one window (`to`), and the chart shows the lines of all of them; the scarcest credential and the held requests are the hub's figures of all identities, and the browser adds and compares nothing; a failed read takes the figures away and shows its reason with "Reload", so no old figure stands as the current one.
   Nobody else sees it or asks for it, because the route's right is `platform:admin`; it has no feature switch.
-  "Model availability" reads what the list of the subscriptions (`/subscriptions/all`) reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the chosen range, first 24 hours, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
   One range switch and one switch "Preview" hold for both charts; the milestones "When free again" stay on "My subscriptions", and the controls "Data table" are out of sight until they have the keyboard focus.
   The hours are asked for beside the figures, the code of the charts beside both: no part of the page waits for them, and a failed read of the hours is one line with "Reload" in place of that chart.
   Until its figures are there the card says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.availability.empty`) and the token use per hour alone with its own range switch, as there; a locked session signs in again.
@@ -3185,9 +3188,14 @@ The other task of a link row that the browser has not loaded is looked up once (
   The chat of the session page (§1, `/o/:org/s/:session`) reads newest first as well; the page "Claude Code" (§5.2a) keeps the order of a protocol, the newest last.
 - The composer is one box (`chat.composer.box`): the field, below it a bar with "Ctrl+Enter to send" on the left and on the right "Attach file", the session menu, "Stop" while the session works and "Send" last as the primary action.
 - The usage of the task (`chat.usage`), the queue of waiting instructions and the read-only notice are quiet lines of the conversation in its inset, no boxes of their own.
-- When the main session failed with `model_access_unavailable`, the task's owner sees a card that says that the task needs access to an AI model and continues by itself once a subscription its agent can use is connected, with the button "Connect a subscription", which leads to the connection (§8.2).
+- When the main session failed with `model_access_unavailable`, or with `combination_unavailable` and the detail
+  `credential` because its task is pinned to a combination of either agent program, the task's owner sees a card
+  that says that the task needs access to an AI model and continues by itself once a subscription its agent can use is connected, with the button "Connect a subscription", which leads to the connection (§8.2).
   Others see that the owner was asked.
-  The hub continues the task when a model credential is stored (ADR-079 §4, E-05).
+  A task pinned to an API key, and one without a pin whose owner prefers the API key (`settings.model_access`), asks for an API key instead, as no subscription continues it.
+  An owner without a pin whose preference is `platform` is asked to choose another access and then to write to the task, as no login continues it.
+  The start page's button for `model_access_missing` (§4.0) names the same access as the card.
+  The hub continues the task when a model credential that serves it is stored (ADR-079 §4, E-05).
 
 - Timeline from events of the wg scope filtered by `task` (`GET /v1/scopes/{wg}/events?task=…` + SSE), ordered by
   `(ts, scope_seq)`:
@@ -7195,7 +7203,7 @@ A **list page** is a sub-page whose single purpose is one list.
     For an explanation the disclosure is the i symbol of C15.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
     Exception: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open; the list is a page of its own (§4.0 "My subscriptions", ADR-796 §2 C6 and §13).
-    The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and for both charts of the subscriptions on the start page whatever that feature (ADR-1189 §11).
+    The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and for both charts of the subscriptions and the chart "GitHub quota" below them on the start page whatever that feature (ADR-1189 §11).
     It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
     It holds as well, by the owner's order of 2026-12-26, for the charts "Load over time" of the platform overview (`/platform/fleet`): open at load, closable, `?charts=` keeps the choice; the charts on the page of one device stay closed by default (§7.6, ADR-3035).
 - #: C7

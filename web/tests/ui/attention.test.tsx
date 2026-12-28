@@ -1053,9 +1053,41 @@ describe('situation view', () => {
     fireEvent.click(count('stuck'));
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(2));
     expect(within(opened('m')).getByTestId('attention.model')).toHaveAttribute('href', '/subscriptions/access');
+    expect(within(opened('m')).getByTestId('attention.model')).toHaveTextContent(/^Connect a subscription$/);
     fireEvent.click(within(opened(F)).getByTestId('attention.retry'));
     await waitFor(() => expect(within(entry(F)).getByTestId('attention.sent')).toBeInTheDocument());
     expect(await sent(t, F)).toEqual(['Build it']);
+  });
+
+  it.each([
+    ['auto', 'Connect a subscription'],
+    ['subscription', 'Connect a subscription'],
+    ['api_key', 'Connect an API key'],
+    ['platform', 'Choose another access'],
+  ])('names the access that continues the task, with the preference %s: %s', async (access, link) => {
+    const missing = { category: 'blocked', reason: 'model_access_missing', ref_id: null, ref_kind: null };
+    const pinned = (agent_program: string, provider_family: string, access_kind: string) => ({
+      combination: { agent_program, provider_family, access_kind, model_id: null },
+    });
+    const t = await world((w) => ({
+      'situation:stuck': [
+        item(w, 'own', missing),
+        item(w, 'other', missing, { owner_id: 'x' }),
+        item(w, 'first', missing, pinned('claude-code', 'claude', 'api_key')),
+        item(w, 'second', missing, pinned('codex-app-server', 'openai', 'api_key')),
+        item(w, 'login', missing, pinned('codex-app-server', 'openai', 'subscription')),
+      ],
+    }));
+    const settings = { model_access: access };
+    act(() => t.store.update('me', (me) => ({ ...me, profile: { ...me.profile, settings } })));
+    mount(t, `/o/${t.org}?show=stuck`);
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(5));
+    const named = (task: string) => within(opened(task)).getByTestId('attention.model').textContent;
+    // without a pin the owner's preference; somebody else's task says nothing of it, and a pin goes before it
+    expect(named('own')).toBe(link);
+    expect(named('other')).toBe('Connect a subscription');
+    for (const task of ['first', 'second']) expect(named(task)).toBe('Connect an API key');
+    expect(named('login')).toBe('Connect a subscription');
   });
 
   it('names a failed computer and offers nothing, also for a task with a chosen computer (KOR-58, E-78)', async () => {

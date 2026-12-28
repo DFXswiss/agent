@@ -367,7 +367,7 @@ class RawUpstream:
     ``responses``: the held events are those of the second program's wire, whose usage only the last one names.
     ``cut``: a chunk shorter than announced, then the connection drops.
     ``silent``: reads the request and closes without an answer. ``plain``: a JSON answer without ``Content-Type`` and
-    ``request-id``, with a repeated header, a cookie and a cache header.
+    ``request-id``, with a repeated header, a cookie and a cache header. ``empty``: an event stream without a byte.
     """
 
     def __init__(self, mode: str, *, responses: bool = False) -> None:
@@ -472,6 +472,11 @@ class RawUpstream:
     def _silent(self, connection: socket.socket) -> None:
         return
 
+    def _empty(self, connection: socket.socket) -> None:
+        connection.sendall(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+
     def _plain(self, connection: socket.socket) -> None:
         body = json.dumps({"type": "message", "usage": {"input_tokens": 3}}).encode()
         connection.sendall(
@@ -492,6 +497,7 @@ def raw_upstream() -> Iterator[Callable[..., RawUpstream]]:
         cut: bool = False,
         silent: bool = False,
         plain: bool = False,
+        empty: bool = False,
         responses: bool = False,
     ) -> RawUpstream:
         modes = (
@@ -501,6 +507,7 @@ def raw_upstream() -> Iterator[Callable[..., RawUpstream]]:
             ("cut", cut),
             ("silent", silent),
             ("plain", plain),
+            ("empty", empty),
         )
         mode = next(name for name, on in modes if on)
         upstream = RawUpstream(mode, responses=responses)

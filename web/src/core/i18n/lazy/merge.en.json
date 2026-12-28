@@ -329,6 +329,8 @@
   "tree.found.driver_waits_person_wait": "Waits for a person",
   "tree.found.driver_waits_ready_pending": "Finished, waits for Ready",
   "tree.found.driver_waits_merge_pending": "Finished, waits for the merge",
+  "tree.found.driver_waits_person_merge": "Finished, only a person can go on with the merge",
+  "tree.found.driver_waits_earlier_open": "Finished, waits for an earlier pull request",
   "tree.found.driver_waits_change_unread": "Waits until the change is read",
   "tree.found.driver_waits_carry_pending": "Checks whether earlier reviews still count",
   "tree.found.driver_waits_review2_unread": "Waits until Review 2 is read",

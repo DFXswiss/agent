@@ -1,4 +1,5 @@
-"""U-HUB-orgs access: `GET /v1/orgs/{org}/access` (03-api.md section 4.3, ADR-1811).
+"""U-HUB-orgs access: `GET /v1/orgs/{org}/access` (03-api.md section 4.3, ADR-1811), one member's entries of it page by
+page and the number of the members.
 
 An admin of the organization reads the accounts and access of its current user members: sign-in passkeys, active agent
 pairings and valid browser sessions, the inactive items apart, the organization's devices by kind. Every response is
@@ -14,16 +15,20 @@ from __future__ import annotations
 
 import secrets
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_hub.crypto.encoding import format_time
-from agent_hub.orgs import access_totals
+from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.events import ordered
+from agent_hub.events.chosen import CHOSEN_MAX
+from agent_hub.orgs import access, access_entries, access_totals, member_count
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, insert_invite, new_id, new_invite_id
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.walking import refused, walk
 
 POINT = b"\x04" + bytes(64)
 
@@ -400,6 +405,134 @@ def test_the_listed_sessions_of_a_passkey_are_bounded_and_the_count_is_complete(
     assert starts == sorted(starts, reverse=True)
 
 
+# --- the rows a page shows (contracts/changes/LISTS-MEMBERS.md) -------------------------------------------------------
+
+ITEMS = ("passkeys", "agents", "sessions_unlisted")
+
+
+def shown(*actors: Actor | str) -> str:
+    return "?members=" + ",".join(actor if isinstance(actor, str) else actor.id for actor in actors)
+
+
+def test_only_the_named_members_are_answered_with_the_totals_of_the_organization(world: World) -> None:
+    people = [world.user() for _ in range(4)]
+    draft = org_with(world, *((person, "member") for person in people))
+    whole = counted(world, draft.founder, draft.id)
+    page = ok(draft.founder, draft.id, shown(people[2], people[0], people[2]))
+    named = sorted([people[0].id, people[2].id])
+    assert [row["user_id"] for row in page["members"]] == named
+    assert page["members"] == [row for row in whole["members"] if row["user_id"] in named]
+    assert {key: value for key, value in page.items() if key != "members"} == {
+        **{key: value for key, value in whole.items() if key != "members"},
+        "total": 5,
+    }
+    assert (page["totals"]["accounts"]["total"], page["next_after"]) == (5, None)
+
+
+def test_the_named_members_ask_for_the_totals_like_a_first_page(world: World) -> None:
+    draft = org_with(world)
+    first = ok(draft.founder, draft.id, shown(draft.founder))
+    assert (first["totals"], first["counting"]) == (None, True)
+    run_job(world)
+    after = ok(draft.founder, draft.id, shown(draft.founder))
+    assert (after["totals"]["accounts"]["total"], after["counting"]) == (1, False)
+
+
+def test_an_id_that_names_no_current_member_is_left_out_whatever_it_names(world: World) -> None:
+    """An account of another organization, one of nobody and one that left are answered alike: by nothing."""
+    foreign, left, stays = world.user(), world.user(), world.user()
+    other = org_with(world, (foreign, "member"))
+    draft = org_with(world, (left, "member"), (stays, "member"))
+    execute(
+        world,
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+        draft.id,
+        left.id,
+    )
+    for query in ("", "&detail=false"):
+        unknown = [ok(draft.founder, draft.id, shown(actor) + query) for actor in (foreign, left, new_id(), other.id)]
+        assert all(body == unknown[0] for body in unknown)
+        assert unknown[0]["members"] == []
+        mixed = ok(draft.founder, draft.id, shown(foreign, stays, left) + query)
+        assert [row["user_id"] for row in mixed["members"]] == [stays.id]
+
+
+def test_the_figures_alone_are_those_of_the_answer_with_the_items(world: World) -> None:
+    """`detail=false`: the same members and figures, counted by the database, and none of the items."""
+    now = world.hub.clock()
+    busy, disabled = world.user(), world.user()
+    draft = org_with(world, (busy, "member"), (disabled, "member"))
+    second = add_passkey(world, busy, now - timedelta(days=2))
+    gone = add_passkey(world, busy, now - timedelta(days=3), removed=True)
+    add_session(world, busy, second, now - timedelta(hours=1), now + timedelta(days=1))
+    add_session(world, busy, second, now - timedelta(hours=2), now + timedelta(days=1), ended=True)
+    add_session(world, busy, second, now - timedelta(hours=3), now - timedelta(hours=1))
+    add_session(world, busy, gone, now - timedelta(hours=4), now + timedelta(days=1))
+    for state in ("active", "confirmed", "revoked"):
+        add_agent(world, busy, state, now - timedelta(hours=1))
+    execute(world, "UPDATE hub.principal SET disabled_at = %s WHERE id = %s", now, disabled.id)
+    whole = counted(world, draft.founder, draft.id)
+    without = {
+        **whole,
+        "members": [{key: value for key, value in row.items() if key not in ITEMS} for row in whole["members"]],
+    }
+    assert ok(draft.founder, draft.id, "?detail=false") == without
+    row = member(ok(draft.founder, draft.id, shown(busy, disabled) + "&detail=false"), busy)
+    assert row["counts"] == {"passkeys": 2, "agents": 1, "permanent": 3, "sessions": 2}
+    assert row["inactive"] == {"passkeys": 1, "agents": 2}
+    off = member(without, disabled)
+    assert (off["enabled"], off["counts"], off["inactive"]) == (False, None, None)
+    # the pages go on as with the items
+    page = ok(draft.founder, draft.id, "?detail=false&limit=2")
+    assert page["members"] == without["members"][:2]
+    assert ok(draft.founder, draft.id, f"?detail=false&after={page['next_after']}")["members"] == without["members"][2:]
+
+
+def test_a_page_of_figures_alone_holds_at_most_the_rows_a_list_shows(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert access.FIGURES_MAX == CHOSEN_MAX
+    draft = org_with(world, *((world.user(), "member") for _ in range(2)))
+    refused = read(draft.founder, draft.id, f"?detail=false&limit={access.FIGURES_MAX + 1}", valid=False)
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert len(ok(draft.founder, draft.id, f"?limit={access.FIGURES_MAX + 1}")["members"]) == 3
+    # without `limit` the page is as large as the largest
+    monkeypatch.setattr(access, "FIGURES_MAX", 2)
+    page = ok(draft.founder, draft.id, "?detail=false")
+    assert (len(page["members"]), page["next_after"]) == (2, page["members"][-1]["user_id"])
+
+
+def test_only_an_admin_reads_the_named_members(world: World) -> None:
+    plain, stranger = world.user(), world.user()
+    draft = org_with(world, (plain, "member"))
+    other = org_with(world, (stranger, "admin"))
+    for actor in (plain, stranger, other.founder):
+        answers = [read(actor, draft.id, query) for query in ("", shown(plain), shown(plain) + "&detail=false")]
+        assert {(answer.status_code, answer.text) for answer in answers} == {(answers[0].status_code, answers[0].text)}
+        assert answers[0].status_code in {403, 404}
+
+
+@pytest.mark.parametrize(
+    ("query", "pointer"),
+    [
+        ("?members=", "/members"),
+        ("?members=nope", "/members"),
+        ("?members=" + ",".join([str(uuid.UUID(int=0))] * 51), "/members"),
+        (f"?members={uuid.UUID(int=0)}&limit=5", "/members"),
+        (f"?members={uuid.UUID(int=0)}&after={uuid.UUID(int=0)}", "/members"),
+        ("?detail=true", "/detail"),
+        ("?detail=", "/detail"),
+    ],
+)
+def test_malformed_members_or_detail_are_refused(world: World, query: str, pointer: str) -> None:
+    draft = org_with(world)
+    response = read(draft.founder, draft.id, query, valid=False)
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": [pointer]}},
+    )
+
+
 # --- the totals of the job --------------------------------------------------------------------------------------------
 
 
@@ -437,6 +570,47 @@ def test_the_ask_is_renewed_at_most_once_a_minute_and_ends_after_its_window(worl
     world.hub.clock.advance(access_totals.WINDOW_SECONDS + 1)
     assert run_job(world) == 0
     assert world.rows("SELECT counted_at FROM hub.org_access_totals WHERE org_id = %s", draft.id) == [(None,)]
+
+
+def test_a_read_of_a_fresh_ask_neither_writes_nor_waits_for_the_row(world: World) -> None:
+    """The row of a fresh ask stays the same version without a lock left on it, and a read answers while another
+    transaction holds the row, as a step of the job does. A stale ask is renewed."""
+    draft = org_with(world)
+    whole = counted(world, draft.founder, draft.id)
+    version = "SELECT ctid::text, xmin::text, xmax::text, requested_at FROM hub.org_access_totals WHERE org_id = %s"
+    before = world.rows(version, draft.id)
+    for query in ("", shown(draft.founder), "?detail=false"):
+        assert ok(draft.founder, draft.id, query)["totals"] == whole["totals"]
+    assert world.rows(version, draft.id) == before
+    with world.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.org_access_totals WHERE org_id = %s FOR UPDATE", (draft.id,))
+        assert ok(draft.founder, draft.id)["totals"] == whole["totals"]
+    world.hub.clock.advance(access_totals.REQUEST_SECONDS + 1)
+    ok(draft.founder, draft.id)
+    ((*_, renewed),) = world.rows(version, draft.id)
+    assert renewed == world.hub.clock()
+
+
+def test_two_readers_of_a_stale_ask_renew_it_once_and_keep_the_totals(world: World) -> None:
+    """Both find the ask stale; the second waits for the first's commit and then leaves the row as it is."""
+    draft = org_with(world)
+    whole = counted(world, draft.founder, draft.id)
+    org, first = uuid.UUID(draft.id), world.hub.clock() + timedelta(seconds=access_totals.REQUEST_SECONDS + 1)
+    second = first + timedelta(seconds=1)
+
+    def ask() -> None:
+        with world.hub.pool.connection() as connection, connection.transaction():
+            access_totals.request(connection, org, second)
+
+    with ThreadPoolExecutor(1) as pool:
+        with world.hub.pool.connection() as connection, connection.transaction():
+            access_totals.request(connection, org, first)
+            other = pool.submit(ask)
+            with pytest.raises(TimeoutError):  # it waits for the row
+                other.result(timeout=0.05)
+        other.result(timeout=10)
+    assert world.rows("SELECT requested_at FROM hub.org_access_totals WHERE org_id = %s", draft.id) == [(first,)]
+    assert ok(draft.founder, draft.id)["totals"] == whole["totals"]
 
 
 def test_the_job_counts_in_steps_and_holds_the_moment_of_its_first_step(
@@ -498,3 +672,146 @@ def test_a_step_waits_for_nothing_another_process_holds(world: World) -> None:
         assert access_totals.count_step(connection, uuid.uuid4(), world.hub.clock()) is False
         assert access_totals.count_step(connection, org, world.hub.clock()) is False
     assert ok(draft.founder, draft.id)["totals"]["accounts"]["total"] == 1
+
+
+def test_a_page_names_the_number_of_the_members(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`total` comes with every page and with the named members, a disabled member included, and says "more than the
+    bound" beyond it; without a parameter the answer stays as before."""
+    people = [world.user() for _ in range(3)]
+    draft = org_with(world, *((person, "member") for person in people))
+    execute(world, "UPDATE hub.principal SET disabled_at = %s WHERE id = %s", world.hub.clock(), people[0].id)
+    assert "total" not in ok(draft.founder, draft.id)
+    first = ok(draft.founder, draft.id, "?limit=3")
+    assert (len(first["members"]), first["total"]) == (3, 4)
+    last = ok(draft.founder, draft.id, f"?limit=3&after={first['next_after']}")
+    assert (len(last["members"]), last["total"], last["next_after"]) == (1, 4, None)
+    assert ok(draft.founder, draft.id, shown(people[1]))["total"] == 4
+    monkeypatch.setattr(access, "TOTAL_MAX", 2)
+    assert ok(draft.founder, draft.id, "?limit=1")["total"] == 3  # more than 2
+
+
+# --- one kind of a member's access, page by page (contracts/changes/LISTS-ADMIN.md) -----------------------------------
+
+
+def entries_path(org: str, actor: Actor) -> str:
+    return f"/v1/orgs/{org}/access/{actor.id}/entries"
+
+
+def test_every_list_of_a_member_comes_whole_in_pages(world: World) -> None:
+    """The pages of a kind have together what the answer in one piece names, in its order and with its numbers; a
+    removed passkey, its session, an ended session and a revoked agent are in none of them."""
+    draft = world.public_org()
+    admin, now = draft.founder, world.hub.clock()
+    keys = [first_passkey(world, admin)] + [add_passkey(world, admin, now - timedelta(days=n)) for n in range(1, 4)]
+    gone = add_passkey(world, admin, now - timedelta(days=9), removed=True)
+    for number, key in enumerate([*keys, gone]):
+        add_session(world, admin, key, now - timedelta(minutes=number + 1), now + timedelta(hours=1))
+        add_session(world, admin, key, now - timedelta(minutes=30), now + timedelta(hours=1), ended=True)
+    for number in range(3):
+        add_agent(world, admin, "active", now - timedelta(days=number), remote=number == 1)
+    add_agent(world, admin, "revoked", now)
+    whole = member(ok(admin, draft.id), admin)
+    path = entries_path(draft.id, admin)
+    passkeys, totals = walk(admin.browser, path, "entries", limit=2, kind="passkey")
+    assert totals == {4}
+    named = [{key: value for key, value in row.items() if key != "session_list"} for row in whole["passkeys"]]
+    assert passkeys == named
+    agents, totals = walk(admin.browser, path, "entries", limit=2, kind="agent")
+    assert (agents, totals) == (whole["agents"], {3})
+    sessions, totals = walk(admin.browser, path, "entries", limit=2, kind="session")
+    listed = [{"passkey": row["number"], **session} for row in whole["passkeys"] for session in row["session_list"]]
+    assert totals == {whole["counts"]["sessions"]}
+    assert sessions == sorted(listed, key=lambda row: str(row["started_at"]), reverse=True)
+
+
+def test_a_session_that_starts_between_two_pages_moves_no_other(world: World) -> None:
+    draft = world.public_org()
+    admin, now = draft.founder, world.hub.clock()
+    key = first_passkey(world, admin)
+    for number in range(1, 4):
+        add_session(world, admin, key, now - timedelta(minutes=number), now + timedelta(hours=1))
+    path = entries_path(draft.id, admin)
+    expected, _ = walk(admin.browser, path, "entries", limit=50, kind="session")
+    first = admin.browser.get(path, params={"kind": "session", "limit": "2"}).json()
+    add_session(world, admin, key, now + timedelta(seconds=5), now + timedelta(hours=1))
+    rest = admin.browser.get(path, params={"kind": "session", "before": first["next_before"]}).json()
+    assert first["entries"] + rest["entries"] == expected
+    assert (first["total"], rest["total"]) == (4, 5)
+
+
+def test_the_entries_of_another_member_carry_no_time_and_no_id(world: World) -> None:
+    person = world.user()
+    draft = org_with(world, (person, "member"))
+    add_agent(world, person, "active", world.hub.clock())
+    key = first_passkey(world, person)
+    for kind in access_entries.KINDS:
+        response = draft.founder.browser.get(entries_path(draft.id, person), params={"kind": kind})
+        body = response.json()
+        assert (body["restricted"], body["total"], len(body["entries"])) == (["times"], 1, 1)
+        assert all(value is None for name, value in body["entries"][0].items() if name.endswith("_at"))
+        assert b64u_encode(key) not in response.text
+
+
+def test_a_disabled_account_has_no_entries(world: World) -> None:
+    person = world.user()
+    draft = org_with(world, (person, "member"))
+    execute(world, "UPDATE hub.principal SET disabled_at = %s WHERE id = %s", world.hub.clock(), person.id)
+    for kind in access_entries.KINDS:
+        body = draft.founder.browser.get(entries_path(draft.id, person), params={"kind": kind}).json()
+        assert (body["entries"], body["next_before"], body["total"]) == ([], None, 0)
+
+
+def test_only_an_admin_reads_the_entries_and_only_of_a_current_member(world: World) -> None:
+    """A member, a stranger, an admin of another organization and a person who left are `404 not_found`, and so is the
+    entry list of a person of another organization."""
+    person, left, stranger = world.user(), world.user(), world.user()
+    draft = org_with(world, (person, "member"), (left, "member"))
+    other = world.public_org()
+    execute(
+        world,
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+        draft.id,
+        left.id,
+    )
+    query = {"kind": "passkey"}
+    assert draft.founder.browser.get(entries_path(draft.id, person), params=query).status_code == 200
+    for reader in (person, left, stranger, other.founder):
+        response = reader.browser.get(entries_path(draft.id, person), params=query)
+        assert (response.status_code, response.json()["error"]) == (404, "not_found")
+    for absent in (left, stranger, other.founder):
+        response = draft.founder.browser.get(entries_path(draft.id, absent), params=query)
+        assert (response.status_code, response.json()["error"]) == (404, "not_found")
+
+
+def test_a_malformed_request_for_entries_is_refused(world: World) -> None:
+    draft = world.public_org()
+    path, browser = entries_path(draft.id, draft.founder), draft.founder.browser
+    assert refused(browser, path) == ["/kind"]
+    assert refused(browser, path, kind="device") == ["/kind"]
+    assert refused(browser, path, kind="agent", limit="201") == ["/limit"]
+    for cursor in ("x", ordered.cursor((0,)), ordered.cursor((2**60,)), ordered.cursor(("1",))):
+        assert refused(browser, path, kind="agent", before=cursor) == ["/before"]
+
+
+# --- the number of the members ----------------------------------------------------------------------------------------
+
+
+def test_every_member_reads_the_number_of_the_members(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A disabled member counts and one who left does not; nobody outside reads it; beyond the bound the number of the
+    admins is not known."""
+    second, plain, disabled, left, stranger = (world.user() for _ in range(5))
+    draft = org_with(world, (second, "admin"), (plain, "member"), (disabled, "member"), (left, "member"))
+    execute(world, "UPDATE hub.principal SET disabled_at = %s WHERE id = %s", world.hub.clock(), disabled.id)
+    execute(
+        world,
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+        draft.id,
+        left.id,
+    )
+    path = f"/v1/orgs/{draft.id}/members/count"
+    for reader in (draft.founder, plain):
+        assert reader.browser.get(path).json() == {"total": 4, "admins": 2, "members": 2}
+    for reader in (left, stranger, world.public_org().founder):
+        assert reader.browser.get(path).status_code == 404
+    monkeypatch.setattr(member_count, "TOTAL_MAX", 2)
+    assert plain.browser.get(path).json() == {"total": 3, "admins": None, "members": None}

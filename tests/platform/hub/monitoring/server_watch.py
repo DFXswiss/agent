@@ -60,7 +60,8 @@ TOTALS = (
     " UNION ALL SELECT 'WAL KiB', wal_bytes / 1024, 0 FROM pg_catalog.pg_stat_wal"
 )
 FLUSH = "SELECT pg_catalog.pg_stat_force_next_flush()"
-"""Run on the pass's own connection after the pass: its counters are in `TOTALS` from then on."""
+"""Run on the pass's own connection after the pass, then committed: the server adds the connection's counters when that
+transaction ends, so they are in `TOTALS` from the commit on and not before it."""
 
 
 class Used(NamedTuple):

@@ -12,7 +12,7 @@
       "$ref": "../common.json#/$defs/time"
     },
     "totals": {
-      "description": "the stored totals on the first page (no `after`), null before the first count and on every later page",
+      "description": "the stored totals on the first page (no `after`) and in an answer to `members`, null before the first count and on every later page",
       "anyOf": [
         {
           "$ref": "#/$defs/totals"
@@ -23,7 +23,7 @@
       ]
     },
     "counting": {
-      "description": "the first page: a count of the totals runs or is due; a later page: false",
+      "description": "the first page and an answer to `members`: a count of the totals runs or is due; a later page: false",
       "type": "boolean"
     },
     "members": {
@@ -42,6 +42,12 @@
           "type": "null"
         }
       ]
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "with `after`, `limit` or `members`: the current user members of the organization, disabled accounts included, counted in the snapshot of the page, whatever it holds (`totals.accounts` is the job's count of the enabled ones); counted up to 10001, which means that many or more"
     }
   },
   "required": [
@@ -272,12 +278,52 @@
         "registered_at",
         "restricted",
         "counts",
-        "inactive",
-        "sessions_unlisted",
-        "passkeys",
-        "agents"
+        "inactive"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "the items (`sessions_unlisted`, `passkeys`, `agents`) are given together, in every answer but one to a request with `detail=false`, which has none of them",
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "with the items of the member",
+          "properties": {
+            "user_id": {},
+            "role": {},
+            "own": {},
+            "enabled": {},
+            "joined_at": {},
+            "registered_at": {},
+            "restricted": {},
+            "counts": {},
+            "inactive": {},
+            "sessions_unlisted": {},
+            "passkeys": {},
+            "agents": {}
+          },
+          "required": [
+            "sessions_unlisted",
+            "passkeys",
+            "agents"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "with `detail=false`: the figures alone",
+          "properties": {
+            "user_id": {},
+            "role": {},
+            "own": {},
+            "enabled": {},
+            "joined_at": {},
+            "registered_at": {},
+            "restricted": {},
+            "counts": {},
+            "inactive": {}
+          },
+          "additionalProperties": false
+        }
+      ]
     },
     "totals": {
       "type": "object",

@@ -32,6 +32,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
 5. Two builds of one pull request may overlap, and the facts of the older state never replace the newer ones.
 6. Each build is decided right after it was kept, and the jobs that write the Ready and the merge begin at once (`agent_hub.jobs.wake`).
    Their intervals stay as the net for a lost event.
+   Amended on 2026-12-27 ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md)): the reader decides right after each of its own builds as well, and the coordinator's step of the pull request's tasks follows the decision.
    Amended on 2026-12-27 (#3536): a decision a device's report made wakes them as well, and a wake also ends the delay before a job's first pass after a start of the hub.
 7. The job builds facts that stay missing or expire without a new event again by itself, because no event would do it.
    DFXswiss/agent#2924 had a clean Review 1, green checks and no conflict on 2026-12-26, and its Ready was refused `facts_unavailable` five times in six minutes.
@@ -42,6 +43,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
    - The facts of a reviewed pull request are renewed three minutes before they are too old to decide on, also while the budget is low (amended on 2026-12-27, #3336).
    - Facts built over a read that failed for a moment (`timeout`, `unreachable`, `unavailable`) are built again at the same times (#3336).
      Such a read leaves a failing value, for example `checks` `failure` or no merge method, and it stood until the facts aged.
+   - Facts whose merge state GitHub had not computed yet are built again at the same times, and no merge is decided on them (ADR-3487).
    - A refused or deferred Ready asks for nothing: a blocked approval never causes a read ([E-93](../KONZEPT.md#e-93), points 3 and 4).
    - After such a build the hub decides, writes the Ready and merges by itself; the session need not ask again.
 8. While a pull request has no fresh facts, its waiting reason names the condition the hub's own row shows as missing: `not_admin`, `draft`, `review1`, `review2`, `checks` or `not_mergeable`.
@@ -51,6 +53,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
 
 - No condition of a merge changes: the same rules decide on the same facts, only earlier.
 - A build sends at most a few reads more: a remembered read it no longer needs, and up to three more looks at a pull request whose merge state GitHub still computes.
+  Since ADR-3487 the reader's builds take these looks as well.
 - More builds run in the same time, all within the one guard: below 1,000 remaining points the job builds one at a time, below 200 none.
   The job looks at the points before it takes each pull request.
 - Amended on 2026-12-27: the job builds less while less than half of one of the installation's two quotas, REST (`core`) or GraphQL (`graphql`), is left (`agent_hub.pulls.ready.RESERVE`).
@@ -142,6 +145,7 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
    The checks, statuses and workflow runs of a commit and the lists of a pull request belong to the build that asked them.
    Two pull requests can have one head: before, the second build took the list of the first one for up to 30 seconds, missed a workflow run that arrived between them and said `light_missing`.
    Nothing built those facts again soon, because they were newer than the delivery of the run.
+9. A Ready that changed nothing but the draft keeps the facts of its head with one read of the pull request (ADR-3487).
 
 Measured with GitHub's double (`tests/platform/hub/automerge/test_hubfacts_unchanged.py`), all requests and behind them the counted ones:
 

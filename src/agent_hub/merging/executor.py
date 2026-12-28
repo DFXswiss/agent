@@ -38,7 +38,7 @@
   facts of it yet (`policy.FACTS_PENDING`) refuses nothing - no fact of the head failed. The request goes back to
   `queued` without an attempt, with the reason `facts_pending`, and is looked at in the executor's passes, at least
   `FACTS_RECHECK_SECONDS` apart (`_wait_queued`), without holding back a younger request of its base (`_claim`,
-  `PENDING_PER_BASE`): it is claimed and assessed again once the kept facts of its head are fresh (`hubfacts.fresh`),
+  `PENDING_PER_BASE`): it is claimed and assessed again once the kept facts of its head decide (`hubfacts.decidable`),
   or at once when its head, base, state or authority changed, so `revalidate` ends it (`_still_pending`); the reader
   builds the facts of a pull request a live request names first (`agent_hub.automerge.hubfacts.due`). Only a request
   older than `FACTS_WAIT_SECONDS` ends `assessment_failed` with the blocker `facts_pending`; a release request waits
@@ -425,7 +425,7 @@ of `hub.core_pull` and the primary key of `hub.core_pull_facts`)."""
 def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
     """The request waits for the hub's facts of its head (`policy.FACTS_PENDING`), its wait has not run out
     (`FACTS_WAIT_SECONDS`), its authority holds, the reader's row still holds its pinned state, and the kept facts are
-    not yet fresh as the assessor judges them (`hubfacts.fresh`, whatever time the build began - Review 2 of #2043: a
+    not yet fresh as the assessor judges them (`hubfacts.decidable`, whenever the build began - Review 2 of #2043: a
     build begun before the request went back is kept with that earlier time): it is not claimed again, so a wait of many
     passes writes one `claimed` and one `requeued` row. Anything else claims it at once, so it is assessed on the fresh
     facts, or `revalidate` ends a request whose head moved, whose pull request ended or whose authority went (Review 1
@@ -449,7 +449,7 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     ).fetchone()
     if found is None or found[0] is not True:
         return False
-    fresh = hubfacts.fresh(tuple(found[1:11]), now, records=review_columns.records())
+    fresh = hubfacts.decidable(tuple(found[1:11]), now, records=review_columns.records())
     if row[REASON] == policy.REVIEW_PENDING:
         review = release_review.of_merge(connection, row[ID])
         return not _review_moved(row, review, found[5] if fresh else None)
