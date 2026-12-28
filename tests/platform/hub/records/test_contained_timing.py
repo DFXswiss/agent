@@ -17,7 +17,7 @@ and `release_todos_due_open`, and the queue of a task the index `core_pull_task_
 each entered by its key columns (`Index Cond`); the job's read walks its index of the open rows up to its limit.
 
 The test marked `timing` holds the bound. The test of every run (ADR-3753) makes the same calls beside the smaller
-seed `PLANNED`, with the same plans, counts and written rows, and judges no time.
+seed `PLANNED`, with the same three plans, counts and written rows, and judges no time.
 """
 
 from __future__ import annotations
@@ -236,7 +236,8 @@ def _enters(plan: str, index: str, *conditions: str) -> None:
 def _statements(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> Times:
-    """Every statement on the seed, by its plan, its counts and the rows it writes; the time of every call."""
+    """Every statement on the seed: the plans of `contained.TASK`, `DUE` and `COUNT`, the counts and the rows written;
+    the time of every call."""
     times: Times = []
     now = clock()
     _seed(owner, now)
@@ -323,13 +324,14 @@ def _vacuumed(database: HubDatabase, *tables: str) -> None:
             admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
 
 
-def test_every_statement_of_the_count_reads_by_its_index_and_writes_only_a_changed_count(
+def test_a_tasks_queue_the_open_rows_and_the_count_read_by_index_and_only_a_changed_count_is_written(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     clock: FixedClock,
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The plans of `contained.TASK`, `DUE` and `COUNT`; of the other statements only what they answer or write."""
     for name, small in PLANNED.items():
         monkeypatch.setattr(sys.modules[__name__], name, small)
     monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
