@@ -21,13 +21,20 @@ from agent_doubles.login_cli.authpage import CHALLENGE_BOX, Scenario
 from agent_runner import config as runner_config
 from agent_runner.quota import after_login
 
-from ..credentials.kit import ALICE, Env
+from ..credentials.kit import ALICE, Env, opened_addresses
 from ..credentials.subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
 from ..sync.fakehub import SCHEMAS
 from .conftest import FAST, USER, Login, Run, code_for, full_argv, mailbox_body, run_request, script_argv
 from .test_program_login import ACCOUNT, TOKEN, program, tokens
 
 RECORD = "01930099-0000-7000-8000-0000000000b1"
+BOX: dict[str, object] = {
+    "imap_host": "imap.example.com",
+    "imap_port": 993,
+    "imap_user": "sub@example.com",
+    "imap_password": "mailbox-password",
+    "email": "sub@example.com",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -64,10 +71,12 @@ def test_a_login_fills_the_named_subscription(
             "kind": "oauth_login",
             "name": "Team 2",
             "note": "for the reviews",
+            "own_sessions": False,  # a new record, until its owner chooses it
         }
         assert expires > "2026"
         assert SCHEMAS.errors("credentials/claude_subscription.json", {**stored, "expires_at": expires}) == []
-        assert (ALICE, "claude_subscription") not in run.env.hub.records  # the primary record is untouched
+        assert [opened_addresses(body) for body in hub.puts] == [(USER, {})]  # the address goes with the record
+        assert (ALICE, "claude_subscription") not in run.env.hub.records  # nothing is written without an ID
         assert "login_hint" not in first[0]["url"]  # no address known yet
         run.secrets_absent(token, refresh, pasted)
 
@@ -85,7 +94,7 @@ def test_a_login_over_a_stored_login_keeps_its_owners_words(
 ) -> None:
     """PR-3381: a person logs an own, named and annotated subscription in again on the device, with a request that names
     neither the name nor the note (as an older client's never does). The first provider's request names the record; a
-    person's primary login of the second one is named by its kind alone. The new login is stored over the old one, and
+    person's first login of the second one is named by its kind alone. The new login is stored over the old one, and
     the owner's words and the address of the same account stay."""
     words = {"name": "Team 2", "note": "for the reviews"}
     second = provider == "second"
@@ -307,7 +316,8 @@ def test_a_login_by_id_of_the_record_the_forms_without_an_id_mean_is_stored_like
         {"mode": "manual", "name": ""},
         {"mode": "manual", "name": "a\nb"},
         {"mode": "manual", "note": "n" * 501},
-        {"mode": "manual", "email": "x@example.com"},
+        {"mode": "manual", "email": "no-at-sign"},
+        {"mode": "manual", "email": 5},
         {"mode": "automatic", "email": "no-at-sign"},
         {"mode": "automatic", "email": 5},
         {"mode": "manual", "account": {"name": "Ada"}},
@@ -320,6 +330,16 @@ def test_a_login_by_id_of_the_record_the_forms_without_an_id_mean_is_stored_like
         {"mode": "automatic", "account": {"name": "Ada", "birth_date": "1990-13-01"}},
         {"mode": "automatic", "account": {"name": "Ada", "birth_date": 1990}},
         {"mode": "automatic", "extended": False},
+        {"mode": "manual", "subscription_id": RECORD, "mailbox": BOX},
+        {"mode": "automatic", "mailbox": BOX},  # only a further subscription has a mailbox of its own
+        {"mode": "automatic", "subscription_id": RECORD, "mailbox": "sub@example.com"},
+        {"mode": "automatic", "subscription_id": RECORD, "mailbox": {**BOX, "folder": "INBOX"}},
+        {"mode": "automatic", "subscription_id": RECORD, "mailbox": {**BOX, "imap_port": "993"}},
+        {
+            "mode": "automatic",
+            "subscription_id": RECORD,
+            "mailbox": {name: value for name, value in BOX.items() if name != "email"},
+        },
     ],
 )
 def test_malformed_subscription_fields_end_upstream_error(
@@ -360,6 +380,43 @@ def test_an_automatic_login_signs_in_with_the_given_address(
         automation=True,
         records={"mailbox": mailbox_body(login)},
         opts=opts,
+    )
+
+
+@pytest.mark.parametrize("variant", [(), ("--variant", "other-account")])
+def test_a_new_subscription_brings_its_mailbox_and_exists_only_once_its_login_completed(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], variant: tuple[str, ...]
+) -> None:
+    """ADR-1892 section 6e: no client writes the record before the login. The mailbox comes with the request, signs in
+    and is stored with the login and the address the program reports; a login that fails leaves nothing behind."""
+    login = doubles()
+    hubs: list[SubscriptionHub] = []
+    mailbox = mailbox_body(login)
+
+    async def check(run: Run) -> None:
+        await run.settle()
+        run.secrets_absent(str(mailbox["imap_password"]))
+        if variant:
+            assert run.bodies()[-1] == {"step": "failed", "code": "token_invalid"}
+            assert (hubs[0].puts, hubs[0].served) == ([], {})
+            return
+        assert run.bodies()[-1] == {"step": "done", "email": USER}
+        stored = hubs[0].opened(RECORD)
+        assert (stored["name"], stored["note"], stored["mailbox"]) == ("Ada", "team", mailbox)
+        assert (stored["email"], stored["token"]) == (USER, codes.access_token(codes.DEFAULT_SEED, 1))
+        assert SCHEMAS.errors("credentials/claude_subscription.json", stored) == []
+        assert [opened_addresses(body) for body in hubs[0].puts] == [(USER, {})]
+
+    body = {"mode": "automatic", "subscription_id": RECORD, "name": "Ada", "note": "team", "mailbox": mailbox}
+    run_request(
+        store_dsn,
+        tmp_path,
+        "claude.login",
+        body,
+        check,
+        config={"subscription_login_argv": full_argv(login, *variant)},
+        automation=True,
+        before=lambda env: hubs.append(SubscriptionHub(env.hub).install()),
     )
 
 

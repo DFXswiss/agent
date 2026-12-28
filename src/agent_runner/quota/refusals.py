@@ -9,8 +9,8 @@ the renewed or the refused one gets its own renewal.
   transaction (`note_renewed`), so it holds when the hub takes the write later and through a restart. It moves with the
   row when the row is merged into a newer version (`moved`), and goes when another login won (`dropped`).
 - `refused`: the version whose `401` settled, and when. A `403` for the same version keeps its need, one for another
-  version withdraws it. A login that settled as refused is not renewed again before its regular reading after
-  `subscription.UNAVAILABLE_S`, whatever reads it earlier (a restart, the end of the platform's own login).
+  version withdraws it. A login that settled as refused is read on in every round, but not renewed again within
+  `renewal.REFUSED_AGAIN_S` unless the endpoint takes a token of it before, also after a restart.
 
 A settled reading of a version ends the marks up to that version (`settled`). The mark of a renewal that still waits
 for its write names a later version and stays: a late answer for the login it replaces says nothing about it.
@@ -28,10 +28,10 @@ from agent_runner.orgs.db import session as store_session
 
 
 def _pause() -> float:
-    """How long a refused login is not renewed again: the time until its regular reading."""
-    from agent_runner.quota.subscription import UNAVAILABLE_S  # noqa: PLC0415 - it imports this module
+    """How long a refused login is not renewed again."""
+    from agent_runner.quota.renewal import REFUSED_AGAIN_S  # noqa: PLC0415 - it imports this module
 
-    return UNAVAILABLE_S
+    return REFUSED_AGAIN_S
 
 
 @dataclass(frozen=True)
@@ -85,8 +85,8 @@ async def dropped(conn: AsyncConnection[Any], record_id: str, version: int) -> N
 
 async def settled(context: Any, record_id: str, version: int, now: float, *, refused: bool) -> None:
     """A reading of `version` settled; `refused`: it stands refused. The marks up to that version end, one of a later
-    version stays (module docstring). The time of a refusal stays while the same version is only read again before its
-    regular reading."""
+    version stays (module docstring). The time of a refusal stays while the same version is only read again within the
+    pause (`_pause`)."""
     async with store_session(context.pool) as conn, conn.transaction():
         if not refused:
             await conn.execute(

@@ -98,8 +98,34 @@ def test_a_due_owner_is_polled_and_its_windows_reported(store_dsn: str) -> None:
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("refused", [False, True], ids=["read", "refused"])
+def test_another_record_of_the_same_version_is_read_at_once(store_dsn: str, refused: bool) -> None:
+    """The owner's record is removed and another one takes its place: both carry version 1, but nothing known of the
+    former one - its schedule, a refused token - holds for the new one."""
+
+    async def body(env: Env, double: UsageDouble) -> None:
+        polls = poller(env, double)
+        if refused:
+            double.queue(USAGE_PATH, 401, {"error": "x"})
+        await polls.tick(DESIRED, NOW)
+        former = polls.ids[ALICE]
+        await polls.tick(DESIRED, NOW + 60)
+        assert len(double.requests) == 1
+        del env.hub.records[(ALICE, "claude_subscription")]
+        await cache.fetch(env.context, ALICE, "claude_subscription")  # the hub's `404` purges the former one
+        store_record(env, "claude_subscription", subscription_body())  # another ID, version 1 again
+        await cache.fetch(env.context, ALICE, "claude_subscription")
+        await polls.tick(DESIRED, NOW + 120)
+        assert polls.ids[ALICE] != former
+        assert len(double.requests) == 2
+        await polls.tick(DESIRED, NOW + 180)
+        assert len(double.requests) == 2
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize("status", [401, 403])
-def test_the_first_refusal_marks_the_credential_unavailable_for_a_day(store_dsn: str, status: int) -> None:
+def test_a_refused_credential_is_told_and_read_again_in_the_normal_rhythm(store_dsn: str, status: int) -> None:
     async def body(env: Env, double: UsageDouble) -> None:
         polls = poller(env, double)
         double.queue(USAGE_PATH, status, {"error": "x"})
@@ -111,25 +137,26 @@ def test_the_first_refusal_marks_the_credential_unavailable_for_a_day(store_dsn:
         ]
         await env.sync.pusher.drain()  # the hub checks contracts/outbox/quota.json
         assert [i["item_kind"] for i in env.hub.items()].count("quota") == 1
-        await polls.tick(DESIRED, NOW + 900)
-        await polls.tick(DESIRED, NOW + 86399)
+        await polls.tick(DESIRED, NOW + 899)
         assert len(double.requests) == 1
-        await polls.tick(DESIRED, NOW + 86400)  # retried after 24 h
-        assert len(double.requests) == 2
-        # the retry after 24 h answered with windows: reported as such, after the earlier marker
+        double.queue(USAGE_PATH, status, {"error": "x"})
+        await polls.tick(DESIRED, NOW + 900)
+        await polls.tick(DESIRED, NOW + 1800)  # the refusal has passed: it ends with the next reading
+        assert len(double.requests) == 3
         items = await quota_items(env)
         assert [("unavailable" in item, item["fetched_at"]) for item in items] == [
             (True, "2026-11-18T11:06:40.000Z"),
-            (False, "2026-11-19T11:06:40.000Z"),
+            (True, "2026-11-18T11:21:40.000Z"),
+            (False, "2026-11-18T11:36:40.000Z"),
         ]
         # a new login (record version) is polled at once
         double.queue(USAGE_PATH, status)
-        await polls.tick(DESIRED, NOW + 87300)
-        assert len(double.requests) == 3
+        await polls.tick(DESIRED, NOW + 2700)
+        assert len(double.requests) == 4
         store_record(env, "claude_subscription", subscription_body(), version=2)
         await cache.refresh_owner(env.context, ALICE)
-        await polls.tick(DESIRED, NOW + 87301)
-        assert len(double.requests) == 4
+        await polls.tick(DESIRED, NOW + 2701)
+        assert len(double.requests) == 5
 
     run(store_dsn, body)
 

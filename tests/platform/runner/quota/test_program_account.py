@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.crypto import subaddress
 from agent_runner.quota import account, program_account
 
 ACCOUNT = "test-account-1"
@@ -24,7 +25,7 @@ def token(claims: object) -> str:
     return f"header.{payload}.signature"
 
 
-PROFILE = {program_account.PROFILE_CLAIM: {"email": ADDRESS}}
+PROFILE = {subaddress.PROFILE_CLAIM: {"email": ADDRESS}}
 AUTH = {program_account.AUTH_CLAIM: {"chatgpt_account_id": ACCOUNT}}
 
 
@@ -57,7 +58,7 @@ def test_the_reference_of_a_login(body: dict[str, Any]) -> None:
         {"email": ADDRESS},
         {"email": ADDRESS, "token": token({program_account.AUTH_CLAIM: "x"})},
         {"email": ADDRESS, "token": token({program_account.AUTH_CLAIM: {}})},
-        {"account_id": ACCOUNT, "token": token({program_account.PROFILE_CLAIM: "x"})},
+        {"account_id": ACCOUNT, "token": token({subaddress.PROFILE_CLAIM: "x"})},
     ],
 )
 def test_a_login_without_an_account_or_an_address_names_none(body: dict[str, Any]) -> None:
@@ -84,9 +85,9 @@ def test_two_members_of_one_account_and_two_accounts_of_one_person_are_different
         "header.e30.signature.more",
         token(["a list"]),
         "header." + base64.urlsafe_b64encode(b"\xff\xfe").decode() + ".signature",
-        "header." + "A" * (program_account.TOKEN_PART_MAX + 1) + ".signature",
+        "header." + "A" * (subaddress.TOKEN_PART_MAX + 1) + ".signature",
     ],
 )
 def test_a_token_that_is_no_readable_jwt_has_no_claims(found: object) -> None:
-    assert program_account.claims(found) is None
-    assert program_account.token_address(found) is None
+    assert subaddress.token_claims(found) is None
+    assert subaddress.token_address(found) is None
