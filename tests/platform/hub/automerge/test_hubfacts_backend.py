@@ -46,7 +46,7 @@ LIFECYCLE = {
     "ignored_workflows": [],
     "required_checks": {NOTICE.path: [NOTICE.name]},
 }
-"""The lifecycle of the trusted `.github/pr-guard.json` of the repository concerned."""
+"""A lifecycle modelled on the trusted `.github/pr-guard.json` of the repository concerned."""
 REQUIRES_NONE = {**LIFECYCLE, "required_workflows": [], "required_checks": {}}
 """The lifecycle once a companion change of that repository took the workflow out of the required ones."""
 GREEN = ("agent/format", "agent/checks", "agent/ci")

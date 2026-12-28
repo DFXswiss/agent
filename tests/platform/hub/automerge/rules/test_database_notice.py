@@ -62,36 +62,31 @@ def full(body: str, result: tuple[bool, bool, tuple[str, ...]], file: dict[str, 
     return (body, [file], None, result)
 
 
-TRANSFER = "src/example/transfer/example-transfer.service.ts"
-TRANSFER_CONTENT = "\n".join(
+SAMPLE = "src/example/sample/sample.service.ts"
+SAMPLE_CONTENT = "\n".join(
     [
-        "import { EntityManager, In, IsNull, Raw } from 'typeorm'",
-        "import { ExampleRequestRepository } from './repositories/example-request.repository'",
+        "import { DataSource, In, Not } from 'typeorm'",
+        "import { SampleRepository } from './sample.repository'",
     ]
 )
-TRANSFER_PATCH = "\n".join(
+SAMPLE_PATCH = "\n".join(
     [
-        "@@ -120,6 +120,7 @@",
-        " import { ExampleLevelException, ExampleRequiredException } from './exceptions/example.exception';",
-        " import { ExampleRecord } from './entities/example-record.entity';",
-        " import { ExampleSourceUnavailableException } from './exceptions/example-source.exception';",
-        "+import { ExampleRecipientException } from './exceptions/example-recipient.exception';",
-        " import { ExampleSnapshot, ExampleCache, ExampleOtherCache } from './example.cache';",
-        " import { ExampleHelperService } from './example-helper.service';",
-        " import { evaluateExample } from './example-filter';",
-        "@@ -2400,4 +2401,4 @@",
-        "     // The recipient must be a known one (looked up by its address; fail closed)",
-        "     if (!(await this.isKnownRecipient(toAddress))) {",
-        "-      throw new BadRequestException('The recipient is not known');",
-        "+      throw new ExampleRecipientException();",
-        "     }",
-        "@@ -2510,5 +2511,5 @@",
-        "     // 7. The recipient must still be a known one (check the stored address again so a",
-        "     // change between the two steps cannot pass). The state stays as it is if this throws.",
-        "     if (!(await this.isKnownRecipient(request.toAddress))) {",
-        "-      throw new BadRequestException('The recipient is not known');",
-        "+      throw new ExampleRecipientException();",
-        "     }",
+        "@@ -3,4 +3,5 @@",
+        " import { Injectable } from '@nestjs/common';",
+        " import { SampleConfig } from './sample.config';",
+        "+import { SampleError } from './sample.error';",
+        " import { formatSample } from './sample.format';",
+        " import { SampleItem } from './sample.item';",
+        "@@ -48,3 +49,3 @@",
+        "   if (!input) {",
+        "-    return undefined;",
+        "+    throw new SampleError();",
+        "   }",
+        "@@ -97,3 +98,3 @@",
+        "   const size = items.length;",
+        "-  const label = 'old';",
+        "+  const label = 'new';",
+        "   return formatSample(label, size);",
     ]
 )
 
@@ -526,15 +521,15 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of the repo
     add(
         "Buffer.from is not database access",
         quiet(
-            "src/integration/example/example-client.ts",
-            added("dest: Buffer.from(exampleKey, 'hex').toString('base64'),"),
+            "src/example/sample/sample-codec.ts",
+            added("const text = Buffer.from(value, 'utf8').toString('hex');"),
         ),
     )
     add(
         "a contract execute is not database access",
         quiet(
-            "src/integration/example/example-contract-client.ts",
-            added("await exampleMessages[0].execute(this.provider);"),
+            "src/example/sample/sample-chain.ts",
+            added("await steps[1].execute(this.signer);"),
         ),
     )
     add(
@@ -601,11 +596,11 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of the repo
     add(
         "an edited relations line inside repo.find is not a migration",
         quiet(
-            "src/example/reports/example-report.service.ts",
-            "@@ -314,7 +314,7 @@\n     // comment\n     // comment\n     // comment\n"
-            "-      relations: { order: true },\n"
-            "+      relations: { order: { item: true } },\n"
-            "     });\n     this.summarize(rows);",
+            "src/example/sample/sample-list.service.ts",
+            "@@ -71,5 +71,5 @@\n       where: { done: false },\n       take: 50,\n"
+            "-      relations: { owner: true },\n"
+            "+      relations: { owner: { team: true } },\n"
+            "     });\n     return found;",
         ),
     )
     add(
@@ -632,14 +627,14 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of the repo
         ("", [plain_content(SERVICE, "import { Repository } from 'typeorm';\nexport class S {}")], None, QUIET),
         ("", [plain_content(SERVICE, "import { getRepository } from 'typeorm';\nexport class S {}")], None, QUIET),
         ("", [plain_content("src/config/config.ts", "import { LoggerOptions } from 'typeorm';")], None, QUIET),
-        ("", [with_content(TRANSFER, TRANSFER_PATCH, TRANSFER_CONTENT)], None, QUIET),
+        ("", [with_content(SAMPLE, SAMPLE_PATCH, SAMPLE_CONTENT)], None, QUIET),
         (
             "",
             [
                 with_content(
-                    TRANSFER,
-                    "\n".join([TRANSFER_PATCH, "@@ -1,0 +1,1 @@", "+import { In } from 'typeorm'"]),
-                    TRANSFER_CONTENT,
+                    SAMPLE,
+                    "\n".join([SAMPLE_PATCH, "@@ -1,0 +1,1 @@", "+import { In } from 'typeorm'"]),
+                    SAMPLE_CONTENT,
                 )
             ],
             None,
@@ -649,9 +644,9 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of the repo
             "",
             [
                 with_content(
-                    TRANSFER,
-                    "\n".join([TRANSFER_PATCH, "@@ -20,0 +20,1 @@", '+      .andWhere("b.status = :s", { s })']),
-                    TRANSFER_CONTENT,
+                    SAMPLE,
+                    "\n".join([SAMPLE_PATCH, "@@ -20,0 +20,1 @@", '+      .andWhere("b.status = :s", { s })']),
+                    SAMPLE_CONTENT,
                 )
             ],
             None,
@@ -668,7 +663,7 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of the repo
                     "\n".join(
                         ["@@ -1,3 +1,3 @@", " import { In } from 'typeorm'", '-const label = "a"', '+const label = "x"']
                     ),
-                    TRANSFER_CONTENT,
+                    SAMPLE_CONTENT,
                 )
             ],
             None,
@@ -679,7 +674,7 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of the repo
             [
                 plain_content(
                     SERVICE,
-                    "import { ExampleRequestRepository } from './repositories/example-request.repository'",
+                    "import { SampleRepository } from './sample.repository'",
                 )
             ],
             None,
