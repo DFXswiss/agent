@@ -49,7 +49,8 @@ Status: Accepted (2026-12-27).
    The base is read by the scan of the branch with the registry of the base, so a finer scan adds no finding of the branch, and a newly registered kind makes the lists that leave it out findings of the branch that registers it.
    A renamed file is compared with its old name.
    In GitHub Actions the checkout is shallow, so the script fetches develop's history there first, without file contents, as `scripts/runner_raises.py` does.
-   Such a fetch may take 60 s; when it takes longer or no merge base can be found, the list alone decides and the output says so.
+   Each git command that may fetch, the comparison of renamed files included, may take 60 s.
+   When one takes longer or fails, or no merge base can be found, the list alone decides and the output names the reason.
    It counts per file and shape and not per function or constant: with names in the key, a pull request of somebody else that moved or renamed a listed place turned develop red without a conflict and without a new difference.
    Fewer places than listed are no failure but a hint with the command that shortens the list (`--shrink`, which never adds a place): two pull requests that are each green would otherwise turn develop red together when one repairs a place the other lists.
    The price is that a new place in a file with a repaired one stays unseen until the list is shortened, and that a new place that replaces another of the same shape is not told apart; the review sees both.
@@ -62,6 +63,7 @@ Status: Accepted (2026-12-27).
    From then on every new exception fails; only a base without the check, where the list begins, is not compared.
 6. **It runs in `make platform-lint`.**
    The light consistency tests have no planned second left (`PLANNED_SECONDS` of `tests/platform/test_light_consistency.py`), and the lint runs beside the type check on every pull request, as the checks of migrations and Markdown do.
+   The platform check `static` of `.agent/ci.json` starts for a change of any folder the script reads (`AREAS`), so also for one of `web/src` or `contracts` alone (`STATIC_PATHS` of `scripts/agent_ci_check.py`).
    A run takes about 12 s on one core, and about twice that when a place stands above the list, because only then the code of the merge base is read.
 7. **The suites run for every kind.**
    A test takes `subscription_kind` through `each_kind` of `tests/platform/kind_cases.py`.

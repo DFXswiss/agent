@@ -19,8 +19,7 @@ from tests.platform.test_subscription_kinds import TOOL
 
 
 def test_the_allow_list_only_shrinks() -> None:
-    base = TOOL.merge_base(TOOL.ROOT)
-    assert base is not None, f"git merge-base {TOOL.BASE_REF} HEAD failed (fetch {TOOL.BASE_REF} first)"
+    base = TOOL.merge_base(TOOL.ROOT)  # without one it raises: fetch `origin/develop` first
     assert TOOL.raised(TOOL.ROOT, base, TOOL.load_allow_list()) == [], (
         "the list allows a new place that treats one subscription kind apart (ADR-3383): "
         "take what differs from the registry"

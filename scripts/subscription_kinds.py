@@ -22,9 +22,10 @@ What is still to be repaired stands in the allow-list `tests/platform/subscripti
 source file with the number of places of each shape. The names of functions and constants do not count, so a move or a
 rename inside a file changes nothing. The check fails on what the branch itself added: more places of a shape in a file
 than its entry allows and also more than the merge base with `origin/develop` has. Above the list alone is a hint, so
-two pull requests that pass one by one never turn develop, or the branch of somebody else, red together. Without a
-merge base the list alone decides, and the output says so. Fewer places than listed are a hint as well. The list only
-shrinks: one that allows more than the list of the merge base fails (`growth`), so nobody lists the place they add.
+two pull requests that pass one by one never turn develop, or the branch of somebody else, red together. When the
+merge base cannot be read the list alone decides, and the output says why. Fewer places than listed are a hint as
+well. The list only shrinks: one that allows more than the list of the merge base fails (`growth`), so nobody lists
+the place they add.
 
 `make platform-lint` runs this script, so it is part of the static checks of every pull request.
 
@@ -61,6 +62,9 @@ TWIN = "web/src/core/subscriptions/kinds.ts"
 ROOTS = ("src/agent_hub", "src/agent_runner", "src/agent_platform", "src/agent_guest", "web/src")
 """The platform's code. The legacy packages (`agent_cli`, `agent_core`) know no subscription record, and
 `agent_doubles` imitates the providers for tests."""
+AREAS = ("contracts", *ROOTS)
+"""Every folder the scan reads. The platform check `static` starts for a change of any of them (`STATIC_PATHS` of
+`scripts/agent_ci_check.py`; `tests/platform/test_agent_ci_check.py` compares the two)."""
 SUFFIXES = frozenset({".py", ".ts", ".tsx", ".json", ".md", ".sql"})
 ALLOW_LIST = "tests/platform/subscription_kinds"
 CHECK = "scripts/subscription_kinds.py"
@@ -69,7 +73,7 @@ SHRINK = "python3 scripts/subscription_kinds.py --shrink"
 BASE_REF = "origin/develop"
 FETCH = ("fetch", "--quiet", "--no-tags")
 FETCH_SECONDS = 60.0
-"""How long a fetch for the merge base may take; after that the allow-list alone decides."""
+"""How long one git command that may fetch for the merge base takes at most; then the allow-list alone decides."""
 OWNERS = {
     "part-a": "choosing, placing and running sessions, and quota",
     "part-b": "personal subscriptions, login, renewal and the shape of the API",
@@ -834,7 +838,7 @@ def read_tree(root: Path) -> dict[str, bytes]:
     """The files of the working tree the scan reads, by their path from the root: the contracts and the code."""
     return {
         path.relative_to(root).as_posix(): path.read_bytes()
-        for area in ("contracts", *ROOTS)
+        for area in AREAS
         for path in sorted((root / area).rglob("*"))
         if path.suffix in SUFFIXES and path.is_file()
     }
@@ -997,37 +1001,47 @@ def write_entry(path: Path, entry: Mapping[str, Any]) -> None:
 # --- the merge base with develop --------------------------------------------------------------------------------------
 
 
-def git(root: Path, *args: str, stdin: bytes | None = None) -> bytes | None:
+def git(root: Path, *args: str) -> bytes | None:
     """The output of a git command in `root`, None when it failed."""
-    done = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, check=False)
+    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=False)
     return done.stdout if done.returncode == 0 else None
 
 
-def fetched(root: Path, *args: str) -> bool:
-    """Whether a fetch in `root` succeeded within `FETCH_SECONDS`. One that takes longer is ended with every process it
-    started, by a signal git still removes its lock files on: a later fetch of the same checkout has to work."""
+class NoBaseError(Exception):
+    """Why the merge base cannot be compared with: the allow-list alone decides then."""
+
+
+def limited(root: Path, what: str, *args: str, stdin: bytes = b"") -> bytes:
+    """The output of a git command in `root` that may fetch, named `what`; NoBaseError when it fails or takes longer
+    than `FETCH_SECONDS`. One that takes longer is ended with every process it started, by a signal git still removes
+    its lock files on: a later fetch of the same checkout has to work."""
     command = ["git", "-C", str(root), *args]
-    with subprocess.Popen(
-        command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
-    ) as running:
+    pipe, silent = subprocess.PIPE, subprocess.DEVNULL
+    with subprocess.Popen(command, stdin=pipe, stdout=pipe, stderr=silent, start_new_session=True) as running:
         try:
-            return running.wait(FETCH_SECONDS) == 0
+            output, _ = running.communicate(stdin, timeout=FETCH_SECONDS)
         except subprocess.TimeoutExpired:
             os.killpg(running.pid, signal.SIGTERM)
-            return False
+            raise NoBaseError(f"{what} took longer than {FETCH_SECONDS:g} s") from None
+    if running.returncode != 0:
+        raise NoBaseError(f"{what} failed")
+    return output
 
 
-def merge_base(root: Path) -> str | None:
-    """The merge base of `origin/develop` and HEAD. In GitHub Actions the checkout is shallow, so develop's history is
-    fetched there without file contents, as `scripts/runner_raises.py --fetch` does; a clone of a person is never
-    turned into a partial one."""
+def merge_base(root: Path) -> str:
+    """The merge base of `origin/develop` and HEAD, NoBaseError without one. In GitHub Actions the checkout is shallow,
+    so develop's history is fetched there without file contents, as `scripts/runner_raises.py --fetch` does; a clone of
+    a person is never turned into a partial one."""
     found = git(root, "merge-base", BASE_REF, "HEAD")
     if found is None and os.environ.get("GITHUB_ACTIONS") == "true":
         shallow = git(root, "rev-parse", "--is-shallow-repository") == b"true\n"
         source = ("origin", f"+refs/heads/develop:refs/remotes/{BASE_REF}")
-        fetched(root, *FETCH, "--filter=blob:none", *(["--unshallow"] if shallow else []), *source)
+        unshallow = ["--unshallow"] if shallow else []
+        limited(root, f"the fetch of {BASE_REF}", *FETCH, "--filter=blob:none", *unshallow, *source)
         found = git(root, "merge-base", BASE_REF, "HEAD")
-    return found.decode().strip() if found else None
+    if not found:
+        raise NoBaseError(f"no merge base with {BASE_REF} found")
+    return found.decode().strip()
 
 
 def blobs(root: Path, commit: str, *areas: str) -> dict[str, str]:
@@ -1037,22 +1051,18 @@ def blobs(root: Path, commit: str, *areas: str) -> dict[str, str]:
     return {name: meta.split()[2] for meta, name in rows if PurePosixPath(name).suffix in SUFFIXES}
 
 
-def read_commit(root: Path, commit: str, *areas: str) -> dict[str, bytes] | None:
+def read_commit(root: Path, commit: str, *areas: str) -> dict[str, bytes]:
     """The files below `areas` in a commit with their contents. A partial clone fetches the contents HEAD does not have
-    in one batch first, never one by one; None when it cannot."""
+    in one batch first, never one by one; NoBaseError when it cannot."""
     wanted = blobs(root, commit, *areas)
     absent = sorted(set(wanted.values()) - set(blobs(root, "HEAD", *areas).values()))
-    complete = True
     if absent and git(root, "config", "--get", "remote.origin.promisor") == b"true\n":
         # names no commit this clone has, or the server leaves the contents out (`scripts/runner_raises.py`)
         fetch = ("-c", "fetch.negotiationAlgorithm=noop", *FETCH, "--no-write-fetch-head", "origin")
-        complete = fetched(root, *fetch, *absent)
+        # without the contents `cat-file` would fetch them one by one, without a limit
+        limited(root, "the fetch of the files of the merge base", *fetch, *absent)
     asked = "".join(f"{blob}\n" for blob in wanted.values()).encode()
-    # without the contents `cat-file` would fetch them one by one, without a limit
-    contents = git(root, "cat-file", "--batch", stdin=asked) if complete else None
-    if contents is None:
-        return None
-    data = io.BytesIO(contents)
+    data = io.BytesIO(limited(root, "reading the files of the merge base", "cat-file", "--batch", stdin=asked))
     found: dict[str, bytes] = {}
     for name in wanted:
         found[name] = data.read(int(data.readline().split()[2]))
@@ -1060,26 +1070,24 @@ def read_commit(root: Path, commit: str, *areas: str) -> dict[str, bytes] | None
     return found
 
 
-def raised(root: Path, base: str, entries: Mapping[str, Mapping[str, Any]]) -> list[str] | None:
+def raised(root: Path, base: str, entries: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """What `entries` allow beyond the allow-list of the commit `base` (`growth`): nothing when `base` has no check yet,
-    None when its list cannot be read."""
+    NoBaseError when its list cannot be read."""
     if not git(root, "ls-tree", base, "--", CHECK):
         return []
     files = read_commit(root, base, ALLOW_LIST)
-    if files is None:
-        return None
     return growth({name: json.loads(data) for name, data in files.items() if name.endswith(".json")}, entries)
 
 
-def base_counts(root: Path, registry: Registry, base: str) -> dict[str, Counter[str]] | None:
+def base_counts(root: Path, registry: Registry, base: str) -> dict[str, Counter[str]]:
     """The places of `base`, the merge base, found by this scan with the registry of the base (`registry` before
     there was one), so a kind the branch registers makes the lists that leave it out its own findings. A renamed file
-    counts under its new name. None when the contents of the base cannot be read."""
-    files = read_commit(root, base, "contracts", *ROOTS)
-    if files is None:
-        return None
+    counts under its new name. NoBaseError when the contents of the base cannot be read."""
+    files = read_commit(root, base, *AREAS)
     counts = counted(scan(registry_of(files[REGISTRY]) if REGISTRY in files else registry, chosen(files)))
-    renamed = git(root, "diff", "--name-status", "-z", "-M", "--diff-filter=R", base, "--", *ROOTS) or b""
+    # in a partial clone git fetches here what it compares and this script does not read, a moved picture for example
+    diff = ("diff", "--name-status", "-z", "-M", "--diff-filter=R", base, "--", *ROOTS)
+    renamed = limited(root, "the comparison of renamed files", *diff)
     parts = renamed.decode().split("\0")  # R<likeness>, old name, new name, ...
     for old, new in zip(parts[1::3], parts[2::3], strict=True):
         counts[new] = counts.get(old, Counter())
@@ -1107,13 +1115,16 @@ def main(argv: Sequence[str], root: Path = ROOT) -> int:
         return 1
     for source, shape, count, there in more(listed(entries), found):
         print(f"hint: {source}: {there} places of the shape {shape}, {count} listed; shorten the list with {SHRINK}")
-    base = merge_base(root)
-    grown = raised(root, base, entries) if base else None
     above = more(found, listed(entries))
-    before = base_counts(root, registry, base) if base and above and grown is not None else None
-    if grown is None or (above and before is None):
-        print(f"no merge base with {BASE_REF} found: compared with the allow-list alone")
-    for problem in grown or ():
+    grown: list[str] = []
+    before = None
+    try:
+        base = merge_base(root)
+        grown = raised(root, base, entries)
+        before = base_counts(root, registry, base) if above else None
+    except NoBaseError as reason:
+        print(f"{reason}: compared with the allow-list alone")
+    for problem in grown:
         print(f"{ALLOW_LIST}: {problem}: a new place is repaired and never listed")
     return 1 if added(above, before, places) or grown else 0
 

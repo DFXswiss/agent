@@ -599,7 +599,14 @@ RULE = "src/agent_hub/rule.py"
 PLACE = "use | kind | claude_subscription"
 CODE = 'def use(kind: str) -> bool:\n    return kind in ("claude_subscription", "claude_subscription")\n'
 HALF = CODE.replace('"claude_subscription")', "kind)")
-BASELESS = "no merge base with origin/develop found: compared with the allow-list alone\n"
+
+
+def alone(reason: str) -> str:
+    return f"{reason}: compared with the allow-list alone\n"
+
+
+BASELESS = alone("no merge base with origin/develop found")
+UNREAD = alone("the fetch of the files of the merge base failed")
 
 
 def entry(root: Path, **found: int) -> Path:
@@ -789,9 +796,9 @@ def test_a_list_whose_base_cannot_be_read_decides_alone(
     clone = tmp_path / "clone"
     git(tmp_path, "clone", "-q", "--depth", "1", "--branch", "change", origin.as_uri(), str(clone))
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    assert TOOL.merge_base(clone) is not None
+    assert TOOL.merge_base(clone)
     git(clone, "remote", "set-url", "origin", (tmp_path / "gone").as_uri())
-    assert check(clone, capsys) == (0, BASELESS)
+    assert check(clone, capsys) == (0, UNREAD)
     git(clone, "remote", "set-url", "origin", origin.as_uri())
     assert check(clone, capsys) == (1, grown(f"{RULE}: kind 2, 1") + grown("all files: kind 2, 1"))
 
@@ -853,16 +860,21 @@ def test_a_shallow_checkout_fetches_the_base_only_in_ci(
     code, output = check(clone, capsys)
     assert (code, output.startswith(BASELESS)) == (1, True)
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    assert TOOL.merge_base(clone) is not None
-    # the history came without file contents: they are fetched next, and without them there is no base to compare with
-    git(clone, "remote", "set-url", "origin", (tmp_path / "gone").as_uri())
+    gone = (tmp_path / "gone").as_uri()
+    git(clone, "remote", "set-url", "origin", gone)
     code, output = check(clone, capsys)
-    assert (code, output.startswith(BASELESS)) == (1, True)
+    assert (code, output.startswith(alone("the fetch of origin/develop failed"))) == (1, True)
+    git(clone, "remote", "set-url", "origin", origin.as_uri())
+    assert TOOL.merge_base(clone)
+    # the history came without file contents: they are fetched next, and without them there is no base to compare with
+    git(clone, "remote", "set-url", "origin", gone)
+    code, output = check(clone, capsys)
+    assert (code, output.startswith(UNREAD)) == (1, True)
     git(clone, "remote", "set-url", "origin", origin.as_uri())
     assert check(clone, capsys) == (0, f"hint: {figures(RULE, 2, 0, 2)}{INHERITED}")
     # a complete history that knows no develop is fetched as well
     git(clone, "update-ref", "-d", "refs/remotes/origin/develop")
-    assert TOOL.merge_base(clone) is not None
+    assert TOOL.merge_base(clone)
 
 
 def test_a_fetch_that_takes_too_long_leaves_the_list_alone_to_decide(
@@ -880,9 +892,36 @@ def test_a_fetch_that_takes_too_long_leaves_the_list_alone_to_decide(
         patch.setattr(TOOL, "FETCH_SECONDS", 0.2)
         started = time.monotonic()
         code, output = check(clone, capsys)
-        assert (code, output.startswith(BASELESS)) == (1, True)
+        assert (code, output.startswith(alone("the fetch of origin/develop took longer than 0.2 s"))) == (1, True)
         assert time.monotonic() - started < 10
     # the ended fetch left no lock behind, so the next one works
+    git(clone, "config", "--unset", "remote.origin.uploadpack")
+    assert check(clone, capsys) == (0, f"hint: {figures(RULE, 2, 0, 2)}{INHERITED}")
+
+
+def test_a_comparison_of_renamed_files_that_takes_too_long_is_ended(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The picture is no file this script reads, so its old contents are absent until git compares it with the new."""
+    lines = [f"<path d='M{line} 0' />\n" for line in range(40)]
+    old, new = "web/src/old.svg", "web/src/new.svg"
+    origin = develop(tmp_path / "origin", {RULE: CODE, old: "".join(lines)})
+    git(origin, "config", "uploadpack.allowFilter", "true")
+    git(origin, "checkout", "-q", "-b", "change")
+    git(origin, "mv", old, new)
+    write(origin, {new: "".join(lines[1:])})
+    commit(origin)
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", "--filter=blob:none", "--branch", "change", origin.as_uri(), str(clone))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    git(clone, "config", "remote.origin.uploadpack", "sleep 30; git-upload-pack")
+    with monkeypatch.context() as patch:
+        patch.setattr(TOOL, "FETCH_SECONDS", 0.5)
+        started = time.monotonic()
+        code, output = check(clone, capsys)
+        reason = alone("the comparison of renamed files took longer than 0.5 s")
+        assert (code, output.startswith(reason)) == (1, True)
+        assert time.monotonic() - started < 10
     git(clone, "config", "--unset", "remote.origin.uploadpack")
     assert check(clone, capsys) == (0, f"hint: {figures(RULE, 2, 0, 2)}{INHERITED}")
 
