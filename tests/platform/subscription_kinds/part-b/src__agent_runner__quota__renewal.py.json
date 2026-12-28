@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/quota/renewal.py",
+  "why": "The renewal of one kind has steps and a store of its own.",
+  "found": {
+    "alias": 6
+  }
+}

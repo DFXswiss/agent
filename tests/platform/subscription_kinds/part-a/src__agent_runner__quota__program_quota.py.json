@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/quota/program_quota.py",
+  "why": "The quota of one kind is measured by a module of its own.",
+  "found": {
+    "alias": 7
+  }
+}

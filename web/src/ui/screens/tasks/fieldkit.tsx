@@ -530,6 +530,12 @@ const LABEL_COLOR: Readonly<Record<string, string>> = {
 export const labelClass = (label: Label | undefined): string =>
   `rounded border px-2 text-xs ${LABEL_COLOR[label?.color ?? 'gray']}`;
 
+/** What a label is called where a task carries it: its name, "archived" said, or "Label" when no profile names it. */
+export function labelText(t: T, label: Label | undefined): string {
+  if (label === undefined) return t('ticketing.label.unknown');
+  return label.archived ? t('ticketing.label.archived', { name: label.name }) : label.name;
+}
+
 /** The labels of label IDs in words, one after the other (an unknown label as "Label", an archived one marked): the
  *  DFX Work design shows no chips (06-web.md section 12.3a); a label's colour is shown where it is chosen. */
 export function LabelChips({
@@ -555,11 +561,7 @@ export function LabelChips({
             data-testid={`${testId}.chip`}
             data-label={id}
           >
-            {label === undefined
-              ? t('ticketing.label.unknown')
-              : label.archived
-                ? t('ticketing.label.archived', { name: label.name })
-                : label.name}
+            {labelText(t, label)}
           </span>
         );
       })}

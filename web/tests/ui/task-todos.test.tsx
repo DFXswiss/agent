@@ -203,27 +203,40 @@ describe('the list', () => {
     expect(read).toContain(`task=${TASK}`);
   });
 
-  it('shows ten rows of a list the hub answered whole, and "Show all" with its number to the full list', async () => {
+  it('reads and shows ten rows, and "Show all" with the number of the hub to the full list', async () => {
     const t = await taskWorld();
     const id = (n: number) => `0190f000-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`;
-    t.client.on(TODOS, () =>
-      todosAnswer(
-        Array.from({ length: 12 }, (_, n) => todoRow(id(n), n + 1)),
-        12,
-      ),
-    );
+    const ten = Array.from({ length: 10 }, (_, n) => todoRow(id(n), n + 1));
+    t.client.on(TODOS, () => ({ ...todosAnswer(ten, 12, 10), total: 12 }));
     feature(t, true);
     show(t);
     await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(10));
     const all = screen.getByTestId('todos.overview.show-all');
     expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/todos`);
     expect(all).toHaveTextContent('12');
-    expect(screen.queryByTestId('todos.overview.remainder')).toBeNull();
-    // nothing loads by itself: the first page only
-    expect(t.client.of(TODOS)).toHaveLength(1);
+    // nothing loads by itself: the first ten only
+    expect(t.client.of(TODOS).map((call) => call.target)).toEqual([`/v1/tasks/${TASK}/todos?limit=10`]);
   });
 
-  it('leads to the full list while the hub has a further page, without a number of the loaded rows', async () => {
+  it('counts a to-do added after the tenth by its position', async () => {
+    const t = await taskWorld();
+    const id = (n: number) => `0190f000-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`;
+    const ten = Array.from({ length: 10 }, (_, n) => todoRow(id(n), n + 1));
+    t.client.on(TODOS, () => ({ ...todosAnswer(ten, 10), total: 10 }));
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.wg, scope_seq: 900 }] }));
+    t.client.on(`POST /v1/tasks/${TASK}/todos`, (body) =>
+      writtenAnswer(todoRow((body as { todo_id: string }).todo_id, 11, { created_by: t.me.id }), 11),
+    );
+    feature(t, true);
+    show(t);
+    fireEvent.change(await screen.findByTestId('todos.add.text'), { target: { value: 'One more' } });
+    expect(screen.queryByTestId('todos.overview.show-all')).toBeNull();
+    fireEvent.click(screen.getByTestId('todos.add.submit'));
+    expect(await screen.findByTestId('todos.overview.show-all')).toHaveTextContent('Show all 11');
+    expect(screen.getAllByTestId('todos.row')).toHaveLength(10);
+  });
+
+  it('leads to the full list of a hub that names no number, without a number of the loaded rows', async () => {
     const t = await taskWorld();
     const id = (n: number) => `0190f000-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`;
     t.client.on(TODOS, () =>
@@ -236,11 +249,9 @@ describe('the list', () => {
     feature(t, true);
     show(t);
     await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(3));
-    const rest = screen.getByTestId('todos.overview.remainder');
+    const rest = screen.getByTestId('todos.overview.show-all');
     expect(rest).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/todos`);
-    expect(rest).toHaveTextContent('Show all to-dos');
-    expect(screen.queryByTestId('todos.overview.show-all')).toBeNull();
-    expect(t.client.of(TODOS).map((call) => call.target)).toEqual([`/v1/tasks/${TASK}/todos`]);
+    expect(rest).toHaveTextContent(/^Show all$/);
   });
 
   it('says a failed read with "Read again"', async () => {

@@ -38,6 +38,10 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
    - The entry of a pull request closed or merged without a run becomes `error` 10 minutes after its end ("ended without a run of the light checks").
      A run that reaches the mirror later, within a day after that end, still takes its place, also where only some workflows had none (#3643).
      One on a head pushed over stays as it is, since the page shows only the newest head's entries.
+   - Amended on 2026-12-28 (#3667): the entry of a head whose pull request ended or moved on judges its runs as while it was open.
+     So a run that a start of another head sent there is left out then as well (decision 5), and a failed write of the last head is tried again for a day after the end.
+     An entry that links such a run ends with "ended without a run of the light checks".
+     The entries that still wait are read apart from those that ended without a run, and a scan longer than one pass goes on in the next one, so many of the latter never keep a waiting one from its end (`cistatus._past_heads`).
    Amended on 2026-12-27 on the owner's decision (#3276): a head without a clean Review 1, or with a conflict, gets no entry while its own task works on it or the hub still reads or judges it.
    An entry comes only when it waits for something else, read from the state the coordinator keeps of exactly this head:
    - "Review 1 ordered at HH:MM UTC" and "Review 1 runs since HH:MM UTC", or "Review 1 runs" for a review the task started itself;
