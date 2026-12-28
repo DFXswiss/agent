@@ -140,6 +140,36 @@ def test_the_weighed_disk_is_the_least_room_a_start_fits(figures: dict[str, int]
     assert held.TEXTS["disk"] in waiting["message"]
 
 
+@pytest.mark.parametrize(
+    ("base", "cpus", "clone", "fewer"),
+    [(0, 12, 180, True), (100, 12, 180, True), (100, 2, 100, False), (180, 12, 180, False), (100, 1, 100, False)],
+)
+def test_a_size_the_device_can_never_hold_is_named_whole(base: int, cpus: int, clone: int, fewer: bool) -> None:
+    """Review 1 of #4129: a device with 200 GiB free gives one VM at most 60 GiB, and a start that waited for another
+    device was refused "for 16 GiB of disk" for want of room, without the advice that helps. It names the whole disk of
+    the clone and that bound, and advises fewer cores where a smaller size needs less than this one."""
+    free = {disk.CONTAINER_FREE: diskroom.reserve_mib() + 200 * GIB, disk.BASE: base * GIB, disk.MAX: 60 * GIB}
+    source, need = Capacity.of({**ROOM, **free}), disk.need_mib(cpus, "M6")
+    assert disk.judge(source, need) == disk.NEVER
+    refused = starts.waited(
+        60 * GIB, need, cpus, starts.BACKSTOP, starts.DISK, source=source, bound="the device of its session"
+    )["message"]
+    assert f" s for {clone} GiB of disk on the device of its session" in refused
+    assert "and that device gives one VM at most 60 GiB. " in refused
+    assert ("sk for fewer cores" in refused) is fewer
+    waiting = held.held_back("disk", source, cpus=cpus, memory_mib=2048, disk_mib=need)
+    assert waiting["disk"] == {"need_mib": clone * GIB, "free_mib": 200 * GIB}
+    assert held.NEVER_HERE in waiting["message"]
+
+
+def test_a_legacy_device_whose_clone_base_is_the_size_advises_no_smaller_one() -> None:
+    """Review 1 of #4129: every size needs the 30 GiB of the clone base there, so fewer cores do not help."""
+    source = Capacity.of({**ROOM, disk.ROOM: 0, disk.BASE: 30 * GIB})
+    refused = starts.waited(None, 30 * GIB, 2, starts.BACKSTOP, starts.DISK, source=source)
+    assert " s for 30 GiB of disk" in refused["message"]
+    assert "fewer cores" not in refused["message"]
+
+
 def test_need_follows_the_class_table() -> None:
     assert [disk.need_mib(cpus, "M6") for cpus in (1, 2, 8)] == [15 * GIB, 30 * GIB, 120 * GIB]
 
