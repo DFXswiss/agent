@@ -361,7 +361,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "login_target"): (
         "Name one login: `--id <subscription_id>` starts one, `--request <request_id>` follows one that runs (with "
-        "`--code` the code of a Claude login on stdin)."
+        "`--code` the code of a Claude subscription's login on stdin)."
     ),
     ("invalid_argument", "login_code"): (
         "This login takes no code from here: its user enters the code it shows at its address, and it ends by itself. "
