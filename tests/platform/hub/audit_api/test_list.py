@@ -313,10 +313,11 @@ def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psyco
                     org, member, filters={"action": HISTORY, "target": HISTORY, **extra}, window=window
                 )
                 with watch.hub.pool.connection() as connection:
-                    lines = connection.execute(f"EXPLAIN {statement}", params).fetchall()
+                    lines = connection.execute(f"EXPLAIN (ANALYZE) {statement}", params).fetchall()
                 read = "\n".join(str(line[0]) for line in lines)
                 assert "Index Only Scan using audit_merge_history on audit" in read, read
                 assert read.count(" on audit") == read.count("Index Only Scan using audit_merge_history") == 2, read
+                assert re.findall(r"Heap Fetches: (\d+)", read) == ["0", "0"], read  # as run, not only as planned
 
 
 def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:
