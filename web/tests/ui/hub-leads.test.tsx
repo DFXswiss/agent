@@ -43,7 +43,7 @@ describe('the card “Hub leads pull requests”', () => {
     await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/hub-leads`).length).toBeGreaterThan(0));
     answer(NEVER);
     expect(await screen.findByTestId('wg-settings.hub-leads.state')).toHaveTextContent(
-      'Off: the hub switches the working mode coordinator on for no task.',
+      'Off: the hub switches the working mode “Coordinator” on for no task.',
     );
     expect(state()).toHaveAttribute('data-enabled', 'false');
     expect(state()).not.toHaveTextContent('since');

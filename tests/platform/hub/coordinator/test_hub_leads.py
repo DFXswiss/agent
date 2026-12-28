@@ -8,18 +8,25 @@ from __future__ import annotations
 
 import secrets
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.coordinator import enrol, hubleads, store
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.modes import catalog
+from agent_hub.modes import choice as mode_choice
+from agent_hub.modes import store as mode_store
+from agent_hub.modes.catalog import Mode
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.coordinator.support import lead
-from tests.platform.hub.coordinator.test_coordinator import _now, _on, _pull, _session, _state, _sweep
+from tests.platform.hub.coordinator.test_coordinator import NUMBER, _now, _on, _pull, _session, _state, _sweep
 from tests.platform.hub.kept import history
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -161,14 +168,40 @@ def test_a_session_reads_it_and_only_the_hosted_orchestrator_sets_it(ops: Ops) -
 # ------------------------------------------------------------------------------------------------- the readers
 
 
+def _pulled(ops: Ops, task: str, name: str) -> None:
+    """The task's open pull request `NUMBER` in a listed repository `name` of its own, linked by its title: `_tied`
+    names one repository for every task, and a second task of a test with the same pull request would be no other."""
+    repo = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
+        repo,
+        ops.desk.org,
+        name,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, 'title', now())",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        task,
+    )
+    _pull(ops, task, repo=repo)
+
+
 def test_the_hub_enrols_only_the_tasks_of_a_workgroup_that_leads(ops: Ops) -> None:
     """One pass, one workgroup on and one off: only the task of the one on gets the mode. Switched off, the hub enrols
     no further task, and the mode it switched on stays."""
     led, _led_session = ops.session()
     _pull(ops, led)
     left, _left_session = ops.session()
-    _pull(ops, left)
-    other = new_id()
+    _pulled(ops, left, "invented-org/invented-left")
+    other = new_id()  # a second workgroup of the organization
+    ops.desk.execute(
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", other, ops.desk.org
+    )
     ops.desk.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", other, left)
     assert (_wanted(ops), _enrol(ops)) == ([], 0)  # no workgroup leads: the default
     lead(ops.desk)
@@ -181,10 +214,32 @@ def test_the_hub_enrols_only_the_tasks_of_a_workgroup_that_leads(ops: Ops) -> No
     lead(ops.desk, wg=other, enabled=False)
     lead(ops.desk, enabled=False)
     later, _later_session = ops.session()
-    _pull(ops, later)
+    _pulled(ops, later, "invented-org/invented-later")
     assert (_wanted(ops), _enrol(ops)) == ([], 0)
     assert _modes(ops, led) == [("coordinator", "on", "hub")]  # a mode the hub switched on stays on
     assert _modes(ops, later) == []
+
+
+def test_a_task_held_or_no_longer_wanted_is_left_for_the_next_pass(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`enrol._switch_on` reads the task again under its row: a task no longer wanted, a switch that changes nothing (no
+    announcement) and a row another transaction holds (`LockNotAvailable`) switch nothing on, and the next pass does."""
+    hub = ops.hub.app.state.hub
+    context = SimpleNamespace(pool=ops.hub.pool, clock=hub.clock, config=hub.config)
+    mode = cast(Mode, catalog.find(store.MODE, False))
+    task, _session_id = ops.session()
+    _pull(ops, task)
+    assert enrol._switch_on(context, UUID(task), mode, Effects()) is False  # the workgroup leads no pull request
+    lead(ops.desk)
+    with monkeypatch.context() as patched:
+        patched.setattr(mode_store, "switch_on", lambda *_args, **_options: (None, False))
+        patched.setattr(mode_choice, "announce", lambda *_args: pytest.fail("announced without a change"))
+        assert enrol._switch_on(context, UUID(task), mode, Effects()) is False
+    with transaction(ops.hub.pool) as holder:
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (UUID(task),))
+        assert _enrol(ops) == 0  # held: left for the next pass
+    assert _modes(ops, task) == []
+    assert _enrol(ops) == 1
+    assert _modes(ops, task) == [("coordinator", "on", "hub")]
 
 
 def test_a_decision_reads_the_setting_of_the_task_s_workgroup_once(ops: Ops) -> None:
