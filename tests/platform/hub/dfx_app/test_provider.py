@@ -55,6 +55,7 @@ from tests.platform.hub.dfx_app.support import (
     other_org,
     provider,
 )
+from tests.platform.hub.measured import measured
 
 
 @pytest.fixture(scope="module")
@@ -741,7 +742,8 @@ def test_ready_never_waits_for_a_request_to_github(github: GitHub, key: rsa.RSAP
         assert entered.wait(10)
         started = time.perf_counter()
         assert (made.ready(), made.paused()) == (True, False)
-        print(f"ready and paused beside a hanging {hangs}: {(time.perf_counter() - started) * 1000:.2f} ms")
+        # the row `WORK dfx_app.ready_paused` of the response times judges it
+        measured("dfx_app.ready_paused", time.perf_counter() - started, f"beside a hanging {hangs}")
         assert thread.is_alive()  # the answer came while the call still hangs, so it waited for no lock of it
     finally:
         release.set()

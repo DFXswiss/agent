@@ -948,7 +948,8 @@ export function AuditView({
       {/* no number beside the card's title: the log is read in pages (rule E-58) */}
       <Card {...(admin && { tools: <VerifyButton org={org} /> })} testId="audit.log">
         {admin && <VerifyResultBlock org={org} />}
-        {rows.length === 0 && !loading && (
+        {/* a page without a row may name a next one (03-api.md, `GET /v1/orgs/{org}/audit`): the list is not empty then */}
+        {rows.length === 0 && !loading && view.next === null && (
           <p className="px-4 pb-4 text-sm text-gray-600" data-testid="audit.empty">
             {t('audit.empty')}
           </p>

@@ -453,6 +453,28 @@ describe('calls', () => {
     expect(onlyHub(client)).toBe(true);
   });
 
+  it('reads on after a page without a transition that names a next one, up to the end', async () => {
+    const client = new FakeClient();
+    const path = `GET /v1/orgs/${ORG}/audit`;
+    const asked = { id: ID, created_at: TIME };
+    let last: Record<string, unknown> = { rows: [auditRow(ID, {})], next_before: 'p3', total: null };
+    client.on(path, (_body, target) => {
+      const before = new URL(target, 'https://hub.test').searchParams.get('before');
+      if (before === null) return { rows: [], next_before: 'p1', total: 1 };
+      return before === 'p1' ? { rows: [auditRow(PERSON, {})], next_before: 'p2', total: null } : last;
+    });
+    // the number is the first page's
+    const history = await loadHistory(context(client), ORG, WG, asked, 10);
+    expect(history.kind === 'events' && [history.events.length, history.next, history.total]).toEqual([1, 'p3', 1]);
+    expect(client.of(path)).toHaveLength(3);
+    last = { rows: [], next_before: null, total: null };
+    const none = { kind: 'events', events: [], next: null };
+    expect(await loadHistory(context(client), ORG, WG, asked, 10)).toMatchObject(none);
+    // a hub that names a page twice ends the read as a failure, never as "no transition"
+    last = { rows: [], next_before: 'p1', total: null };
+    await expect(loadHistory(context(client), ORG, WG, asked, 10)).rejects.toThrow('unavailable');
+  });
+
   it('reads a page of the grants of a state, and whether a person holds one that fits', async () => {
     const client = new FakeClient();
     const path = `GET /v1/workgroups/${WG}/merge-grants`;

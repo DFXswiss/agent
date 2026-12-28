@@ -30,7 +30,8 @@ check `heavy test rows` of the repository judges the time and the form of the re
 - The verdict is no light check: what the light checks alone say is kept beside it (`LIGHT_KEY`), so their start after
   a clean Review 1 and their state never follow from it (`agent_hub.prflow.facts`, ADR-3478).
 - The rows and reasons (`refused`) stand in the entry `agent/light-checks` of the pull request
-  (`agent_hub.prflow.cistatus`) and in the notice to its task (`agent_hub.openpulls.store`, "Refused rows").
+  (`agent_hub.prflow.cistatus`), in the notice to its task (`agent_hub.openpulls.store`, "Refused rows") and, in the
+  working mode `coordinator`, in the job `fix_checks` (`agent_hub.coordinator.machine`), both in the words of `told`.
 
 A list of changed files that did not read, or may be cut, judges nothing here: the fact `protected` holds such a head.
 No rule of a release branch asks for a repair (`mergerules.put`), so a release is never judged: it carries what its
@@ -42,10 +43,12 @@ facts are built again, at the latest after `hubfacts.REBUILD_S`.
 
 from __future__ import annotations
 
+import json
 from collections import OrderedDict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
+from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -72,6 +75,17 @@ UNNAMED, TOO_FAR, CLOSED, OWN, UNREAD = REASONS = (
     "ignore_own_task",
     "ignore_unread",
 )
+MEANS = {
+    UNNAMED: "its entry names no task that repairs it",
+    TOO_FAR: "its time lies too far ahead",
+    CLOSED: "the task its entry names is closed or does not exist",
+    OWN: "its entry names a task of this pull request itself",
+}
+"""What each reason of a refused row says (`told`)."""
+REFUSED_ROWS = 10
+"""The most refused rows a notice or a job names."""
+ROW_MAX = 120
+"""The most characters of a row's name in a notice or a job."""
 LIGHT_KEY = "light"
 """Beside `KEY`: `red` and `checks` of the light checks alone, as the build had them before the verdict."""
 KEPT = f"'{check_details.KEY}' -> '{KEY}'"
@@ -280,6 +294,40 @@ def refused(found: object) -> tuple[tuple[str, str], ...]:
         return ()
     pairs = (tuple(one) for one in found if isinstance(one, Sequence) and not isinstance(one, str) and len(one) == 2)
     return tuple((str(name), str(reason)) for name, reason in pairs if reason in REASONS and reason != UNREAD)
+
+
+def shown(row: str) -> str:
+    """The name of a refused row as the hub's texts show it: one line of printable characters, since it comes from the
+    pull request."""
+    return "".join(char if char.isprintable() else " " for char in row)
+
+
+def told(rows: Sequence[tuple[str, str]]) -> str:
+    """What the hub tells a session of the refused rows (`refused`), in the notice to its task and in the coordinator's
+    job: at most `REFUSED_ROWS` rows, each quoted and cut (`ROW_MAX`) with its reason, the number of the rest and the
+    repair; empty without a row."""
+    if not rows:
+        return ""
+    lines = "".join(
+        f"- {json.dumps(shown(row)[:ROW_MAX], ensure_ascii=False)}: {reason} ({MEANS[reason]})\n"
+        for row, reason in rows[:REFUSED_ROWS]
+    )
+    more = f"- and {len(rows) - REFUSED_ROWS} more\n" if len(rows) > REFUSED_ROWS else ""
+    return (
+        "The hub refuses these rows of the list of test runs that this pull request ignores, so nothing merges it,"
+        " although no check on GitHub is red for them (ADR-3374):\n"
+        f"{lines}{more}"
+        "Repair their entries now instead of waiting: name another open task that repairs the row (`task.capture`"
+        " assigns the repair), or take the ignored time back, through the script of the list as the repository's rules"
+        " say. Only a task that `task.capture` assigned to the row may be this pull request's own. A commit that"
+        " changes only these CSV files keeps the reviews of the head.\n"
+    )
+
+
+def marks(rows: Sequence[tuple[str, str]]) -> list[str]:
+    """A mark for each refused row with its reason (`refused`), by which the guard of open pull requests knows what an
+    earlier order had (`hub.core_pull_order.refused`): the same row refused for another reason has another one."""
+    return sorted({sha256(f"{reason} {row}".encode()).hexdigest()[:32] for row, reason in rows})
 
 
 def judged(built: Built) -> bool:

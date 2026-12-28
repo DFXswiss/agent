@@ -301,6 +301,15 @@ def test_release_gate_reads_every_page_of_the_rules() -> None:
     assert _run(inputs.release_gate(cut, REPO, "main", HEAD)) is None
 
 
+def test_a_repository_whose_plan_knows_no_rules_requires_no_check() -> None:
+    """A private repository on GitHub Free (#3801); the gate of the organization's setting holds all the same."""
+    message = "Upgrade to GitHub Pro or make this repository public to enable this feature."
+    read = FakeRead(_answers(rules=GitHubAppError("forbidden", 403, message=message)))
+    assert _gate(read, ()) == "none"
+    assert _gate(read) == "missing"
+    assert _gate(FakeRead(_answers(rules=GitHubAppError("forbidden", 403)))) is None
+
+
 def test_release_gate_raises_a_holding_failure() -> None:
     read = FakeRead(_answers(rules=GitHubAppError("rate_limited", 403)))
     with pytest.raises(GitHubAppError) as raised:

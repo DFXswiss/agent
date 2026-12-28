@@ -48,6 +48,8 @@ class Hub:
         """When the last text of a head that was claimed had been recorded."""
         self.newest: dict[int, str] = {}
         self.entries: dict[int, Entry] = {}
+        self.noted: dict[int, tuple[Any, ...]] = {}
+        """The tries, the next time and the failure stored of a head (`cistatus._FAILED`)."""
         self.sent: list[tuple[datetime, str, int]] = []
         self.limited = False
         self.made = 0
@@ -63,14 +65,17 @@ class Hub:
             self.newest[number] = key
         return key
 
-    def entry(self, number: int = 7) -> None:
-        self.entries[number] = Entry("pending", f"text {self.made}", "https://hub.invented.example")
+    def entry(self, number: int = 7, state: str = "pending", run: int | None = None) -> None:
+        self.entries[number] = Entry(state, f"text {self.made}", "https://hub.invented.example", run)
 
     # the database of `prflow.live` and `prflow.dispatch`
 
     def execute(self, statement: str, params: Any = None) -> Answer:
         if statement == live._RUN:
             self._ran(params[2], params[3])
+            return Answer()
+        if statement == cistatus._FAILED:
+            self.noted[params[3]] = params[5:]
             return Answer()
         if statement in (live._PENDING, dispatch._PENDING):
             start, at, ident, *kinds, limit = params
@@ -151,8 +156,12 @@ class Hub:
         return dispatch.run_pass(self, self.now, self, UNASKED, pace=self.pace, clock=lambda: self.now)
 
     def heads(self, *_args: Any) -> list[tuple[Head, list[Any]]]:
-        names = sorted(self.entries)
-        return [(Head(ORG, REPO_ID, n, REPO, f"{n:040x}", (), (7, "x"), None, 0, None), []) for n in names]
+        return [(self.head(number), []) for number in sorted(self.entries)]
+
+    def head(self, number: int) -> Head:
+        tries, next_at, failure = self.noted.get(number, (0, None, None))
+        sha, noted = f"{number:040x}", failure is not None
+        return Head(ORG, REPO_ID, number, REPO, sha, (), (7, "x"), None, tries, next_at, noted=noted)
 
     def most(self, within: timedelta) -> int:
         """The most requests sent within any such time."""
@@ -179,6 +188,7 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Hub:
     monkeypatch.setattr(dispatch, "RESUME", [None])
     monkeypatch.setattr(cistatus, "_read", made.heads)
     monkeypatch.setattr(cistatus, "_keep", lambda *_: None)
+    monkeypatch.setattr(cistatus, "_DUE", {})
     monkeypatch.setattr(cistatus, "desired", lambda head, *_: made.entries[head.number])
     return made
 
@@ -265,6 +275,102 @@ def test_a_rate_limit_holds_both_jobs_and_no_start(hub: Hub, first: str) -> None
     hub.now += timedelta(seconds=1)
     assert hub.run_status() == {"done": 1}
     assert hub.run_live()["done"] >= 1
+
+
+@pytest.mark.parametrize("ends", [(60, 45), (45, 60), (60, 60)])
+def test_of_two_holds_the_later_end_stays_and_both_are_set_under_the_lock(ends: tuple[int, int]) -> None:
+    pace = live.Pace()
+    held: list[datetime | None] = []
+
+    class Lock:
+        def __enter__(self) -> None:
+            held.append(pace._until)
+
+        def __exit__(self, *_: object) -> None:
+            held.append(pace._until)
+
+    pace._lock = Lock()  # type: ignore[assignment]
+    for seconds in ends:
+        pace.hold(BEGIN + timedelta(seconds=seconds))
+    first, latest = (BEGIN + timedelta(seconds=seconds) for seconds in (ends[0], max(ends)))
+    assert held == [None, first, first, latest]
+    assert not pace.room(latest - timedelta(seconds=1))
+    assert pace.room(latest)
+
+
+def test_a_rate_limited_entry_and_those_behind_it_are_noted_before_the_pass_ends(hub: Hub) -> None:
+    """Red before: nothing was stored, so a head whose pull request then ended was never found again."""
+    hub.entry(7, "success", 901)
+    hub.entry(8)
+    hub.limited = True
+    assert hub.run_status() == {RATE_LIMITED: 1}
+    assert hub.noted == {7: (0, None, RATE_LIMITED), 8: (0, None, cistatus.LATER)}
+    hub.limited = False
+    hub.noted[8] = (3, BEGIN, "held:unreachable")  # the head's own failure stays as it is
+    assert hub.run_status() == {"later": 2}
+    assert hub.noted == {7: (0, None, RATE_LIMITED), 8: (3, BEGIN, "held:unreachable")}
+    hub.now += live.HOLD
+    assert hub.run_status() == {"done": 2}
+
+
+def test_the_results_go_first_then_the_runs_then_the_waits_and_of_each_the_one_due_longest(hub: Hub) -> None:
+    """Red before: within the runs and the waits the lower number always went first."""
+    hub.pace.hold(BEGIN + timedelta(minutes=5))
+
+    def passed(*due: tuple[int, str, int | None]) -> dict[str, int]:
+        for number, state, run in due:
+            hub.entry(number, state, run)
+        hub.now += timedelta(seconds=15)
+        return hub.run_status()
+
+    passed((9, "pending", None), (8, "pending", 908))
+    passed((6, "pending", 906), (5, "failure", 905), (4, "error", None))
+    passed((3, "success", 903), (2, "pending", 902), (1, "pending", None))
+    # what a head shows may change while it waits: it stays due since the same pass
+    assert passed((8, "success", 908)) == {"later": 8}
+    assert len(cistatus._DUE) == 8
+    del hub.entries[6]
+    passed()
+    assert (REPO_ID, f"{6:040x}") not in cistatus._DUE  # due no more, so forgotten
+    passed((6, "pending", 906))
+    hub.now += timedelta(minutes=5)
+    assert hub.run_status() == {"done": 8}
+    assert [number for _, _, number in hub.sent] == [8, 5, 3, 2, 6, 9, 4, 1]
+    assert cistatus._DUE == {}
+
+
+@pytest.mark.parametrize("an_hour", [90, 120])
+def test_in_a_busy_hour_every_result_is_prompt_whatever_its_number(hub: Hub, an_hour: int) -> None:
+    """Heads with the five entries of a usual one within 15 minutes - Review 1 ordered, Review 1 runs, the start is due,
+    the checks run, they ended -, more than the budget sends, beside the explanations that take what is left. In the
+    order of the numbers alone a result waited until the load ended."""
+    waits, run = ("pending", None), ("pending", 901)
+    steps = ((0, *waits), (60, *waits), (420, *waits), (480, *run), (900, "success", 901))
+    since: dict[int, datetime] = {}
+    every, longest = 3600 // an_hour, 0
+    for second in range(0, 4 * 3600, 5):
+        hub.now = BEGIN + timedelta(seconds=second)
+        for after, state, ident in steps:
+            made, rest = divmod(second - after, every)
+            if rest < 5 and 0 <= made < 3 * an_hour:
+                number = made * 37 % (3 * an_hour) + 1  # the order of the numbers is not that of the heads
+                hub.entry(number, state, ident)
+                if state == "success":
+                    since[number] = hub.now
+        if second % 30 == 10:
+            hub.intent("status", 5000 + second)
+            hub.run_live()
+        if second % 15 == 0:
+            before = len(hub.sent)
+            left = {number for number, entry in hub.entries.items() if entry.state == "success"}
+            hub.run_status()
+            for at, _, number in hub.sent[before:]:
+                if number in left:
+                    longest = max(longest, int((at - since.pop(number)).total_seconds()))
+    print(f"{an_hour} heads an hour: the longest wait of a result {longest} s")
+    assert hub.entries == {}
+    assert since == {}
+    assert longest <= 60
 
 
 def test_every_job_takes_the_one_budget_of_the_process(monkeypatch: pytest.MonkeyPatch) -> None:

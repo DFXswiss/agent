@@ -17,9 +17,10 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   only narrow it. Each `Release` names its `kind`, and every caller names the `kinds` it takes: a list shows both
   programs (`KINDS`), a reader that gives a record to a session asks for the kind of that session's program alone, so no
   release ever reaches a session of the other one. A subscription of the second program an organization owns serves
-  that organization from the moment it is the organization's: the database writes its mirror (the trigger
-  `credential_org_use`). One of the first program does so by the use the client or the login seals into it, which the
-  hub mirrors: a runner from before 2026-12-27 refuses one that names none. An admin's `use` replaces either.
+  that organization from the moment it is the organization's: the database writes its mirror (the triggers
+  `credential_org_use_insert` and `credential_org_use_move`). One of the first program does so by the use the client or
+  the login seals into it, which the hub mirrors: a runner from before 2026-12-27 refuses one that names none. An
+  admin's `use` replaces either.
 - `usable_by(connection, user, platform)`: the rule over the organizations the caller is an active member of
   (`agent_hub.orgs.logs.member_orgs`), without the caller's own records (they are listed as such), newest change
   first, then ID descending - every one, never cut (ADR-788 section 2 l: what a session may be placed on is shown;
@@ -131,12 +132,15 @@ ORG_PROGRAM_FAMILIES = {"openai_subscription": "openai"}
 area)."""
 KINDS = (*FIRST_PROGRAM, *sorted(ORG_PROGRAM_FAMILIES))
 """The subscription kinds of both programs."""
+OPENS = (PROGRAM_RECORDS, PROGRAM_PERSONAL)
+"""The device features for the logins of a further program besides an organization's primary one: its further ones, and
+those a person released (`Release.needs`)."""
 
 
 def walk_kinds() -> tuple[str, ...]:
-    """The kinds whose releases the walk of the access decision, the lists that show it and a device that named no
-    others read by the one rule (`released_in`). A person's released record of a further program is not among them yet
-    (ADR-1882, amendment of 2026-12-27, "Not built yet"); this is the one place that says so."""
+    """The kinds whose releases every device opens: what the walk of the access decision reads for a session of the
+    first program, and the list of a device that named no others. For a session of a further program the readers ask for
+    its kind (`lent`), and only a device that announced `Release.needs` gets it."""
     return FIRST_PROGRAM
 
 
@@ -195,12 +199,22 @@ class Release:
         """Every asked organization whose sessions may use it, sorted."""
         return sorted({*self.named, *self.pooled})
 
-    def orderable(self) -> bool:
-        """Whether the access decision gives it to a session of these organizations: every release of the first
-        program, and of a further one those an organization holds itself - the walk of the decision reads no person's
-        released ones yet (ADR-1882, amendment of 2026-12-27, "Not built yet"), so nothing that says how much the
-        organization's sessions have left counts them."""
-        return self.family() is None or str(self.owner) in self.named
+    def lent(self) -> bool:
+        """A person's record of a further program: none of the organizations it is released for holds it itself."""
+        return self.family() is not None and str(self.owner) not in self.named
+
+    def needs(self) -> str | None:
+        """The device feature a session on it needs (ADR-1882): none for the first program and for an organization's
+        primary login, `model.program_personal` for a person's, `model.program_records` for any other."""
+        if self.lent():
+            return PROGRAM_PERSONAL
+        return None if self.family() is None or self.primary else PROGRAM_RECORDS
+
+    def only_pooled(self) -> bool:
+        """The operator's pool alone releases it for the asked organizations: whichever program it is of, a session gets
+        it on a platform device alone, since the decision reads the pool for no other one
+        (`agent_hub.models.access.Facts.platform`)."""
+        return not self.named
 
 
 def released_read(orgs: Sequence[str], platform: PlatformState | None, kinds: Sequence[str]) -> kept.Read:
@@ -247,6 +261,23 @@ def released_in(
         connection.execute("SET LOCAL jit = off")
         rows = connection.execute(RELEASED, params).fetchall()
     return _releases(rows, granted, platform)
+
+
+def lent(
+    connection: Connection,
+    orgs: Sequence[UUID | str],
+    platform: PlatformState | None,
+    kind: str,
+    *,
+    private: UUID | str | None = None,
+) -> list[Release]:
+    """The records of the further program's `kind` persons released for `orgs`, by name or through the operator's pool:
+    the one rule (`released_in`) without the records an organization holds itself, which their readers find by their
+    owner. Only a device that announced `model.program_personal` opens one (`Release.needs`), so a caller asks for them
+    only for such a device. `private` as in `released_in`, given only with the organizations of its admin reading."""
+    asked = [str(org) for org in orgs]
+    bounded = str(private) if private is not None and len(asked) > 1 else None
+    return [item for item in released_in(connection, asked, platform, kinds=(kind,), private=bounded) if item.lent()]
 
 
 def _releases(rows: Sequence[Any], granted: Sequence[str], platform: PlatformState | None) -> list[Release]:
@@ -399,7 +430,8 @@ def unopened(connection: Connection, releases: Sequence[Release]) -> set[UUID]:
     """The releases of a further program no device of their organizations runs sessions on (`Shared.opened`): a further
     one of an organization until a device keeps those by ID, a person's until one opens them under the sealed use
     (`taking_further`); never an organization's primary one. At most one statement per capability, none without such a
-    release."""
+    release. A list shows what exists, so it asks for no platform device where the operator's pool alone releases a
+    record, of neither program; what a session can start on does (`startable`)."""
     further = [release for release in releases if release.family() is not None and not release.primary]
     found: set[UUID] = set()
     for feature, asked in (
@@ -556,14 +588,18 @@ placement puts no session on it (`agent_hub.scheduler.load`, ADR-538 section 1) 
 private organization (`ON_ORG_DEVICE`, with its `dv.state = 'active'`, the placement's other device condition)."""
 TAKES_FURTHER = (
     "SELECT o.id::text FROM unnest(%(orgs)s::uuid[]) o(id) WHERE EXISTS (SELECT 1 FROM hub.org_member fd"
-    " JOIN hub.device dv ON dv.id = fd.principal_id AND dv.state = 'active' AND %(records)s = ANY(dv.features)"
+    " JOIN hub.device dv ON dv.id = fd.principal_id AND dv.state = 'active'"
+    " AND (%(records)s::text IS NULL OR %(records)s::text = ANY(dv.features))"
+    " AND (NOT %(platform)s OR dv.kind = 'platform')"
     " WHERE fd.org_id = o.id AND fd.kind = 'device' AND fd.removed_seq IS NULL"
     + RUNS_SESSIONS
-    + ASSIGNED_IN.format(w="fw", g="fg", org="o.id")
-    + ")"
+    + " AND EXISTS (SELECT 1 FROM hub.wg_device fw JOIN hub.wg fg ON fg.id = fw.wg_id AND fg.org_id = o.id"
+    " WHERE fw.device_id = dv.id AND fw.unassigned_seq IS NULL AND (%(wg)s::uuid IS NULL OR fw.wg_id = %(wg)s::uuid))"
+    ")"
 )
 """The organizations of `orgs` with an active device that runs sessions, is assigned to a workgroup of the organization
-and announced the capability `records` (`taking_further`). It starts from the organization's devices
+(`ASSIGNED_IN`, with `wg` to that one), announced the capability `records` (null: any device does) and, with `platform`,
+is a platform device (`taking_further`). It starts from the organization's devices
 (`hub.org_member`, as `ON_ORG_DEVICE`), so each device is read once however many workgroups it is assigned to, and its
 certificate and its assignments are probed only once it announced the feature (ADR-1191)."""
 ON_ORG_DEVICE = (
@@ -846,7 +882,14 @@ def _admin_held(
     return [(str(owner), UUID(str(record))) for _counted, owner, record in rows if owner is not None]
 
 
-def taking_further(connection: Connection, orgs: Iterable[UUID | str], feature: str = PROGRAM_RECORDS) -> set[str]:
+def taking_further(
+    connection: Connection,
+    orgs: Iterable[UUID | str],
+    feature: str | None = PROGRAM_RECORDS,
+    *,
+    platform: bool = False,
+    wg: UUID | None = None,
+) -> set[str]:
     """The organizations of `orgs` one of whose devices can run a session on a further record of the second program
     (ADR-1882): an active one assigned to a workgroup of the organization whose runner announced `feature` - by default
     that it keeps the organization's records by ID, `model.program_personal` for a person's released one
@@ -854,27 +897,57 @@ def taking_further(connection: Connection, orgs: Iterable[UUID | str], feature: 
     could order the record (`access._program_reads`), so nothing that says what can start counts it - the reviewer,
     the live read of a task that cannot start the preferred model, the model picker -, and a list of the
     organization's subscriptions shows it as not usable (`Shared.opened`). Every caller asks only for an organization
-    it already found a further record of."""
+    it already found a further record of. `platform`: only a platform device counts, for a record the operator's pool
+    alone releases (`Release.only_pooled`), of either program: `feature` None for one that needs none. `wg`: only the
+    devices of that workgroup."""
     wanted = sorted({str(org) for org in orgs})
     if not wanted:
         return set()
-    return {str(row[0]) for row in connection.execute(TAKES_FURTHER, {"orgs": wanted, "records": feature})}
+    asked = {"orgs": wanted, "records": feature, "platform": platform, "wg": wg}
+    return {str(row[0]) for row in connection.execute(TAKES_FURTHER, asked)}
 
 
-RECORDS_DEVICES = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)"
-"""Those of some devices whose runner announced `model.program_records` (`records_devices`)."""
+def startable(
+    connection: Connection, org: UUID | str, releases: Iterable[Release], *, wg: UUID | None = None
+) -> list[Release]:
+    """Those of `releases` - read for `org` and the organizations it is served for - that some device of `org`, with
+    `wg` of that workgroup, can run a session of it on, in their order: one that needs a feature only while a device
+    announced it (`Release.needs`), one of the operator's pool alone only while a platform device is there
+    (`only_pooled`), as the decision on one device takes them. At most one statement for each such condition,
+    none for the releases every device opens."""
+    asked = [(release, (release.needs(), release.only_pooled())) for release in releases]
+    held = {
+        need: need == (None, False) or bool(taking_further(connection, [org], need[0], platform=need[1], wg=wg))
+        for need in dict.fromkeys(need for _release, need in asked)
+    }
+    return [release for release, need in asked if held[need]]
 
 
-def records_devices(connection: Connection, devices: Iterable[UUID | str]) -> list[UUID]:
-    """Those of `devices` whose runner keeps the further records of the second program by ID (ADR-1882,
-    `PROGRAM_RECORDS`): the condition of the decision on one device (`access.Facts.takes_further`) for several."""
-    asked = sorted({str(device) for device in devices})
-    return [UUID(str(row[0])) for row in connection.execute(RECORDS_DEVICES, (asked, PROGRAM_RECORDS)).fetchall()]
+RECORDS_DEVICES = (
+    "SELECT id FROM hub.device WHERE id = ANY(%(devices)s::uuid[])"
+    " AND (%(feature)s::text IS NULL OR %(feature)s::text = ANY(features)) AND (NOT %(platform)s OR kind = 'platform')"
+)
+"""Those of some devices whose runner announced a feature (null: all) and, with `platform`, that are platform devices
+(`records_devices`)."""
 
 
-def takes_further(connection: Connection, org: UUID | str) -> bool:
+def records_devices(
+    connection: Connection,
+    devices: Iterable[UUID | str],
+    feature: str | None = PROGRAM_RECORDS,
+    *,
+    platform: bool = False,
+) -> list[UUID]:
+    """Those of `devices` whose runner opens the further records of the second program that need `feature` (ADR-1882,
+    `Release.needs`), with `platform` only platform devices (`Release.only_pooled`): the condition of the decision on
+    one device (`access.Facts.takes_further`, `takes_lent`, `platform`) for several."""
+    asked = {"devices": sorted({str(device) for device in devices}), "feature": feature, "platform": platform}
+    return [UUID(str(row[0])) for row in connection.execute(RECORDS_DEVICES, asked).fetchall()]
+
+
+def takes_further(connection: Connection, org: UUID | str, feature: str = PROGRAM_RECORDS) -> bool:
     """`taking_further` of the one organization `org`."""
-    return bool(taking_further(connection, [org]))
+    return bool(taking_further(connection, [org], feature))
 
 
 def withheld(

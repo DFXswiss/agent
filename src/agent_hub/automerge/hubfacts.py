@@ -1714,13 +1714,23 @@ async def _merge_settings(read: Any, repo: str) -> dict[str, bool]:
         return {}
 
 
+async def _branch_rules(read: Any, repo: str, base_ref: str) -> Any:
+    """The rules of the base; an empty list for a repository that can have none (`rules.methods.without_rules`)."""
+    try:
+        return await read.get(f"/repos/{repo}/rules/branches/{base_ref}", {"per_page": PAGE})
+    except GitHubAppError as error:
+        if methods.without_rules(error):
+            return []
+        raise
+
+
 async def merge_methods(read: Any, repo: str, base_ref: str) -> list[str]:
     """`merge_methods` (`automerge.merge_methods`): the repository and the rules of the base (`rules.methods`); none
     when an answer does not read. The settings REST hides from the reader's token come from GraphQL
     (`_merge_settings`)."""
     try:
         repository = await read.get(f"/repos/{repo}")
-        branch_rules = await read.get(f"/repos/{repo}/rules/branches/{base_ref}", {"per_page": PAGE})
+        branch_rules = await _branch_rules(read, repo, base_ref)
         if methods.hidden(repository):
             repository = {**repository, **await _merge_settings(read, repo)}
         return methods.allowed(repository, branch_rules)

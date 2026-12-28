@@ -99,6 +99,7 @@ def test_an_empty_period_has_its_steps_and_no_line(watch: Watch, range_id: str) 
     assert found["times"][1] - found["times"][0] == step
     assert found["times"][-1] <= now.timestamp() < found["times"][-1] + step  # the last step holds the hub's clock
     assert (found["lines"], found["held"], found["scarcest"], found["next_after"]) == ([], 0, None, None)
+    assert found["free"] is None  # no word from GitHub: no figure, never 0
     assert count <= quota.MAX_STEPS
 
 
@@ -427,7 +428,95 @@ def test_the_scarcest_identity_lasts_until_its_reset(watch: Watch) -> None:
     assert watch.desk.rows(kept) == [(None, True)]
 
 
+def test_the_free_share_is_what_is_left_of_all_live_windows_together(watch: Watch) -> None:
+    """0 of 6,750, 6,000 of 6,750 and 450 of 5,000: 6,450 of 18,500. The one at 0 and the one below the hub's floor for
+    reads (10 % half an hour before the reset) are not usable; the reset is the one of the scarcest."""
+    now = _at(watch, 20)
+    report(
+        watch,
+        watch.shared,
+        item(watch, 0, reset_in=1200),
+        item(watch, 6000, identity="account:7"),
+        {**item(watch, 450, identity="account:8"), "limit": 5000},
+    )
+    assert _read(watch, "1h")["free"] == {
+        "limit": 18_500,
+        "remaining": 6450,
+        "percent": 34.9,
+        "usable": 1,
+        "live": 3,
+        "reset_at": format_time(now.replace(microsecond=0) + timedelta(seconds=1200)),
+    }
+
+
+def test_the_free_share_counts_the_hub_s_own_word_and_no_ended_window(watch: Watch) -> None:
+    """The same current figures as the rows: the word with the most used, also the hub's; a repeated word of an ended
+    window counts neither as free nor as used."""
+    _at(watch, 20)
+    report(watch, watch.shared, item(watch, 6750), item(watch, 0, identity="account:7", reset_in=60))
+    _hub(watch, 3375)
+    watch.hub.clock.advance(90)
+    report(watch, watch.shared, {**item(watch, 0, identity="account:7"), "reset": int(watch.now().timestamp()) - 30})
+    found = _read(watch, "1h")
+    assert (found["free"]["percent"], found["free"]["usable"], found["free"]["live"]) == (50, 1, 1)
+    assert _line(found)["now"]["percent"] == 50
+
+
+def test_an_identity_the_hub_alone_uses_is_usable_while_something_is_left(watch: Watch) -> None:
+    """The executors' floors are none of the hub's own clients'."""
+    _at(watch, 20)
+    _hub(watch, 1)
+    free = _read(watch, "1h")["free"]
+    assert (free["percent"], free["usable"], free["live"]) == (0.1, 1, 1)  # one request left is not none
+    _hub(watch, 0)
+    free = _read(watch, "1h")["free"]
+    assert (free["percent"], free["usable"], free["live"]) == (0, 0, 1)
+
+
+def test_the_free_share_is_kept_for_every_page_and_never_computed_by_a_request(watch: Watch) -> None:
+    now = _at(watch, 30)
+    for number in range(10, 10 + quota.PAGE):
+        _hour(watch, f"account:{number}", now, 0)
+    report(watch, watch.shared, item(watch, 675))
+    first = _read(watch, "24h")
+    assert (first["free"]["percent"], first["free"]["live"]) == (10, 1)
+    watch.desk.execute("UPDATE hub.github_quota_scarcest SET free_percent = 77.7")
+    for page in ({}, {"after": first["next_after"], "to": first["to"]}):
+        found = admin(watch).browser.get(QUOTA, params=page).json()
+        assert found["free"] == {**first["free"], "percent": 77.7}
+
+
+def test_the_free_share_lasts_over_a_reset_and_goes_when_no_pass_keeps_it(watch: Watch) -> None:
+    """One window of many that ends leaves the headline until the next pass; a job that stands still does not leave an
+    old figure as the current one."""
+    _at(watch, 20)
+    report(watch, watch.shared, item(watch, 0, reset_in=30), item(watch, 6750, identity="account:7"))
+    assert _read(watch, "1h")["free"]["percent"] == 50
+    watch.hub.clock.advance(35)
+    found = admin(watch).browser.get(QUOTA).json()
+    assert (found["scarcest"], found["free"]["percent"]) == (None, 50)
+    watch.hub.clock.advance(quota.KEPT_FOR.total_seconds())
+    assert admin(watch).browser.get(QUOTA).json()["free"] is None
+    # the next pass writes it again, also where the scarcest identity stayed the same
+    report(watch, watch.shared, item(watch, 6750, identity="account:7"))
+    assert _read(watch, "1h")["free"]["percent"] == 100
+
+
+def test_a_row_of_the_hub_before_the_free_share_names_none(watch: Watch) -> None:
+    now = _at(watch, 20)
+    watch.desk.execute(
+        "INSERT INTO hub.github_quota_scarcest (resource, identity, reset_at, written_at)"
+        " VALUES ('core', 'account:7', %s, %s)",
+        now + timedelta(minutes=5),
+        now,
+    )
+    found = admin(watch).browser.get(QUOTA).json()
+    assert (found["scarcest"], found["free"]) == ("account:7", None)
+
+
 STEM = "20261227150750_github_quota_shares"
+FREE_STEM = "20261228161000_github_quota_free"
+"""It alters a table of `STEM`, so a hub before that migration has neither."""
 
 
 def test_the_migration_fills_the_kept_figures_from_the_rows_before_it(hub_db: HubDatabase, tmp_path: Path) -> None:
@@ -437,10 +526,10 @@ def test_the_migration_fills_the_kept_figures_from_the_rows_before_it(hub_db: Hu
     before = tmp_path / "before"
     before.mkdir()
     for path in source.glob("*.sql"):
-        if path.stem != STEM:
+        if path.stem not in (STEM, FREE_STEM):
             shutil.copy(path, before / path.name)
     count = len(migrate.load_migrations())
-    assert migrate.run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {count - 1}", 0)
+    assert migrate.run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {count - 2}", 0)
     hours = (
         "INSERT INTO hub.github_budget_hour (identity, resource, hour, rate_limit, remaining_min, held_read,"
         " held_write, limit_live) SELECT i, 'core', date_trunc('hour', now(), 'UTC') - make_interval(hours => h),"

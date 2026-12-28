@@ -708,12 +708,30 @@ def test_a_recovery_the_assessment_still_allows_is_written(
 LIMITED = dataclasses.replace(ALLOWING, light="failed", light_timed_out=True)
 
 
+def _led(owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """The pull request's responsible task is of a workgroup whose setting is on: the hub leads it (`store.Pull.leads`),
+    as it did when it planned the second start after a time limit (`plan.TIME_LIMIT`)."""
+    task, wg = uuid7(), uuid7()
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
+        (task, ORG, wg, uuid7(), now, now, now),
+    )
+    owner.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE repo_id = %s", (task, repo))
+    owner.execute(
+        "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, %s)",
+        (wg, ORG, uuid7(), now),
+    )
+
+
 @pytest.mark.parametrize(("assessment", "sent"), [(LIMITED, "time_limit"), (ALLOWING, None)], ids=["limited", "lost"])
 def test_the_second_start_after_a_time_limit_and_the_recovery_of_a_lost_start_never_both_go_out(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, assessment: Assessment, sent: str | None
 ) -> None:
-    """Both wait for one head: each is written only for its own reason, so the head gets exactly one start."""
+    """Both wait for one head of a pull request the hub leads: each is written only for its own reason, so the head
+    gets exactly one start."""
     repo = _seed(owner)
+    _led(owner, repo, clock())
     _trusted(owner, repo, "pr-check.yml")
     keys = {reason: _intent(owner, repo, "ci_recover", clock(), reason=reason) for reason in (None, "time_limit")}
     writer = Recording()

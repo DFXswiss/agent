@@ -260,7 +260,7 @@ def test_an_unread_review_2_has_its_end_in_every_step() -> None:
     order = Order(id=make_id(), kind="rerun", head=HEAD, at=NOW, runs=((41, 1),), delivered_at=NOW, leads=True)
     kept = State(step="rerun", repo=REPO, number=7, head=HEAD, since=NOW, order=order, reran=((41, 1),))
     waiting = step(led(**unread, ci="success"), kept)
-    assert (waiting.step, waiting.wait_reason, waiting.unread_since) == ("rerun", "rerun_pending", NOW)
+    assert (waiting.step, waiting.wait_reason, waiting.unread_since) == ("rerun", "review2_unread", NOW)
     assert State.of(waiting.json(NOW)) == waiting
     assert step(led(**unread, ci="success"), waiting, machine.FIX_WAIT).step == "rerun"
     ordered = step(led(**unread, ci="success"), waiting, machine.FIX_WAIT + MINUTE)

@@ -7,6 +7,7 @@ and the page read."""
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
@@ -36,6 +37,7 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (  # noqa: F401 -
 )
 from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO, noted, overview
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.measured import measured
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
 from tests.platform.hub.pulls.test_review_carry import MAIN, OLD_BASE, App, file
@@ -331,21 +333,24 @@ def many(ops: Ops) -> Ops:
 
 
 def test_the_statements_go_by_an_index_with_many_pull_requests(many: Ops) -> None:
-    """ADR-1191: each statement goes by an index; its execution time is printed and judged by no test (ADR-3753)."""
+    """ADR-1191: each statement goes by an index; its time, run once more after its plan, is printed and judged by no
+    test (ADR-3753): the row `WORK review_carry.outside_statements` of the response times takes the slowest."""
     ops, org = many, str(many.desk.org)
     now = ops.hub.clock()
     params = {"org": org, "since": now - review_carry.OUTSIDE_WINDOW, "limit": review_carry.OUTSIDE_MAX}
     row = ops.desk.rows("SELECT id FROM hub.pull_record_pull WHERE number = %s", NUMBER)[0][0]
     with ops.hub.pool.connection() as connection:
-        for query, values in (
-            (review_carry.DUE_OUTSIDE, params),
-            (review_carry.LOCK_OUTSIDE, (row,)),
-            (outside.REVIEWS, (row, HEAD)),
-            (outside_merge.ROW, (org, REPO.lower(), NUMBER)),
+        for name, query, values in (
+            ("DUE_OUTSIDE", review_carry.DUE_OUTSIDE, params),
+            ("LOCK_OUTSIDE", review_carry.LOCK_OUTSIDE, (row,)),
+            ("outside.REVIEWS", outside.REVIEWS, (row, HEAD)),
+            ("outside_merge.ROW", outside_merge.ROW, (org, REPO.lower(), NUMBER)),
         ):
             plan = "\n".join(line[0] for line in connection.execute("EXPLAIN (ANALYZE) " + query, values).fetchall())
             assert "Seq Scan on pull_record_pull" not in plan, plan
             assert "Seq Scan on pull_record " not in plan, plan
-            print(f"Execution Time: {plan.rsplit('Execution Time: ', 1)[1].split()[0]} ms")
+            started = time.perf_counter()
+            connection.execute(query, values).fetchall()
+            measured("review_carry.outside_statements", time.perf_counter() - started, name)
         assert len(review_carry.due_outside(connection, UUID(org), now)) == review_carry.OUTSIDE_MAX
     assert timedelta(days=1) == review_carry.OUTSIDE_WINDOW

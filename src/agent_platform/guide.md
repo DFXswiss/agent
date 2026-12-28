@@ -108,8 +108,13 @@ agent-platform task create --help           # the options of one command, its pu
 Commands whose output grows (lists, `task show`, `task follow`, `audit`, `notifications list`)
 take `--limit N` (at most N items; for a chat the newest) and `--fields a,b` (only these keys of each
 item); a cut list is named with its full length under `limited`, and `task follow` then points `next_after` behind
-the last event it returned (a cut page of `audit`, `notifications list` or `task operations` has no `next_before`:
+the last event it returned (a cut page of `notifications list` or `task operations` has no `next_before`:
 page on without `--limit`).
+`audit --limit N` reads only N rows (at most 100) and names `next_before` for the next ones; while `next_before` is
+set, more may follow, even after a page with fewer rows or none.
+A command that fails with `hub_timeout` reached the hub, which did not answer in time: run a read again, and check
+whether a write took effect before you repeat it.
+`hub_unreachable` means there was no connection, or it broke.
 A mistyped command answers with its `usage` and `did_you_mean`; `search` with an error
 code (`search no_device`) also gives that error's next step.
 
@@ -2844,6 +2849,10 @@ makes the checks right after the answer, so list again to see whether one of the
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+More than 200 of them move in several jobs one after another: `transfers` names every job, and `--job` and
+`--back --job` take one each.
+When one of them stops, `transfer_id` names it and `transfers` the ones before it: go on with `--job`, then run the same
+command again for the rest.
 It compares each of them, for both agent programs, with the organization's subscriptions and with each other before it
 starts: one of an account that is there already stays yours (`same_account_as`), and so does one whose renewal is due
 (`renewal_due`, move it after `retry_after`); the others move.
