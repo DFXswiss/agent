@@ -156,6 +156,16 @@ def test_a_head_without_a_passed_aggregate_does_not_pass(
     assert [name for name, _ in facts[check_details.KEY]["not_started"]] == named
 
 
+def test_the_aggregate_counts_only_on_the_head_itself(rules: BackendRules) -> None:
+    """`agent/ci` passed only on GitHub's merge commit is no aggregate of the head's own light checks."""
+    read = backend()
+    base = f"/repos/{BACKEND}"
+    read.answers[f"{base}/commits/{HEAD}/status"] = statuses(("agent/format", "success"), ("agent/checks", "success"))
+    read.answers[f"{base}/commits/{MERGE}/status"] = statuses(("agent/ci", "success"))
+    facts = build(read)
+    assert (facts["checks"], facts["light_missing"]) == ("pending", True)
+
+
 @pytest.mark.parametrize("lifecycle", [LIFECYCLE, REQUIRES_NONE], ids=["requires the notice", "requires none"])
 def test_a_migration_without_the_line_is_a_failed_check(rules: BackendRules, lifecycle: dict[str, Any]) -> None:
     rules.config = {"lifecycle": dict(lifecycle)}

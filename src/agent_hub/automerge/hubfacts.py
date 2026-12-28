@@ -63,11 +63,11 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`mergerules.repairing`), the build of a pull request that ignores a row of the list of test runs longer than its
   base does judges the time and the task its entry names
   (`agent_hub.automerge.ignores`); what does not hold is a failed check of the head.
-- **Control checks judged by the hub** (ADR-3826): for a repository of `rules.database_notice.CHECKS` (DFXswiss/backend
-  and its `Database change notice`) the build judges the check from the pull request text and the changed files it
-  read itself (`database_notice.judge`), whether or not the trusted lifecycle still requires its workflow; the hub
-  dispatches no workflow of such a repository, so no run would come. One that did not pass is a failed check of the
-  head (`checks`, `red_checks`, `triage`, `checks.LIGHT_ALONE`), named with its reason in `check_details.NOTICE`,
+- **Control checks judged by the hub** (ADR-3826): for a repository of `rules.database_notice.CHECKS` (the private API
+  repository and its `Database change notice`) the build judges the check from the pull request text and the changed
+  files it read itself (`database_notice.judge`), whether or not the trusted lifecycle still requires its workflow;
+  the hub dispatches no workflow of such a repository, so no run would come. One that did not pass is a failed check
+  of the head (`checks`, `red_checks`, `triage`, `checks.LIGHT_ALONE`), named with its reason in `check_details.NOTICE`,
   while what the light checks alone say stays beside it (`ignores.LIGHT_KEY`). While the workflow has no run on the
   head the judgement, passed or not, stands in for that run and its checks wherever the lifecycle is read
   (`_stands_in`: `lifecycle_open`, `light_missing`, `not_started`, `checks.RUNNING`, `triage`, and the light-check rule

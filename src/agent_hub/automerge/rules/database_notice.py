@@ -1,8 +1,8 @@
-"""The database change notice of DFXswiss/backend, judged by the hub (ADR-3826): a copy of the rule of that repository's
-`scripts/db-schema/pr-check.js` (`evaluate`, `MARKER`) and of the treatment of a cut file list by its workflow
-`.github/workflows/db-change-notice.yaml`, in Python and with the JavaScript's behaviour kept exactly.
+"""The database change notice of the private API repository, judged by the hub (ADR-3826): a copy of the rule of that
+repository's `scripts/db-schema/pr-check.js` (`evaluate`, `MARKER`) and of the treatment of a cut file list by its
+workflow `.github/workflows/db-change-notice.yaml`, in Python and with the JavaScript's behaviour kept exactly.
 
-Why the hub judges it: DFXswiss/backend's trusted `.github/pr-guard.json` requires that workflow and its check
+Why the hub judges it: that repository's trusted `.github/pr-guard.json` requires that workflow and its check
 `Database change notice`, but the platform runs the light checks of that repository itself
 (`agent_hub.coordinator.light.PLATFORM`), the hub dispatches no GitHub workflow there, and no runner takes its jobs. The
 check would never run, so every head of the repository waited for it for ever. The hub decides it instead from the
