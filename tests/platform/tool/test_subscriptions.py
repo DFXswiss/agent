@@ -846,7 +846,7 @@ def test_the_list_comes_back_whole_while_an_older_hubs_figures_fail(
     other = second(hub, account, GPT if token else {"relogin": "logged_out", "email": "gpt@example.com"})
     asked: list[Json] = []
 
-    def fails(request: Any, _body: Any) -> tuple[int, Any]:
+    def fails(_body: Any, request: Any) -> tuple[int, Any]:
         if request.query.get("list") == "one":
             return 400, {"error": "request_invalid"}
         asked.append(dict(request.query))

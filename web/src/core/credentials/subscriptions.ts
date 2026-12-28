@@ -477,7 +477,7 @@ function withNeed(item: Subscription, found: NeedFound): Subscription {
  *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a login needs that an
  *  older hub names in its figures alone (`needIn`) is read beside the records and holds back none: until it is there
  *  that login is opened and without a verdict (`needCode`), and `all` says that every record is read and only such a
- *  need may still come. The figures are asked for only while `live`. */
+ *  need was still to come. The figures are asked for only while `live`. */
 export async function loadSubscriptions(
   context: RequestsContext,
   onPart: (rows: readonly Subscription[], all: boolean) => void = () => undefined,
@@ -516,7 +516,6 @@ export async function loadSubscriptions(
   const keep = (id: string, item: Subscription | null) => {
     const found = needs.get(id);
     known.set(id, item !== null && found !== undefined ? withNeed(item, found) : item);
-    // without a need to wait for, the read ends with its last record and says itself that the list is whole
     onPart(rows(), left === 0 && waiting.length > 0);
   };
   const records = inTurn(listed, RECORD_READS, async (meta) => {

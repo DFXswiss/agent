@@ -200,7 +200,11 @@ export async function manageWorld(options: ManageOptions = {}) {
     t.client.on('GET /v1/me/credentials', () => ({
       credentials: of(me, true)
         .filter(([, row]) => row.primary)
-        .map(([, row]) => ({ kind: PROGRAM_KIND, version: row.version, epoch: 1, updated_at: TS })),
+        // stored when it was signed
+        .map(([, { version, record }]) => {
+          const { ts } = (record as { header: { ts: string } }).header;
+          return { kind: PROGRAM_KIND, version, epoch: 1, updated_at: ts };
+        }),
     }));
   t.client.on(`PUT ${byKind}`, (sent) => {
     // a field an older hub does not know: it points at the body
