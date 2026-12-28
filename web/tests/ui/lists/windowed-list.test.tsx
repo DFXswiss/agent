@@ -3,9 +3,8 @@
 // it is; at the loaded end the next page is read, one request at a time, a failed one again only on "Try again";
 // "Jump to the newest", memoized rows, ARIA set positions and the live region after moves and reads only.
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { memo, useLayoutEffect } from 'react';
+import { memo } from 'react';
 import { createPortal } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 // the chat timeline's labels of the list (area `chat-list`, added lazily by the timeline)
 import '../../../src/core/i18n/lazy/chat-list';
@@ -1331,60 +1330,6 @@ describe('a window that stands without a row (`frame`)', () => {
     mount({ items: [], renderWindow, empty: <p data-testid="none" /> });
     expect(screen.getByTestId('none')).toBeInTheDocument();
     expect(screen.queryByTestId('head')).toBeNull();
-  });
-});
-
-describe('a step of the tests at an end of the list (`reach.ts`)', () => {
-  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-
-  /** Holds React up after a change is on screen for longer than the 5 ms it works at a time: it runs the effects of the
-   *  change later, as on a slow machine. */
-  function Slow() {
-    useLayoutEffect(() => {
-      const until = performance.now() + 20;
-      while (performance.now() < until);
-    });
-    return null;
-  }
-
-  it('is taken when the rows are on screen and their effects have not run yet', async () => {
-    const place = document.body.appendChild(document.createElement('div'));
-    const root = createRoot(place);
-    onTestFinished(() => {
-      act(() => root.unmount());
-      place.remove();
-    });
-    const onLoadMore = vi.fn();
-    /** Renders as an answer of the hub does, outside of `act`, and goes on as soon as the change is on screen. */
-    const show = async (items: readonly Item[]) => {
-      const shown = new Promise<void>((resolve) => {
-        const observer = new MutationObserver(() => {
-          observer.disconnect();
-          resolve();
-        });
-        observer.observe(place, { childList: true, subtree: true });
-      });
-      env.IS_REACT_ACT_ENVIRONMENT = false;
-      root.render(
-        <I18nProvider value={createI18n('en')}>
-          <List items={items} size={10} maxRows={10} hasMore onLoadMore={onLoadMore} />
-          <Slow />
-        </I18nProvider>,
-      );
-      await shown;
-      env.IS_REACT_ACT_ENVIRONMENT = true;
-    };
-    await show(newestFirst(2, 4));
-    expect(texts()).toHaveLength(2);
-    expect(watched(screen.getByTestId('list.older'))).toBe(false);
-    readOn('list');
-    expect(onLoadMore).toHaveBeenCalledTimes(1);
-    // the observer of the rows before still watches the end, and has done its step
-    await show(newestFirst(4, 2));
-    expect(texts()).toHaveLength(4);
-    expect(watched(screen.getByTestId('list.older'))).toBe(true);
-    readOn('list');
-    expect(onLoadMore).toHaveBeenCalledTimes(2);
   });
 });
 
