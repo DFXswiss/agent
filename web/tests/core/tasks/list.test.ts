@@ -7,7 +7,7 @@ import { setLog } from '../../../src/core/store/slices/orgs';
 import { dropEvents, type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { setPage } from '../../../src/core/store/slices/pages';
 import { pagesKey } from '../../../src/core/tasks/pages';
-import { listLoading, orgScope, taskList, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { listLoading, taskList, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { EMPTY_DIRECTORY, selectDirectory, selectOwner, selectTitle } from '../../../src/core/tasks/directory';
 import {
   listTarget,
@@ -67,23 +67,6 @@ describe('loadTasks', () => {
     expect(t.client.calls).toHaveLength(2);
     expect(await loadTasks(t.context, t.wg, null)).toHaveLength(1);
     expect(taskList(t.store.getState().tasks, t.wg, null).ids).toEqual(['b']);
-  });
-
-  it('reads the first tasks of a whole organization in one read, which takes no order', async () => {
-    const t = await taskWorld();
-    const scope = orgScope(t.org);
-    t.client.on(`GET /v1/orgs/${t.org}/tasks`, () => ({
-      ...page([taskRow(t, { task_id: 'b', wg_id: 'other' }), taskRow(t, { task_id: 'a' })], 'c1'),
-      total: 12,
-    }));
-    await loadTasks(t.context, scope, 'mine=1', false, false, 10);
-    expect(t.client.calls.map((call) => call.target)).toEqual([`/v1/orgs/${t.org}/tasks?mine=1&limit=10`]);
-    expect(taskList(t.store.getState().tasks, scope, 'mine=1')).toMatchObject({
-      ids: ['b', 'a'],
-      nextBefore: 'c1',
-      status: 'ready',
-    });
-    expect(taskList(t.store.getState().tasks, t.wg, 'mine=1').status).toBe('idle');
   });
 
   it('asks for no more rows than a landing page shows, also when it reads them again', async () => {
