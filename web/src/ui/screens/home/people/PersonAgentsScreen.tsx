@@ -66,8 +66,8 @@ function PersonAgents(props: Omit<AgentsProps, 'now'>) {
       sorts={sorts}
       ready={items.length > 0 || list.status === 'ready'}
       empty={<AgentsWaiting status={list.status} />}
-      // at most `WINDOW` rows in the DOM, moved by `STEP`, as on the page of every person: a window of two pages of the
-      // hub grew by a whole one on a wide screen and held 150 rows
+      // as on the page of every person: `WINDOW` rows, moved by `STEP`. A move never drops a row near the view, so the
+      // window grows by a step on a tall screen (`WindowedList`); a step of a whole page of the hub made it 150 rows
       page={STEP}
       maxRows={WINDOW}
       hasMore={further.hasMore}
