@@ -4,13 +4,13 @@ Everything below the drivers is the runner's own code on a real store: the journ
 journal handler and the state observers (session events, transitions, operation requests, checkpoint marks), the
 operations pipeline, the checkpoints of all 30 sessions with export, sealing, upload and commit, the outbox push to
 the rig's hub, and the sessions' reads (`get_operation` through the real `Subagents` controller: the read, its
-`read.session.get_operation` audit and the answer to the guest, timed together).
+`read.session.get_operation` audit and the answer to the guest).
 
 Before HOT-40 every outbox writer waited for the outbox lock with a pooled connection, so under this load almost every
 connection of the eight waited there (measured: 6.8 of 8 on average) and the rest of the daemon waited for a
 connection - with the pool timeout of this test (3 s) that is `PoolTimeout`. The test fails on any `PoolTimeout`, on a
-read that waits longer than `READ_MAX_S`, and on a transaction that runs anything but its outbox write while it holds
-the outbox lock (`UNDER_LOCK`; the server's `pg_locks` and `pg_stat_activity`, sampled).
+read that gets no answer, and on a transaction that runs anything but its outbox write while it holds the outbox lock
+(`UNDER_LOCK`; the server's `pg_locks` and `pg_stat_activity`, sampled). It judges no duration (ADR-3753).
 
 What a holder runs, not how long it holds: the time also counts the holder waiting for the daemon's event loop for its
 next round trip, which the whole process shares. Measured on 2026-12-08 on 4 CPUs: at most 0.17 s, but 0.9 to 1.2 s
@@ -24,13 +24,11 @@ import asyncio
 import io
 import os
 import random
-import time
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
 import psycopg
-import pytest
 from psycopg_pool import PoolTimeout
 
 from agent_runner import registry
@@ -65,10 +63,6 @@ READS = 4
 TASKS = 21
 """Daemon tasks of a platform device (the default size is one per task plus the sessions' share)."""
 POOL_TIMEOUT_S = 3.0
-READ_MAX_S = 2.0
-"""The longest a session's read may take. Below the pool timeout, so a read that waits for a pooled connection until
-`PoolTimeout` (the failure before HOT-40) still exceeds it; above the scheduling delays of a loaded test machine (one
-read of 120 took 1.42 s and 1.56 s with 12 xdist workers beside the suite's servers, the next ones below 0.1 s)."""
 UNDER_LOCK = (
     "SELECT pg_advisory_xact_lock(",
     "SELECT GREATEST(COALESCE(MAX(origin_seq), 0),",
@@ -148,7 +142,7 @@ class Load:
     sids: list[str]
     errors: Counter[str] = field(default_factory=Counter)
     ops: list[str] = field(default_factory=list)
-    reads: list[float] = field(default_factory=list)
+    reads: int = 0
     stop: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def guarded(self, name: str, work: Any) -> None:
@@ -186,19 +180,18 @@ class Load:
             await asyncio.sleep(0.05)
 
     async def session_reads(self, n: int) -> None:
-        """`get_operation` of one session through the real controller, timed from the forwarded read to the guest's
-        answer: the read, its `read.session.get_operation` audit and the answer (`Subagents._query`)."""
+        """`get_operation` of one session through the real controller, from the forwarded read to the guest's answer:
+        the read, its `read.session.get_operation` audit and the answer (`Subagents._query`), counted when it ended."""
         vm = await self.pk.vm()
         async with self.pool.connection() as conn:
             session = await records.get(conn, self.sids[n])
         assert session is not None
         for _ in range(READS):
             target = self.ops[-1] if self.ops else uuid7()
-            started = time.monotonic()
             task = self.controller.spawn_query(vm, session, uuid7(), "get_operation", {"operation_id": target})
             assert task is not None
             await task
-            self.reads.append(time.monotonic() - started)
+            self.reads += 1
             await asyncio.sleep(0.2)
 
     async def push(self) -> None:
@@ -241,7 +234,6 @@ async def prepared(env: Env, dsn: str, guest: LoadGuest | None = None) -> tuple[
     return Load(env, pool, pk, env.context.context_env, pipeline, controller, sids), hub
 
 
-@pytest.mark.timing  # it bounds the wait of a read (READ_MAX_S), which the coverage tracing of CI slows (docstring)
 def test_thirty_sessions_with_checkpoints_run_without_pool_timeout(rig: Rig) -> None:
     async def body(env: Env) -> None:
         load, hub = await prepared(env, rig.dsn)
@@ -257,8 +249,7 @@ def test_thirty_sessions_with_checkpoints_run_without_pool_timeout(rig: Rig) -> 
             load.stop.set()
             await asyncio.gather(watcher, pusher)
         assert load.errors == Counter()
-        assert max(load.reads) < READ_MAX_S, sorted(load.reads)[-5:]
-        assert len(load.reads) == SESSIONS * READS
+        assert load.reads == SESSIONS * READS
         assert not [line for line in load.pk.lines if "query_unanswered" in line or "query_audit_failed" in line]
         assert holds  # the sampling saw the lock held
         assert {query for queries in holds.values() for query in queries if not query.startswith(UNDER_LOCK)} == set()
