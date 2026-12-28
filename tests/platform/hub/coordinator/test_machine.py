@@ -1675,12 +1675,17 @@ def test_a_carried_review_counts_as_the_head_s_and_its_jobs_name_it() -> None:
         assert given.order.kind == "review_1"  # only `carried` counts
 
 
+def held(state: State) -> State:
+    """A newly observed head that waits for what the hub is to know: nothing changes but the named end of the wait."""
+    return replace(state, wait_until=NOW + machine.CARRY_WAIT)
+
+
 def test_a_new_head_waits_for_the_judgement_a_while() -> None:
     """While an older clean review could carry over and the hub has not judged the run, a newly observed head waits at
     most `CARRY_WAIT`; a run nothing could carry, or a later step, does not wait."""
     found = facts(carriable=frozenset({1, 2}))
     start = observed()
-    assert step(found, start, machine.CARRY_WAIT) == start
+    assert step(found, start, machine.CARRY_WAIT) == held(start)
     late = step(found, start, machine.CARRY_WAIT + timedelta(seconds=1))
     assert late.order is not None
     assert late.order.kind == "review_1"
@@ -1688,7 +1693,7 @@ def test_a_new_head_waits_for_the_judgement_a_while() -> None:
     assert nothing.order is not None
     assert nothing.order.kind == "review_1"  # run 1 has nothing to carry
     half = observed(judged(1))
-    assert step(replace(found, light_ran=True), half) == half  # run 2 is still judged
+    assert step(replace(found, light_ran=True), half) == held(half)  # run 2 is still judged
     moved = step(replace(found, light_ran=True), replace(half, step=machine.CHECKS))
     assert moved.order is not None
     assert moved.order.kind == "review_2"  # no longer in `observe`: no wait
@@ -1699,7 +1704,7 @@ def test_a_new_head_waits_for_the_hub_s_comparison_a_while() -> None:
     that run is ordered, at most `CARRY_WAIT`; a carried record is the head's review, a lapsed one gets its job."""
     found = facts(records=True, carry_on=False, comparing=frozenset({1, 2}))
     start = observed()
-    assert step(found, start) == step(found, start, machine.CARRY_WAIT) == start
+    assert step(found, start) == step(found, start, machine.CARRY_WAIT) == held(start)
     late = step(found, start, machine.CARRY_WAIT + timedelta(seconds=1))
     assert late.order is not None
     assert late.order.kind == "review_1"
@@ -1757,7 +1762,7 @@ def test_a_later_review_1_waits_for_its_scope_and_names_it() -> None:
     `scoped` scope while the switch is on, none for a `full` scope or with the switch off; Review 2's job never."""
     found = facts(scopable=True, scope_on=True)
     start = observed()
-    assert step(found, start, machine.CARRY_WAIT) == start
+    assert step(found, start, machine.CARRY_WAIT) == held(start)
     late = step(found, start, machine.CARRY_WAIT + timedelta(seconds=1))
     assert late.order is not None
     assert (late.order.kind, late.order.scope) == ("review_1", None)  # the scope did not come: the whole diff
@@ -2263,7 +2268,7 @@ def test_a_judgement_counts_only_from_the_source_the_switch_names(records: bool)
     found = facts(records=records, carriable=frozenset({1}), light_ran=True)
     start = observed(stale)
     assert machine._carried(found, start, 1) is None
-    assert step(found, start) == start  # it waits for a judgement of its source
+    assert step(found, start) == held(start)  # it waits for a judgement of its source
     reviewed = step(found, start, machine.CARRY_WAIT + timedelta(seconds=1))
     assert (cast(Order, reviewed.order).kind, cast(Order, reviewed.order).run) == ("review_1", 1)
     counted = cast(Review, machine._carried(found, observed(stale, fresh), 1))
