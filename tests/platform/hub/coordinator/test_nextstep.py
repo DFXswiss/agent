@@ -740,8 +740,128 @@ def test_only_a_step_that_waits_for_work_counts_the_work_of_the_whole_task() -> 
         "conflict",
     }
     assert not nextstep.Kept(job("review_1", ago(minutes=5))).whole
-    assert nextstep.Kept(state("review_1", NOW, wait_reason="review_running"), hub=False).whole
     assert not nextstep.Kept(state("checks", NOW, wait_reason="checks_pending"), hub=False).whole
+    # a review that runs already is one subagent, not all work (`Task.holder`), unless the step has its own job
+    running = nextstep.Kept(state("observe", NOW, wait_reason="review_running"), hub=False)
+    assert (running.held, running.whole) == (True, False)
+    given = job("review_1", ago(minutes=5), wait_reason="review_running")
+    for kept, held in ((given, False), ({**given, "held_run": 2}, True)):
+        found = nextstep.Kept(kept, hub=False)
+        assert (found.held, found.whole, found.job) == (held, not held, None if held else "review_1")
+
+
+def test_a_review_a_red_check_left_running_counts_like_its_own_job() -> None:
+    """The machine itself, as in `test_machine`: after the job `rerun` it waits for the review again, with that job
+    still kept. Red before: the field took it for a step without a job, so it named the end of the review's longest wait
+    and not the work it waits for (Review 2 of #3748)."""
+    found = cases.facts(light=cases.LIGHT, branch="feature", helpers_read=True)
+    red = replace(found, ci="failure", rerun=((5, 1),))
+    rerun = cases.step(red, cases.delivered(cases.step(found, State())), timedelta(minutes=5))
+    assert rerun.order is not None
+    given_at = cases.NOW + timedelta(minutes=6)
+    rerun = replace(rerun, order=replace(rerun.order, delivered_at=given_at, session_id=MAIN))
+    pending = replace(red, ci="pending")
+    again = cases.step(pending, rerun, timedelta(minutes=8))
+    assert again.order is not None
+    assert (again.step, again.order.kind, again.since) == ("review_1", "rerun", cases.NOW)
+    led, kept, order_id = Pull(found.head, hub=False), again.json(cases.NOW), again.order.id
+    began, end = cases.NOW + timedelta(minutes=10), cases.NOW + timedelta(minutes=60)
+    runs = session(SUB, "working", main=False, created_at=began, moved=began)
+    waits = derive(led, kept, None, end, around=elsewhere(again, runs))
+    assert (waits.kind, waits.id, waits.until) == ("waiting", SUB, cases.NOW + machine.REVIEW_WAIT)
+    rests = derive(led, kept, None, end, around=elsewhere(again, replace(runs, state="idle", moved=end)))
+    assert (rests.kind, rests.step, rests.until) == ("idle", "review_1", end + machine.REVIEW_IDLE)
+    quiet, waited = replace(pending, helper_quiet_since=end), end + machine.REVIEW_IDLE - cases.NOW
+    orders = [cases.step(quiet, again, waited + timedelta(seconds=late)).order for late in (0, 1)]
+    assert [order is not None and order.id == order_id for order in orders] == [True, False]
+    # red again: the wait for the re-run counts from the delivery of its job, not from the start of the review
+    named = cases.step(red, again, timedelta(minutes=12))
+    assert (named.step, named.wait_reason) == ("review_1", machine.RERUN_PENDING)
+    wait = derive(led, named.json(cases.NOW), None, end)
+    assert (wait.step, wait.since, wait.until) == ("rerun_pending", given_at, given_at + machine.RERUN_WAIT)
+
+
+def test_the_first_review_job_waits_for_a_subagent_and_never_for_an_operation() -> None:
+    """The machine itself holds the first job for a subagent created since the step began (`machine._review_running`).
+    Red before: the field named the test run of another pull request, with the bound of the review (Review 2 of
+    #3748)."""
+    busy = cases.facts(helpers_read=True, helper_busy_since=cases.NOW)
+    given = cases.step(busy, State())
+    assert (given.order, given.wait_reason) == (None, machine.REVIEW_RUNNING)
+    led, kept, later = Pull(busy.head, hub=False), given.json(cases.NOW), cases.NOW + timedelta(minutes=5)
+    test_run = (MAIN, later, None, "test.run", OP, later)
+    runs = session(SUB, "working", main=False, created_at=cases.NOW, moved=cases.NOW)
+    waits = derive(led, kept, None, later, around=elsewhere(given, runs, operations=[test_run]))
+    assert (waits.kind, waits.by, waits.id) == ("waiting", nextstep.SESSION, SUB)
+    assert (waits.step, waits.until) == ("review_running", cases.NOW + machine.REVIEW_WAIT)
+    # one from before the step holds nothing: the machine orders the review
+    older = replace(runs, created_at=cases.NOW - timedelta(minutes=1))
+    assert elsewhere(given, older, operations=[test_run]).live is None
+    before = cases.step(replace(busy, helper_busy_since=older.created_at), given, timedelta(minutes=5))
+    assert before.order is not None
+    assert before.order.kind == "review_1"
+
+
+@pytest.mark.parametrize("leads", [True, False])
+def test_the_first_job_of_review_2_waits_in_the_step_of_review_1(leads: bool) -> None:
+    """The machine itself: Review 1 has no defect and the task started Review 2 on its own, so the kept state is still
+    the step of Review 1 with its delivered job. Red before: the field said that Review 1 runs, by the test run beside
+    it, since its job and the held one share one reason (Review 1 of #3769)."""
+    found = cases.facts(leads=leads, helpers_read=True)
+    first = cases.delivered(cases.step(found, State()))
+    began, later = cases.NOW + timedelta(minutes=30), cases.NOW + timedelta(minutes=31)
+    busy: dict[str, Any] = {"reviewing_since": began} if leads else {"helper_busy_since": began}
+    clean = replace(found, review1=cases.clean(1, cases.NOW + timedelta(minutes=20)), **busy)
+    held = cases.step(clean, first, timedelta(minutes=31))
+    assert held.order is not None
+    assert (held.step, held.order.kind, held.wait_reason) == ("review_1", "review_1", machine.REVIEW_RUNNING)
+    assert (held.held_run, State.of(held.json(later))) == (2, held)
+    assert cases.step(clean, held, timedelta(minutes=32)) == held  # no pass writes it anew
+    kept, key = nextstep.Kept(held.json(later), hub=leads), store.key_of(REPO, 7)
+    runs = session(REVIEW, "working", main=False, reviews=True, created_at=began, moved=began)
+    everyone = {item.id: item for item in (session(created_at=cases.NOW), runs)}
+    test_run = (MAIN, later, None, "test.run", OP, later)
+    written: list[nextstep.Link] = [(MAIN, REPO, 7, cases.NOW)]
+    task = Task(kept.value, {}).with_work([test_run], everyone, written, [(REVIEW, REPO, 7, began)], later)
+    works = task.lives()
+    around = task.counted(kept, key, works, (False, None))
+    led = Pull(found.head, hub=leads)
+    shows = derive(led, kept.value, task.tied(kept, key, works), later, given=session(), around=around)
+    assert (shows.kind, shows.step, shows.by, shows.id) == ("running", "review_running", "review", REVIEW)
+    assert shows.until == cases.NOW + machine.REVIEW_WAIT
+    nobody = derive(led, kept.value, None, later, given=session())
+    assert (nobody.kind, nobody.step) == ("idle", "review_running")
+    # the wait for Review 1 itself, and the job once it is given, name no held run
+    waits = cases.step(found, first, timedelta(minutes=5))
+    given = cases.step(replace(clean, reviewing_since=None, helper_busy_since=None), held, timedelta(minutes=33))
+    assert given.order is not None
+    assert (waits.held_run, given.order.kind, "held_run" in given.json(later)) == (None, "review_2", False)
+
+
+def test_where_the_hub_leads_only_a_review_of_the_pull_request_holds_its_first_job() -> None:
+    """`Facts.reviewing_since`. Red before: the test run of the main session on the same pull request was named as the
+    review that runs."""
+    later, key = NOW + timedelta(minutes=5), store.key_of(REPO, 7)
+    kept = nextstep.Kept(state("observe", NOW, wait_reason="review_running"))
+    test_run = (MAIN, later, None, "test.run", OP, later)
+    review = session(REVIEW, "working", main=False, reviews=True, created_at=NOW, moved=NOW)
+    helper = session(SUB, "working", main=False, created_at=later, moved=later)
+
+    def named(*sessions: Session, number: int = 7) -> Next:
+        everyone = {item.id: item for item in (session(), *sessions)}
+        written: list[nextstep.Link] = [(ident, REPO, 7, ago(hours=1)) for ident in (MAIN, SUB)]
+        task = Task(kept.value, {}).with_work([test_run], everyone, written, [(REVIEW, REPO, number, NOW)], later)
+        works = task.lives()
+        around = task.counted(kept, key, works, (False, None))
+        return derive(Pull(HEAD), kept.value, task.tied(kept, key, works), later, around=around)
+
+    holds = named(review, helper)
+    assert (holds.kind, holds.step, holds.by, holds.id) == ("running", "review_running", "review", REVIEW)
+    assert holds.until == NOW + machine.REVIEW_WAIT
+    # without it the test run is work on the pull request, but no review: it has no bound of one
+    for others in ((helper,), (helper, replace(review, state="idle"))):
+        assert (named(*others).step, named(*others).id, named(*others).until) == ("work", OP, None)
+    assert named(review, number=9).id == OP  # a review of another pull request holds nothing here
 
 
 def test_a_review_whose_reads_were_cut_off_counts_for_every_pull_request() -> None:

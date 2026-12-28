@@ -45,6 +45,7 @@ import re
 import signal
 import subprocess
 import sys
+import time
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
@@ -82,6 +83,17 @@ INHERITED = "still to be repaired above the allow-list, inherited from develop"
 FETCH = ("fetch", "--quiet", "--no-tags")
 FETCH_SECONDS = 60.0
 """How long one git command that may fetch for the merge base takes at most; then the allow-list alone decides."""
+FETCH_ATTEMPTS = 3
+"""How often a git command that fetches for the merge base runs at most: a fetch in GitHub Actions fails now and then
+for a reason of the network that a later attempt no longer meets."""
+FETCH_PAUSES = (5.0, 15.0)
+"""The pause before the second and before every further attempt."""
+REPEAT_SECONDS = 140.0
+"""How long all repeats of one comparison with the merge base take together at most, pauses included: two of one
+command (5 + 60 + 15 + 60 s). The part `platform` of platform-pr-check, which runs the check in its static step, took
+308 s at its longest and is ended after 10 minutes."""
+STDERR_CHARS = 300
+"""How much of the error output of a failed git command its reason quotes, from the end."""
 OWNERS = {
     "part-a": "choosing, placing and running sessions, and quota",
     "part-b": "personal subscriptions, login, renewal and the shape of the API",
@@ -1792,33 +1804,98 @@ class NoBaseError(Exception):
     """Why the merge base cannot be compared with: the allow-list alone decides then."""
 
 
-def limited(root: Path, what: str, *args: str, stdin: bytes = b"") -> bytes:
-    """The output of a git command in `root` that may fetch, named `what`; NoBaseError when it fails or takes longer
-    than `FETCH_SECONDS`. One that takes longer is ended with every process it started, by a signal git still removes
-    its lock files on: a later fetch of the same checkout has to work."""
+@dataclass
+class Repeats:
+    """The seconds the repeats of the current comparison with the merge base took so far (`REPEAT_SECONDS`);
+    `merge_base` starts a comparison."""
+
+    spent: float = 0.0
+
+
+REPEATS = Repeats()
+USERINFO = re.compile(r"(?<=://)[^/\s@]+@")
+"""The user name and password in a URL, which a reason never quotes."""
+
+
+def git_said(code: int, error: bytes) -> str:
+    """What a failed git command said: its exit code and the end of its error output on one line, without the user
+    name or password of a URL."""
+    text = " ".join(USERINFO.sub("", error.decode("utf-8", "replace")).split())
+    if len(text) > STDERR_CHARS:
+        text = f"...{text[-STDERR_CHARS:]}"
+    return f"exit {code}: {text}" if text else f"exit {code}"
+
+
+def attempted(root: Path, args: Sequence[str], stdin: bytes) -> tuple[bytes | None, str]:
+    """One run of a git command for `limited`: its output, or None with what git said (`git_said`), nothing when it
+    took longer than `FETCH_SECONDS`. One that takes longer is ended with every process it started, by a signal git
+    still removes its lock files on: a later fetch of the same checkout has to work."""
     command = ["git", "-C", str(root), *args]
-    pipe, silent = subprocess.PIPE, subprocess.DEVNULL
-    with subprocess.Popen(command, stdin=pipe, stdout=pipe, stderr=silent, start_new_session=True) as running:
+    pipe = subprocess.PIPE
+    # `communicate` reads both pipes at once, so a full one never blocks git; leaving the block reaps it, ended or not
+    with subprocess.Popen(command, stdin=pipe, stdout=pipe, stderr=pipe, start_new_session=True) as running:
         try:
-            output, _ = running.communicate(stdin, timeout=FETCH_SECONDS)
+            output, error = running.communicate(stdin, timeout=FETCH_SECONDS)
         except subprocess.TimeoutExpired:
             os.killpg(running.pid, signal.SIGTERM)
-            raise NoBaseError(f"{what} took longer than {FETCH_SECONDS:g} s") from None
-    if running.returncode != 0:
-        raise NoBaseError(f"{what} failed")
-    return output
+            return None, ""
+    return (output, "") if running.returncode == 0 else (None, git_said(running.returncode, error))
+
+
+def limited(
+    root: Path,
+    what: str,
+    *args: str,
+    stdin: bytes = b"",
+    attempts: int = 1,
+    again: Callable[[], Sequence[str] | None] | None = None,
+) -> bytes:
+    """The output of a git command in `root` that may fetch, named `what`; NoBaseError when it failed or took longer
+    than `FETCH_SECONDS` in each of its `attempts`, naming how often it ran and what git said the last time. A repeat
+    waits `FETCH_PAUSES` first and starts only while `REPEAT_SECONDS` leave room for it; every attempt is a new process
+    that gets the whole of `stdin`. `again` gives the arguments of a repeat from the state of the clone then, None when
+    the clone needs none any more: the output is empty then."""
+    number = 1
+    while True:
+        started = time.monotonic()
+        output, said = attempted(root, args, stdin)
+        if number > 1:
+            REPEATS.spent += time.monotonic() - started
+        if output is not None:
+            return output
+        pause = FETCH_PAUSES[min(number, len(FETCH_PAUSES)) - 1]
+        if number >= attempts or REPEATS.spent + pause + FETCH_SECONDS > REPEAT_SECONDS:
+            tries = f" after {number} attempts" if number > 1 else ""
+            last = f" in the last of {number} attempts" if number > 1 else ""
+            reason = f"failed{tries} ({said})" if said else f"took longer than {FETCH_SECONDS:g} s{last}"
+            raise NoBaseError(f"{what} {reason}")
+        time.sleep(pause)
+        REPEATS.spent += pause
+        following = again() if again else args
+        if following is None:
+            return b""
+        args, number = tuple(following), number + 1
 
 
 def merge_base(root: Path) -> str:
-    """The merge base of `origin/develop` and HEAD, NoBaseError without one. In GitHub Actions the checkout is shallow,
-    so develop's history is fetched there without file contents, as `scripts/runner_raises.py --fetch` does; a clone of
-    a person is never turned into a partial one."""
+    """The merge base of `origin/develop` and HEAD, NoBaseError without one; it starts the repeats of a comparison
+    anew (`REPEATS`). In GitHub Actions the checkout is shallow, so develop's history is fetched there without file
+    contents, as `scripts/runner_raises.py --fetch` does; a clone of a person is never turned into a partial one. A
+    repeat of the fetch reads first whether the attempt before already brought the merge base, and whether the clone
+    is still shallow: `--unshallow` fails on a complete one."""
+    REPEATS.spent = 0.0
     found = git(root, "merge-base", BASE_REF, "HEAD")
     if found is None and os.environ.get("GITHUB_ACTIONS") == "true":
-        shallow = git(root, "rev-parse", "--is-shallow-repository") == b"true\n"
         source = ("origin", f"+refs/heads/develop:{BASE_REF}")
-        unshallow = ["--unshallow"] if shallow else []
-        limited(root, f"the fetch of {BASE_NAME}", *FETCH, "--filter=blob:none", *unshallow, *source)
+
+        def fetch() -> tuple[str, ...]:
+            shallow = git(root, "rev-parse", "--is-shallow-repository") == b"true\n"
+            return (*FETCH, "--filter=blob:none", *(["--unshallow"] if shallow else []), *source)
+
+        def again() -> tuple[str, ...] | None:
+            return None if git(root, "merge-base", BASE_REF, "HEAD") else fetch()
+
+        limited(root, f"the fetch of {BASE_NAME}", *fetch(), attempts=FETCH_ATTEMPTS, again=again)
         found = git(root, "merge-base", BASE_REF, "HEAD")
     if not found:
         raise NoBaseError(f"no merge base with {BASE_NAME} found")
@@ -1828,21 +1905,27 @@ def merge_base(root: Path) -> str:
 def blobs(root: Path, commit: str, *areas: str) -> dict[str, str]:
     """The files below `areas` in `commit` that this script reads, each with the ID of its contents. A clone without
     trees fetches them here; NoBaseError when it cannot, so a listing that failed never passes for an empty one."""
-    listing = limited(root, "listing the files of the merge base", "ls-tree", "-r", "-z", commit, "--", *areas)
+    # repeated like the comparison of renamed files: only the fetch of trees can fail now and then, and a repeat reads
+    # the same commit again and keeps the trees an attempt before brought
+    ls_tree = ("ls-tree", "-r", "-z", commit, "--", *areas)
+    listing = limited(root, "listing the files of the merge base", *ls_tree, attempts=FETCH_ATTEMPTS)
     rows = (row.split("\t", 1) for row in listing.decode().split("\0") if row)
     return {name: meta.split()[2] for meta, name in rows if PurePosixPath(name).suffix in SUFFIXES}
 
 
 def read_commit(root: Path, commit: str, *areas: str) -> dict[str, bytes]:
     """The files below `areas` in a commit with their contents. A partial clone fetches the contents HEAD does not have
-    in one batch first, never one by one; NoBaseError when it cannot."""
+    in one batch first, never one by one, in up to `FETCH_ATTEMPTS` attempts; NoBaseError when it cannot."""
     wanted = blobs(root, commit, *areas)
     absent = sorted(set(wanted.values()) - set(blobs(root, "HEAD", *areas).values()))
     if absent and git(root, "config", "--get", "remote.origin.promisor") == b"true\n":
         # names no commit this clone has, or the server leaves the contents out (`scripts/runner_raises.py`)
         fetch = ("-c", "fetch.negotiationAlgorithm=noop", *FETCH, "--no-write-fetch-head", "origin")
-        # without the contents `cat-file` would fetch them one by one, without a limit
-        limited(root, "the fetch of the files of the merge base", *fetch, *absent)
+        # without the contents `cat-file` would fetch them one by one, without a limit; a repeat asks for the same
+        # contents again and keeps what an attempt before brought
+        limited(root, "the fetch of the files of the merge base", *fetch, *absent, attempts=FETCH_ATTEMPTS)
+    # no repeat: after the fetch every content is in the clone, so a failure is a missing object or a broken clone and a
+    # repeat would meet it again, and one that takes longer fetches one by one and would do so again
     asked = "".join(f"{blob}\n" for blob in wanted.values()).encode()
     data = io.BytesIO(limited(root, "reading the files of the merge base", "cat-file", "--batch", stdin=asked))
     found: dict[str, bytes] = {}
@@ -1877,9 +1960,10 @@ def read_base(root: Path, registry: Registry, base: str) -> Base:
     counts under its new name and no longer under the old one. NoBaseError when the base cannot be read."""
     files = read_commit(root, base, *AREAS)
     counts = counted(scan(registry_of(files[REGISTRY]) if REGISTRY in files else registry, chosen(files)))
-    # in a partial clone git fetches here what it compares and this script does not read, a moved picture for example
+    # in a partial clone git fetches here what it compares and this script does not read, a moved picture for example;
+    # that fetch meets the network like the others, and a repeat only reads again and keeps what came before
     diff = ("diff", "--name-status", "-z", "-M", "--diff-filter=R", base, "--", *AREAS)
-    renamed = limited(root, "the comparison of renamed files", *diff)
+    renamed = limited(root, "the comparison of renamed files", *diff, attempts=FETCH_ATTEMPTS)
     parts = renamed.decode().split("\0")  # R<likeness>, old name, new name, ...
     moved = dict(zip(parts[1::3], parts[2::3], strict=True))
     return Base({moved.get(source, source): places for source, places in counts.items()}, moved)

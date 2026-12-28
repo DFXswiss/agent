@@ -31,7 +31,6 @@ import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { useAdminOrgs } from './orgNames';
-import { OrgProgramLogin } from './OrgProgramLogin';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { useRefusal } from './refusal';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
@@ -140,28 +139,20 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           <button type="button" className={BUTTON} onClick={toggleLogin} data-testid="orgsubs.row.login">
             {t('subscription-login.login-now')}
           </button>
-          {row.provider === 'claude' && (
-            <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
-              {t('subscription-login.org.mailbox')}
-            </button>
-          )}
+          <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
+            {t('subscription-login.org.mailbox')}
+          </button>
         </div>
       )}
-      {running?.what === 'login' && row.provider === 'openai' && (
-        <OrgProgramLogin
-          key={`${row.key}:${running.round}`}
-          target={{ org: row.org, ...(row.byId && { subscriptionId: row.key }) }}
-          onDone={done}
-          onClose={toggleLogin}
-        />
-      )}
-      {running?.what === 'login' && row.provider === 'claude' && (
+      {running?.what === 'login' && row.provider !== null && (
         <SubscriptionLogin
           key={`${row.key}:${running.round}`}
           org={row.org}
           // with its own mailbox the login is automatic: the provider's check for humans is shown here at once
           input={{
+            program: row.provider,
             subscriptionId: row.key,
+            ...(!row.byId && { plain: true }),
             mode: row.mailbox !== null ? 'automatic' : 'manual',
             ...(row.mailbox !== null && { ownMailbox: true }),
           }}
@@ -170,11 +161,12 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           onLeft={onChanged}
         />
       )}
-      {running?.what === 'mailbox' && (
+      {running?.what === 'mailbox' && row.provider !== null && (
         <SubscriptionMailbox
           id={row.key}
           email={row.mailbox}
           org={row.org}
+          program={row.provider}
           writes={writes}
           onChanged={changed}
           onClose={toggleMailbox}

@@ -3,7 +3,8 @@ takes exactly the `hub.statement` records of the timing logger, the failure name
 a silenced timing logger fails, and every `hub.statement` line of a hub process's stderr fails. A slow statement inside
 a request, under any other owner, of unknown origin, in a thread without the marker, in a fixture of a wider scope or in
 the test's call fails; only a statement of fixture setup marked with `fixture_setup`, without an owner and outside the
-call is reported and not failed."""
+call is reported and not failed. All this holds in a measuring run of the response times (`statement_budget.JUDGES`);
+in every other run each such statement is reported and fails nothing (docs/a38.md, ADR-3753)."""
 
 from __future__ import annotations
 
@@ -39,6 +40,13 @@ from tests.platform.hub import statement_budget
 
 WRITTEN = 'hub.statement owner="GET /v1/x" ms=176.0 statement=23e5e1f7f52f sql="COMMIT"'
 _HERE = re.escape("tests/platform/hub/test_statement_budget.py")
+
+
+@pytest.fixture(autouse=True)
+def judging(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tests of this file see the machinery as a measuring run of the response times uses it, where it judges
+    (`statement_budget.JUDGES`); the tests of the other runs set it off themselves."""
+    monkeypatch.setattr(statement_budget, "JUDGES", True)
 
 
 def _written(sql: str) -> str:
@@ -1121,6 +1129,7 @@ def test_the_budget_holds_for_every_platform_test_and_not_for_the_legacy_run(req
     plugin = config.pluginmanager.get_plugin(statement_budget.PLUGIN)
     assert isinstance(plugin, statement_budget.Plugin)
     assert platform_conftest.budget_plugin(config) is plugin
+    assert statement_budget.JUDGES is config.pluginmanager.has_plugin("response_times_recorder")  # set by the conftest
     assert platform_conftest.budget_plugin(SimpleNamespace(inipath=None)) is None  # type: ignore[arg-type]
     fresh = SimpleNamespace(inipath=platform_conftest.PLATFORM_INI, pluginmanager=pytest.PytestPluginManager())
     assert isinstance(platform_conftest.budget_plugin(fresh), statement_budget.Plugin)  # type: ignore[arg-type]
@@ -1138,14 +1147,14 @@ def test_an_in_process_hub_outside_the_hub_tests():
 """
 
 
-def test_a_slow_statement_of_a_test_outside_the_hub_tests_fails_that_test(tmp_path: Path) -> None:
-    """A test anywhere in the platform run - here a file outside `tests/platform/hub`, as the in-process hub of
-    `tests/platform/tool/realhub` - fails on its own slow statement, in a run of its own with the platform's root
-    conftest."""
+def _probe_run(tmp_path: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+    """The probe in a platform run of its own with the platform's root conftest; `extra` adds options."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
     probe = tmp_path / "test_probe.py"
     probe.write_text(PROBE)
     root = statement_budget.HUB_TESTS.parents[2]
-    done = subprocess.run(
+    paths = [str(root), str(root / "scripts"), os.environ.get("PYTHONPATH", "")]
+    return subprocess.run(
         [
             sys.executable,
             "-m",
@@ -1160,20 +1169,76 @@ def test_a_slow_statement_of_a_test_outside_the_hub_tests_fails_that_test(tmp_pa
             "no:cacheprovider",
             "-p",
             "no:xdist",
+            *extra,
             "-q",
             str(probe),
         ],
         cwd=root,
-        env={**os.environ, "PYTHONPATH": os.pathsep.join([str(root), os.environ.get("PYTHONPATH", "")])},
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(paths), "AGENT_RESPONSE_TIMES_LOG": str(tmp_path / "log")},
         capture_output=True,
         text=True,
         timeout=120,
         check=False,
     )
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert "ERROR at teardown of test_an_in_process_hub_outside_the_hub_tests" in done.stdout, done.stdout
-    assert "1 hub statement(s) over the 100 ms budget" in done.stdout
-    assert 'sql="SELECT probe" [hub none; test ' in done.stdout
+
+
+def test_a_slow_statement_of_a_test_outside_the_hub_tests_is_reported_and_judged_only_in_a_measuring_run(
+    tmp_path: Path,
+) -> None:
+    """A test anywhere in the platform run - here a file outside `tests/platform/hub`, as the in-process hub of
+    `tests/platform/tool/realhub` - has its own slow statement named, in a run of its own with the platform's root
+    conftest. A test of the software never fails for it (docs/a38.md, ADR-3753): the run reports it in its closing list
+    and warnings and passes. A measuring run of the response times (`-p response_times_recorder`) fails the test."""
+    tested = _probe_run(tmp_path / "tested")
+    assert tested.returncode == 0, tested.stdout + tested.stderr
+    assert "1 passed" in tested.stdout, tested.stdout
+    assert "hub statements over the budget in tests (priority 1), slowest first" in tested.stdout, tested.stdout
+    assert "SlowStatement" in tested.stdout, tested.stdout
+    measured = _probe_run(tmp_path / "measured", "-p", "response_times_recorder")
+    assert measured.returncode == 1, measured.stdout + measured.stderr
+    assert "ERROR at teardown of test_an_in_process_hub_outside_the_hub_tests" in measured.stdout, measured.stdout
+    assert "1 hub statement(s) over the 100 ms budget" in measured.stdout
+    assert 'sql="SELECT probe" [hub none; test ' in measured.stdout
+
+
+def test_outside_a_measuring_run_no_slow_statement_fails_a_test_or_the_run(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Without `JUDGES` every place that fails in a measuring run reports instead: the end of a test's window (with its
+    note for the closing list and the warning `SlowStatement`), a hub process's stderr, the end of the run and the
+    process's exit. A `take` outside `TAKERS` still fails, since it is no time."""
+    monkeypatch.setattr(statement_budget, "JUDGES", False)
+    item = cast(pytest.Item, SimpleNamespace(stash=pytest.Stash(), path=Path("x.py"), user_properties=[]))
+    collector = statement_budget.SlowStatements()
+    collector.filter(_record(WRITTEN))
+    item.stash[statement_budget.COLLECTOR] = collector
+    with pytest.warns(statement_budget.SlowStatement, match="reported \\(not failed\\)"):
+        statement_budget.end(item)
+    assert [name for name, _ in item.user_properties] == [statement_budget.SLOW_PROPERTY]
+    with pytest.warns(statement_budget.SlowStatement):
+        statement_budget.fail_on_slow_statements(WRITTEN)
+    plugin = statement_budget.Plugin()
+    monkeypatch.setattr(statement_budget, "ROUTER", statement_budget.Router())
+    monkeypatch.setattr(statement_budget, "settle", lambda: ([], True))
+    session = SimpleNamespace(config=SimpleNamespace(), exitstatus=pytest.ExitCode.OK)
+    setattr(session.config, statement_budget.OUTSIDE_TESTS, [WRITTEN])
+    plugin.pytest_sessionfinish(session, 0)  # type: ignore[arg-type]
+    assert session.exitstatus == pytest.ExitCode.OK
+    exits: list[int] = []
+    monkeypatch.setattr(os, "_exit", exits.append)
+    statement_budget.ROUTER.filter(_record(WRITTEN))
+    statement_budget.at_exit()
+    assert exits == []
+    assert WRITTEN in capsys.readouterr().err
+    elsewhere = SimpleNamespace(
+        stash=pytest.Stash(), path=statement_budget.HUB_TESTS / "tasks" / "test_x.py", user_properties=[]
+    )
+    taken = statement_budget.SlowStatements()
+    taken.filter(_record(WRITTEN))
+    taken.take(lambda text: True)
+    elsewhere.stash[statement_budget.COLLECTOR] = taken
+    with pytest.raises(pytest.fail.Exception, match="only the tests of the timing machinery may take"):
+        statement_budget.end(elsewhere)  # type: ignore[arg-type]
 
 
 def test_every_slow_statement_line_of_a_hub_process_fails_the_test() -> None:

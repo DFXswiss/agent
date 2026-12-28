@@ -51,6 +51,15 @@ ADDRESSES = "subscriptions.addresses"
         (["github.ways", "login.program", ADDRESSES], ["program_login"]),
         (["github.ways", "subscriptions", "login.cli_missing", "login.program", ADDRESSES], ["program_login"]),
         (["github.ways", "subscriptions", "login.program", ADDRESSES], ["subscription_login", "program_login"]),
+        # its options (ADR-1027): a twin of the first program's purposes, never without that login itself
+        (["github.ways", "login.program_options", "vnc", ADDRESSES], []),
+        (["github.ways", "login.program", "login.program_options", "vnc"], []),
+        (["github.ways", "login.program", "vnc", ADDRESSES], ["program_login"]),
+        (["github.ways", "login.program", "login.program_options", ADDRESSES], ["program_login", "program_parallel"]),
+        (
+            ["github.ways", "login.program", "login.program_options", "vnc", ADDRESSES],
+            ["program_login", "program_parallel", "program_screen"],
+        ),
         # the GitHub approval of a release (ADR-1821 section 7): only by its own announcement
         (["github.ways", "github.release_review"], ["release_review"]),
     ],
@@ -80,6 +89,34 @@ def test_the_second_programs_login_goes_only_to_a_device_that_runs_it() -> None:
     rows[2] = {**rows[2], "online": False}
     assert _order(rows, purposes.PROGRAM_LOGIN, central=frozenset({"c"}))[1] == "b"
     assert _order(rows[:1], purposes.PROGRAM_LOGIN) == (["a"], None)
+
+
+@pytest.mark.parametrize(
+    ("plain", "options", "purpose", "screen"),
+    [
+        (["subscriptions"], ["subscriptions.parallel"], purposes.SUBSCRIPTION_PARALLEL, purposes.SUBSCRIPTION_SCREEN),
+        (["login.program"], ["login.program_options"], purposes.PROGRAM_PARALLEL, purposes.PROGRAM_SCREEN),
+    ],
+    ids=["first-program", "second-program"],
+)
+def test_a_login_with_options_goes_only_to_a_device_that_takes_them(
+    plain: list[str], options: list[str], purpose: str, screen: str
+) -> None:
+    """Mixed versions, alike for both programs: a device of an older runner takes the plain login only and is never
+    preferred for one with options, nor one without a screen for a login that needs it."""
+    rows = [
+        {**_row("a", online=True, can=purposes.can(["github.ways", ADDRESSES, *plain])), "kind": "platform"},
+        {**_row("b", online=True, can=purposes.can(["github.ways", ADDRESSES, *plain, *options])), "kind": "platform"},
+        {
+            **_row("c", online=True, can=purposes.can(["github.ways", ADDRESSES, *plain, *options, "vnc"])),
+            "kind": "platform",
+        },
+    ]
+    assert _order(rows, purpose) == (["b", "c", "a"], "b")
+    assert _order(rows, screen) == (["c", "a", "b"], "c")
+    assert _order(rows[:1], purpose) == (["a"], None)
+    assert _order(rows, purpose, central=frozenset({"c"}))[1] == "c"
+    assert {purpose, screen} <= purposes.ORG_KEY_PURPOSES & purposes.CENTRAL_PURPOSES
 
 
 def test_the_github_approval_of_a_release_goes_only_to_a_central_executor() -> None:

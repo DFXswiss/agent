@@ -1347,7 +1347,8 @@ def alone(reason: str) -> str:
 
 
 BASELESS = alone("no merge base with origin/develop found")
-UNREAD = alone("the fetch of the files of the merge base failed")
+UNREAD = "the fetch of the files of the merge base failed after 3 attempts (exit 128: "
+"""The start of the reason when origin cannot be reached; git's own words follow."""
 
 
 def entry(root: Path, **found: int) -> Path:
@@ -1646,13 +1647,16 @@ def test_a_listing_that_fails_is_no_empty_one(
     clone = tmp_path / "clone"
     git(tmp_path, "clone", "-q", "--filter=tree:0", "--branch", "change", origin.as_uri(), str(clone))
     git(clone, "remote", "set-url", "origin", (tmp_path / "gone").as_uri())
-    assert check(clone, capsys) == (0, alone("listing the files of the merge base failed"))
+    code, output = check(clone, capsys)
+    assert output.startswith("listing the files of the merge base failed after 3 attempts (exit 128: ")
+    assert (code, output.endswith(alone(""))) == (0, True)
     git(clone, "remote", "set-url", "origin", origin.as_uri())
     git(clone, "config", "remote.origin.uploadpack", "sleep 30; git-upload-pack")
     with monkeypatch.context() as patch:
         patch.setattr(TOOL, "FETCH_SECONDS", 0.5)
         started = time.monotonic()
-        assert check(clone, capsys) == (0, alone("listing the files of the merge base took longer than 0.5 s"))
+        reason = alone("listing the files of the merge base took longer than 0.5 s in the last of 3 attempts")
+        assert check(clone, capsys) == (0, reason)
         assert time.monotonic() - started < 10
     git(clone, "config", "--unset", "remote.origin.uploadpack")
     assert check(clone, capsys) == (1, grown(f"{RULE}: kind 2, 1") + grown("all files: kind 2, 1"))
@@ -1678,7 +1682,8 @@ def test_a_list_whose_base_cannot_be_read_decides_alone(
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     assert TOOL.merge_base(clone)
     git(clone, "remote", "set-url", "origin", (tmp_path / "gone").as_uri())
-    assert check(clone, capsys) == (0, UNREAD)
+    code, output = check(clone, capsys)
+    assert (code, output.startswith(UNREAD), output.endswith(alone(""))) == (0, True, True)
     git(clone, "remote", "set-url", "origin", origin.as_uri())
     assert check(clone, capsys) == (1, grown(f"{RULE}: kind 2, 1") + grown("all files: kind 2, 1"))
 
@@ -1751,7 +1756,7 @@ def test_a_shallow_checkout_fetches_the_base_only_in_ci(
     gone = (tmp_path / "gone").as_uri()
     git(clone, "remote", "set-url", "origin", gone)
     code, output = check(clone, capsys)
-    assert (code, output.startswith(alone("the fetch of origin/develop failed"))) == (1, True)
+    assert (code, output.startswith("the fetch of origin/develop failed after 3 attempts (exit 128: ")) == (1, True)
     git(clone, "remote", "set-url", "origin", origin.as_uri())
     assert TOOL.merge_base(clone)
     # the history came without file contents: they are fetched next, and without them there is no base to compare with
@@ -1780,7 +1785,8 @@ def test_a_fetch_that_takes_too_long_leaves_the_list_alone_to_decide(
         patch.setattr(TOOL, "FETCH_SECONDS", 0.2)
         started = time.monotonic()
         code, output = check(clone, capsys)
-        assert (code, output.startswith(alone("the fetch of origin/develop took longer than 0.2 s"))) == (1, True)
+        reason = alone("the fetch of origin/develop took longer than 0.2 s in the last of 3 attempts")
+        assert (code, output.startswith(reason)) == (1, True)
         assert time.monotonic() - started < 10
     # the ended fetch left no lock behind, so the next one works
     git(clone, "config", "--unset", "remote.origin.uploadpack")
@@ -1807,7 +1813,7 @@ def test_a_comparison_of_renamed_files_that_takes_too_long_is_ended(
         patch.setattr(TOOL, "FETCH_SECONDS", 0.5)
         started = time.monotonic()
         code, output = check(clone, capsys)
-        reason = alone("the comparison of renamed files took longer than 0.5 s")
+        reason = alone("the comparison of renamed files took longer than 0.5 s in the last of 3 attempts")
         assert (code, output.startswith(reason)) == (1, True)
         assert time.monotonic() - started < 10
     git(clone, "config", "--unset", "remote.origin.uploadpack")
@@ -1882,3 +1888,153 @@ def test_an_exception_of_a_parametrised_test_names_who_repairs_it(tmp_path: Path
     source = kind_cases.ROOT / "contracts/fixtures/credentials" / FIRST["kind"]
     shutil.copytree(source, tmp_path / "contracts/fixtures/credentials/made_up_subscription")
     assert kind_cases.body_of("made_up_subscription", root=tmp_path) == kind_cases.body_of(FIRST["kind"])
+
+
+# --- the repeats of a git command that may fetch ----------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def no_pauses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test of this module repeats a git command without the pauses of `FETCH_PAUSES`, with no repeat spent."""
+    monkeypatch.setattr(TOOL, "FETCH_PAUSES", (0.0, 0.0))
+    monkeypatch.setattr(TOOL, "REPEATS", TOOL.Repeats())
+
+
+def shallow_change(root: Path) -> Path:
+    """The shallow clone of the branch `change` of a new origin, as GitHub Actions checks it out, without develop: the
+    branch adds a line to a file in which develop has two places."""
+    origin = develop(root / "origin", {RULE: CODE})
+    git(origin, "config", "uploadpack.allowFilter", "true")
+    git(origin, "checkout", "-q", "-b", "change")
+    write(origin, {RULE: CODE + "\n\nOTHER = 1\n"})
+    commit(origin)
+    clone = root / "clone"
+    git(root, "clone", "-q", "--depth", "1", "--branch", "change", origin.as_uri(), str(clone))
+    return clone
+
+
+def flaky(clone: Path, failures: int, *, hang: bool = False) -> Path:
+    """Let the first `failures` connections of `clone` to its origin break with a word on git's error output, or hang
+    with `hang`; the file returned counts the connections."""
+    counter = clone.parent / "connections"
+    counter.write_text("0", encoding="utf-8")
+    broken = "sleep 30" if hang else 'echo "flaky connection $n" >&2; exit 1'
+    counting = f'n=$(cat "{counter}"); echo $((n + 1)) > "{counter}"'
+    command = f'{counting}; if [ "$n" -lt {failures} ]; then {broken}; fi; git-upload-pack'
+    git(clone, "config", "remote.origin.uploadpack", command)
+    return counter
+
+
+def connections(counter: Path) -> int:
+    return int(counter.read_text(encoding="utf-8"))
+
+
+COMPARED = brought(RULE, 2, 0, 2)
+"""The output of `shallow_change` compared with its merge base."""
+
+
+def test_a_fetch_that_fails_once_is_repeated_and_the_merge_base_decides(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clone = shallow_change(tmp_path)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    counter = flaky(clone, 1)
+    assert check(clone, capsys) == (0, COMPARED)
+    assert connections(counter) >= 2
+
+
+def test_a_fetch_that_always_fails_names_what_git_said(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clone = shallow_change(tmp_path)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    counter = flaky(clone, 99)
+    code, output = check(clone, capsys)
+    reason, _, rest = output.partition("\n")
+    assert (code, connections(counter)) == (1, 3)
+    assert reason.startswith("the fetch of origin/develop failed after 3 attempts (exit 128: ")
+    # the words of the last attempt, on one line
+    assert ("flaky connection 2" in reason, "flaky connection 1" in reason) == (True, False)
+    assert reason.endswith(": compared with the allow-list alone")
+    assert rest.startswith(f"{RULE}: 2 places of the shape kind, 0 allowed:")
+    # without room for a repeat in `REPEAT_SECONDS` the first failure decides
+    counter = flaky(clone, 99)
+    monkeypatch.setattr(TOOL, "REPEAT_SECONDS", 1.0)
+    code, output = check(clone, capsys)
+    reason = output.splitlines()[0]
+    assert (code, connections(counter)) == (1, 1)
+    assert reason.startswith("the fetch of origin/develop failed (exit 128: ")
+    assert "flaky connection 0" in reason
+
+
+def test_a_fetch_that_hangs_once_is_ended_and_repeated(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clone = shallow_change(tmp_path)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    counter = flaky(clone, 1, hang=True)
+    monkeypatch.setattr(TOOL, "FETCH_SECONDS", 3.0)
+    started = time.monotonic()
+    # the ended attempt left no lock behind, so the next one works
+    assert check(clone, capsys) == (0, COMPARED)
+    assert time.monotonic() - started < 20
+    assert connections(counter) >= 2
+
+
+def unshallowed(root: Path, monkeypatch: pytest.MonkeyPatch, *brought: str) -> list[bool]:
+    """For each attempt of the fetch of develop into `shallow_change` whether it passed `--unshallow`, when the first
+    makes the clone complete, fetches `brought` and still fails."""
+    clone = shallow_change(root)
+    real = TOOL.attempted
+    unshallow: list[bool] = []
+
+    def attempted(where: Path, args: tuple[str, ...], stdin: bytes) -> tuple[bytes | None, str]:
+        unshallow.append("--unshallow" in args)
+        if len(unshallow) == 1:
+            git(clone, "fetch", "-q", "--unshallow", "origin", *brought)
+            return None, "exit 128: fatal: the remote end hung up unexpectedly"
+        done: tuple[bytes | None, str] = real(where, args, stdin)
+        return done
+
+    with monkeypatch.context() as patch:
+        patch.setenv("GITHUB_ACTIONS", "true")
+        patch.setattr(TOOL, "attempted", attempted)
+        assert TOOL.merge_base(clone)
+    return unshallow
+
+
+def test_a_repeat_reads_again_whether_the_clone_is_shallow_and_has_the_merge_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `--unshallow` on the complete clone would fail
+    assert unshallowed(tmp_path / "history", monkeypatch) == [True, False]
+    # with develop there no repeat is needed
+    develop_ref = "+refs/heads/develop:refs/remotes/origin/develop"
+    assert unshallowed(tmp_path / "develop", monkeypatch, develop_ref) == [True]
+
+
+def test_the_fetch_of_the_files_of_the_merge_base_is_repeated(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clone = shallow_change(tmp_path)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert TOOL.merge_base(clone)
+    # the history is there, the contents of the merge base are not
+    counter = flaky(clone, 99)
+    code, output = check(clone, capsys)
+    assert (code, output.startswith(UNREAD), connections(counter)) == (1, True, 3)
+    assert "flaky connection 2" in output.splitlines()[0]
+    counter = flaky(clone, 1)
+    assert (check(clone, capsys), connections(counter)) == ((0, COMPARED), 2)
+
+
+def test_what_git_said_is_one_bounded_line_without_a_password() -> None:
+    error = b"fatal: unable to access 'https://user:secret@host.invalid/a.git/':\n  error: 403\n"
+    said = "exit 128: fatal: unable to access 'https://host.invalid/a.git/': error: 403"
+    assert TOOL.git_said(128, error) == said
+    assert TOOL.git_said(1, b"") == "exit 1"
+    bounded = TOOL.git_said(128, b"remote: https://token:secret@example.invalid/ " + b"word " * 200 + b"the end")
+    assert (bounded.startswith("exit 128: ..."), bounded.endswith("word the end")) == (True, True)
+    assert len(bounded) == len("exit 128: ...") + TOOL.STDERR_CHARS
+    # the password goes before the text is cut, so no part of it is left
+    assert "secret" not in TOOL.git_said(128, b"x " * 400 + b"see https://user:secret@example.invalid")
