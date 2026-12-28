@@ -7,7 +7,7 @@ measures the owner, or the one that wrote the stored version)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -604,7 +604,7 @@ def test_a_session_pinned_to_the_second_program_keeps_its_order_through_every_oc
     model = {"model_id": programs.FAMILY_DEFAULTS[FAMILY]}
     by_owner = _record(desk, writer, record_id=key, version=2)
     by_device = _record(desk, writer, record_id=key, version=3, author=device)
-    occasions = {
+    occasions: dict[str, Callable[[], Any]] = {
         "the settings": lambda: writer.browser.put("/v1/me/settings", json=chosen),
         "the consent": lambda: writer.browser.post(f"/v1/tasks/{task}/model-consent", json={}),
         "the model": lambda: writer.browser.put(f"/v1/tasks/{task}/model", json=model),
