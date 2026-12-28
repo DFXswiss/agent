@@ -1367,7 +1367,7 @@ Only an admin of the organization sets it; the hub refuses everyone else and an 
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
 An admin's pull request is one that a task of an admin of the organization created; every other one waits `not_admin`, and a person asks for its merge with the commands below.
 The commands below then serve what the hub does not merge by itself, and show what it does.
-A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
+A person with a merge grant asks it to merge exactly one head of one pull request; no agent merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
 Your user's local agents and hosted orchestrator ask for a merge and cancel it as your user, under your user's grant (ADR-1905).
@@ -1536,6 +1536,8 @@ workgroup's switch is off or names no merge account (`wg auto-merge`, a company 
 its admins).
 It never merges into `staging` or `main` by itself: an agent merges a release into `staging` with
 `merge request --release`, and only a person merges one into `main`.
+What the hub refuses you, your user may still merge on the pull request's page through their own GitHub account, as
+GitHub lets them (ADR-3726); no command of this tool does that, so name the page to them and go on.
 It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
