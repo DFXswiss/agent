@@ -211,6 +211,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // (its line and settings, a part of the one row of a link)
   AutoMergeSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   AutoMergeBlock: 'src/ui/pulls/PullRow.tsx',
+  // the owner order of 2026-12-28: whether the hub leads the pull requests of a workgroup, in its settings only
+  HubLeadsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-1088: the automatic conflict resolution of one linked pull request (its line and its opt-out), a part of the
   // one row of a link
   AutoFixBlock: 'src/ui/pulls/PullRow.tsx',
@@ -294,9 +296,9 @@ const ROWS: Readonly<Record<string, string>> = {
   MonitorRow: 'src/ui/screens/monitors/MonitorsScreen.tsx',
   // every responsible person of the old pull requests of a workgroup (PR-STALE-BY-PERSON), one row each
   StalePersonRow: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
-  // one subscription as a row (`subscriptions/SubscriptionRows.tsx`): in the one list of the subscriptions only
-  // (ADR-796 section 13)
-  ListRow: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
+  // one subscription as a row, with the hub's figures (`subscriptions/SubscriptionRows.tsx`) or without them
+  // (`subscriptions/UnfiguredList.tsx`): in the one list of the subscriptions only (ADR-796 section 13)
+  SubscriptionLine: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -703,7 +705,7 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/subscriptions/ProviderList.tsx',
     // `loginPath` as well; the card links only the subscription of the own sessions, whose place is "Model access"
     'src/ui/subscriptions/SubscriptionCard.tsx',
-    // the rows of the list before the figures of an older hub are there
+    // `loginPath` too: the rows of this list while an older hub's figures are not there
     'src/ui/subscriptions/UnfiguredList.tsx',
   ],
   '/subscriptions/usage': [
@@ -724,20 +726,21 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // "Add subscription" of the list
     'src/ui/screens/subscriptions/parts.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // "Manage" of a row without figures (an older hub's)
+    'src/ui/subscriptions/UnfiguredList.tsx',
     // the way back of its full list
     'src/ui/subscriptions/SubscriptionManager.tsx',
-    'src/ui/subscriptions/UnfiguredList.tsx',
   ],
   '/subscriptions/access': [
     'src/ui/screens/home/Actions.tsx',
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    'src/ui/subscriptions/UnfiguredList.tsx',
     // the subscription of the own sessions of either provider on "Manage subscriptions"
     'src/ui/subscriptions/SubscriptionCard.tsx',
     // the way back of the full list of the organizations' KAS logins
     'src/ui/settings/sections/credentials/OrgKas.tsx',
-    'src/ui/subscriptions/UnfiguredList.tsx',
   ],
   // the attention action "Connect", and the stored-credentials list's link of the Telegram bot to its one place, the
   // section "Telegram" (through the settings pages' `pagePath` and `sectionAnchor`, resolved by `pageLinks`)
@@ -1475,7 +1478,7 @@ const SUB_PAGES: Readonly<
   '/o/:org/repos/:owner/:name': {
     landing: '/o/:org/repos',
     module: 'src/ui/screens/repos/RepoScreen.tsx',
-    own: 'the page of one repository: its facts and its first ten pull requests',
+    own: 'the page of one repository: its facts and its first five pull requests',
   },
   '/o/:org/repos/:owner/:name/pulls': {
     landing: '/o/:org/repos/:owner/:name',

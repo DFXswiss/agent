@@ -97,27 +97,13 @@ function useOpenForms(): { readonly open: ReadonlyMap<string, Subscription>; rea
   return { open, onOpen };
 }
 
-type Matches = (entry: Managed, values: Readonly<Record<string, string>>) => boolean;
-
-/** What a full list does for a card with an open form: a read that changes the name, the state or the use of the
- *  subscription, or its place in the order, never takes the card away. It passes the search (`held`) and the filters of
- *  state and use (`matches`, a stable function, says the rest: a read never changes the provider), and while a form is
- *  open the list shows every row (`every`), so no window leaves the card out (`rows`, for `FullListPage`). */
-export function useFullList(matches: Matches): {
-  readonly onOpen: OnOpen;
-  readonly rows: {
-    readonly held: (entry: Managed) => boolean;
-    readonly matches: Matches;
-    readonly every: boolean;
-  };
-} {
+/** What a full list does for a card with an open form: neither a read that changes the name, the state or the use of
+ *  the subscription or its place in the order, nor the search, a filter or the scrolling of the person takes the card
+ *  and what was typed there away (`held`, for `FullListPage`). Only such cards are rendered beyond the window. */
+export function useFullList(): { readonly onOpen: OnOpen; readonly held: (entry: Managed) => boolean } {
   const { open, onOpen } = useOpenForms();
   const held = useCallback((entry: Managed) => open.has(entry.item.id), [open]);
-  const passes = useCallback<Matches>(
-    (entry, values) => matches(entry, held(entry) ? { ...values, use: '', state: '' } : values),
-    [matches, held],
-  );
-  return { onOpen, rows: { held, matches: passes, every: open.size > 0 } };
+  return { onOpen, held };
 }
 
 /** The short list of `items` on the landing page, the first ones in the hub's order: as many as there is `room` for.

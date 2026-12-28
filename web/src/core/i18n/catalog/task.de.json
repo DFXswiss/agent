@@ -150,6 +150,7 @@
   "sessions.details": "Details",
   "sessions.sheet.close": "Schließen",
   "sessions.started-count": "Hat {count} Subagents gestartet",
+  "sessions.started-count.over": "Hat mehr als {count} Subagents gestartet",
   "sessions.col.session": "Session",
   "sessions.col.id": "Id",
   "sessions.col.model": "Modell",

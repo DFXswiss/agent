@@ -35,31 +35,19 @@ import { useAppEnv } from '../shell/context';
 import { MoveBack, MoveToOrg } from './MoveSubscription';
 import { useAdminOrgs } from './orgNames';
 import { OrgProgramLogin } from './OrgProgramLogin';
-import { failureCode, useRefusal } from './refusal';
+import { useRefusal } from './refusal';
 import { SubscriptionLogin } from './SubscriptionLogin';
-import { type MailboxWrite, SubscriptionMailbox } from './SubscriptionMailbox';
+import { SubscriptionMailbox } from './SubscriptionMailbox';
 import { useTexts } from './texts';
 import { UseEditor } from './UseEditor';
+import { type Failure, type Labels, useWrites } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 
 type Open = 'none' | 'login' | 'edit' | 'use' | 'mailbox' | 'move' | 'remove';
 
-/** What the form "Name and note" edits, '' for none. */
-interface Labels {
-  readonly name: string;
-  readonly note: string;
-}
-
 /** Whether the person changed a field that opened with `seen`: a stored value nobody touched is never written again,
  *  also one with spaces around it, and neither is a change that is stored as `seen` (it is stored trimmed). */
 const edited = (value: string, seen: string): boolean => value !== seen && value.trim() !== seen;
-
-/** A write of the card that failed: `what` was to be done, of a save the labels that are not stored; one of the mailbox
- *  only when its form was closed before (`SubscriptionMailbox`). */
-interface Failure {
-  readonly code: string;
-  readonly what: 'logout' | 'remove' | MailboxWrite | Partial<Labels>;
-}
 
 /** What failed and why, so a late failure below a form opened after it says which write it was. */
 function CardFailure({ code, what }: Failure) {
@@ -191,7 +179,10 @@ export function SubscriptionCard({
   const names = useTexts();
   const reason = useReason();
   const adminOf = useAdminOrgs();
-  const { owned } = item;
+  const { id, owned } = item;
+  // the writes go on and are told when a search or another page has taken this card away
+  const { writes, failures, written, changed } = useWrites(id, owned?.org, onChanged);
+  useEffect(() => writes.show(item), [writes, item]);
   const [open, setOpen] = useState<Open>('none');
   const busy = open !== 'none';
   useEffect(() => {
@@ -204,14 +195,6 @@ export function SubscriptionCard({
   const [seen, setSeen] = useState<Labels>({ name: '', note: '' });
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
-  // what was written since the record shown here (`over`) was read: the form opens with it until the next one arrives
-  const [written, setWritten] = useState<{ readonly over: Subscription; readonly labels: Partial<Labels> } | null>(
-    null,
-  );
-  const latest = useRef(item);
-  useEffect(() => {
-    latest.current = item;
-  }, [item]);
   // the edit forms are counted: a save goes on when its form is closed, and then changes none opened after it
   const [form, setForm] = useState(0);
   const lastForm = useRef(form);
@@ -219,9 +202,8 @@ export function SubscriptionCard({
     lastForm.current = form;
   }, [form]);
   const wrote = (labels: Partial<Labels>, shown: boolean) => {
-    const over = latest.current;
     if (shown) setSeen((before) => ({ ...before, ...labels }));
-    setWritten((before) => ({ over, labels: { ...(before?.over === over && before.labels), ...labels } }));
+    writes.wrote(labels);
   };
   // the use the record was last read with: a read that fails below the open form "Use" leaves the form and what the
   // person chose there
@@ -235,36 +217,24 @@ export function SubscriptionCard({
     setNote(labels.note);
     setOpen('edit');
   };
-  // the ones since the last write was started: a save that waited for another one leaves that one's failure
-  const [failures, setFailures] = useState<readonly Failure[]>([]);
-  const failed = (what: Failure['what'], error: unknown) => {
-    const failure = { code: failureCode(error), what };
-    setFailures((before) => [...before, failure]);
-  };
   const [revoke, setRevoke] = useState(false);
   const run = async (
     what: () => Failure['what'],
     work: () => Promise<void>,
     after: () => void = () => setOpen('none'),
   ) => {
-    setFailures([]);
+    writes.start();
     try {
       await work();
       after();
-      onChanged();
+      changed();
     } catch (error) {
-      failed(what(), error);
+      writes.failed(what(), error);
     }
   };
-  // the saves of the card run one after the other, in the order they were sent: an older one never writes over a later
-  // one. The form that sent the running or waiting one sends no second one
-  const saves = useRef<Promise<void>>(Promise.resolve());
+  // the form whose save runs or waits for its turn: it closes with that save, so nothing is typed there meanwhile, and
+  // it sends no second one
   const [saving, setSaving] = useState<number | null>(null);
-  const inTurn = (save: () => Promise<void>): Promise<void> => {
-    const turn = saves.current.then(save);
-    saves.current = turn.catch(() => undefined);
-    return turn;
-  };
   const saveLabels = (event: FormEvent) => {
     event.preventDefault();
     const shown = () => lastForm.current === form;
@@ -284,7 +254,7 @@ export function SubscriptionCard({
         await noteManaged(app.tasks, item, newNote);
       } catch (error) {
         // the new name is written all the same, so the list is read again below the open form
-        if (newName !== undefined) onChanged();
+        if (newName !== undefined) changed();
         throw error;
       }
       wrote({ note: newNote }, shown());
@@ -292,7 +262,7 @@ export function SubscriptionCard({
     setSaving(form);
     void run(
       () => unsaved,
-      () => inTurn(save).finally(() => setSaving((now) => (now === form ? null : now))),
+      () => writes.inTurn(save).finally(() => setSaving((now) => (now === form ? null : now))),
       () => {
         // closes its own form alone, neither a later one nor another form opened meanwhile
         if (shown()) setOpen((now) => (now === 'edit' ? 'none' : now));
@@ -464,6 +434,7 @@ export function SubscriptionCard({
             maxLength={64}
             className="min-h-11 rounded border border-gray-400 px-4"
             value={name}
+            disabled={saving === form}
             onChange={(event) => setName(event.target.value)}
             data-testid="subcard.name"
           />
@@ -473,6 +444,7 @@ export function SubscriptionCard({
             maxLength={500}
             className="min-h-11 rounded border border-gray-400 px-4"
             value={note}
+            disabled={saving === form}
             onChange={(event) => setNote(event.target.value)}
             data-testid="subcard.note"
           />
@@ -486,7 +458,7 @@ export function SubscriptionCard({
       )}
       {open === 'use' && lastUse !== null && (
         <>
-          <UseEditor id={item.id} use={lastUse} onSaved={onChanged} />
+          <UseEditor id={item.id} use={lastUse} writes={writes} onSaved={changed} />
           <button type="button" className={BUTTON} onClick={() => setOpen('none')} data-testid="subcard.use.close">
             {t('subscription-login.close')}
           </button>
@@ -497,9 +469,8 @@ export function SubscriptionCard({
           id={item.id}
           email={item.mailbox}
           {...(owned !== undefined && { org: owned.org })}
-          onWrite={() => setFailures([])}
-          onLateFailure={failed}
-          onChanged={onChanged}
+          writes={writes}
+          onChanged={changed}
           onClose={() => setOpen('none')}
         />
       )}

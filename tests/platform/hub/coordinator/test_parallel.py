@@ -10,7 +10,6 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub import features
 from agent_hub.coordinator import machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -40,10 +39,7 @@ MINUTE = timedelta(minutes=1)
 NEWEST, OLDER = NUMBER + 1, NUMBER
 
 
-@pytest.fixture
-def switches() -> features.Switches | None:
-    """Every feature on, `hub_leads_pulls` too (`tests/platform/feature_switches.py`)."""
-    return None
+pytestmark = pytest.mark.usefixtures("leads")
 
 
 def _states(ops: Ops, task: str) -> dict[int, dict[str, Any]]:

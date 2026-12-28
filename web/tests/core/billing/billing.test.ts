@@ -219,7 +219,7 @@ describe('loaders', () => {
       nextBefore: 'c1',
       truncated: false,
       totalMicroUsd: 9,
-      total: 101,
+      sessionsTotal: 101,
       peopleTotal: 12,
     });
     // the consumption per person of the whole task comes with the newest page (ADR-083)
@@ -252,7 +252,7 @@ describe('loaders', () => {
       nextBefore: null,
       truncated: false,
       totalMicroUsd: null,
-      total: null,
+      sessionsTotal: null,
       people: null,
       peopleTotal: null,
     });
@@ -268,7 +268,10 @@ describe('loaders', () => {
       ['7', null],
     ]) {
       t.client.on('GET /v1/tasks/t1/charges', () => ({ ...answer, total, people_total: total }));
-      expect(await loadTaskChargesPage(t.context, 't1', null)).toMatchObject({ total: named, peopleTotal: named });
+      expect(await loadTaskChargesPage(t.context, 't1', null)).toMatchObject({
+        sessionsTotal: named,
+        peopleTotal: named,
+      });
     }
   });
 

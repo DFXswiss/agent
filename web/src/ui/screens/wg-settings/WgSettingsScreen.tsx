@@ -10,7 +10,8 @@
 // the workgroup's default agent (`AgentDefaultSection.tsx`, ADR-1027), edited by the admins and shown to every other
 // reader; and for the same users as the GitHub default the release
 // of the workgroup to DFX support (`SupportSection.tsx`, ADR-096). For every reader the auto-merge switch and merge
-// account of the workgroup (`AutoMergeSection.tsx`, ADR-695), set by the organization's admins; while the hub has
+// account of the workgroup (`AutoMergeSection.tsx`, ADR-695), set by the organization's admins, and beside it whether
+// the hub leads the workgroup's pull requests (`HubLeadsSection.tsx`, owner order of 2026-12-28); while the hub has
 // `mac_booking` on, the workgroup's booking of a dedicated Mac (`MacBookingSection.tsx`, ADR-1106), booked, given to an
 // agent and ended by the writers of the workgroup. Last, for every reader:
 // the release of the
@@ -45,6 +46,7 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 import { AgentDefaultSection } from './AgentDefaultSection';
 import { AutoMergeSection } from './AutoMergeSection';
 import { GithubDefault } from './GithubDefault';
+import { HubLeadsSection } from './HubLeadsSection';
 import { MacBookingSection } from './MacBookingSection';
 import { MergeFields } from './MergeFields';
 import { ProductionLogsSection } from './ProductionLogsSection';
@@ -342,6 +344,7 @@ export function WgSettingsScreen() {
       <AgentDefaultSection org={org} wg={wg} admin={state.isAdmin(userId)} />
       <ProfilesSection org={org} wg={wg} writer={state.canWriteWg(userId, wg)} admin={state.isAdmin(userId)} />
       <AutoMergeSection wg={wg} orgName={directory.orgName} admin={state.isAdmin(userId)} />
+      <HubLeadsSection wg={wg} admin={state.isAdmin(userId)} />
       <GithubDefault
         org={org}
         wg={wg}

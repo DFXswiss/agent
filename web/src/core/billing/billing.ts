@@ -111,7 +111,7 @@ export interface TaskChargesPage extends ListPage<SessionCharges> {
   /** The total of the whole task (null on an older page that does not say it). */
   readonly totalMicroUsd: number | null;
   /** The number of sessions with charges (null when the hub names none). */
-  readonly total: number | null;
+  readonly sessionsTotal: number | null;
   /** The first people of the consumption per person of the whole task (null from an older hub and on an older page). */
   readonly people: readonly PersonConsumption[] | null;
   /** The number of all rows of the consumption per person (null when the hub names none). */
@@ -314,7 +314,7 @@ export async function loadTaskChargesPage(
     nextBefore: page.nextBefore,
     truncated: page.truncated,
     totalMicroUsd: Number.isFinite(total) ? total : null,
-    total: countedTotal(page.body.total),
+    sessionsTotal: countedTotal(page.body.total),
     people: people(page.body.people),
     peopleTotal: countedTotal(page.body.people_total),
   };

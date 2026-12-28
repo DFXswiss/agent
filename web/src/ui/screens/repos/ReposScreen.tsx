@@ -37,7 +37,7 @@ import { nextSort } from '../../calm/useTableSort';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { BUTTON } from '../members/ActionDialog';
-import { useSummary } from './hooks';
+import { type SummaryStatus, useSummary } from './hooks';
 import {
   BlockedNote,
   Branches,
@@ -96,11 +96,14 @@ function IgnoredNote({ count }: { readonly count: number }) {
 function Repositories({
   org,
   summary,
+  show,
   sort,
   onSort,
 }: {
   readonly org: string;
   readonly summary: RepoSummary;
+  /** The filter the repositories of `summary` are of. */
+  readonly show: RepoShow | undefined;
   readonly sort: TableSort | undefined;
   readonly onSort: (next: TableSort) => void;
 }) {
@@ -113,6 +116,8 @@ function Repositories({
   const footer = useTotalFooter(summary);
   const all = addressWith(`${repoPath(org)}/all`, { [SHOW_KEY]: tile });
   const total = summary.total ?? 0;
+  // the number belongs to the filter it was read for: until the chosen one is answered the link names none
+  const counted = show === (tile ?? undefined);
   const search = (event: FormEvent) => {
     event.preventDefault();
     navigate(addressWith(all, { [SEARCH_KEY]: query.trim() }));
@@ -196,8 +201,15 @@ function Repositories({
         </div>
         {total > OVERVIEW_LIMIT && (
           <div className="border-t border-gray-200 px-4 py-2">
-            <Link className={MORE_LINK} to={all} data-testid="repos.overview.show-all" data-total={total}>
-              {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
+            <Link
+              className={MORE_LINK}
+              to={all}
+              data-testid="repos.overview.show-all"
+              {...(counted && { 'data-total': total })}
+            >
+              {counted
+                ? t('calm.overview.show-all', { count: formatNumber(total, locale) })
+                : t('calm.overview.show-all.more')}
             </Link>
           </div>
         )}
@@ -211,7 +223,6 @@ function Landing({ org }: { readonly org: string }) {
   const [showing] = useQueryParam(SHOW_KEY);
   const [sort, setSort] = useState<TableSort>();
   const status = useSummary(org, { show: showOf(showing), sort: sortOf(sort), limit: OVERVIEW_LIMIT });
-  const summary = status.kind === 'ready' ? status.summary : null;
   return (
     <Page
       head={
@@ -238,17 +249,17 @@ function Landing({ org }: { readonly org: string }) {
       testId="repos.screen"
     >
       <Status status={status} />
-      {summary !== null && (
+      {status.kind === 'ready' && (
         <>
-          <ReaderNote reader={summary.reader} />
-          <BlockedNote org={org} names={summary.blockedNames} total={summary.blocked} />
-          <IgnoredNote count={summary.ignored} />
-          {summary.total === 0 && status.kind === 'ready' && !status.narrowed ? (
+          <ReaderNote reader={status.summary.reader} />
+          <BlockedNote org={org} names={status.summary.blockedNames} total={status.summary.blocked} />
+          <IgnoredNote count={status.summary.ignored} />
+          {status.summary.total === 0 && !status.narrowed ? (
             <p className="text-sm text-gray-600" data-testid="repos.empty">
               {t('repos.empty')}
             </p>
           ) : (
-            <Repositories org={org} summary={summary} sort={sort} onSort={setSort} />
+            <Repositories org={org} summary={status.summary} show={status.show} sort={sort} onSort={setSort} />
           )}
         </>
       )}
@@ -287,7 +298,10 @@ function All({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const [showing] = useQueryParam(SHOW_KEY);
   // every repository the filter holds: the hub's list of core repositories, which its one statement reads whole
-  const status = useSummary(org, { show: showOf(showing) });
+  const show = showOf(showing);
+  const read = useSummary(org, { show });
+  // the repositories and the number of one filter never stand under another one
+  const status: SummaryStatus = read.kind === 'ready' && read.show !== show ? { kind: 'loading' } : read;
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -319,7 +333,7 @@ function All({ org }: { readonly org: string }) {
       empty={
         status.kind === 'ready' ? (
           <p className="text-sm text-gray-600" data-testid="repos.empty">
-            {t(showOf(showing) === undefined ? 'repos.empty' : 'repos.open.none')}
+            {t(show === undefined ? 'repos.empty' : 'repos.open.none')}
           </p>
         ) : null
       }

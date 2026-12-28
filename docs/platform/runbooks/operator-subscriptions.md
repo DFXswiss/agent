@@ -40,7 +40,8 @@ After `--revoke` a running session loses its access on the pool at the next rene
 ## 3. Check that it serves
 
 1. `agent-platform subscriptions list` shows the subscription as logged in, with its address, its use `pool` and a reading.
-2. `agent-platform quotas --org <org_id>` and the section "Model access and quotas" of the web client say whether shared subscriptions are released for the organization; they list none one by one.
+2. `agent-platform quotas --org <org_id>` and the section "Model access and quotas" of the web client say whether the organization may use the operator's pool (the grant of section 2); they list no subscription.
+   This permission does not prove that the pool serves, since the pool can be empty; steps 3 and 4 prove it.
 3. A new session of an approved organization starts with the access `claude_subscription`; the task page names the subscription the hub chose and why.
 4. The runner log of the session's device shows `runner.model operator_subscription session_id=… file=sub-<record ID>`: the entry the session's access was provisioned from.
 

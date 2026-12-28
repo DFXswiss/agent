@@ -67,6 +67,7 @@ afterEach(cleanup);
 /** Each restored text: the source that shows it, the test id of its (i) there and its catalog key. */
 const RESTORED: readonly (readonly [source: string, testId: string, key: string])[] = [
   ['src/ui/screens/wg-settings/AutoMergeSection.tsx', 'wg-settings.auto-merge.info', 'wg-settings.auto-merge.intro'],
+  ['src/ui/screens/wg-settings/HubLeadsSection.tsx', 'wg-settings.hub-leads.info', 'wg-settings.hub-leads.intro'],
   ['src/ui/screens/wg-settings/MacBookingSection.tsx', 'wg-settings.mac.info', 'wg-settings.mac.intro'],
   ['src/ui/screens/wg-settings/MergeFields.tsx', 'wg-settings.merge.info', 'wg-settings.merge.hint'],
   ['src/ui/screens/wg-settings/WgSettingsScreen.tsx', 'wg-settings.protected.info', 'wg-settings.protected.hint'],

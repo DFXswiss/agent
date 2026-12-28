@@ -42,7 +42,7 @@ export const LIST_PAGES: Readonly<Record<string, string>> = {
   'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx':
     'the list page "All subscriptions", which gives the shell its own body (nothing stands below the rows)',
   'src/ui/subscriptions/UnfiguredList.tsx':
-    'the rows of the same page at an older hub, until its figures are there and `SubscriptionRows` takes their place',
+    'the rows of the list page "All subscriptions" while an older hub has not answered their figures',
 };
 
 /** The lists that show as many rows as there are, and the previews that show at most their `limit`. */
