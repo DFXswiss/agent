@@ -88,10 +88,14 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(await screen.findByTestId('claude.verify.clicked')).toBeVisible();
     expect(await d.opened(1)).toEqual({ click: { x: 0.25, y: 0.5 }, owner: t.org });
     expect(d.sent[1]!.posted).toMatchObject({ org_id: t.org });
-    // the device logged it in: the login closes and the list is read again
-    const reads = t.client.of(list(t)).length;
+    // the device logged it in: the one that does not open here is named as not compared, and closing that reads the
+    // list again
     await d.respond(0, { step: 'done', email: ORG_MAILBOX.email }, true);
-    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
+    const skipped = within(await screen.findByTestId('sublogin.not-compared')).getAllByRole('listitem');
+    expect(skipped.map((item) => item.dataset.code)).toEqual(['decrypt_failed']);
+    const reads = t.client.of(list(t)).length;
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
     await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
   });
 
@@ -110,10 +114,13 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await d.respond(0, { step: 'needs_human', vnc_available: true });
     fireEvent.click(await screen.findByTestId('browser.takeover.start'));
     await waitFor(() => expect(d.sent).toHaveLength(2));
-    const reads = t.client.of(list(t)).length;
+    const before = t.client.of(list(t)).length;
     await d.respond(0, { step: 'done', email: ORG_MAILBOX.email }, true);
     expect(await screen.findByTestId('claude.done')).toBeVisible();
-    expect(t.client.of(list(t))).toHaveLength(reads);
+    // the check of its account reads it once and stays shown: one subscription does not open here
+    await screen.findByTestId('sublogin.not-compared');
+    const reads = t.client.of(list(t)).length;
+    expect(reads).toBe(before + 1);
     fireEvent.click(within(row(A)).getByTestId(way));
     expect(screen.queryByTestId('sublogin.flow')).toBeNull();
     await waitFor(() => expect(t.client.of(list(t))).toHaveLength(reads + 1));

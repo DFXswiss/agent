@@ -415,7 +415,8 @@ describe('adding a subscription to the organization', () => {
     const reads = t.client.of(`GET /v1/orgs/${t.org}/subscriptions`).length;
     await d.respond(0, { step: 'done', email: 'docs@example.com' }, true);
     await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
-    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`)).toHaveLength(reads + 1));
+    // once for the check of its account, once for the list with the new one
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`)).toHaveLength(reads + 2));
   });
 
   it('logs a further one of the second provider in by its new ID', async () => {
