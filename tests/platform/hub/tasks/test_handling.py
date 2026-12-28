@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.handling import settings as handling_settings
@@ -529,6 +530,18 @@ def test_only_the_coordinator_may_be_a_default_mode(desk: Desk, modes: object) -
     )
     assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
     assert desk.rows("SELECT count(*) FROM hub.org_task_handling") == [(0,)]
+
+
+def test_the_column_of_the_default_modes_takes_only_the_two_flat_lists(desk: Desk) -> None:
+    """Hub migration `20261228012000_org_default_modes_flat`: a nested or shifted list, which the answer and the backup
+    do not take, is refused by the table itself, and so is every other mode."""
+    assert _setting(desk, desk.scene.admin, DEFAULTS).status_code == 200
+    change = "UPDATE hub.org_task_handling SET default_modes = %s::text[] WHERE org_id = %s"
+    for wrong in ("{{coordinator}}", "[0:0]={coordinator}", "{coordinator,coordinator}", "{a38}", "{NULL}"):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            desk.execute(change, wrong, desk.org)
+    for right in ("{coordinator}", "{}"):
+        desk.execute(change, right, desk.org)
 
 
 def test_a_model_the_platform_cannot_run_is_refused_in_the_setting(desk: Desk) -> None:
