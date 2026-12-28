@@ -138,12 +138,21 @@ export function showAll(
     : { remainder: { label, to: allTo } };
 }
 
-/** Says that the counters of a landing page's summary could not be read (its figures show a dash then). */
-export function CountsFailed({ loaded }: { readonly loaded: Loaded }) {
+/** Says that the counters of a landing page's summary could not be read (its figures show a dash then); a page with two
+ *  such summaries names each by its own `testId`. */
+export function CountsFailed({
+  loaded,
+  testId = 'tasks.summary.error',
+  className = '',
+}: {
+  readonly loaded: Loaded;
+  readonly testId?: string;
+  readonly className?: string;
+}) {
   const { t } = useI18n();
   if (!loaded.failed) return null;
   return (
-    <p role="alert" className="text-sm text-red-800" data-testid="tasks.summary.error">
+    <p role="alert" className={`text-sm text-red-800 ${className}`.trim()} data-testid={testId}>
       {t('tasks.dashboard.counts-failed')}
     </p>
   );

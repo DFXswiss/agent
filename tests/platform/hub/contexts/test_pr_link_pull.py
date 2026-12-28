@@ -1496,6 +1496,115 @@ def test_a_group_whose_links_name_different_pull_requests_gives_no_name(ops: Ops
     assert ops.desk.rows(names) == [(1, 4212), (2, 4212), (3, 4212)]
 
 
+NUMBERS = [11, 12, 13, 21, 22, 23, 31, 32, 33]
+"""The pull requests of `nine_links`: three of each of the repositories `example-org/repo-1` to `example-org/repo-3`."""
+
+
+def link_tag(number: int) -> str:
+    return f"{number:042d}A"
+
+
+def nine_links(ops: Ops, *, org: str | None = None, naming: list[int] = NUMBERS) -> None:
+    """Nine links (`NUMBERS`) of a closed task, no open task watching them; those of `naming` name their pull request
+    for `org` (default: the scene's organization), never read."""
+    task, _session = ops.session()
+    close(ops, task)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at)"
+        " SELECT %s, 1, t, %s, %s, %s FROM unnest(%s::text[]) t",
+        ops.scene.wg,
+        task,
+        ops.scene.writer.id,
+        at(ops),
+        [link_tag(number) for number in NUMBERS],
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " SELECT %s, 1, t, %s, 'example-org/repo-' || n / 10, n, 'device', %s"
+        " FROM unnest(%s::text[], %s::int[]) AS u(t, n)",
+        ops.scene.wg,
+        org or ops.scene.org,
+        at(ops),
+        [link_tag(number) for number in naming],
+        naming,
+    )
+
+
+def test_a_claim_takes_the_due_pull_requests_of_a_few_repositories_and_the_next_claims_the_rest(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`linked.claim`: `REPOS_PER_PASS` repositories, each with `PULLS_PER_QUERY` pull requests (here two and two); what
+    a claim leaves is due in the next ones, and nothing is claimed twice before it is due again."""
+    monkeypatch.setattr(linked, "REPOS_PER_PASS", 2)
+    monkeypatch.setattr(linked, "PULLS_PER_QUERY", 2)
+    nine_links(ops)
+    claims = []
+    for _ in range(5):
+        with transaction(ops.hub.pool) as connection:
+            claims.append(linked.claim(connection, str(ops.scene.org), at(ops), mark=uuid4()))
+    assert claims == [
+        [("example-org/repo-1", [11, 12]), ("example-org/repo-2", [21, 22])],
+        [("example-org/repo-1", [13]), ("example-org/repo-2", [23])],
+        [("example-org/repo-3", [31, 32])],
+        [("example-org/repo-3", [33])],
+        [],
+    ]
+
+
+def test_a_settling_ends_a_bounded_number_of_links_and_the_next_ones_the_rest(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`linked.settle` writes at most `SETTLE_MAX` links a pass (here four), in the order of their keys, until every
+    merged one is settled; then it writes nothing."""
+    monkeypatch.setattr(linked, "SETTLE_MAX", 4)
+    nine_links(ops)
+    ops.desk.execute("UPDATE hub.pr_link_pull SET state = 'merged', github_at = %s, read_at = %s", at(ops), at(ops))
+    passes = []
+    for _ in range(4):
+        with transaction(ops.hub.pool) as connection:
+            passes.append(sorted(tag for _wg, _epoch, tag, _state in linked.settle(connection, at(ops))))
+    tags = [link_tag(number) for number in NUMBERS]
+    assert passes == [tags[:4], tags[4:8], tags[8:], []]
+    assert ops.desk.rows("SELECT tag, state FROM hub.pr_link_watch ORDER BY tag") == [(tag, "merged") for tag in tags]
+
+
+def test_a_pass_names_a_bounded_number_of_links_of_groups_marked_same(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`linked.spread` names at most `SETTLE_MAX` unnamed links a pass (here three) with the name of their group, the
+    next passes the rest; then it names nothing."""
+    monkeypatch.setattr(linked, "SETTLE_MAX", 3)
+    nine_links(ops, naming=NUMBERS[:1])
+    root = link_tag(NUMBERS[0])
+    ops.desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag <> %s", root, root)
+    passes = []
+    for _ in range(4):
+        with transaction(ops.hub.pool) as connection:
+            passes.append(linked.spread(connection, at(ops)))
+    assert passes == [3, 3, 2, 0]
+    stored = ops.desk.rows("SELECT tag, repo, number FROM hub.pr_link_pull ORDER BY tag")
+    assert stored == [(link_tag(number), "example-org/repo-1", NUMBERS[0]) for number in NUMBERS]
+
+
+@pytest.mark.parametrize("own", [True, False], ids=["the own organization", "every other organization"])
+def test_a_pass_records_the_cause_on_a_bounded_number_of_links_it_cannot_read(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, own: bool
+) -> None:
+    """`linked.unreadable` records the cause on at most `UNREAD_MAX` due links a pass (here four) and names each whose
+    cause appeared, the next passes the rest; the rows of the other kind of organization stay as they are."""
+    monkeypatch.setattr(linked, "UNREAD_MAX", 4)
+    nine_links(ops, org=None if own else new_id())
+    passes: list[list[str]] = []
+    for mine in (not own, own, own, own, own):
+        causes: list[linked.Link] = []
+        with transaction(ops.hub.pool) as connection:
+            linked.unreadable(connection, str(ops.scene.org), "not_installed", at(ops), own=mine, causes=causes)
+        passes.append(sorted(tag for _wg, _epoch, tag in causes))
+    tags = [link_tag(number) for number in NUMBERS]
+    assert passes == [[], tags[:4], tags[4:8], tags[8:], []]
+    assert named(ops) == [(number, "device", None, "not_installed") for number in NUMBERS]
+
+
 @pytest.mark.parametrize("ended", ["merged", "closed"])
 @pytest.mark.parametrize("first", ["reader_ended", "settle"])
 def test_both_jobs_settle_a_link_once_in_either_order(

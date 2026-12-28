@@ -40,9 +40,9 @@ that file, so the small database of a later single measurement never replaces a 
 of a request or of a job (`tests/platform/hub/statement_budget.py`, `JUDGES`), and for every request, statement, step
 of a job or lock hold that its own report names over its bound (`tests/platform/hub/volume/overrun.py`); the run then
 ends with 1 and names each of them, after the rows were entered. Standard output ends with the line of each route's
-slowest request, with the time of its newest request in front (`slowest`), which
+slowest request, with the time of its newest request in front and the mark `scene=volume` behind (`slowest`), which
 `python3 scripts/response_times.py --keep-production` enters in a checkout that keeps no file of the run as the same
-row (without `volume-values.csv`, which only the run's own checkout writes). A scene builds millions of rows:
+row and the same value of `volume-values.csv`, as the run's own checkout does. A scene builds millions of rows:
 run it only where the repository's rules let a run have the machine alone (CONTRIBUTING.md, the test marked `volume`).
 """
 
@@ -309,7 +309,8 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
 def slowest(lines: Sequence[str]) -> list[str]:
     """The line of the slowest request of every endpoint in `lines`, sorted by endpoint; of two as slow the first. It
     carries the timestamp of the endpoint's newest request, the end of the window the run judged, as the row the run
-    entered does (`response_times.py`, `fed`): fed again, the line gives that row, never an older one."""
+    entered does (`response_times.py`, `fed`): fed again, the line gives that row, never an older one. It ends with
+    `VOLUME_MARK`, so the checkout it is fed into also gives `volume-values.csv` the run's value (`update`)."""
     found: dict[str, tuple[float, str]] = {}
     last: dict[str, tuple[Any, str]] = {}
     for line in lines:
@@ -321,7 +322,11 @@ def slowest(lines: Sequence[str]) -> list[str]:
             found[name] = (float(row.duration_ms), rest)
         if name not in last or times.newer(row, last[name][0]):
             last[name] = (row, at)
-    return [last[name][1] + found[name][1] for name in sorted(found)]
+    marked = (
+        (last[name][1] + rest).rstrip() + ("" if times.VOLUME_LINE.search(rest) else times.VOLUME_MARK)
+        for name, (_, rest) in sorted(found.items())
+    )
+    return list(marked)
 
 
 def measure_volume(scenes: Sequence[str], file: Path) -> int:

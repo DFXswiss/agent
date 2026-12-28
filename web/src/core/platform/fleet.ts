@@ -273,8 +273,8 @@ export interface FleetSummary {
   readonly capacity_low?: number;
   /** FLEET-SUMMARY-TOTALS: the test VMs of both kinds together, the hub's figure; absent from an older hub. */
   readonly test_vms_total?: number;
-  /** FLEET-FREE-CAPACITY: the devices that take new work (online, or restricted by low capacity alone), the hub's
-   *  figure; absent from an older hub. */
+  /** FLEET-FREE-CAPACITY: the devices usable by their state alone (online, or restricted by low capacity alone; one
+   *  whose starts keep failing still counts), the hub's figure; absent from an older hub. */
   readonly usable?: number;
 }
 

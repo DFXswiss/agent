@@ -90,7 +90,7 @@ import psycopg.errors
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.credentials import notices
+from agent_hub.credentials import claims, notices
 from agent_hub.credentials.given import KINDS as ADDRESSED
 from agent_hub.credentials.given import NONE, Given
 from agent_hub.crypto import credential as credential_format
@@ -1151,6 +1151,7 @@ def rotate(
             " WHERE id = %s",
             values,
         )
+    claims.carry(connection, [values[-1] for values in updates])  # the same logins under a new key
     _audit(
         connection,
         "credential.rotate",

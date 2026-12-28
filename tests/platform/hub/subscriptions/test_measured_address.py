@@ -31,6 +31,7 @@ from tests.platform.hub.subscriptions.test_subscription_address import (
     _sig,
     _wrote,
 )
+from tests.platform.kind_cases import each_kind
 
 
 @pytest.fixture(autouse=True)
@@ -84,14 +85,14 @@ def _stored(
     return client.put(f"/v1/device/subscriptions/{record}/addresses", json=body)
 
 
-@pytest.mark.parametrize("kind", scenes.KINDS)
-def test_the_measuring_device_stores_the_address_and_every_member_reads_it(desk: Any, kind: str) -> None:
-    studio, ours = _measuring(desk, kind)
+@each_kind()
+def test_the_measuring_device_stores_the_address_and_every_member_reads_it(desk: Any, subscription_kind: str) -> None:
+    studio, ours = _measuring(desk, subscription_kind)
     scene = studio.scene
     assert _shared(scene.reader, ours) is None
     entry = _entry(studio, ours)
     assert (entry["kind"], entry["version"], entry["sealed"], entry["due"]) == (
-        kind,
+        subscription_kind,
         1,
         [],
         [studio.org],
@@ -110,9 +111,9 @@ def test_the_measuring_device_stores_the_address_and_every_member_reads_it(desk:
     assert _entry(studio, ours)["due"] == [studio.org]
 
 
-@pytest.mark.parametrize("kind", scenes.KINDS)
-def test_only_the_device_that_measures_the_owner_reads_and_writes(desk: Any, kind: str) -> None:
-    studio, ours = _measuring(desk, kind)
+@each_kind()
+def test_only_the_device_that_measures_the_owner_reads_and_writes(desk: Any, subscription_kind: str) -> None:
+    studio, ours = _measuring(desk, subscription_kind)
     scene = studio.scene
     item = _sealed(studio, ours)
     assert _asked(studio, scene.other_device, studio.org).status_code == 404
@@ -131,13 +132,13 @@ def test_only_the_device_that_measures_the_owner_reads_and_writes(desk: Any, kin
     assert _reasons(studio, ours) == [("written",), ("login",)]
 
 
-@pytest.mark.parametrize("kind", scenes.KINDS)
+@each_kind()
 def test_the_measuring_device_stores_the_owners_address_of_a_record_from_before(
-    desk: Any, owner: Any, kind: str
+    desk: Any, owner: Any, subscription_kind: str
 ) -> None:
     # a record stored before the rule carries the mark of the migration instead of its address: due for the device's
     # next round, named by the hourly job until then, and never without an address again afterwards
-    studio, ours = _measuring(desk, kind)
+    studio, ours = _measuring(desk, subscription_kind)
     scenes.legacy(owner, ours)
     entry = _entry(studio, ours)
     assert (entry["address"], entry["owner_due"]) == (None, True)
@@ -168,14 +169,15 @@ class _Platform:
         return (user, role) == (self.operator, addresses.OPERATOR)
 
 
-@pytest.mark.parametrize("kind", scenes.KINDS)
-def test_a_pooled_record_reaches_every_organization_the_pool_is_granted_to(desk: Any, kind: str) -> None:
+@each_kind()
+def test_a_pooled_record_reaches_every_organization_the_pool_is_granted_to(desk: Any, subscription_kind: str) -> None:
     # the operator's pool in an organization the operator is no member of: before section 6d nobody could store its
     # address there
     studio = Studio(desk)
     operator = str(uuid7())
-    [other_kind] = set(scenes.KINDS) - {kind}
-    pooled, private = _record(studio, operator, "user", kind), _record(studio, operator, "user", other_kind)
+    pooled = _record(studio, operator, "user", subscription_kind)
+    # the control: another record of the operator, which is not in the pool
+    private = _record(studio, operator, "user", subscription_kind)
     _released(studio, pooled, operator, pool=True, orgs=[])
     refused = str(uuid7())
     platform: Any = _Platform(operator, {studio.org: True, refused: False})

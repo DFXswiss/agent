@@ -2,8 +2,9 @@
 // home with the whole chain. A real Claude Code session tries to ask a person through the operation `human.question`
 // and to hand them a step through `person.request`; both are refused, so it decides itself, finishes and names in one
 // sentence what it did not do: no task is captured and nothing waits for a person. A person still assigns a task to
-// another: it stands under the open steps of that person's Home with its title (sealed in `task.meta`, opened in the
-// browser), they get one `task.attention` notification, and the step is gone once they close it. A main agent that
+// another: that person's Home counts it (ADR-3861) and its tile leads to the open steps, which show it with its title
+// (sealed in `task.meta`, opened in the browser), they get one `task.attention` notification, and the step is gone once
+// they close it. A main agent that
 // handed work to a subagent and ended its turn shows under "Running" with the phase "Helpers are working" and its
 // subagent in the expandable tree. The hub holds none of the texts (plaintext scan). Runs on T1.
 import { readFileSync } from 'node:fs';
@@ -72,21 +73,24 @@ test('@E2E-58 @R-6.6 @needs-vm a session hands nothing to a person, and a task a
   expect(tasks).toEqual([{ id: asked }]);
   expect(await attentionNotifications(orchestrator, asked)).toEqual([]);
   await home(page);
-  await expect(page.getByTestId('home.steps.card')).toHaveCount(0);
+  await expect(page.getByTestId('home.steps')).toHaveAttribute('data-count', '0');
 
-  // 2. A person assigns a task to another: it stands on Home of that person until they close it.
+  // 2. A person assigns a task to another: Home of that person counts it and leads to it until they close it.
   const bob = await joinAsNewUser(browser, e2e, await inviteMember(page, org, { role: 'member' }), 'Bob Member');
   const wg = (await ada.user.log(org)).state.defaultWg;
   const [task] = await ada.user.captureTasks(org, wg, [STEP], { assignee_id: bob.user.userId });
   await visit(bob.page, `/o/${org}`);
-  const step = bob.page.getByTestId('home.steps.card').getByTestId('home.steps.open');
+  const steps = bob.page.getByTestId('home.steps');
+  await expect(steps).toHaveAttribute('data-count', '1', { timeout: 60_000 });
+  await steps.click();
+  const step = bob.page.getByTestId('home.steps.page').getByTestId('home.steps.open');
   await expect(step).toHaveText(STEP, { timeout: 60_000 });
   await expect(step).toHaveAttribute('data-task', task!);
   await expect
     .poll(async () => (await attentionNotifications(orchestrator, task!)).map((row) => row.ref))
     .toEqual([expect.stringMatching(/^needs_decision:assigned:\d+$/)]);
   await bob.user.request('PUT', `/v1/tasks/${uuid(task!)}/fields`, { status: 'completed' });
-  await expect(bob.page.getByTestId('home.steps.card')).toHaveCount(0, { timeout: 60_000 });
+  await expect(bob.page.getByTestId('home.steps.empty')).toBeVisible({ timeout: 60_000 });
   await home(page);
 
   // 3. The main agent hands the work to a subagent and ends its turn: "Running", helpers working, the tree.

@@ -27,6 +27,7 @@ from agent_hub.audit.verification import (
 )
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.audit.test_piece_windows_timing import _SEED, LIMIT
 from tests.platform.hub.conftest import HubDatabase
 
 T0 = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
@@ -354,6 +355,21 @@ def test_the_oldest_time_past_the_cap_is_that_of_the_counted_windows(
     assert waits(writer, latest) == (1, True, format_time(middle))
     monkeypatch.setattr(readwait, "STATUS_LIMIT", 3)  # none lies beyond
     assert waits(writer, latest) == (3, False, format_time(T0))
+
+
+def test_the_windows_that_are_over_are_found_beside_many_written_ones(migrated_db: HubDatabase) -> None:
+    """As many windows are over as one sweep writes, beside 20,000 written ones, which the table keeps (E-66): the
+    count reads the unwritten ones by their partial index and stops at the limit it is given."""
+    written, over = 20_000, pieces.BATCH
+    with migrated_db.admin() as admin:
+        admin.execute(_SEED, {"route": pieces.CHECKPOINT, "at": T0, "written": written, "count": written + over})
+        admin.execute("VACUUM (ANALYZE) hub.audit_piece_window")
+        found = admin.execute(f"EXPLAIN {pieces._UNWRITTEN}", (T0, LIMIT)).fetchall()
+        plan = "\n".join(str(line) for (line,) in found)
+        assert "audit_piece_window_unwritten" in plan, plan
+        assert pieces.unwritten(admin, T0 - timedelta(seconds=1), LIMIT) == (0, None)
+        assert pieces.unwritten(admin, T0, LIMIT) == (over, T0)
+        assert pieces.unwritten(admin, T0, over - 50) == (over - 50, T0)
 
 
 def test_every_cursor_uses_the_one_per_row_check(writer: psycopg.Connection[Any]) -> None:

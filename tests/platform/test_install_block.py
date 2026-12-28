@@ -107,7 +107,6 @@ def test_the_block_is_what_the_guide_shows() -> None:
     assert lines[-1].startswith("~/.local/bin/agent-platform guide")
 
 
-@pytest.mark.timing
 def test_the_block_installs_in_a_fresh_home(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
@@ -137,7 +136,6 @@ def readable() -> Iterator[Path]:
 
 
 @pytest.mark.linux
-@pytest.mark.timing
 @pytest.mark.parametrize("wget", [False, True], ids=["curl", "wget"])
 def test_the_block_installs_for_a_new_user_without_sudo(fresh_user: str, readable: Path, wget: bool) -> None:
     home = Path(pwd.getpwnam(fresh_user).pw_dir)
