@@ -985,6 +985,24 @@ def test_an_unread_review_without_the_hub_s_lead_has_no_end() -> None:
     assert (read.step, read.endless) == ("review_2", False)
 
 
+@pytest.mark.parametrize("reason", [machine.CHECKS_PENDING, machine.RERUN_PENDING])
+def test_an_unread_review_has_no_end_whatever_the_wait_before_was(reason: str) -> None:
+    """The machine itself: without the hub's lead the wait keeps the reason of the one before. Red before: the field
+    named the end of that one (Review 1 of #3836)."""
+    first, minute = cases.facts(review1=cases.clean(1), records=True), timedelta(minutes=1)
+    if reason == machine.CHECKS_PENDING:
+        before = cases.step(replace(first, ci="pending", wait=(reason, None, ())), State())
+    else:
+        red = replace(first, ci="failure", rerun=((5, 1),))
+        before = cases.step(red, cases.delivered(cases.step(red, State())), minute)
+    assert before.wait_reason == reason
+    kept = cases.step(replace(first, ci="success", review2_unread=True), before, minute)
+    assert (kept.step, kept.wait_reason, kept.endless) == (before.step, reason, True)
+    now = cases.NOW + minute
+    for live in (None, Live(nextstep.OPERATION, OP, now)):
+        assert derive(Pull(first.head, hub=False), kept.json(now), live, now).until is None
+
+
 @pytest.mark.parametrize("conflict", [False, True], ids=["fix_review", "conflict"])
 def test_a_delivered_job_is_the_wait_also_while_the_hub_reads_an_earlier_review(conflict: bool) -> None:
     """The machine itself: beside a young Review 1 the facts of an earlier clean head are not read yet, but it waits for
