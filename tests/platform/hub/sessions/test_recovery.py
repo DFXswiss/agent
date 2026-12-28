@@ -21,7 +21,18 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.failover.test_sweep import context_object
 from tests.platform.hub.orgs.support import Actor, World, new_id
-from tests.platform.hub.scheduler.access_cases import FIRST, PROGRAMS, SECOND, Case, lacking, started, stored
+from tests.platform.hub.scheduler.access_cases import (
+    FIRST,
+    PROGRAMS,
+    RELEASES,
+    SECOND,
+    WALKS,
+    Case,
+    further,
+    lacking,
+    started,
+    stored,
+)
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames, hints
 
 FIELDS = "id, state, state_reason, device_id, recovery_of, recovery_cause, recovery_attempt, failover_of, not_before"
@@ -476,6 +487,26 @@ def test_a_model_sign_in_the_platform_could_not_use(desk: Desk, case: Case) -> N
     lacking(desk, case, second)
     desk.transition(second, "failed", case.reason)
     assert mains(desk, other)[-1]["recovery_cause"] == case.reason
+
+
+@pytest.mark.parametrize("release", RELEASES.values(), ids=RELEASES)
+@pytest.mark.parametrize("case", WALKS.values(), ids=WALKS)
+def test_a_further_subscription_counts_only_when_it_serves_the_task(
+    desk: Desk, case: Case, release: str | None
+) -> None:
+    """An owner without an own access holds a further subscription: the platform tries again only when the task's
+    sessions may run on it - released to the task's organization and of the task's program; else the task waits for a
+    login and gets no useless attempt."""
+    further(desk, str(desk.scene.writer.id), desk.hub.clock() - timedelta(hours=1), release)
+    task, first = started(desk, case)
+    lacking(desk, case, first)
+    desk.transition(first, "failed", case.reason)
+    causes = [row["recovery_cause"] for row in mains(desk, task)]
+    if release == "own" and case is not SECOND:
+        assert causes == [None, case.reason]
+    else:
+        assert causes == [None]
+        assert task_state(desk, task) == ("failed", case.reason)
 
 
 @pytest.mark.parametrize("case", ["stopped_by_user", "stopping", "closed", "child", "older", "interrupted", "nothing"])

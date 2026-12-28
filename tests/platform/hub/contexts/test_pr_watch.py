@@ -455,6 +455,34 @@ def test_a_missing_access_starts_a_session_only_with_the_credential_that_serves_
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
 
 
+@pytest.mark.parametrize("release", access_cases.RELEASES.values(), ids=access_cases.RELEASES)
+@pytest.mark.parametrize("case", access_cases.WALKS.values(), ids=access_cases.WALKS)
+def test_a_further_subscription_starts_a_session_only_when_it_serves_the_task(
+    checkpoints: Checkpoints, case: access_cases.Case, release: str | None
+) -> None:
+    """The watch counts what the platform's own attempt counts (`model_kinds.usable`): a further subscription of the
+    owner only when it is released to the task's organization and of the task's program."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    if case.pin is not None:
+        desk.execute(
+            "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+            " VALUES (%s, %s, %s, %s, %s)",
+            task,
+            *case.pin,
+            desk.hub.clock(),
+        )
+    failed(checkpoints, session, case.reason)
+    access_cases.lacking(desk, case, session)
+    settings.bind(desk.hub.config)
+    owner = str(desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
+    access_cases.further(desk, owner, desk.hub.clock(), release)
+    serves = release == "own" and case is not access_cases.SECOND
+    expected = answer("started" if serves else "waits")
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [expected]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1 + serves,)]
+
+
 def test_a_session_that_stopped_gets_a_new_session_for_its_conflict(checkpoints: Checkpoints) -> None:
     """A session that stopped without a person's stop (its idle end) is followed by a session for the notice."""
     desk = checkpoints.outbox.desk

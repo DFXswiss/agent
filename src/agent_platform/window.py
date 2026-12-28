@@ -79,7 +79,7 @@ from agent_platform import screenlink, sessions, tasks, terminal, weblinks, wind
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
-from agent_platform.diagnose import REASONS, resume_stuck, start_stuck, task_next
+from agent_platform.diagnose import REASONS, chosen_access, resume_stuck, start_stuck, task_next
 from agent_platform.errors import PlatformError
 from agent_platform.orgs import find_org
 from agent_runner.crypto.encoding import parse_time
@@ -683,7 +683,8 @@ class Window:
                         # starts, keeps waiting for the named session's pane and says so (no client state rule, E-58)
                         self.say(UNKNOWN_SESSION.format(task=self.task))
                     else:
-                        self.say(f"{STARTING if running is True else situation(answer) + ' ' + AGAIN}\n")
+                        access = chosen_access(self.account, answer["task"])
+                        self.say(f"{STARTING if running is True else situation(answer, access) + ' ' + AGAIN}\n")
                     self.local.sleep(RETRY_S)
                 answer = tasks.task_answer(self.account, self.task)
             except PlatformError as error:
@@ -943,8 +944,9 @@ def _record(row: dict[str, Any], record: object) -> str | None:
     return None if found is None else found.format(task=row.get("task_id"), reason=key[1])
 
 
-def situation(answer: dict[str, Any]) -> str:
-    """The task's situation in one plain sentence (state, its reason and the next step); a closed task is closed even
+def situation(answer: dict[str, Any], access: str | None = None) -> str:
+    """The task's situation in one plain sentence (state, its reason and the next step, `access` as `diagnose.task_next`
+    takes it); a closed task is closed even
     when a question was left open; any other one that waits for a person or is stuck says why (`_record`)."""
     row = answer["task"]
     state = row.get("state")
@@ -952,7 +954,8 @@ def situation(answer: dict[str, Any]) -> str:
         return f"The task waits for a place to run ({tasks.waiting_reason(row)}): {task_next(row)}"
     if state == "failed":
         reason = row.get("state_reason") or "no reason given"
-        return f"The session failed ({reason}): {task_next(row, tasks.main_session(answer))} A prompt starts it again."
+        step = task_next(row, tasks.main_session(answer), access)
+        return f"The session failed ({reason}): {step} A prompt starts it again."
     said = None if state == "closed" else _record(row, answer.get("attention"))
     if said is not None:
         return said
@@ -1004,6 +1007,7 @@ class Log:
         try:
             found = tasks.task_follow(self.account, self.task, self.after, FOLLOW_WAIT_S if self.after else 0)
             answer = tasks.task_answer(self.account, self.task)
+            access = chosen_access(self.account, answer["task"])
             view = self.view or View(self.account, find_org(self.account, str(answer["task"]["wg_id"])))
         except PlatformError as error:
             now = time.strftime("%H:%M:%S", time.localtime(self.local.now()))
@@ -1016,7 +1020,7 @@ class Log:
         for event in found["events"]:
             self.local.say(render(view, event))
         self.after = found["next_after"]
-        self.say(f"== {situation(answer)}")
+        self.say(f"== {situation(answer, access)}")
 
 
 # --- command line ---

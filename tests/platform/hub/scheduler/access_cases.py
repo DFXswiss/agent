@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device.features import AGENT_CODEX
@@ -63,6 +64,37 @@ def stored(desk: Desk, owner: str, kind: str, at: datetime) -> None:
         at,
         at,
     )
+
+
+RELEASES = {"to nobody": None, "to another organization": "other", "to the task's organization": "own"}
+"""To whom a further subscription of the owner is released (`further`); only the last serves the owner's tasks."""
+WALKS = {"first program": FIRST_SUBSCRIPTION, "first program, pinned": FIRST_PINNED, "second program": SECOND}
+
+
+def further(desk: Desk, owner: str, at: datetime, release: str | None) -> str:
+    """A further subscription of the owner (never the owner's own access) and its release (`RELEASES`). A person holds
+    further records of the first program only (`credential_primary_check`)."""
+    record = new_id()
+    desk.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, false)",
+        record,
+        owner,
+        b"ct",
+        secrets.token_bytes(64),
+        at,
+        at,
+    )
+    if release is not None:
+        desk.execute(
+            "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+            " VALUES (%s, %s, false, %s, %s)",
+            record,
+            owner,
+            Jsonb([desk.org if release == "own" else new_id()]),
+            at,
+        )
+    return record
 
 
 def unpinned(desk: Desk, *tasks: str) -> None:

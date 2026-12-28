@@ -993,8 +993,13 @@ def admin_orgs_of(connection: Connection, orgs: Sequence[str], *, on: bool) -> l
     docstring), sorted, without those of a private organization the volume bound withholds (`withheld` over exactly
     its organizations read here, one statement more only when there are any); empty while `on` is false or without
     `orgs`."""
+    return sorted({org for found in admin_orgs_by(connection, orgs, on=on).values() for org in found})
+
+
+def admin_orgs_by(connection: Connection, orgs: Sequence[str], *, on: bool) -> dict[str, list[str]]:
+    """`admin_orgs_of` by private organization: each one among `orgs` that is served for others, with those."""
     if not on or not orgs:
-        return []
+        return {}
     served = _pairs_of(connection, orgs)
     over = withheld(connection, served) if served else set()
-    return sorted({org for private, found in served.items() if private not in over for org in found})
+    return {private: found for private, found in served.items() if private not in over}

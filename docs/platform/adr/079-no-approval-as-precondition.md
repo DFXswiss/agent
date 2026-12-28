@@ -8,7 +8,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 Amended by [ADR-2431](2431-multi-session-routes-place-after-the-answer.md) (2026-12-24, ADR-1191), section 4 (g):
 the transaction that stores a model credential creates the attempts of at most two tasks (five until #3004), oldest failure first, each
 waiting for the scheduler's worker, which places it right after the answer.
-When a further task waits, the transaction marks the write (table `model_retry_due`: the owner and the write's time);
+When a further task the credential serves waits, the transaction marks the write (table `model_retry_due`: the owner and the write's time);
 the worker creates the others right after the answer, and the job `scheduler.reschedule` creates within 15 s every one
 of a marked owner it did not (a task whose newest main session failed for want of model access before the marked
 write), by the same rules: at most one attempt per task and stored credential, as before.
@@ -17,6 +17,7 @@ continues no task that already waits.
 Amended (2026-12-27, #3392), section 4 (g): the attempt after a stored credential, the card and the platform's own attempt hold for both agent programs alike.
 A session that finds no access fails `model_access_unavailable`, or `combination_unavailable` with the detail `credential` when its task is pinned to a combination ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)).
 A stored credential continues exactly the tasks it serves: a pinned task the kind of its pin, any other task a kind its owner's preference walks (`agent_hub.sessions.model_kinds`).
+A credential that arrived while the start ran counts only when the task's sessions may run on it: the owner's own access, or a further subscription released to the task's organization ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md)).
 
 - [KONZEPT](../KONZEPT.md): [Grundprinzip](../KONZEPT.md#k-gp), [§1](../KONZEPT.md#k-1), [§3](../KONZEPT.md#k-3), [§4](../KONZEPT.md#k-4), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

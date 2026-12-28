@@ -1216,8 +1216,7 @@ _START_FACTS = (
     " CASE WHEN s.state = 'failed' AND s.state_reason = ANY(%(access_causes)s) AND s.device_id IS NOT NULL THEN "
     + health.DEVICE_ACCESS.format(session="s")
     + " ELSE false END,"
-    " CASE WHEN s.state = 'failed' AND s.state_reason = ANY(%(access_causes)s) THEN ARRAY(SELECT DISTINCT c.kind"
-    " FROM hub.credential c WHERE c.owner_id = t.owner_id AND c.kind = ANY(%(model_kinds)s)) END,"
+    " CASE WHEN s.state = 'failed' AND s.state_reason = ANY(%(access_causes)s) THEN ARRAY(<held>) END,"
     " COALESCE(u.untold, false),"
     f" (SELECT true FROM hub.task f WHERE f.id = t.id {ROW_LOCK} SKIP LOCKED) IS NOT NULL,"
     " CASE WHEN s.state = 'failed' AND (s.state_reason = ANY(%(recovery_causes)s)"
@@ -1237,11 +1236,12 @@ transition's reason, and the task's closing after the session started through `a
 the session (`failover.HELD_SQL`'s first fact, through `audit_session_action` by the session), and the facts of HOT-51's
 own decision (`recovery._applies`) that it reads per session: whether the session is the newest main session of its
 task (`recovery._eligible`), whether its start got no model access because of its device (`health.DEVICE_ACCESS`, as
-`health.device_access` reads it) and which model credentials the owner holds (`recovery._model_credential`) - the
-last two only for a failure whose reason needs them (`CASE`). The stop is a scalar subquery with `LIMIT 1` and the
-credentials an array of the owner's kinds, never `EXISTS`: the planner may turn an `EXISTS` correlated by equality
-alone into a hashed subplan that reads every `session.control` row of the index, or every model credential, once per
-statement (their generic plans did). Then the two facts `_conflict` decides before it wakes a task: whether a reported
+`health.device_access` reads it) and which model credentials the owner holds (`model_kinds.HELD`, in place of
+`<held>`) - the last two only for a failure whose reason needs them (`CASE`). The stop is a scalar subquery with
+`LIMIT 1` and the credentials an array of the owner's records, never `EXISTS`: the planner may turn an `EXISTS`
+correlated by equality alone into a hashed subplan that reads every `session.control` row of the index, or every model
+credential, once per statement (their generic plans did).
+Then the two facts `_conflict` decides before it wakes a task: whether a reported
 conflict of the session's task is untold - the key a session of the task was told of (`_TOLD`) differs from the
 item's key; an item whose key was told is answered `told` - read once per reported link (each watch row by its
 primary key in a scalar subquery) and aggregated per session (`u`, joined by the session), so the
@@ -1258,13 +1258,15 @@ savepoint it rolls back, so the probe keeps no lock: the report takes its prompt
 
 def start_facts() -> str:
     """`_START_FACTS` with HOT-51's count of attempts of each candidate's task (`recovery.ATTEMPT_NUMBER_SQL` over
-    `t.id`) and the facts of its access (`model_kinds.FACTS`); composed on first use, as the sessions area imports this
-    one (`contexts.store`)."""
+    `t.id`), the facts of its access (`model_kinds.FACTS`) and what its owner holds (`model_kinds.HELD`); composed on
+    first use, as the sessions area imports this one (`contexts.store`)."""
     if "sql" not in _START_SQL:
         from agent_hub.sessions import model_kinds, recovery  # noqa: PLC0415 - recovery imports this area
 
         attempts = recovery.ATTEMPT_NUMBER_SQL.format(task="t.id")
-        _START_SQL["sql"] = _START_FACTS.replace("<attempts>", attempts).replace("<access>", model_kinds.FACTS)
+        held = model_kinds.HELD.replace("<owner>", "t.owner_id")
+        found = _START_FACTS.replace("<attempts>", attempts).replace("<access>", model_kinds.FACTS)
+        _START_SQL["sql"] = found.replace("<held>", held)
     return _START_SQL["sql"]
 
 
@@ -1351,6 +1353,16 @@ def _startable(
     with suppress(_Probed), connection.transaction():  # a savepoint `_Probed` rolls back: the probe keeps no lock
         facts = {cast(UUID, row[0]): row for row in connection.execute(start_facts(), params).fetchall()}
         raise _Probed
+    # whose owner holds a record the task's sessions may run on, by the rule of `recovery._model_credential`; the
+    # releases are read at most once for the whole report
+    usable = model_kinds.usable(
+        connection,
+        {
+            session: model_kinds.Holding(row[2], row[4], model_kinds.serving(row[18]), row[14])
+            for session, row in facts.items()
+            if row[14]
+        },
+    )
     chosen: list[UUID] = []
     for task_id, session in candidates.items():
         row = facts.get(session)
@@ -1358,12 +1370,12 @@ def _startable(
             continue
         task = TaskRow(row[1], row[2], row[3], row[4], row[5], row[6])
 
-        def applies(cause: str | None, row: tuple[Any, ...] = row) -> bool:
+        def applies(cause: str | None, row: tuple[Any, ...] = row, session: UUID = session) -> bool:
             # `recovery._applies` on the facts read above: the task is open (checked), the session the newest
             return bool(row[12]) and recovery.applies_on(
                 cause,
                 device=lambda: bool(row[13]),
-                credential=lambda: not model_kinds.serving(row[18]).isdisjoint(row[14]),
+                credential=lambda: session in usable,
             )
 
         attempts = None if row[17] is None else int(row[17])

@@ -182,16 +182,10 @@ def _eligible(connection: Connection, session_id: UUID) -> bool:
     return bool(row[0])
 
 
-def _model_credential(connection: Connection, owner: UUID, session_id: UUID, cause: str | None) -> bool:
-    """The owner holds a credential that gives the session its access (`model_kinds.of_session`: of the agent program
-    and kind its task runs on), so the platform could not use it."""
-    kinds = model_kinds.of_session(connection, session_id, cause)
-    if not kinds:
-        return False
-    found = connection.execute(
-        "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)", (owner, sorted(kinds))
-    ).fetchone()
-    return found is not None
+def _model_credential(connection: Connection, task: TaskRow, session_id: UUID, cause: str | None) -> bool:
+    """The task's owner holds a credential a session of the task may run on (`model_kinds.holds`), so the platform
+    could not use it."""
+    return model_kinds.holds(connection, task, session_id, cause)
 
 
 def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str | None) -> bool:
@@ -202,7 +196,7 @@ def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str
     return applies_on(
         cause,
         device=lambda: health.device_access(connection, session_id),
-        credential=lambda: _model_credential(connection, task.owner_id, session_id, cause),
+        credential=lambda: _model_credential(connection, task, session_id, cause),
     )
 
 

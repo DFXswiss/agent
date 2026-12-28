@@ -380,8 +380,10 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         account = _account_change(connection, user, found_kind, now)
         if words_only:
             return change, account, effects  # the login is the one the last decisions were made on
-        # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
-        model_retry.after_credential(connection, user, found_kind, now, effects)
+        if change.stored:
+            # E-05 (ADR-079): tasks that failed for want of model access continue by themselves; a repeat of the stored
+            # bytes is no new login (each login seals a version of its own), so it starts no further attempt
+            model_retry.after_credential(connection, user, found_kind, now, effects)
         # ADR-818 section 6: the hub decides the access of the owner's live sessions again, right after the answer,
         # in transactions that lock the task rows before any audit row (`agent_hub.models.pending`); the open row
         # belongs to this attempt, so an attempt aborted as a deadlock victim leaves none
@@ -594,8 +596,9 @@ async def put_device_credential(
             addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), written)
         if owner_kind == records.USER:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079);
-            # the renewal of a stored login is no login and starts nothing, as a rotation
-            if body.renewal is None:
+            # the renewal of a stored login is no login and starts nothing, as a rotation, nor does a repeat of the
+            # stored bytes
+            if body.renewal is None and change.stored:
                 model_retry.after_credential(connection, owner_id, kind, written, effects)
             # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), right
             # after the answer (`agent_hub.models.pending`), at the time of the write; an organization's record is

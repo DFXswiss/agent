@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from agent_platform.batch import build_batch
-from agent_platform.diagnose import FAILED, REASONS, WAITING
+from agent_platform.diagnose import ACCESS, FAILED, REASONS, WAITING
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
@@ -345,6 +345,10 @@ def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: 
     row |= {"state": "failed", "state_reason": "model_access_unavailable"}
     assert tool.run("task", "show", "--task", task)[1]["next"] == FAILED["model_access_unavailable"]
     assert "claude connect" in tool.run("task", "follow", "--task", task, "--wait", "0")[1]["next"]
+    # by the owner's model access: only what continues the task
+    account.settings["model_access"] = "api_key"
+    for argv in (("task", "show", "--task", task), ("task", "follow", "--task", task, "--wait", "0")):
+        assert tool.run(*argv)[1]["next"] == ACCESS["api_key"]
     row["state_reason"] = "oom"
     assert tool.run("task", "show", "--task", task)[1]["next"] == REASONS["task_failed"]
     # running: device and VM of the main session

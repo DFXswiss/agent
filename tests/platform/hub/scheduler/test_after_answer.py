@@ -202,6 +202,28 @@ def test_a_model_credential_leaves_its_attempts_for_the_worker(desk: Desk, publi
     assert {hint["session_id"] for hint in hints(published, kind="session.start")} == attempts
 
 
+@both_programs
+def test_a_repeat_of_the_stored_bytes_is_no_new_login(desk: Desk) -> None:
+    """The attempt after a login failed again, for the same reason: the same request sent once more stores nothing and
+    starts nothing. The same login stored again on purpose is a version of its own, so the task gets its attempt."""
+    task, _first = failed(desk)
+    desk.hub.clock.advance(1)
+    kind, record = _program[0].kind, uuid7()
+    body = {"record": model_record(desk, record, 1, kind), "expected_version": 0}
+    put = desk.scene.writer.browser.put
+    assert put(f"/v1/me/credentials/{kind}", json=body).json() == {"version": 1}
+    scheduler_signals.wait()
+    [_lost, (attempt, *_rest)] = mains(desk, task)
+    fail_again(desk, _program[0], task, attempt)
+    desk.hub.clock.advance(1)
+    assert put(f"/v1/me/credentials/{kind}", json=body).json() == {"version": 1}
+    scheduler_signals.wait()
+    assert (len(mains(desk, task)), desk.task(task)["state"]) == (2, "failed")
+    put_credential(desk, record, 2)
+    scheduler_signals.wait()
+    assert len(mains(desk, task)) == 3
+
+
 def marks(desk: Desk) -> list[tuple[str, bool, int]]:
     """`(owner, open, writes)` of every row of `hub.model_retry_due`."""
     return [
@@ -216,7 +238,7 @@ def marks(desk: Desk) -> list[tuple[str, bool, int]]:
 def test_a_model_credential_creates_a_bounded_number_and_the_worker_the_rest(
     desk: Desk, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The write itself reads, locks and continues at most `IN_REQUEST` tasks, oldest failure first, and marks the write
+    """The write itself locks and continues at most `IN_REQUEST` tasks, oldest failure first, and marks the write
     in its own transaction; the scheduler's worker creates the others right after the answer by the same rules, then
     places every one, and marks the row done."""
     count = model_retry.IN_REQUEST + 2
@@ -233,7 +255,7 @@ def test_a_model_credential_creates_a_bounded_number_and_the_worker_the_rest(
     desk.hub.clock.advance(1)
     with held():
         put_credential(desk, uuid7(), 1)
-        # the request read and locked only the tasks it continued: its cost does not grow with the owner's failures
+        # the request locked only the tasks it continued: its cost does not grow with the owner's failures
         assert locked == tasks[: model_retry.IN_REQUEST]
         assert [len(mains(desk, task)) for task in tasks] == [2] * model_retry.IN_REQUEST + [1] * 2
         assert [desk.task(task)["state"] for task in tasks[model_retry.IN_REQUEST :]] == ["failed"] * 2
@@ -869,7 +891,7 @@ def test_the_reads_of_the_owners_failed_tasks_take_the_partial_index(desk: Desk)
         # a retry reads only the tasks that raised, by their primary key (defect of Review 1 at 8c3b007)
         raised_plan = _generic_plan(connection, model_retry.RAISED_SQL, (([task], "uuid[]"), (owner, "uuid")))
         plans = [
-            _generic_plan(connection, model_retry.FAILED_SQL, ((owner, "uuid"), (model_retry.IN_REQUEST + 1, "int"))),
+            _generic_plan(connection, model_retry.FAILED_SQL, ((owner, "uuid"), (model_retry.RETRY_BATCH + 1, "int"))),
             _generic_plan(
                 connection, model_retry.DUE_SQL, ((owner, "uuid"), (owner, "uuid"), (owner, "uuid"), (21, "int"))
             ),
