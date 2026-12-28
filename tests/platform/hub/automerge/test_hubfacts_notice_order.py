@@ -49,7 +49,9 @@ GREEN = (("agent/format", "success"), ("agent/checks", "success"), ("agent/ci", 
 class Ordering:
     """The scene with the executor handing over and the real build of `read` in place of the scene's stand-in."""
 
-    def __init__(self, checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, read: Any) -> None:
+    def __init__(
+        self, checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, read: Any, lifecycle: dict[str, Any]
+    ) -> None:
         self.scene = Scene(checkpoints, monkeypatch)
         self.read = read
         self.noticing: list[tuple[str, ...]] = []
@@ -64,7 +66,7 @@ class Ordering:
         )
         policy.set_hand_over(True)
         kept(checkpoints)
-        rules = world.BackendRules(config={"lifecycle": dict(world.LIFECYCLE)})
+        rules = world.BackendRules(config={"lifecycle": dict(lifecycle)})
         monkeypatch.setattr(hubfacts, "_rules", rules.modules)
         monkeypatch.setattr(platform_light, "controller", lambda: world.LOGIN)
         monkeypatch.setattr(hubdecide, "wake", lambda _job: None)
@@ -99,12 +101,14 @@ def handing_over() -> Iterator[None]:
     policy.configure()
 
 
+@world.STATES
 def test_a_head_held_by_its_light_checks_is_ordered_once_they_pass(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, lifecycle: dict[str, Any]
 ) -> None:
+    """In both states of the trusted file: the workflow of the notice still required, and taken out."""
     red = (("agent/format", "failure"), ("agent/checks", "success"), ("agent/ci", "failure"))
     read = world.with_statuses(world.backend(), red)
-    ordering = Ordering(checkpoints, monkeypatch, read)
+    ordering = Ordering(checkpoints, monkeypatch, read, lifecycle)
     ordering.scene.run()
     assert ordering.noticing == [("develop",)]  # the pass took the bases of the merge rule into the build
     assert ordering.decided() == ("waiting", "checks", None)
@@ -114,11 +118,13 @@ def test_a_head_held_by_its_light_checks_is_ordered_once_they_pass(
     assert ordering.decided() == ORDERED
 
 
+@world.STATES
 def test_a_head_held_by_its_database_change_notice_is_ordered_once_the_text_has_the_line(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, lifecycle: dict[str, Any]
 ) -> None:
+    """In both states of the trusted file: the workflow of the notice still required, and taken out."""
     read = world.backend(files=[world.MIGRATION])
-    ordering = Ordering(checkpoints, monkeypatch, read)
+    ordering = Ordering(checkpoints, monkeypatch, read, lifecycle)
     ordering.scene.run()
     assert ordering.decided() == ("waiting", "checks", None)
     [(facts,)] = ordering.scene.desk.rows(

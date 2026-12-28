@@ -8,7 +8,9 @@ change notice and of the aggregate of the platform's light checks that need no d
 - A failed judgement keeps the triage's runs to start again and whether a check still runs (`hubfacts._notice_failed`).
 - What the build holds the head for itself stands where the refused rows stand (`check_details.HELD`): the judgement of
   the rows keeps it in front (`ignores.with_reasons`), and the readers of the rows tell it from them
-  (`ignores.refused`, `ignores.unread`, `ignores.judged`).
+  (`ignores.refused`, `ignores.unread`, `ignores.judged`, `prflow.facts._unjudged`).
+- The judgement stands in for the run of the workflow only where the lifecycle names exactly the one check it
+  implements (`database_notice.stands_for`, `database_notice.lifted`); after the companion change nothing is lifted.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from agent_hub.automerge import check_details, hubfacts, ignores
 from agent_hub.automerge.rules import checks, database_notice
 from agent_hub.coordinator import light as platform_light
 from agent_hub.dfx_app import identity
+from agent_hub.prflow import facts as prflow_facts
 from tests.platform.hub.automerge import test_hubfacts_backend as world
 from tests.platform.hub.automerge.test_hubfacts_build import HEAD, NOW
 
@@ -224,3 +227,59 @@ def test_only_a_judgement_of_rows_counts_as_one(details: dict[str, Any], judged:
 )
 def test_the_kept_details_say_whether_they_hold_for_a_reason(details: Any, held: bool) -> None:
     assert check_details.held(details, database_notice.MISSING) is held
+
+
+@pytest.mark.parametrize(
+    ("details", "unjudged"),
+    [
+        ({ignores.KEY: HUB}, False),
+        ({ignores.KEY: [*HUB, ["web", ignores.UNREAD]]}, True),
+        ({ignores.KEY: [*HUB, ["web", ignores.UNREAD], ROW]}, False),
+        ({}, False),
+    ],
+    ids=["only the build's own", "an entry that did not read", "and a refused row", "nothing"],
+)
+def test_the_builds_own_entries_leave_the_rows_judged(details: dict[str, Any], unjudged: bool) -> None:
+    """`prflow.facts._unjudged`: what the build holds the head for itself is no entry of the rows that did not read."""
+    assert prflow_facts._unjudged({prflow_facts.DETAILS: details}) is unjudged
+
+
+# -- the stand-in for exactly the implemented check --------------------------------------------------------------
+
+PATH = database_notice.CHECK.path
+
+
+@pytest.mark.parametrize(
+    ("config", "stands"),
+    [
+        ({"lifecycle": {"required_checks": {PATH: [database_notice.CHECK.name]}}}, True),
+        ({"lifecycle": {"required_checks": {PATH: (database_notice.CHECK.name,)}}}, True),
+        ({"lifecycle": {"required_checks": {PATH: [database_notice.CHECK.name, "x"]}}}, False),
+        ({"lifecycle": {"required_checks": {PATH: database_notice.CHECK.name}}}, False),
+        ({"lifecycle": {"required_checks": {}}}, False),
+        ({"lifecycle": {"required_checks": []}}, False),
+        ({"lifecycle": None}, False),
+        ({}, False),
+    ],
+    ids=["exactly", "as a tuple", "another job beside it", "a bare name", "not named", "no map", "none", "empty"],
+)
+def test_the_judgement_stands_in_only_for_exactly_the_implemented_check(config: dict[str, Any], stands: bool) -> None:
+    assert database_notice.stands_for(config) is stands
+
+
+def test_the_lifecycle_is_lifted_only_for_the_implemented_check() -> None:
+    """`lifted` leaves the configuration as it is for another workflow and wherever the judgement cannot stand in:
+    another job beside the check, and the state after the companion change, in which the workflow is required no
+    more."""
+    name = database_notice.CHECK.name
+    exact = {"lifecycle": {"required_workflows": [PATH], "required_checks": {PATH: [name]}}}
+    assert database_notice.lifted(exact, ".github/workflows/other.yaml") is exact
+    more = {"lifecycle": {"required_workflows": [PATH], "required_checks": {PATH: [name, "x"]}}}
+    assert database_notice.lifted(more, PATH) is more
+    after = {"lifecycle": world.REQUIRES_NONE}
+    assert database_notice.lifted(after, PATH) is after
+    assert database_notice.lifted(exact, PATH)["lifecycle"] == {
+        "required_workflows": [],
+        "conditional_workflows": [],
+        "required_checks": {},
+    }

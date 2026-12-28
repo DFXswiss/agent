@@ -649,7 +649,7 @@ core_list: corelists | org_id:uuid repo_id:uuid branch:clear list:code path:clea
 core_list_row: corelists | org_id:uuid repo_id:uuid branch:clear list:code entry:clear state:code at:time
   duration:number cores:number result:code ignored_until:time ignored_unreadable:flag gone_at:time
 core_merge_rule: corepulls | org_id:uuid repo:code base:clear merge_after:code pulls:code set_by:uuid set_at:time
-  repair_ignores:flag
+  repair_ignores:flag database_notice:flag
 core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clear author:clear draft:flag labels:clear
   state:code base:clear head:clear head_sha:code merged_by:clear created_at:time updated_at:time merged_at:time
   closed_at:time review_decision:code mergeable:code mergeable_head_sha:code mergeable_base_sha:code

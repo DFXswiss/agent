@@ -2047,9 +2047,8 @@ def _moved(pull: Mapping[str, Any], again: Mapping[str, Any], *, head: str, base
     (the control check the hub judges, `database_notice.judge`, reads the text and the files). An answer of the build's
     own read stands for the last one only where the deliveries prove the head (`AppRead.fresh`), and an edit delivered
     during that build is newer than the build's `source_read_at`, so the facts are due again (`_CHANGED`); GitHub's
-    answer of a
-    pull request is kept within one build alone (`MEMO_S`), so the next build reads the new state and a difference
-    never repeats by itself."""
+    answer of a pull request is kept within one build alone (`MEMO_S`), so the next build reads the new state and a
+    difference never repeats by itself."""
     return (
         _obj(again.get("head")).get("sha") != head
         or again.get("body") != pull.get("body")

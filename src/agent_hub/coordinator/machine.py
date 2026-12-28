@@ -46,7 +46,10 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    hub's writer re-runs red checks itself (`Facts.hub_reruns`, ADR-1661 step 5) it alone does: the machine orders no
    job `rerun`, waits as long for that re-run and then orders the fix (`_hub_retries`). Rows of the list of test runs
    the hub refuses (`Facts.refused`, ADR-3374) are such a failure too: the job `fix_checks` names them, and a row
-   refused only after the job of the head, or for another reason, gives a new job (one round more).
+   refused only after the job of the head, or for another reason, gives a new job (one round more). So is a database
+   change notice the hub judged and that did not pass (`Facts.notice`, from the kept facts, ADR-3826): the job names
+   the step of the missing line (`Order.notice`, `texts.NOTICE_STEP`) by that fact alone, never by the name of a
+   repository, and a notice that fails only after the job of the head gives a new job as well.
 
 With the light checks on push of ADR-1478 (`Facts.light`, the switch `coordinator_light_on_push`): the first job
 `review_1` of a head names the dispatch of its light checks, after a Review 1 without a defect; a red check of the

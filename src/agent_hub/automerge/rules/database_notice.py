@@ -22,10 +22,10 @@ The rule (`evaluate`):
 
 Where the hub judges it is no constant of this module but the organization's setting per repository and target branch
 (`agent_hub.automerge.mergerules`, the field `database_notice` of the merge rule, ADR-3826 amendment of 2026-12-28):
-the bases whose rule selects the notice are the bases the workflow judges, and a pull request of that repository into any
-other base passes, as the workflow passes it. A repository without such a rule is judged not at all (`judge` answers
-None). The build of the facts, the light-check rule of the gate and, through the facts, the coordinator take the one
-selection the build read (`mergerules.noticing`).
+the bases whose rule selects the notice are the bases the workflow judges, and a pull request of that repository into
+any other base passes, as the workflow passes it. A repository without such a rule is judged not at all (`judge`
+answers None). The build of the facts, the light-check rule of the gate and, through the facts, the coordinator take
+the one selection the build read (`mergerules.noticing`).
 
 The judgement stands in for the run of the workflow only while the trusted lifecycle names exactly the one check this
 module implements for it (`stands_for`): with another job beside it, or a renamed one, the workflow stays required and

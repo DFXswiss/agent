@@ -7,10 +7,13 @@
 -- it for `main`. The hub that runs before this release writes a rule without the column, which leaves it as it is.
 --
 -- The row below keeps the judgement in force from the first start: the one repository whose workflow it implements,
--- with its base `develop`, for the organization that lists it as a coordinated one. It is named here and not taken from
--- the kept facts of its trusted configuration, because the companion change of that repository takes the workflow out
--- of the required ones. A rule that exists keeps its other values; a new one is `both` for all, the default. The
--- trigger of the table keeps the row before in `hub.row_history` (rule E-66).
+-- with its base `develop`, for the organization that lists it as a coordinated one. It is named here because the
+-- database holds nothing it could be derived from: the trusted `.github/pr-guard.json` that requires the workflow lives
+-- in the repository and is read per head by the build, never stored; kept facts name the check only for a pull request
+-- built recently; and the companion change of that repository takes the workflow out of its trusted file after the
+-- rollout, so not even that file would name it for long. The name is the key the code already uses for the repository
+-- (`agent_hub.coordinator.light.PLATFORM`). A rule that exists keeps its other values; a new one is `both` for all, the
+-- default. The trigger of the table keeps the row before in `hub.row_history` (rule E-66).
 
 ALTER TABLE hub.core_merge_rule ADD COLUMN database_notice boolean NOT NULL DEFAULT false;
 

@@ -187,8 +187,8 @@ def test_an_admin_says_where_an_ignored_test_run_names_its_repair(checkpoints: C
 
 
 def test_an_admin_says_where_the_hub_judges_the_database_change_notice(checkpoints: Checkpoints) -> None:
-    """ADR-3826, amendment of 2026-12-28: a field of the rule like `repair_ignores` - false without a row, kept by a save
-    that does not name it, audited with the value before and after, read by the build for its repository alone
+    """ADR-3826, amendment of 2026-12-28: a field of the rule like `repair_ignores` - false without a row, kept by a
+    save that does not name it, audited with the value before and after, read by the build for its repository alone
     (`mergerules.noticing`) and enough for a row of its own beside the default."""
     seed_of(checkpoints).repo(AGENT)
     desk, org = checkpoints.outbox.desk, UUID(str(checkpoints.scene.org))

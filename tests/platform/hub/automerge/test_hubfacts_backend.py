@@ -54,9 +54,18 @@ LIFECYCLE = {
     "ignored_workflows": [],
     "required_checks": {NOTICE.path: [NOTICE.name]},
 }
-"""The lifecycle of the repository's trusted `.github/pr-guard.json`."""
+"""The lifecycle of the repository's trusted `.github/pr-guard.json` today, until its companion change is merged."""
 REQUIRES_NONE = {**LIFECYCLE, "required_workflows": [], "required_checks": {}}
 """The lifecycle once the companion change of the repository took the workflow out of the required ones."""
+REMOVED = {
+    **REQUIRES_NONE,
+    "light_workflows": [".github/workflows/api-pr.yaml", ".github/workflows/api-migration-check.yaml"],
+}
+"""The same, with the workflow out of the light ones as well."""
+STATES = pytest.mark.parametrize(
+    "lifecycle", [LIFECYCLE, REQUIRES_NONE, REMOVED], ids=["requires the notice", "requires none", "workflow removed"]
+)
+"""Both states of the trusted file: the workflow still required, and taken out by the companion change."""
 GREEN = ("agent/format", "agent/checks", "agent/ci")
 MIGRATION = "migration/1710000000000-add-column.js"
 
@@ -166,7 +175,11 @@ def held(facts: dict[str, Any]) -> list[list[str]]:
     return list(facts[check_details.KEY].get(check_details.HELD, []))
 
 
-def test_a_finished_head_passes_its_checks(rules: BackendRules) -> None:
+@STATES
+def test_a_finished_head_passes_its_checks(rules: BackendRules, lifecycle: dict[str, Any]) -> None:
+    """A finished head passes whether the trusted file still requires the workflow of the notice (today, until the
+    companion change is merged) or no longer does (afterwards)."""
+    rules.config = {"lifecycle": dict(lifecycle)}
     facts = build(backend(), triage=True)
     assert checks_of(facts) == ("success", False, False, False)
     assert facts[check_details.KEY] == {"not_started": [], "helpers": [], "time_limit": []}
@@ -273,8 +286,9 @@ def test_what_does_not_read_holds_the_head_and_names_it(
     assert held(facts) == [[platform_light.STATUS, check_details.AGGREGATE_UNREAD]]
 
 
-@pytest.mark.parametrize("lifecycle", [LIFECYCLE, REQUIRES_NONE], ids=["requires the notice", "requires none"])
+@STATES
 def test_a_migration_without_the_line_is_a_failed_check(rules: BackendRules, lifecycle: dict[str, Any]) -> None:
+    """A migration without the line holds the head in both states of the trusted file."""
     rules.config = {"lifecycle": dict(lifecycle)}
     facts = build(backend(files=[MIGRATION]), triage=True)
     assert checks_of(facts) == ("failure", False, True, False)
@@ -295,15 +309,23 @@ def test_a_migration_without_the_line_is_a_failed_check(rules: BackendRules, lif
     ],
     ids=["migration with the line", "cut list", "cut list with the line", "no migration", "base staging"],
 )
+@STATES
 def test_the_judgement_follows_the_text_and_the_files(
-    rules: BackendRules, *, body: str, files: list[str], changed: int | None, base: str, state: str
+    rules: BackendRules,
+    *,
+    body: str,
+    files: list[str],
+    changed: int | None,
+    base: str,
+    state: str,
+    lifecycle: dict[str, Any],
 ) -> None:
     read = backend(body=body, files=files)
     found = read.pulls[0]
     if changed is not None:
         found["changed_files"] = changed  # GitHub listed fewer files than the pull request changes
     found["base"] = {"ref": base, "repo": {"default_branch": "develop"}}
-    rules.config = {"lifecycle": dict(LIFECYCLE), "auto_merge": {"bases": ["develop", "staging"]}}
+    rules.config = {"lifecycle": dict(lifecycle), "auto_merge": {"bases": ["develop", "staging"]}}
     facts = build(read)
     assert facts["checks"] == state
     assert check_details.held(facts[check_details.KEY], database_notice.MISSING) is (state == "failure")
@@ -456,3 +478,12 @@ def test_the_light_check_rule_keeps_a_workflow_that_requires_more(named: list[st
     holds the head, though the hub judged the notice."""
     read: Any = gate_world([], [], {**LIFECYCLE, "required_checks": {NOTICE.path: named}})
     assert asyncio.run(gate.light_passes(read, REPO, NUMBER, HEAD, judged=NOTICE.path)) is False
+
+
+@pytest.mark.parametrize("lifecycle", [REQUIRES_NONE, REMOVED], ids=["requires none", "workflow removed"])
+def test_the_light_check_rule_passes_once_the_workflow_is_no_longer_required(lifecycle: dict[str, Any]) -> None:
+    """After the companion change the workflow is required no more: nothing is lifted (`stands_for` does not hold) and
+    nothing waits for its run, so the judged head passes the rule as before."""
+    assert database_notice.stands_for({"lifecycle": lifecycle}) is False
+    read: Any = gate_world([], [], lifecycle)
+    assert asyncio.run(gate.light_passes(read, REPO, NUMBER, HEAD, judged=NOTICE.path)) is True
