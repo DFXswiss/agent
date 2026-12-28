@@ -1635,16 +1635,18 @@ def test_a_record_that_cannot_be_removed_is_logged_and_never_written_again(scene
 
 
 @pytest.mark.parametrize("disk", ["hangs", "slow", "fails_once", "fails"])
-def test_the_end_of_a_run_has_its_moment_also_when_the_time_of_the_deletion_has_come(
+def test_the_end_of_a_run_is_kept_when_the_tail_uses_up_its_window_and_never_holds_the_deletion(
     scene: dict[str, Device], disk: str
 ) -> None:
-    """Red before: a finalization that used up its window left the write no time, and a failed one was not noticed."""
+    """Red before: a tail that used up the window left the write no time, and a failed write was not noticed."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     puts: list[bool] = []
+    late: list[float] = []
 
     async def main() -> None:
         async with stores(scene):
             runs = carrier(scene, hub).runs
+            life = lifetime.Lifetime(lifetime.Policy(100, 10, 10), runs.clock() - 87, START)
 
             async def put(*_args: Any) -> bool:
                 if disk == "hangs":
@@ -1653,17 +1655,34 @@ def test_the_end_of_a_run_has_its_moment_also_when_the_time_of_the_deletion_has_
                 puts.append(disk == "slow" or (disk == "fails_once" and bool(puts)))
                 return puts[-1]
 
-            runs.keep.put = put
-            life = lifetime.Lifetime(lifetime.Policy(100, 10, 10), runs.clock() - 95, START)
-            identity = SimpleNamespace(task_id=TASK)
-            run = SimpleNamespace(run_id="tr-1", operation_id=OP, attempt=OP, begun={}, identity=identity)
-            outcome = testrun.Outcome()
-            await asyncio.wait_for(runs._keep_end(run, outcome, "", None, life), testrun.KEEP_END_SECONDS / 2)
+            async def hangs(*_args: Any, **_kwargs: Any) -> Any:
+                await asyncio.Event().wait()
+
+            async def delete(*_args: Any, **_kwargs: Any) -> bool:
+                late.append(runs.clock() - life.teardown_from)
+                return True
+
+            runs.keep.put, runs._collect, runs.workvms.delete = put, hangs, delete
+            run = SimpleNamespace(
+                run_id="tr-1",
+                operation_id=OP,
+                attempt=OP,
+                begun={},
+                identity=SimpleNamespace(task_id=TASK),
+                files=SimpleNamespace(ask=None),
+                ready_ms=0,
+                resources=None,
+            )
+            outcome = testrun.Outcome(job_id="job")
+            outcome.end("passed", exit_code=0)
+            vm: Any = SimpleNamespace(id="vm")
+            assert (await runs.conclude(vm, run, outcome, life))["state"] == "passed"
 
     asyncio.run(main())
     assert puts == {"hangs": [], "slow": [True], "fails_once": [False, True], "fails": [False, False]}[disk]
     lost = any("end_not_kept" in line for line in scene[DEVICE_B].world.logs)
     assert lost == (disk in ("hangs", "fails"))
+    assert late[0] < (1.0 if disk == "hangs" else 0.0)  # a disk that hangs is given up when the deletion must begin
 
 
 @pytest.mark.parametrize("case", ["record", "withdrawn"])

@@ -1754,7 +1754,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   The result of a run that ended answers its operation however often the end of the operation could not be stored; the command never runs a second time for it.
   Its end is kept before its VM is deleted, so this also holds for a runner cut off between the deletion and the result; the files the run names are then in the result only when their archive was kept already.
   A runner cut off before the deletion leaves the VM, and the next one fetches the files from it again.
-  The write of this end has two seconds at least, also when the finalization used up its window, and one that fails is tried once more (`runner.testrun end_not_kept`).
+  The tail, the timeline and the files leave this write the last two seconds before the deletion of the VM must begin, which never moves; one that fails is tried once more (`runner.testrun end_not_kept`).
   A kept record the new process cannot read ends the run like a lost one.
   The workspace is kept with its SHA-256 and with the result files of earlier runs in it; one that is gone or no longer matches (`runner.testrun snapshot_mismatch`) is exported anew, and when that is not the requested state the tail of the result begins with a sentence that says so (`runner.testrun snapshot_anew`).
   Where the kept digest is gone, the row of the operation's first run names it.

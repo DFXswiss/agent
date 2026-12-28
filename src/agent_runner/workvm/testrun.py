@@ -263,7 +263,7 @@ CHECKPOINT_SECONDS = 30.0
 KEEP_END_SECONDS = 10.0
 """How long the deletion of a run's VM waits for the end of the run to be on the disk (`TestRuns._keep_end`)."""
 KEEP_END_LEAST = 2.0
-"""What that write has at least when the finalization used up its window (the disk of this device, one small file)."""
+"""What the rest of the finalization leaves that write before the VM's deletion must begin (`_finalize_until`)."""
 ANEW = (
     "[platform] The workspace this run was requested on could not be kept on the device, so this run was given the"
     " session's workspace as it was at a later attempt."
@@ -1726,8 +1726,8 @@ class TestRuns:
         """Keep the end of the run in its record before its VM goes: a runner cut off from here on until the result is
         in the run's row (`_end`), or sealed for an attempt (`agent_runner.runplace.target`), leaves it to the next
         one, which never starts the command again. A disk that does not answer never holds the VM: at most
-        `KEEP_END_SECONDS`, and with a lifetime at most `KEEP_END_LEAST` into the time of its deletion. A write that
-        fails is tried once more."""
+        `KEEP_END_SECONDS`, and with a lifetime never into the time of its deletion (`_finalize_until` leaves it its
+        time before). A write that fails is tried once more."""
         keep = self.keep
         if keep is None or run.begun is None:
             return
@@ -1741,13 +1741,18 @@ class TestRuns:
             task_id = run.identity.task_id
             return await keep.put(kind, task_id, name, record) or await keep.put(kind, task_id, name, record)
 
-        now = self.clock()
-        until = now + KEEP_END_SECONDS
+        until = self.clock() + KEEP_END_SECONDS
         if life is not None:
-            until = min(until, max(life.teardown_from, now + KEEP_END_LEAST))
+            until = min(until, life.teardown_from)
         _, kept = await lifetime.bounded(written(), until, self.clock, self.tick)
         if not kept:
             self.store.log(f"runner.testrun end_not_kept run_id={run.run_id}")
+
+    def _finalize_until(self, life: lifetime.Lifetime) -> float:
+        """The end of the tail, the timeline and the files: `Lifetime.finalize_until`, but `KEEP_END_LEAST` (half of a
+        shorter window) before the deletion must begin, so the end of the run is still kept when they use it all up."""
+        reserve = min(KEEP_END_LEAST, life.policy.finalize / 2)
+        return min(life.finalize_until(self.clock()), life.teardown_from - reserve)
 
     async def _last_checkpoint(self, run: Run, outcome: Outcome) -> None:
         """The checkpoint of a runner that stops, after the one still being written."""
@@ -2055,7 +2060,7 @@ class TestRuns:
         """The run's result after its job: the tail and the log reference taken, the memory timeline sent, the VM
         deleted - on the session's device (`_finish`) and on the device a placed run runs on
         (`agent_runner.runplace.target`) alike, so one device or two gives the same result (rule E-92). With a
-        lifetime (ADR-1849) the tail and the timeline take at most until `finalize_until` - else the tail comes from
+        lifetime (ADR-1849) the tail and the timeline take at most until `_finalize_until` - else the tail comes from
         the host's mirror - and the result names the lifetime and whether the deletion is confirmed. Of a run the next
         runner can go on with, the VM stays when this one is cut off before the end was kept (`_keep_end`); one whose
         end the runner before this one kept (`Outcome.ended`) only gives its files again (`_gather`) and loses what is
@@ -2074,14 +2079,14 @@ class TestRuns:
             if outcome.job_id is not None and life is None:
                 tail, log = await self._collect(vm, run, outcome, ended, beside=beside)
             elif outcome.job_id is not None and life is not None:
-                until = life.finalize_until(self.clock())
+                until = self._finalize_until(life)
                 work = self._collect(vm, run, outcome, ended, beside=beside, until=until)
                 done, kept = await lifetime.bounded(work, until, self.clock, self.tick)
                 if kept is None:
                     self.store.log(f"runner.testrun finalize_cut run_id={run.run_id} done={int(done)}")
                 tail, log = kept if kept is not None else await self._mirrored(outcome)
             elif outcome.ended or outcome.saved:  # taken up after a restart, with no job to ask for any more
-                until = None if life is None else life.finalize_until(self.clock())
+                until = None if life is None else self._finalize_until(life)
                 tail, log = outcome.ended or await self._mirrored(outcome)
             if run.files.ask is not None:  # after the tail, within the same window (ADR-2488)
                 none_taken = await self._gather(vm, run, outcome, until)
