@@ -318,8 +318,8 @@ function joined(parts: readonly (readonly Alt<string>[])[], separator: string): 
  *  nothing (`''`), either side of `||` and `??`, the property of an object literal or the element of an array literal it
  *  reads (`W.sm`, `W['sm']`, `W[1]`; each for another index such as `W[size]`), and every text a template or a `+` with
  *  a text may give; none for what it cannot know (a prop, a call, arithmetic, a `let`). With `classes` (a `className`)
- *  any other expression gives the texts of its parts joined by a space (`cn('w-0', open && 'flex-1')`, `[…].join(' ')`),
- *  so that each class string it may give is judged on its own.
+ *  the forms that join their parts for certain (`joins`) give each joint text (`cn('w-0', open && 'flex-1')`), and any
+ *  other form gives each part on its own or nothing, so a class it may not give excuses nothing.
  *  With `classes` an expression always gives at least one alternative, and the conditions of its alternatives together
  *  cover every case: what it cannot read (`undefined`, a prop) gives an empty class, and so does a property or element
  *  read unless it is for certain there (`present`) and a function that may end without a value (`returns`), so an arm
@@ -402,15 +402,26 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
     }
   }
   if (!classes) return [];
-  // every other form (a call, an array, a tagged template, a spread, `await`, a comma …): its parts; of a property or
-  // element read only what it is read from
-  const parts: Alt<string>[][] = [];
-  const read = (child: ts.Node) => {
-    parts.push(texts(next(child as ts.Expression)));
-  };
-  if (ts.isPropertyAccessExpression(plain) || ts.isElementAccessExpression(plain)) read(plain.expression);
-  else ts.forEachChild(plain, read);
-  return joined(parts, ' ');
+  const read = (part: ts.Node) => texts(next(part as ts.Expression));
+  const joint = joins(plain);
+  if (joint !== undefined) return joined(joint.map(read), ' ');
+  // every other form (an unknown call, a method, an array, a tagged template, a spread, `await`, a comma …): each part
+  // on its own, or nothing, since the form need not give them; of a property or element read only what it is read from
+  const parts: ts.Node[] = [];
+  if (ts.isPropertyAccessExpression(plain) || ts.isElementAccessExpression(plain)) parts.push(plain.expression);
+  else ts.forEachChild(plain, (part) => void parts.push(part));
+  return either(...parts.map(read), [sure('')]);
+}
+
+/** The parts a form joins for certain into one class string: the arguments of `cn(…)` or `clsx(…)`, and the elements of
+ *  an array that is for certain one (`certainly`) in `….join(…)`; undefined for any other form. */
+function joins(node: ts.Expression): readonly ts.Node[] | undefined {
+  if (!ts.isCallExpression(node)) return undefined;
+  const callee = unwrap(node.expression);
+  if (ts.isIdentifier(callee) && (callee.text === 'cn' || callee.text === 'clsx')) return node.arguments;
+  const join = ts.isPropertyAccessExpression(callee) && callee.name.text === 'join';
+  const array = join ? certainly(callee.expression) : null;
+  return array !== null && ts.isArrayLiteralExpression(array) ? array.elements : undefined;
 }
 
 /** What stands for a value a function may end without (a `return;`, or no `return` as its last statement). */
@@ -460,12 +471,14 @@ const literals = (node: ts.Expression, budget: Budget, depth = 0) =>
 const objects = (node: ts.Expression, budget: Budget, depth = 0): ts.ObjectLiteralExpression[] =>
   literals(node, budget, depth).filter(ts.isObjectLiteralExpression);
 
-/** The elements of an array literal: the one at a literal index, else each (also where a spread moves them), with the
- *  elements of an array spread into it each on its own. */
+/** The elements of an array literal: the one at a literal index before the first spread, else each, with the elements
+ *  of an array spread into it each on its own; each element is a step of the budget. */
 function items(array: ts.ArrayLiteralExpression, index: string | null, budget: Budget, depth: number): ts.Expression[] {
-  const each = index === null || array.elements.some(ts.isSpreadElement);
+  const first = array.elements.findIndex(ts.isSpreadElement);
+  const placed = index !== null && (first < 0 || Number(index) < first);
   return array.elements.flatMap((item, at) => {
-    if (ts.isOmittedExpression(item) || (!each && String(at) !== index)) return [];
+    spend(budget);
+    if (ts.isOmittedExpression(item) || (placed && String(at) !== index)) return [];
     if (!ts.isSpreadElement(item)) return [item];
     if (depth >= DEPTH) throw new Unjudged();
     const inner = literals(item.expression, budget, depth + 1).filter(ts.isArrayLiteralExpression);
@@ -854,6 +867,27 @@ describe('every chart spans its card (ADR-3670)', () => {
         "const R = ['w-0', 'flex-1'];\nconst W = [...R];\n<div className={W[0]}><Chart id=\"t\" /></div>",
         'a fixed width (w-0)',
       ],
+      [
+        "const look = (o: boolean) => {\n  if (o) return;\n  return 'flex-1';\n};\n<div className={cn('w-0', look(open))}><Chart id=\"t\" /></div>",
+        'a fixed width (w-0)',
+      ],
+      ["const W = [, 'flex-1'];\n<div className={cn('w-0', W[0])}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      // a growth class excuses only where it is for certain there: what a form the guard does not know (a call, a
+      // method, a read of what it cannot hold) gives is each of its parts on its own, or nothing
+      [
+        "const look = () => ['p-2', 'flex-1'];\n<div className={cn('w-0', look()[0])}><Chart id=\"t\" /></div>",
+        'a fixed width (w-0)',
+      ],
+      ["const W = ['flex-1'];\n<div className={cn('w-0', W.length)}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      // an array of a thousand spreads of a thousand elements: each element is a step of the budget
+      [
+        [
+          `const R = [${'200, '.repeat(1000)}];`,
+          `const W = [${'...R, '.repeat(1000)}];`,
+          '<Chart id="t" height={W[i]} />',
+        ].join('\n'),
+        'is given a height the guard cannot judge',
+      ],
       // constants that read each other end at the depth the guard reads
       ['const A = B.x;\nconst B = A.y;\n<Chart id="t" height={A} />', 'is given a height the guard cannot judge'],
       ['const SIZES = { compact: 40, wide: 200 };\n<Chart id="t" height={SIZES[size]} />', 'height of 40 px'],
@@ -916,6 +950,8 @@ describe('every chart spans its card (ADR-3670)', () => {
       "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W.lg}><Chart id=\"t\" /></div>",
       "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W['lg']}><Chart id=\"t\" /></div>",
       "const W = ['w-32', 'w-full'];\n<div className={W[1]}><Chart id=\"t\" /></div>",
+      // an element before the first spread keeps its place
+      "const W = ['w-full', ...['w-32']];\n<div className={W[0]}><Chart id=\"t\" /></div>",
       // a later property of the same name replaces the one spread in before it, also for a height
       "const BASE = { lg: 'w-32' };\nconst W = { ...BASE, lg: 'w-full' };\n<div className={W.lg}><Chart id=\"t\" /></div>",
       "const BASE = { lg: 'w-32' };\nconst W = { ...BASE, lg: 'w-full' };\n<div className={W['lg']}><Chart id=\"t\" /></div>",
