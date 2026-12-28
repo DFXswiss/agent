@@ -1327,6 +1327,11 @@
               "const": true,
               "description": "contract change PR-3522: the hub accepts the renewal write of a person's primary claude_subscription without a request (PUT /v1/device/credentials/{owner}/claude_subscription with renewal true) from the device it names for the owner in quota_poll_owners or, after that election moved, from the device that wrote the stored version; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and a runner then never renews such a login"
             },
+            "quota_version": {
+              "type": "boolean",
+              "const": true,
+              "description": "contract change PR-3711: the hub accepts quota.record_version beside quota.account_ref, the version of the record that was measured, for the subscriptions of either program; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, which refuses the field, and a runner then leaves it out"
+            },
             "admin_private": {
               "type": "boolean",
               "const": true,

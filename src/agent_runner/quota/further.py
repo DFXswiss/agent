@@ -36,8 +36,8 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   (`renewal.Renewer.waits`), nothing is reported and what was reported stays; the record is read and renewed again
   after `renewal.EARLY_RETRY_S`, then with its round. The expiry of each record version is read once (`expiry`).
 - **account** (HOT-39, ADR-081 section 8): towards a hub with `subscriptions.api >= 3` the windows item carries
-  `account_ref`, read from the profile endpoint once per record version after a `200` (`quota.account`), so the hub
-  can tell which own subscriptions duplicate this one.
+  `account_ref`, read from the profile endpoint once per record version after a `200` (`quota.account`), with that
+  version for a hub that takes it (`account.naming`), so the hub can tell which own subscriptions duplicate this one.
 - **need** (2026-12-01, `quota.need`; only towards a hub with `subscriptions.api >= 4`): every item of a record that
   is not measurable, or will not be soon, carries `need {cause, blocker}`, but a `403` alone names none (`quota.need`),
   so the record stays in service; a record without token that must log in again (`relogin`) is reported `unavailable`
@@ -515,7 +515,7 @@ class FurtherPoller:
         reading: dict[str, Any] = {**base, "windows": windows}
         known = self.refs.get(item.id)
         if known is not None and known[0] == item.version and account.api(self.desired):
-            reading["account_ref"] = known[1]
+            reading.update(account.naming(self.desired, known[1], item.version))
         if await self.enqueue(item, await self.with_need(item, reading, now, refused=False, read=True)):
             self.line(f"reported id={item.id} windows={len(windows)}")
 

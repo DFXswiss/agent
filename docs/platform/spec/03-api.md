@@ -5993,6 +5993,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `subscriptions.usage_unknown` (ADR-103 §1) is the constant true, sent by every hub that accepts `usage.subscription_unknown`; absent from an older hub.
     `subscriptions.primary_renewal` is the constant true, sent by every hub that accepts the renewal of a person's `claude_subscription` without a request (`renewal: true` of `PUT /v1/device/credentials/{owner}/claude_subscription` below); absent from an older hub, and a runner then renews no such login.
     A runner renews it only as a central executor (05-runner.md §10.6a).
+    `subscriptions.quota_version` is the constant true, sent by every hub that accepts `quota.record_version` beside `quota.account_ref` for either program; absent from an older hub, and a runner then leaves the version out.
     `subscriptions.admin_private` (ADR-1907) is the constant true, named only while the switch `admin_private_accesses` is on.
     While it is named, the runner and the central relay admit an order of a session of an admin's private organization on a subscription the row releases for an organization its owner is an active admin of in their verified logs, while the sealed use allows that organization (`agent_runner.model.hosted.admin_orgs`).
     Absent (the switch off, or an older hub), they check as before.
@@ -7109,7 +7110,8 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     `subscription_unknown` (the constant true, only to a hub with `subscriptions.usage_unknown`): a subscription the runner cannot name may have served them; the hub keeps the access kind `unknown`
   - Effect: `usage_counter` += delta; token charge (`12-billing.md` §4)
 - `item_kind`: `quota`
-  - Body: `{owner_id,windows:[{window,used_percent,resets_at,severity}],fetched_at,account_ref?}` (`account_ref`: the account behind the measured token, only to a hub with `subscriptions.api >= 3`, with `family` `>= 11`; HOT-39, ADR-081 §8)
+  - Body: `{owner_id,windows:[{window,used_percent,resets_at,severity}],fetched_at,account_ref?,record_version?}` (`account_ref`: the account behind the measured token, only to a hub with `subscriptions.api >= 3`, with `family` `>= 11`; HOT-39, ADR-081 §8;
+    `record_version`: the record version that was measured, only beside `account_ref` and only to a hub with `subscriptions.quota_version`: the account is named for exactly that version)
     or `{owner_id,unavailable:true,fetched_at}` (the usage endpoint refused the token, KOR-05); either form may carry `need:{cause,blocker}` (only to a hub with `subscriptions.api >= 4`;
     SUB-NEED, 05-runner.md §10.6a): kept in `subscription_need` for the record (the further subscription, else the owner's primary record), a new `blocker` notifies the owner (`subscription.attention`), a report without it that is not older clears it; with `subscription_id` (KOR-69, only to a hub whose state carries `subscriptions.api`) the reading of that further subscription
   - Effect: `quota_snapshot` (an `unavailable` report deletes the owner's rows with `fetched_at` ≤ its own; they stay in `row_history`, E-66); with `subscription_id`: `subscription_quota` of that record (newer fetch wins; a gone or primary record drops it, with `family` only a gone one or one of another owner)

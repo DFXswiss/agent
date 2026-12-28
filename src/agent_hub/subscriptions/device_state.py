@@ -1,6 +1,6 @@
 """The section `subscriptions` of `GET /v1/device/state` (03-api.md section 6.1, ADR-090; ADR-027 section 4
 `<area>/device_state.py:SECTION`): `{api: 11, shared, duplicates, usage_unknown,
-primary_renewal}`. `api` tells the runner that this hub accepts `quota.subscription_id` and the subscription endpoints
+primary_renewal, quota_version}`. `api` tells the runner that this hub accepts `quota.subscription_id` and the subscription endpoints
 of section 6.1 (1), `usage.subscription_id` (2, ADR-103),
 `quota.account_ref` (3, HOT-39) and `quota.need` (4, 05-runner.md section 10.6a), so a runner sends them only to such a
 hub, that every row of `shared` carries `orgs` (5, ADR-788), and that this hub decides the model access of every session
@@ -39,6 +39,9 @@ on every hub since the field, whatever the switches.
 `primary_renewal: true` tells the runner that this hub takes the renewal of a person's own first-program login without a
 request (`PUT /v1/device/credentials/{owner}/claude_subscription` with `renewal: true`), on every hub since the field,
 whatever the switches - so it is no level of `api`, which stays 6 while `multi_agent` is off.
+`quota_version: true` tells the runner that this hub takes `record_version` beside `account_ref` of a `quota` item, the
+record version that was measured (`accounts.NAME`), for both programs and whatever the switches, so no level of `api`
+either; a runner names it only towards such a hub.
 `admin_private: true` is named only while the switch `admin_private_accesses` is on (ADR-1907): then the runner and the
 central relay admit an order of a session of an admin's private organization on a subscription released for an
 organization its owner is an active admin of, through their own verified logs (`agent_runner.model.hosted.admin_orgs`);
@@ -112,6 +115,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "duplicates": duplicates,
         "usage_unknown": True,
         "primary_renewal": True,
+        "quota_version": True,
     }
     if request.config.features.enabled(ADMIN_PRIVATE_ACCESSES):
         # named only while the switch is on: while it is off the section is the former one (ADR-1907)

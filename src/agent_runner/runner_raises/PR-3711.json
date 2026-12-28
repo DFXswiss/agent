@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner does not say which version of a login a reading measured, so a late reading or a device clock that is ahead can name the account of a login that was logged out; this one names the version, and the hub takes the account for exactly that version."}

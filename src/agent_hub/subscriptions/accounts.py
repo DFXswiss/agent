@@ -22,16 +22,18 @@ selection (ADR-081 section 3) and spend the same quota twice.
 Such a naming counts only while it belongs to the record's current version (`NAMED_NOW`): the hub does not see whether
 a sealed record still holds a login, and a record that was logged out keeps its use and the name of its former account,
 which no device measures any more. So it blocks nobody's own login of that account, whichever program it is of. After a
-write that may have changed the login the record counts again with the next measurement at least `SETTLED` later,
-normally within a quarter of an hour; a renewal by a device keeps the login and carries the naming on (`login_renewed`).
+write that may have changed the login the record counts again with the next measurement of the new version, which the
+device takes at once; from an older runner, which does not name the version it measured, with the next one at least
+`SETTLED` later. Until then an own login stored before is no duplicate either. A renewal by a device, a transfer
+(`login_renewed`) and a key rotation (`logins_kept`) keep the login and carry the naming on.
 
 - `refuse_duplicate(connection, user, ref, kind)`: `409 subscription_duplicate_account` when `ref` is an organization's
   subscription for the user (the upload of `PUT /v1/me/credentials/{kind}`).
 - `uploaded(connection, owner, ref, now, kind)`: the naming of the user's primary record after such an upload (None: the
   client named no account).
-- `measured(connection, owner, subscription, ref, at, kind)`: the naming of a measuring device (`quota.account_ref`):
-  the record `subscription` of the owner, or the owner's primary record when it is None; a record that is gone is left
-  alone.
+- `measured(connection, owner, subscription, ref, at, kind, version)`: the naming of a measuring device
+  (`quota.account_ref`, `quota.record_version`): the record `subscription` of the owner, or the owner's primary record
+  when it is None; a record that is gone or has another version now is left alone (`NAME`).
 - `duplicate_owners(connection, owners, kind)`: the owners among `owners` (all owners when None) whose primary record is
   a duplicate.
 - `same(connection, owner, ref, kind)`: an upload of the owner's primary record is a login of the account its current
@@ -43,7 +45,7 @@ normally within a quarter of an hour; a renewal by a device keeps the login and 
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -61,8 +63,9 @@ FIRST = walk_kinds()[0]
 """The kind a caller means that names none: the one the walk of the access decision reads."""
 
 SETTLED = "interval '1 minute'"
-"""How long after a new version of a record a reading may still come from the token of the former one: a device reads
-the changed record at its next pass, every 30 seconds. Such a reading names no account of the new version (`NAME`)."""
+"""How long after a new version of a record a reading that does not name its version (an older runner) may still come
+from the token of the former one: a device reads the changed record at its next pass, every 30 seconds. Such a reading
+names no account of the new version (`NAME`)."""
 NAMED_NOW = "(hc.version = 1 OR h.seen_at >= hc.updated_at)"
 """SQL over a naming `h` of the record `hc`: it names the login of the record's current version. A first version was
 never logged out, so every naming is of its login, also one by a device whose clock is behind the hub's."""
@@ -91,12 +94,16 @@ DUPLICATES = (
 )
 NAME = (
     "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
-    " SELECT c.id, c.owner_id, %(ref)s, %(at)s, %(source)s FROM hub.credential c"
-    " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s"
+    " SELECT c.id, c.owner_id, %(ref)s,"
+    " CASE WHEN %(version)s::integer IS NULL THEN %(at)s::timestamptz ELSE c.updated_at END, %(source)s"
+    " FROM hub.credential c WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s"
     " AND ((%(id)s::uuid IS NULL AND c.is_primary) OR c.id = %(id)s::uuid)"
-    f" AND (c.version = 1 OR NOT {RELEASABLE.format(c='c')} OR %(at)s >= c.updated_at + {SETTLED})"
+    " AND CASE WHEN %(version)s::integer IS NULL"
+    f" THEN c.version = 1 OR NOT {RELEASABLE.format(c='c')} OR %(at)s::timestamptz >= c.updated_at + {SETTLED}"
+    " ELSE c.version = %(version)s::integer END"
     " ON CONFLICT (credential_id) DO UPDATE SET account_ref = EXCLUDED.account_ref, seen_at = EXCLUDED.seen_at,"
-    " source = EXCLUDED.source WHERE hub.subscription_account.seen_at <= EXCLUDED.seen_at"
+    " source = EXCLUDED.source"
+    " WHERE (%(version)s::integer IS NOT NULL OR hub.subscription_account.seen_at <= EXCLUDED.seen_at)"
     " AND NOT (hub.subscription_account.source = 'upload'"
     " AND hub.subscription_account.account_ref IS NOT DISTINCT FROM EXCLUDED.account_ref"
     " AND EXISTS (SELECT 1 FROM hub.credential own WHERE own.id = EXCLUDED.credential_id"
@@ -104,8 +111,11 @@ NAME = (
 )
 """A measurement that names the account an upload named already leaves that naming as it is while the record is a
 person's primary one (`same` reads it); one that names another account replaces it, the newer time winning. A primary
-record that moved to an organization is named by its measurements as every other one (`NAMED_NOW`). A reading of a
-record that can be an organization's subscription names nothing within `SETTLED` of a new version."""
+record that moved to an organization is named by its measurements as every other one (`NAMED_NOW`).
+A reading that names the record version it measured counts for exactly that version, whatever the device's clock says:
+one of another version names nothing, and `seen_at` is the hub's time of the version, so the naming ends with the next
+write that may change the login. Of a reading without it (an older runner) only the device's time is known: for a record
+that can be an organization's subscription it names nothing within `SETTLED` of a new version, and the newer one wins."""
 
 
 def org_holds(connection: Connection, user: UUID, ref: str, kind: str = FIRST) -> bool:
@@ -155,8 +165,8 @@ def login_kept(connection: Connection, owner: UUID, now: datetime, kind: str = F
 
 
 def login_renewed(connection: Connection, record: UUID, *, version: int, stored_at: datetime, now: datetime) -> None:
-    """After a device wrote the record again with the same login (a renewal, a re-seal): the account named for the
-    replaced version, `version` of `stored_at`, is the one of the new version as well (`NAMED_NOW`). A naming that was
+    """After a write of the record with the same login (a device's renewal or re-seal, a transfer): the account named for
+    the replaced version, `version` of `stored_at`, is the one of the new version as well (`NAMED_NOW`). A naming that was
     of an older version stays one. It takes the naming's row after the write's audit rows, as an outbox push does."""
     connection.execute(
         "UPDATE hub.subscription_account SET seen_at = GREATEST(seen_at, %s)"
@@ -165,11 +175,41 @@ def login_renewed(connection: Connection, record: UUID, *, version: int, stored_
     )
 
 
+def named_now(connection: Connection, owner: UUID) -> list[UUID]:
+    """The owner's records whose account is named for their current version (`NAMED_NOW`), but a person's primary one,
+    whose upload naming a rotation keeps by itself (`agent_hub.credentials.records._NAMED_SINCE`). Read before a key
+    rotation writes the records, for `logins_kept`; it locks nothing."""
+    rows = connection.execute(
+        "SELECT hc.id FROM hub.credential hc JOIN hub.subscription_account h ON h.credential_id = hc.id"
+        f" WHERE hc.owner_id = %s AND {RELEASABLE.format(c='hc')} AND {NAMED_NOW}",
+        (owner,),
+    )
+    return [UUID(str(row[0])) for row in rows]
+
+
+def logins_kept(connection: Connection, named: Collection[UUID], now: datetime) -> None:
+    """`login_renewed` for the records of a key rotation at once: it seals the same logins again, so the accounts
+    `named_now` found before it stay those of the new versions. After the rotation's audit row, as there."""
+    if named:
+        connection.execute(
+            "UPDATE hub.subscription_account SET seen_at = GREATEST(seen_at, %s) WHERE credential_id = ANY(%s::uuid[])",
+            (now, [str(record) for record in named]),
+        )
+
+
 def measured(
-    connection: Connection, owner: UUID, subscription: UUID | None, ref: str, at: datetime, *, kind: str = FIRST
+    connection: Connection,
+    owner: UUID,
+    subscription: UUID | None,
+    ref: str,
+    at: datetime,
+    *,
+    kind: str = FIRST,
+    version: int | None = None,
 ) -> None:
-    """The naming of a record by the device that measured it (module docstring)."""
-    _name(connection, owner, subscription, ref=ref, at=at, source="measured", kind=kind)
+    """The naming of a record by the device that measured it (module docstring); `version`: the record version it
+    measured, None for an older runner, which names none."""
+    _name(connection, owner, subscription, ref=ref, at=at, source="measured", kind=kind, version=version)
 
 
 SAME = (

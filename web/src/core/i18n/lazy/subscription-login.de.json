@@ -136,6 +136,7 @@
   "move.back": "Zu mir zurückverschieben",
   "move.back.confirm": "Das Abo wechselt mit seiner Anmeldung zu dir zurück. Die Sessions der Organisation nutzen es nicht mehr, und ihre anderen Admins verwalten es nicht mehr.",
   "move.running": "Das Abo wird verschoben…",
+  "move.use-not-taken": "Das Abo wurde verschoben, aber dieser Hub ist älter und hat nicht übernommen, wem es dient. Prüfe das beim Abo und lege es nach dem nächsten Update des Hubs neu fest.",
   "move.failed": "Das Abo wurde nicht verschoben: {reason}",
   "refusal.same_account": "Die Organisation hat schon ein Abo desselben Kontos; beide würden sich ein Kontingent teilen.",
   "refusal.no_address": "Eine der beiden Anmeldungen nennt keine Adresse, deshalb liessen sich die Konten nicht vergleichen.",

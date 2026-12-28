@@ -41,7 +41,7 @@ record that is due - every `openai_subscription` record of an owner is measured 
   version earlier, above).
 - **whose account**: the reading names the login's account (`account_ref`, `quota.program_account.ref_of`: read from the
   opened record, no request of its own) only towards a hub of `ACCOUNT_API`, as `quota.account` does for the first
-  program;
+  program, and with it the version of the read record (`account.naming`);
 - **need**: every reading that settled - windows, a refusal, or a login that cannot be read - is handed to the renewal
   of the same logins (`settle`, `program_renewal.ProgramRenewer.usage_settled`), which reports by record ID what the
   login needs in an item of its own; after a `401` it renews the login once first, and then the new version is read
@@ -68,7 +68,7 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import program_account
+from agent_runner.quota import account, program_account
 from agent_runner.quota.further import owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.reader import ClientFactory, backoff, default_client
@@ -263,6 +263,8 @@ class ProgramQuotaPoller:
     """The hub takes the reading of a record by its ID (`by_id` of the last `tick`)."""
     accounts: bool = False
     """The hub takes the account of a reading (`by_account` of the last `tick`)."""
+    desired: Mapping[str, Any] | None = None
+    """The device state of the last `tick`, for `account.naming`."""
     fetched: dict[str, float] = field(default_factory=dict)
     """Owner -> the last fetch of a named owner's record that was not cached (the `now` of `tick`)."""
     central: Callable[[Any, Mapping[str, Any] | None], bool] = here
@@ -291,7 +293,7 @@ class ProgramQuotaPoller:
             self.records.clear()  # no read here: neither a login is opened nor the endpoint asked (module docstring)
             self.fetched.clear()
             return
-        self.named, self.accounts = by_id(desired), by_account(desired)
+        self.named, self.accounts, self.desired = by_id(desired), by_account(desired), desired
         polled = owners(desired)
         for owner in [name for name in self.fetched if name not in polled]:
             del self.fetched[owner]
@@ -356,7 +358,7 @@ class ProgramQuotaPoller:
         try:
             async with subscriptions.opened(self.context, item) as body:
                 token = provision.owner_secret(KIND, body)
-                account = provision.owner_account(KIND, body)
+                owner_account = provision.owner_account(KIND, body)
                 state.ref = program_account.ref_of(body)
         except cache.CredentialUnavailable as exc:
             if state.unopened != item.version:
@@ -366,11 +368,11 @@ class ProgramQuotaPoller:
         state.unopened = None
         if state.read != item.version:
             state.read, state.failures = item.version, 0
-        if token is None or account is None:
+        if token is None or owner_account is None:
             state.failures = None  # settled: such a login is not read
             self.line(f"program_login_unreadable owner={item.owner} id={item.id}")
             return None
-        return Login(token, account)
+        return Login(token, owner_account)
 
     def _again(self, item: Subscription, state: RecordState, now: float) -> None:
         """After a passing failure: the first reading of a version is tried again after `EARLY_RETRY_S`, bounded; any
@@ -434,7 +436,7 @@ class ProgramQuotaPoller:
             return
         state.settled_at, state.failures = now, None
         if self.accounts and state.ref is not None:
-            reading["account_ref"] = state.ref
+            reading.update(account.naming(self.desired, state.ref, item.version))
         if await self.enqueue(item, {**reading, "windows": windows, "fetched_at": time_text(now)}):
             self.line(f"program_reported owner={owner} windows={len(windows)} id={item.id}")
         await self._settled(item, now, None)

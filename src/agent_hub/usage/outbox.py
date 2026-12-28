@@ -270,6 +270,13 @@ def _queue_frames(pending: dict[UUID, tuple[UUID, UUID]]) -> None:
     frames.queue(pending)
 
 
+def _name_account(item: ItemContext, body: QuotaBody, record: UUID | None, fetched: datetime, *, kind: str) -> None:
+    """The account the reading names, for the record version it measured (`agent_hub.subscriptions.accounts.NAME`)."""
+    assert body.account_ref is not None
+    owner, version = UUID(body.owner_id), body.record_version
+    accounts.measured(item.connection, owner, record, body.account_ref, fetched, kind=kind, version=version)
+
+
 def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the windows of the owner when this device polls them (module docstring)."""
     if binding.family_ignored(body.family):
@@ -285,7 +292,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     if body.family is not None:
         if body.account_ref is not None:
             kind = BY_FAMILY[body.family].kind
-            accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched, kind=kind)
+            _name_account(item, body, subscription, fetched, kind=kind)
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_family_reading(
             item.connection,
@@ -303,7 +310,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
             history.record_program_reading(item.connection, UUID(body.owner_id), body.family, subscription)
         return
     if body.account_ref is not None:
-        accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
+        _name_account(item, body, subscription, fetched, kind=accounts.FIRST)
     wanted = None if body.need is None else (body.need.cause, body.need.blocker)
     item.notices.extend(
         need.store(

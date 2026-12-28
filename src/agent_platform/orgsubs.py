@@ -49,6 +49,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   other).
 - `subscriptions transfer --org <org> --back --job <id>`: the rollback - the records the caller moved with that job go
   back under the caller's own `CK`, as a job of the direction `to_user`.
+- An entry of `moved` says `use_not_taken` when the hub is older and did not take whom the moved record serves: the
+  sealed record names it, and the hub's list may show another use until it is set again.
 - `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
   of the verified log (assigned devices, active admins, their agents), with every record of the organization sealed
   again under it - its subscriptions, its subscription of the second program, its KAS login and its company GitHub
@@ -724,7 +726,8 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
     it lies now (`_open`). When the hub refuses the write of a login of the second provider with `version_conflict` - a
     renewal stored a newer version meanwhile - the newer version is opened and sealed again once, so the moved record
     holds the newest tokens (`MOVE_MARGIN_S`). The body names whom the record serves at its new owner (`_seal_use`) and
-    the item the use it holds sealed (`_item_use`)."""
+    the item the use it holds sealed (`_item_use`); the entry says `use_not_taken` when an older hub did not take it
+    (`_put_item`)."""
     url = f"{_base(org)}/subscription-transfers/{segment(job)}/items/{segment(record_id)}"
     retried = False
     while True:
@@ -754,14 +757,15 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
             body.pop("mailbox", {}).clear()
             body.clear()
         try:
-            answer = _put_item(account, url, {"record": record, "expected_version": version, **used})
+            answer, taken = _put_item(account, url, {"record": record, "expected_version": version, **used})
         except PlatformError as error:
             if program and not retried and error.fields.get("hub_error") == "version_conflict":
                 retried = True  # a renewal stored a newer version: open it and seal it again, once
                 continue
             subscriptions.explain(error)
             raise
-        return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
+        moved = {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
+        return moved if taken else {**moved, "use_not_taken": True}
 
 
 def _seal_use(body: dict[str, Any], org: str, target: str | None, kind: str) -> None:
@@ -788,17 +792,18 @@ def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
     return {} if target is None else {"use": {"pool": False, "orgs": []}}
 
 
-def _put_item(account: Account, url: str, item: dict[str, Any]) -> dict[str, Any]:
-    """Store a moved record; a hub from before 2026-12-27 refuses the field `use`, which is then left out. Its answer to
-    a field it does not know is the pointer of the object that holds it, here the whole body (`""`). `/use` is the
-    refusal of a hub that knows the field and not this use, and stands as every other one."""
+def _put_item(account: Account, url: str, item: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Store a moved record: the hub's answer, and False when it did not take the item's `use`. A hub from before
+    2026-12-27 refuses that field, which is then left out. Its answer to a field it does not know is the pointer of the
+    object that holds it, here the whole body (`""`). `/use` is the refusal of a hub that knows the field and not this
+    use, and stands as every other one."""
     try:
-        return account.call("PUT", url, item)
+        return account.call("PUT", url, item), True
     except PlatformError as error:
         unknown = error.fields.get("hub_error") == "request_invalid" and error.detail.get("pointers") == [""]
         if "use" not in item or not unknown:
             raise
-        return account.call("PUT", url, {name: value for name, value in item.items() if name != "use"})
+        return account.call("PUT", url, {name: value for name, value in item.items() if name != "use"}), False
 
 
 def _job(account: Account, org: str, job: str) -> dict[str, Any]:

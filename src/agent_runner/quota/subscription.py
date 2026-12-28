@@ -26,7 +26,7 @@ owner that is due:
   limits itself (`hub.access_limit`).
 - **account** (HOT-39, ADR-081 section 8): towards a hub with `subscriptions.api >= 3` a `200` of the usage endpoint
   is followed by one read of the profile endpoint with the same token per record version (`quota.account`); the
-  windows item then carries `account_ref`, so the hub recognises an own subscription whose account is already an
+  windows item then carries `account_ref`, and the record version for a hub that takes it, so the hub recognises an own subscription whose account is already an
   organization's subscription. A failed read is tried again at the next poll.
 - **need** (2026-12-01, `quota.need`): towards a hub with `subscriptions.api >= 4` every item of a primary record that
   is not measurable, or whose token without refresh token ends within `need.EXPIRING_S`, carries `need {cause,
@@ -431,8 +431,8 @@ class SubscriptionPoller:
         version: int | None = None,
     ) -> None:
         item: dict[str, Any] = {"owner_id": owner, "windows": windows, "fetched_at": time_text(now)}
-        if account_ref is not None:
-            item["account_ref"] = account_ref
+        if account_ref is not None and version is not None:
+            item.update(account.naming(self.desired, account_ref, version))
         if version is not None:
             item = await self.with_need(owner, version, item, now, refused=False, read=True)
         if await self.enqueue(item, version):

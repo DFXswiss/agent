@@ -80,6 +80,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
+import psycopg
 from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
@@ -175,10 +176,23 @@ class DevicePutBody(BaseModel):
     request_id: Uuid | None = None
 
 
-async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
-    def run() -> T:
+async def _in_transaction[T](context: HubContext, work: Callable[[Any], T], *, once_more: bool = False) -> T:
+    """`work` in one transaction in a worker thread; with `once_more` a transaction PostgreSQL aborts as a deadlock
+    victim is run once more, as `agent_hub.credentials.routes` does: a write that keeps a login takes the row of its
+    account's naming (`accounts.login_renewed`, `accounts.logins_kept`) beside the lock of the audit chain, and an
+    outbox push takes both as well. `work` then makes its effects itself, so an aborted attempt sends none."""
+
+    def attempt() -> T:
         with context.pool.connection() as connection, connection.transaction():
             return work(connection)
+
+    def run() -> T:
+        if not once_more:
+            return attempt()
+        try:
+            return attempt()
+        except psycopg.errors.DeadlockDetected:
+            return attempt()
 
     return await asyncio.to_thread(run)
 
@@ -932,7 +946,7 @@ async def put_device_subscription(
 ) -> dict[str, Any]:
     device, record_id, now = device_id(principal), _path(id, write=True), context.clock()
     owner_id, enabled, root = UUID(body.owner_id), _org_on(context), context.config.platform_root_key
-    kind, effects = _written_kind(context, body.record), Effects()
+    kind = _written_kind(context, body.record)
     program = kind in PROGRAM_KINDS
 
     def admitted(connection: Any, found: records.Identity | None) -> bool:
@@ -945,7 +959,8 @@ async def put_device_subscription(
             not program or login_record(connection, request) == record_id
         )
 
-    def work(connection: Any) -> records.Change:
+    def work(connection: Any) -> tuple[records.Change, Effects]:
+        effects = Effects()  # of this attempt only: an attempt aborted as a deadlock victim sends none
         # an organization's subscription (ADR-1892): a new one only while the switch is on; a stored one is renewed
         # whatever the switch, because the elected device renews it at the provider, which rotates the refresh token,
         # and a refused write would leave the hub with a dead login; the device holds its key
@@ -1009,9 +1024,9 @@ async def put_device_subscription(
         if org and not program and found is None and change.stored:
             _created_use(connection, device, owner_id, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
-        return change
+        return change, effects
 
-    change = await _in_transaction(context, work)
+    change, effects = await _in_transaction(context, work, once_more=True)
     # committed: the prepared candidate lists that hold the record are built right after the answer (ADR-1963)
     candidate_rows.moved(record=record_id)
     await _after(context, change, owner_id, [])
@@ -1270,10 +1285,10 @@ async def put_subscription_transfer_item(
         raise HubError("request_invalid", detail={"pointers": ["/record"]})
     if body.use is not None and body.record is None:
         raise HubError("request_invalid", detail={"pointers": ["/use"]})
-    effects = Effects()
     ended: list[str] = []
 
-    def work(connection: Any) -> tuple[records.Change | None, UUID | None]:
+    def work(connection: Any) -> tuple[records.Change | None, UUID | None, Effects]:
+        effects = Effects()  # of this attempt only: an attempt aborted as a deadlock victim sends none
         if body.failed is not None:
             # the item's state: `failed`, or that of an item that was no longer pending (`orgowned.fail_item`)
             ended.append(
@@ -1287,7 +1302,7 @@ async def put_subscription_transfer_item(
                     now=now,
                 )
             )
-            return None, None
+            return None, None, effects
         change = orgowned.put_item(
             connection,
             org=found,
@@ -1311,9 +1326,9 @@ async def put_subscription_transfer_item(
             # become the person's primary record, which serves the person's own sessions: they are decided again as
             # after any change of an own record (the job's starter is that person, `orgowned.put_item`)
             pending.credential(connection, effects, user, owner.kind, now)
-        return change, owner.owner.id
+        return change, owner.owner.id, effects
 
-    change, owner_id = await _in_transaction(context, work)
+    change, owner_id, effects = await _in_transaction(context, work, once_more=True)
     if change is None:
         return {"state": ended[-1]}
     assert owner_id is not None  # a stored or repeated item names its record's owner
@@ -1349,7 +1364,7 @@ async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: st
             session=session,
         )
 
-    rotation = await _in_transaction(context, work)
+    rotation = await _in_transaction(context, work, once_more=True)
     # committed: the prepared candidate lists with a record of the organization are built right after the answer
     candidate_rows.moved(owner=found)
     notices.hint_devices(rotation.devices, found)
@@ -1414,6 +1429,6 @@ async def post_org_rotation_finish(
             session=session,
         )
 
-    rotated, count = await _in_transaction(context, work)
+    rotated, count = await _in_transaction(context, work, once_more=True)
     notices.hint_devices(rotated.devices, found)
     return {"epoch": body.epoch, "records": count}

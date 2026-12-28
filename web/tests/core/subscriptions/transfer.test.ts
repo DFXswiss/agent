@@ -19,6 +19,12 @@ const FURTHER = '0190f000-0000-7000-8000-0000000000fb';
 const ELSEWHERE = '0190f000-0000-7000-8000-0000000000fc';
 const starts = (w: ManageWorld) => w.t.client.of(`POST /v1/orgs/${w.t.org}/subscription-transfers`);
 const writes = (w: ManageWorld) => w.t.client.calls.filter((call) => call.method === 'PUT');
+/** Moves it to the organization; what it was not compared with. The hub took whom it serves. */
+const compared = async (...move: Parameters<typeof moveToOrg>) => {
+  const { notCompared, useNotTaken } = await moveToOrg(...move);
+  expect(useNotTaken).toBe(false);
+  return notCompared;
+};
 
 async function filled(options: Parameters<typeof manageWorld>[0] = {}) {
   const w = await manageWorld(options);
@@ -30,7 +36,7 @@ describe('a move to an organization', () => {
   it('moves a further subscription of the first provider with everything its record holds', async () => {
     const w = await filled();
     const before = await w.opened(SEAT);
-    expect(await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT })).toEqual([]);
+    expect(await compared(w.t.context, w.t.org, { provider: 'claude', id: SEAT })).toEqual([]);
     expect(w.owner(SEAT)).toBe('org');
     // with the organization named as the one it serves
     expect(await w.opened(SEAT)).toEqual({ ...before, use: { pool: false, orgs: [w.t.org] } });
@@ -79,7 +85,8 @@ describe('a move to an organization', () => {
     // its answer to a field it does not know: the pointer of the object that holds it, here the body
     // (`agent_hub.http.handlers.pointers`)
     w.fail.item = [new HubError('request_invalid', 400, { pointers: [''] })];
-    await moveBack(w.t.context, w.t.org, 'claude', SEAT);
+    // and says that the hub did not take whom it serves
+    expect(await moveBack(w.t.context, w.t.org, 'claude', SEAT)).toEqual({ notCompared: [], useNotTaken: true });
     expect(w.owner(SEAT)).toBe('me');
     // no job is left behind
     expect([...w.jobs.values()].flatMap((job) => [...job.items.values()])).toEqual(['done', 'done']);
@@ -114,7 +121,7 @@ describe('a move to an organization', () => {
     await w.put(MINE, content, { program: true, own: true, primary: true });
     // one of the organization's records does not open here: it was not compared, and the answer names it
     await w.put(P3, programBody(), { program: true, key: w.t.credKey });
-    expect(await moveToOrg(w.t.context, w.t.org, PROGRAM)).toEqual([
+    expect(await compared(w.t.context, w.t.org, PROGRAM)).toEqual([
       { id: P3, provider: 'openai', code: 'decrypt_failed' },
     ]);
     // a further one beside the organization's primary one
@@ -126,7 +133,7 @@ describe('a move to an organization', () => {
   it('moves one that names no address, and to an organization without one of the provider', async () => {
     const w = await manageWorld();
     await w.put(MINE, programBody(), { program: true, own: true, primary: true });
-    expect(await moveToOrg(w.t.context, w.t.org, PROGRAM)).toEqual([]);
+    expect(await compared(w.t.context, w.t.org, PROGRAM)).toEqual([]);
     expect(w.hub.rows.get(MINE)!.primary).toBe(true);
     const other = await manageWorld();
     await other.put(MINE, programBody({ email: 'mine@example.com' }), { program: true, own: true, primary: true });
@@ -154,22 +161,22 @@ describe('a move to an organization', () => {
         own: true,
       });
       expect(starts(w)).toEqual([]);
-      expect(await moveToOrg(w.t.context, w.t.org, { provider: program ? 'claude' : 'openai', id: FURTHER })).toEqual(
+      expect(await compared(w.t.context, w.t.org, { provider: program ? 'claude' : 'openai', id: FURTHER })).toEqual(
         [],
       );
       await moveBack(w.t.context, w.t.org, program ? 'claude' : 'openai', FURTHER);
       // without an address the account is unknown: never a duplicate, never refused, but named
       const unknown = (ids: readonly string[]) => ids.map((id) => ({ id, provider, code: 'no_address' }));
       await w.put(FURTHER, program ? login() : login({ email: null }), { program, own: true });
-      expect(await moveToOrg(w.t.context, w.t.org, target)).toEqual(unknown(held));
+      expect(await compared(w.t.context, w.t.org, target)).toEqual(unknown(held));
       // the one that moved names none, so the next one is not compared with it
       const next = { provider, id: ELSEWHERE };
       await w.put(ELSEWHERE, login({ email: 'next@example.com' }), { program, own: true });
-      expect(await moveToOrg(w.t.context, w.t.org, next)).toEqual(unknown([FURTHER]));
+      expect(await compared(w.t.context, w.t.org, next)).toEqual(unknown([FURTHER]));
       // nor with one that does not open here
       await moveBack(w.t.context, w.t.org, provider, ELSEWHERE);
       await w.put(FURTHER, login({ email: 'next@example.com' }), { program, key: w.t.credKey });
-      expect(await moveToOrg(w.t.context, w.t.org, next)).toEqual([{ id: FURTHER, provider, code: 'decrypt_failed' }]);
+      expect(await compared(w.t.context, w.t.org, next)).toEqual([{ id: FURTHER, provider, code: 'decrypt_failed' }]);
     },
   );
 
@@ -182,12 +189,12 @@ describe('a move to an organization', () => {
       const w = await filled();
       // logged out, the own one keeps the address of a login the organization holds and still moves
       await w.put(FURTHER, { ...loggedOut, email: same }, { program, own: true });
-      expect(await moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER })).toEqual([]);
+      expect(await compared(w.t.context, w.t.org, { provider, id: FURTHER })).toEqual([]);
       // and a logged-out one of the organization, with the address or without any, keeps no login from moving
       await w.put(ELSEWHERE, login({ email: 'next@example.com' }), { program, own: true });
       for (const held of [{ ...loggedOut, email: 'next@example.com' }, loggedOut]) {
         await w.put(FURTHER, held, { program });
-        expect(await moveToOrg(w.t.context, w.t.org, { provider, id: ELSEWHERE })).toEqual([]);
+        expect(await compared(w.t.context, w.t.org, { provider, id: ELSEWHERE })).toEqual([]);
         await moveBack(w.t.context, w.t.org, provider, ELSEWHERE);
       }
     },
