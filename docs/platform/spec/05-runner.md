@@ -4078,7 +4078,7 @@ An entry under `models` opens no access: the second program's models are listed 
   CLAUDE_TOKEN_URL` (JSON `{grant_type: "refresh_token", refresh_token, client_id: CLAUDE_OAUTH_CLIENT_ID, scope}`,
   30 s, no redirects).
   The answer is sealed as the next record version and stored in `runner.subscription_renewal`
-  (with the sealed record it replaces) before anything else happens - the key is read before the request, and a stop of the daemon cancels neither the request nor the storing while the stop lasts (at most 7 s) and lets no request begin, since the row is the only copy of the new login (`cache.sealer`, `renewal.to_end`) -
+  (with the sealed record it replaces) before anything else happens - the key is read before the request (`cache.sealer`), since the row is the only copy of the new login -
   and **before** it is written with `PUT /v1/device/subscriptions/{id}` without a
   request; the row is written again on every tick (the token endpoint is not asked again for the record meanwhile)
   until the hub confirmed it, the record is gone (after `403` or `404` the owner's list does not name it;
@@ -4129,6 +4129,10 @@ An entry under `models` opens no access: the second program's models are listed 
   The hub then elects a candidate that opens it (03-api.md §6.1, ADR-1027); the failures are forgotten when the record opens or has a new version.
   The cause `failure: "unopened"` (`quota/outcome.py`, below) is sent beside it at the first failure: it names no version and moves no duty.
   The hub refuses an item of either program from a device it did not elect with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
+- A stop of the daemon cancels no renewal under way, of either agent program, for as long as its supervisor waits (7 s from the signal, §1.1): the request to the provider and the storing of its answer go on (`renewal.to_end`), and no request begins while the daemon stops (`claims.allowed`).
+  This holds for every round: the regular one, the one after a `429` and the one after a login.
+  The last two run in tasks of their own, which the supervisor does not know: the task `quota` ends them and waits for them before it ends itself (`after_limit.end`).
+  After these 7 s the request is cancelled, and an answer that comes later is lost.
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - A measurement without a reading says why (`quota/outcome.py`, ADR-1892 §6d): towards a hub whose state carries `subscriptions.outcomes` true each poller sends `quota {owner_id, [subscription_id, family], failure, fetched_at}` with the cause;

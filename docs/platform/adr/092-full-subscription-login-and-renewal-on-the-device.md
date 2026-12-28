@@ -132,8 +132,10 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   Towards a hub without claims the runner reads its state anew right before the request and renews only while that answer names it.
 - **Nothing between the answer and the store** (added by #3714): from the provider's answer to the row nothing runs that may fail but the storing itself, for both agent programs.
   The key is read before the request, and the mark of a renewal after a `401` follows in a transaction of its own.
-- **A stop of the daemon cancels no renewal under way**: the request and the storing of its answer go on for as long as the stop lasts (`agent_runner.lifecycle.SUPERVISOR_STOP_S`, 7 s), and no request begins while the daemon stops.
-  An answer that comes later than that is lost with the process, because a stop ends within 10 s (05-runner.md section 1.1).
+- **A stop of the daemon cancels no renewal under way** for as long as its supervisor waits (`agent_runner.lifecycle.SUPERVISOR_STOP_S`, 7 s from the signal): the request and the storing of its answer go on, and no request begins while the daemon stops.
+  This holds for both agent programs and for every round of the task `quota`: the regular one, the one after a `429` (`quota.after_limit`) and the one after a login (`quota.after_login`).
+  The last two run outside the supervisor, so the task `quota` ends them and waits for them before it ends itself (`after_limit.end`).
+  After these 7 s the request is cancelled, so an answer that comes later is lost, because a stop ends within 10 s (05-runner.md section 1.1).
 - **Never** is a login of another computer read, copied or renewed: the runner renews only records created by a
   login on a platform device (kind `oauth_login`).
 

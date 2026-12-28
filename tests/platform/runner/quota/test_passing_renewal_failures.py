@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import io
 import re
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
@@ -29,9 +30,21 @@ import httpx
 import pytest
 
 from agent_cli.pg import create_database, drop_database
+from agent_runner import lifecycle
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.crypto.ids import uuid7
-from agent_runner.quota import claims, need, program_quota, program_renewal, refusals, renewal, unopened
+from agent_runner.quota import (
+    after_limit,
+    after_login,
+    claims,
+    need,
+    program_quota,
+    program_renewal,
+    refusals,
+    renewal,
+    tasks,
+    unopened,
+)
 from agent_runner.quota.further import FurtherPoller, owners
 from agent_runner.quota.renewal import EARLY_RETRY_S, REFUSED_AGAIN_S, RETRY_S
 from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
@@ -39,6 +52,7 @@ from agent_runner.reconcile import state
 from agent_runner.sessions.records import time_text
 from agent_runner.store.migrate import migrate
 from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
+from agent_runner.supervisor import Supervisor, SupervisorPolicy
 from agent_runner.sync.http import HubTransportError
 from tests.platform.contracts.harness import Contracts
 
@@ -854,10 +868,8 @@ def test_a_key_that_is_missing_is_found_before_the_provider_is_asked(
     run(store_dsn, kind, owner, body)
 
 
-@EVERY_LOGIN
-def test_a_stop_during_the_request_keeps_the_new_login(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
-) -> None:
+def held_requests(monkeypatch: pytest.MonkeyPatch) -> tuple[asyncio.Event, asyncio.Event]:
+    """`(asked, answers)`: a renewal arrived at the provider, which answers once `answers` is set."""
     asked, answers = asyncio.Event(), asyncio.Event()
 
     def waiting(provider: Provider) -> httpx.AsyncClient:
@@ -870,6 +882,25 @@ def test_a_stop_during_the_request_keeps_the_new_login(
         return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(Provider, "client", waiting)
+    return asked, answers
+
+
+async def kept_after_the_stop(scene: Scene, provider: Provider) -> None:
+    """The next daemon writes the login of the one renewal and never asks the provider again."""
+    assert provider.asked == 1
+    scene.start()
+    await passed(scene, 30, SOON)
+    assert provider.asked == 1
+    stored = scene.hub.opened(scene.id)
+    assert (stored["token"], stored["refresh_token"]) == ("access-1", "refresh-1")
+    assert provider.reads[-1] == "access-1"
+
+
+@EVERY_LOGIN
+def test_a_stop_during_the_request_keeps_the_new_login(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    asked, answers = held_requests(monkeypatch)
 
     async def body(scene: Scene, provider: Provider) -> None:
         task = asyncio.create_task(scene.tick(NOW))
@@ -880,13 +911,57 @@ def test_a_stop_during_the_request_keeps_the_new_login(
         answers.set()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert provider.asked == 1
-        scene.start()
-        await passed(scene, 30, SOON)
-        assert provider.asked == 1
-        stored = scene.hub.opened(scene.id)
-        assert (stored["token"], stored["refresh_token"]) == ("access-1", "refresh-1")
-        assert provider.reads[-1] == "access-1"
+        await kept_after_the_stop(scene, provider)
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("begun_by", ["limit", "login"])
+def test_the_stop_waits_for_a_renewal_of_a_round_begun_at_once(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str, begun_by: str
+) -> None:
+    """The round after a `429` and the one after a login run outside the supervisor. Its stop waits for a renewal under
+    way in one of them as for one of a regular round, and leaves the daemon no task to cancel."""
+    asked, answers = held_requests(monkeypatch)
+    monkeypatch.setattr(after_limit, "ask", lambda *_args: True)
+    monkeypatch.setattr(after_login, "_named", lambda _context: {owner})
+
+    async def for_ever(_seconds: float) -> None:
+        await asyncio.Event().wait()
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        context = scene.env.context
+        context.host = SimpleNamespace(sleep=for_ever)
+        context.config.anthropic_usage_url = USAGE_URL
+        regular = asyncio.Event()
+
+        async def tick(*_args: Any) -> None:
+            if regular.is_set():
+                await scene.tick(NOW)
+            regular.set()  # the regular round finds nothing due
+
+        monkeypatch.setattr(tasks, "tick", tick)
+        policy = SupervisorPolicy(stop_timeout=5.0)
+        supervisor = Supervisor(
+            tasks.TASKS, clock=time.monotonic, sleep=for_ever, policy=policy, log=io.StringIO(), install_signals=False
+        )
+        before = asyncio.all_tasks()
+        daemon = asyncio.create_task(supervisor.run(context))
+        await asyncio.wait_for(regular.wait(), 5)
+        if begun_by == "limit":
+            after_limit.schedule(context, after_limit.measure(context, f"operator:sub-{scene.id}"))
+        else:
+            after_login.soon(context, owner)
+        await asyncio.wait_for(asked.wait(), 5)
+        supervisor.request_stop()
+        await asyncio.wait([daemon], timeout=0.05)
+        assert not daemon.done()
+        answers.set()
+        assert await daemon == 0
+        assert await lifecycle._finish_stray_tasks(0.5, before) == 0
+        context.stopping.clear()
+        await kept_after_the_stop(scene, provider)
 
     run(store_dsn, kind, owner, body)
 
@@ -1000,7 +1075,7 @@ def test_the_first_failure_counts_per_version(version: int) -> None:
     gets its time again."""
 
     class Context:
-        pass
+        identity = None
 
     context = Context()
     unopened._failing(context)["r"] = unopened.Failing(2, NOW)
@@ -1111,7 +1186,7 @@ def test_a_cached_login_is_read_while_the_logs_are_not_reached(
 
 @pytest.mark.parametrize("kind", cache.KINDS)
 def test_only_a_refused_subscription_login_is_counted(kind: str) -> None:
-    context = type("Context", (), {})()
+    context = type("Context", (), {"identity": None})()
     cache.refused(context)[ALICE, kind] = cache.Refusal(ALICE, "r", 2)
     asyncio.run(unopened.refused(context, None, {ALICE}, NOW))
     assert ("r" in unopened._failing(context)) is (kind in SUBSCRIPTION_KINDS)
