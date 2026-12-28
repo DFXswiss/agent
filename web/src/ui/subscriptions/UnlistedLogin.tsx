@@ -72,7 +72,7 @@ export function UnlistedLogin({
       ) : (
         <OrgProgramLogin
           target={{
-            org: found.org,
+            ...(found.org !== undefined && { org: found.org }),
             ...(found.subscriptionId !== undefined && { subscriptionId: found.subscriptionId }),
           }}
           onDone={onDone}

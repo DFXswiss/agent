@@ -6,7 +6,6 @@
 // with the hub's number leads to the list page of the task's sessions with this session's own.
 import '../../../../core/i18n/lazy/children';
 import { Link } from 'react-router-dom';
-import { formatNumber } from '../../../../core/i18n';
 import type { SessionEntry } from '../../../../core/store/slices/tasks';
 import { SESSIONS_FIRST, TASK_SESSIONS_COUNTED } from '../../../../core/tasks/sessions';
 import { Overview, OverviewList } from '../../../calm/Overview';
@@ -19,6 +18,7 @@ import {
   sessionName,
   sessionsPath,
   SessionState,
+  startedText,
   useSessionItems,
 } from '../../../task-tabs/sessions/SessionsTab';
 import { originOf, Purpose } from './Purpose';
@@ -43,7 +43,7 @@ function Child({ item }: RowProps<SessionItem>) {
       </Link>
       {started !== null && started > 0 && (
         <p className="px-2 text-xs text-gray-600" data-testid="session.child.started" data-count={started}>
-          {t('task.sessions.started-count', { count: formatNumber(started, locale) })}
+          {startedText(t, started, locale)}
         </p>
       )}
       {origin !== null && (

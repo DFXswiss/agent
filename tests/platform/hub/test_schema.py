@@ -267,6 +267,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the revision of the columns of a core repository the stored decision reads (#2383, migration
             # 20261223230115_core_repo_decision_revision)
             ("core_repo_decision_revision",),
+            # the mirror of a subscription an organization owns (ADR-1882 amendment of 2026-12-27, migration
+            # 20261227160000_subscription_org_use)
+            ("credential_org_use",),
             # the differences of the computed costs and the sum of whole numbers (ADR-1010 section 4a, migration
             # 20261226115850_cost_day)
             ("cost_day_delta",),

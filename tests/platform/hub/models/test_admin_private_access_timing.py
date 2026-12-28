@@ -309,7 +309,8 @@ def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
         assert "Seq Scan on org_member" not in plan, plan
     with keys.hub.pool.connection() as connection:
         assert shared.admin_orgs(connection, private, writer.id, on=True, device=keys.device.id) == sorted(orgs)
-        assert len(shared.released_in(connection, [private, *orgs], None)) == ADMIN_ORGS * RELEASED
+        released = shared.released_in(connection, [private, *orgs], None, kinds=shared.KINDS)
+        assert len(released) == ADMIN_ORGS * RELEASED
         figures = {
             "ADMIN_ORGS (with the device)": _slowest(
                 lambda: shared.admin_orgs(connection, private, writer.id, on=True, device=keys.device.id)
@@ -318,10 +319,10 @@ def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
             "ADMIN_PRIVATE_OF": _slowest(lambda: shared.admin_private_of(connection, orgs, on=True)),
             "ADMIN_ORGS_OF": _slowest(lambda: shared.admin_orgs_of(connection, [private], on=True)),
             "released_in (one organization, before)": _slowest(
-                lambda: shared.released_in(connection, [keys.org], None)
+                lambda: shared.released_in(connection, [keys.org], None, kinds=shared.KINDS)
             ),
             "released_in (private + admin organizations, after)": _slowest(
-                lambda: shared.released_in(connection, [private, *orgs], None)
+                lambda: shared.released_in(connection, [private, *orgs], None, kinds=shared.KINDS)
             ),
         }
     moments = iter(T0 + timedelta(seconds=second) for second in range(10 * TRIES))

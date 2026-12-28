@@ -6,8 +6,8 @@ descending), whose first measurement has an outcome and whose address is stored 
 row has the same fields (`row_of`): what `store.rows_for` names - ID, provider, owner, version, epoch, times, `primary`,
 reading, `failure`, state, `fable_state`, `duplicate`, need - and `kind`, `use` and `limits`. A value the
 provider cannot have, or the hub cannot judge for it, is null in the same field, never a missing field: `fable_state`
-(only the first provider has a week of its own per model) and `duplicate` (the hub keeps the account of the first
-provider's logins alone, `agent_hub.subscriptions.accounts`).
+(only the first provider has a week of its own per model). `duplicate` is judged for both (the hub keeps the account of
+the logins of either provider, `agent_hub.subscriptions.accounts`).
 
 The form is asked for with `list=one`; without it both routes answer as before, field by field, so an older client reads
 what it knows. Both forms are built from the same reads (`read`): the records, the limits that hold for their keys and
@@ -120,7 +120,6 @@ def row_of(
         **row,
         "kind": identity.kind,
         "fable_state": row["fable_state"] if first else None,
-        "duplicate": row["duplicate"] if first else None,
         "use": use or {"pool": False, "orgs": []},
         "limits": _limits(held),
     }

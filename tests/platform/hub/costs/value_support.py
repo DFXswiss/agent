@@ -76,8 +76,8 @@ class Value:
         self, created: datetime, owner: Actor | None = None, kind: str = "claude_subscription", *, measured: bool = True
     ) -> str:
         """A further record of `owner` (default `writer`), created at `created`, with an outcome of its measurement
-        unless `measured` is off (ADR-1892 section 6d); one of the second program is a person's only one, the primary
-        (`credential_primary_check`)."""
+        unless `measured` is off (ADR-1892 section 6d); of the second program the person's
+        primary one."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -167,10 +167,13 @@ class Value:
             self.scene.admin.id,
         )
 
-    def record(self, kind: str, created: datetime, owner: Actor | None = None, *, measured: bool = True) -> str:
+    def record(
+        self, kind: str, created: datetime, owner: Actor | None = None, *, primary: bool = True, measured: bool = True
+    ) -> str:
         """A subscription record of `kind`, created at `created`, in a form both kinds have: a further one of the
-        organization (counted by the ownership), or the primary one of `owner` (counted while it served); with an
-        outcome of its measurement unless `measured` is off, as `subscription`."""
+        organization (counted by the ownership), or the primary one of `owner` (counted while it served), without
+        `primary` a further one (counted by its use); with an outcome of its measurement unless `measured` is off, as
+        `subscription`."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
@@ -183,7 +186,7 @@ class Value:
             secrets.token_bytes(64),
             created,
             created,
-            owner is not None,
+            owner is not None and primary,
         )
         if measured:
             outcome_support.measured(self.costs.execute, record)

@@ -24,7 +24,7 @@ from agent_runner.sync.http import HubRefusal
 
 from .identity_kit import ORG_A
 from .kit import ALICE, BOB, Env, Stored, ck, kit_env, make_record, opened_addresses, seal_request
-from .subscription_kit import KIND, SubscriptionHub, subscription_body
+from .subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
 
@@ -337,6 +337,33 @@ def test_a_change_without_a_token_creates_nothing_and_keeps_the_address(store_ds
         assert await subscriptions.store_login(env.context, ALICE, record, fields, None) == 2
         assert hub.opened(record) == {**fields, "email": "team@example.com"}
         assert not {"address", "addresses"} & set(hub.puts[-1])
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+def test_a_new_record_of_an_organization_names_it_for_the_first_program(store_dsn: str, kind: str) -> None:
+    """ADR-1882, amendment of 2026-12-27: an older runner refuses an organization's record of the first program whose
+    body names no use, so a login seals the organization into a new one; it opens one of the second program without. A
+    later login keeps what the record says, also that it says nothing, and a person's new record names nobody."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        await env.add_ck(owner=ORG_A)
+        request = "01930099-0000-7000-8000-0000000000b0"
+        env.hub.stored_requests[request] = Stored({"header": {"id": request, "user": ORG_A, "follows": ""}})
+        fields: dict[str, Any] = {"token": "double-token", "kind": "oauth_login", "email": "team@example.com"}
+        if kind == PROGRAM_KIND:
+            fields |= {"account_id": "account", "refresh_token": "double", "expires_at": "2026-12-30T00:00:00.000Z"}
+        new, stored = "01930099-0000-7000-8000-0000000000b1", "01930099-0000-7000-8000-0000000000b2"
+        assert await subscriptions.store_login(env.context, ORG_A, new, fields, request, kind=kind) == 1
+        named = {"use": {"pool": False, "orgs": [ORG_A]}} if kind == KIND else {}
+        assert hub.opened(new) == {**fields, **named}
+        assert await subscriptions.store_login(env.context, ORG_A, new, fields, request, kind=kind) == 2
+        assert hub.opened(new) == {**fields, **named}
+        hub.add(dict(fields), owner=ORG_A, kind=kind, record_id=stored)
+        assert await subscriptions.store_login(env.context, ORG_A, stored, fields, request, kind=kind) == 2
+        assert hub.opened(stored) == fields
 
     run(store_dsn, body)
 

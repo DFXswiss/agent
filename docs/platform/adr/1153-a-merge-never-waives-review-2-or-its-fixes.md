@@ -7,7 +7,7 @@ Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-op
 Amended on 2026-12-24 (decision of the owner): Review 2 no longer holds a merge into `develop` of DFXswiss/agent ([amendment](#amendment-2026-12-24-merges-into-develop-of-dfxswissagent)).
 Amended on 2026-12-26 (decision of the owner): when the hub merges is a setting per repository and target branch, no constant of the code ([amendment](#amendment-2026-12-26-when-the-hub-merges-is-a-setting)).
 Amended on 2026-12-26 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a review record the hub carried over to a head that only takes the base branch in counts as a review of exactly that head.
-Since 2026-12-27 that holds too when the merge conflicted in nothing but CSV files.
+Since 2026-12-27 that holds too when the merge conflicted in nothing but Markdown and CSV files, and at a head whose own commits change nothing but CSV files ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
 Amended on 2026-12-27 (decision of the owner): a merge blocker any review recorded at the head holds every merge, there as well ([amendment](#amendment-2026-12-27-a-recorded-merge-blocker-holds-every-merge)).
 Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the setting of a repository and target branch also says whether an ignored test run must name its repair (`repair_ignores`).
 Amended on 2026-12-27: the setting also names the bases `main` whose releases wait for their release gate ([amendment](#amendment-2026-12-27-a-release-waits-for-its-gate-by-the-setting)).

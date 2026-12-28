@@ -610,7 +610,8 @@ def _released(desk: Desk, record: UUID, org: str, used: float | None = None) -> 
     with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-            " VALUES (%s, %s, false, %s::jsonb, %s)",
+            " VALUES (%s, %s, false, %s::jsonb, %s)"
+            " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
             (record, org, json.dumps([org]), now),
         )
         if used is not None:

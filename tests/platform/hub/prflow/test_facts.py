@@ -988,6 +988,25 @@ def test_a_head_is_timed_out_only_when_the_time_limit_ended_every_red_check(owne
     assert limited() == ()
 
 
+def _led(owner: psycopg.Connection[Any], repo_id: UUID, number: int) -> None:
+    """The pull request's responsible task is one of a workgroup that leads its pull requests (`hub.wg_hub_leads`,
+    `store.Pull.leads`)."""
+    task, wg = uuid7(), uuid7()
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT %s, org_id, %s, %s, 'working', now(), now(), now() FROM hub.core_repo WHERE id = %s",
+        (task, wg, uuid7(), repo_id),
+    )
+    owner.execute(
+        "UPDATE hub.core_pull SET responsible_task = %s WHERE repo_id = %s AND number = %s", (task, repo_id, number)
+    )
+    owner.execute(
+        "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at)"
+        " SELECT %s, org_id, true, %s, now() FROM hub.core_repo WHERE id = %s",
+        (wg, uuid7(), repo_id),
+    )
+
+
 def test_the_passes_start_a_timed_out_light_run_once_more_and_then_order_the_fix(
     owner: psycopg.Connection[Any],
 ) -> None:
@@ -1004,13 +1023,12 @@ def test_the_passes_start_a_timed_out_light_run_once_more_and_then_order_the_fix
     )
     known = {record_only.full_name.lower(): Chain.of(["develop", "main"])}
     start = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+    _led(owner, record_only.repo_id, 7)
 
-    def planned(waited: int, *, leads: bool = True) -> list[tuple[str, str | None, str]]:
+    def planned(waited: int) -> list[tuple[str, str | None, str]]:
         now = start + timedelta(seconds=waited)
         assessor = facts.FactsAssessor(records=True)
-        jobs.decide(
-            owner, record_only.repo_id, 7, now=now, known=known, budget=10, assessor=assessor, records=True, leads=leads
-        )
+        jobs.decide(owner, record_only.repo_id, 7, now=now, known=known, budget=10, assessor=assessor, records=True)
         rows = owner.execute(
             "SELECT kind, detail->>'reason', mode FROM hub.core_pull_intent WHERE repo_id = %s"
             " AND kind <> 'status' AND recorded_at = %s ORDER BY kind",

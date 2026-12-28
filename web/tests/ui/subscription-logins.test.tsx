@@ -395,7 +395,7 @@ describe('SubscriptionCard', () => {
     );
     expect(within(primary).getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
     // one that does not open says nothing of what it claims: its record ID, no placeholder
-    const broken = screen.getByTestId(`subcard.${other}`);
+    const broken = await screen.findByTestId(`subcard.${other}`);
     expect(within(broken).getByTestId('subcard.title')).toHaveTextContent(new RegExp(`^${other}$`));
     expect(broken).not.toHaveTextContent('team@example.com');
     expect(within(broken).queryByTestId('subcard.detail')).toBeNull();
@@ -433,7 +433,7 @@ describe('SubscriptionCard', () => {
     expect(within(card).getByTestId('subcard.title')).toHaveTextContent(new RegExp(`^${A}$`));
     expect(card).not.toHaveTextContent('team@example.com');
     expect(card).not.toHaveTextContent(/e-mail unknown/i);
-    const spare = screen.getByTestId(`subcard.${other}`);
+    const spare = await screen.findByTestId(`subcard.${other}`);
     expect(within(spare).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
     expect(within(spare).getByTestId('subcard.detail')).toHaveTextContent(/^Spare$/);
   });
@@ -458,7 +458,8 @@ describe('SubscriptionCard', () => {
     expect(within(card).getByTestId('subcard.title')).toHaveTextContent('team@example.com');
     // the login stays offered
     expect(within(card).getByTestId('subcard.login')).toBeVisible();
-    const refused = screen.getByTestId(`subcard.${expired}`);
+    // every record is a card as soon as it is read, so the second one can come after the first
+    const refused = await screen.findByTestId(`subcard.${expired}`);
     expect(within(refused).getByTestId('subcard.status')).toHaveAttribute('data-status', 'not_logged_in');
     expect(within(refused).getByTestId('subcard.title')).toHaveTextContent('night@example.com');
   });

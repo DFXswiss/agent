@@ -1,9 +1,10 @@
-// The login of a subscription of the second provider on "Manage subscriptions" (ADR-1882 as amended on 2026-12-25 and
-// 2026-12-27), the twin of `SubscriptionLogin`: the user's own one (`target` null) on a device of the user
-// (`programLoginDevices`), an organization's by an active admin. Then the device is chosen by itself among those that
-// hold the organization's key (`orgLoginDevices`), the `program.login` request names the organization and, for every
-// record but its plain primary one, the record's ID; then the address and the code to confirm (`ProgramLoginRequest`).
-// The device stores the record itself, the token never reaches this page. Once the login ended and its record is listed
+// The login of a subscription of the second provider on "Manage subscriptions" and, a further one of the user, on the
+// list `/subscriptions/all` (ADR-1882 as amended on 2026-12-25 and 2026-12-27), the twin of `SubscriptionLogin`: the
+// user's own one (`target` null or without `org`) on a device of the user (`programLoginDevices`), an organization's by
+// an active admin. Then the device is chosen by itself among those that hold the organization's key
+// (`orgLoginDevices`), and the `program.login` request names the organization. For every record but an owner's plain
+// primary one the request names the record's ID; then the address and the code to confirm (`ProgramLoginRequest`). The
+// device stores the record itself, the token never reaches this page. Once the login ended and its record is listed
 // (its first measurement ended, seconds later), `refuseSameAccount` compares its account with the organization's
 // others: a second login of one account is taken back and refused with the title of the one that stays (ADR-1882, "One
 // account, one record"), and the ones that do not open here are named (`NotComparedNote`).
@@ -45,7 +46,7 @@ export function OrgProgramLogin({
   onDone,
   onClose,
 }: {
-  /** The organization's subscription, null for the user's own one. */
+  /** The subscription: an organization's with `org`, a further one of the user without, null for the user's primary. */
   readonly target: ProgramLoginTarget | null;
   /** The login ended; `kept` false when it was taken back (`refused`), so its record may be gone. */
   readonly onDone: (kept: boolean) => void;
@@ -63,7 +64,7 @@ export function OrgProgramLogin({
     const start = async () => {
       const wanted = first.current;
       const found =
-        wanted === null
+        wanted?.org === undefined
           ? await programLoginDevices(app.tasks)
           : await orgLoginDevices(app.tasks, wanted.org, false, PROGRAM_LOGIN);
       if (closed) return;
@@ -86,12 +87,13 @@ export function OrgProgramLogin({
   useEffect(() => {
     const wanted = first.current;
     if (phase.kind !== 'checking') return;
-    // a person holds one login of this provider, so there is nothing to compare
-    if (wanted === null) return finished.current(true);
+    // the comparison is the organization's; a person's duplicate is the hub's to name (`account_ref`)
+    if (wanted?.org === undefined) return finished.current(true);
+    const { org, subscriptionId } = wanted;
     let closed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const compare = () =>
-      refuseSameAccount(app.tasks, wanted.org, wanted.subscriptionId ?? null).then(
+      refuseSameAccount(app.tasks, org, subscriptionId ?? null).then(
         ({ listed, refused, notCompared }) => {
           if (closed) return;
           // the record is listed once its first measurement ended: until then there is nothing to compare
@@ -123,7 +125,7 @@ export function OrgProgramLogin({
       )}
       {phase.kind === 'none' && (
         <p role="alert" data-testid="orgprogram.no-device" data-outdated={phase.outdated}>
-          {t(noDevice(target !== null, phase.outdated))}
+          {t(noDevice(target?.org !== undefined, phase.outdated))}
         </p>
       )}
       {phase.kind === 'error' && (

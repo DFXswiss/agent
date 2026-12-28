@@ -553,17 +553,29 @@ def test_the_overrun_of_the_base_holds_no_newer_failure(
     ("base", "covered"),
     [
         ("2026-12-29T23:00:00Z", True),
-        ("2026-12-29T23:00:00+00:00", True),
-        ("2026-12-30T00:00:00+05:00", False),  # four hours earlier, although its text is the later one
+        ("2026-12-29T22:59:59Z", False),
+        ("2026-12-29T23:00:00+00:00", False),  # no check reads this form
+        ("2027-02-10T00:00:00Z", False),  # nor a time over 30 days ahead
         ("", False),
     ],
 )
-def test_a_time_of_the_base_is_compared_however_it_is_written(base: str, covered: bool) -> None:
-    """Red on the old state: the texts were compared, so an extended time was none and the same one was longer."""
-    run = due.results.Run("2026-12-24T09:00:00Z", "1.000", "4", "fail", "2026-12-29T23:00:00Z")
+def test_only_a_time_in_force_on_the_base_covers_a_row(
+    repository: Repository, capfd: pytest.CaptureFixture[str], *, base: str, covered: bool
+) -> None:
+    """The branch changes the time in the CSV file, which can name no reason. Red on the old state: a time that ignored
+    nothing on the base let the one that does through unjudged."""
+    until = "2026-12-29T23:00:00Z"
+    run = due.results.Run("2026-12-24T09:00:00Z", "1.000", "4", "fail", until)
     old = run._replace(last_run="2026-12-24T09:00:00+00:00", ignored_until=base)
-    assert due.covers(old, TASK, run, "") is covered
-    assert due.covers(old, OVER, run, OVER) is covered  # the same run
+    assert due.covers(old, TASK, run, "", NOW) is covered
+    assert due.covers(old, OVER, run, OVER, NOW) is covered  # the same run, whichever form it is written in
+    repository.rows[UNITS] = f"2026-12-24T09:00:00Z,1.000,4,fail,{base}"
+    start = repository.commit()
+    repository.rows[UNITS] = f"2026-12-24T09:00:00Z,1.000,4,fail,{until}"
+    repository.save()
+    capfd.readouterr()
+    assert call(repository, "check", "--base", start, now=NOW) == int(not covered)
+    assert (f"- {UNITS}: {until} {FAR}" in capfd.readouterr().out.splitlines()) is not covered
 
 
 def test_a_task_named_for_a_far_overrun_lets_no_newer_failure_through(

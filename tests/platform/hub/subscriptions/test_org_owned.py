@@ -323,7 +323,8 @@ def test_the_organizations_sessions_keep_using_its_subscription(desk: Any) -> No
     record_id = _created(studio)
     studio.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-        " VALUES (%s, %s, false, %s::jsonb, %s)",
+        " VALUES (%s, %s, false, %s::jsonb, %s)"
+        " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
         record_id,
         studio.org,
         json.dumps([studio.org]),
@@ -783,7 +784,8 @@ def _admitted_scene(studio: Studio) -> tuple[Actor, str, str]:
     assert response.status_code == 200, response.text
     studio.execute(  # released to the organization's sessions (the health check counts the organization's own anyway)
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-        " SELECT id, owner_id, false, %s::jsonb, now() FROM hub.credential WHERE id = ANY(%s::uuid[])",
+        " SELECT id, owner_id, false, %s::jsonb, now() FROM hub.credential WHERE id = ANY(%s::uuid[])"
+        " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
         json.dumps([studio.org]),
         [record_id, without],
     )

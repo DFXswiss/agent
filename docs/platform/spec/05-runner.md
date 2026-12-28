@@ -3685,8 +3685,8 @@ The second agent program (`codex-app-server`, family `openai`) runs exactly like
 handled exactly like the first program's (ADR-1027 and ADR-538 as amended by PR-0).
 Where the session's VM takes the
 relay form (§10.2a) the central executor opens the same records (`relay.resolver.ExecutorResolver`): the owner's own
-record for an order `own`, and for an order `shared` the organization's `openai_subscription` record with exactly the
-ordered ID, only while the executor holds the organization's credential key (else `unreadable`, never another record
+record for an order `own`, and for an order `shared` the `openai_subscription` record with exactly the ordered ID - an
+organization's, or a person's released one under its sealed use like one of the first program (ADR-1882 as amended on 2026-12-27) -, only while the executor holds its owner's credential key (else `unreadable`, never another record
 and never the owner's own); the executor's cache of the records follows the organization's change notice and list like that of every device that holds the organization's key
 (`credentials.program_records.reread` and `reread_regularly`, §10.2b "An organization's records by ID"),
 and the session keeps the label `subscription` (`model.ordered.label_of`).
@@ -3874,7 +3874,7 @@ Otherwise the runner provisions the direct form:
   Checked with the pinned first program 2.1.355: it asks again at once without streaming when it gets such a stream, and the compaction succeeds; after a `502` it only repeats the streaming request, so a compaction would be lost where the provider's streams stay empty.
   An answer without any byte counts as what the request asked for: empty in the window it is passed on for a stream and refused for JSON.
   The same holds in the window for a text that is neither JSON nor holds an event, such as an error page: it is refused for JSON, and for a stream the program gets an empty one and nothing of the text.
-  A text whose last line has no end, or an answer of only the first one or two bytes of a byte order mark, is refused for a stream too, because it may be cut off.
+  A text whose last line has no end and holds more than white space, or an answer of only the first one or two bytes of a byte order mark, is refused for a stream too, because it may be cut off.
   That the provider's endpoint for a subscription login streams without naming one is inferred from reports of other projects, not captured in the platform's own traffic.
   The program then gets `text/event-stream` for an answered request, the form it asked for.
   An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output, with the answer's media type or that it named none (`content_type=absent`), and nothing else of the answer.
@@ -3939,12 +3939,18 @@ Otherwise the runner provisions the direct form:
   `version_conflict` the new tokens are merged into the current record only while it still holds the replaced refresh
   token or another device marked it `relogin: "renewal_refused"` meanwhile, else a newer login won and the row goes
   (`quota.program_renewal`, the steps of `quota.renewal`).
-- **An organization's records by ID (ADR-1882 as amended on 2026-12-24).**
-  The organization's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
+- **An owner's records by ID (ADR-1882 as amended on 2026-12-24 for an organization and on 2026-12-27 for a person).**
+  The owner's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
-  `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record.
-  A login over a stored primary record, a person's too (PR-3381), keeps its `name`, `note` and `use`, and for the same account its `email`; a record the device cannot open is replaced.
-  Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.program_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
+  `program.login` takes `subscription_id`, `name` and `note`, for an organization and for the sender alike; without `subscription_id` it writes the primary record.
+  A login over a stored record, by its ID or the primary one, a person's too (PR-3381), keeps its `name`, `note` and `use`, and for the same account its `email`; a record the device cannot open is replaced.
+  A person's records are listed towards a hub with `subscriptions.api >= 11`.
+  **The sealed use, for both programs** (`model.operator`): a record serves a session only for an organization its use names or its pool reaches; without a `use` a person's record serves nobody else and an organization's that organization, and an empty use serves nobody.
+  A login that creates an organization's record of the first program seals the use that names the organization, because a runner from before 2026-12-27 refuses one without a use (`credentials.subscriptions.new_fields`).
+  A runner that does this for the second program announces `model.program_personal`, and only then the hub lists such releases to it (`kind` of `subscriptions.shared`).
+  Towards a hub with `subscriptions.api >= 9` (for a person's records `>= 11`) the device lists the owner's records on its change notice.
+  The elected device renews each further one with `PUT /v1/device/subscriptions/{id}`, its pending renewal in `runner.program_renewal`, one row per record.
+  It reports per record ID what each needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
   The hub keeps one change notice for all of them, which the list and the read of the primary record both clear.
   So the device reads the list first and the primary record only once the list was read; a list that failed, or a hub whose level the device does not know yet, leaves the notice to the next reconcile (`program_records.reread`).
   The list clears the notice before the listed records and the primary one are read.
@@ -4097,7 +4103,8 @@ An entry under `models` opens no access: the second program's models are listed 
   The windows come from `rate_limit.primary_window` and `.secondary_window`, named by their length (5 hours `five_hour`, a week `seven_day`, `parsers.program_windows`);
   the rules of the schedule are the first program's, per record (900 s, also after a refusal of the login, `429`, a version not read yet at once, its first reading tried again after 30, 60, 120 and 240 s when it failed for a passing reason).
   A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again as any failed read and never reported `unavailable`.
-  The items are `quota {owner_id, family: "openai", subscription_id, windows | unavailable, fetched_at}` without `account_ref`, `limited` and `need` (without `subscription_id` towards a hub below `subscriptions.api` 10; what the login needs is an item of its own, §10.6a);
+  The items are `quota {owner_id, family: "openai", subscription_id, windows | unavailable, fetched_at, account_ref?}` without `limited` and `need` (without `subscription_id` towards a hub below `subscriptions.api` 10; what the login needs is an item of its own, §10.6a);
+  `account_ref` names the account of the read login towards a hub with `subscriptions.api >= 11`, from the login's own account ID and address and without a request (`quota.program_account`);
   the hub keeps them with the record and decides from them under the record's own access keys (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
   The hub refuses such an item from a device that is no central executor taking the measurement with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
@@ -4569,7 +4576,7 @@ what the runner does: it carries the order out and reports facts.
   The hub derives the state of a subscription from the windows and from its own limits (`hub.access_limit`).
 - No device polls or reports a token file since 2026-12-27 (ADR-538 §5a).
   The outbox item `operator_quota {at, subscriptions: [{name, state, readable, windows, limited_at, until, fetched_at}]}` was the snapshot of a device's token files; the hub accepts it from a runner before then and drops it.
-- `GET /v1/orgs/{org}/quotas` (03-api.md §4.3) says whether the pool is released for the organization: the web shows that in the section "Model access and quotas" of the page "Model access" (ADR-642), the agent tool as `agent-platform quotas --org`.
+- `GET /v1/orgs/{org}/quotas` (03-api.md §4.3) says whether the organization may use the operator's pool (the permission alone, which says nothing of a released subscription): the web shows that in the section "Model access and quotas" of the page "Model access" (ADR-642), the agent tool as `agent-platform quotas --org`.
   The subscriptions themselves are rows of "My subscriptions" (`shared`, ADR-703); no count is made of them here (ADR-091 §3b).
 
 ### 10.9 DFX key on organization devices (ADR-081 section 7, idea 46 case 3)

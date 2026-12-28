@@ -35,6 +35,7 @@ from .test_orgsubs import (  # noqa: F401 - `account` is the fixture
 )
 
 CONTEXT: Any = SimpleNamespace(environ={}, read_stdin=lambda: "")
+TEAM = "01930001-0000-7000-8000-0000000000aa"
 
 
 def _body(email: str | None, *, account_id: str = "acc", **words: str) -> Json:
@@ -166,11 +167,17 @@ def test_an_admin_renames_notes_logs_out_and_removes_a_record(routes: Routes, pr
     kept = routes.opened(rid)
     assert kept == {"name": "Seat", "note": "for reviews", "relogin": "logged_out", "email": "seat@example.com"}
     assert credentials.valid_program_subscription(kept)
-    assert all("use" not in put for put in routes.puts)  # a use is the first program's
+    assert all("use" not in put for put in routes.puts)  # a record without a use serves its organization
     listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["subscriptions"]}
     assert (listed[rid]["status"], listed[rid]["title"]) == ("not_logged_in", "seat@example.com")
-    # a use is the first program's alone
-    assert _reason(found, "use", "--id", rid, "--measure") == ("invalid_argument", "first_program_only")
+    # the use is sealed and sent as its mirror, also the empty one; every later write keeps both
+    for argv, wanted in ((("--org", found.org), [found.org]), (("--measure",), [])):
+        assert _run(found, "use", "--id", rid, *argv)["use"] == {"pool": False, "orgs": wanted}
+        assert routes.opened(rid)["use"] == routes.puts[-1]["use"] == {"pool": False, "orgs": wanted}
+    _run(found, "rename", "--id", rid, "--name", "Kept")
+    assert routes.puts[-1]["use"] == {"pool": False, "orgs": []}
+    _run(found, "logout", "--id", rid)
+    assert routes.opened(rid)["use"] == {"pool": False, "orgs": []}
     removed = _run(found, "remove", "--id", rid)
     assert (removed["status"], removed["revoke_at"]) == ("removed", subscriptions.PROGRAM_REVOKE_AT)
     assert list(routes.hub.program) == [other]
@@ -359,10 +366,13 @@ def test_a_move_names_the_records_it_was_not_compared_with(routes: Routes) -> No
     _own(routes, "mine@example.com")
     moved = _run(found, *argv)
     assert (moved["moved"][0]["state"], moved["not_compared"]) == ("done", [skipped])
-    # a login that names no address can be compared with none, so no record stands out
+    # a login that names no address can be compared with none, so every one is named
     routes.hub.own_program = _own_program(found, _body(None))
     [planned] = _run(found, *argv, "--dry-run")["subscriptions"]
-    assert "not_compared" not in planned
+    unknown = {item["id"]: item["unverifiable"] for item in planned["not_compared"]}
+    moved_one = moved["moved"][0]["id"]
+    assert unknown == {held: "no_address", moved_one: "no_address", skipped["id"]: "author_not_writer"}
+    assert "same_account_as" not in planned
 
 
 def test_without_the_organizations_key_no_record_is_compared_and_each_is_named(routes: Routes) -> None:
@@ -607,10 +617,11 @@ def test_a_new_login_of_a_known_record_is_logged_out_again(routes: Routes, done:
     """The record existed before, so it stays with its name and note, without the login and without its address."""
     found = routes.account
     older = routes.hold(_body("seat@example.com"), ts=EARLIER)
-    known = routes.hold(_body("seat@example.com", name="Main", note="reviews"), primary=True, version=2)
+    use = {"pool": False, "orgs": [found.org]}
+    known = routes.hold({**_body("seat@example.com", name="Main", note="reviews"), "use": use}, primary=True, version=2)
     routes.logins["r1"] = known
     assert _refused_twin(lambda: _run(found, "login", "--id", known)) == (older, subscriptions.PROGRAM_REVOKE_AT)
-    assert routes.opened(known) == {"name": "Main", "note": "reviews", "relogin": "logged_out"}
+    assert routes.opened(known) == {"name": "Main", "note": "reviews", "use": use, "relogin": "logged_out"}
     _unreadable(routes)
     ended = _followed(found)  # logged out, it holds no account to compare
     assert (ended["step"], "not_compared" in ended) == ("done", False)
@@ -707,6 +718,15 @@ def test_the_login_of_a_new_first_program_subscription_names_the_organization_an
         ({"relogin": "logged_out", "note": "n" * 501}, False),
         ({"relogin": "logged_out", "email": "no address"}, False),
         ({"relogin": ["logged_out"]}, False),
+        ({"relogin": "logged_out", "use": {"pool": True, "orgs": [TEAM]}}, True),
+        ({"relogin": "logged_out", "use": {"pool": False, "orgs": []}}, True),
+        ({"relogin": "logged_out", "use": {"pool": False}}, False),
+        ({"relogin": "logged_out", "use": {"pool": 1, "orgs": []}}, False),
+        ({"relogin": "logged_out", "use": {"pool": False, "orgs": TEAM}}, False),
+        ({"relogin": "logged_out", "use": {"pool": False, "orgs": [7]}}, False),
+        ({"relogin": "logged_out", "use": {"pool": False, "orgs": ["team"]}}, False),
+        ({"relogin": "logged_out", "use": {"pool": False, "orgs": [TEAM, TEAM]}}, False),
+        ({"relogin": "logged_out", "use": {"pool": False, "orgs": [uuid7() for _ in range(51)]}}, False),
     ],
 )
 def test_the_body_check_takes_the_words_of_a_record(body: Json, valid: bool) -> None:

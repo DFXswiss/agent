@@ -9,8 +9,9 @@
 // - No part is whole before the read has ended, also when the list is read again: the rows shown before stay, but
 //   nobody knows yet whether they still hold. A row whose read failed before loses that failure until its next answer.
 // - What the own login of the second provider needs an older hub says later than the list (`needIn` of `onelist.ts`):
-//   once every record is read the list is whole without it (the one exception to the line before), that row has no
-//   verdict until then, and once the page is left (`live`) nobody asks for it.
+//   once every record is read the list is whole without it (the one exception to the line before). Until then that row
+//   keeps the verdict of the read before for the same version of its record (`keptNeed`) and has none without one, and
+//   once the page is left (`live`) nobody asks for it.
 import { loadSubscriptions, type Subscription } from '../credentials/subscriptions';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 

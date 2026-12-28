@@ -113,7 +113,9 @@ export async function manageWorld(options: ManageOptions = {}) {
       ...(extra.author !== undefined && { author: extra.author }),
       ...(extra.ts !== undefined && { ts: extra.ts }),
     });
-    hub.rows.set(id, { primary: extra.primary === true, record, version, reading: extra.reading ?? null, owner });
+    // the organizations of its use hold its address, as every real writer leaves it
+    const uses = (content as { use?: { orgs: string[] } }).use?.orgs ?? [];
+    hub.rows.set(id, { primary: extra.primary === true, record, version, reading: extra.reading ?? null, owner, uses });
   };
 
   // a write keeps the owner and the place of the record, and names the stored version

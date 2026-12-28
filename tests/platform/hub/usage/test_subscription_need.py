@@ -181,7 +181,7 @@ def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, k
         )  # fmt: skip
     else:
         owner, told_to, owner_kind = meter.scene.writer.id, meter.scene.writer, "user"
-    # a person holds one record of the second program so far (`credential_owner_primary`)
+    # a person's record of the second program is measured as the primary one alone
     records = [new_id()] if (holder, kind) == ("person", "openai_subscription") else [new_id(), new_id()]
     # an organization's records of the first program are all further ones (migration 20261221110000)
     first = None if (holder, kind) == ("organization", "claude_subscription") else records[0]

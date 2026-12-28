@@ -102,7 +102,8 @@ def _mirrors(studio: Studio, rid: str, owner: str) -> None:
         )
         connection.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-            " VALUES (%s, %s, false, %s::jsonb, %s)",
+            " VALUES (%s, %s, false, %s::jsonb, %s)"
+            " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
             (rid, owner, f'["{studio.org}"]', now),
         )
         connection.execute(

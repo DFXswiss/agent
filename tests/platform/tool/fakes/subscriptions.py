@@ -49,6 +49,8 @@ from . import onelist
 
 KIND = onelist.FIRST_KIND
 SECOND_KIND = onelist.SECOND_KIND
+PROGRAM_KIND = SECOND_KIND
+KINDS = (KIND, SECOND_KIND)
 
 
 @dataclass
@@ -210,7 +212,7 @@ def list_rows(hub: HubFake, user: str) -> list[Json]:
             "updated_at": changed,
             "reading": reading,
             "failure": found.failures.get(record["header"]["id"]),
-            "duplicate": None if kind_of(record) == SECOND_KIND else record["header"]["id"] in found.duplicates,
+            "duplicate": record["header"]["id"] in found.duplicates,
             "need": found.needs.get(record["header"]["id"]),
             "record": record,
         }
@@ -285,7 +287,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             checked = verify_credential(record, key)
         except CryptoError:
             return 400, {"error": "signature_invalid"}
-        if (checked["owner"], checked["kind"], checked["id"]) != (user.id, KIND, record_id):
+        if (checked["owner"], checked["id"]) != (user.id, record_id) or checked["kind"] not in KINDS:
             return 400, {"error": "header_invalid"}
         if checked["epoch"] != user.cred_epoch:
             return 409, {"error": "epoch_stale"}

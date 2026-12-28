@@ -95,6 +95,8 @@ const view = (state: string, responses: OpenedResponse[]): RequestView => ({
   responses,
 });
 
+const NOBODY = { pool: false, orgs: [] };
+
 describe('the own mailbox', () => {
   it('belongs to the record form and only its address is listed', async () => {
     expect(isMailbox(MAILBOX)).toBe(true);
@@ -167,7 +169,7 @@ describe('the use of a new subscription, set once its login is done', () => {
   it('names its organizations in one change that brings them the address of its account', async () => {
     const { t, hub } = await world();
     await hub.add(A, LOGIN);
-    await setSubscriptionUse(t.context, A, { pool: false, orgs: [t.org] });
+    await setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: [t.org] });
     expect(hub.puts).toHaveLength(1);
     const use = { pool: false, orgs: [t.org] };
     expect(await hub.opened(A)).toEqual({ ...LOGIN, use });
@@ -182,7 +184,7 @@ describe('the use of a new subscription, set once its login is done', () => {
 
   it('creates no record: without the one of the login, or for a foreign organization, nothing is stored', async () => {
     const { t, hub } = await world();
-    const use = (org: string) => setSubscriptionUse(t.context, A, { pool: false, orgs: [org] });
+    const use = (org: string) => setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: [org] });
     await expect(use(t.org)).rejects.toMatchObject({ code: 'not_found' });
     await hub.add(A, LOGIN);
     // an organization whose key this browser does not hold

@@ -1,15 +1,18 @@
 // U-WEB-ui-subscriptions (KOR-68, calm pages ADR-796): one subscription as a row of the list `/subscriptions/all`
 // (`ListRow`) - one of another owner, whose ID stands only behind "Copy ID" of its menu. The figures come from the hub's
-// answer (`answer.ts`); the list with its orders and states is `subscriptions.test.tsx`.
-import { fireEvent, screen } from '@testing-library/react';
+// answer (`answer.ts`); the list with its orders and states is `subscriptions.test.tsx`. And the list of an older hub before
+// its figures for a person without an own subscription: with shared ones only, and with none.
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import type { SubscriptionRow } from '../../src/core/subscriptions/subscriptions';
 import { entries, parseSummary } from '../../src/core/subscriptions/summary';
+import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { ListRow } from '../../src/ui/subscriptions/SubscriptionRows';
+import { manageWorld } from '../core/credentials/manage-hub';
 import { credWorld } from '../core/credentials/world';
-import { account, asked, variant } from '../core/subscriptions/answer';
-import { UnfiguredList } from '../../src/ui/subscriptions/UnfiguredList';
+import { account, asked, SUMMARY, variant } from '../core/subscriptions/answer';
 import { mount } from './chat-world';
 
 const NOW = Date.UTC(2026, 11, 8, 12);
@@ -61,13 +64,78 @@ it('copies the ID of a shared one from its menu, also in a browser that refuses 
   }
 });
 
-it('names a shared one before the figures of an older hub, with its menu and no way to manage it', async () => {
-  const t = await credWorld();
+const STATES = [
+  { state: 'pending', answer: () => ({ order: { id: 'o1' } }) },
+  {
+    state: 'failing',
+    answer: () => {
+      throw new HubError('unavailable', 503);
+    },
+  },
+];
+
+/** An older hub whose figures are not there (`answer`) and that lists `shared` for a person without an own one. */
+async function olderHub(answer: () => unknown, shared: (org: string) => readonly unknown[]) {
+  const { t } = await manageWorld({ older: true });
+  const list = t.client.routes.get('GET /v1/me/subscriptions')!;
+  t.client.on('GET /v1/me/subscriptions', (sent, target) => ({
+    ...(list(sent, target) as Record<string, unknown>),
+    shared: shared(t.org),
+  }));
+  t.client.on(SUMMARY, answer);
   setPhase(t.store, 'unlocked');
-  const props = { now: NOW, onLogin: vi.fn(), only: false, query: '', provider: '', category: '' };
-  mount(t, [{ path: '/', element: <UnfiguredList rows={[row]} {...props} /> }], '/');
-  expect(await screen.findByTestId('subscriptions.unfigured.state')).toHaveTextContent('Not checked yet');
-  expect(screen.queryByTestId('subscriptions.unfigured.manage')).toBeNull();
-  fireEvent.click(screen.getByTestId('subscriptions.row.actions.more'));
-  expect(screen.getByTestId('subscriptions.row.copy-id')).toBeVisible();
+  const show = (search = '') =>
+    mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], `/subscriptions/all${search}`);
+  return { show };
+}
+
+it.each(STATES)('lists shared ones alone while the figures of an older hub are $state', async ({ answer }) => {
+  const id = (n: number) => `0190f000-0000-7000-8000-00000000091${n}`;
+  const item = (org: string, n: number, orgs: readonly string[], extra: Record<string, unknown> = {}) => ({
+    id: id(n),
+    via: { pool: orgs.length === 0, orgs },
+    // a row without an address is no row (ADR-1892 section 6e); this one does not open here and names the reason
+    address: { sealed: { org_id: org, epoch: 1, sealed: 'not-opening-here' } },
+    reading: null,
+    ...extra,
+  });
+  const { show } = await olderHub(answer, (org) => [
+    item(org, 1, []),
+    item(org, 3, [org]),
+    item(org, 2, [org], { provider: 'openai' }),
+  ]);
+  show();
+  const rows = () => screen.queryAllByTestId('subscriptions.unfigured');
+  // those of the organization before those of the pool, each by name
+  await waitFor(() => expect(rows().map((found) => found.dataset.key)).toEqual([id(2), id(3), id(1)]));
+  const [named, unnamed] = rows();
+  expect(named).toHaveTextContent('ChatGPT');
+  // this hub names no provider for the others: none is claimed
+  expect(unnamed).toHaveTextContent('Provider not reported');
+  expect(unnamed).not.toHaveTextContent('Claude');
+  const found = within(unnamed!);
+  expect(found.getByTestId('subscriptions.unfigured.state')).toHaveTextContent('Not checked yet');
+  expect(found.queryByTestId('subscriptions.unfigured.manage')).toBeNull();
+  fireEvent.click(found.getByTestId('subscriptions.row.actions.more'));
+  expect(found.getByTestId('subscriptions.row.copy-id')).toBeVisible();
+  expect(screen.getByTestId('subscriptions.shared.info')).toBeInTheDocument();
+  cleanup();
+  show('?provider=claude');
+  expect(await screen.findByTestId('subscriptions.unfigured.none')).toHaveTextContent(
+    'No entry loaded so far matches this selection.',
+  );
+  expect(rows()).toHaveLength(0);
+  cleanup();
+  show('?provider=openai');
+  await waitFor(() => expect(rows().map((one) => one.dataset.key)).toEqual([id(2)]));
+});
+
+it.each(STATES)('says at once that there is none while the figures of an older hub are $state', async (hub) => {
+  const { show } = await olderHub(hub.answer, () => []);
+  show();
+  expect(await screen.findByTestId('subscriptions.empty')).toHaveTextContent('No subscription yet');
+  expect(screen.queryByTestId('subscriptions.loading')).toBeNull();
+  if (hub.state === 'failing')
+    expect(await screen.findByTestId('subscriptions.load-failed')).toHaveAttribute('data-code', 'unavailable');
+  expect(screen.getByTestId('subscriptions.empty')).toBeVisible();
 });

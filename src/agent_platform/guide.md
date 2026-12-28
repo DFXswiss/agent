@@ -338,7 +338,7 @@ the command is refused before the page opens (`email_required`).
 `claude_login_missing`: Claude Code is not logged in on this computer – use `claude setup-token`.
 `claude_login_expired`: use Claude Code once, then `claude sync`, or use `claude setup-token` (not for an account that
 is already an organization's subscription).
-`subscription_duplicate_account`: the account is already a subscription of one of your user's organizations; nothing
+`subscription_duplicate_account` (either program): the account is already a subscription of one of your user's organizations; nothing
 was stored and nothing needs to be done – do not sync it again.
 `subscriptions list` marks an older copy `duplicate`;
 remove it with `subscriptions remove --id <id>`.
@@ -1358,7 +1358,14 @@ agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or 
 agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>   # or me; --as-task: the task's person again
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session but an admin's hosted orchestrator, ADR-1528)
+agent-platform wg hub-leads --wg <wg_id>               # whether the hub leads the workgroup's pull requests (off by default); --on/--off (admins, never a session)
 ```
+
+`wg hub-leads` answers `enabled`, and `set_by` and `set_at`, both null while nobody ever set it.
+It is a setting of each workgroup, off by default (owner order of 2026-12-28).
+On: the hub leads every open pull request of the workgroup's tasks; it switches the working mode `coordinator` on by itself for a task whose open pull request nobody leads, and orders the jobs of those pull requests itself.
+Off: the hub switches no working mode on by itself; a task has `coordinator` only when a person chooses it, and a mode the hub switched on before stays until a person switches it off.
+Only an admin of the organization sets it; the hub refuses everyone else and an archived workgroup with `forbidden`, and an agent that acts as a platform session with `mode_needs_instruction`.
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
@@ -1614,7 +1621,7 @@ The command refuses a pull request whose state in the hub shows no conflict (`pr
 `checking`, `clean`, `closed`, `merged`) and one the hub holds no row of (`pr_state_unavailable` with the
 `status_error` as `reason` and the `state_line`) unless `--anyway`; a pull request linked to no task needs `--task`,
 one linked to several tasks as well.
-The instruction is version 3 (`instruction_version: 3`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews only when more than CSV files conflicted or anything else was changed by hand, and then goes back to its work.
+The instruction is version 3 (`instruction_version: 3`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews only when more than Markdown and CSV files conflicted or anything else was changed by hand, and then goes back to its work.
 
 **Auto-fix of conflicts** (ADR-1088, while the hub has `auto_fix_conflicts` on): the hub keeps the current state of every pull request of the core repositories and reads GitHub itself.
 When a linked pull request turns conflicting there, the platform sends the same instruction to the responsible task as priority 1, once per pull request, head and base.
@@ -2616,7 +2623,7 @@ agent-platform subscriptions mailbox --from-kas --id <subscription_id>   # one s
 agent-platform subscriptions login --id <subscription_id>        # log it in again ("not_logged_in", refused token)
 agent-platform subscriptions rename --id <subscription_id> --name "Review"
 agent-platform subscriptions note --id <subscription_id> --note "..."   # or --clear
-agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it
+agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it, either program
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, log it out
@@ -2784,7 +2791,8 @@ So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
-`use` and `mailbox` take a Claude subscription only (`first_program_only`).
+`use` takes any further one the same way and refuses only your user's primary ones (`primary`).
+`mailbox` takes a Claude subscription only (`first_program_only`).
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
@@ -2824,8 +2832,14 @@ makes the checks right after the answer, so list again to see whether one of the
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+It compares each of them, for both agent programs, with the organization's subscriptions and with each other before it
+starts: one of an account that is there already stays yours (`same_account_as`), and so does one whose renewal is due
+(`renewal_due`, move it after `retry_after`); the others move.
+The dry run names this in each entry, and the answer lists in `left_out` what stayed, with its `reason`.
 `subscriptions transfer --org <org> --id <subscription>` moves exactly one of your own subscriptions the same way, of
 either agent program, and `--back --id <subscription>` brings one back that you moved there, also from the web.
+One of an account the organization already holds is refused before anything moves (`same_account`; the dry run names the
+organization's in `same_account_as`), for both agent programs and with `--program` too.
 `subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
@@ -2834,10 +2848,11 @@ Every refusal after the job's start names its `transfer_id` (a lost answer to th
 it up with `--job`); a new transfer while an earlier job's item is pending is
 `transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
 login to another organization - then a new transfer releases it.
-`not_compared` in the answer of `transfer --program` or of a `program login` of the organization names its
-subscriptions of that program whose records do not open here (`id`, `provider`, and why in `unverifiable`): whether
-one of them is of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
-(`same_account_as`).
+`not_compared` in the answer of a `transfer` to the organization or of a `program login` of it names its subscriptions of
+the compared program that were not compared (`id`, `provider`, and why in `unverifiable`): their records do not open
+here, or for a `transfer` one of the two logins names no address (`no_address`).
+One that is logged out holds no account to compare: it is not named, and it may lie beside a login of its address.
+Whether one of them is of the same account is unknown, so tell your user; the subscription moved or stayed logged in.
 `address_fallback` (`token_unreadable`) in an answer that names, stores or compares a login of that program: its
 token could not be decoded, so the address is the one its record keeps and may be of an earlier account; tell your user.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs

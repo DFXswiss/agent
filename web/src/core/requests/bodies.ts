@@ -304,14 +304,14 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
       return registered.get(kind)?.request(body, followUp) ?? false;
     case 'program.login':
       // `contracts/requests/program.login.request.json`: the second program's subscription; for an organization's one
-      // (ADR-1882 as amended on 2026-12-24) its `owner`, the record to fill and, only with it, the label and the note
+      // (ADR-1882 as amended on 2026-12-24) its `owner`; for either owner the record to fill (a person's since
+      // 2026-12-27) and, only with it, the label and the note
       return (
         !followUp &&
         keysAre(body, ['kind'], ['owner', 'subscription_id', 'name', 'note']) &&
         body.kind === 'openai_subscription' &&
         optionalUuid(body.owner) &&
         optionalUuid(body.subscription_id) &&
-        (body.owner !== undefined || body.subscription_id === undefined) &&
         (body.subscription_id !== undefined || (body.name === undefined && body.note === undefined)) &&
         (body.name === undefined || isLabel(body.name, 64)) &&
         (body.note === undefined || isLabel(body.note, 500))

@@ -51,14 +51,15 @@ openai_subscription`:
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"`, but only while
    the current record still holds the refused refresh token. Any other answer is tried again after `renewal.RETRY_S`.
 
-**An organization's records by ID** (ADR-1882 as amended on 2026-12-24). An organization holds a primary record and
-further ones; each is renewed on its own by the same steps, and no pending renewal ever takes the place of another
-record's. For the further ones (`Slot.record`), only towards a hub of `program_records.API`:
+**The records by ID** (ADR-1882 as amended on 2026-12-24 and 2026-12-27). An organization and a person alike hold a
+primary record and further ones; each is renewed on its own by the same steps, and no pending renewal ever takes the
+place of another record's. For the further ones (`Slot.record`), only towards a hub that lists them
+(`program_records.API` for an organization, `program_records.PERSONAL_API` for a person):
 
-- pending renewals are written on every tick, also for an organization this device no longer renews for, as the first
+- pending renewals are written on every tick, also for an owner this device no longer renews for, as the first
   program's (`quota.further`); the record is read and written by its ID (`subscriptions.fetch`, `put_sealed` without a
   request, `PUT /v1/device/subscriptions/{id}`);
-- the organization's list is read every `POLL_S` (and on its change notice, `credentials.reconcile`); between two lists
+- the owner's list is read every `POLL_S` (and on its change notice, `credentials.reconcile`); between two lists
   the cached version decides whether a renewal is due, so a record costs no call of the hub until then; a record under
   an older key epoch is sealed again (`subscriptions.reseal`, one try per `POLL_S`);
 - a device that holds the organization's key but does not renew its records reads the list every `POLL_S` as well, and
@@ -137,8 +138,7 @@ place at the same version."""
 
 @dataclass(frozen=True)
 class Slot:
-    """One record this device renews: the owner's primary record (`record` None), or an organization's further one by
-    its ID."""
+    """One record this device renews: the owner's primary record (`record` None), or a further one by its ID."""
 
     owner: str
     record: str | None = None
@@ -153,8 +153,8 @@ class Slot:
 
 @dataclass(frozen=True)
 class Step:
-    """A step over all records of an owner: the walk of an organization's further ones (`further`) or the report of the
-    needs (`need`). Its failure has a retry time of its own, so it never pauses the renewal of a record."""
+    """A step over all records of an owner: the walk of the further ones (`further`) or the report of the needs
+    (`need`). Its failure has a retry time of its own, so it never pauses the renewal of a record."""
 
     owner: str
     name: str
@@ -216,7 +216,7 @@ async def pending(context: Any, owner: str) -> Pending | None:
 
 
 async def pending_further(context: Any) -> list[Pending]:
-    """The pending renewals of further records of every organization, the oldest first."""
+    """The pending renewals of further records of every owner, the oldest first."""
     async with store_session(context.pool) as conn:
         cur = await conn.execute(
             "SELECT id::text, owner_id::text, base_version, base_record, record FROM runner.program_renewal"
@@ -309,7 +309,7 @@ class ProgramRenewer:
     """`Slot.key` (the owner of a primary record, the ID of a further one) or `Step.key` -> when what failed may be
     tried again."""
     listed: dict[str, float] = field(default_factory=dict)
-    """Organization -> the time of its last list."""
+    """Owner -> the time of its last list."""
     reseal_after: dict[str, float] = field(default_factory=dict)
     """Record ID -> when a re-seal may be tried again."""
     facts: dict[str, tuple[int, need.Facts]] = field(default_factory=dict)
@@ -317,7 +317,7 @@ class ProgramRenewer:
     primary: dict[str, str] = field(default_factory=dict)
     """Owner -> the ID of its primary record as last read."""
     further: dict[str, list[str]] = field(default_factory=dict)
-    """Organization -> the IDs of its further records as last read."""
+    """Owner -> the IDs of its further records as last read."""
     sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
     """Record ID -> (version, the need last reported for it)."""
     readings: dict[str, tuple[int, bool]] = field(default_factory=dict)
@@ -351,6 +351,7 @@ class ProgramRenewer:
         if by_id:
             for waiting in await pending_further(self.context):
                 await self._guarded(waiting.slot, now, self._flush_due(waiting, now))
+        personal = program_records.api(desired, program_records.PERSONAL_API)
         named = owners(desired)
         seen: set[str] = set()
         for owner in named:
@@ -358,7 +359,8 @@ class ProgramRenewer:
             if not by_id:
                 continue
             walk, report = Step(owner, "further"), Step(owner, "need")
-            if await program_records.is_org(self.context, owner) and not self._waits(walk, now):
+            listed = personal or await program_records.is_org(self.context, owner)
+            if listed and not self._waits(walk, now):
                 await self._guarded(walk, now, self._further(owner, now))
             primary, further = self.primary.get(owner), self.further.get(owner, [])
             records = further if primary is None else [primary, *further]
@@ -433,7 +435,7 @@ class ProgramRenewer:
             await self._flush(item, now)
 
     async def _further(self, owner: str, now: float) -> None:
-        """The further records of an organization (module docstring): list, seal again, renew when due."""
+        """The further records of an owner (module docstring): list, seal again, renew when due."""
         if now - self.listed.get(owner, float("-inf")) >= POLL_S:
             self.listed[owner] = now
             await subscriptions.sync_owner(self.context, owner, KIND)

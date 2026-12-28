@@ -1,7 +1,8 @@
 // The login of a subscription no list holds (ADR-1892 section 6e): the notification of its owner names it by its record
-// ID, and `unlistedLogin` finds how it logs in - an own further one by link and code or from its own mailbox, the own
-// subscription of either provider on "Model access", an organization's of both providers on a device of
-// its key - and finds nothing for an ID that is gone. Every address and token is invented.
+// ID, and `unlistedLogin` finds how it logs in - an own further one by link and code, from its own mailbox or, of the
+// second provider, on a device of the user, the own subscription of either provider on "Model access", an organization's
+// of both providers on a device of its key - and finds nothing for an ID that is gone. Every address and token is
+// invented.
 import { describe, expect, it } from 'vitest';
 import { Secret } from '../../../src/core/crypto/secret';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -34,6 +35,14 @@ describe('the login of a subscription no list holds', () => {
     // one that does not open here is logged in all the same: the login needs its ID only
     await hub.add(A, nameless({ name: 'Shut' }), { key: Secret.random() });
     expect(await unlistedLogin(t.context, A)).toEqual({ kind: 'link', name: null, input });
+  });
+
+  it('is by its ID on a device of the user for a further one of the second provider', async () => {
+    const { t, hub } = await world();
+    await hub.add(P2, programBody({ name: 'Former' }), { kind: 'openai_subscription' });
+    expect(await unlistedLogin(t.context, P2)).toEqual({ kind: 'device', name: 'Former', subscriptionId: P2 });
+    await hub.add(P2, programBody(), { kind: 'openai_subscription', key: Secret.random() });
+    expect(await unlistedLogin(t.context, P2)).toEqual({ kind: 'device', name: null, subscriptionId: P2 });
   });
 
   it('is on "Model access" for the own subscription of either provider', async () => {

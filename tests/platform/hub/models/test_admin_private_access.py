@@ -866,7 +866,7 @@ def test_a_record_released_for_the_private_organization_itself_holds_by_its_own_
     assert _figure(keys, admin_org) == pytest.approx(10.0)
     assert _figure(keys, private) == pytest.approx(4.0)
     with keys.hub.pool.connection() as connection:
-        releases = shared.released_in(connection, [private, admin_org], None)
+        releases = shared.released_in(connection, [private, admin_org], None, kinds=shared.FIRST_PROGRAM)
     released = {release.id: release.orgs() for release in releases}
     assert released[UUID(record)] == [admin_org, private]  # both name it, the admin's organization first
     assert _placed(keys, session) == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
@@ -898,7 +898,7 @@ def test_the_figure_of_the_ordered_record_is_found_among_several_releases(
     assert _figure(keys, ordering) == pytest.approx(4.0)
     assert _figure(keys, other) == pytest.approx(8.0)
     with keys.hub.pool.connection() as connection:
-        first = shared.released_in(connection, [private, ordering, other], None)[0]
+        first = shared.released_in(connection, [private, ordering, other], None, kinds=shared.FIRST_PROGRAM)[0]
     assert (str(first.id), first.orgs()) == (newer, [other])  # the newer record is read before the ordered one
     with keys.hub.pool.connection() as connection:
         assert shared.admin_orgs(connection, private, keys.bill.scene.writer.id, on=True)[0] == other
@@ -947,9 +947,9 @@ def test_a_release_withdrawn_between_the_walk_and_the_figure_leaves_the_sessions
 def test_a_record_of_the_second_program_withdrawn_after_the_walk_leaves_the_sessions_own(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The same for a subscription of the second program, whose ownership is its release: when no organization the
-    session is served for holds the ordered record any more, the session is judged by its own organization's figure -
-    here none -, although the admin's organization keeps a low one of that program."""
+    """The same for a subscription of the second program, which only the organization that holds it orders: when none
+    the session is served for holds the ordered record any more, the session is judged by its own organization's
+    figure - here none -, although the admin's organization keeps a low one of that program."""
     kept_as_computed(keys, monkeypatch)
     _role(keys, keys.org, keys.bill.scene.writer.id, "admin")
     _private, session = _private_session(keys)
@@ -1029,7 +1029,9 @@ def test_the_volume_bound_keeps_the_second_programs_subscriptions_of_the_admins_
             return {row.key for row in summary.org_rows(connection, UUID(private), _now(keys), None, admin=True)}
 
     assert counted() == {theirs, own}
-    monkeypatch.setattr(summary, "admin_within_bound", lambda *_args, **_names: False)
+    # the read itself holds the bound (`released_in` with `private`), also when the count before it passed
+    monkeypatch.setattr(shared, "withheld", lambda *_args, **_names: set())
+    monkeypatch.setattr(shared, "ADMIN_PRIVATE_LIMIT", 1)
     assert counted() == {own}
 
 
@@ -1240,9 +1242,9 @@ def test_a_session_of_the_private_organization_runs_on_the_admins_organizations_
     asked: list[object] = []
     released = shared.released_in  # the function `access` imported from the one rule
 
-    def counted(*args: Any) -> Any:
+    def counted(*args: Any, **named: Any) -> Any:
         asked.append(args[1])
-        return released(*args)
+        return released(*args, **named)
 
     monkeypatch.setattr(access, "released_in", counted)
     assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
@@ -1984,7 +1986,7 @@ def test_the_count_reads_a_bounded_number_of_rows_above_the_volume_bound(keys: K
     with keys.hub.pool.connection() as connection:
         served = _served_by_rule(connection, private, keys.bill.scene.writer.id)
         names: dict[str, Any] = {"served": json.dumps({private: [private, *served[private]]})}
-        names.update(kinds=shared.PROGRAM_KINDS, over=LIMIT + 1)
+        names.update(over=LIMIT + 1)
         plan = _explained(connection, names)
         assert shared.candidates_of(connection, served) == {private: LIMIT + 1}
     rows = _plan_rows(plan[0]["Plan"], [])
@@ -2047,7 +2049,7 @@ def test_the_count_reads_the_pool_and_the_named_releases_through_their_indexes(k
     with keys.hub.pool.connection() as connection:
         served = _served_by_rule(connection, private, keys.bill.scene.writer.id)
         names: dict[str, Any] = {"served": json.dumps({private: [private, *served[private]]})}
-        names.update(kinds=shared.PROGRAM_KINDS, over=LIMIT + 1)
+        names.update(over=LIMIT + 1)
         plan = _explained(connection, names)
         assert shared.candidates_of(connection, served) == {private: 1 + 20 + 3}
     nodes = _plan_nodes(plan[0]["Plan"], [])
@@ -2502,9 +2504,8 @@ def test_the_read_and_its_count_are_one_statement(keys: Keys, bound: None) -> No
     private, release, _session_id = _scene(keys)
     with keys.hub.pool.connection() as connection:
         names = shared._bounded_names(private, [private, keys.org])
-        rows = shared.pinned(
-            connection, shared.RELEASED_BOUNDED, {**names, "orgs": sorted([private, keys.org]), "pooled": False}
-        )
+        asked = {"orgs": sorted([private, keys.org]), "pooled": False, "kinds": list(shared.FIRST_PROGRAM)}
+        rows = shared.pinned(connection, shared.RELEASED_BOUNDED, {**names, **asked})
         assert [(row[0], str(row[1])) for row in rows] == [(1, release)]
         rows = shared.pinned(connection, shared.ADMIN_RECORDS, {**names, "admin": [keys.org], "kind": PROGRAM_KIND})
         assert rows == [(1, None, None)]
@@ -2524,12 +2525,12 @@ def test_the_read_counts_once_however_many_records_it_reads(keys: Keys, bound: N
     _fillers(keys, LIMIT - 1)
     with keys.hub.pool.connection() as connection:
         names = {**shared._bounded_names(private, [private, keys.org]), "orgs": sorted([private, keys.org])}
-        [row] = shared.pinned(
-            connection, "EXPLAIN (ANALYZE, FORMAT JSON) " + shared.RELEASED_BOUNDED, {**names, "pooled": False}
-        )
+        names.update(pooled=False, kinds=list(shared.FIRST_PROGRAM))
+        [row] = shared.pinned(connection, "EXPLAIN (ANALYZE, FORMAT JSON) " + shared.RELEASED_BOUNDED, names)
         found = next(iter(row.values())) if isinstance(row, dict) else row[0]
         plan = json.loads(found) if isinstance(found, str) else found
-        assert len(shared.released_in(connection, [private, keys.org], None, private=private)) == LIMIT
+        found = shared.released_in(connection, [private, keys.org], None, kinds=shared.FIRST_PROGRAM, private=private)
+        assert len(found) == LIMIT
     nodes = _plan_nodes(plan[0]["Plan"], [])
     aggregates = [int(node["Actual Loops"]) for node in nodes if node["Node Type"] == "Aggregate"]
     assert aggregates
@@ -2613,7 +2614,9 @@ def test_above_the_bound_the_read_keeps_exactly_the_private_organizations_own_re
 
     def read() -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
         with keys.hub.pool.connection() as connection:
-            found = shared.released_in(connection, [private, keys.org], platform, private=private)
+            found = shared.released_in(
+                connection, [private, keys.org], platform, kinds=shared.FIRST_PROGRAM, private=private
+            )
         assert len({release.id for release in found}) == len(found)
         return {str(release.id): (release.named, release.pooled) for release in found}
 

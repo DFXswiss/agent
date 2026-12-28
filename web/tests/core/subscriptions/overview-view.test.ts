@@ -4,6 +4,7 @@
 // who asks the owner to act (`owner_requests`).
 import { describe, expect, it } from 'vitest';
 import {
+  alphabetical,
   inOrder,
   leastFreeFirst,
   LIST_ORDERS,
@@ -11,6 +12,7 @@ import {
   movedToList,
   rowAction,
   rowState,
+  unfigured,
   waiting,
   WAITING_ORDERS,
   workspaceOf,
@@ -378,6 +380,32 @@ describe('the orders of the list', () => {
         .slice(0, 4);
     expect(own('least-free')).toEqual(['c-own', 'b-own', 'none', 'a-own']);
     expect(own('most-free')).toEqual(['b-own', 'c-own', 'a-own', 'none']);
+  });
+
+  it("put one without the hub's figures by its name, and behind every one with them in an order by figures", () => {
+    const { found, orders } = list();
+    const listed = [...found.values(), { row: row('aa-new'), account: null }];
+    const own = (order: (typeof LIST_ORDERS)[number]) =>
+      inOrder(listed, order, orders, (entry) => entry.row.key, 'en')
+        .map((entry) => entry.row.key)
+        .slice(0, 5);
+    expect(own('name')).toEqual(['a-own', 'aa-new', 'b-own', 'c-own', 'none']);
+    expect(own('least-free')).toEqual(['c-own', 'a-own', 'b-own', 'none', 'aa-new']);
+    for (const order of ['most-free', 'reset', 'reset-desc'] as const)
+      expect(own(order).slice(3), order).toEqual(['aa-new', 'none']);
+  });
+
+  it('hold at an older hub every row its figures do not, and none of another hub', () => {
+    const { found } = list();
+    const rows = [...found.values()].map((entry) => entry.row);
+    const added = row('added');
+    expect(unfigured([...rows, added], true, found)).toEqual([added]);
+    expect(unfigured(rows, true, null)).toEqual(rows);
+    expect(unfigured([], true, null)).toEqual([]);
+    expect(unfigured(null, true, null)).toBeNull();
+    expect(unfigured(rows, false, null)).toBeNull();
+    const order = [...rows].reverse().sort(alphabetical);
+    expect(order.map((one) => one.key)).toEqual(['a-own', 'b-own', 'c-own', 'none', 'z-org', 'b-org', 'a-pool']);
   });
 
   it('offer the same choices for the waiting ones, "least free" first', () => {

@@ -70,6 +70,7 @@ from agent_runner.crypto.subaddress import (
     token_address,
     token_claims,
 )
+from agent_runner.quota.program_account import address_of
 from agent_runner.subscription_address import source_of
 from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 
@@ -98,9 +99,9 @@ record due in more organizations is written in several requests."""
 def program_address(body: dict[str, Any]) -> str | None:
     """The address of an opened login of the second provider: the one its access token names (`token_address`), else the
     `email` the record keeps, for a token that names no address as for a logged-out login without one (ADR-1882,
-    amendment of 2026-12-24); `address_fallback` names why for a token that cannot be decoded."""
-    kept = body.get("email")
-    return token_address(body.get("token")) or (kept if is_address(kept) else None)
+    amendment of 2026-12-24; `agent_runner.quota.program_account.address_of`); `address_fallback` names why for a token
+    that cannot be decoded."""
+    return address_of(body)
 
 
 def body_address(kind: str, body: dict[str, Any]) -> str | None:

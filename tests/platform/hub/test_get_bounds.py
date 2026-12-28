@@ -287,9 +287,9 @@ BOUNDS: dict[str, str] = {
         " kind (closed list), each line the numbers of those hours"
     ),
     "/v1/me/subscriptions/summary": (
-        "structural: per own subscription (at most 200 per provider), per subscription of another owner the caller's"
-        " sessions may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) and per granted token file its"
-        " figure, the totals per category and provider,"
+        "structural: per own subscription (at most 200 per provider) and per subscription of another owner the caller's"
+        " sessions may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) its figure,"
+        " the totals per category and provider,"
         " the preview's points and at most 400 steps of the course, figures only (SUB-SUMMARY)"
     ),
     # agent_hub.credentials.records.MAX_MAILBOXES; paged by `before` and `limit` (contracts/changes/LISTS-ACCOUNT.md)
@@ -487,6 +487,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/placement": "structural: the workgroup's one default device and VM",
     # ADR-695 section 10: the workgroup's one switch (`hub.auto_merge_release`, keyed by the workgroup)
     "/v1/workgroups/{wg}/auto-merge": "structural: the workgroup's one auto-merge switch and merge account",
+    # ADR-1417, the owner's order of 2026-12-28: the workgroup's one row (`hub.wg_hub_leads`, keyed by the workgroup)
+    "/v1/workgroups/{wg}/hub-leads": "structural: whether the hub leads the workgroup's pull requests",
     # ADR-1106: the one live booking (`hub.mac_booking_live`) with its newest HOLDERS_MAX (100) holders and at most 200
     # agents (`agent_hub.macbooking.store.agents`, LIMIT 200)
     "/v1/workgroups/{wg}/mac-booking": "capped:200",

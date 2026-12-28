@@ -51,6 +51,7 @@ import {
   type SealedAddress,
   storedAddress,
 } from './addresses';
+import { SUBSCRIPTIONS } from './kinds';
 import { NEED_LOADING, needIn, ownList, readById } from './onelist';
 
 /** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
@@ -153,7 +154,8 @@ export interface SharedUse {
 export interface SubscriptionRow {
   /** The record ID. */
   readonly key: string;
-  readonly provider: string;
+  /** The provider family, null for a subscription of another owner whose provider the hub does not name (an older one). */
+  readonly provider: string | null;
   /** What the row is to the user, never its provider: `record` an own subscription, `shared` a subscription of another
    *  owner the user's sessions may use (ADR-703). */
   readonly source: 'record' | 'shared';
@@ -186,8 +188,6 @@ export interface SubscriptionRow {
   readonly byKind?: true;
   /** Why what it needs is not known (`Listed.needCode`): the row has no verdict, everything else of it stands. */
   readonly needCode?: string;
-  /** An older hub listed it (`ownList`), whose figures may come late: the row stands without them; absent otherwise. */
-  readonly late?: true;
 }
 
 const time = (value: unknown): number | null => {
@@ -272,14 +272,12 @@ export interface Listed {
   /** Why the need is not known, `NEED_LOADING` until it is read (`ownNeeds`; an older hub alone); absent otherwise. */
   readonly needCode?: string;
   readonly byKind?: true;
-  readonly late?: true;
 }
 
-type Marks = 'byKind' | 'needCode' | 'late';
+type Marks = 'byKind' | 'needCode';
 
-/** The marks of a record an older hub lists (`SubscriptionRow.late`) or serves by its kind alone (`byKind`, `needCode`). */
+/** The marks of a record an older hub serves by its kind alone (`byKind`, `needCode`). */
 const served = (item: Pick<Listed, Marks>): Pick<SubscriptionRow, Marks> => ({
-  ...(item.late === true && { late: true as const }),
   ...(item.byKind === true && { byKind: true as const }),
   ...(item.needCode !== undefined && { needCode: item.needCode }),
 });
@@ -306,7 +304,6 @@ export function listedItems(body: unknown): Listed[] {
             failure: failureOf(item.failure),
             ...(typeof item.need_code === 'string' && { needCode: item.need_code }),
             ...(item.by_kind === true && { byKind: true as const }),
-            ...(body.older === true && { late: true as const }),
           },
         ]
       : [],
@@ -358,11 +355,10 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
     return [
       {
         key: item.id,
-        ...(body.older === true && { late: true as const }),
-        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25). A hub before it names none: the
-        // row then counts as the first program's, although a hub of 2026-12-23 to 25 listed records of the second one
-        // here; the pages show the provider the hub's summary names for the entry, not this one
-        provider: typeof item.provider === 'string' ? item.provider : 'claude',
+        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25). A hub before it names none, and one
+        // of 2026-12-23 to 25 listed records of both programs here: then it is not known. With the figures the pages show
+        // the provider the hub's summary names for the entry
+        provider: typeof item.provider === 'string' ? item.provider : null,
         source: 'shared',
         primary: false,
         name: null,
@@ -787,15 +783,14 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
 /** The search parameter of the list `/subscriptions/all` that starts the login of one subscription at once. */
 export const LOGIN_PARAM = 'login';
 
-/** Whether an own subscription logs in on the page "Model access": the one of the own sessions, and every login of the
- *  second provider, whose device login stands there. */
-export const onAccessPage = (row: Pick<SubscriptionRow, 'primary' | 'provider'>): boolean =>
-  row.primary || row.provider === 'openai';
+/** Whether an own subscription logs in on the page "Model access": the one of the own sessions, of either provider. A
+ *  further one never does: the login there fills the primary record. */
+export const onAccessPage = (row: Pick<SubscriptionRow, 'primary'>): boolean => row.primary;
 
 /** Where one click leads to log a subscription in (or to its check for humans): a further subscription's login on
  *  the list of the subscriptions (started at once), the own subscription's in its credentials on the page "Model access"
  *  (ADR-642). */
-export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary' | 'provider'>): string {
+export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
   if (onAccessPage(row)) return '/subscriptions/access#settings-credentials';
   return `/subscriptions/all?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
 }
@@ -807,10 +802,11 @@ export const RENEW_PARAM = 'renew';
 export const RENEW_OPENAI = 'openai';
 
 /** Where one click starts a login (an action, a notification): `loginPath`, for the own subscription of either provider
- *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). */
+ *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). Of a
+ *  provider this version does not know no login is opened, never the first one's. */
 export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary' | 'provider'>): string {
-  const own = row.source === 'record' && row.primary;
-  if (!own) return loginPath(row);
+  const known = SUBSCRIPTIONS.some((entry) => entry.family === row.provider);
+  if (row.source !== 'record' || !row.primary || !known) return loginPath(row);
   const value = row.provider === 'openai' ? RENEW_OPENAI : '1';
   return `/subscriptions/access?${RENEW_PARAM}=${value}#settings-credentials`;
 }

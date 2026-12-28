@@ -421,6 +421,25 @@ def test_an_entry_whose_place_something_else_took_is_read_from_its_commit(listed
     assert times.entries_at(ask, root, name, "HEAD", times.with_entries) == {entry.name: text}
 
 
+@pytest.mark.parametrize("committed", [False, True])
+def test_an_entry_changed_in_place_is_read_from_its_commit(listed: Listed, *, committed: bool) -> None:
+    """Red on the old state: the entry of the base was read from the branch, so what the branch wrote into it, such as
+    a longer `ignored_until`, was compared with itself and looked like the base's own."""
+    times, (root, file, enter, commit) = touched.times, listed
+    enter("2026-12-24T09:00:00.000Z", "150.0")
+    times.ignore(file, "GET /one", "2026-12-26T00:00:00Z", datetime.fromisoformat("2026-12-24T09:01:00Z"))
+    commit()
+    before, held = times.entries.held(file), times.held_in(file)
+    for entry in times.entries.folder(file).glob("*.csv"):
+        text = entry.read_text("utf-8")
+        entry.write_text(text.replace("2026-12-26T00:00:00Z", "2027-01-20T00:00:00Z"), "utf-8")
+    assert times.held_in(file) != held
+    if committed:
+        git(root, "checkout", "-q", "-b", "own")
+        commit()
+    assert times.entries_at(touched.asked(root), root, file.relative_to(root), "base", times.with_entries) == before
+
+
 def test_an_entry_a_call_removes_while_it_is_read_is_read_from_its_commit(
     listed: Listed, monkeypatch: pytest.MonkeyPatch
 ) -> None:

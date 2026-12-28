@@ -16,9 +16,9 @@ follows the sandbox rule of `claude.login`: the first program's login command ru
 directory of its own (`login.relay.LoginSession`), and a login VM (`LOGIN_SANDBOX=vm`, `login.requests._sandbox`)
 only drives the browser of its mailbox automation - a device-code login has no browser part, so the program's command
 runs the same way, never with the device's own home or settings. The root body is `{kind:
-"openai_subscription"}`, for an organization optionally with the record it logs in (`subscription_id`) and that record's
-`name` and `note` (ADR-1882 as amended on 2026-12-24, `wanted`); any other body fails `upstream_error` before anything
-starts. `program_login`:
+"openai_subscription"}`, optionally with the record it logs in (`subscription_id`) and that record's `name` and `note`,
+for a person as for an organization (ADR-1882 as amended on 2026-12-24 and 2026-12-27, `wanted`); any other body fails
+`upstream_error` before anything starts. `program_login`:
 
 1. **Start.** `config.PROGRAM_LOGIN_ARGV` (fixed in the code, no device setting: `<payload>/host/bin/codex -c
    cli_auth_credentials_store="file" login --device-auth`, the absolute path of the pinned build the installation puts
@@ -281,8 +281,6 @@ async def program_login(flow: Flow) -> None:
     """`program.login {kind: "openai_subscription"}` (module docstring)."""
     try:
         record_id, named = wanted(flow.body)
-        if (record_id is not None or named) and not await program_records.is_org(flow.context, flow.user):
-            raise ValueError("owner")  # only an organization's request names a record: a person holds one
     except ValueError:
         await _fail(flow, "upstream_error")
         return

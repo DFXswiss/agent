@@ -10,6 +10,9 @@ import { useAppEnv } from '../shell/context';
 import { failureCode, useRefusal } from './refusal';
 import '../../core/i18n/lazy/subscription-login';
 
+/** What a new subscription serves before its use is set. */
+const NOBODY = { pool: false, orgs: [] };
+
 export function CompleteSubscription({
   id,
   orgs,
@@ -32,7 +35,7 @@ export function CompleteSubscription({
   useEffect(() => {
     if (failed !== null) return;
     let live = true;
-    setSubscriptionUse(app.tasks, id, { pool: false, orgs: first.current }).then(
+    setSubscriptionUse(app.tasks, id, NOBODY, { pool: false, orgs: first.current }).then(
       () => live && finished.current(),
       (error: unknown) => live && setFailed(failureCode(error)),
     );

@@ -100,7 +100,8 @@ def _record(studio: Studio, owner: str, owner_kind: str, kind: str = "claude_sub
 def _released(studio: Studio, record: str, owner: str, *, pool: bool = False, orgs: list[str] | None = None) -> None:
     """The use mirror of a record (`hub.subscription_use`): released to the organization, or into the pool."""
     studio.execute(
-        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, %s, %s, now())",
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, %s, %s, now())"
+        " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
         record,
         owner,
         pool,
@@ -898,7 +899,8 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
     with owner.transaction():
         owner.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-            " SELECT r, %s, false, %s, now() FROM unnest(%s::uuid[]) r",
+            " SELECT r, %s, false, %s, now() FROM unnest(%s::uuid[]) r"
+            " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
             (studio.org, Jsonb([studio.org]), ids),
         )
         owner.execute(

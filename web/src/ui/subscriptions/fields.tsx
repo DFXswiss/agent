@@ -2,7 +2,7 @@
 // subscription's own mailbox (sent with its login, which stores it), the data of a new account with the
 // consents of the account holder (each unticked, each saying that the person whose address it is gave it), the
 // organizations that may use it, and whether the device can do it (`useParallel`).
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { type Account, isMailbox, type Mailbox, parallelAvailable } from '../../core/credentials/subscriptions';
 import { CONSENTS, type Consent, isAccount } from '../../core/requests/bodies';
@@ -65,17 +65,21 @@ export function MailboxFields({
   id,
   value,
   onChange,
+  disabled = false,
 }: {
+  /** The prefix of the test ids: several of these forms can be open, so what a label names is an ID of its own. */
   readonly id: string;
   readonly value: MailboxDraft;
   readonly onChange: (value: MailboxDraft) => void;
+  readonly disabled?: boolean;
 }) {
   const { t } = useI18n();
+  const own = useId();
   const field = (name: keyof MailboxDraft, label: string, type = 'text') => (
     <>
-      <label htmlFor={`${id}-${name}`}>{label}</label>
+      <label htmlFor={`${own}-${name}`}>{label}</label>
       <input
-        id={`${id}-${name}`}
+        id={`${own}-${name}`}
         type={type}
         className={INPUT}
         autoComplete="off"
@@ -86,9 +90,14 @@ export function MailboxFields({
     </>
   );
   return (
-    <fieldset className="flex flex-col gap-1" aria-labelledby={`${id}-legend`} data-testid={`${id}`}>
+    <fieldset
+      className="flex flex-col gap-1"
+      disabled={disabled}
+      aria-labelledby={`${own}-legend`}
+      data-testid={`${id}`}
+    >
       <legend className="flex items-center gap-x-1">
-        <span id={`${id}-legend`}>{t('subscription-login.own-mailbox')}</span>
+        <span id={`${own}-legend`}>{t('subscription-login.own-mailbox')}</span>
         <Info topic={t('subscription-login.own-mailbox')} testId={`${id}.info`}>
           {t('subscription-login.own-mailbox.intro')}
         </Info>

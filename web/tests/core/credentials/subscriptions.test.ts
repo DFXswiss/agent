@@ -1,21 +1,28 @@
-// U-WEB-credentials (KOR-69, ADR-090): Claude subscriptions in the browser – the list with each record verified and
-// opened (only label, note, address, status, use and the reading leave), the devices that can log one in, the login
-// request of a further subscription, the owner's changes sealed again with the mirror of the use, and removal.
+// U-WEB-credentials (KOR-69, ADR-090, ADR-1882 as amended on 2026-12-27): subscriptions in the browser – the list with
+// each record verified and opened (only label, note, address, status, use and the reading leave), the devices that can
+// log one in, the login request of a further subscription, the owner's changes of a record of either program sealed
+// again with the mirror of the use, and removal.
 import { describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openRequest } from '../../../src/core/crypto/request';
+import type { Sealed } from '../../../src/core/crypto/signed';
 import {
+  changeSubscription,
   fetchSubscription,
   isSubscriptionRecord,
   isUse,
+  kindOfProvider,
+  listedProvider,
   loadSubscriptions,
   loginDevices,
   logoutSubscription,
+  mirrorOfUse,
   newSubscriptionId,
   noteSubscription,
   openSubscription,
   programLoginDevices,
+  providerOfKind,
   readingOf,
   removeSubscription,
   renameSubscription,
@@ -31,6 +38,7 @@ import { memberKey, ownedEntry } from '../../ui/addresses-world';
 import { actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
 import type { OrgAddress } from './address-rule';
+import { programBody } from './manage-hub';
 import { A, B, body, C, ORG, reading, TOKEN, world } from './sub-hub';
 
 describe('bodies', () => {
@@ -106,6 +114,26 @@ describe('bodies', () => {
       windowResetsAt: null,
     });
     expect(readingOf({ fetched_at: TS, device_id: ORG, windows: 'x' })?.weekPercent).toBeNull();
+  });
+});
+
+describe('the provider of a subscription', () => {
+  it.each([
+    { provider: 'claude' as const, kind: 'claude_subscription' as const },
+    { provider: 'openai' as const, kind: 'openai_subscription' as const },
+  ])('$provider is told by the kind of its records and as the hub names it', ({ provider, kind }) => {
+    expect([providerOfKind(kind), kindOfProvider(provider), listedProvider(provider)]).toEqual([
+      provider,
+      kind,
+      provider,
+    ]);
+  });
+
+  it('is not known for any other one, and never the first one instead', () => {
+    // only a hub from before the providers names none: it lists the first one's alone
+    expect(listedProvider(undefined)).toBe('claude');
+    for (const other of ['further', '', null, 1]) expect(listedProvider(other)).toBeNull();
+    for (const other of ['further_subscription', 'kas', undefined, null]) expect(providerOfKind(other)).toBeNull();
   });
 });
 
@@ -332,10 +360,92 @@ describe('the login', () => {
   });
 });
 
+const NOBODY = { pool: false, orgs: [] };
+
+/** A login of either program: its body, and what stays of it when it is logged out. */
+const KINDS = [
+  { kind: 'claude_subscription', login: body, out: { email: 'team@example.com', kind: 'setup_token' } },
+  {
+    kind: 'openai_subscription',
+    login: (extra: Record<string, unknown>) => programBody({ email: 'team@example.com', ...extra }),
+    out: { email: 'team@example.com', relogin: 'logged_out' },
+  },
+];
+
 describe('changes', () => {
-  it('renames, notes, sets the use and logs out, each sealed again with the mirror of its use', async () => {
+  const OTHER = '0190f000-0000-7000-8000-0000000000d2';
+  const THIRD = '0190f000-0000-7000-8000-0000000000d3';
+  const orgs = (...found: string[]) => ({ pool: false, orgs: found });
+  /** `use` with the organization whose key this browser holds as `OTHER`: a new release needs it for the address. */
+  const held = (use: { readonly pool: boolean; readonly orgs: readonly string[] }, org: string) => ({
+    pool: use.pool,
+    orgs: use.orgs.map((item) => (item === OTHER ? org : item)).sort(),
+  });
+
+  it.each([
+    { what: 'a withdrawal elsewhere stays', seen: orgs(ORG), now: orgs(), wanted: orgs(ORG, OTHER), then: orgs(OTHER) },
+    { what: 'a release elsewhere stays', seen: orgs(), now: orgs(ORG), wanted: orgs(OTHER), then: orgs(ORG, OTHER) },
+    { what: 'both withdrew one', seen: orgs(ORG, OTHER), now: orgs(OTHER), wanted: orgs(OTHER), then: orgs(OTHER) },
+    { what: 'both released the same', seen: orgs(), now: orgs(ORG), wanted: orgs(ORG), then: orgs(ORG) },
+    {
+      what: 'the pool and organizations are apart',
+      seen: orgs(ORG),
+      now: { pool: true, orgs: [ORG, THIRD] },
+      wanted: orgs(),
+      then: { pool: true, orgs: [THIRD] },
+    },
+    {
+      what: 'the pool withdrawn',
+      seen: { pool: true, orgs: [] },
+      now: { pool: true, orgs: [ORG] },
+      wanted: orgs(),
+      then: orgs(ORG),
+    },
+    { what: '"only measure" after a withdrawal', seen: orgs(ORG, OTHER), now: orgs(ORG), wanted: null, then: orgs() },
+  ])('writes only the changed choices of a use onto the current one: $what', async ({ seen, now, wanted, then }) => {
     const { t, hub } = await world();
-    await hub.add(A, body({ name: 'Old', note: 'n' }));
+    await hub.add(A, body({ use: held(now, t.org) }));
+    const stored = held(then, t.org);
+    expect(await setSubscriptionUse(t.context, A, held(seen, t.org), wanted && held(wanted, t.org))).toEqual(stored);
+    expect((await hub.opened(A)).use ?? NOBODY).toEqual(stored);
+    expect(hub.puts.at(-1)!.body.use).toEqual(stored);
+  });
+
+  it.each([
+    { what: 'an organization', now: orgs(ORG, OTHER) },
+    { what: 'the pool', now: { pool: true, orgs: [ORG] } },
+  ])('refuses "only measure" while $what is released that nobody saw', async ({ now }) => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ use: now }));
+    const save = setSubscriptionUse(t.context, A, orgs(ORG), null);
+    await expect(save).rejects.toMatchObject({ code: 'use_changed', use: now });
+    expect(hub.puts).toEqual([]);
+  });
+
+  it('reads the use again for the second try of a concurrent write', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ use: orgs(ORG) }));
+    const before = hub.rows.get(A)!;
+    await hub.add(A, body({ use: orgs(THIRD) }));
+    const changed = hub.rows.get(A)!;
+    hub.rows.set(A, before);
+    // another device writes between the first read and the first write
+    const handle = hub.handle.bind(hub);
+    hub.handle = (method, id, sent) => {
+      if (method !== 'PUT') return handle(method, id, sent);
+      hub.handle = handle;
+      hub.rows.set(A, changed);
+      throw new HubError('version_conflict', 409);
+    };
+    const stored = held(orgs(OTHER, THIRD), t.org);
+    expect(await setSubscriptionUse(t.context, A, orgs(ORG), held(orgs(ORG, OTHER), t.org))).toEqual(stored);
+    expect((await hub.opened(A)).use).toEqual(stored);
+  });
+
+  it.each(KINDS)('of a $kind are sealed again under its kind with the mirror of its use', async (one) => {
+    const { t, hub } = await world();
+    const { kind } = one;
+    await hub.add(A, one.login({ name: 'Old', note: 'n' }), { kind });
     await renameSubscription(t.context, A, ' New ');
     expect((await hub.opened(A)).name).toBe('New');
     expect(hub.puts.at(-1)!.body).toMatchObject({ expected_version: 1, use: { pool: false, orgs: [] } });
@@ -345,21 +455,48 @@ describe('changes', () => {
     expect('note' in (await hub.opened(A))).toBe(false);
     // the account stays, and with it the stored addresses: a write that named it anew would end them
     expect(hub.puts.every((put) => put.body.address === undefined && put.body.addresses === undefined)).toBe(true);
-    await setSubscriptionUse(t.context, A, { pool: false, orgs: [t.org, t.org] });
-    expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [t.org] });
-    expect(hub.puts.at(-1)!.body.use).toEqual({ pool: false, orgs: [t.org] });
-    await setSubscriptionUse(t.context, A, { pool: true, orgs: [] });
-    expect((await hub.opened(A)).use).toEqual({ pool: true, orgs: [] });
-    await setSubscriptionUse(t.context, A, null);
+    const shared = { pool: false, orgs: [t.org] };
+    expect(await setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: [t.org, t.org] })).toEqual(shared);
+    expect((await hub.opened(A)).use).toEqual(shared);
+    expect(hub.puts.at(-1)!.body.use).toEqual(shared);
+    const pool = { pool: true, orgs: [] };
+    expect(await setSubscriptionUse(t.context, A, shared, pool)).toEqual(pool);
+    expect((await hub.opened(A)).use).toEqual(pool);
+    expect(await setSubscriptionUse(t.context, A, pool, null)).toEqual(NOBODY);
     expect('use' in (await hub.opened(A))).toBe(false);
+    // logged out it keeps what its owner set: the name and whom it serves
+    const use = { pool: false, orgs: [t.org] };
+    await setSubscriptionUse(t.context, A, NOBODY, use);
     await logoutSubscription(t.context, A);
-    expect(await hub.opened(A)).toEqual({ email: 'team@example.com', kind: 'setup_token', name: 'New' });
+    expect(await hub.opened(A)).toEqual({ ...one.out, name: 'New', use });
+    expect(hub.puts.at(-1)!.body.use).toEqual(use);
+    const kinds = hub.puts.map((put) => (put.body.record as Sealed).header as Record<string, unknown>);
+    expect(new Set(kinds.map((header) => header.kind))).toEqual(new Set([kind]));
+  });
+
+  it("seals no change the contract of the record's program refuses", async () => {
+    const { t, hub } = await world();
+    await hub.add(A, programBody({ email: 'team@example.com' }), { kind: 'openai_subscription' });
+    const change = changeSubscription(t.context, A, (found) => void (found.mailbox = {}));
+    await expect(change).rejects.toMatchObject({ code: 'invalid_argument' });
+    // a record of another kind is no subscription
+    await hub.add(B, body(), { kind: 'mailbox' });
+    await expect(renameSubscription(t.context, B, 'x')).rejects.toMatchObject({ code: 'header_invalid' });
+    expect(hub.puts).toEqual([]);
+  });
+
+  it("mirrors the sealed use, and without one a person's record serves nobody", () => {
+    const use = { pool: true, orgs: [ORG] };
+    expect([mirrorOfUse({ use }, undefined), mirrorOfUse({ use }, ORG)]).toEqual([{ use }, { use }]);
+    expect(mirrorOfUse({}, undefined)).toEqual({ use: { pool: false, orgs: [] } });
+    // the organization's keeps the mirror the hub holds
+    expect(mirrorOfUse({}, ORG)).toEqual({});
   });
 
   it('stores the address for an organization in the step that releases the subscription to it', async () => {
     const { t, hub } = await world();
     await hub.add(A, body({ name: 'Team' }));
-    await setSubscriptionUse(t.context, A, { pool: false, orgs: [t.org] });
+    await setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: [t.org] });
     const { epoch, key } = memberKey(t.store, t.org);
     const [sent] = hub.puts.at(-1)!.body.addresses as OrgAddress[];
     expect([sent!.org_id, sent!.epoch]).toEqual([t.org, epoch]);
@@ -368,7 +505,8 @@ describe('changes', () => {
     // to one whose key this browser does not hold nothing is sent
     const missing = { code: 'address_key_missing' };
     const writes = hub.puts.length;
-    await expect(setSubscriptionUse(t.context, A, { pool: false, orgs: [t.org, ORG] })).rejects.toMatchObject(missing);
+    const save = setSubscriptionUse(t.context, A, orgs(t.org), orgs(t.org, ORG));
+    await expect(save).rejects.toMatchObject(missing);
     expect(hub.puts).toHaveLength(writes);
   });
 
@@ -426,7 +564,8 @@ describe('changes', () => {
     await hub.add(B, body(), { primary: true });
     expect(() => renameSubscription(t.context, A, '')).toThrow();
     expect(() => noteSubscription(t.context, A, 'n'.repeat(501))).toThrow();
-    expect(() => setSubscriptionUse(t.context, A, { pool: false, orgs: ['x'] })).toThrow();
+    const bad = setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: ['x'] });
+    await expect(bad).rejects.toMatchObject({ code: 'invalid_argument' });
     await expect(renameSubscription(t.context, B, 'x')).rejects.toMatchObject({ code: 'invalid_argument' });
     hub.rows.get(A)!.primary = undefined as never; // an answer without the mark is refused like the primary record
     await expect(renameSubscription(t.context, A, 'x')).rejects.toMatchObject({ code: 'invalid_argument' });

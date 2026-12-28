@@ -327,13 +327,6 @@ def test_a_central_executor_runs_the_login_itself_and_stores_under_ck(
 FURTHER = "01a269d0-0000-7000-8000-0000000000f1"
 
 
-def of_organization(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def is_org(_context: Any, _owner: str) -> bool:
-        return True
-
-    monkeypatch.setattr(program_records, "is_org", is_org)
-
-
 @pytest.mark.parametrize(
     ("extra", "expected"),
     [
@@ -343,16 +336,15 @@ def of_organization(monkeypatch: pytest.MonkeyPatch) -> None:
         ({}, (None, {})),
     ],
 )
-def test_an_organizations_login_is_stored_as_the_named_record(
+def test_a_login_is_stored_as_the_named_record(
     tmp_path: Path,
     stored: list[Any],
-    monkeypatch: pytest.MonkeyPatch,
     extra: dict[str, Any],
     expected: tuple[str | None, dict[str, Any]],
 ) -> None:
-    """ADR-1882 as amended on 2026-12-24: `subscription_id`, `name` and `note` of an organization's request; without
-    `subscription_id` the login is the primary record's, as before. `expected`: the record and its fields."""
-    of_organization(monkeypatch)
+    """ADR-1882 as amended on 2026-12-24 and 2026-12-27: `subscription_id`, `name` and `note` of a request, a person's
+    and an organization's alike (nothing asks whose it is); without `subscription_id` the login is the primary
+    record's, as before. `expected`: the record and its fields."""
     flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), {"kind": "openai_subscription", **extra})
     run(flow)
     assert flow.answers[-1] == ({"step": "done"}, True)
@@ -375,16 +367,9 @@ def test_an_organizations_login_is_stored_as_the_named_record(
         {"kind": "openai_subscription", "name": "two\nlines"},
         {"kind": "openai_subscription", "note": "x" * 501},
         {"kind": "openai_subscription", "note": 5},
-        {"kind": "openai_subscription", "subscription_id": FURTHER},  # a person holds one record
     ],
 )
-def test_any_other_body_fails_before_the_program_starts(
-    tmp_path: Path, stored: list[Any], monkeypatch: pytest.MonkeyPatch, body: Any
-) -> None:
-    async def person(_context: Any, _owner: str) -> bool:
-        return False
-
-    monkeypatch.setattr(program_records, "is_org", person)
+def test_any_other_body_fails_before_the_program_starts(tmp_path: Path, stored: list[Any], body: Any) -> None:
     flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), body)
     run(flow)
     assert flow.answers == [({"step": "failed", "code": "upstream_error"}, True)]

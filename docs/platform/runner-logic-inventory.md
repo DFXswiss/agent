@@ -1103,7 +1103,7 @@ covers that.
     `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_kept`, `_rebase`, `_refused`, `_follow`, `_renew_now`, `_postponed`), `renewed`, `accepted` (the second program's login);
     `src/agent_runner/quota/refusals.py` `Known.settles`, `note_renewed`, `moved`, `dropped`, `settled`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.renew_due`, `SubscriptionPoller.refused`, `accepts_renewal` (a person's own login of the first program);
     `src/agent_runner/credentials/subscriptions.py` `held_at_hub`, `_served`; `src/agent_runner/credentials/cache.py` `unread`, `read_failed`; `src/agent_runner/credentials/reconcile.py` `step`
-  - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` (a primary record of either program: `runner.credential_renewal`, an organization's further login `runner.program_renewal`) until the hub confirmed it, or until the owner's list proves the record gone;
+  - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` (a primary record of either program: `runner.credential_renewal`, a further login `runner.program_renewal`) until the hub confirmed it, or until the owner's list proves the record gone;
     after a `401` renews one version once and keeps that version in `runner.login_refusal`, then not for another refusal of it until the endpoint took its token or 24 h passed;
     on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it;
     on a device that holds an organization's key and does not renew its records, reads the organization's list of the second program every 900 s without a notice;
@@ -6387,6 +6387,8 @@ covers that.
   - Items: none - the form of a measurement without a reading
 - Module: `src/agent_runner/quota/parsers.py`
   - Items: none - parsing only
+- Module: `src/agent_runner/quota/program_account.py`
+  - Items: none - names the account of a login from the login itself
 - Module: `src/agent_runner/quota/program_quota.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/program_renewal.py`

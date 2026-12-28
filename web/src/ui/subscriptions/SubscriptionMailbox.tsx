@@ -19,6 +19,7 @@ import { useRequestView } from '../settings/sections/credentials/useRequestView'
 import { useAppEnv } from '../shell/context';
 import { failureCode, useRefusal } from './refusal';
 import { EMPTY_MAILBOX, MailboxFields, type MailboxDraft, mailboxOf } from './fields';
+import type { Writes } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 
 /** The failure code of a check without a device because the login program is missing (`noDeviceCause`). */
@@ -48,15 +49,11 @@ function CheckOutcome({ prepared }: { readonly prepared: PreparedRequest }) {
   );
 }
 
-/** A write of the form: the mailbox is stored, or removed. */
-export type MailboxWrite = 'mailbox' | 'mailbox-remove';
-
 export function SubscriptionMailbox({
   id,
   email,
   org,
-  onWrite,
-  onLateFailure,
+  writes,
   onChanged,
   onClose,
 }: {
@@ -66,10 +63,9 @@ export function SubscriptionMailbox({
   /** The organization that owns the subscription (ADR-1892): an active admin sets, removes and checks its mailbox
    *  like the owner, sealed under the organization's key and checked on a device of that key. */
   readonly org?: string;
-  /** Told when a write is started. */
-  readonly onWrite: () => void;
-  /** Told of a write that failed after the form was closed, which the form itself can say no more. */
-  readonly onLateFailure: (what: MailboxWrite, error: unknown) => void;
+  /** The writes of the subscription: one of the form takes its turn among them, and one that failed after the form was
+   *  closed is told there, as the form itself can say it no more. */
+  readonly writes: Writes;
   readonly onChanged: () => void;
   readonly onClose: () => void;
 }) {
@@ -78,6 +74,7 @@ export function SubscriptionMailbox({
   const reason = useRefusal();
   const [draft, setDraft] = useState<MailboxDraft>(EMPTY_MAILBOX);
   const [failure, setFailure] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [check, setCheck] = useState<PreparedRequest | null>(null);
   const mailbox = mailboxOf(draft);
   // a write goes on when the form is closed, and then closes none opened after it; its failure is the card's to say
@@ -90,15 +87,17 @@ export function SubscriptionMailbox({
   }, []);
   const write = async (value: Mailbox | null) => {
     setFailure(null);
-    onWrite();
+    setSaving(true);
+    writes.start();
     try {
-      await setSubscriptionMailbox(app.tasks, id, value, org);
+      await writes.inTurn(() => setSubscriptionMailbox(app.tasks, id, value, org));
       onChanged();
       if (shown.current) onClose();
     } catch (error) {
       if (shown.current) setFailure(failureCode(error));
-      else onLateFailure(value === null ? 'mailbox-remove' : 'mailbox', error);
+      else writes.failed(value === null ? 'mailbox-remove' : 'mailbox', error);
     }
+    setSaving(false);
   };
   const runCheck = async () => {
     setFailure(null);
@@ -121,11 +120,12 @@ export function SubscriptionMailbox({
   return (
     <section className="flex flex-col gap-2" data-testid="submailbox">
       {email !== null && <p data-testid="submailbox.current">{t('subscription-login.mailbox.of', { email })}</p>}
-      <MailboxFields id="submailbox.fields" value={draft} onChange={setDraft} />
+      {/* nothing is typed or sent while the form's write runs or waits: it closes the form */}
+      <MailboxFields id="submailbox.fields" value={draft} onChange={setDraft} disabled={saving} />
       <button
         type="button"
         className={PRIMARY}
-        disabled={!mailbox}
+        disabled={!mailbox || saving}
         onClick={() => void write(mailbox as Mailbox)}
         data-testid="submailbox.save"
       >
@@ -136,7 +136,13 @@ export function SubscriptionMailbox({
           <button type="button" className={BUTTON} onClick={() => void runCheck()} data-testid="submailbox.check">
             {t('subscription-login.mailbox.check')}
           </button>
-          <button type="button" className={BUTTON} onClick={() => void write(null)} data-testid="submailbox.remove">
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={saving}
+            onClick={() => void write(null)}
+            data-testid="submailbox.remove"
+          >
             {t('subscription-login.mailbox.remove')}
           </button>
         </>

@@ -259,8 +259,8 @@ _COUNTED_KIND = f"c.kind IN ({_KINDS})"
 """SQL over the record `c`: a subscription of a counted kind (`PLANS`)."""
 _OWNED = "c.owner_id = %(org)s AND c.owner_kind = 'org'"
 """SQL over the record `c`: the organization owns it (ADR-1892, ADR-1882), whatever its kind and whether it is its
-primary one. An organization's record of the second program has no use mirror, so the rule of the shared subscriptions
-never names it; the overview counts what the organization owns by the ownership itself, for every kind."""
+primary one. The rule of the shared subscriptions names such a record only while its use mirror names the organization;
+the overview counts what the organization owns by the ownership itself, for every kind."""
 NO_GENERIC_PLAN = False
 """`prepare` of the statements that find the newest row of a tier or a subscription by its primary key: never a
 prepared statement, so PostgreSQL plans each execution with the table's current size. A generic plan cached while the
@@ -450,8 +450,8 @@ def _released(connection: Connection, org: UUID, root_key: bytes) -> dict[str, l
     the organization while its owner is an active member of it, or one the operator's pool reaches it through (the
     owner holds the platform role `operator` and the platform log grants the organization the operator's
     subscriptions). The mirror is written by the owner's client, so an organization its owner does not belong to -
-    never did or left - never counts by it."""
-    releases = released_in(connection, [str(org)], platform_state(connection, root_key))
+    never did or left - never counts by it. The rule is asked for every counted kind (`PLANS`)."""
+    releases = released_in(connection, [str(org)], platform_state(connection, root_key), kinds=tuple(PLANS))
     return {
         "released": [release.id for release in releases],
         "pooled": [release.id for release in releases if release.pooled],
