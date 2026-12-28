@@ -11,7 +11,11 @@ the first decision after the worker must answer within 100 ms (`BOUND`) and judg
 organization without a list. The job `access.candidate_rows` builds them right after the hub's start; the time it
 takes after a restart and the first decision inside that window, which judges every candidate in the request, are
 measured and printed - over 100 ms at this volume, a known violation recorded in the hub call inventory (V7), so they
-decide no verdict here. The first decision after the job must answer within 100 ms and judge no verdict."""
+decide no verdict here. The first decision after the job must answer within 100 ms and judge no verdict.
+
+The bound is judged only by a measuring run (ADR-3753). Everything else - the request inside the window builds the rows
+itself, the first decision after the job or the worker judges no verdict - is judged in every test run as well, over
+`FEW` candidates (`small`)."""
 
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ from agent_hub.models import candidate_rows
 from agent_hub.notifications import signals as worker
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
+from tests.platform.hub.models import test_access_candidate_rows_timing as rows_timing
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access_candidate_rows_timing import (
     BOUND,
@@ -46,9 +51,19 @@ from tests.platform.hub.models.test_access_candidate_rows_timing import (
 from tests.platform.hub.models.test_pinned import _desk
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries
 
-pytestmark = [pytest.mark.timing, pytest.mark.timeout(1200)]
-
 __all__ = ["bound", "estate"]
+
+FEW = 6
+"""The candidates of the tests that judge no time (`small`)."""
+
+
+@pytest.fixture
+def small(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The estate of the test with `FEW` candidates, not quieted, as nothing is measured; requested ahead of the estate
+    (`usefixtures`)."""
+    monkeypatch.setattr(rows_timing, "quiet", lambda *_: None)
+    monkeypatch.setattr(rows_timing, "CANDIDATES", FEW)
+    monkeypatch.setitem(globals(), "CANDIDATES", FEW)
 
 
 def _owner(keys: Keys) -> str:
@@ -79,11 +94,11 @@ def _decision(keys: Keys, caplog: pytest.LogCaptureFixture, create: Callable[[],
     return float(lines[0].group(3))
 
 
-@pytest.mark.usefixtures("estate")
-@pytest.mark.parametrize("window", ["hub key rotated", "no list"])
-def test_the_window_before_the_job_after_a_restart_is_measured(
+def _before_the_job(
     keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, window: str
-) -> None:
+) -> float:
+    """After a restart whose stored rows do not hold (`window`), the first decision builds them all in its request;
+    after the job the first decision judges no verdict and reads no release. The milliseconds of that last one."""
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     desk = _desk(keys)
     desk.online(keys.device, ROOM)
@@ -118,9 +133,29 @@ def test_the_window_before_the_job_after_a_restart_is_measured(
         f"\nE-87 window {window}: the job after a restart {job:.1f} ms; a decision inside the window {decision:.1f} ms"
         f" (judges every candidate in the request); the first after the job {after:.1f} ms"
     )
-    assert after < BOUND * 1000
     with transaction(keys.hub.pool) as connection:
         assert platform_state(connection, keys.hub.config.platform_root_key) is None
+    return after
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
+@pytest.mark.usefixtures("estate")
+@pytest.mark.parametrize("window", ["hub key rotated", "no list"])
+def test_the_window_before_the_job_after_a_restart_is_measured(
+    keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, window: str
+) -> None:
+    assert _before_the_job(keys, caplog, monkeypatch, window) < BOUND * 1000
+
+
+@pytest.mark.parametrize("estate", [2], indirect=True, ids=["two owners"])
+@pytest.mark.usefixtures("small", "estate")
+@pytest.mark.parametrize("window", ["hub key rotated", "no list"])
+def test_a_request_before_the_job_builds_the_rows_and_none_after_it_judges_a_verdict(
+    keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, window: str
+) -> None:
+    """`_before_the_job` in every test run."""
+    _before_the_job(keys, caplog, monkeypatch, window)
 
 
 def _write_kinds(
@@ -188,10 +223,7 @@ class Held:
         self.work.append(work)
 
 
-@pytest.mark.usefixtures("estate")
-def test_the_window_between_a_write_and_its_rebuild_after_the_answer_is_measured(
-    keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _after_a_write(keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
     """Option (b) of ADR-1963 section 2: each write commits at its former cost and announces the lists it moved
     (`candidate_rows.moved`, as its route does after the commit); the real notification worker builds them in both
     modes (`candidate_rows.after_answer`). Per write kind, two writes of that kind:
@@ -201,7 +233,9 @@ def test_the_window_between_a_write_and_its_rebuild_after_the_answer_is_measured
       the held work runs, outside any measure;
     - the second measures the window itself: from the write's commit until the real worker has built both modes
       (`window`, the announcement, the worker's queue and its rebuild), with no decision before it; then the first
-      decision after the worker, which must answer within 100 ms (`BOUND`) and judge no verdict."""
+      decision after the worker, which judges no verdict and reads no release.
+
+    The milliseconds of that decision per write kind."""
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     desk = _desk(keys)
     desk.online(keys.device, ROOM)
@@ -220,7 +254,8 @@ def test_the_window_between_a_write_and_its_rebuild_after_the_answer_is_measured
     create()
     writes, committed = _write_kinds(keys, owner, log)
     worker.bind(keys.hub)
-    lines, over = [], []
+    lines: list[str] = []
+    figures: dict[str, float] = {}
     for name, (work, ids) in writes.items():
         # the first write: a decision inside the window, the worker holding the announced work
         held = Held()
@@ -245,8 +280,26 @@ def test_the_window_between_a_write_and_its_rebuild_after_the_answer_is_measured
             f" the window (commit to the real worker done, both modes) {window:.1f} ms; the first decision after it"
             f" {after:.1f} ms"
         )
-        if after >= BOUND * 1000:
-            over.append(f"{name}: {after:.1f} ms")
+        figures[name] = after
     assert _stored(keys) == CANDIDATES
     print("\n" + "\n".join(lines))
-    assert over == [], f"a first decision after the worker at 100 ms or more: {over}"
+    return figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
+@pytest.mark.usefixtures("estate")
+def test_the_window_between_a_write_and_its_rebuild_after_the_answer_is_measured(
+    keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    over = {name: ms for name, ms in _after_a_write(keys, caplog, monkeypatch).items() if ms >= BOUND * 1000}
+    assert over == {}, f"a first decision after the worker at 100 ms or more: {over}"
+
+
+@pytest.mark.parametrize("estate", [2], indirect=True, ids=["two owners"])
+@pytest.mark.usefixtures("small", "estate")
+def test_after_a_write_the_worker_builds_the_lists_and_the_next_decision_judges_no_verdict(
+    keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_after_a_write` in every test run, for each of the four kinds of write."""
+    _after_a_write(keys, caplog, monkeypatch)
