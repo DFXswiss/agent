@@ -216,6 +216,40 @@ def test_a_request_without_an_id_is_ordered_again_once_it_was_gone() -> None:
     assert (order_of(again).reason, order_of(again).delivered_at) == (machine.CHANGES_REQUESTED, None)
 
 
+def test_a_second_request_beside_one_without_an_id_gets_its_own_job() -> None:
+    """Review 2 of #3673. Red before: the first facts with IDs took every request that stood for the ordered one."""
+    hold = machine.CHANGES_REQUESTED
+    two = ended(hold, requests=(11, 12))
+    unnamed = step(ended(hold, requests=(machine.UNNAMED,)), DONE)
+    for state in (replace(DONE, changes=(machine.UNNAMED,)), delivered(unnamed)):
+        second = step(two, state, MINUTE)
+        assert (second.changes, order_of(second).requests, order_of(second).delivered_at) == ((11,), (12,), None)
+    # a job no session got yet comes for both
+    both = step(two, unnamed, MINUTE)
+    assert (order_of(both).id, order_of(both).requests, both.changes) == (order_of(unnamed).id, (11, 12), ())
+    # and so does one of before the IDs that a session got: the older request is its own
+    old = {**delivered(unnamed).json(NOW), "changes_asked": True}
+    old["order"] = {name: value for name, value in old["order"].items() if name != "requests"}
+    old.pop("changes", None)
+    assert order_of(State.of(old)).requests == (machine.UNNAMED,)
+    assert order_of(step(two, State.of(old), MINUTE)).requests == (12,)
+
+
+def test_a_request_taken_back_while_the_turn_runs_is_forgotten() -> None:
+    """Review 2 of #3673. Red before: nothing is decided while the turn runs, so the marker stayed and the next request
+    without an ID was a person's step at once."""
+    unnamed = ended(machine.CHANGES_REQUESTED, requests=(machine.UNNAMED,))
+    given = delivered(step(unnamed, DONE))
+    for state in (replace(DONE, changes=(machine.UNNAMED,)), given):
+        unread = step(ended(turn_ended=False, hold_read=False, requests=None), state, MINUTE)
+        assert unread.changes == (machine.UNNAMED,)  # reviews nobody could read take nothing back
+        gone = State.of(step(ended(turn_ended=False), state, MINUTE).json(NOW))
+        assert gone.changes == ()
+        again = step(unnamed, gone, 2 * MINUTE)
+        assert (order_of(again).reason, order_of(again).delivered_at) == (machine.CHANGES_REQUESTED, None)
+        assert order_of(again).id != order_of(given).id
+
+
 def test_a_job_whose_own_request_was_taken_back_ends_beside_a_handled_one() -> None:
     """Review 2 of #3652. Red before: the handled request still held the merge, so the job for the other one stayed."""
     hold = machine.CHANGES_REQUESTED
