@@ -5236,6 +5236,8 @@ Every own subscription has it, the one of the own sessions too, of either provid
 It says that the own sessions use the subscription now, and afterwards only where the chosen use releases it; a release needs at least one place, the pool or an organization, else only "Only measure" can be saved.
 It says that of the own sessions only while the record on the screen does and no other save of the use may have changed it since; the form stays without a choice all the same, and why it cannot be saved stays visible.
 After that save it is a subscription like any other, and its form stays open too when the record cannot be read or opened again.
+Of a subscription whose use names the person itself (ADR-1882, "Built: the clients name the own sessions in a use") the form shows "Your own sessions" as a chosen place, never the person as an organization, and only the person's own choice there ends it.
+The card and the filter name a use of the person alone "own sessions"; one that also names an organization or the pool is "shared with sessions" there, as without the person.
 Saving it writes only what the person toggled there onto the use the record holds then: a release another device withdrew meanwhile is not given again, and one it added stays, unless the person toggled that choice; the form then shows the result.
 "Only measure" is refused with its reason when another device released the subscription further meanwhile; nothing is written, and the form shows the current use.
 A save that would release it to more than 50 organizations, because another device added one meanwhile, is refused with that reason; nothing is written, the choices stay, and the form opens with the current use the next time.

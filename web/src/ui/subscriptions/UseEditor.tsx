@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { type SubscriptionUse, setSubscriptionUse, UseChanged } from '../../core/credentials/subscriptions';
+import { orgsOf, servesOwn } from '../../core/credentials/use';
 import { isPlatformOperator } from '../../core/platform/admin';
 import { orgEntry } from '../../core/store/slices/orgs';
 import { ADMIN_PRIVATE_ACCESSES, featureOn } from '../../core/work/features';
@@ -63,7 +64,29 @@ function PoolChoice({
   );
 }
 
+/** The own sessions as one of the choices: a use of the user's record that names the user itself (`servesOwn`), never
+ *  an organization without a name. */
+function OwnChoice({
+  show,
+  own,
+  onOwn,
+}: {
+  readonly show: boolean;
+  readonly own: boolean;
+  readonly onOwn: () => void;
+}) {
+  const { t } = useI18n();
+  if (!show) return null;
+  return (
+    <label className="flex min-h-11 items-center gap-2">
+      <input type="checkbox" checked={own} onChange={onOwn} data-testid="subuse.own-sessions" />
+      {t('subscription-login.use.own-sessions')}
+    </label>
+  );
+}
+
 function Choices({
+  user,
   showPool,
   pool,
   onPool,
@@ -71,9 +94,11 @@ function Choices({
   chosen,
   onToggle,
 }: {
+  readonly user: string | null;
   readonly showPool: boolean;
   readonly pool: boolean;
   readonly onPool: () => void;
+  /** What can be chosen: organizations, and the user itself where the own sessions are a choice. */
   readonly orgs: readonly string[];
   readonly chosen: readonly string[];
   readonly onToggle: (org: string) => void;
@@ -81,8 +106,13 @@ function Choices({
   return (
     <div className="ml-6 flex flex-col gap-1">
       <AdminPrivateNote id="subuse" />
+      <OwnChoice
+        show={servesOwn({ orgs }, user)}
+        own={servesOwn({ orgs: chosen }, user)}
+        onOwn={() => user !== null && onToggle(user)}
+      />
       <PoolChoice show={showPool} pool={pool} onPool={onPool} />
-      <OrgChecks id="subuse.org" orgs={orgs} chosen={chosen} onToggle={onToggle} />
+      <OrgChecks id="subuse.org" orgs={orgsOf({ orgs }, user)} chosen={chosen} onToggle={onToggle} />
     </div>
   );
 }
@@ -100,11 +130,12 @@ const assumed = (mine: SubscriptionUse, touched: Doubt): SubscriptionUse => ({
 });
 
 /** Names the choices nobody knows the state of, and what becomes of them. */
-function InDoubt({ doubt: { pool, orgs } }: { readonly doubt: Doubt }) {
+function InDoubt({ user, doubt: { pool, orgs } }: { readonly user: string | null; readonly doubt: Doubt }) {
   const { t } = useI18n();
-  const names = useOrgNames(orgs);
+  const names = useOrgNames(orgsOf({ orgs }, user));
   if (!pool && orgs.length === 0) return null;
   const all = [
+    ...(servesOwn({ orgs }, user) ? [t('subscription-login.use.own-sessions')] : []),
     ...(pool ? [t('subscription-login.use.pool')] : []),
     // never an ID as visible text (ADR-796 C9)
     ...names.map(([, name]) => (name === '' ? t('orgs.unnamed') : name)),
@@ -267,9 +298,18 @@ export function UseEditor({
         {t('subscription-login.use.shared')}
       </label>
       {shared && (
-        <Choices showPool={showPool} pool={pool} onPool={togglePool} orgs={orgs} chosen={chosen} onToggle={toggle} />
+        <Choices
+          user={userId}
+          showPool={showPool}
+          pool={pool}
+          onPool={togglePool}
+          orgs={orgs}
+          chosen={chosen}
+          onToggle={toggle}
+        />
       )}
       <InDoubt
+        user={userId}
         doubt={{
           pool: doubt.pool && !touched.pool,
           orgs: doubt.orgs.filter((org) => !touched.orgs.includes(org)),
