@@ -1,6 +1,10 @@
-"""U-HUB-monitor (time, V-PR3006, ADR-1191): `PUT /v1/device/tasks/{task}/monitor/runs/{run}` answers every report
-within 100 ms, also the largest one - `rules.MAX_HITS` new hits that replace as many open ones - for a monitor that had
-`HISTORY` hits before, and it runs as many statements for 50 hits as for one.
+"""U-HUB-monitor (V-PR3006, ADR-1191): `PUT /v1/device/tasks/{task}/monitor/runs/{run}` costs the same whatever a run
+reports and however many hits the monitor had before.
+
+In every test run: a report runs as many statements for `rules.MAX_HITS` hits as for one, and the read of the untold
+hits takes its index. In a measuring run of the response times (`timing`, ADR-3753): every report is answered within
+100 ms, also the largest one - `rules.MAX_HITS` new hits that replace as many open ones - for a monitor that had
+`HISTORY` hits before.
 
 Measured at the hub by its own line of each request (`agent_hub.http.timing`)."""
 
@@ -13,7 +17,7 @@ from datetime import timedelta
 import pytest
 
 from agent_hub.http import timing
-from agent_hub.monitor import rules
+from agent_hub.monitor import rules, store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitor.test_monitor import _checked, _hit, _now, _on, _report, _run
 from tests.platform.hub.operations.support import Ops
@@ -37,49 +41,63 @@ FROM (SELECT rtrim(translate(encode(sha256(('old-' || mod(i, 5000))::bytea), 'ba
 """
 
 
-@pytest.mark.timing
-def test_the_largest_report_stays_within_100_ms_whatever_the_history(
-    ops: Ops, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture
-) -> None:
-    now = _now(ops)
+def _monitored(ops: Ops) -> str:
+    """A task whose monitor has a check and may wake its session at every report of a test."""
     task, _session = _on(ops)
     _checked(ops, task)
     ops.desk.execute("UPDATE hub.monitor SET wakes_per_hour = %s WHERE task_id = %s", 60, task)
-    with migrated_db.admin() as admin:
-        admin.execute(_HISTORY, {"task": task, "now": now, "hits": HISTORY})
-    quiet(migrated_db, "hub.monitor_hit")
+    return task
+
+
+def _reports(ops: Ops, task: str, caplog: pytest.LogCaptureFixture, calls: int) -> dict[str, list[tuple[float, int]]]:
+    """`calls` reports of one hit, then as many of the most hits, each replacing the hits of the report before and
+    waking the session: the milliseconds and the statements of each at the hub."""
+    now = _now(ops)
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
-    figures: dict[str, list[tuple[float, int, float]]] = {}
+    figures: dict[str, list[tuple[float, int]]] = {}
     for label, hits in (("one hit replaced", 1), ("the most hits replaced", rules.MAX_HITS)):
-        for call in range(CALLS):
+        for call in range(calls):
             now += timedelta(seconds=60)
             run = _run(ops, task, now)
             caplog.clear()
             answer = _report(ops, task, run, hits=[_hit(f"{label}-{call}-{number}") for number in range(hits)])
             assert (answer.status_code, answer.json()["wake_id"] is not None) == (200, True)
             [line] = [found for record in caplog.records if (found := HUB_LINE.search(record.getMessage()))]
-            figures.setdefault(label, []).append((float(line.group(1)), int(line.group(2)), float(line.group(3))))
-    for label, calls in figures.items():
-        print(
-            f"\nE-87 hub PUT monitor/runs/{{run}}, {label}: slowest {max(item[0] for item in calls):.1f} ms, statements"
-            f" {min(item[1] for item in calls)}-{max(item[1] for item in calls)};"
-            f" every call (ms, statements, db ms) {calls}"
-        )
-    slowest = {label: max(item[0] for item in calls) for label, calls in figures.items()}
-    assert {label: value for label, value in slowest.items() if value > BOUND_MS} == {}
-    # the first report of each kind also ends what stood before it; from the second on both do the same work
+            figures.setdefault(label, []).append((float(line.group(1)), int(line.group(2))))
+            print(f"PUT monitor/runs/{{run}}, {label}: {line.group(0)}")
+    return figures
+
+
+def _same_statements(figures: dict[str, list[tuple[float, int]]]) -> None:
+    """The first report of each kind also ends what stood before it; from the second on both do the same work."""
     assert figures["the most hits replaced"][1][1] == figures["one hit replaced"][1][1]
 
 
-@pytest.mark.timing
-def test_the_reads_of_a_report_take_their_index(ops: Ops, migrated_db: HubDatabase) -> None:
-    from agent_hub.monitor import store  # noqa: PLC0415 - only the predicate is read here
+def test_a_report_of_the_most_hits_runs_as_many_statements_as_one_of_a_single_hit(
+    ops: Ops, caplog: pytest.LogCaptureFixture
+) -> None:
+    _same_statements(_reports(ops, _monitored(ops), caplog, 2))
 
-    now = _now(ops)
-    task, _session = _on(ops)
-    _checked(ops, task)
+
+@pytest.mark.timing
+def test_the_largest_report_stays_within_100_ms_whatever_the_history(
+    ops: Ops, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture
+) -> None:
+    task = _monitored(ops)
     with migrated_db.admin() as admin:
-        admin.execute(_HISTORY, {"task": task, "now": now, "hits": 20_000})
+        admin.execute(_HISTORY, {"task": task, "now": _now(ops), "hits": HISTORY})
+    quiet(migrated_db, "hub.monitor_hit")
+    figures = _reports(ops, task, caplog, CALLS)
+    slowest = {label: max(ms for ms, _statements in calls) for label, calls in figures.items()}
+    print(f"E-87 hub PUT monitor/runs/{{run}}: slowest ms {slowest}")
+    assert {label: value for label, value in slowest.items() if value > BOUND_MS} == {}
+    _same_statements(figures)
+
+
+def test_the_read_of_the_untold_hits_takes_its_index(ops: Ops, migrated_db: HubDatabase) -> None:
+    task = _monitored(ops)
+    with migrated_db.admin() as admin:
+        admin.execute(_HISTORY, {"task": task, "now": _now(ops), "hits": 2_000})
         admin.execute("ANALYZE hub.monitor_hit")
         untold = admin.execute(
             f"EXPLAIN SELECT count(*) FROM hub.monitor_hit WHERE task_id = %s AND ({store.UNTOLD})", (task,)
