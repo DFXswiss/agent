@@ -1182,7 +1182,7 @@ describe('platform overview: the free capacity of the platform', () => {
     return { line, words };
   };
 
-  it('opens the page with the hub’s free share, its bar and the devices that take new work, before the tiles', async () => {
+  it('opens the page with the hub’s free share, its bar and the usable devices, before the tiles', async () => {
     const free = await page({ free: freeJson(38.1), summary: { devices: 14, usable: 10 } });
     const pct = within(free).getByTestId(`${FREE}.pct`);
     expect(pct).toHaveTextContent(/^38\.1% free$/);
@@ -1197,10 +1197,14 @@ describe('platform overview: the free capacity of the platform', () => {
     // the first thing in the card, before the tiles
     expect(screen.getByTestId('platform-fleet.tiles')).toContainElement(free);
     expect(free.compareDocumentPosition(tile('offline'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    // the (i) names what decides, what usable means and the measurements behind the figure
+    // on a phone the count stands beside the figure and the bar below both in the full width (the height C2)
+    expect(bar).toHaveClass('order-last', 'w-full', 'md:order-none', 'md:w-60');
+    // the (i) of the card's heading names what decides, that the state alone makes a device usable - not its failed
+    // starts - and the measurements behind the figure
+    expect(screen.getByTestId('platform-fleet.tiles.head')).toContainElement(screen.getByTestId(`${FREE}.info`));
     const info = measured();
     expect(info.words).toMatch(
-      /^This much of the platform is still free\. .*\(CPU, memory or disk\).*takes new work\./,
+      /^This much of the platform is still free\. .*\(CPU, memory or disk\).* online or restricted by low capacity alone, even if starts on it keep failing\./,
     );
     expect(info.line).toMatch(/^As of .+, from the measurements of 2 devices\.$/);
   });
@@ -1212,9 +1216,20 @@ describe('platform overview: the free capacity of the platform', () => {
     expect(measured().line).toMatch(/^Stand .+, aus den Messungen von 1 Gerät\.$/);
     free = await page({ free: freeJson(0), summary: { devices: 1, usable: 0 } });
     // measured and nothing free: 0 % is a figure here
-    expect(within(free).getByTestId(`${FREE}.pct`)).toHaveTextContent(/^0% free$/);
-    expect(within(free).getByTestId(`${FREE}.pct.bar`).firstElementChild).toHaveClass('bg-red-700');
+    expect(within(free).getByTestId(`${FREE}.pct`)).toHaveTextContent(/^0\.0% free$/);
+    // red where it is seen: the figure, since the bar has nothing to fill
+    expect(within(free).getByTestId(`${FREE}.pct`)).toHaveClass('text-red-800');
+    expect(within(free).getByTestId(`${FREE}.pct.bar`).firstElementChild).toHaveStyle({ width: '0%' });
     expect(within(free).getByTestId(`${FREE}.usable`)).toHaveTextContent(/^0 of 1 device usable$/);
+  });
+
+  it.each([
+    ['de', 38, /^38,0\s?% frei$/],
+    ['de', 0, /^0,0\s?% frei$/],
+    ['en', 100, /^100\.0% free$/],
+  ] as const)('always shows the one decimal place of the figure (%s, %d)', async (locale, pct, text) => {
+    const free = await page({ free: freeJson(pct) }, locale);
+    expect(within(free).getByTestId(`${FREE}.pct`)).toHaveTextContent(text);
   });
 
   it('says plainly that there is no measurement: no bar, no 0 % and no older value', async () => {
@@ -1268,15 +1283,13 @@ describe('platform overview: one device', () => {
     expect(within(resources).getByTestId('platform-fleet.device.load.hint')).toHaveTextContent(
       /^Bound by memory, measured /,
     );
-    expect(within(resources).getByTestId('platform-fleet.device.cpu')).toHaveTextContent(
-      '1.5 of 24 cores (93.8% free)',
-    );
+    expect(within(resources).getByTestId('platform-fleet.device.cpu')).toHaveTextContent('1.5 of 24 cores93.8% free');
+    // what is free stands in a small line of its own, so the value keeps to one line
+    expect(within(resources).getByTestId('platform-fleet.device.cpu.free')).toHaveTextContent(/^93\.8% free$/);
     expect(within(resources).getByTestId('platform-fleet.device.memory')).toHaveTextContent(
-      '6.0 GiB of 8.0 GiB (25% free)',
+      '6.0 GiB of 8.0 GiB25% free',
     );
-    expect(within(resources).getByTestId('platform-fleet.device.disk')).toHaveTextContent(
-      '10 GiB of 100 GiB (90% free)',
-    );
+    expect(within(resources).getByTestId('platform-fleet.device.disk')).toHaveTextContent('10 GiB of 100 GiB90% free');
     expect(within(resources).getByTestId('platform-fleet.device.measured.time')).toBeInTheDocument();
     expect(within(resources).getByTestId('platform-fleet.device.cores')).toHaveTextContent('24');
     expect(within(studio).getByTestId('platform-fleet.device.network')).toHaveTextContent('total');
@@ -1968,8 +1981,8 @@ describe('platform overview: one device', () => {
     expect(within(cpu()).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
     // the free disk of the same sample below the disk
     const disk = within(device).getByTestId('platform-fleet.device.disk');
-    expect(within(disk).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent(/^90 GiB free$/);
-    expect(disk).toHaveTextContent(/^Disk10 GiB of 100 GiB \(90% free\)90 GiB free$/);
+    expect(within(disk).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent(/^90 GiB free \(90%\)$/);
+    expect(disk).toHaveTextContent(/^Disk10 GiB of 100 GiB90 GiB free \(90%\)$/);
     // the features that differ below the name, apart from the one state (rule E-78)
     const differs = within(device).getByTestId('platform-fleet.device.features-differ');
     expect(differs).toHaveTextContent(/^Differs from the other devicesonly here: ci\.checks · missing here: vnc$/);
@@ -1992,7 +2005,7 @@ describe('platform overview: one device', () => {
     expect(within(cpu()).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
     // a sample with CPU: the cores of the sample, never the load measurement's figure
     device = await page({ latest: sample(now), load: load(now, true) });
-    expect(cpu()).toHaveTextContent(/^CPU1\.5 of 24 cores \(93\.8% free\)$/);
+    expect(cpu()).toHaveTextContent(/^CPU1\.5 of 24 cores93\.8% free$/);
     expect(within(device).queryByTestId('platform-fleet.device.cpu.load')).toBeNull();
     // neither: a dash as before
     device = await page({ latest: noCpu(now), cpu_share: null, load: null });
@@ -2005,7 +2018,7 @@ describe('platform overview: one device', () => {
     expect(within(device).getByTestId('platform-fleet.device.cpu.load')).toHaveTextContent(
       /^83\s?% des ganzen Geräts freiaus seiner Kapazitätsmessung, .+$/,
     );
-    expect(within(device).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent(/^90 GiB frei$/);
+    expect(within(device).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent(/^90 GiB frei \(90\s?%\)$/);
     expect(within(device).getByTestId('platform-fleet.device.reachable')).toHaveTextContent(
       /^ErreichbarkeitErreichbar/,
     );
@@ -2171,9 +2184,9 @@ describe('platform overview: one device', () => {
     mount(w, at, `/platform/fleet/${id}?agent=1`);
     const device = await screen.findByTestId('platform-fleet.device');
     openDeviceValues();
-    expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent('(75% free)');
-    expect(within(device).getByTestId('platform-fleet.device.memory')).toHaveTextContent('(75% free)');
-    expect(within(device).getByTestId('platform-fleet.device.disk')).toHaveTextContent('(75% free)');
+    expect(within(device).getByTestId('platform-fleet.device.cpu.free')).toHaveTextContent(/^75% free$/);
+    expect(within(device).getByTestId('platform-fleet.device.memory.free')).toHaveTextContent(/^75% free$/);
+    expect(within(device).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent('75%');
     const agent = within(group('agent')).getByTestId('platform-fleet.vm');
     openValues(agent);
     expect(within(agent).getByTestId('platform-fleet.vm.memory')).toHaveTextContent('4.0 GiB of 8.0 GiB (50%)');
@@ -3901,12 +3914,12 @@ describe('platform overview: device monitoring judges the physical host only (08
     openDeviceValues();
     // a fresh sample of an online host: current values, nothing greyed
     expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent(
-      /^CPU1\.5 of 24 cores \(93\.8% free\)$/,
+      /^CPU1\.5 of 24 cores93\.8% free$/,
     );
     expect(within(device).getByTestId('platform-fleet.device.memory')).toHaveTextContent(
-      /^Memory6\.0 GiB of 8\.0 GiB \(25% free\)$/,
+      /^Memory6\.0 GiB of 8\.0 GiB25% free$/,
     );
-    expect(within(device).getByTestId('platform-fleet.device.disk')).toHaveTextContent('10 GiB of 100 GiB (90% free)');
+    expect(within(device).getByTestId('platform-fleet.device.disk')).toHaveTextContent('10 GiB of 100 GiB90% free');
     for (const value of within(device).getAllByTestId('platform-fleet.host-value'))
       expect(value).toHaveAttribute('data-stale', 'false');
     // the sample names the disk: the runner's free disk of the same volume is not shown a second time (§12.3b)
@@ -4108,6 +4121,33 @@ describe('platform overview: device monitoring judges the physical host only (08
     const memory = within(device).getByTestId('platform-fleet.device.memory');
     expect(memory).toHaveTextContent(/^Memory– of 8\.0 GiB\(last report\)$/);
     expect(within(memory).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
+  });
+
+  it('shows the values alone where an older hub names no free shares, never a share of its own', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => ({
+      devices: [
+        deviceJson({
+          latest: sample(new Date().toISOString()),
+          free_shares: undefined,
+          disk_free_bytes: 90 * GIB,
+        }),
+      ],
+      vms: [],
+      orgs: [],
+      summary: { ...EMPTY_SUMMARY, devices: 1, online: 1 },
+    }));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    const device = await screen.findByTestId('platform-fleet.device');
+    openDeviceValues();
+    expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent(/^CPU1\.5 of 24 cores$/);
+    expect(within(device).getByTestId('platform-fleet.device.memory')).toHaveTextContent(
+      /^Memory6\.0 GiB of 8\.0 GiB$/,
+    );
+    // the free space is the hub's own figure and stays, without a share
+    expect(within(device).getByTestId('platform-fleet.device.disk')).toHaveTextContent(
+      /^Disk10 GiB of 100 GiB90 GiB free$/,
+    );
   });
 
   it('opens no device-only section for guest signals alone, only the VM groups', async () => {

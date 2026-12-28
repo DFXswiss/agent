@@ -266,7 +266,21 @@ describe.each([
     expect(own().getByTestId('subuse.shared')).not.toBeChecked();
     expect(own().getByTestId('subuse.save')).toBeDisabled();
     fireEvent.click(own().getByTestId('subuse.shared'));
+    // a release without a place would end the own sessions like "Only measure": it is no choice, nor is taking the last
+    // place away again
+    const undecided = () => {
+      expect(own().getByTestId('subuse.own')).toHaveTextContent('at least one place');
+      expect(own().getByTestId('subuse.save')).toBeDisabled();
+    };
+    undecided();
+    fireEvent.click(own().getByTestId(`subuse.org.${t.org}`));
     expect(own().queryByTestId('subuse.own')).toBeNull();
+    expect(own().getByTestId('subuse.save')).toBeEnabled();
+    fireEvent.click(own().getByTestId(`subuse.org.${t.org}`));
+    undecided();
+    fireEvent.click(own().getByTestId('subuse.measure'));
+    expect(own().getByTestId('subuse.save')).toBeEnabled();
+    fireEvent.click(own().getByTestId('subuse.shared'));
     fireEvent.click(own().getByTestId(`subuse.org.${t.org}`));
     // a device renews the login just now: the hub stores nothing, the form says when to try again and keeps the choice
     hub.failPut.push(new HubError('conflict', 409, { reason: 'in_use' }));

@@ -20,13 +20,16 @@
 //   base or tree, a closed pull request, its expiry; ADR-1821 section 6) is shown void with the hub's reason and takes no
 //   approval; so is an expired one the hub has not voided yet. The device's next proposal is a new request, shown without
 //   an approval. A locked button names the one reason that holds the approval (`core/release/overview.ts`, section 12);
-//   the missing GitHub approval locks nothing, since the approval gives it.
+//   where only open checks hold it and the person may except them, no button is locked: one leads on with their number.
+//   The missing GitHub approval locks nothing, since the platform's App gives it with the approval; no GitHub account of
+//   the person is needed (section 7).
 // - An ordered request stays approved, whatever its key's state or the count is later: its sentence follows the merge
 //   request (merging, merged, ended without a merge), or says that the hub will not merge with an approval that counts
 //   no more. A refused one whose cause a person fixed may be approved again (section 7), on the same page.
 // - The canary task of the release (`CanaryStep.tsx`, section 13): before the approval a warning when the person has no
 //   model access the canary could run on; a missing one is created here as well.
-// - Once a request is ordered, the steps of its rollout as the target reports them (`RolloutSteps`, section 11).
+// - Once a request is ordered, its merge, read again by itself until it ended (`useReleaseFlow`), and the steps of its
+//   rollout as the target reports them (`RolloutSteps`, section 11): the person does nothing more.
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { releaseKeysPath } from '../../core/release/approvalKeys';
@@ -67,6 +70,7 @@ import {
   gateOf,
   type ReadyView,
   type ReleaseFlow,
+  type Rights,
   SIGN_PAGE,
   STEP_KEY,
   useReleaseFlow,
@@ -165,7 +169,7 @@ export function ReleasePlaceRow({ item }: RowProps<ReleasePlace>) {
 
 function ReleaseSection({ org, wg, repo, number, own = false }: ReleasePlace) {
   const { t } = useI18n();
-  const { held, granted } = useReleaseRight(wg, number, true, own);
+  const { held, rights } = useReleaseRight(wg, number, true, own);
   const { release } = useReleasePull(org, repo, number, held === true);
   if (release === undefined || release === null) return null;
   return (
@@ -179,7 +183,7 @@ function ReleaseSection({ org, wg, repo, number, own = false }: ReleasePlace) {
       <p className="m-0 text-sm font-medium text-amber-900" data-testid="release.approve.warning">
         {t(release.open ? 'release.approve.warning' : 'release.own.warning')}
       </p>
-      <Flow org={org} wg={wg} number={number} open={release.open} granted={granted} />
+      <Flow org={org} wg={wg} number={number} open={release.open} rights={rights} />
     </section>
   );
 }
@@ -189,15 +193,14 @@ function Flow({
   wg,
   number,
   open,
-  granted,
+  rights,
 }: {
   readonly org: string;
   readonly wg: string;
   readonly number: number;
   /** Whether the pull request is open: a closed one's requests are shown invalid and take no approval. */
   readonly open: boolean;
-  /** The person holds a merge grant of the platform. */
-  readonly granted: boolean;
+  readonly rights: Rights;
 }) {
   const { t } = useI18n();
   const flow = useReleaseFlow(org, wg, number);
@@ -223,15 +226,13 @@ function Flow({
       )}
       {view.kind === 'keys' && <ApprovalKeys allTo={releaseKeysPath(org, wg)} onKeys={flow.takeKeys} />}
       {(view.kind === 'no_target' || view.kind === 'none' || view.kind === 'refused') && <NoRequest view={view} />}
-      {view.kind === 'ready' && (
-        <Ready org={org} open={open} granted={granted} view={view} flow={flow} signTo={signTo} />
-      )}
+      {view.kind === 'ready' && <Ready org={org} open={open} rights={rights} view={view} flow={flow} signTo={signTo} />}
       {NO_REQUEST.includes(view.kind) && <LockedApproval code={view.kind} />}
       <RolloutSteps
         org={org}
         wg={wg}
         number={number}
-        refresh={`${flow.attempt} ${view.kind === 'ready' ? (view.approval?.state ?? '') : ''}`}
+        refresh={`${flow.attempt} ${view.kind === 'ready' ? `${view.approval?.state} ${view.approval?.mergeRequest?.state}` : ''}`}
       />
       {known && (
         // the keys stay in reach: their operator details, and a dedicated key for a person who wants one
@@ -253,14 +254,14 @@ function Flow({
 function Ready({
   org,
   open,
-  granted,
+  rights,
   view,
   flow,
   signTo,
 }: {
   readonly org: string;
   readonly open: boolean;
-  readonly granted: boolean;
+  readonly rights: Rights;
   readonly view: ReadyView;
   readonly flow: ReleaseFlow;
   /** The page of the approval. */
@@ -269,7 +270,7 @@ function Ready({
   const { t } = useI18n();
   const { overview } = flow.state;
   const { request } = view.proposal;
-  const gate = gateOf(view, overview, null, open, granted);
+  const gate = gateOf(view, overview, null, open, rights);
   const { lock, wanted, own } = gate;
   // the open checks are all that holds the release, and this person may release in spite of them
   const despite = gate.exceptable && lock !== null;
