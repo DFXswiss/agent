@@ -101,6 +101,29 @@ describe('a move to an organization', () => {
   it.each([
     ['claude', body, false],
     ['openai', programBody, true],
+  ] as const)('ends the use of one of %s for the own sessions', async (provider, login, second) => {
+    const w = await filled();
+    const me = w.t.me.id;
+    const own = { pool: false, orgs: [w.t.org] };
+    const nobody = { pool: false, orgs: [] };
+    const moved = async (use: { pool: boolean; orgs: string[] }) => {
+      await w.put(FURTHER, login({ email: 'further@example.com', use }), { program: second, own: true });
+      await moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER });
+      const { use: sealedUse } = await w.opened(FURTHER);
+      expect((writes(w).at(-1)!.body as { use?: unknown }).use).toEqual(sealedUse);
+      await moveBack(w.t.context, w.t.org, provider, FURTHER);
+      return [sealedUse, (writes(w).at(-1)!.body as { use?: unknown }).use];
+    };
+    // one of the own sessions alone serves the organization from then on, and nobody when it comes back
+    expect(await moved({ pool: false, orgs: [me] })).toEqual([own, nobody]);
+    // every other place stays
+    const others = { pool: true, orgs: [ELSEWHERE] };
+    expect(await moved({ pool: true, orgs: [ELSEWHERE, me] })).toEqual([others, others]);
+  });
+
+  it.each([
+    ['claude', body, false],
+    ['openai', programBody, true],
   ] as const)('keeps one of %s that is set to measure only from serving the organization', async (...one) => {
     const [provider, login, second] = one;
     const w = await filled();
