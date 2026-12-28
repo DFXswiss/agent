@@ -918,6 +918,7 @@ export const use = (family: string, count: number) => {
     `${family}${LAST}`,
     `${family}${`_sub${'scription'}`}`,
     'x' + `${family}${LAST}`,
+    'x' + `${family}_subscription`,
     `${family}${names.LAST}${read(family)}`,
     `${family}${LAST}s`,
     WHOLE,
@@ -927,7 +928,7 @@ export const use = (family: string, count: number) => {
     names = "export const ENDING = '_subscription';\n"
     middle = "export { ENDING as LAST } from './names';\n"
     assert sorted(script(tmp_path, code, names=names, middle=middle)) == sorted(
-        ["WHOLE | built | _subscription", *["use | built | _subscription"] * 6, "use | alias | WHOLE"]
+        ["WHOLE | built | _subscription", *["use | built | _subscription"] * 7, "use | alias | WHOLE"]
     )
 
 
