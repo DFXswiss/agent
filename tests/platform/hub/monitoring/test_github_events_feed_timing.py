@@ -20,9 +20,9 @@ lane's connection) and max / p99 / median per request. Asserted: the same answer
 before (four at the start) and one now (`feed_shape`), and the bound of 100 ms for every request of the one statement
 and every statement under the route. It is marked `timing` (ADR-3753).
 
-`test_github_events_feed.py` asserts the same answers and the same statements in every test run, on two pages of the
-feed and one read per position. It is a file of its own, because `scripts/measure_response_time.py` measures a route by
-any test of this file that calls it."""
+`test_the_feed_answers_in_one_statement` of `test_github_feed_writer.py` asserts the same answers and the same
+statements in every test run, on two pages of the feed and one read per position. It does not stand here, because
+`scripts/measure_response_time.py` measures a route by any test of this file that calls it."""
 
 from __future__ import annotations
 
