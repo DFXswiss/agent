@@ -20,6 +20,7 @@ reported of the login, and the renewal is tried again.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import Any
 
@@ -68,6 +69,12 @@ async def _claimed(context: Any, owner: str, record_id: str, version: int) -> bo
     return answer.get("claimed") is True and 0 <= sync.wall() - asked < USE_S
 
 
+def _stops(context: Any) -> bool:
+    """The daemon stops: a request begun now might not get the time to store its answer (`renewal.to_end`)."""
+    stopping = getattr(context, "stopping", None)
+    return isinstance(stopping, asyncio.Event) and stopping.is_set()
+
+
 async def allowed(context: Any, desired: Mapping[str, Any] | None, *, owner: str, record_id: str, version: int) -> bool:
     """This device may ask the provider now for the renewal of the record at `version` (module docstring)."""
     try:
@@ -80,4 +87,7 @@ async def allowed(context: Any, desired: Mapping[str, Any] | None, *, owner: str
         return False
     if not found:
         _line(context, f"renewal_not_claimed id={record_id} version={version}")
+    elif _stops(context):
+        _line(context, f"renewal_not_begun id={record_id} version={version} reason=stopping")
+        return False
     return found

@@ -26,6 +26,7 @@ from agent_runner.credentials import cache
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import claims
 from agent_runner.sessions.records import time_text
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_runner.sync.runtime import runtime
 
 ATTRIBUTE = "quota_unopened"
@@ -60,9 +61,9 @@ def opened(context: Any, record_id: str, version: int) -> None:
 
 async def refused(context: Any, desired: Mapping[str, Any] | None, owners: Collection[str], now: float) -> None:
     """Count the fetches since the last round whose record this device refused (`cache.refused`), of the `owners` the
-    hub names it for (module docstring)."""
-    for found in list(cache.refused(context).values()):
-        if found.owner in owners and not found.counted:
+    hub names it for (module docstring); only subscription logins, as the hub elects nobody for another kind."""
+    for (_, kind), found in list(cache.refused(context).items()):
+        if kind in SUBSCRIPTION_KINDS and found.owner in owners and not found.counted:
             found.counted = True
             await failed(context, desired, owner=found.owner, record_id=found.id, version=found.version, now=now)
 

@@ -16,8 +16,9 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    `refresh_token` or the old one when the answer has none, `expires_at`, `scopes` when the answer names them;
    `relogin` dropped). It is sealed as the next record version (`subscriptions.seal`) and kept in
    `runner.subscription_renewal` together with the sealed record it replaces - before anything else happens, also the
-   end of the connection, and to its end when the task is cancelled meanwhile (`to_end`): from the answer to the row
-   nothing runs that may fail but the storing itself. The mark of a renewal after a `401` (`refusals`) follows in a
+   end of the connection: from the answer to the row nothing runs that may fail but the storing itself. A stop of the
+   daemon cancels the task, but neither the request nor the storing of its answer (`to_end`), and no request begins
+   while the daemon stops (`claims.allowed`). The mark of a renewal after a `401` (`refusals`) follows in a
    transaction of its own (`noted`). Only then is it written (`flush`).
 3a. **Hand-over** (HOT-26, ADR-092 section 5): the provider revoked the former access token with this answer. Before
    the write the new token goes to the sessions of this device on the record (`model.gateways.hand_over`: the pool's
@@ -209,14 +210,18 @@ async def pending_primaries(context: Any, owner: str | None = None) -> list[Pend
     return [Pending(str(row[0]), str(row[1]), int(row[2]), row[3], row[4], primary=True) for row in rows]
 
 
-async def to_end(storing: Coroutine[Any, Any, None]) -> None:
-    """Carry the storing of a new login to its end, also when this task is cancelled meanwhile (the daemon stops): the
-    provider has replaced the refresh token already."""
-    running = asyncio.ensure_future(storing)
+async def to_end[Found](context: Any, asking: Coroutine[Any, Any, Found]) -> Found:
+    """Carry a request to the provider and the storing of its answer to their end, also when this task is cancelled
+    meanwhile (the daemon stops): the provider may have replaced the refresh token already. The task stays cancelled
+    whatever became of them; the stop itself waits for them only within its own time (`supervisor`)."""
+    running = asyncio.ensure_future(asking)
     try:
-        await asyncio.shield(running)
+        return await asyncio.shield(running)
     except asyncio.CancelledError:
-        await running
+        try:
+            await running
+        except Exception as exc:
+            _line(context, f"renewal_failed_at_stop error={type(exc).__name__}")
         raise
 
 
@@ -535,27 +540,34 @@ class Renewer:
             "scope": " ".join(body.get("scopes") or []),
         }
         answer: dict[str, Any] = {}
-        fields: dict[str, Any] | None = None
-        try:
+        fields: dict[str, Any] = {}
+
+        async def asked() -> tuple[int, Pending | None]:
             async with self.client() as client:
                 response = await client.post(config.claude_token_url, json=request, timeout=TIMEOUT_S)
-                answer = _json(response)
-                fields = _fields(answer, now) if response.status_code == 200 else None
-                if fields is not None:  # store first: the row is the only copy of the new login
-                    item = _renewed(current, body, fields, seal)
-                    await to_end(_keep(self.context, item))
-            if fields is not None:
+                answer.update(_json(response))
+                found = _fields(answer, now) if response.status_code == 200 else None
+                if found is None:
+                    return response.status_code, None
+                fields.update(found)
+                renewed = _renewed(current, body, fields, seal)
+                await _keep(self.context, renewed)  # store first: the row is the only copy of the new login
+                return response.status_code, renewed
+
+        try:
+            status, item = await to_end(self.context, asked())
+            if item is not None:
                 _line(self.context, f"renewal_stored id={current.id} base={current.version}")
                 if forced:
                     await noted(self.context, current.id, current.version + 1, now)
                 if not current.primary:
                     await self._hand_over(current, fields["token"], fields["expires_at"])
                 return await self._flush(item, now)
-            if response.status_code in (400, 401) and answer.get("error") == "invalid_grant":
+            if status in (400, 401) and answer.get("error") == "invalid_grant":
                 return await self._refused(current, body["refresh_token"], now)
-            _line(self.context, f"renew_failed id={current.id} status={response.status_code}")
+            _line(self.context, f"renew_failed id={current.id} status={status}")
             self._hold(current.id, now, current.version)
-            if response.status_code in REFUSALS:
+            if status in REFUSALS:
                 self.denied[current.id] = (current.version, self.retry_at[current.id])
             return False
         except httpx.HTTPError as exc:
@@ -565,8 +577,7 @@ class Renewer:
         finally:
             request.clear()
             answer.clear()
-            if fields is not None:
-                fields.clear()
+            fields.clear()
 
     async def _hand_over(self, current: Subscription, token: str, expires_at: str | None = None) -> None:
         """The new token to this device's sessions on the record first (module docstring, step 3a), with its end
