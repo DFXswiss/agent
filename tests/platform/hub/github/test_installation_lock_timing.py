@@ -152,8 +152,10 @@ def _detail(body: dict[str, Any], *, was_listed: bool) -> dict[str, Any]:
 
 
 def _caught_up(studio: Studio, start: int, written: list[dict[str, Any]]) -> None:
-    """Without a holder the passes append every waiting row, in the order of the writes, and the chain verifies."""
-    readwait.chain_all(studio.hub.pool)
+    """Without a holder the passes append every waiting row, in the order of the writes, and the chain verifies. They
+    run through the hub's own read log, which first lets a sweep that runs at this moment end: beside it a pass would
+    find the lock held and leave the rows waiting."""
+    studio.hub.flush_read_log()
     with studio.hub.pool.connection() as connection:
         assert readwait.status(connection)["waiting"] == 0
         assert verify_chain(connection, from_seq=start + 1).ok
