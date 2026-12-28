@@ -26,7 +26,7 @@ from agent_hub.errors import HubError
 from agent_hub.models import access
 from agent_hub.models.access import SHARED, Order
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
-from agent_hub.scheduler import load, reschedule
+from agent_hub.scheduler import load, reschedule, settings
 from agent_hub.sessions import model_kinds, model_retry, recovery, retry, rows
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.models.support import Keys
@@ -441,6 +441,7 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     """The restart after a login and the platform's own attempt judge a failed hosted orchestrator by the rule of its
     access decision (`access.pool_org`): the subscriptions of the organization that serves it, never its owner's own
     access then; while none serves it, the own access as for every session."""
+    settings.bind(keys.hub.config)
     writer, second = keys.bill.scene.writer.id, named is CODEX_LOGIN
     device, case = keys.bill.platform(keys.device), access_cases.SECOND if second else access_cases.FIRST_SUBSCRIPTION
     private = _private_org(keys, device)
@@ -494,6 +495,7 @@ def test_the_row_of_a_hosted_orchestrator_without_an_access_names_the_organizati
 ) -> None:
     """The access decision keeps the organization for the hub alone: the task row tells it while the task failed for
     want of an access, and the order of the runner never names it."""
+    settings.bind(keys.hub.config)
     writer, second = keys.bill.scene.writer.id, named is CODEX_LOGIN
     device, case = keys.bill.platform(keys.device), access_cases.SECOND if second else access_cases.FIRST_SUBSCRIPTION
     private = _private_org(keys, device)
