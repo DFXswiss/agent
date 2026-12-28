@@ -36,7 +36,8 @@ longest step but the current one whose sessions' and work VMs' (`TOTAL_KINDS`) r
 which it writes them (`hub.fleet_work_mark`, `rollup.mark_fleet_steps`): the mark is durable exactly when the rollups
 are, and the raw samples that same transaction may prune are not needed. After a rollup pass that set no marks (the
 release before, during a rolling update; `metric_rollup_cursor.fleet_marked_through`) the next one marks every longest
-step of the rollups' retention. Each pass reads at most `LATE_WINDOWS` open marks (`OPEN_MARKS`, newest first), the
+step of the rollups' retention. Each pass reads at most `LATE_WINDOWS` open marks (`OPEN_MARKS`: first those whose
+step reaches the retention edge within `EXPIRING`, oldest first, then the newest), the
 count of marks of each as it read it, and recomputes the platform steps of every step length of each marked step it
 computed before - from `backfill_before` up to the longest step the recent steps begin in, which `compute` recomputes
 anyway - that ends after `work_kept` (`LATE`, which keeps the stored work of each step that starts before it). A
@@ -99,6 +100,9 @@ EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 LATE_WINDOWS = 8
 """The open marks a pass takes at most for the late work (`OPEN_MARKS`): one statement of `PLATFORM_FILL` each; the
 rest stays open for the next passes."""
+EXPIRING = timedelta(hours=24)
+"""How far ahead of the rollups' retention edge (`work_kept`) a marked step is taken first (`OPEN_MARKS`): it would
+otherwise fall behind the edge while newer marks go first, and be taken in without its work."""
 
 USE_MILLI = f"({FREE_FULL_MILLI} - l.free_milli + {PCT_MILLI - 1}) / {PCT_MILLI} * {PCT_MILLI}"
 """The load figure of one measurement in thousandths, rounded up to a whole percent as
@@ -205,8 +209,14 @@ CURSOR_SQL = (
     " FOR UPDATE"
 )
 """The cursor, locked: one pass at a time. Its column `received_through` is no longer read (module docstring)."""
-OPEN_MARKS = "SELECT ts, marks FROM hub.fleet_work_mark WHERE done < marks ORDER BY ts DESC LIMIT %s"
-"""The open marks of the late work, newest first, with the count of marks as read (index `fleet_work_mark_open`)."""
+OPEN_MARKS = (
+    "SELECT ts, marks FROM ((SELECT ts, marks, 0 AS expiring FROM hub.fleet_work_mark WHERE done < marks"
+    " AND ts < %(soon)s ORDER BY ts LIMIT %(most)s) UNION ALL (SELECT ts, marks, 1 FROM hub.fleet_work_mark"
+    " WHERE done < marks AND ts >= %(soon)s ORDER BY ts DESC LIMIT %(most)s)) m"
+    " ORDER BY expiring, CASE WHEN expiring = 0 THEN ts END, ts DESC LIMIT %(most)s"
+)
+"""At most `most` open marks of the late work, with the count of marks as read (index `fleet_work_mark_open`): first
+those whose step starts before `soon` (`work_kept` + `EXPIRING`), oldest first, then the others, newest first."""
 MARK_DONE = "UPDATE hub.fleet_work_mark SET done = greatest(done, %s) WHERE ts = %s"
 """Take in a mark up to the count read: one the rollup pass set again since stays open (`done < marks`)."""
 LATE = PLATFORM_FILL
@@ -315,9 +325,13 @@ def backfill(
     return written, since, since <= bound
 
 
-def open_marks(connection: Connection[Any]) -> list[tuple[datetime, int]]:
-    """At most `LATE_WINDOWS` open marks of the late work (`OPEN_MARKS`), each with the count of marks as read."""
-    return [(row[0], int(row[1])) for row in connection.execute(OPEN_MARKS, (LATE_WINDOWS,)).fetchall()]
+def open_marks(connection: Connection[Any], now: datetime) -> list[tuple[datetime, int]]:
+    """At most `LATE_WINDOWS` open marks of the late work (`OPEN_MARKS`), each with the count of marks as read: first
+    those whose step reaches the rollups' retention edge within `EXPIRING` (oldest first: at most five steps that
+    still overlap it, as a day holds four longest steps), then the newest. A mark whose step is completely behind the
+    edge sorts first too and is taken in by the pass that reads it, so it holds a place for one pass only."""
+    params = {"soon": work_kept(now) + EXPIRING, "most": LATE_WINDOWS}
+    return [(row[0], int(row[1])) for row in connection.execute(OPEN_MARKS, params).fetchall()]
 
 
 def late(
@@ -375,7 +389,7 @@ def run(connection: Connection[Any], now: datetime) -> FleetPass:
         )
         # the marks before the recent steps: a mark it takes in without recomputing its step (the recent steps', one
         # not computed yet) stands for rollups committed before these read them
-        marks = open_marks(connection)
+        marks = open_marks(connection, now)
         hidden = hidden_hosts(connection)
         since, end = window(now, through)
         fine, coarse, platform = compute(connection, now, since, end, hidden) if since < end else (0, 0, 0)
