@@ -441,6 +441,100 @@ describe('Manage subscriptions: while the list is read', () => {
     },
   );
 
+  /** Another device writes the record of the row `id(0)` anew with this use. */
+  const elsewhere = (hub: SubHub, ...orgs: string[]) =>
+    hub.add(id(0), body({ name: 'Open', ...(orgs.length > 0 && { use: { pool: false, orgs } }) }));
+  const useOf = async (hub: SubHub) => (await hub.opened(id(0))).use;
+
+  it.each([
+    { what: 'withdrawn', before: [ORG], now: [] },
+    { what: 'added', before: [], now: [ORG] },
+  ])('keeps a release another device has $what while "Use" was open', async ({ before, now }) => {
+    const { t, hub } = await page('/subscriptions/manage', async (hub) => {
+      await elsewhere(hub, ...before);
+      await hub.add(id(1), body({ name: 'Beside' }));
+    });
+    await counted(2);
+    const card = choose(0, 'use');
+    if (before.length === 0) fireEvent.click(card.getByTestId('subuse.shared'));
+    fireEvent.click(card.getByTestId(`subuse.org.${t.org}`));
+    await elsewhere(hub, ...now);
+    fireEvent.click(card.getByTestId('subuse.save'));
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
+    expect(await useOf(hub)).toEqual({ pool: false, orgs: [...now, t.org].sort() });
+    // the form shows what the record holds now
+    expect(card.getByTestId(`subuse.org.${t.org}`)).toBeChecked();
+    if (now.length > 0) expect(card.getByTestId(`subuse.org.${ORG}`)).toBeChecked();
+    else expect(card.queryByTestId(`subuse.org.${ORG}`)).toBeNull();
+  });
+
+  it('refuses "only measure" when another device released the subscription further, and shows it', async () => {
+    const { t, hub } = await page('/subscriptions/manage', async (hub) => {
+      await elsewhere(hub, ORG);
+      await hub.add(id(1), body({ name: 'Beside' }));
+    });
+    await counted(2);
+    const card = choose(0, 'use');
+    fireEvent.click(card.getByTestId('subuse.measure'));
+    await elsewhere(hub, ORG, t.org);
+    fireEvent.click(card.getByTestId('subuse.save'));
+    const failed = await card.findByTestId('subuse.failed');
+    expect(failed).toHaveAttribute('data-code', 'use_changed');
+    expect(failed).toHaveTextContent('The use was changed elsewhere meanwhile');
+    expect(hub.puts).toEqual([]);
+    expect(card.getByTestId('subuse.shared')).toBeChecked();
+    for (const org of [ORG, t.org]) expect(card.getByTestId(`subuse.org.${org}`)).toBeChecked();
+    // chosen again with the current use in sight, it is written
+    fireEvent.click(card.getByTestId('subuse.measure'));
+    fireEvent.click(card.getByTestId('subuse.save'));
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
+    expect(await useOf(hub)).toBeUndefined();
+  });
+
+  it("writes no use of the second provider's, also when its record changed, and keeps the choices", async () => {
+    const { t, hub } = await page('/subscriptions/manage', further('openai'));
+    await counted(2);
+    const card = choose(0, 'use');
+    fireEvent.click(card.getByTestId('subuse.shared'));
+    fireEvent.click(card.getByTestId(`subuse.org.${t.org}`));
+    const login = { token: 'not-real', kind: 'oauth_login', name: 'Renamed', email: 'open@example.com' };
+    await hub.add(id(0), login, { kind: 'openai_subscription' });
+    fireEvent.click(card.getByTestId('subuse.save'));
+    expect(await card.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'invalid_argument');
+    expect(card.getByTestId(`subuse.org.${t.org}`)).toBeChecked();
+    expect(hub.puts).toEqual([]);
+    expect(await hub.opened(id(0))).toEqual(login);
+  });
+
+  it.each([
+    { provider: 'claude', code: 'forbidden' },
+    { provider: 'openai', code: 'invalid_argument' },
+  ])('says on the card that a use was not saved after its form was closed ($provider)', async ({ provider, code }) => {
+    const { hub } = await page('/subscriptions/manage', further(provider));
+    await counted(2);
+    const card = choose(0, 'use');
+    const { until, release } = late();
+    hub.heldGet.set(id(0), until);
+    hub.failPut = [new HubError('forbidden', 403)];
+    fireEvent.click(card.getByTestId('subuse.save'));
+    fireEvent.click(card.getByTestId('subcard.use.close'));
+    choose(0, 'edit');
+    fireEvent.change(card.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+    release();
+    const failed = await card.findByTestId('subcard.failed');
+    expect(failed).toHaveAttribute('data-code', code);
+    expect(failed).toHaveTextContent(/^The use was not saved: /);
+    // the later form stays as it is, and the next save of the use takes the failure away
+    expect(card.getByTestId('subcard.name')).toHaveValue('Half typed');
+    fireEvent.click(card.getByTestId('subcard.cancel'));
+    choose(0, 'use');
+    fireEvent.click(card.getByTestId('subuse.save'));
+    expect(card.queryByTestId('subcard.failed')).toBeNull();
+    // of the second provider's the open form says it itself
+    expect(await card.findByTestId(provider === 'claude' ? 'subuse.saved' : 'subuse.failed')).toBeVisible();
+    expect(card.queryByTestId('subcard.failed')).toBeNull();
+  });
+
   it.each(PROVIDERS)('keeps an open card in the filtered full list ($provider)', async ({ provider }) => {
     const { hub } = await page('/subscriptions/manage/all?state=logged_in&use=measure', further(provider));
     await waitFor(() => expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^2 of 2 entries$/));

@@ -427,7 +427,7 @@
     },
     "placed_test_runs": {
       "environments": {
-        "dev": false,
+        "dev": true,
         "stg": false,
         "prd": false,
         "local": true

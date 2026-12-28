@@ -75,7 +75,7 @@ def served(connection: Connection, sessions: Mapping[UUID, Of]) -> dict[UUID, di
     found: dict[UUID, list[dict[str, Any]]] = {session: [] for session in sessions}
     rows = connection.execute(SERVED, (list(sessions),)).fetchall()
     # the address of each record sealed for the session's organization, or why there is none (ADR-1892 section 6c):
-    # three statements for every entry
+    # two statements for every entry at once
     wanted = [addresses.Wanted(row[1], row[2], () if row[4] is None else (str(row[4]),), row[6]) for row in rows]
     for row, address in zip(rows, addresses.annotate(connection, wanted), strict=True):
         session, record, owner, primary, _org, kind, _holder, first, last = row[:9]
