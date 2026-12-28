@@ -362,9 +362,10 @@ class Account:
         if hasattr(self, "rotated") and self.hub.org_epoch >= 1:
             self.ok[self.hub.org_epoch] = self.rotated
 
-    def own(self, email: str | None, kind: str = "claude_subscription", *, login: bool = True, **words: Any) -> str:
+    def own(self, email: str | None, kind: str = "claude_subscription", **words: Any) -> str:
         """An own further subscription of `kind` with `email` (None: its record names no address; of the first program
-        with its own mailbox), sealed under the user's `CK`; without `login` as a logout leaves it."""
+        with its own mailbox), sealed under the user's `CK`; with `login=False` as a logout leaves it."""
+        login = words.pop("login", True)
         rid = uuid7()
         address = email or "none@example.com"
         body: Json = {"email": email, "kind": "oauth_login", "name": address.split("@", maxsplit=1)[0], "token": "t"}
