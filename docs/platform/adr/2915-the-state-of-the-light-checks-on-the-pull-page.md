@@ -57,6 +57,9 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
    GitHub deletes no commit status, so a head that has an entry when its task works on it again keeps one, with true words ("not started: ...") until the next push.
    A head without the entry is neither merged early nor held: no gate, no merge path and no rule reads the entry (decision 6), and a required light check without a run stays missing by itself.
    Review 1 still comes before every light check, except for a pull request no task leads (above).
+   Amended on 2026-12-28 (#3780): while the hub refuses a row of the test runs the pull request ignores ([ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)), the entry names the first row, its reason and how many more there are behind its own words, for example "the start is due; ignore_own_task: hub/tasks".
+   Such a head gets an entry at once, also before Review 1 and where GitHub lists its runs itself, because no check on the page is red for it and yet nothing merges it.
+   The state stays the one of the light checks alone.
 4. It belongs to exactly its commit, so a push starts again without an entry.
    No result of the checks is ever carried over; where the hub carries Review 1 to a later head (ADR-1525) the entry says so, and that head still needs its own run.
 5. The runs come from the hub's mirror of GitHub's deliveries (ADR-2032), so a run a person starts by hand shows in the same entry, and nothing polls GitHub.
