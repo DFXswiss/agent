@@ -21,5 +21,6 @@ Spec: `docs/platform/runner-host-inventory.md` (package ML-18), `docs/platform/s
 - **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-3488.json`, kind `rule`, as for `run.placed` in [ADR-1776.md](ADR-1776.md)).
   A raise of the kind `vm` is for an order about a VM an older runner would carry out wrongly (ADR-1932).
   Here there is none: the hub gives a placement only to a device that announced the token, and takes a start for placing only from such a device.
+  This holds for the raise of the stop that keeps the disk as well (`runner_raises/PR-3469.json`, kind `vm`): only a device that announced the token gets such an order.
   A raised minimum would instead take all work from every older device, which today's path serves correctly.
 - A target whose end of the stream the hub refuses `busy` opens it again every 2 s for as long as the source's end waits for it (60 s), where the source heard `unpaired` before and began a new stream.

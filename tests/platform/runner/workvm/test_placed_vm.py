@@ -1055,6 +1055,42 @@ def test_a_start_of_a_vm_nobody_waits_for_ends_with_its_placement(
     world.run(body)
 
 
+def test_a_stop_ends_a_start_of_the_vm_nobody_waits_for_and_keeps_its_disk(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start is cancelled and put back before the stop looks at the VM; the next resume starts the same disk."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.reconciled = True
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        with held_boot(monkeypatch) as (begun, go):
+            await given_up(world, target, shell, monkeypatch)
+            await until(begun.is_set)
+            boot = target.boots[vm.id]
+            reports.script["alive"] = ["stopped"]
+            await until(lambda: boot.cancelling() > 0)
+            go.set()
+            await over(target)
+        await shell.close()
+        assert boot.cancelled()
+        assert (target.boots, target.kept, vm.id in vms.placed_processes) == ({}, {PLACEMENT}, False)
+        assert list(world.instances.values()) == ["Stopped"]
+        assert [(found.id, found.state) for found in await records.live(vms.deps.db)] == [(vm.id, "stopped")]
+
+        again = {"kept_until": "2026-12-28T12:00:00.000Z", "resumed_at": "2026-12-27T12:00:00.001Z"}
+        target.follow([{**order(), **again}])
+        await until(lambda: reports.life().count(("started", None)) == 2)
+        assert [found.id for found in await records.live(vms.deps.db, "running")] == [vm.id]
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
 def test_a_vm_whose_deletion_failed_goes_at_the_next_pass(world: World) -> None:
     """The hub hears the end all the same, once, and the log names only the type of the error."""
 
