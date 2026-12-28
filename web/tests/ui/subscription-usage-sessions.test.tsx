@@ -17,7 +17,7 @@ import {
   SubscriptionUsageSessionsScreen,
 } from '../../src/ui/screens/subscriptions/SubscriptionUsageScreen';
 import { titlesOf } from '../../src/ui/subscriptions/UsagePeople';
-import { credWorld, type CredWorld } from '../core/credentials/world';
+import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { taskRow } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -83,7 +83,12 @@ const title = (t: CredWorld, task: string, text: string, seq: number): EventEntr
 async function world(people: (t: CredWorld) => unknown[], at = `/subscriptions/usage/${SUB}`): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
-  t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
+  const record = await storedRecord(t, 'claude_subscription', SUBSCRIPTION, { id: SUB });
+  t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
+  const stored = iso(NOW);
+  const times = { created_at: stored, updated_at: stored };
+  const own = { id: SUB, owner_id: t.me.id, primary: false, version: 1, epoch: 1, ...times };
+  t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [{ ...own, reading: null }] }));
   const rows = [
     taskRow(t, { task_id: TASK, title_event_id: 'title-1' }) as TaskRow,
     taskRow(t, { task_id: UNVERIFIED, title_event_id: 'tev' }) as TaskRow,
@@ -177,12 +182,10 @@ describe('the sessions of every person', () => {
     expect(all).toHaveAttribute('href', `/subscriptions/usage/${SUB}/people/${t.me.id}`);
     expect(row(S1)).toHaveAttribute('data-user', t.me.id);
     expect(within(row(S1)).getByTestId('subusage.session.task.text')).toHaveTextContent(/^Quota study$/);
-    // the session's ID is behind the copy control, never on the page; the one ID the page shows is the subscription's
-    // own, in the sentence that stands for its missing address (ADR-1892 section 6c)
+    // the session's ID is behind the copy control, never on the page, which names the subscription by its
+    // address
     expect(within(row(S1)).getByRole('button', { name: 'Copy the ID of Quota study' })).toBeInTheDocument();
-    const text = screen.getByRole('main').textContent!;
-    expect(text).toContain(`Subscription ${SUB} is no longer in your list`);
-    expect(text.replaceAll(SUB, '')).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+    await waitFor(() => expect(screen.getByRole('main').textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/));
     expect(row(S1)).not.toHaveTextContent(S1.slice(0, 8));
     expect(within(row(S1)).getByTestId('subusage.session.tokens')).toHaveTextContent(
       'Input 6K · Output 0 · Cache read 0 · Cache write 0 · Tokens in total 6K · requests 4',

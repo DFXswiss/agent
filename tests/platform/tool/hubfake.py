@@ -178,6 +178,8 @@ class HubFake:
     features: Json | None = {"work_management": True}  # noqa: RUF012 - a test sets its own on the instance
     """`features` of `GET /v1/config` (ADR-906 section 11: the switches of the hub's environment; a local hub has work
     management on); None: a hub from before the switches, whose answer names none."""
+    address_rule = True
+    """Whether the hub knows the rule of the address (ADR-1892 section 6e); an older one does not."""
 
     def __init__(self) -> None:
         self.hub_key = Ed25519PrivateKey.generate()
@@ -196,6 +198,8 @@ class HubFake:
         """`account_ref`s that are subscriptions of an organization of every user (HOT-39)."""
         self.account_refs: dict[tuple[str, str], str | None] = {}
         """The `account_ref` the last write of a record named (HOT-39)."""
+        self.addresses: dict[tuple[str, str], Json] = {}
+        """The sealed addresses the last write of a subscription's record brought (`address`, `addresses`)."""
         self.invites: dict[str, Json] = {}
         self.devices: dict[str, list[Any]] = {}
         self.candidates: dict[str, list[Any]] = {}
@@ -818,10 +822,17 @@ class HubFake:
         header = verify_credential(record, user.identity.sig_public())
         stored = self.credentials.get((user.id, kind))
         current = 0 if stored is None else stored["version"]
-        if header["owner"] != user.id or header["kind"] != kind or header["epoch"] != user.cred_epoch:
+        named = (header["owner"], header["kind"], header["epoch"], header["version"])
+        if named != (user.id, kind, user.cred_epoch, body["expected_version"] + 1):
             return 400, {"error": "request_invalid"}
-        if header["version"] != body["expected_version"] + 1:
-            return 400, {"error": "request_invalid"}
+        words_only = body.get("same_login") is True or not self.address_rule
+        if kind in ("claude_subscription", "openai_subscription") and ("address" in body or not words_only):
+            # no subscription is stored without its address (ADR-1892 section 6e), under the epoch of the record; a
+            # version that changes the owner's words alone keeps the stored one
+            if (body.get("address") or {}).get("epoch") != header["epoch"]:
+                detail = {"pointers": ["/address"], "reason": "address_required"}
+                return 400, {"error": "request_invalid", "detail": detail}
+            self.addresses[(user.id, kind)] = {"address": body["address"], "addresses": body.get("addresses", [])}
         if body["expected_version"] != current:
             return 409, {"error": "version_conflict", "detail": {"expected": current}}
         if stored is not None and stored["record"]["header"]["id"] != header["id"]:

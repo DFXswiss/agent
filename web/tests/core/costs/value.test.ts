@@ -146,6 +146,19 @@ describe('the shared fixtures of the contract', () => {
     expect(found.series.subscription).toEqual([0, 0, 0, 0, 10_000_000, 10_000_000, 20_000_000, 20_000_000]);
   });
 
+  it('reads the sealed address of each subscription, and null of a malformed one', () => {
+    const sent = json('fixtures/api/org-costs-value.response/valid/subscription-addresses.json');
+    const wire = sent.subscriptions as { address: { sealed: { org_id: string; epoch: number; sealed: string } } }[];
+    expect(parseValue(sent).subscriptions!.map((row) => row.address)).toEqual(
+      wire.map(({ address: { sealed } }) => ({ orgId: sealed.org_id, epoch: sealed.epoch, sealed: sealed.sealed })),
+    );
+    expect(parseValue(admin()).subscriptions!.map((row) => row.address)).toEqual([null, null]);
+    // a malformed address leaves the row and its figures
+    const [first] = admin().subscriptions as object[];
+    const found = parseValue(admin({ subscriptions: [{ ...first, address: { sealed: null } }] }));
+    expect(found.subscriptions!.map((row) => row.address)).toEqual([null]);
+  });
+
   it('reads the plans offered for each record, the first provider without the field, an unknown plan left out', () => {
     const both = json('fixtures/api/org-costs-value.response/valid/both-programs.json');
     const listed = both.subscriptions as { offered_tiers: string[] }[];
@@ -371,8 +384,23 @@ describe('the stored settings', () => {
     expect(found).toEqual({
       prices: { max_20x: 200_000_000, team_premium: null },
       tiers: { '01a26000-0000-7000-8000-00000000000a': 'max_20x', b: null },
+      // these rows name no address
+      addresses: { '01a26000-0000-7000-8000-00000000000a': null, b: null },
     });
   });
+
+  it.each(['org-costs-value-settings.response', 'org-costs-value-settings-put.response'])(
+    'names the address of each assigned subscription as %s sends it',
+    (answer) => {
+      const id = '01a26000-0000-7000-8000-00000000000a';
+      const body = json(`fixtures/api/${answer}/valid/assignment-address.json`);
+      const [row] = body.assignments as [{ address: { sealed: { org_id: string; epoch: number; sealed: string } } }];
+      const { org_id: orgId, epoch, sealed } = row.address.sealed;
+      expect(parseStoredSettings(body).addresses).toEqual({ [id]: { orgId, epoch, sealed } });
+      const malformed = { ...row, address: { sealed: null } };
+      expect(parseStoredSettings({ ...body, assignments: [malformed] }).addresses).toEqual({ [id]: null });
+    },
+  );
 
   it('is unavailable without its lists', () => {
     expect(() => parseStoredSettings({ prices: [] })).toThrow(HubError);
@@ -385,7 +413,7 @@ describe('the stored settings', () => {
     const request = vi.fn(async () => json('fixtures/api/org-costs-value-settings.response/valid/empty.json'));
     const found = await readStoredSettings({ client: { request } } as never, ORG);
     expect(request).toHaveBeenCalledWith('GET', `/v1/orgs/${ORG}/costs/value/settings`);
-    expect(found).toEqual({ prices: {}, tiers: {} });
+    expect(found).toEqual({ prices: {}, tiers: {}, addresses: {} });
   });
 });
 

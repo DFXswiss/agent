@@ -10,7 +10,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 import { selectSubscriptionSignal } from '../../core/store/slices/notifications';
-import { type AddressOutcome, type OpenedRecord, reloadAfter } from '../../core/subscriptions/addresses';
 import {
   listedRows,
   figuresLate,
@@ -20,7 +19,6 @@ import {
   ownNeeds,
   type SubscriptionList,
   type SubscriptionRow,
-  syncOwnAddresses,
   withNeeds,
 } from '../../core/subscriptions/subscriptions';
 import {
@@ -44,8 +42,6 @@ export interface SubscriptionsState {
   readonly late: boolean;
   readonly error: string | null;
   readonly reload: () => void;
-  /** What became of the members' addresses the newest load wrote (`syncOwnAddresses`), shown with `AddressOutcomes`. */
-  readonly addresses: readonly AddressOutcome[];
 }
 
 /** The newest list with the rows shown: its own once its records are opened, until then those of before. */
@@ -62,7 +58,6 @@ export function useSubscriptions(holds = false): SubscriptionsState {
   const { app } = useAppEnv();
   // the newest list read (a new object with every read) and the rows shown
   const { read: held, at, begin } = useRead<LoadedList>(true);
-  const [addresses, setAddresses] = useState<readonly AddressOutcome[]>([]);
   const [round, setRound] = useState(0);
   const reload = useCallback(() => setRound((value) => value + 1), []);
   const signal = useStore(selectSubscriptionSignal, app.store);
@@ -95,26 +90,11 @@ export function useSubscriptions(holds = false): SubscriptionsState {
     if (list === null || hold) return;
     let live = true;
     const run = at(valued);
-    // the version in the verified header and the signature of every record this load opened whose body passes its
-    // contract: the record its address writes name
-    const versions = new Map<string, OpenedRecord>();
     // what an older hub names in its figures alone is asked for beside the records and added once both are there
     const needs = ownNeeds(app.tasks, list, () => live);
-    openSubscriptions(app.tasks, list, versions).then(
+    openSubscriptions(app.tasks, list).then(
       (found) => {
         if (!live) return;
-        // the addresses of the opened records for the members who may only use them (`syncOwnAddresses`, ADR-1892
-        // section 6c): written in the background, only while this load is still the newest of the page; a write the
-        // hub refused as stale (a login stored a newer version meanwhile) loads the page again, every other record that
-        // was not stored is shown with why and its step (`AddressOutcomes`)
-        void syncOwnAddresses(app.tasks, list, found, versions, () => live).then(
-          (outcomes) => {
-            if (!live) return;
-            setAddresses(outcomes);
-            if (reloadAfter(outcomes)) reload();
-          },
-          () => undefined,
-        );
         run.answer((shown) => ({ list, rows: keptNeeds(found, shown?.rows ?? []) }));
         void needs.then((known) => {
           if (!live || known.size === 0) return;
@@ -126,8 +106,8 @@ export function useSubscriptions(holds = false): SubscriptionsState {
     return () => {
       live = false;
     };
-  }, [app, list, valued, hold, reload, at]);
-  return { rows: held.value?.rows ?? null, late, error: held.error, reload, addresses };
+  }, [app, list, valued, hold, at]);
+  return { rows: held.value?.rows ?? null, late, error: held.error, reload };
 }
 
 export interface SummaryState {

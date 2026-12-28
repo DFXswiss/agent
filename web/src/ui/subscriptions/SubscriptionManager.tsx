@@ -7,8 +7,8 @@
 // record says (never logged in, not verifiable) the hub does not know, so the line below the list says that the full
 // list is ordered by the status. "Show all {n}" leads to it, `/subscriptions/manage/all` (`SubscriptionManagerAll`:
 // search, order, filters by provider, use and state), which reads every one. The list
-// is the one of `loadOwnManaged`, read again after every change; the rows stay while it is read, so an open dialog and
-// its outcome stay visible. A card with an open form keeps its place among the shown rows until the form is closed,
+// is the one of `loadOwnManaged`, read again after every change and, after a login, until the new subscription is listed
+// (`useAdded`); the rows stay while it is read, so an open dialog and its outcome stay visible. A card with an open form keeps its place among the shown rows until the form is closed,
 // whichever rows come before it now (`useShortList`), and in the full list also when it no longer passes the search or a
 // filter or its place is outside the rows shown (`useFullList`). Each row is shown as soon as it is read; while the
 // list is read, at first and again, and when it could not be read, the page states no number of it. ADR-1882 as amended
@@ -21,7 +21,7 @@ import { type OpenForms, PROGRAMS } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { attention, MANAGE_STATUSES, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
 import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
-import { providerName } from '../../core/subscriptions/subscriptions';
+import { byTitle, providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
@@ -33,6 +33,7 @@ import { AddSeveral } from './AddSeveral';
 import { AddSubscription } from './AddSubscription';
 import { useParallel } from './fields';
 import {
+  AddedNote,
   compactRow,
   type Loaded,
   LoadState,
@@ -42,6 +43,7 @@ import {
   managedText,
   MoreLine,
   sameManaged,
+  useAdded,
   useFullList,
   useLoaded,
   useOpenForms,
@@ -84,18 +86,22 @@ export function SubscriptionManager() {
   const { state, reload, ended } = useManaged(true, forms.now);
   const [adding, setAdding] = useState<'none' | 'one' | 'several'>('none');
   const parallel = useParallel();
-  const added = useCallback(() => {
-    setAdding('none');
-    reload();
-  }, [reload]);
+  const own = state.found;
+  const items = own?.items;
+  const { waiting, expect } = useAdded(state, items ?? null, reload);
+  const added = useCallback(
+    (ids: readonly string[]) => {
+      setAdding('none');
+      expect(ids);
+    },
+    [expect],
+  );
   const [round, setRound] = useState(0);
   // a move changes the own list and the organization's
   const moved = useCallback(() => {
     reload();
     setRound((value) => value + 1);
   }, [reload]);
-  const own = state.found;
-  const items = own?.items;
   const room = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
   const { count: listed, shown, limit } = useShortList(items, forms, room, reload, moved);
   const whole = state.kind === 'ready' && state.found.whole;
@@ -104,7 +110,7 @@ export function SubscriptionManager() {
   // does what they leave
   const left = ended ? Math.max(0, room - listed) : 0;
   const total = own?.numbers?.total ?? null;
-  const waiting = own?.numbers?.waiting ?? null;
+  const asking = own?.numbers?.waiting ?? null;
   // no number of a list some of which is not read
   const count = (value: number | null) => (whole && value !== null ? formatNumber(value, locale) : '–');
   const figures: Figure[] = [
@@ -112,15 +118,15 @@ export function SubscriptionManager() {
     {
       id: 'waiting',
       label: t('subscription-login.figure.waiting'),
-      value: count(waiting),
-      ...(whole && waiting !== null && waiting > 0 && { tone: 'bad' as const }),
+      value: count(asking),
+      ...(whole && asking !== null && asking > 0 && { tone: 'bad' as const }),
     },
   ];
   const more = total !== null && total > limit;
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid="submanage.manager">
       {adding === 'one' && <AddSubscription onAdded={added} onClose={() => setAdding('none')} />}
-      {adding === 'several' && <AddSeveral onAdded={reload} onClose={() => setAdding('none')} />}
+      {adding === 'several' && <AddSeveral onAdded={expect} onClose={() => setAdding('none')} />}
       {adding === 'none' && (
         <div className="flex flex-wrap gap-2">
           <button type="button" className={PRIMARY} onClick={() => setAdding('one')} data-testid="submanage.add">
@@ -138,8 +144,11 @@ export function SubscriptionManager() {
           )}
         </div>
       )}
+      <AddedNote waiting={waiting} testId="submanage" />
       <LoadState state={state} reload={reload} part={own} rows={listed} />
-      {whole && listed === 0 && <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>}
+      {whole && listed === 0 && waiting.length === 0 && (
+        <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>
+      )}
       {listed > 0 && (
         <Overview
           figures={figures}
@@ -208,7 +217,8 @@ function OwnAll() {
       {
         id: 'name',
         label: t('subscription-login.sort.name'),
-        compare: (a, b) => (a.item.name ?? '').localeCompare(b.item.name ?? '', locale),
+        // titled by the address, as the rows are
+        compare: (a, b) => byTitle(a.item, b.item, locale),
       },
       // the order the list is read in: the most room of the week first
       { id: 'room', label: t('subscription-login.sort.room'), compare: () => 0 },
@@ -307,7 +317,7 @@ function OrgAllList({ org }: { readonly org: string }) {
         id: 'name',
         label: t('subscription-login.sort.name'),
         // titled by the address, as the rows are
-        compare: (a, b) => (a.item.email ?? a.item.name ?? '').localeCompare(b.item.email ?? b.item.name ?? '', locale),
+        compare: (a, b) => byTitle(a.item, b.item, locale),
       },
     ],
     [t, locale],

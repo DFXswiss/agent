@@ -74,7 +74,7 @@ from agent_hub.scheduler import load as scheduler_load
 from agent_hub.scheduler import occupancy as scheduler_occupancy
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
-from tests.platform.hub import io_figures, statement_budget
+from tests.platform.hub import io_figures, statement_budget, subscription_addresses
 from tests.platform.hub.contract_checks import held
 from tests.platform.hub.scheduler_hold import SCHEDULER_HELD
 from tests.platform.hub.seeding import storing
@@ -656,9 +656,18 @@ def switches() -> Switches | None:
 
 
 @pytest.fixture
-def hub_config(migrated_db: HubDatabase, switches: Switches | None) -> HubConfig:
+def scene_db(migrated_db: HubDatabase) -> HubDatabase:
+    """The migrated test database that completes the addresses of the subscriptions a test writes itself
+    (`subscription_addresses`); every `hub_config` is built on it, also one a suite defines itself."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as connection:
+        connection.execute(subscription_addresses.FIXTURES)  # one round trip
+    return migrated_db
+
+
+@pytest.fixture
+def hub_config(scene_db: HubDatabase, switches: Switches | None) -> HubConfig:
     """The hub configuration for the migrated test database."""
-    config = load_config(hub_environ(migrated_db))
+    config = load_config(hub_environ(scene_db))
     return config if switches is None else dataclasses.replace(config, features=switches)
 
 
@@ -988,6 +997,8 @@ class SignedClient:
     def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         if self.auth is not None:
             kwargs.setdefault("auth", self.auth)
+        if "json" in kwargs and (kwargs.get("extensions") or {}).get("addressed", True):
+            kwargs["json"] = subscription_addresses.addressed(method, url, kwargs["json"])
         response: httpx.Response = self.base.request(method, url, **kwargs)
         if method != "GET" or (kwargs.get("extensions") or {}).get("one_answer"):
             return response

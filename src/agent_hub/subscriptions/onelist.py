@@ -2,8 +2,9 @@
 /v1/orgs/{org}/subscriptions?list=one` and `GET /v1/me/subscriptions/summary?list=one`.
 
 `subscriptions` holds every subscription record of the owner, a person or an organization, newest change first (then ID
-descending), and every row has the same fields (`row_of`): what `store.rows_for` names - ID, provider, owner, version,
-epoch, times, `primary`, reading, state, `fable_state`, `duplicate`, need - and `kind`, `use` and `limits`. A value the
+descending), whose first measurement has an outcome and whose address is stored (ADR-1892 sections 6d and 6e), and every
+row has the same fields (`row_of`): what `store.rows_for` names - ID, provider, owner, version, epoch, times, `primary`,
+reading, `failure`, state, `fable_state`, `duplicate`, need - and `kind`, `use` and `limits`. A value the
 provider cannot have, or the hub cannot judge for it, is null in the same field, never a missing field: `fable_state`
 (only the first provider has a week of its own per model). `duplicate` is judged for both (the hub keeps the account of
 the logins of either provider, `agent_hub.subscriptions.accounts`).
@@ -15,7 +16,8 @@ the rows are read once; the one list adds the mirror of the uses (`_USES`), one 
 A page of it (`paged`, contracts/changes/LISTS-SUBSCRIPTIONS.md) holds at most as many rows as asked for, in the same
 order or in one the hub judges (`agent_hub.subscriptions.choice`), with the exact number of all.
 
-An organization's sealed records come in one array for both kinds (`sealed`), made of the records read already.
+An organization's sealed records come in one array for both kinds (`sealed`), made of the records read already,
+also of those that have no row yet: a rotation seals every record again.
 """
 
 from __future__ import annotations
@@ -165,7 +167,8 @@ def paged(
     """One page of the one list of `held`, newest change first or as `asked` orders it: with `limit` alone
     `subscriptions_total`, with `part` `next_before` and `total`. Only the rows of the page are read, unless the request
     filters or orders by what the hub judges, which needs every row once; in an order over all of them the answer also
-    says how many wait for a person (`waiting_total`: a need with a blocker, the first ones of `sort=attention`)."""
+    says how many wait for a person (`waiting_total`: a need with a blocker, the first ones of `sort=attention`).
+    `held` are listed records (`store.listed`): a page is cut from them and counts them alone."""
     waiting: dict[str, int] = {}
     if asked.judges:
         judged = asked.chosen(held, rows_of)

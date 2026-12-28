@@ -3,7 +3,8 @@
 (`further.FurtherPoller`, KOR-69), the renewal of the second agent program's subscription logins of the same owners
 (`program_renewal.ProgramRenewer`, owner decision of 2026-12-14) and the quota windows of those logins
 (`program_quota.ProgramQuotaPoller`, for the same owners by the same election) and the spend of the platform key
-(`openrouter.SpendPoller`). Each poller keeps its own 900 s schedule per owner or key; a tick only checks what is due.
+(`openrouter.SpendPoller`). At its start the round writes the addresses that are due (`addresses.AddressWriter`). Each
+poller keeps its own 900 s schedule per owner or key; a tick only checks what is due.
 After a `429` of the provider on a subscription access the read of that access is brought forward and one round runs
 at once (`after_limit`, `Round`): measurement only - the hub keeps the limits (ADR-818 sections 6 and 10). After a
 login of a subscription one round runs at once as well (`after_login`).
@@ -20,8 +21,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.model.gateways import running_service
-from agent_runner.quota import after_limit, program_quota, program_renewal
-from agent_runner.quota.further import FurtherPoller
+from agent_runner.quota import addresses, after_limit, program_quota, program_renewal
+from agent_runner.quota.further import FurtherPoller, owners
 from agent_runner.quota.openrouter import spend_poller
 from agent_runner.quota.reader import QuotaOptions, client_of
 from agent_runner.quota.subscription import SubscriptionPoller
@@ -67,6 +68,9 @@ async def tick(context: Any, subscriptions: SubscriptionPoller, wall: Any) -> No
     service = running_service(context)
     desired = None if service is None else service.env.desired
     after_limit.recheck(context, wall())  # the reads after a `429` the usage endpoint did not answer yet
+    writing = addresses.writer(context)  # first: a new record has its address when its reading makes it listed
+    writing.client, writing.usage_url = subscriptions.client, getattr(subscriptions, "url", "")
+    await writing.tick(desired, owners(desired), wall())
     await subscriptions.tick(desired, wall())
     further = getattr(context, FURTHER, None)
     if not isinstance(further, FurtherPoller):

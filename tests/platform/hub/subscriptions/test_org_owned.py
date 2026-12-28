@@ -37,6 +37,7 @@ from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.walking import refused, walk
 
 KIND = "claude_subscription"
@@ -137,6 +138,7 @@ def test_a_second_admin_reads_the_mailbox_and_logs_the_subscription_in_again(des
         answer = reader.browser.get(f"/v1/subscriptions/{record_id}").json()
         assert (answer["owner_id"], answer["primary"]) == (studio.org, False)
         assert _opened(studio, reader, answer, admin)["mailbox"] == MAILBOX
+        seen(studio.hub)
         listed = reader.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
         assert [row["id"] for row in listed["subscriptions"]] == [record_id]
         assert listed["rotation_due"] is False
@@ -468,6 +470,7 @@ def test_switched_off_the_elected_device_still_writes_its_renewal(desk: Any) -> 
         b64u_decode(record["ct"]),
         b64u_decode(record["sig"]),
     )
+    seen(studio.hub)
     _online(studio, device)
     key = studio.org_key(1)
     renewed = studio.desk.record(
@@ -611,7 +614,7 @@ def test_an_admins_request_stays_with_a_device_of_the_organizations_key(desk: An
         assert requests_store.active_for_device(connection, UUID(device.id), studio.hub.clock(), root) == []
 
 
-LOGIN_FEATURES = ["github.ways", "subscriptions", "subscriptions.parallel"]
+LOGIN_FEATURES = ["github.ways", "subscriptions", "subscriptions.addresses", "subscriptions.parallel"]
 
 
 def _login_devices(caller: Actor, org: str, purpose: str = "subscription_login") -> Json:
@@ -698,6 +701,7 @@ def _quota(studio: Studio, device: Actor, record_id: str, need: Json | None, seq
 def _waiting(studio: Studio, admin: Actor) -> tuple[list[str], int, int]:
     """What waits for an admin: the organization's list (`owner_requests`), the tile's count of the admin and the
     count of the subscription health check of the organization (`scope_waiting`)."""
+    seen(studio.hub)
     listed = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
     counted = admin.browser.get("/v1/me/attention/summary").json()
     tile = counted["subscription_requests"]
@@ -739,6 +743,7 @@ def test_the_health_check_counts_the_organizations_own_waiting_subscription(
             since,
             studio.scene.device.id,
         )
+    seen(studio.hub)
     listed = studio.scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
     assert listed["owner_requests"]["subscriptions"] == [record_id]
     with studio.hub.pool.connection() as connection:
@@ -823,6 +828,7 @@ def test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_m
     asking, tile, health = _waiting(studio, admitted)
     assert sorted(asking) == sorted([record_id, without])
     assert (tile, health) == (2, 2)
+    seen(studio.hub)
     rows = {
         row["id"]: row for row in admitted.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["subscriptions"]
     }
@@ -1106,6 +1112,7 @@ def test_a_holder_that_reads_no_more_makes_the_rotation_due(desk: Any) -> None:
         studio.org,
         scene.admin.id,
     )
+    seen(studio.hub)
     listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
     assert listed["rotation_due"] is True
     record = studio.desk.record(
@@ -1142,6 +1149,7 @@ def test_a_transfer_never_takes_the_new_owner_beyond_its_bound(desk: Any) -> Non
                 " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
                 (uuid7(), studio.org, KIND, b"x" * 28, b"s" * 64, now, now),
             )
+    seen(studio.hub)
     url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
     refused = admin.browser.put(url, json={"record": _org_record(studio, record_id, 2, admin), "expected_version": 1})
     assert refused.json() == {"error": "size_exceeded", "detail": {"reason": "first_program_full"}}
@@ -1178,6 +1186,7 @@ def test_the_subscriptions_of_an_organization_are_read_by_pages(desk: Any) -> No
     _first_key(studio)
     for _ in range(3):
         _created(studio)
+    seen(studio.hub)
     whole = reader.get(path).json()
     listed = whole["subscriptions"]
     assert (len(listed), "subscriptions_total" in whole) == (3, False)
@@ -1201,6 +1210,7 @@ def test_the_subscriptions_of_an_organization_are_chosen_and_ordered(desk: Any) 
     _first_key(studio)
     for _ in range(4):
         _created(studio)
+    seen(studio.hub)
     made = [str(row["id"]) for row in reader.get(path).json()["subscriptions"]]  # newest change first
     newest, late, idle, early = made
     now = studio.hub.clock()

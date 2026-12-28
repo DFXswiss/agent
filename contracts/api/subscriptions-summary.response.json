@@ -347,6 +347,17 @@
         "unreadable": {
           "type": "boolean"
         },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "objects.json#/$defs/subscription_failure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1892 section 6d: why the newest measurement of the subscription gave no reading: always set without a reading, beside a reading when a measurement after it failed, else null; absent from an older hub"
+        },
         "state": {
           "anyOf": [
             {
@@ -439,6 +450,7 @@
         "measured_at",
         "by_file",
         "unreadable",
+        "failure",
         "state",
         "release",
         "figure",
@@ -455,7 +467,7 @@
           "type": "integer",
           "minimum": 0
         },
-        "unmeasured": {
+        "failed": {
           "type": "integer",
           "minimum": 0
         },
@@ -470,7 +482,7 @@
       },
       "required": [
         "unverifiable",
-        "unmeasured",
+        "failed",
         "unreadable",
         "no-figure"
       ],
@@ -987,7 +999,7 @@
               "type": "string",
               "enum": [
                 "unverifiable",
-                "unmeasured",
+                "failed",
                 "unreadable",
                 "no-figure"
               ]

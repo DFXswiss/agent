@@ -20,12 +20,14 @@ import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
 import { AddOrgSubscription } from './AddOrgSubscription';
 import {
+  AddedNote,
   compactRow,
   type Loaded,
   LoadState,
   managedKey,
   ManagedRow,
   MoreLine,
+  useAdded,
   useLoaded,
   useOpenForms,
   useShortList,
@@ -96,11 +98,12 @@ function OrgList({
   const { state, reload } = useOrgManaged(org, true, round, forms.now);
   const [adding, setAdding] = useState(false);
   const { found } = state;
+  const { waiting, expect } = useAdded(state, found?.items ?? null, reload);
   const { count, shown, limit } = useShortList(found?.items, forms, room, reload, onMoved);
   // the hub's numbers of all; none of a list that is being read or could not be read, as for the own one
   const whole = state.kind === 'ready';
   const total = found?.numbers?.total ?? null;
-  const waiting = whole ? (found?.numbers?.waiting ?? null) : null;
+  const asking = whole ? (found?.numbers?.waiting ?? null) : null;
   const more = total !== null && total > limit;
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="orgmanage.org" data-org={org}>
@@ -118,16 +121,19 @@ function OrgList({
       {found !== null && adding && (
         <AddOrgSubscription
           org={org}
-          onAdded={() => {
+          onAdded={(ids) => {
             setAdding(false);
-            reload();
+            expect(ids);
           }}
           onClose={() => setAdding(false)}
         />
       )}
       {found !== null && found.rotationDue && <RotationDue org={org} />}
+      <AddedNote waiting={waiting} testId="orgmanage" />
       <LoadState state={state} reload={reload} testId="orgmanage" rows={count} />
-      {whole && count === 0 && <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>}
+      {whole && count === 0 && waiting.length === 0 && (
+        <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>
+      )}
       {count > 0 && (
         <Overview total={whole ? total : null} more={more} limit={limit} allTo={allTo} testId="orgmanage.overview">
           {limit > 0 && (
@@ -140,7 +146,7 @@ function OrgList({
               testId="orgmanage.list"
             />
           )}
-          {more && <MoreLine waiting={waiting} testId="orgmanage.order" />}
+          {more && <MoreLine waiting={asking} testId="orgmanage.order" />}
         </Overview>
       )}
     </div>

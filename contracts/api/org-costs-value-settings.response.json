@@ -94,6 +94,10 @@
               }
             ],
             "description": "org_id when the organization itself holds the record (the clients name the organization), the record's owner while the owner is an active member of the organization (the clients name the member from the member list), for a record of either kind; null whenever the owner is neither or the record no longer exists"
+          },
+          "address": {
+            "$ref": "objects.json#/$defs/subscription_address",
+            "description": "ADR-1892 section 6c: the record's address sealed for the members of the organization; absent from an older hub, and for a record that no longer exists"
           }
         },
         "required": [

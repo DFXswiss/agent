@@ -12,7 +12,7 @@ one recipient:
 - `sealed` = the single-shot HPKE seal (04-crypto.md section 1) of the body JSON to the recipient's device `kem`
   (from the verified platform log), `info = P‖"central-secret\0"‖canonical(fields)`; the body is `{secret}` (null:
   the secret was removed) with, for `operator_subscription`, `owner` (the operator's account the pool record belongs
-  to) and optionally `expires_at`;
+  to), `email` (the address of the token's account) and optionally `expires_at`;
 - `sig` = Ed25519 of the platform root over `P‖"central-secret-sig\0"‖canonical({...fields, sealed})`: the operator
   authors every central secret; a recipient and the hub take none the root did not sign.
 
@@ -66,7 +66,7 @@ host or the App's slug)."""
 BODIES = {
     "platform_model_key": frozenset({"secret"}),
     "platform_management_key": frozenset({"secret"}),
-    "operator_subscription": frozenset({"secret", "owner", "expires_at"}),
+    "operator_subscription": frozenset({"secret", "owner", "email", "expires_at"}),
     REGISTRY_TOKEN: frozenset({"secret", "username", "token_host"}),
     GITHUB_APP: frozenset({"secret", "app_id"}),
 }

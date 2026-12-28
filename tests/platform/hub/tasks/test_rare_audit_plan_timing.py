@@ -75,9 +75,10 @@ INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received
 SELECT s.id, n, (ARRAY['requested', 'working', 'idle'])[n], 'prompt', now(), now()
 FROM hub.session s, generate_series(1, 3) n;
 INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,
-  is_primary, record_digest)
+  is_primary, record_digest, address, address_epoch)
 SELECT md5('credential' || g)::uuid, md5('user' || g)::uuid, 'claude_subscription', 1, 1, 'h', '\\x01',
-  decode(repeat('01', 64), 'hex'), now(), now(), true, '\\x01' FROM generate_series(1, %(rows)s) g;
+  decode(repeat('01', 64), 'hex'), now(), now(), true, '\\x01', repeat('A', 496), 1
+FROM generate_series(1, %(rows)s) g;
 INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)
 SELECT md5('wg' || g %% 50)::uuid, 1, md5('tag' || g), 'clean', now(), now() FROM generate_series(1, %(rows)s) g;
 SET session_replication_role = origin

@@ -96,7 +96,7 @@ export interface Options {
 
 /** Names the signed-in person as an admin of `org` in the organization's log (`useOrgView`). */
 export function makeAdmin(store: ReturnType<typeof createStore>, org: string): void {
-  const state = { isAdmin: (id: string) => id === ADA, principals: new Map(), invites: new Map() };
+  const state = { isAdmin: (id: string) => id === ADA, principals: new Map(), invites: new Map(), epoch: () => 1 };
   store.update('orgs', (orgs) => ({
     ...orgs,
     byId: { ...orgs.byId, [org]: { ...orgEntry(orgs, org), log: { state } as never } },

@@ -7,6 +7,8 @@
 // - The landing page reads the first ones alone (`first`): at most ten in the hub's order, what waits for a person
 //   first, with the hub's numbers of all of them. One whose card has an open form (`open`) and which they no longer name
 //   is read again by its ID and stands last. The list page reads every one, most room first.
+// - The hub lists a subscription once its first measurement has an outcome (ADR-1892 section 6d), and one whose record
+//   names no address and for which the hub holds none is in no list (section 6e).
 // - No part is whole before the read has ended, also when the list is read again: the rows shown before stay, but
 //   nobody knows yet whether they still hold. A row whose read failed before loses that failure until its next answer.
 // - What the own login of the second provider needs an older hub says later than the list (`needIn` of `onelist.ts`):

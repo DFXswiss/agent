@@ -47,6 +47,7 @@ function usage(
   return {
     subscriptionId: id,
     ownerId: 'owner',
+    address: null,
     primary: false,
     provider: 'claude',
     own: total !== undefined,
