@@ -7,6 +7,7 @@ only the times, and the end batch on a pull request that is no longer open.
 from __future__ import annotations
 
 import dataclasses
+import re
 import threading
 import time
 from collections.abc import Iterator
@@ -784,12 +785,18 @@ def test_the_reads_and_the_end_of_the_job_are_bounded_by_their_indexes(
         assert [(row[0], row[1]) for row in rows] == [(repo, first + index) for index in range(decide.BATCH)]
         plan = volume._plan(writer, decide._OPEN, (*cursor, decide.BATCH))
         assert "core_pull_open_number" in plan, plan
+        assert "Index Cond: (ROW(repo_id, number) > ROW(" in plan, plan  # from the cursor on, not from the start
+    # the count of the open merge blockers (`pull_record b`) reads the records of the head, not those of older heads
+    of_the_head = re.compile(
+        r"using pull_record_(?:review|head) on pull_record b +\([^)]*\) +"
+        r"Index Cond: \(\(repo_id = p\.repo_id\) AND \(number = p\.number\) AND \(head_sha = p\.head_sha\)"
+    )
     for statement in (decide._ROW_BLOCKERS, decide._ROW_RECORDED_BLOCKERS):
         found = writer.execute(statement, (repo, middle)).fetchone()
         assert found is not None
         assert found[decide.OPEN_BLOCKERS] == 1  # the two records of its head, never those of the older head
         plan = volume._plan(writer, statement, (repo, middle))
-        assert "pull_record_review" in plan or "pull_record_head" in plan, plan
+        assert of_the_head.search(plan) is not None, plan
     plan = volume._plan(writer, decide._END, (now, decide.ENDED_BATCH))
     assert "core_pull_decision_live" in plan, plan
     ended = [writer.execute(decide._END, (now, decide.ENDED_BATCH)).rowcount for _ in range(batches + 1)]
