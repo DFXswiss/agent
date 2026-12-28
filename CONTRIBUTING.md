@@ -651,6 +651,8 @@ The list of the page times, [`docs/platform/measurements/page-times.csv`](docs/p
 `python3 scripts/page_times.py` enters the lines `PAGE-TIME` that the one volume test of a page prints, `--pages` gives a page that enters `HELD` its rows, `--ignore` works as for the response times, and `python3 -I scripts/page_times.py --check` names every row that is due or over its bound.
 A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
+A pull request renews the rows of a page when it adds the page to `HELD` or changes what a held page shows or reads at its visit: it runs that page's one volume test for both projects and enters the lines with `python3 scripts/page_times.py`.
+The light check judges the list whenever a change touches `page-budget.ts` or `page-times.csv` (`python3 scripts/page_times.py --touched`, a guard of `scripts/light_consistency.py`): each row must then be measured within 72 hours and lie within its bound, or be ignored with `--ignore`.
 
 ## Every hub call within 100 ms
 
