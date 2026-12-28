@@ -1593,6 +1593,16 @@ def test_every_generated_script_is_read_to_its_end() -> None:
         assert here("web/src/rule.ts", code, code.count("\n") + 1, {}) == {"kind": 1, "built": 1}, code
 
 
+def test_an_of_before_a_semicolon_in_the_head_of_a_loop_is_a_name() -> None:
+    random = Random(3383)
+    for code in ("for (i < b, a > of / 2 / 3; ;) f(a);", *(kind_generated.dividing(random) for _ in range(200))):
+        reader = TOOL.Reader(code, False)
+        assert (reader.problem, reader.doubted) == ("", []), code
+        assert not [token for token in reader.tokens if token.form == "regex"], code
+    for code in ("for (a as Id<b> of /x;/.exec(a)) f(a);", "for (a as Id<b> of /x/.exec(() => { a; })) f(a);"):
+        assert [token.form for token in TOOL.Reader(code, False).tokens].count("regex") == 1, code
+
+
 def test_what_earlier_versions_of_the_script_found_is_found() -> None:
     """The cases of `kind_generated.json` with every line and shape that one of two earlier versions found there."""
     for case in json.loads((kind_cases.ROOT / "tests/platform/kind_generated.json").read_text())["cases"]:

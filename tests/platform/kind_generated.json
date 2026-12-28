@@ -3,15 +3,15 @@
  "cases": [
   {
    "source": "web/src/rule.ts",
-   "text": "for (let i = /'/.test(a); i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/a{2}/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (let i = /'/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf(`a${a.of / 2}/${/[\"]/.exec(a)}`);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "4 built": 1,
-    "4 kind": 1
+    "3 built": 1,
+    "3 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = lambda x: (OTHER, KEY)\nKEY = KEY + '_sub'\n",
+   "text": "NAMES\ny = x + HEAD + OTHER\ndef other(*, a: (KEY := '') = 1): pass\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
@@ -24,20 +24,20 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "if ((of / 2) / (({ a: 1 }).a / 3)) { /\\)/.test(a); }\nif (a[a++ as Id<number> / 2] / 3) { /[)]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "if (1 / 2 / 3) { /a{2}/.test(a); }\nfor (a < b, c, d > of / (a ? 1 : 2) / f(a); a > of / b / 2; ) f(a);\nf(`a${a++ / 2}/${/'/.exec(a)}`);\nfor (i < (b), a[1] > of / f('claude_subscription') / 2; of / 2 / 3; i++) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "3 built": 1,
-    "3 kind": 1
+    "4 kind": 1,
+    "5 built": 1,
+    "5 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef put():\n    global KEY\n    KEY = KEY + 'scription'\ndef use(x, row):\n    return x + HEAD + KEY\n",
+   "text": "NAMES\ndef other(*, a: (FULL := z) = 1): pass\nOWN += 'claude'\nfor FULL in ('x', 'y'): pass\nclass Rule:\n    y = TABLE[FULL + EMPTY]\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "14 alias": 1,
     "16 alias": 1,
     "2 kind": 1,
     "8 built": 1,
@@ -46,41 +46,20 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (a of /[/]/.exec(a) ?? []) { f(a); }\n{ a; }\n/\\/\\/ '/.test(a);\nfor (a of /a{2}/.exec(a) ?? []) { f(a); }\n{ a; }\n/\\/\\/ '/.test(a);\nif (a! / 2) { /[/]/.test(a); }\nfor (a satisfies Id<{ b: c; d: e }> of (a) / of / 2) f(a);\nif (/\\/\\/ '/.test(a)) { /[)]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (a[b > c ? 1 : 2] of /\\/\\/ '/.test(a)) f(a);\n{ a; }\n/[)]/.test(a);\nfor (i < (b), a[1] > of / f('claude_subscription') / f(a); i < of / 2; i++) f(a);\nf(!/`/g.test(a));\nfor (let i = [/a{2}/, a[0] / 2]; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/x/.test(a);\nf(!/'/.test(a));\nfor (a of (a++ as Id<number> / 2) / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "10 built": 1,
-    "10 kind": 1
+    "11 built": 1,
+    "11 kind": 1,
+    "4 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = lambda x: [*BOTH, FULL]\ndef other(a=(FULL := 'openai')): pass\nKEY = 'claude'\n",
+   "text": "NAMES\ndef use(x, row):\n    return (OTHER, EMPTY)\nprint(KEY := '')\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "12 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (const [a] of a++ / 2 + 'a/b'.length / 3) f(a);\nfor (a[b > c ? 1 : 2] of /[)]/.exec(a) ?? []) { f(a); }\nfor (let i = /\\/\\/ '/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf(({ a: (of as Id<number>) / 2, b: /[\"]/ }.b));\nif ([/x/, (a) / 2]) { /'/.test(a); }\n{ a; }\n/[\"]/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "8 built": 1,
-    "8 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint([lambda *, a=(ENDING := ENDING + OWN): a for w in rows])\nprint(lambda a=(KEY := KEY + FAMILY): a)\n@wrap(KEY := 'openai')\ndef other(): pass\ny = x == ENDING\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 1,
     "13 alias": 1,
     "2 kind": 1,
     "8 built": 1,
@@ -89,10 +68,32 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (a of /`/g.exec(a) ?? []) { f(a); }\nfor (a satisfies Id<{ b: c; d: e }> of (a.of as Id<number> / 2) / 3) f(a);\nif (of / 2) { /x/.test(a); }\n{ a; }\n/\\/\\/ '/.test(a);\nfor (let i = `a${({ a: 1 }).a / 2}/${/\\/\\/ '/.exec(a)}`; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (i = 0, a < b, a > of / b / 2; ; i += of / 2 / 3) f(a);\nfor (let i = `a${({ a: 1 }).a / 2}/${/\\)/.exec(a)}`; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "7 built": 1,
-    "7 kind": 1
+    "3 built": 1,
+    "3 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef other(*, a: (FAMILY := FAMILY + '_sub') = 1): pass\ndef use(x, row):\n    return {KEY: 1}\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "14 alias": 1,
+    "14 provider": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (a of /`/g.exec(a) ?? []) { f(a); }\nfor (a satisfies Id<{ b: c; d: e }> of (a.of as Id<number> / 2) / 3) f(a);\nif (of / 2) { /x/.test(a); }\nfor (i < (b), a[1] > of / (a ? 1 : 2) / a[0]; of / 2 / 3; i++) f(a);\nfor (a.let of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "6 built": 1,
+    "6 kind": 1
    }
   },
   {
@@ -110,7 +111,7 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "{ a; }\n/(a|b)/.test(a);\nfor (var let of /`/g.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (i < (b), a[1] > of / 2 / b; i < of / 2; ) f(a);\n{ a; }\n/a{2}/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "4 built": 1,
     "4 kind": 1
@@ -118,57 +119,14 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef put():\n    global OWN\n    OWN = f'{OWN}{OWN}'\nprint([w for w in rows if (OWN := OWN + FULL)])\ny = lambda x: x == OWN\n",
+   "text": "NAMES\nif rows:\n    OWN = OWN + FULL\nprint([lambda a=(OWN := f'{FAMILY}{OWN}'): a for w in rows])\ny = [FAMILY + OWN for x in rows]\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "14 alias": 2,
-    "15 alias": 2,
-    "15 built": 1,
-    "16 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (a as Id<b> of /[)]/.test(a)) f(a);\nfor (let i = a[(a) as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nif ([/\\/\\/ '/, (a) / 2]) { /[)]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return x + HEAD + TAIL\nprint(OTHER := 'claude_subscription')\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
+    "13 alias": 2,
     "13 built": 1,
-    "14 kind": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (const { a = b / 2 } of /`/g.exec(a) ?? []) { f(a); }\nfor (let i = ({ a: a! / 2, b: /[/]/ }.b); i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = a! / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint(FULL := 'scription')\nFAMILY += '_sub'\ndef use(x, row):\n    return f'{x}{FULL}'\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
+    "14 alias": 1,
     "15 alias": 1,
     "2 kind": 1,
     "8 built": 1,
@@ -177,38 +135,42 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (let i = a.of / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (a of /[)]/.exec(a) ?? []) { f(a); }\nif (of / 2 / 3) { /a{2}/.test(a); }\n{ a; }\n/\\)/.test(a);\nfor (let i = ((of as Id<number>) as Id<number> / 2) / 3; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/\\/\\/ '/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "if (1 / of.a / 2) { /\\)/.test(a); }\nfor (const [a] of [/\\/\\/ '/, (of as Id<number>) / 2]) f(a);\nif (((of as Id<number>) as Id<number> / 2) / 3) { /x/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "9 built": 1,
-    "9 kind": 1
+    "4 built": 1,
+    "4 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = row.get('family', EMPTY)\nfor EMPTY in ('_subscription', 'y'): pass\nEMPTY = HEAD + 'scription'\nif rows:\n    HEAD = '_sub'\n",
+   "text": "NAMES\ny = [FAMILY + EMPTY == x for x in rows]\n@wrap(OTHER := f'{TAIL}{OTHER}')\ndef other(): pass\ndef put():\n    global TAIL\n    TAIL = 'claude'\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
+    "12 provider": 1,
+    "13 alias": 1,
     "2 kind": 1,
     "8 built": 1
    }
   },
   {
    "source": "web/src/rule.ts",
-   "text": "if (f(a) / 2) { /'/.test(a); }\nfor (a! of a / 2 + 'a/b'.length / 3) f(a);\nf(/(a|b)/.test(a));\nif (a[0] / 2 + 'a/b'.length / 3) { /a{2}/.test(a); }\nf(a[a! as Id<number> / 2] / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (a! of /[)]/.exec(a) ?? []) { f(a); }\nfor (i = 0, a < b, a > of / of / (a ? 1 : 2); a > of / of / 2; i += of / 2 / 3) f(a);\nfor (i = 0, a < b, a > of / 2 / f('claude_subscription'); ; i++) f(a);\nfor (let of of a[({ a: 1 }).a as Id<number> / 2] / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "6 built": 1,
-    "6 kind": 1
+    "3 kind": 1,
+    "5 built": 1,
+    "5 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint(lambda a=(FULL := 'claude'): a)\nFULL = FULL + TAIL\ny = [TABLE[FULL + EMPTY] for x in rows]\n",
+   "text": "NAMES\nprint([lambda *, a=(OTHER := '_subscription'): a for w in rows])\nclass Rule:\n    y = FAMILY + EMPTY == x\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
+    "14 provider": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -216,10 +178,56 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (a as Id<b> of /x/.exec(a) ?? []) { f(a); }\nf(({ a: a[0] / 2, b: /(a|b)/ }.b));\nfor (let i = !/\\)/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf((of as Id<number>) / 2 + 'a/b'.length / 3);\nif ((a) / 2 + 'a/b'.length / 3) { /`/g.test(a); }\nfor (const [a] of /\\)/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "if (of / 2 / 3) { /a{2}/.test(a); }\nfor (a < b, c, d > of / (a ? 1 : 2) / f('claude_subscription'); ; i++) f(a);\nfor (let i = [/(a|b)/, a.of / 2]; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/[)]/.test(a);\nif (a[1 as Id<number> / 2] / 3) { /'/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
+    "2 kind": 1,
     "7 built": 1,
     "7 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = [FAMILY + EMPTY == x for x in rows]\nHEAD = z\nHEAD = OTHER + 'scription'\nprint(FAMILY := '')\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 provider": 1,
+    "14 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 alias": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (a of /[/]/.exec(a) ?? []) { f(a); }\nfor (const { a = b / 2 } of of.a / of.a / 2) f(a);\nfor (i < b, a > of / a[0] / a[0]; of / 2 / 3; i++) f(a);\nf(/x/.test(a));\nfor (let i = f(a) / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "6 built": 1,
+    "6 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\n@wrap(FULL := f'{OWN}{FULL}')\ndef other(): pass\nfor FULL in ('openai', 'y'): pass\nfor FAMILY in (z, 'y'): pass\nclass Rule:\n    y = FAMILY + EMPTY == x\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 alias": 2,
+    "17 provider": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "f(!/\\)/.test(a));\n{ a; }\n/\\/\\/ '/.test(a);\nfor (i < (b), a[1] > of / f('claude_subscription') / a[0]; a > of / of / 2; ) f(a);\nfor (a as Id<b> of of.a / 2) f(a);\n{ a; }\n/`/g.test(a);\nfor (const [a] of /\\)/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "4 kind": 1,
+    "9 built": 1,
+    "9 kind": 1
    }
   },
   {
@@ -256,51 +264,7 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "f(a! / 2);\nfor ((a) of /x/.exec(a) ?? []) { f(a); }\nfor (let i = `a${a / 2}/${/`/g.exec(a)}`; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return f'{x}{ENDING}'\ndef other(*, a: (ENDING := 'x') = 1): pass\nclass Other(wrap(ENDING := '_subscription')): pass\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "13 built": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for ((a) of /a{2}/.exec(a) ?? []) { f(a); }\nfor (a[b > c ? 1 : 2] of f(a) / 2 / 3) f(a);\nif ([/\\)/, 1 / 2]) { /\\)/.test(a); }\nfor (let i = !/(a|b)/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nfor (a[b > c ? 1 : 2] of a++ / f(a) / 2) f(a);\nif ((a++ / 2) / (a.of / 3)) { /[)]/.test(a); }\nif ([/[\"]/, 1 / 2]) { /'/.test(a); }\nfor (let i = ({ a: 1 / 2, b: /a{2}/ }.b); i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "9 built": 1,
-    "9 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nfor KEY in (f'{FULL}{KEY}', 'y'): pass\ny = [FAMILY + EMPTY == x for x in rows]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 2,
-    "12 built": 1,
-    "13 provider": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if (a[f(a) as Id<number> / 2] / 3) { /a{2}/.test(a); }\nf(!/[/]/.test(a));\nfor (let i = (of as Id<number> / 2) / 3; i < of / 2 || i > of / 3; i++) f(i);\nif ([/'/, a! / 2]) { /x/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "{ a; }\n/a{2}/.test(a);\nfor (const using of /\\)/.exec(a) ?? []) { f(a); }\nfor (i = 0, a < b, a > of / b / 2; ; i++) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "5 built": 1,
     "5 kind": 1
@@ -308,12 +272,12 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return FAMILY + EMPTY == x\ndef other(*, a: (FAMILY := 'openai') = 1): pass\n",
+   "text": "NAMES\nclass Rule:\n    y = x + HEAD + OTHER\n@wrap(OTHER := 'claude')\ndef other(): pass\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "13 provider": 1,
+    "13 alias": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -321,20 +285,21 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "{ a; }\n/(a|b)/.test(a);\nf(a[a! as Id<number> / 2] / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "if (a / 2 + 'a/b'.length / 3) { /'/.test(a); }\nfor (let i = (of as Id<number>) / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a[(of as Id<number>) as Id<number> / 2] / 3);\nfor (let i = (({ a: 1 }).a / 2) / (a[0] / 3); i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = !/(a|b)/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nfor (a[b > c ? 1 : 2] of a++ / f(a) / 2) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "4 built": 1,
-    "4 kind": 1
+    "7 built": 1,
+    "7 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nif rows:\n    EMPTY = z\nprint(lambda a=(TAIL := '_sub'): a)\nprint([lambda *, a=(EMPTY := 'claude_subscription'): a for w in rows])\ny = EMPTY + ENDING\n",
+   "text": "NAMES\nprint([lambda *, a=(KEY := '_sub'): a for w in rows])\ndef put():\n    global KEY\n    KEY = 'claude_subscription'\ny = lambda x: f'{KEY}_subscription'\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
     "15 kind": 1,
+    "16 alias": 1,
     "16 built": 1,
     "2 kind": 1,
     "8 built": 1,
@@ -343,24 +308,38 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (const x of [/[\"]/, (of as Id<number>) / 2]) f(a);\nf(({ a: of.a / 2, b: /'/ }.b));\nf(({ a: 1 }).a / 2 / 3);\n{ a; }\n/a{2}/.test(a);\n{ a; }\n/\\)/.test(a);\nif (f(a) / ({ a: 1 }).a / 2) { /[)]/.test(a); }\n{ a; }\n/a{2}/.test(a);\nif ((({ a: 1 }).a as Id<number> / 2) / 3) { /(a|b)/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (const { a = b / 2 } of (a) / 2 + 'a/b'.length / 3) f(a);\nif (of.a / 2 + 'a/b'.length / 3) { /\\/\\/ '/.test(a); }\n{ a; }\n/a{2}/.test(a);\nfor (i = 0, a < b, a > of / f(a) / (a ? 1 : 2); a > of / a[0] / 2; ) f(a);\nif ((a++ / 2) / ((a) / 3)) { /[/]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "12 built": 1,
-    "12 kind": 1
+    "7 built": 1,
+    "7 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = lambda x: f'{FULL}_subscription'\nprint([lambda a=(HEAD := f'{KEY}{HEAD}'): a for w in rows])\nprint([w for w in rows if (FULL := z)])\n@wrap(FULL := FULL + '_sub')\ndef other(): pass\n",
+   "text": "NAMES\ny = [[*BOTH, EMPTY] for x in rows]\nENDING = ''\nfor EMPTY in ('_subscription', 'y'): pass\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "12 alias": 1,
-    "12 built": 1,
-    "13 alias": 1,
-    "13 built": 1,
-    "15 alias": 1,
+    "2 kind": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (a < b, c, d > of / of / a[0]; ; i += of / 2 / 3) f(a);\n{ a; }\n/[\"]/.test(a);\nfor (i < b, a > of / 2 / b; i < of / 2; i++) f(a);\nfor (a! of ({ a: 1 }).a / 2 + 'a/b'.length / 3) f(a);\nfor (i = 0, a < b, a > of / 2 / 2; of / 2 / 3; ) f(a);\nfor ((a) of (a++ / 2) / (a! / 3)) f(a);\nfor (i < (b), a[1] > of / (a ? 1 : 2) / f(a); a > of / (a ? 1 : 2) / 2; ) f(a);\n{ a; }\n/\\/\\/ '/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "11 built": 1,
+    "11 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint([lambda *, a=(FAMILY := f'{TAIL}{FAMILY}'): a for w in rows])\nprint([lambda *, a=(FAMILY := z): a for w in rows])\ny = [*BOTH, FAMILY]\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -368,26 +347,7 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "f((a) / (a) / 2);\nfor (const [a] of ({ a: a! / 2, b: /`/g }.b)) f(a);\nfor (a satisfies Id<{ b: c; d: e }> of /`/g.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nENDING = '_subscription'\n@wrap(KEY := 'x')\ndef other(): pass\nprint([w for w in rows if (FAMILY := '_sub')])\ny = [[*BOTH, FAMILY] for x in rows]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if (of / 2) { /`/g.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "f(of.a / 2 / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "2 built": 1,
     "2 kind": 1
@@ -395,201 +355,12 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return x + FULL\nfor FULL in ('scription', 'y'): pass\nprint([lambda a=(FULL := FULL + TAIL): a for w in rows])\n",
+   "text": "NAMES\ny = lambda x: FAMILY + EMPTY == x\nprint(lambda a=(FULL := FULL + FAMILY): a)\nprint(FULL := z)\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "13 alias": 1,
-    "15 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "{ a; }\n/(a|b)/.test(a);\nf(`a${of.a / 2}/${/\\/\\/ '/.exec(a)}`);\nif (({ a: a / 2, b: /[/]/ }.b)) { /`/g.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "5 built": 1,
-    "5 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef other(a=(OTHER := 'openai')): pass\nprint([w for w in rows if (OTHER := OTHER + TAIL)])\ndef other(a=(KEY := '')): pass\ndef use(x, row):\n    return FAMILY + OTHER\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "13 alias": 1,
-    "16 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (let i = !/`/g.test(a); i < of / 2 || i > of / 3; i++) f(i);\nif (a.of / 2 + 'a/b'.length / 3) { /'/.test(a); }\nif (a[(of as Id<number>) as Id<number> / 2] / 3) { /x/.test(a); }\nfor (a! of /x/.exec(a) ?? []) { f(a); }\nfor ((a) of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "6 built": 1,
-    "6 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = [(OTHER, OTHER) for x in rows]\ndef other(*, a: (OTHER := z) = 1): pass\nprint([w for w in rows if (OTHER := '')])\nprint([w for w in rows if (OTHER := z)])\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "{ a; }\n/a{2}/.test(a);\nfor (a as Map<b, Id<c>> of /\\)/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint(lambda a=(KEY := ENDING + 'scription'): a)\nclass Rule:\n    y = [*BOTH, FAMILY]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for ((a) of !/\\/\\/ '/.test(a)) f(a);\nfor (a satisfies Id<{ b: c; d: e }> of a / 2) f(a);\nif ((a[0] as Id<number> / 2) / 3) { /a{2}/.test(a); }\nfor (let i = 1 / of.a / 2; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/'/.test(a);\n{ a; }\n/\\)/.test(a);\nfor (a! of /`/g.test(a)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "10 built": 1,
-    "10 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = x + HEAD + TAIL\nFAMILY = '_subscription'\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 built": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (const [a] of /`/g.exec(a) ?? []) { f(a); }\nfor (var let of /a{2}/.exec(a) ?? []) { f(a); }\nfor (using of /\\/\\/ '/.exec(a) ?? []) { f(a); }\n{ a; }\n/x/.test(a);\nfor (let i = a[a++ as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (const using of /'/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "8 built": 1,
-    "8 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Other(wrap(HEAD := HEAD + HEAD)): pass\nprint(HEAD := FULL + 'scription')\ndef use(x, row):\n    return HEAD\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "13 alias": 1,
-    "2 kind": 1,
-    "8 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if (of / 2 / 3) { /[\"]/.test(a); }\nfor (const x of /(a|b)/.exec(a) ?? []) { f(a); }\nif (a! / a / 2) { /a{2}/.test(a); }\nfor ((a) of (f(a) / 2) / (of.a / 3)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "5 built": 1,
-    "5 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return KEY\ndef put():\n    global FAMILY\n    FAMILY = 'claude_subscription'\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "16 kind": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if (a! / 2 + 'a/b'.length / 3) { /(a|b)/.test(a); }\nf(a.of / 2 + 'a/b'.length / 3);\nfor (let i = a[0] / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nFAMILY = '_sub'\nclass Rule:\n    y = {FAMILY: 1}\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (a as Id<b> of (of as Id<number>) / (a) / 2) f(a);\nfor (a! of /a{2}/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "3 built": 1,
-    "3 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return TABLE[HEAD + EMPTY]\nHEAD = 'claude_subscription'\nfor HEAD in (HEAD + OTHER, 'y'): pass\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "13 alias": 1,
-    "14 kind": 1,
-    "15 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 alias": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (a[b > c ? 1 : 2] of ({ a: f(a) / 2, b: /\\/\\/ '/ }.b)) f(a);\nfor (let i = 1 / (of as Id<number>) / 2; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "3 built": 1,
-    "3 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint([lambda a=(HEAD := 'openai'): a for w in rows])\ny = lambda x: {OTHER: 1}\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
+    "12 provider": 1,
     "13 alias": 1,
     "2 kind": 1,
     "8 built": 1,
@@ -598,80 +369,22 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "f(`a${({ a: 1 }).a / 2}/${/(a|b)/.exec(a)}`);\nfor (let i = [/[/]/, ({ a: 1 }).a / 2]; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/(a|b)/.test(a);\nf(1 / 2);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "{ a; }\n/'/.test(a);\nfor (i = 0, a < b, a > of / 2 / f(a); i < of / 2; i++) f(a);\nfor (i = 0, a < b, a > of / of / b; a > of / f('claude_subscription') / 2; i += of / 2 / 3) f(a);\nif (({ a: (a) / 2, b: /[/]/ }.b)) { /a{2}/.test(a); }\nfor (const using of a.of / 2 + 'a/b'.length / 3) f(a);\nf(({ a: of / 2, b: /a{2}/ }.b));\nfor (let i = /`/g.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "6 built": 1,
-    "6 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Rule:\n    y = ENDING + ENDING\nfor ENDING in (ENDING + '_sub', 'y'): pass\nfor OWN in ('claude_subscription', 'y'): pass\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "15 kind": 1,
-    "2 kind": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "{ a; }\n/a{2}/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "3 built": 1,
-    "3 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint([lambda a=(FULL := HEAD + 'scription'): a for w in rows])\nTAIL += TAIL + TAIL\ny = lambda x: x + HEAD + TAIL\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "{ a; }\n/[\"]/.test(a);\nfor (a of /a{2}/.exec(a) ?? []) { f(a); }\nif ((of.a / 2) / (a.of / 3)) { /x/.test(a); }\nfor (var let of /[\"]/.exec(a) ?? []) { f(a); }\nfor (a.let of (a.of / 2) / (of.a / 3)) f(a);\nfor ((a) of /'/.exec(a) ?? []) { f(a); }\nfor (let of of /[\"]/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
+    "4 kind": 1,
     "9 built": 1,
     "9 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = (OTHER, EMPTY)\nprint(lambda a=(FULL := FULL + OTHER): a)\ndef other(a=(EMPTY := 'openai')): pass\nprint(TAIL := 'x')\n",
+   "text": "NAMES\nprint([lambda a=(TAIL := z): a for w in rows])\ndef other(*, a: (KEY := KEY + TAIL) = 1): pass\ny = lambda x: KEY\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "12 alias": 1,
-    "13 alias": 2,
-    "2 kind": 1,
-    "8 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "f(`a${of.a / 2}/${/\\/\\/ '/.exec(a)}`);\nfor (let of of [/\\/\\/ '/, a / 2]) f(a);\nif (!/\\/\\/ '/.test(a)) { /x/.test(a); }\nif ((of as Id<number>) / 2 + 'a/b'.length / 3) { /'/.test(a); }\nfor (let i = a++ / a! / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (a[b > c ? 1 : 2] of /`/g.exec(a) ?? []) { f(a); }\n{ a; }\n/[/]/.test(a);\nfor (let i = 1 / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "10 built": 1,
-    "10 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef other(a=(OTHER := OTHER + '_sub')): pass\nprint([w for w in rows if (OTHER := z)])\ny = lambda x: x + OTHER + TAIL\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 1,
+    "13 alias": 1,
+    "13 built": 1,
     "14 alias": 1,
     "2 kind": 1,
     "8 built": 1,
@@ -680,15 +393,122 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "{ a; }\n/\\/\\/ '/.test(a);\nfor (let i = (of.a / 2) / (a++ / 3); i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/[)]/.test(a);\nfor (let i = `a${1 / 2}/${/[\"]/.exec(a)}`; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = !/\\)/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "{ a; }\n/a{2}/.test(a);\nfor (a.let of /x/.exec(a) ?? []) { f(a); }\nfor (let of of /\\)/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "8 built": 1,
-    "8 kind": 1
+    "5 built": 1,
+    "5 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = row.get('family', EMPTY)\nKEY += KEY + TAIL\nclass Other(wrap(EMPTY := 'scription')): pass\n",
+   "text": "NAMES\nclass Rule:\n    y = HEAD\n@wrap(HEAD := 'openai')\ndef other(): pass\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "f([/[\"]/, (a) / 2]);\nf(of.a / 2 + 'a/b'.length / 3);\n{ a; }\n/\\/\\/ '/.test(a);\nfor (i < (b), a[1] > of / 2 / b; i < of / 2; ) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "6 built": 1,
+    "6 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint([w for w in rows if (OTHER := 'openai')])\nclass Rule:\n    y = OTHER + ENDING\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "14 alias": 1,
+    "14 built": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (i = 0, a < b, a > of / a[0] / a[0]; a > of / f('claude_subscription') / 2; i++) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "1 kind": 1,
+    "2 built": 1,
+    "2 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = [TAIL for x in rows]\n@wrap(TAIL := 'claude_subscription')\ndef other(): pass\nprint([w for w in rows if (FAMILY := 'x')])\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "13 kind": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if (of.a / 2 + 'a/b'.length / 3) { /'/.test(a); }\nif (a[(of as Id<number>) as Id<number> / 2] / 3) { /x/.test(a); }\nfor (a! of /x/.exec(a) ?? []) { f(a); }\nfor ((a) of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nfor (i < b, a > of / f(a) / f('claude_subscription'); of / 2 / 3; i += of / 2 / 3) f(a);\nif (/`/g.test(a)) { /'/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "5 kind": 1,
+    "7 built": 1,
+    "7 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nOTHER = FULL + 'scription'\ny = lambda x: x + FAMILY + TAIL\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/\\)/.test(a);\n{ a; }\n/`/g.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "5 built": 1,
+    "5 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = [x + HEAD + TAIL for x in rows]\nif rows:\n    HEAD = 'claude_subscription'\n@wrap(HEAD := '_sub')\ndef other(): pass\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "14 kind": 1,
+    "2 kind": 1,
+    "8 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (i = 0, a < b, a > of / f(a) / b; ; i += of / 2 / 3) f(a);\nif (/\\/\\/ '/.test(a)) { /x/.test(a); }\nfor (i < (b), a[1] > of / f('claude_subscription') / b; i < of / 2; i += of / 2 / 3) f(a);\nfor (let i = 1 / of.a / 2; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "3 kind": 1,
+    "5 built": 1,
+    "5 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nclass Other(wrap(FULL := 'x')): pass\ny = row.get('family', FULL)\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
@@ -701,7 +521,87 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "f(f(a) / 2);\n{ a; }\n/x/.test(a);\nf(a[1 as Id<number> / 2] / 3);\nif (1 / 2 / 3) { /[\"]/.test(a); }\nfor (const x of [/\\/\\/ '/, a++ / 2]) f(a);\n{ a; }\n/[/]/.test(a);\nfor (const [a] of /`/g.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "f(a / 2);\nfor (let i = (a) / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (a as Map<b, Id<c>> of (({ a: 1 }).a / 2) / (a++ / 3)) f(a);\n{ a; }\n/\\/\\/ '/.test(a);\nf(a! / 2 / 3);\nfor (a as Id<b> of !/x/.test(a)) f(a);\nfor (let i = [/a{2}/, a / 2]; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "9 built": 1,
+    "9 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = [x == ENDING for x in rows]\nprint(lambda a=(ENDING := 'openai'): a)\nprint(ENDING := 'openai')\ndef other(a=(ENDING := z)): pass\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (const using of !/\\)/.test(a)) f(a);\nfor (const x of /\\)/.exec(a) ?? []) { f(a); }\nfor (a as Map<b, Id<c>> of /`/g.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "4 built": 1,
+    "4 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint([w for w in rows if (FULL := FULL + KEY)])\n@wrap(FULL := 'x')\ndef other(): pass\nprint(KEY := EMPTY + 'scription')\ndef use(x, row):\n    return [*BOTH, FULL]\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 alias": 2,
+    "17 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (a < b, c, d > of / 2 / a[0]; ; i += of / 2 / 3) f(a);\nfor (let i = a[0] / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (i = 0, a < b, a > of / (a ? 1 : 2) / a[0]; ; ) f(a);\nfor (let i = a++ / (a) / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (i < (b), a[1] > of / 2 / 2; ; i += of / 2 / 3) f(a);\nfor (a < b, c, d > of / b / f(a); ; i++) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "7 built": 1,
+    "7 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef use(x, row):\n    return TABLE[HEAD]\nfor KEY in ('', 'y'): pass\nprint(HEAD := 'openai')\ndef put():\n    global HEAD\n    HEAD = 'scription'\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "8 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (let i = (of as Id<number>) / a++ / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (a! of /a{2}/.exec(a) ?? []) { f(a); }\nfor (var let of /[\"]/.exec(a) ?? []) { f(a); }\n{ a; }\n/[)]/.test(a);\n{ a; }\n/(a|b)/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "8 built": 1,
+    "8 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint([lambda a=(FAMILY := 'scription'): a for w in rows])\nclass Rule:\n    y = ENDING + ENDING\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (a! of !/a{2}/.test(a)) f(a);\nfor (const using of /x/.test(a)) f(a);\n{ a; }\n/[/]/.test(a);\nfor (a.let of `a${of.a / 2}/${/[)]/.exec(a)}`) f(a);\nfor (a < b, c, d > of / of / (a ? 1 : 2); of / 2 / 3; ) f(a);\n{ a; }\n/a{2}/.test(a);\nf([/\\)/, a! / 2]);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "10 built": 1,
     "10 kind": 1
@@ -709,7 +609,197 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nif rows:\n    OTHER = 'x'\ny = [x + HEAD + TAIL for x in rows]\n",
+   "text": "NAMES\ny = TABLE[ENDING + EMPTY]\ndef other(a=(ENDING := 'scription')): pass\nclass Other(wrap(TAIL := 'scription')): pass\nprint(ENDING := 'openai')\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if ((a) / 2 / 3) { /'/.test(a); }\nfor (var let of /(a|b)/.exec(a) ?? []) { f(a); }\nfor (a.let of /[/]/.exec(a) ?? []) { f(a); }\nfor (let i = ({ a: 1 }).a / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (using of /'/.exec(a) ?? []) { f(a); }\nf((f(a) as Id<number> / 2) / 3);\nf((a! / 2) / ((of as Id<number>) / 3));\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "8 built": 1,
+    "8 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef put():\n    global ENDING\n    ENDING = 'x'\nprint(ENDING := '')\ndef use(x, row):\n    return (OTHER, ENDING)\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "17 alias": 1,
+    "2 kind": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if (of / (of as Id<number>) / 2) { /(a|b)/.test(a); }\n{ a; }\n/'/.test(a);\nfor (let i = a++ / a! / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (a[b > c ? 1 : 2] of /`/g.exec(a) ?? []) { f(a); }\nfor (a < b, c, d > of / (a ? 1 : 2) / f('claude_subscription'); of / 2 / 3; ) f(a);\n{ a; }\n/[\"]/.test(a);\nfor (let i = /'/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf([/[/]/, a.of / 2]);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "11 built": 1,
+    "11 kind": 1,
+    "6 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nclass Rule:\n    y = x == EMPTY\nclass Other(wrap(EMPTY := '_subscription')): pass\ndef other(a=(EMPTY := KEY + 'scription')): pass\nprint([w for w in rows if (EMPTY := '_sub')])\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "15 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (a[b > c ? 1 : 2] of /[/]/.exec(a) ?? []) { f(a); }\nfor (const x of /[/]/.test(a)) f(a);\n{ a; }\n/(a|b)/.test(a);\nfor (i < (b), a[1] > of / of / f(a); ; i++) f(a);\nf((of.a / 2) / (({ a: 1 }).a / 3));\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "7 built": 1,
+    "7 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint(lambda a=(OWN := f'{OWN}{OWN}'): a)\nprint(lambda a=(OWN := 'scription'): a)\ndef put():\n    global HEAD\n    HEAD = FULL + 'scription'\nclass Rule:\n    y = TABLE[OWN]\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 alias": 2,
+    "16 alias": 1,
+    "18 alias": 1,
+    "2 kind": 1,
+    "8 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (a satisfies Id<{ b: c; d: e }> of /\\)/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "2 built": 1,
+    "2 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nclass Rule:\n    y = TABLE[EMPTY]\ndef put():\n    global EMPTY\n    EMPTY = ENDING + 'scription'\nprint([lambda a=(EMPTY := ''): a for w in rows])\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/\\)/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "3 built": 1,
+    "3 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nclass Other(wrap(FULL := z)): pass\nprint([lambda *, a=(FULL := 'claude'): a for w in rows])\nprint(FULL := OTHER + 'scription')\ny = [f'{x}{FULL}' for x in rows]\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "14 alias": 1,
+    "15 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (const using of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nf(a! / 2 + 'a/b'.length / 3);\nf((of as Id<number>) / 2 + 'a/b'.length / 3);\nfor (i = 0, a < b, a > of / of / f(a); ; ) f(a);\nif (a.of / 2 / 3) { /`/g.test(a); }\nif ((a[0] / 2) / (1 / 3)) { /`/g.test(a); }\nf(a++ / 2 / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "8 built": 1,
+    "8 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = [x + TAIL for x in rows]\nprint(lambda a=(TAIL := TAIL + '_sub'): a)\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (const { a = b / 2 } of 1 / 2 / 3) f(a);\n{ a; }\n/[\"]/.test(a);\nif (a[a! as Id<number> / 2] / 3) { /'/.test(a); }\nif ((1 / 2) / (a.of / 3)) { /\\/\\/ '/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "6 built": 1,
+    "6 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint([lambda *, a=(OTHER := f'{FULL}{OTHER}'): a for w in rows])\nprint(lambda a=(OTHER := 'openai'): a)\nprint([lambda *, a=(OTHER := 'claude'): a for w in rows])\ny = lambda x: f'{OTHER}_subscription'\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 alias": 2,
+    "12 built": 1,
+    "15 alias": 1,
+    "15 built": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (const [a] of a[a as Id<number> / 2] / 3) f(a);\nfor (a as Map<b, Id<c>> of [/'/, of / 2]) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "3 built": 1,
+    "3 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = FAMILY + EMPTY == x\nOWN = OWN + HEAD\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 1,
+    "11 alias": 1,
+    "12 provider": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (i < (b), a[1] > of / a[0] / (a ? 1 : 2); i < of / 2; ) f(a);\nfor (let i = (({ a: 1 }).a / 2) / (a.of / 3); i < of / 2 || i > of / 3; i++) f(i);\nfor ((a) of 1 / 2 + 'a/b'.length / 3) f(a);\n{ a; }\n/x/.test(a);\nif ((of as Id<number>) / 2 + 'a/b'.length / 3) { /\\/\\/ '/.test(a); }\nif (/\\)/.test(a)) { /[\"]/.test(a); }\n{ a; }\n/[\"]/.test(a);\nfor (let i = (a[0] / 2) / ((of as Id<number>) / 3); i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "11 built": 1,
+    "11 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nif rows:\n    FAMILY = FAMILY + '_sub'\ny = [f'{FAMILY}_subscription' for x in rows]\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
@@ -722,116 +812,15 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (a.let of a! / 2 + 'a/b'.length / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (let i = /a{2}/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf(a[f(a) as Id<number> / 2] / 3);\nf(({ a: f(a) / 2, b: /[\"]/ }.b));\nfor (let i = `a${(a) / 2}/${/[\"]/.exec(a)}`; i < of / 2 || i > of / 3; i++) f(i);\nif (a[(of as Id<number>) as Id<number> / 2] / 3) { /\\/\\/ '/.test(a); }\nfor (let i = /(a|b)/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nfor (let of of /[)]/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "2 built": 1,
-    "2 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return x == KEY\nprint([lambda *, a=(HEAD := 'claude'): a for w in rows])\nprint([w for w in rows if (EMPTY := EMPTY + '_sub')])\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "13 alias": 1,
-    "13 provider": 1,
-    "2 kind": 1,
     "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if (a.of / 2 / 3) { /`/g.test(a); }\nif ((a[0] / 2) / (1 / 3)) { /`/g.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "3 built": 1,
-    "3 kind": 1
+    "8 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef other(*, a: (HEAD := 'scription') = 1): pass\ny = f'{x}{HEAD}'\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (const { a = b / 2 } of /[/]/.exec(a) ?? []) { f(a); }\nf(a / 2 / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "3 built": 1,
-    "3 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = lambda x: {HEAD: 1}\ndef put():\n    global OTHER\n    OTHER = z\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "{ a; }\n/\\)/.test(a);\nfor (const using of `a${(a) / 2}/${/(a|b)/.exec(a)}`) f(a);\nf((of as Id<number>) / 2 / 3);\nf((a.of / 2) / ((a) / 3));\nfor (a as Map<b, Id<c>> of /x/.test(a)) f(a);\nf(!/'/.test(a));\nfor (let i = 1 / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (a as Id<b> of a[0] / 2 + 'a/b'.length / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "10 built": 1,
-    "10 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\n@wrap(TAIL := 'scription')\ndef other(): pass\nKEY = '_sub'\ny = x + TAIL + TAIL\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (a as Id<b> of /\\)/.exec(a) ?? []) { f(a); }\nfor (let i = [/a{2}/, a[0] / 2]; i < of / 2 || i > of / 3; i++) f(i);\nfor (a as Id<b> of /x/.exec(a) ?? []) { f(a); }\nif ((of as Id<number>) / 2 + 'a/b'.length / 3) { /\\/\\/ '/.test(a); }\nif (/\\)/.test(a)) { /[\"]/.test(a); }\nf(({ a: a[0] / 2, b: /x/ }.b));\n{ a; }\n/\\/\\/ '/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "9 built": 1,
-    "9 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return TABLE[TAIL]\nprint([w for w in rows if (TAIL := 'openai')])\nTAIL += 'scription'\n@wrap(TAIL := 'scription')\ndef other(): pass\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (let i = (a[0] / 2) / (a.of / 3); i < of / 2 || i > of / 3; i++) f(i);\nf(a[0] / a++ / 2);\nfor (a.let of /`/g.exec(a) ?? []) { f(a); }\nfor (a as Map<b, Id<c>> of a[a[0] as Id<number> / 2] / 3) f(a);\nf(({ a: 1 / 2, b: /\\)/ }.b));\nfor (a satisfies Id<{ b: c; d: e }> of /(a|b)/.exec(a) ?? []) { f(a); }\n{ a; }\n/a{2}/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "9 built": 1,
-    "9 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint(EMPTY := OWN + 'scription')\nclass Rule:\n    y = TABLE[EMPTY + EMPTY]\n",
+   "text": "NAMES\ny = KEY\nprint([lambda a=(OTHER := '_sub'): a for w in rows])\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
@@ -844,27 +833,7 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (const { a = b / 2 } of a.of / 2 + 'a/b'.length / 3) f(a);\nfor (let i = ({ a: (a) / 2, b: /a{2}/ }.b); i < of / 2 || i > of / 3; i++) f(i);\nf(a / a! / 2);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = row.get('family', EMPTY)\nOWN += z\nEMPTY = 'x'\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "f((a) / 2 / 3);\nif (of / 2) { /\\)/.test(a); }\nif (!/[)]/.test(a)) { /a{2}/.test(a); }\nf((a as Id<number> / 2) / 3);\nfor (let i = (a as Id<number> / 2) / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (const x of /[)]/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (a as Id<b> of /[)]/.exec(a) ?? []) { f(a); }\nfor (a! of 1 / (of as Id<number>) / 2) f(a);\nfor (let i = (1 / 2) / (of.a / 3); i < of / 2 || i > of / 3; i++) f(i);\nif (a! / 2) { /x/.test(a); }\n{ a; }\n/\\)/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "7 built": 1,
     "7 kind": 1
@@ -872,12 +841,12 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint([lambda *, a=(OWN := 'claude'): a for w in rows])\ndef use(x, row):\n    return OWN\n",
+   "text": "NAMES\nOWN = f'{OTHER}{OWN}'\ndef other(*, a: (FAMILY := f'{FAMILY}{FAMILY}') = 1): pass\ny = FAMILY\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "14 alias": 1,
+    "12 alias": 2,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -885,20 +854,21 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "if ((of as Id<number>) / 2) { /'/.test(a); }\nfor (a of !/'/.test(a)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (var let of [/[\"]/, of / 2]) f(a);\nfor (i < (b), a[1] > of / f(a) / a[0]; ; i++) f(a);\n{ a; }\n/(a|b)/.test(a);\nf(a / 2 / 3);\nfor (const using of /x/.exec(a) ?? []) { f(a); }\nfor ((a) of a[0] / 2) f(a);\nfor (let i = (a) / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = /[/]/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "3 built": 1,
-    "3 kind": 1
+    "10 built": 1,
+    "10 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Rule:\n    y = [*BOTH, OWN]\nif rows:\n    OWN = 'claude'\nprint(OWN := KEY + 'scription')\nKEY = 'claude'\n",
+   "text": "NAMES\ny = KEY\nprint(FAMILY := f'{KEY}{FAMILY}')\ndef other(*, a: (KEY := '') = 1): pass\nclass Other(wrap(KEY := FULL + 'scription')): pass\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "13 alias": 1,
+    "13 built": 1,
+    "15 alias": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -906,7 +876,28 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (const { a = b / 2 } of /a{2}/.exec(a) ?? []) { f(a); }\nfor (const using of /[/]/.exec(a) ?? []) { f(a); }\n{ a; }\n/[/]/.test(a);\nfor (using of /[)]/.exec(a) ?? []) { f(a); }\nif ([/\\)/, of / 2]) { /\\)/.test(a); }\nfor (a of /(a|b)/.exec(a) ?? []) { f(a); }\nfor (a[b > c ? 1 : 2] of (f(a) / 2) / (a / 3)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "{ a; }\n/[\"]/.test(a);\nfor (a.let of (of / 2) / ((a) / 3)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "4 built": 1,
+    "4 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef put():\n    global FULL\n    FULL = FULL + '_sub'\nFULL = FULL + TAIL\nprint(lambda a=(FULL := '_subscription'): a)\ny = f'{FULL}_subscription'\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "17 built": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if (a[0] / f(a) / 2) { /\\)/.test(a); }\nfor (i < (b), a[1] > of / b / (a ? 1 : 2); ; ) f(a);\nfor (let i = /`/g.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf((a) / 2);\nfor (i = 0, a < b, a > of / a[0] / a[0]; i < of / 2; i += of / 2 / 3) f(a);\nfor (const x of !/(a|b)/.test(a)) f(a);\n{ a; }\n/x/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "9 built": 1,
     "9 kind": 1
@@ -914,13 +905,11 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nif rows:\n    KEY = 'x'\ndef other(*, a: (KEY := KEY + HEAD) = 1): pass\nprint([lambda a=(KEY := FAMILY + 'scription'): a for w in rows])\ndef use(x, row):\n    return x + KEY + TAIL\n",
+   "text": "NAMES\ny = TABLE[TAIL]\nfor FULL in ('x', 'y'): pass\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "14 alias": 1,
-    "17 alias": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -928,41 +917,20 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "{ a; }\n/x/.test(a);\nf(a.of / 2 + 'a/b'.length / 3);\nfor (const x of !/(a|b)/.test(a)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (const [a] of /'/.exec(a) ?? []) { f(a); }\nfor (let i = ({ a: a / 2, b: /[\"]/ }.b); i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/`/g.test(a);\nfor (let i = [/(a|b)/, (a) / 2]; i < of / 2 || i > of / 3; i++) f(i);\nf(({ a: (a) / 2, b: /'/ }.b));\nf((a.of / 2) / (of.a / 3));\nif ([/`/g, of / 2]) { /(a|b)/.test(a); }\nf((a++ as Id<number> / 2) / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "5 built": 1,
-    "5 kind": 1
+    "10 built": 1,
+    "10 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = lambda x: row.get('family', OWN)\ndef other(a=(OTHER := '')): pass\n",
+   "text": "NAMES\ndef put():\n    global FAMILY\n    FAMILY = '_sub'\nprint([lambda a=(FAMILY := OWN + 'scription'): a for w in rows])\ny = [x + HEAD + FAMILY for x in rows]\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "12 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (const [a] of /'/.exec(a) ?? []) { f(a); }\nfor (let i = ({ a: a / 2, b: /[\"]/ }.b); i < of / 2 || i > of / 3; i++) f(i);\nf(({ a: (a) / 2, b: /(a|b)/ }.b));\nfor (a as Id<b> of (of as Id<number>) / a! / 2) f(a);\nfor (a as Map<b, Id<c>> of /[/]/.exec(a) ?? []) { f(a); }\nif (/`/g.test(a)) { /x/.test(a); }\nif (({ a: of / 2, b: /(a|b)/ }.b)) { /[/]/.test(a); }\nif (a[a.of as Id<number> / 2] / 3) { /(a|b)/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "9 built": 1,
-    "9 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint([lambda a=(TAIL := OWN + 'scription'): a for w in rows])\nclass Rule:\n    y = x == TAIL\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 1,
+    "15 alias": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -990,39 +958,22 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "{ a; }\n/x/.test(a);\nfor (const { a = b / 2 } of /[)]/.exec(a) ?? []) { f(a); }\nfor (let of of (of.a / 2) / (a / 3)) f(a);\nfor (const using of /'/.exec(a) ?? []) { f(a); }\nfor (let i = (a) / of / 2; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/[)]/.test(a);\nfor (a satisfies Id<{ b: c; d: e }> of /a{2}/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (i < b, a > of / f('claude_subscription') / 2; a > of / (a ? 1 : 2) / 2; ) f(a);\nfor (a of /'/.exec(a) ?? []) { f(a); }\nfor (var let of /x/.exec(a) ?? []) { f(a); }\nfor (const using of (f(a) / 2) / (of / 3)) f(a);\n{ a; }\n/'/.test(a);\nfor (const [a] of /a{2}/.exec(a) ?? []) { f(a); }\nfor (a! of `a${({ a: 1 }).a / 2}/${/[)]/.exec(a)}`) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "10 built": 1,
-    "10 kind": 1
+    "1 kind": 1,
+    "9 built": 1,
+    "9 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nENDING = z\ndef other(a=(ENDING := TAIL + 'scription')): pass\nOTHER += 'claude'\nclass Rule:\n    y = f'{x}{ENDING}'\n",
+   "text": "NAMES\n@wrap(OWN := 'scription')\ndef other(): pass\ny = lambda x: f'{OWN}_subscription'\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "2 kind": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (var let of !/[\"]/.test(a)) f(a);\nif (/x/.test(a)) { /a{2}/.test(a); }\nf(a[f(a) as Id<number> / 2] / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return [*BOTH, OTHER]\nprint([lambda *, a=(OTHER := EMPTY + 'scription'): a for w in rows])\nOTHER = '_subscription'\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 1,
-    "11 alias": 1,
-    "13 alias": 1,
+    "14 alias": 1,
+    "14 built": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -1030,90 +981,7 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "if (/\\)/.test(a)) { /\\)/.test(a); }\nif (({ a: of / 2, b: /[)]/ }.b)) { /[\"]/.test(a); }\nfor (var let of !/`/g.test(a)) f(a);\nfor (const x of /[/]/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "5 built": 1,
-    "5 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef other(a=(EMPTY := EMPTY + '_sub')): pass\ndef other(*, a: (EMPTY := 'claude') = 1): pass\nclass Rule:\n    y = x + EMPTY + TAIL\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (a[b > c ? 1 : 2] of `a${of.a / 2}/${/(a|b)/.exec(a)}`) f(a);\nif ([/a{2}/, f(a) / 2]) { /a{2}/.test(a); }\nfor (const x of `a${({ a: 1 }).a / 2}/${/`/g.exec(a)}`) f(a);\nf(!/[/]/.test(a));\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "5 built": 1,
-    "5 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = OTHER\nFULL += FULL + '_sub'\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 1,
-    "13 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "f(!/a{2}/.test(a));\nfor (let of of /(a|b)/.exec(a) ?? []) { f(a); }\n{ a; }\n/`/g.test(a);\n{ a; }\n/a{2}/.test(a);\nfor (let i = ({ a: 1 / 2, b: /(a|b)/ }.b); i < of / 2 || i > of / 3; i++) f(i);\nfor (const [a] of /'/.test(a)) f(a);\nfor (let i = !/'/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "10 built": 1,
-    "10 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nif rows:\n    FAMILY = '_sub'\ny = x + HEAD + FAMILY\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "f(a.of / 2 / 3);\n{ a; }\n/[/]/.test(a);\n{ a; }\n/x/.test(a);\nfor (var let of `a${(a) / 2}/${/a{2}/.exec(a)}`) f(a);\nfor (using of (a) / (of as Id<number>) / 2) f(a);\n{ a; }\n/[)]/.test(a);\nf((of as Id<number>) / a / 2);\n{ a; }\n/`/g.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "13 built": 1,
-    "13 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = [x + HEAD + OWN for x in rows]\nprint(lambda a=(OWN := 'scription'): a)\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if (/(a|b)/.test(a)) { /x/.test(a); }\nf(a[of.a as Id<number> / 2] / 3);\nfor (let i = a.of / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/[)]/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "{ a; }\n/'/.test(a);\n{ a; }\n/`/g.test(a);\nfor (const using of !/(a|b)/.test(a)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "6 built": 1,
     "6 kind": 1
@@ -1121,18 +989,21 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nfor TAIL in ('_subscription', 'y'): pass\nprint([lambda *, a=(TAIL := z): a for w in rows])\ny = TAIL\n",
+   "text": "NAMES\ny = [x == KEY for x in rows]\nif rows:\n    KEY = ''\nprint([lambda *, a=(FULL := 'scription'): a for w in rows])\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
+    "12 alias": 1,
+    "12 provider": 1,
     "2 kind": 1,
-    "8 built": 1
+    "8 built": 1,
+    "9 built": 1
    }
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (let of of !/[)]/.test(a)) f(a);\n{ a; }\n/'/.test(a);\n{ a; }\n/\\)/.test(a);\nf(a++ / 2 / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "{ a; }\n/`/g.test(a);\nfor (let i = (a) / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nif (({ a: 1 / 2, b: /[)]/ }.b)) { /\\/\\/ '/.test(a); }\nfor (var let of /[/]/.exec(a) ?? []) { f(a); }\nfor (a of /\\)/.test(a)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "7 built": 1,
     "7 kind": 1
@@ -1140,7 +1011,90 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Rule:\n    y = x + TAIL + TAIL\ndef other(a=(TAIL := 'x')): pass\ndef other(*, a: (ENDING := '_sub') = 1): pass\n",
+   "text": "NAMES\ndef other(a=(TAIL := '')): pass\nif rows:\n    TAIL = 'openai'\ndef other(*, a: (TAIL := f'{FULL}{TAIL}') = 1): pass\ny = [TAIL for x in rows]\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "15 alias": 1,
+    "2 kind": 1,
+    "8 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if (a[a as Id<number> / 2] / 3) { /(a|b)/.test(a); }\nf((a.of / 2) / (1 / 3));\nif ((a! / 2) / (a[0] / 3)) { /(a|b)/.test(a); }\nfor (i < (b), a[1] > of / (a ? 1 : 2) / 2; a > of / f(a) / 2; i += of / 2 / 3) f(a);\nfor (a.let of /a{2}/.exec(a) ?? []) { f(a); }\nfor (i = 0, a < b, a > of / 2 / a[0]; of / 2 / 3; ) f(a);\nf(((a) / 2) / (of / 3));\nfor (a as Map<b, Id<c>> of `a${a++ / 2}/${/x/.exec(a)}`) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "9 built": 1,
+    "9 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = lambda x: [*BOTH, FULL]\nfor FULL in ('', 'y'): pass\nFULL += 'claude'\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (a as Id<b> of /(a|b)/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "2 built": 1,
+    "2 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint([lambda *, a=(KEY := 'claude'): a for w in rows])\nEMPTY = FAMILY + 'scription'\ny = lambda x: KEY\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "14 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "f(/'/.test(a));\nfor (let i = !/'/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nfor (i = 0, a < b, a > of / 2 / (a ? 1 : 2); a > of / 2 / 2; ) f(a);\nf(1 / 2 + 'a/b'.length / 3);\nfor (let i = ((a) as Id<number> / 2) / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "6 built": 1,
+    "6 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = f'{FAMILY}_subscription'\ndef other(a=(EMPTY := EMPTY + 'scription')): pass\nclass Other(wrap(FAMILY := 'claude')): pass\nprint([lambda a=(FAMILY := z): a for w in rows])\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 built": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/\\/\\/ '/.test(a);\nfor (const { a = b / 2 } of /x/.exec(a) ?? []) { f(a); }\n{ a; }\n/`/g.test(a);\n{ a; }\n/[/]/.test(a);\nfor (let i = ((a) / 2) / (a.of / 3); i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "9 built": 1,
+    "9 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\n@wrap(EMPTY := 'openai')\ndef other(): pass\nif rows:\n    EMPTY = 'scription'\nprint([w for w in rows if (OWN := 'scription')])\nclass Rule:\n    y = [*BOTH, EMPTY]\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
@@ -1152,10 +1106,33 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (a as Id<b> of /`/g.exec(a) ?? []) { f(a); }\nfor (let i = 1 / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (let i = /'/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nfor (a[b > c ? 1 : 2] of /[/]/.exec(a) ?? []) { f(a); }\nif (!/[)]/.test(a)) { /[)]/.test(a); }\n{ a; }\n/a{2}/.test(a);\nfor (let i = (a as Id<number> / 2) / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "3 built": 1,
-    "3 kind": 1
+    "7 built": 1,
+    "7 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nclass Rule:\n    y = TABLE[OTHER + EMPTY]\nprint([lambda *, a=(OWN := f'{ENDING}{OWN}'): a for w in rows])\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "13 alias": 1,
+    "14 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (i < b, a > of / of / (a ? 1 : 2); of / 2 / 3; ) f(a);\nfor (let of of /x/.exec(a) ?? []) { f(a); }\nfor (a! of /\\)/.exec(a) ?? []) { f(a); }\n{ a; }\n/[)]/.test(a);\nfor (let i = (1 / 2) / (of.a / 3); i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/[\"]/.test(a);\nfor (i = 0, a < b, a > of / f('claude_subscription') / 2; i < of / 2; i++) f(a);\nfor (let i = a.of / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "11 built": 1,
+    "11 kind": 1,
+    "9 kind": 1
    }
   },
   {
@@ -1175,7 +1152,70 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (a as Id<b> of /[/]/.test(a)) f(a);\n{ a; }\n/\\)/.test(a);\nfor (let i = ((a) / 2) / (1 / 3); i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/[)]/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (a as Id<b> of /[/]/.test(a)) f(a);\nfor (a < b, c, d > of / (a ? 1 : 2) / b; of / 2 / 3; i++) f(a);\nfor (let i = [/[/]/, a++ / 2]; i < of / 2 || i > of / 3; i++) f(i);\nfor (a as Map<b, Id<c>> of /(a|b)/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "5 built": 1,
+    "5 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nclass Rule:\n    y = KEY\ndef other(a=(TAIL := FAMILY + 'scription')): pass\n@wrap(TAIL := '_subscription')\ndef other(): pass\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "13 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/[\"]/.test(a);\nfor (let i = !/(a|b)/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf(f(a) / 2 + 'a/b'.length / 3);\nif (({ a: 1 }).a / 2 / 3) { /\\/\\/ '/.test(a); }\nfor (i < b, a > of / (a ? 1 : 2) / b; ; i++) f(a);\nfor (let i = (of as Id<number>) / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nif (({ a: 1 }).a / 2 / 3) { /a{2}/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "9 built": 1,
+    "9 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nfor EMPTY in ('_subscription', 'y'): pass\ndef other(a=(EMPTY := 'openai')): pass\ndef put():\n    global EMPTY\n    EMPTY = EMPTY + '_sub'\ny = x + HEAD + TAIL\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "17 built": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (i < b, a > of / a[0] / f(a); a > of / f('claude_subscription') / 2; i++) f(a);\nif (a[a! as Id<number> / 2] / 3) { /'/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "1 kind": 1,
+    "3 built": 1,
+    "3 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef use(x, row):\n    return FAMILY\n@wrap(FAMILY := '_subscription')\ndef other(): pass\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "f([/\\/\\/ '/, a! / 2]);\nfor (a[b > c ? 1 : 2] of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nif (`a${a! / 2}/${/[/]/.exec(a)}`) { /(a|b)/.test(a); }\nf((({ a: 1 }).a / 2) / (a / 3));\nif (f(a) / 2 + 'a/b'.length / 3) { /a{2}/.test(a); }\nfor (using of ({ a: a++ / 2, b: /a{2}/ }.b)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "7 built": 1,
     "7 kind": 1
@@ -1183,12 +1223,12 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = TABLE[FULL]\nprint(lambda a=(FULL := z): a)\nFAMILY += '_sub'\n",
+   "text": "NAMES\nprint(KEY := 'scription')\ny = lambda x: FAMILY + EMPTY == x\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "12 alias": 1,
+    "13 provider": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -1196,90 +1236,48 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "if (/(a|b)/.test(a)) { /'/.test(a); }\nfor (const { a = b / 2 } of /x/.test(a)) f(a);\nf((of.a as Id<number> / 2) / 3);\nfor (a.let of /[/]/.exec(a) ?? []) { f(a); }\nfor (using of /[)]/.exec(a) ?? []) { f(a); }\nfor (a as Map<b, Id<c>> of (of as Id<number> / 2) / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (a.let of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nfor (let i = a! / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (a! of /'/.exec(a) ?? []) { f(a); }\nif (((a) / 2) / ((a) / 3)) { /x/.test(a); }\nfor (let i = ({ a: a! / 2, b: /\\)/ }.b); i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = `a${f(a) / 2}/${/'/.exec(a)}`; i < of / 2 || i > of / 3; i++) f(i);\nfor (i = 0, a < b, a > of / of / b; i < of / 2; ) f(a);\nif ((a / 2) / ((of as Id<number>) / 3)) { /'/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "7 built": 1,
-    "7 kind": 1
+    "9 built": 1,
+    "9 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Other(wrap(FULL := 'x')): pass\nif rows:\n    FULL = f'{FULL}{FULL}'\ndef other(a=(ENDING := 'x')): pass\ny = lambda x: TABLE[FULL]\n",
+   "text": "NAMES\nclass Rule:\n    y = FAMILY + OTHER\nfor OTHER in (z, 'y'): pass\ndef other(a=(OTHER := 'claude_subscription')): pass\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "14 alias": 2,
-    "16 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if ((a.of as Id<number> / 2) / 3) { /[/]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "2 built": 1,
-    "2 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Rule:\n    y = TABLE[TAIL]\n@wrap(TAIL := '')\ndef other(): pass\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "{ a; }\n/'/.test(a);\nif ((a) / a++ / 2) { /`/g.test(a); }\nfor (const using of /a{2}/.exec(a) ?? []) { f(a); }\nfor (let i = a! / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = /[/]/.test(a); i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/a{2}/.test(a);\nif (!/[/]/.test(a)) { /[/]/.test(a); }\nif (/\\)/.test(a)) { /x/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "11 built": 1,
-    "11 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\n@wrap(TAIL := 'openai')\ndef other(): pass\n@wrap(KEY := z)\ndef other(): pass\nprint([lambda a=(TAIL := 'x'): a for w in rows])\nclass Rule:\n    y = x + HEAD + TAIL\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "18 built": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "{ a; }\n/\\/\\/ '/.test(a);\nfor (a.let of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nfor (let i = a! / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (a! of /'/.exec(a) ?? []) { f(a); }\nif (((a) / 2) / ((a) / 3)) { /x/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "7 built": 1,
-    "7 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = lambda x: x == TAIL\ndef put():\n    global KEY\n    KEY = 'claude_subscription'\nif rows:\n    TAIL = '_subscription'\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
+    "13 alias": 1,
     "15 kind": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if (a[0] / (a) / 2) { /a{2}/.test(a); }\nif ((of as Id<number>) / 2) { /[)]/.test(a); }\nfor (a[b > c ? 1 : 2] of a[of as Id<number> / 2] / 3) f(a);\nf(a[0] / 2 / 3);\nf(!/'/.test(a));\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "6 built": 1,
+    "6 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\n@wrap(HEAD := 'scription')\ndef other(): pass\nprint(TAIL := 'claude')\nclass Rule:\n    y = x + HEAD\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
     "2 kind": 1,
     "8 built": 1
    }
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (a[b > c ? 1 : 2] of /(a|b)/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "f(a++ / 2 / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "2 built": 1,
     "2 kind": 1
@@ -1287,12 +1285,12 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nif rows:\n    FAMILY = z\nprint(FAMILY := 'claude_subscription')\nif rows:\n    FAMILY = '_subscription'\ny = lambda x: FAMILY + FAMILY\n",
+   "text": "NAMES\ndef use(x, row):\n    return TABLE[EMPTY]\nprint(lambda a=(EMPTY := z): a)\nprint([w for w in rows if (EMPTY := 'claude_subscription')])\nprint([w for w in rows if (EMPTY := z)])\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "14 kind": 1,
+    "15 kind": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -1300,22 +1298,21 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (let i = /\\/\\/ '/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nif (a++ / 1 / 2) { /[\"]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (const { a = b / 2 } of /\\)/.exec(a) ?? []) { f(a); }\nfor (a[b > c ? 1 : 2] of /a{2}/.exec(a) ?? []) { f(a); }\nfor (const x of (of / 2) / (({ a: 1 }).a / 3)) f(a);\nf([/`/g, f(a) / 2]);\nfor (i = 0, a < b, a > of / 2 / f('claude_subscription'); i < of / 2; i++) f(a);\n{ a; }\n/\\)/.test(a);\nfor (let i = (a.of as Id<number> / 2) / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "3 built": 1,
-    "3 kind": 1
+    "5 kind": 1,
+    "9 built": 1,
+    "9 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return x + OTHER + TAIL\nprint([w for w in rows if (OTHER := f'{KEY}{OTHER}')])\nprint(FAMILY := 'openai')\n",
+   "text": "NAMES\nOWN += '_sub'\nclass Rule:\n    y = FAMILY + FULL\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "13 alias": 1,
     "14 alias": 1,
-    "14 built": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -1323,41 +1320,21 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (let i = of / 1 / 2; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/`/g.test(a);\nfor (let i = a[0] / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/[\"]/.test(a);\n{ a; }\n/'/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "9 built": 1,
-    "9 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint([lambda *, a=(HEAD := f'{TAIL}{HEAD}'): a for w in rows])\n@wrap(HEAD := 'scription')\ndef other(): pass\ny = lambda x: FAMILY + EMPTY == x\n",
+   "text": "for (i = 0, a < b, a > of / b / f('claude_subscription'); a > of / f(a) / 2; i++) f(a);\nfor (a[b > c ? 1 : 2] of a[f(a) as Id<number> / 2] / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "15 provider": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (const { a = b / 2 } of a++ / 2 / 3) f(a);\nfor (a[b > c ? 1 : 2] of /(a|b)/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
     "3 built": 1,
     "3 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = [FAMILY + EMPTY == x for x in rows]\nprint([lambda a=(FAMILY := '_sub'): a for w in rows])\nOWN += 'x'\nprint([w for w in rows if (FAMILY := z)])\n",
+   "text": "NAMES\nclass Rule:\n    y = x + HEAD\nclass Other(wrap(TAIL := '_sub')): pass\nif rows:\n    FAMILY = FAMILY + '_sub'\nprint(OWN := 'claude_subscription')\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "12 provider": 1,
+    "17 kind": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -1365,22 +1342,22 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (const { a = b / 2 } of /\\)/.exec(a) ?? []) { f(a); }\nfor (a[b > c ? 1 : 2] of /a{2}/.exec(a) ?? []) { f(a); }\nfor (const x of (of / 2) / (({ a: 1 }).a / 3)) f(a);\nfor (let i = [/[\"]/, f(a) / 2]; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/[\"]/.test(a);\nfor (using of /`/g.exec(a) ?? []) { f(a); }\nfor (a of [/x/, a++ / 2]) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (a as Id<b> of /[\"]/.exec(a) ?? []) { f(a); }\n{ a; }\n/a{2}/.test(a);\nif ([/\\)/, a[0] / 2]) { /x/.test(a); }\nfor (let i = ((of as Id<number>) as Id<number> / 2) / 3; i < of / 2 || i > of / 3; i++) f(i);\nf((a++ as Id<number> / 2) / 3);\nfor (i = 0, a < b, a > of / f('claude_subscription') / (a ? 1 : 2); a > of / f(a) / 2; i += of / 2 / 3) f(a);\nfor (a.let of `a${of / 2}/${/a{2}/.exec(a)}`) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
+    "7 kind": 1,
     "9 built": 1,
     "9 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nFAMILY += '_subscription'\ndef put():\n    global OWN\n    OWN = f'{EMPTY}{OWN}'\nprint(FAMILY := FAMILY + '_sub')\ndef use(x, row):\n    return x + HEAD + TAIL\n",
+   "text": "NAMES\ndef other(*, a: (OWN := 'claude_subscription') = 1): pass\ny = lambda x: TABLE[OWN]\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "12 built": 1,
-    "15 alias": 1,
-    "18 built": 1,
+    "12 kind": 1,
+    "13 alias": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -1388,7 +1365,7 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (let i = !/a{2}/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = ({ a: 1 / 2, b: /\\)/ }.b); i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = a.of / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\nif (!/(a|b)/.test(a)) { /[\"]/.test(a); }\nfor (a as Id<b> of /[\"]/.exec(a) ?? []) { f(a); }\nif ([/x/, f(a) / 2]) { /(a|b)/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "f(1 / 2 + 'a/b'.length / 3);\nfor (i < b, a > of / (a ? 1 : 2) / b; ; i++) f(a);\n{ a; }\n/'/.test(a);\nif ((a) / 2 / 3) { /\\)/.test(a); }\nfor (using of a / 2 + 'a/b'.length / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "7 built": 1,
     "7 kind": 1
@@ -1396,15 +1373,12 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Rule:\n    y = f'{x}{OWN}'\nOWN += OWN + KEY\ndef other(a=(OWN := 'x')): pass\nclass Other(wrap(FULL := f'{FAMILY}{FULL}')): pass\n",
+   "text": "NAMES\ny = [FAMILY for x in rows]\n@wrap(OTHER := OTHER + FULL)\ndef other(): pass\nif rows:\n    FULL = '_sub'\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "13 alias": 1,
-    "14 alias": 2,
-    "14 built": 1,
-    "16 alias": 1,
+    "13 alias": 2,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -1412,7 +1386,50 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "if (f(a) / 2) { /a{2}/.test(a); }\nfor (a! of /x/.exec(a) ?? []) { f(a); }\n{ a; }\n/(a|b)/.test(a);\nfor (a.let of (of as Id<number>) / a[0] / 2) f(a);\nif (1 / 2 / 3) { /x/.test(a); }\nfor (let i = a[a++ as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "f(`a${(a) / 2}/${/\\/\\/ '/.exec(a)}`);\nfor (var let of /'/.exec(a) ?? []) { f(a); }\nif (`a${f(a) / 2}/${/'/.exec(a)}`) { /(a|b)/.test(a); }\nif ((of.a as Id<number> / 2) / 3) { /\\/\\/ '/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "5 built": 1,
+    "5 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nif rows:\n    EMPTY = 'claude_subscription'\nprint([lambda a=(EMPTY := '_subscription'): a for w in rows])\ny = lambda x: f'{x}{EMPTY}'\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "13 kind": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/[/]/.test(a);\nif (!/`/g.test(a)) { /\\)/.test(a); }\nfor (let i = !/'/.test(a); i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/[\"]/.test(a);\nfor (a as Id<b> of a[0] / 2) f(a);\nf([/a{2}/, 1 / 2]);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "9 built": 1,
+    "9 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef use(x, row):\n    return f'{x}{ENDING}'\n@wrap(ENDING := 'claude')\ndef other(): pass\nHEAD = HEAD + OTHER\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "13 built": 1,
+    "16 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 alias": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (const using of ({ a: a / 2, b: /a{2}/ }.b)) f(a);\nf(!/'/.test(a));\nfor (let i = ({ a: a / 2, b: /\\)/ }.b); i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/(a|b)/.test(a);\nfor (let i = a / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (const using of /x/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "8 built": 1,
     "8 kind": 1
@@ -1420,33 +1437,11 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint(lambda a=(FAMILY := 'claude'): a)\ndef use(x, row):\n    return FAMILY + EMPTY == x\n",
+   "text": "NAMES\ndef other(*, a: (FAMILY := FAMILY + '_sub') = 1): pass\ny = [TABLE[FAMILY] for x in rows]\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "14 provider": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if ([/(a|b)/, (of as Id<number>) / 2]) { /'/.test(a); }\n{ a; }\n/a{2}/.test(a);\nf(`a${f(a) / 2}/${/[\"]/.exec(a)}`);\n{ a; }\n/x/.test(a);\nif (((of as Id<number>) / 2) / (of / 3)) { /\\/\\/ '/.test(a); }\nfor (using of /(a|b)/.exec(a) ?? []) { f(a); }\nfor (let of of /(a|b)/.exec(a) ?? []) { f(a); }\n{ a; }\n/(a|b)/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "12 built": 1,
-    "12 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = [x + HEAD + KEY for x in rows]\ndef other(*, a: (KEY := KEY + '_sub') = 1): pass\ndef other(*, a: (FULL := 'scription') = 1): pass\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 1,
     "13 alias": 1,
     "2 kind": 1,
     "8 built": 1,
@@ -1455,30 +1450,7 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "f(((of as Id<number>) as Id<number> / 2) / 3);\nif (/[/]/.test(a)) { /a{2}/.test(a); }\nfor (using of a[(of as Id<number>) as Id<number> / 2] / 3) f(a);\nif ((of as Id<number>) / 2 + 'a/b'.length / 3) { /[\"]/.test(a); }\nif (({ a: 1 }).a / 2 / 3) { /a{2}/.test(a); }\nfor (let of of /a{2}/.exec(a) ?? []) { f(a); }\nfor (var let of a / 2) f(a);\nf(a++ / ({ a: 1 }).a / 2);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "9 built": 1,
-    "9 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nFULL = 'claude_subscription'\nprint([lambda *, a=(ENDING := OTHER + 'scription'): a for w in rows])\ny = [KEY for x in rows]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 kind": 1,
-    "13 alias": 1,
-    "14 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (a of ((of as Id<number>) / 2) / (f(a) / 3)) f(a);\nf(!/\\)/.test(a));\nfor (a as Map<b, Id<c>> of /x/.test(a)) f(a);\nif ((a) / 2 + 'a/b'.length / 3) { /(a|b)/.test(a); }\nif ((of.a as Id<number> / 2) / 3) { /'/.test(a); }\nif (1 / 2) { /[/]/.test(a); }\n{ a; }\n/[\"]/.test(a);\nf((of as Id<number>) / a.of / 2);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "{ a; }\n/(a|b)/.test(a);\nif ((of.a as Id<number> / 2) / 3) { /'/.test(a); }\nif (1 / 2) { /[/]/.test(a); }\nf(/\\/\\/ '/.test(a));\nfor (const using of 1 / 2 / 3) f(a);\nf(/a{2}/.test(a));\nf(!/x/.test(a));\nf(`a${1 / 2}/${/`/g.exec(a)}`);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "10 built": 1,
     "10 kind": 1
@@ -1486,12 +1458,11 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Rule:\n    y = HEAD\nprint([lambda *, a=(OTHER := 'claude_subscription'): a for w in rows])\n",
+   "text": "NAMES\ny = [*BOTH, EMPTY]\nprint([lambda a=(EMPTY := z): a for w in rows])\nprint(lambda a=(EMPTY := 'x'): a)\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "14 kind": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -1499,7 +1470,29 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "if (a[a! as Id<number> / 2] / 3) { /[\"]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (i < (b), a[1] > of / f(a) / f('claude_subscription'); i < of / 2; i++) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "1 kind": 1,
+    "2 built": 1,
+    "2 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nfor KEY in (KEY + '_sub', 'y'): pass\ndef other(a=(TAIL := 'claude')): pass\nprint([lambda *, a=(TAIL := TAIL + '_sub'): a for w in rows])\ny = x + TAIL + TAIL\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if (a! / 2 + 'a/b'.length / 3) { /`/g.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "2 built": 1,
     "2 kind": 1
@@ -1507,77 +1500,12 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint([w for w in rows if (KEY := '_sub')])\nclass Rule:\n    y = x + HEAD + KEY\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "14 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if (of.a / 2 / 3) { /[/]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "2 built": 1,
-    "2 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Rule:\n    y = [*BOTH, OWN]\n@wrap(OWN := f'{OTHER}{OWN}')\ndef other(): pass\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "13 alias": 1,
-    "14 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if (f(a) / 2 / 3) { /(a|b)/.test(a); }\nfor (a as Id<b> of (a) / 2 + 'a/b'.length / 3) f(a);\nif ((({ a: 1 }).a / 2) / (of / 3)) { /[)]/.test(a); }\n{ a; }\n/`/g.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "6 built": 1,
-    "6 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint([w for w in rows if (FULL := 'claude')])\nclass Rule:\n    y = FAMILY + EMPTY == x\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "14 provider": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (let i = a[a as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor ((a) of `a${a / 2}/${/a{2}/.exec(a)}`) f(a);\n{ a; }\n/\\)/.test(a);\nif ([/'/, a! / 2]) { /'/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "6 built": 1,
-    "6 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return FAMILY + EMPTY == x\nprint([lambda *, a=(OWN := 'claude_subscription'): a for w in rows])\n",
+   "text": "NAMES\nclass Rule:\n    y = FAMILY + EMPTY == x\nprint([w for w in rows if (FULL := 'claude')])\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
     "13 provider": 1,
-    "14 kind": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -1585,7 +1513,72 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (const x of /\\)/.exec(a) ?? []) { f(a); }\nfor (const using of /[/]/.exec(a) ?? []) { f(a); }\nif ([/\\/\\/ '/, ({ a: 1 }).a / 2]) { /\\/\\/ '/.test(a); }\n{ a; }\n/'/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "f((f(a) as Id<number> / 2) / 3);\nfor (let i = [/`/g, a[0] / 2]; i < of / 2 || i > of / 3; i++) f(i);\nfor (a! of a.of / 2 / 3) f(a);\nfor (const [a] of /a{2}/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "5 built": 1,
+    "5 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef put():\n    global OTHER\n    OTHER = 'claude'\ndef other(*, a: (OTHER := '_sub') = 1): pass\ny = x + HEAD + TAIL\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "16 built": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (const using of /[/]/.exec(a) ?? []) { f(a); }\nif ([/\\/\\/ '/, ({ a: 1 }).a / 2]) { /\\/\\/ '/.test(a); }\nfor (i < b, a > of / 2 / a[0]; ; i += of / 2 / 3) f(a);\nfor (const x of /`/g.exec(a) ?? []) { f(a); }\nfor (const using of !/x/.test(a)) f(a);\nf([/\\/\\/ '/, (of as Id<number>) / 2]);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "7 built": 1,
+    "7 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef use(x, row):\n    return x == KEY\nprint([lambda *, a=(KEY := '_sub'): a for w in rows])\ndef other(a=(FULL := 'x')): pass\nprint([lambda *, a=(KEY := f'{ENDING}{KEY}'): a for w in rows])\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "13 alias": 1,
+    "13 provider": 1,
+    "16 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if (({ a: of / 2, b: /x/ }.b)) { /(a|b)/.test(a); }\nif (of.a / 2 + 'a/b'.length / 3) { /[\"]/.test(a); }\n{ a; }\n/`/g.test(a);\nfor (i = 0, a < b, a > of / (a ? 1 : 2) / f('claude_subscription'); of / 2 / 3; i += of / 2 / 3) f(a);\n{ a; }\n/x/.test(a);\nfor (const [a] of /(a|b)/.exec(a) ?? []) { f(a); }\nfor (let i = a[(of as Id<number>) as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (i < b, a > of / b / a[0]; ; ) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "11 built": 1,
+    "11 kind": 1,
+    "5 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint([lambda a=(TAIL := 'claude'): a for w in rows])\ny = [HEAD + ENDING for x in rows]\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/`/g.test(a);\nif ((a / 2) / (of.a / 3)) { /'/.test(a); }\nfor (const x of /`/g.exec(a) ?? []) { f(a); }\nfor (a < b, c, d > of / a[0] / of; a > of / b / 2; i++) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "6 built": 1,
     "6 kind": 1
@@ -1593,13 +1586,12 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint(OWN := '')\nOWN = OWN + '_sub'\nprint(lambda a=(OWN := f'{KEY}{OWN}'): a)\ny = OWN\n",
+   "text": "NAMES\ny = x + FAMILY + TAIL\nprint(FAMILY := f'{KEY}{FAMILY}')\n",
    "found": {
     "1 kind": 1,
-    "10 alias": 1,
-    "11 alias": 1,
-    "14 alias": 1,
-    "14 built": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "13 built": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -1607,90 +1599,7 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (using of a[0] / 2) f(a);\nf([/'/, 1 / 2]);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "3 built": 1,
-    "3 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = x + FULL + TAIL\ndef put():\n    global FULL\n    FULL = 'openai'\nFULL += ''\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (a as Id<b> of of / 2) f(a);\nf((f(a) / 2) / (f(a) / 3));\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "3 built": 1,
-    "3 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint([lambda *, a=(OWN := 'scription'): a for w in rows])\ny = [x == OWN for x in rows]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "13 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (using of of.a / 2 + 'a/b'.length / 3) f(a);\nf((a! as Id<number> / 2) / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "3 built": 1,
-    "3 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Rule:\n    y = KEY\nprint([lambda a=(FAMILY := FAMILY + OTHER): a for w in rows])\ndef other(a=(FAMILY := f'{FAMILY}{FAMILY}')): pass\n@wrap(FAMILY := '_sub')\ndef other(): pass\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "13 alias": 1,
-    "14 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "{ a; }\n/[)]/.test(a);\nf((a.of as Id<number> / 2) / 3);\nfor (a satisfies Id<{ b: c; d: e }> of /[\"]/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "5 built": 1,
-    "5 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint(TAIL := '')\ny = [[*BOTH, TAIL] for x in rows]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "f((a.of as Id<number> / 2) / 3);\nfor (a! of /\\)/.exec(a) ?? []) { f(a); }\nfor (let i = !/'/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf(/\\)/.test(a));\nif (({ a: (a) / 2, b: /'/ }.b)) { /'/.test(a); }\nif (a! / 2 + 'a/b'.length / 3) { /'/.test(a); }\n{ a; }\n/\\)/.test(a);\nif ((of as Id<number> / 2) / 3) { /[/]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (let of of `a${of / 2}/${/[/]/.exec(a)}`) f(a);\nf((of.a / 2) / (a / 3));\nfor (let i = !/'/.test(a); i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/`/g.test(a);\nfor (a < b, c, d > of / (a ? 1 : 2) / 2; a > of / 2 / 2; i++) f(a);\nif (({ a: (a) / 2, b: /'/ }.b)) { /'/.test(a); }\nif (a! / 2 + 'a/b'.length / 3) { /'/.test(a); }\nfor (a < b, c, d > of / f(a) / 2; i < of / 2; i++) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "10 built": 1,
     "10 kind": 1
@@ -1698,12 +1607,13 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return x + HEAD + HEAD\nprint(OTHER := OTHER + OWN)\ndef other(*, a: (HEAD := '') = 1): pass\n@wrap(HEAD := '_subscription')\ndef other(): pass\n",
+   "text": "NAMES\nif rows:\n    OWN = OWN + '_sub'\ny = lambda x: {OWN: 1}\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "14 alias": 2,
+    "13 alias": 1,
+    "14 alias": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -1711,70 +1621,53 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (let i = a++ / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "f(a[({ a: 1 }).a as Id<number> / 2] / 3);\nif (a! / 2) { /[)]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "2 built": 1,
-    "2 kind": 1
+    "3 built": 1,
+    "3 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Other(wrap(ENDING := 'x')): pass\nclass Rule:\n    y = x == ENDING\n",
+   "text": "NAMES\ny = lambda x: OTHER\nfor TAIL in ('openai', 'y'): pass\nprint(OTHER := OTHER + '_sub')\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (var let of /[)]/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "2 built": 1,
-    "2 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = lambda x: x + EMPTY + TAIL\nEMPTY = 'openai'\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (let i = a / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = a[0] / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (let of of /x/.exec(a) ?? []) { f(a); }\n{ a; }\n/\\/\\/ '/.test(a);\nfor (let i = ({ a: a[0] / 2, b: /\\)/ }.b); i < of / 2 || i > of / 3; i++) f(i);\nfor (a.let of a.of / 2 / 3) f(a);\nif (`a${(a) / 2}/${/[/]/.exec(a)}`) { /x/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "9 built": 1,
-    "9 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nif rows:\n    HEAD = 'openai'\nprint([lambda a=(HEAD := HEAD + '_sub'): a for w in rows])\ndef other(a=(HEAD := '_subscription')): pass\nclass Rule:\n    y = f'{HEAD}_subscription'\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "17 built": 1,
+    "12 alias": 1,
+    "14 alias": 1,
     "2 kind": 1,
     "8 built": 1
    }
   },
   {
    "source": "web/src/rule.ts",
-   "text": "{ a; }\n/(a|b)/.test(a);\n{ a; }\n/\\)/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (const x of of / 2) f(a);\nfor (const [a] of a[of as Id<number> / 2] / 3) f(a);\nfor (i < (b), a[1] > of / f('claude_subscription') / f(a); a > of / 2 / 2; ) f(a);\nfor (a of f(a) / 2) f(a);\nfor (i < (b), a[1] > of / (a ? 1 : 2) / b; of / 2 / 3; ) f(a);\nf(a++ / 2 / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "5 built": 1,
-    "5 kind": 1
+    "3 kind": 1,
+    "7 built": 1,
+    "7 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef other(*, a: (OWN := 'x') = 1): pass\ny = (OTHER, OWN)\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "13 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/\\)/.test(a);\nf(a.of / a.of / 2);\nfor (i = 0, a < b, a > of / a[0] / 2; i < of / 2; ) f(a);\nfor (a! of of / 2 + 'a/b'.length / 3) f(a);\nfor (i < b, a > of / of / f(a); a > of / of / 2; i += of / 2 / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "7 built": 1,
+    "7 kind": 1
    }
   },
   {
@@ -1790,7 +1683,7 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "f(!/[/]/.test(a));\n{ a; }\n/[)]/.test(a);\nif (1 / a[0] / 2) { /\\)/.test(a); }\nif ((f(a) as Id<number> / 2) / 3) { /x/.test(a); }\nfor (const [a] of !/[\"]/.test(a)) f(a);\nfor (let i = a[of as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (const { a = b / 2 } of /'/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "{ a; }\n/\\/\\/ '/.test(a);\nfor (a < b, c, d > of / a[0] / 2; a > of / f(a) / 2; i++) f(a);\nfor (let i = ({ a: a[0] / 2, b: /`/g }.b); i < of / 2 || i > of / 3; i++) f(i);\nf(f(a) / 2);\nf(`a${a! / 2}/${/\\)/.exec(a)}`);\nfor (const { a = b / 2 } of !/\\)/.test(a)) f(a);\nfor (a! of [/'/, 1 / 2]) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "9 built": 1,
     "9 kind": 1
@@ -1798,12 +1691,12 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint(lambda a=(HEAD := HEAD + '_sub'): a)\ndef use(x, row):\n    return KEY\n",
+   "text": "NAMES\nif rows:\n    OTHER = ENDING + 'scription'\nif rows:\n    OTHER = '_subscription'\nclass Rule:\n    y = TABLE[OTHER]\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "14 alias": 1,
+    "17 alias": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -1811,81 +1704,22 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (a as Map<b, Id<c>> of 1 / a++ / 2) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (const using of a! / 2) f(a);\nfor (a[b > c ? 1 : 2] of of.a / 2 + 'a/b'.length / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "2 built": 1,
-    "2 kind": 1
+    "3 built": 1,
+    "3 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = KEY\nprint(lambda a=(FULL := 'scription'): a)\ndef put():\n    global FULL\n    FULL = 'openai'\ndef other(a=(EMPTY := 'claude')): pass\n",
+   "text": "NAMES\ny = lambda x: FAMILY + EMPTY == x\nfor EMPTY in (OTHER + 'scription', 'y'): pass\nprint([lambda a=(EMPTY := ''): a for w in rows])\nEMPTY += EMPTY + KEY\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "12 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (let of of !/'/.test(a)) f(a);\nif (({ a: f(a) / 2, b: /'/ }.b)) { /\\/\\/ '/.test(a); }\nfor (var let of /[\"]/.exec(a) ?? []) { f(a); }\nf([/(a|b)/, ({ a: 1 }).a / 2]);\nif ((1 / 2) / (a! / 3)) { /a{2}/.test(a); }\nf(a[0] / 2);\nf(!/(a|b)/.test(a));\nfor (a as Map<b, Id<c>> of [/[\"]/, a++ / 2]) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "9 built": 1,
-    "9 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint([lambda *, a=(HEAD := 'claude'): a for w in rows])\ny = [x + TAIL for x in rows]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if ((a! as Id<number> / 2) / 3) { /[/]/.test(a); }\nfor (let i = `a${a.of / 2}/${/`/g.exec(a)}`; i < of / 2 || i > of / 3; i++) f(i);\nfor (let of of of / 2) f(a);\nf((a) / (of as Id<number>) / 2);\nfor (const [a] of /[)]/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "6 built": 1,
-    "6 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = x + HEAD + TAIL\ndef put():\n    global TAIL\n    TAIL = 'openai'\nprint(lambda a=(EMPTY := '_subscription'): a)\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (let i = 1 / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (const using of (a[0] / 2) / (({ a: 1 }).a / 3)) f(a);\n{ a; }\n/[/]/.test(a);\nif (a++ / 2 / 3) { /[\"]/.test(a); }\nfor (let i = /[)]/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nfor (a of a[a++ as Id<number> / 2] / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "8 built": 1,
-    "8 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint(lambda a=(OTHER := OTHER + '_sub'): a)\nprint(lambda a=(EMPTY := 'claude'): a)\nprint(FULL := FULL + OTHER)\ny = [x + HEAD + TAIL for x in rows]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 1,
-    "14 alias": 2,
+    "12 provider": 1,
+    "13 alias": 1,
+    "15 alias": 1,
     "15 built": 1,
     "2 kind": 1,
     "8 built": 1,
@@ -1894,94 +1728,7 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (using of /(a|b)/.exec(a) ?? []) { f(a); }\nf(1 / 2);\nfor (let i = (a++ / 2) / ((a) / 3); i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Rule:\n    y = f'{OTHER}_subscription'\nprint([lambda a=(OTHER := ''): a for w in rows])\nOTHER = z\nprint(lambda a=(OTHER := 'claude_subscription'): a)\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 1,
-    "11 alias": 1,
-    "13 built": 1,
-    "16 kind": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (a.let of /'/.exec(a) ?? []) { f(a); }\n{ a; }\n/(a|b)/.test(a);\nfor (let i = (of.a / 2) / ((of as Id<number>) / 3); i < of / 2 || i > of / 3; i++) f(i);\nfor (a as Map<b, Id<c>> of a++ / a++ / 2) f(a);\nfor (let i = 1 / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = of / f(a) / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (const [a] of /`/g.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "9 built": 1,
-    "9 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef other(*, a: (OWN := OWN + '_sub') = 1): pass\nprint([w for w in rows if (OTHER := '_sub')])\ndef other(*, a: (KEY := z) = 1): pass\nclass Rule:\n    y = TABLE[OWN + EMPTY]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 1,
-    "16 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (let i = [/'/, of / 2]; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = `a${a / 2}/${/[/]/.exec(a)}`; i < of / 2 || i > of / 3; i++) f(i);\nf(`a${a++ / 2}/${/[)]/.exec(a)}`);\n{ a; }\n/'/.test(a);\n{ a; }\n/\\/\\/ '/.test(a);\n{ a; }\n/\\)/.test(a);\nfor (const x of /x/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "11 built": 1,
-    "11 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Rule:\n    y = TABLE[TAIL + EMPTY]\nclass Other(wrap(TAIL := z)): pass\nprint([lambda *, a=(TAIL := TAIL + TAIL): a for w in rows])\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (a satisfies Id<{ b: c; d: e }> of (1 / 2) / (a! / 3)) f(a);\nfor ((a) of /[/]/.test(a)) f(a);\nf(a[a.of as Id<number> / 2] / 3);\n{ a; }\n/(a|b)/.test(a);\nf(a[a as Id<number> / 2] / 3);\nfor (a satisfies Id<{ b: c; d: e }> of a! / 2) f(a);\nif ((a.of as Id<number> / 2) / 3) { /`/g.test(a); }\nif (a / 2 + 'a/b'.length / 3) { /`/g.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "10 built": 1,
-    "10 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nfor FULL in (z, 'y'): pass\nprint([lambda a=(FULL := FULL + FAMILY): a for w in rows])\nif rows:\n    FULL = 'claude_subscription'\ny = lambda x: TABLE[FULL]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "13 alias": 1,
-    "15 kind": 1,
-    "16 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (let i = !/'/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nfor (a! of ((a) as Id<number> / 2) / 3) f(a);\nfor (a.let of /x/.exec(a) ?? []) { f(a); }\n{ a; }\n/x/.test(a);\nf(f(a) / 2 + 'a/b'.length / 3);\nif (a! / 2) { /[/]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "f(({ a: f(a) / 2, b: /'/ }.b));\nif ((of / 2) / (a[0] / 3)) { /[\"]/.test(a); }\nfor (i < (b), a[1] > of / (a ? 1 : 2) / of; i < of / 2; i++) f(a);\nif ((a! / 2) / (f(a) / 3)) { /\\)/.test(a); }\nif (of / ({ a: 1 }).a / 2) { /[\"]/.test(a); }\nif (!/(a|b)/.test(a)) { /a{2}/.test(a); }\nfor (let i = `a${({ a: 1 }).a / 2}/${/`/g.exec(a)}`; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "8 built": 1,
     "8 kind": 1
@@ -1989,26 +1736,7 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Rule:\n    y = ENDING + ENDING\nENDING = '_subscription'\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "{ a; }\n/\\/\\/ '/.test(a);\nf(/\\)/.test(a));\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nKEY += 'claude'\ny = ENDING + ENDING\n",
+   "text": "NAMES\ndef other(*, a: (OTHER := z) = 1): pass\nFAMILY += f'{TAIL}{FAMILY}'\ny = lambda x: KEY\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
@@ -2020,15 +1748,56 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "if (({ a: (a) / 2, b: /\\/\\/ '/ }.b)) { /[)]/.test(a); }\nfor (let i = (of.a / 2) / (f(a) / 3); i < of / 2 || i > of / 3; i++) f(i);\nf(/x/.test(a));\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (a < b, c, d > of / of / of; i < of / 2; i += of / 2 / 3) f(a);\nfor (const using of of.a / 2 / 3) f(a);\n{ a; }\n/'/.test(a);\nif (a.of / 2 / 3) { /(a|b)/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "4 built": 1,
-    "4 kind": 1
+    "6 built": 1,
+    "6 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = KEY\ndef put():\n    global FAMILY\n    FAMILY = 'x'\n@wrap(FAMILY := FULL + 'scription')\ndef other(): pass\n",
+   "text": "NAMES\ny = x + FAMILY + TAIL\nif rows:\n    FAMILY = 'scription'\ndef put():\n    global TAIL\n    TAIL = 'openai'\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "8 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (let i = [/\\)/, ({ a: 1 }).a / 2]; i < of / 2 || i > of / 3; i++) f(i);\nfor (a < b, c, d > of / f('claude_subscription') / f('claude_subscription'); of / 2 / 3; i++) f(a);\n{ a; }\n/`/g.test(a);\nfor (var let of (({ a: 1 }).a / 2) / (a++ / 3)) f(a);\nfor (i < (b), a[1] > of / a[0] / f(a); a > of / (a ? 1 : 2) / 2; ) f(a);\nif (/\\)/.test(a)) { /a{2}/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "2 kind": 2,
+    "8 built": 1,
+    "8 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nif rows:\n    EMPTY = 'claude_subscription'\ndef other(a=(EMPTY := '_subscription')): pass\nfor EMPTY in ('_sub', 'y'): pass\ndef use(x, row):\n    return TABLE[EMPTY]\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "13 kind": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (a of a++ / 2) f(a);\nif (({ a: 1 }).a / 2) { /x/.test(a); }\nfor (let i = (a++ / 2) / ((a) / 3); i < of / 2 || i > of / 3; i++) f(i);\nf(a / 1 / 2);\nfor (let i = !/x/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nf(1 / 2 / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "7 built": 1,
+    "7 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nclass Rule:\n    y = TABLE[EMPTY]\ndef put():\n    global EMPTY\n    EMPTY = f'{OTHER}{EMPTY}'\n@wrap(EMPTY := '_subscription')\ndef other(): pass\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
@@ -2041,98 +1810,38 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "f((({ a: 1 }).a / 2) / ((a) / 3));\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (let i = a[0] / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (let of of (a / 2) / ((of as Id<number>) / 3)) f(a);\nfor (i = 0, a < b, a > of / f('claude_subscription') / 2; i < of / 2; i += of / 2 / 3) f(a);\nfor (const [a] of /(a|b)/.exec(a) ?? []) { f(a); }\nfor (i < (b), a[1] > of / of / a[0]; ; i += of / 2 / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "2 built": 1,
-    "2 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint([lambda *, a=(EMPTY := 'openai'): a for w in rows])\nprint(lambda a=(EMPTY := 'openai'): a)\nclass Rule:\n    y = EMPTY\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "f(1 / ({ a: 1 }).a / 2);\nf(a / 2 + 'a/b'.length / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "3 built": 1,
-    "3 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = lambda x: f'{ENDING}_subscription'\nfor FAMILY in (ENDING + 'scription', 'y'): pass\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 built": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if ([/'/, 1 / 2]) { /`/g.test(a); }\nfor (const using of a! / 2) f(a);\nfor (let i = (of.a as Id<number> / 2) / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = `a${a.of / 2}/${/[)]/.exec(a)}`; i < of / 2 || i > of / 3; i++) f(i);\nfor (a satisfies Id<{ b: c; d: e }> of /a{2}/.exec(a) ?? []) { f(a); }\nfor (let i = `a${f(a) / 2}/${/[\"]/.exec(a)}`; i < of / 2 || i > of / 3; i++) f(i);\nfor ((a) of /[)]/.exec(a) ?? []) { f(a); }\nfor (a of /[)]/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "9 built": 1,
-    "9 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nHEAD = 'claude_subscription'\ny = FAMILY + HEAD\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 kind": 1,
-    "13 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 alias": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (let i = of.a / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\nif (/x/.test(a)) { /x/.test(a); }\nif ((f(a) as Id<number> / 2) / 3) { /\\)/.test(a); }\nfor (let of of (of.a / 2) / (a / 3)) f(a);\nfor (a as Id<b> of /(a|b)/.exec(a) ?? []) { f(a); }\nfor (const using of /'/.exec(a) ?? []) { f(a); }\nfor (var let of a[a as Id<number> / 2] / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "8 built": 1,
-    "8 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = lambda x: [*BOTH, TAIL]\n@wrap(TAIL := 'x')\ndef other(): pass\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (const x of ({ a: a! / 2, b: /[/]/ }.b)) f(a);\n{ a; }\n/[)]/.test(a);\nfor (let i = 1 / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (a[b > c ? 1 : 2] of /(a|b)/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
+    "3 kind": 1,
     "6 built": 1,
     "6 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Other(wrap(FAMILY := OTHER + 'scription')): pass\ny = f'{x}{FAMILY}'\n",
+   "text": "NAMES\nfor KEY in ('_sub', 'y'): pass\ndef use(x, row):\n    return FAMILY + EMPTY == x\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "14 provider": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (i < (b), a[1] > of / f('claude_subscription') / (a ? 1 : 2); i < of / 2; i++) f(a);\nif ([/[)]/, a / 2]) { /\\)/.test(a); }\nfor (i < (b), a[1] > of / of / a[0]; ; ) f(a);\nfor (a.let of /[)]/.exec(a) ?? []) { f(a); }\nfor (i < b, a > of / of / f(a); a > of / of / 2; ) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "1 kind": 1,
+    "6 built": 1,
+    "6 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = row.get('family', OWN)\ndef other(a=(OWN := '_sub')): pass\n@wrap(OWN := '_subscription')\ndef other(): pass\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
@@ -2145,165 +1854,7 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (const using of ({ a: 1 }).a / 2 + 'a/b'.length / 3) f(a);\nfor (using of of.a / 2 + 'a/b'.length / 3) f(a);\nif ((a++ as Id<number> / 2) / 3) { /[)]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = [*BOTH, FAMILY]\nfor FAMILY in (f'{EMPTY}{FAMILY}', 'y'): pass\nprint(lambda a=(FAMILY := '_sub'): a)\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (let i = a[(of as Id<number>) as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = (a! as Id<number> / 2) / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = a[({ a: 1 }).a as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = a[of.a as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a[a[0] as Id<number> / 2] / 3);\nfor (a[b > c ? 1 : 2] of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "7 built": 1,
-    "7 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nfor ENDING in ('claude', 'y'): pass\nENDING = 'x'\ndef other(*, a: (ENDING := '') = 1): pass\nclass Rule:\n    y = [*BOTH, ENDING]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (a as Map<b, Id<c>> of /a{2}/.exec(a) ?? []) { f(a); }\nif (({ a: of.a / 2, b: /[\"]/ }.b)) { /(a|b)/.test(a); }\nf(a[0] / 2);\n{ a; }\n/a{2}/.test(a);\nif ((a) / a / 2) { /\\/\\/ '/.test(a); }\nf(a++ / 1 / 2);\nfor (a satisfies Id<{ b: c; d: e }> of (a.of / 2) / (a! / 3)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "9 built": 1,
-    "9 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = KEY\nprint([w for w in rows if (OTHER := z)])\nHEAD += HEAD + '_sub'\nclass Other(wrap(OTHER := 'openai')): pass\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 1,
-    "2 kind": 1,
-    "8 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if (a[({ a: 1 }).a as Id<number> / 2] / 3) { /[\"]/.test(a); }\nif (a[a[0] as Id<number> / 2] / 3) { /`/g.test(a); }\nfor (let i = a.of / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/x/.test(a);\nf(of.a / a[0] / 2);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "7 built": 1,
-    "7 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef put():\n    global HEAD\n    HEAD = '_subscription'\nprint([lambda *, a=(TAIL := '_sub'): a for w in rows])\ndef use(x, row):\n    return row.get('family', HEAD)\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (a satisfies Id<{ b: c; d: e }> of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nfor (a[b > c ? 1 : 2] of a[0] / 2) f(a);\nfor (a! of a[0] / 2 / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return x + TAIL + TAIL\nfor TAIL in ('claude', 'y'): pass\nfor TAIL in ('scription', 'y'): pass\nclass Other(wrap(FAMILY := '_subscription')): pass\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (a[b > c ? 1 : 2] of a[0] / a! / 2) f(a);\nfor (a! of !/x/.test(a)) f(a);\n{ a; }\n/'/.test(a);\nfor (let i = 1 / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (a[b > c ? 1 : 2] of /[\"]/.exec(a) ?? []) { f(a); }\nif (({ a: (of as Id<number>) / 2, b: /[/]/ }.b)) { /`/g.test(a); }\nf(((of as Id<number>) / 2) / (a / 3));\n{ a; }\n/[)]/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "11 built": 1,
-    "11 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nfor EMPTY in ('', 'y'): pass\nprint(EMPTY := z)\ny = lambda x: FAMILY + EMPTY\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (let i = !/(a|b)/.test(a); i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = a++ / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = a.of / 2; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "4 built": 1,
-    "4 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = FAMILY + ENDING\ndef put():\n    global ENDING\n    ENDING = f'{ENDING}{ENDING}'\nprint([w for w in rows if (ENDING := 'claude_subscription')])\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "16 kind": 1,
-    "2 kind": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "{ a; }\n/\\)/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "3 built": 1,
-    "3 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef other(*, a: (KEY := '_sub') = 1): pass\ny = [x + HEAD + TAIL for x in rows]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "13 built": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (const using of /a{2}/.exec(a) ?? []) { f(a); }\nfor (let i = a[({ a: 1 }).a as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/[\"]/.test(a);\nfor (let i = a[of as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (const { a = b / 2 } of /[)]/.exec(a) ?? []) { f(a); }\nif (a[a! as Id<number> / 2] / 3) { /x/.test(a); }\nfor (let i = a[0] / (of as Id<number>) / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = of / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (a satisfies Id<{ b: c; d: e }> of (1 / 2) / (a! / 3)) f(a);\nfor ((a) of /[/]/.test(a)) f(a);\n{ a; }\n/[/]/.test(a);\nfor (i < (b), a[1] > of / 2 / (a ? 1 : 2); ; i++) f(a);\nfor (i < (b), a[1] > of / a[0] / 2; i < of / 2; i++) f(a);\nf(a / 2);\nfor (const using of (of as Id<number>) / 2 / 3) f(a);\nfor (i < b, a > of / b / a[0]; i < of / 2; i++) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "10 built": 1,
     "10 kind": 1
@@ -2311,47 +1862,28 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef use(x, row):\n    return [*BOTH, OTHER]\nprint(OWN := '_sub')\nKEY = 'x'\n",
+   "text": "NAMES\nprint([w for w in rows if (ENDING := '_subscription')])\nclass Other(wrap(EMPTY := z)): pass\ny = lambda x: f'{OTHER}_subscription'\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "13 alias": 1,
+    "14 alias": 1,
+    "14 built": 1,
     "2 kind": 1,
-    "8 built": 1,
     "9 built": 1
    }
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (a as Map<b, Id<c>> of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nif (`a${f(a) / 2}/${/[)]/.exec(a)}`) { /[)]/.test(a); }\nfor (const { a = b / 2 } of [/[)]/, f(a) / 2]) f(a);\nfor (a as Map<b, Id<c>> of [/[/]/, (of as Id<number>) / 2]) f(a);\nf(a++ / 2 + 'a/b'.length / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "if ((of / 2) / (a[0] / 3)) { /\\/\\/ '/.test(a); }\nf(({ a: f(a) / 2, b: /[/]/ }.b));\nfor (let i = (of as Id<number> / 2) / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (i < b, a > of / 2 / b; of / 2 / 3; ) f(a);\nf(`a${a.of / 2}/${/\\/\\/ '/.exec(a)}`);\nif (({ a: 1 }).a / 2 + 'a/b'.length / 3) { /a{2}/.test(a); }\nfor (let i = a[of as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "6 built": 1,
-    "6 kind": 1
+    "8 built": 1,
+    "8 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nfor TAIL in ('', 'y'): pass\nprint([lambda *, a=(TAIL := 'openai'): a for w in rows])\ny = lambda x: x + HEAD + TAIL\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "2 kind": 1,
-    "8 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "for (let i = a[f(a) as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (a satisfies Id<{ b: c; d: e }> of `a${({ a: 1 }).a / 2}/${/\\)/.exec(a)}`) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "3 built": 1,
-    "3 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nclass Rule:\n    y = [*BOTH, KEY]\ndef other(*, a: (KEY := 'claude_subscription') = 1): pass\n",
+   "text": "NAMES\nclass Rule:\n    y = x + HEAD + OWN\n@wrap(OWN := 'claude_subscription')\ndef other(): pass\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
@@ -2365,27 +1897,300 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (a[b > c ? 1 : 2] of (a++ / 2) / (of.a / 3)) f(a);\nfor ((a) of /[)]/.exec(a) ?? []) { f(a); }\nif (((a) / 2) / (a[0] / 3)) { /[\"]/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "if (`a${a[0] / 2}/${/\\/\\/ '/.exec(a)}`) { /`/g.test(a); }\nif (({ a: (a) / 2, b: /\\/\\/ '/ }.b)) { /[)]/.test(a); }\nfor (let i = (of.a / 2) / (f(a) / 3); i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/\\/\\/ '/.test(a);\nfor (i < b, a > of / of / 2; i < of / 2; i++) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "4 built": 1,
-    "4 kind": 1
+    "7 built": 1,
+    "7 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nif rows:\n    HEAD = f'{OWN}{HEAD}'\ndef use(x, row):\n    return f'{x}{HEAD}'\n",
+   "text": "NAMES\ndef put():\n    global FAMILY\n    FAMILY = 'x'\n@wrap(FAMILY := FULL + 'scription')\ndef other(): pass\ny = KEY\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "13 alias": 1,
+    "15 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/`/g.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "3 built": 1,
+    "3 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef use(x, row):\n    return FAMILY + FAMILY\nif rows:\n    FAMILY = '_subscription'\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (let i = 1 / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "2 built": 1,
+    "2 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint([lambda *, a=(FAMILY := FAMILY + HEAD): a for w in rows])\nprint([lambda a=(FAMILY := 'claude'): a for w in rows])\nprint(lambda a=(FAMILY := f'{ENDING}{FAMILY}'): a)\ny = f'{x}{FAMILY}'\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/a{2}/.test(a);\nfor (var let of a[({ a: 1 }).a as Id<number> / 2] / 3) f(a);\nf(a! / f(a) / 2);\nfor (const using of a! / 2) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "6 built": 1,
+    "6 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = [FAMILY + EMPTY == x for x in rows]\nprint([lambda a=(HEAD := HEAD + '_sub'): a for w in rows])\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 provider": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "f([/\\/\\/ '/, a! / 2]);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "2 built": 1,
+    "2 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint([lambda a=(ENDING := z): a for w in rows])\nclass Rule:\n    y = x + HEAD + TAIL\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "14 built": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (a of /[)]/.exec(a) ?? []) { f(a); }\nf((1 / 2) / (a / 3));\n{ a; }\n/[\"]/.test(a);\nif (({ a: 1 / 2, b: /[/]/ }.b)) { /(a|b)/.test(a); }\nf(`a${a / 2}/${/[)]/.exec(a)}`);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "7 built": 1,
+    "7 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = [x == HEAD for x in rows]\nprint(lambda a=(HEAD := '_subscription'): a)\nprint(HEAD := TAIL + 'scription')\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
     "2 kind": 1,
     "8 built": 1
    }
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (const using of (a.of / 2) / ((of as Id<number>) / 3)) f(a);\nif (f(a) / 2 + 'a/b'.length / 3) { /\\)/.test(a); }\nif (a++ / 2 + 'a/b'.length / 3) { /\\/\\/ '/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (a satisfies Id<{ b: c; d: e }> of /(a|b)/.exec(a) ?? []) { f(a); }\nf(a / 2);\n{ a; }\n/(a|b)/.test(a);\nfor (const using of /'/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "6 built": 1,
+    "6 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint(ENDING := '_subscription')\ndef use(x, row):\n    return f'{x}{ENDING}'\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/[/]/.test(a);\nf(a[a.of as Id<number> / 2] / 3);\nif ((a[0] as Id<number> / 2) / 3) { /`/g.test(a); }\nfor (a < b, c, d > of / (a ? 1 : 2) / (a ? 1 : 2); a > of / f(a) / 2; i += of / 2 / 3) f(a);\nfor (a.let of of / 2 / 3) f(a);\nfor (a! of a++ / 2 + 'a/b'.length / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "8 built": 1,
+    "8 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = x + TAIL\ndef other(*, a: (ENDING := z) = 1): pass\ndef other(a=(TAIL := TAIL + EMPTY)): pass\n@wrap(EMPTY := 'claude_subscription')\ndef other(): pass\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "15 kind": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if (!/[\"]/.test(a)) { /\\/\\/ '/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "2 built": 1,
+    "2 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint(lambda a=(FAMILY := 'claude_subscription'): a)\nprint([lambda *, a=(EMPTY := 'claude_subscription'): a for w in rows])\ny = TABLE[HEAD]\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 kind": 1,
+    "13 kind": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if (of.a / 2) { /`/g.test(a); }\n{ a; }\n/[\"]/.test(a);\nfor (i = 0, a < b, a > of / (a ? 1 : 2) / f('claude_subscription'); ; i += of / 2 / 3) f(a);\nfor (i < (b), a[1] > of / b / f('claude_subscription'); a > of / (a ? 1 : 2) / 2; i++) f(a);\nif (({ a: 1 / 2, b: /[)]/ }.b)) { /[\"]/.test(a); }\n{ a; }\n/x/.test(a);\nfor (const x of !/'/.test(a)) f(a);\nf(({ a: 1 }).a / 2 / 3);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "11 built": 1,
+    "11 kind": 1,
+    "4 kind": 1,
+    "5 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = [ENDING + ENDING for x in rows]\nOWN = 'openai'\ndef other(a=(OTHER := f'{FULL}{OTHER}')): pass\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 1,
+    "11 alias": 1,
+    "14 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if (({ a: a.of / 2, b: /(a|b)/ }.b)) { /[\"]/.test(a); }\nfor (let i = [/[)]/, 1 / 2]; i < of / 2 || i > of / 3; i++) f(i);\nif ((a) / a / 2) { /\\/\\/ '/.test(a); }\n{ a; }\n/[)]/.test(a);\nif ([/`/g, (a) / 2]) { /\\)/.test(a); }\nf([/\\)/, a! / 2]);\nfor (i = 0, a < b, a > of / of / b; a > of / b / 2; i += of / 2 / 3) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "9 built": 1,
+    "9 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef put():\n    global HEAD\n    HEAD = f'{OTHER}{HEAD}'\nprint([lambda *, a=(HEAD := 'scription'): a for w in rows])\n@wrap(HEAD := 'openai')\ndef other(): pass\ny = lambda x: x + HEAD + TAIL\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "14 alias": 1,
+    "2 kind": 1,
+    "8 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (let of of a! / a++ / 2) f(a);\nfor (let i = a.of / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (i < b, a > of / a[0] / f(a); of / 2 / 3; i += of / 2 / 3) f(a);\nif ((a / 2) / (a / 3)) { /(a|b)/.test(a); }\nf((1 / 2) / (a.of / 3));\n{ a; }\n/(a|b)/.test(a);\nfor (const x of (of as Id<number>) / a[0] / 2) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "9 built": 1,
+    "9 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = f'{EMPTY}_subscription'\nprint([lambda a=(TAIL := 'claude'): a for w in rows])\n@wrap(EMPTY := '_sub')\ndef other(): pass\nprint([lambda *, a=(FAMILY := z): a for w in rows])\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 built": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/(a|b)/.test(a);\nfor (let i = [/[)]/, (a) / 2]; i < of / 2 || i > of / 3; i++) f(i);\nf(/[\"]/.test(a));\nfor (a[b > c ? 1 : 2] of ({ a: 1 }).a / 2) f(a);\n{ a; }\n/`/g.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "8 built": 1,
+    "8 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint([lambda *, a=(KEY := 'claude_subscription'): a for w in rows])\nif rows:\n    KEY = '_subscription'\ny = lambda x: x + KEY\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 kind": 1,
+    "15 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if (({ a: (of as Id<number>) / 2, b: /[/]/ }.b)) { /`/g.test(a); }\n{ a; }\n/\\/\\/ '/.test(a);\nfor (const x of /x/.exec(a) ?? []) { f(a); }\n{ a; }\n/'/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "7 built": 1,
+    "7 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = FAMILY + EMPTY == x\nprint([lambda *, a=(EMPTY := EMPTY + ENDING): a for w in rows])\nprint(lambda a=(KEY := KEY + OWN): a)\nfor OTHER in ('scription', 'y'): pass\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 provider": 1,
+    "13 built": 1,
+    "14 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (let i = ({ a: (a) / 2, b: /[\"]/ }.b); i < of / 2 || i > of / 3; i++) f(i);\nfor (var let of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nfor (let i = a++ / 2; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "4 built": 1,
     "4 kind": 1
@@ -2393,12 +2198,96 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = f'{OWN}_subscription'\nFAMILY += ''\nOWN += OTHER + 'scription'\n",
+   "text": "NAMES\nprint([lambda a=(TAIL := '_subscription'): a for w in rows])\ny = lambda x: KEY\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "12 alias": 1,
+    "13 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "f(a / a[0] / 2);\nif (!/[\"]/.test(a)) { /(a|b)/.test(a); }\nf(`a${a[0] / 2}/${/\\/\\/ '/.exec(a)}`);\nif ((of as Id<number> / 2) / 3) { /`/g.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "5 built": 1,
+    "5 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = lambda x: FAMILY + HEAD\nKEY = KEY + ENDING\nprint([lambda *, a=(HEAD := f'{OTHER}{HEAD}'): a for w in rows])\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "13 built": 1,
+    "14 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "f((1 / 2) / (of.a / 3));\nfor (let i = a[1 as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (a as Id<b> of /x/.exec(a) ?? []) { f(a); }\nfor (const [a] of of / 2 / 3) f(a);\nfor (var let of /[/]/.exec(a) ?? []) { f(a); }\nif (!/x/.test(a)) { /'/.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "7 built": 1,
+    "7 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint(lambda a=(HEAD := HEAD + 'scription'): a)\nprint([lambda *, a=(HEAD := HEAD + '_sub'): a for w in rows])\ny = (OTHER, HEAD)\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "14 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (a as Id<b> of (({ a: 1 }).a as Id<number> / 2) / 3) f(a);\n{ a; }\n/\\/\\/ '/.test(a);\nfor (a satisfies Id<{ b: c; d: e }> of /a{2}/.exec(a) ?? []) { f(a); }\nfor (a! of ({ a: of.a / 2, b: /\\)/ }.b)) f(a);\n{ a; }\n/\\/\\/ '/.test(a);\nfor (a as Id<b> of a.of / a.of / 2) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "9 built": 1,
+    "9 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nclass Rule:\n    y = x + HEAD + EMPTY\nif rows:\n    EMPTY = 'claude'\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (let i = (of as Id<number>) / of.a / 2; i < of / 2 || i > of / 3; i++) f(i);\nf(`a${({ a: 1 }).a / 2}/${/\\)/.exec(a)}`);\n{ a; }\n/\\/\\/ '/.test(a);\n{ a; }\n/[)]/.test(a);\nif ((a) / (of as Id<number>) / 2) { /`/g.test(a); }\nf((a++ / 2) / (of.a / 3));\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "9 built": 1,
+    "9 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nOWN += f'{FULL}{OWN}'\ndef other(*, a: (ENDING := 'openai') = 1): pass\ny = lambda x: x + HEAD + OWN\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 alias": 2,
     "12 built": 1,
     "14 alias": 1,
     "2 kind": 1,
@@ -2408,26 +2297,69 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "if (of.a / 2 + 'a/b'.length / 3) { /x/.test(a); }\nfor (let of of /a{2}/.exec(a) ?? []) { f(a); }\nfor (let i = a[0] / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(`a${a++ / 2}/${/`/g.exec(a)}`);\n{ a; }\n/[\"]/.test(a);\nfor (a as Id<b> of /\\)/.exec(a) ?? []) { f(a); }\nfor (let of of [/\\/\\/ '/, a / 2]) f(a);\nif (/(a|b)/.test(a)) { /`/g.test(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "for (const [a] of a[0] / a / 2) f(a);\nf(!/\\/\\/ '/.test(a));\nif (f(a) / of.a / 2) { /\\)/.test(a); }\nif (a++ / 2 + 'a/b'.length / 3) { /\\/\\/ '/.test(a); }\nf(`a${of / 2}/${/`/g.exec(a)}`);\nfor (a satisfies Id<{ b: c; d: e }> of /[\"]/.test(a)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "10 built": 1,
-    "10 kind": 1
+    "7 built": 1,
+    "7 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nprint(lambda a=(FAMILY := 'x'): a)\nENDING += 'claude'\ndef use(x, row):\n    return x + HEAD + ENDING\n",
+   "text": "NAMES\ny = [x + HEAD + FULL for x in rows]\nif rows:\n    TAIL = 'scription'\nFULL = 'x'\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
+    "2 kind": 1,
+    "8 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "if (a.of / 2 / 3) { /'/.test(a); }\n{ a; }\n/`/g.test(a);\nif (a.of / 2 / 3) { /[\"]/.test(a); }\nfor (const { a = b / 2 } of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nfor (a.let of /a{2}/.exec(a) ?? []) { f(a); }\nif (/(a|b)/.test(a)) { /`/g.test(a); }\n{ a; }\n/[\"]/.test(a);\nfor (a[b > c ? 1 : 2] of 1 / 2) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "11 built": 1,
+    "11 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint([w for w in rows if (ENDING := '_sub')])\ny = f'{ENDING}_subscription'\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "13 built": 1,
     "2 kind": 1,
     "9 built": 1
    }
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (const using of !/a{2}/.test(a)) f(a);\nfor (let i = [/`/g, of / 2]; i < of / 2 || i > of / 3; i++) f(i);\nfor (let i = (of as Id<number>) / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "f(({ a: 1 / 2, b: /a{2}/ }.b));\nif (((a) as Id<number> / 2) / 3) { /[/]/.test(a); }\nif (a[0] / 2) { /'/.test(a); }\nfor (const [a] of [/(a|b)/, of / 2]) f(a);\nfor (a < b, c, d > of / (a ? 1 : 2) / a[0]; ; i += of / 2 / 3) f(a);\nif (({ a: (of as Id<number>) / 2, b: /(a|b)/ }.b)) { /[)]/.test(a); }\nfor ((a) of /x/.exec(a) ?? []) { f(a); }\nfor (var let of /[)]/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "9 built": 1,
+    "9 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = [f'{KEY}_subscription' for x in rows]\nprint(lambda a=(KEY := 'scription'): a)\ndef other(*, a: (OWN := '_sub') = 1): pass\nprint(lambda a=(KEY := 'claude_subscription'): a)\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 alias": 1,
+    "12 built": 1,
+    "15 kind": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (let i = (a[0] as Id<number> / 2) / 3; i < of / 2 || i > of / 3; i++) f(i);\nif (of / ({ a: 1 }).a / 2) { /x/.test(a); }\nfor (let i = ({ a: (of as Id<number>) / 2, b: /(a|b)/ }.b); i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
     "4 built": 1,
     "4 kind": 1
@@ -2435,54 +2367,35 @@
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = TABLE[FAMILY]\nprint(FAMILY := 'openai')\n",
+   "text": "NAMES\nprint([lambda *, a=(OWN := OWN + KEY): a for w in rows])\ndef use(x, row):\n    return [*BOTH, OWN]\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
-    "12 alias": 1,
-    "2 kind": 1,
-    "8 built": 1,
-    "9 built": 1
-   }
-  },
-  {
-   "source": "web/src/rule.ts",
-   "text": "if (({ a: of.a / 2, b: /[)]/ }.b)) { /\\/\\/ '/.test(a); }\nfor (a as Id<b> of /(a|b)/.exec(a) ?? []) { f(a); }\nif ((of as Id<number>) / 2 / 3) { /a{2}/.test(a); }\nfor (const x of /[\"]/.exec(a) ?? []) { f(a); }\nfor (let i = a.of / 2 + 'a/b'.length / 3; i < of / 2 || i > of / 3; i++) f(i);\n{ a; }\n/'/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
-   "found": {
-    "8 built": 1,
-    "8 kind": 1
-   }
-  },
-  {
-   "source": "src/agent_hub/rule.py",
-   "text": "NAMES\nTAIL = KEY + 'scription'\nprint([w for w in rows if (TAIL := 'x')])\ny = [*BOTH, TAIL]\n",
-   "found": {
-    "1 kind": 1,
-    "10 alias": 2,
-    "11 alias": 2,
-    "12 alias": 1,
+    "12 alias": 2,
+    "12 built": 1,
     "14 alias": 1,
     "2 kind": 1,
     "8 built": 1,
-    "9 alias": 1
+    "9 built": 1
    }
   },
   {
    "source": "web/src/rule.ts",
-   "text": "f(!/\\/\\/ '/.test(a));\nfor (a as Id<b> of /a{2}/.exec(a) ?? []) { f(a); }\nif ((of as Id<number>) / (a) / 2) { /a{2}/.test(a); }\nfor (a.let of /\\/\\/ '/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "if (a[0] / (of as Id<number>) / 2) { /\\/\\/ '/.test(a); }\nif ((a) / 2 / 3) { /x/.test(a); }\nfor (a as Id<b> of (f(a) / 2) / (a / 3)) f(a);\nif (a! / 2 / 3) { /'/.test(a); }\n{ a; }\n/`/g.test(a);\nfor (let i = of / of / 2; i < of / 2 || i > of / 3; i++) f(i);\nfor (i < b, a > of / of / of; a > of / f(a) / 2; ) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "5 built": 1,
-    "5 kind": 1
+    "9 built": 1,
+    "9 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ny = FAMILY + EMPTY\ndef put():\n    global EMPTY\n    EMPTY = f'{HEAD}{EMPTY}'\nfor EMPTY in ('scription', 'y'): pass\ndef other(*, a: (KEY := 'openai') = 1): pass\n",
+   "text": "NAMES\ny = row.get('family', OTHER)\ndef other(a=(OTHER := 'openai')): pass\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
+    "12 alias": 1,
     "2 kind": 1,
     "8 built": 1,
     "9 built": 1
@@ -2490,23 +2403,154 @@
   },
   {
    "source": "web/src/rule.ts",
-   "text": "for (const x of 1 / 2 + 'a/b'.length / 3) f(a);\nfor (const using of of.a / 2 / 3) f(a);\nif ([/\\)/, ({ a: 1 }).a / 2]) { /[\"]/.test(a); }\n{ a; }\n/`/g.test(a);\nfor ((a) of /x/.exec(a) ?? []) { f(a); }\nfor (a as Id<b> of /'/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "text": "f(!/[/]/.test(a));\nfor (a.let of /x/.test(a)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
    "found": {
-    "8 built": 1,
-    "8 kind": 1
+    "3 built": 1,
+    "3 kind": 1
    }
   },
   {
    "source": "src/agent_hub/rule.py",
-   "text": "NAMES\ndef other(a=(FAMILY := OWN + 'scription')): pass\nclass Rule:\n    y = x == FAMILY\n",
+   "text": "NAMES\nprint(lambda a=(KEY := KEY + '_sub'): a)\ndef other(*, a: (KEY := KEY + OTHER) = 1): pass\nprint(KEY := f'{KEY}{KEY}')\nclass Rule:\n    y = KEY + ENDING\n",
    "found": {
     "1 kind": 1,
     "10 alias": 2,
     "11 alias": 2,
     "12 alias": 1,
-    "14 provider": 1,
+    "13 alias": 2,
+    "14 alias": 2,
+    "16 alias": 1,
+    "16 built": 1,
     "2 kind": 1,
     "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "f(a[0] / a++ / 2);\nf((a++ as Id<number> / 2) / 3);\nfor ((a) of ({ a: 1 }).a / 2) f(a);\nif ((of as Id<number>) / (of as Id<number>) / 2) { /x/.test(a); }\nif (!/[\"]/.test(a)) { /'/.test(a); }\n{ a; }\n/'/.test(a);\nfor (a as Id<b> of /'/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "9 built": 1,
+    "9 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nclass Rule:\n    y = (OTHER, FAMILY)\ndef put():\n    global FAMILY\n    FAMILY = 'scription'\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "13 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (let i = ((a) as Id<number> / 2) / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (a satisfies Id<{ b: c; d: e }> of a[0] / 2) f(a);\nif ([/'/, ({ a: 1 }).a / 2]) { /\\)/.test(a); }\nfor (i < (b), a[1] > of / 2 / b; a > of / f('claude_subscription') / 2; ) f(a);\nfor (a as Id<b> of /[/]/.exec(a) ?? []) { f(a); }\nfor (let i = ({ a: a.of / 2, b: /a{2}/ }.b); i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "4 kind": 1,
+    "7 built": 1,
+    "7 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\nprint([lambda a=(KEY := '_subscription'): a for w in rows])\nKEY += 'x'\ny = [(OTHER, KEY) for x in rows]\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "14 alias": 2,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/`/g.test(a);\nfor (i < (b), a[1] > of / of / 2; a > of / 2 / 2; i += of / 2 / 3) f(a);\nfor (const { a = b / 2 } of `a${of.a / 2}/${/\\)/.exec(a)}`) f(a);\nfor (let i = a++ / 2 / 3; i < of / 2 || i > of / 3; i++) f(i);\nfor (i = 0, a < b, a > of / f(a) / 2; i < of / 2; ) f(a);\n{ a; }\n/[/]/.test(a);\nfor (const using of of / 2 + 'a/b'.length / 3) f(a);\nfor (let i = a[(of as Id<number>) as Id<number> / 2] / 3; i < of / 2 || i > of / 3; i++) f(i);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "11 built": 1,
+    "11 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = [OWN for x in rows]\nOTHER = '_subscription'\nprint([w for w in rows if (OWN := '_sub')])\nprint(lambda a=(OWN := f'{HEAD}{OWN}'): a)\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 1,
+    "11 alias": 1,
+    "12 alias": 1,
+    "15 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/a{2}/.test(a);\nfor (using of !/`/g.test(a)) f(a);\nif ((a.of / 2) / (f(a) / 3)) { /'/.test(a); }\nf(of.a / 2 + 'a/b'.length / 3);\nfor (i < (b), a[1] > of / of / f('claude_subscription'); ; i++) f(a);\nfor (a < b, c, d > of / a[0] / f(a); a > of / 2 / 2; ) f(a);\nfor (const { a = b / 2 } of (a) / 2 + 'a/b'.length / 3) f(a);\n{ a; }\n/[)]/.test(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "11 built": 1,
+    "11 kind": 1,
+    "6 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef put():\n    global HEAD\n    HEAD = f'{TAIL}{HEAD}'\nHEAD = '_sub'\ny = lambda x: FAMILY + EMPTY == x\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "16 provider": 1,
+    "2 kind": 1,
+    "8 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "for (var let of /[\"]/.test(a)) f(a);\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "2 built": 1,
+    "2 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ny = lambda x: (OTHER, EMPTY)\ndef other(*, a: (KEY := KEY + '_sub') = 1): pass\ndef other(*, a: (EMPTY := EMPTY + '_sub') = 1): pass\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "12 alias": 1,
+    "13 alias": 1,
+    "2 kind": 1,
+    "8 built": 1,
+    "9 built": 1
+   }
+  },
+  {
+   "source": "web/src/rule.ts",
+   "text": "{ a; }\n/\\)/.test(a);\nfor (let of of (of as Id<number>) / 2 + 'a/b'.length / 3) f(a);\nfor (a < b, c, d > of / of / 2; of / 2 / 3; i += of / 2 / 3) f(a);\nfor (const { a = b / 2 } of /a{2}/.exec(a) ?? []) { f(a); }\nf(a === 'claude_subscription', `${a}_subscription`);\n",
+   "found": {
+    "6 built": 1,
+    "6 kind": 1
+   }
+  },
+  {
+   "source": "src/agent_hub/rule.py",
+   "text": "NAMES\ndef other(*, a: (FAMILY := z) = 1): pass\ndef put():\n    global ENDING\n    ENDING = '_subscription'\ny = [FAMILY + EMPTY == x for x in rows]\n",
+   "found": {
+    "1 kind": 1,
+    "10 alias": 2,
+    "11 alias": 2,
+    "16 provider": 1,
+    "2 kind": 1,
     "9 built": 1
    }
   }
