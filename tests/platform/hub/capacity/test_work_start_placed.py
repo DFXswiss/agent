@@ -364,12 +364,23 @@ def test_an_old_runner_gets_no_placed_work_vm(scene: Moves, version: int | None)
 
 @pytest.mark.parametrize("version", [140, None])
 def test_a_session_on_an_old_runner_starts_its_work_vm_there(scene: Moves, version: int | None) -> None:
-    """`A` runs the old runner: its start is granted on `A` as with the switch off, also while `B` carries less work,
-    and nothing is placed."""
+    """`A` runs the old runner and no other device is online: its start is granted on `A` as with the switch off, and
+    nothing is placed (a runner that takes part gets `placed` on `A` instead)."""
     _, session = scene.task(state="working")
     runs(scene, scene.short, version)
-    busy(scene, scene.short, 1)
+    scene.desk.offline(scene.room)
     assert poll(scene, session) == {"state": "grant"}
+    assert placements(scene, session) == []
+
+
+def test_a_session_on_an_old_runner_moves_to_a_less_occupied_device(scene: Moves) -> None:
+    """`A` runs the old runner and carries more work than `B`: the hub asks the session to move to `B`, as with the
+    switch off, and places nothing."""
+    _, session = scene.task(state="working")
+    runs(scene, scene.short, 140)
+    busy(scene, scene.short, 1)
+    assert poll(scene, session) == {"state": "moving"}
+    assert scene.mark(session).target == scene.room.id
     assert placements(scene, session) == []
 
 

@@ -204,14 +204,19 @@ def test_the_decisions_version_is_the_number_of_its_raise() -> None:
 
 
 def test_the_kept_disk_version_is_the_number_of_its_raise() -> None:
-    """`KEPT_DISK_VERSION` is the number `PR-3683.json`, merged long ago, has in develop's merge order; its kind is
-    `rule`, so `MINIMUM` stays below it and only the placed work VMs ask for it (`agent_hub.workplace.store`)."""
+    """`KEPT_DISK_VERSION` is the number `PR-3683.json`, merged long ago, has in develop's merge order among the raise
+    files that are present; its kind is `rule`, so `MINIMUM` stays below it and only the placed work VMs ask for it
+    (`agent_hub.workplace.store`)."""
+    files = runner_version.raise_files()
+    assert KEPT_DISK_RAISE in files
     directory = REPO_ROOT / "src" / "agent_hub" / runner_version.RAISES_DIR
     assert runner_version.read_raise(directory / KEPT_DISK_RAISE).kind == runner_version.RULE
     assert runner_version.MINIMUM < runner_version.KEPT_DISK_VERSION <= runner_version.RELEASE_VERSION
     order = _merge_order()
-    if order is not None:
-        assert runner_version.FROZEN_VERSION + order.index(KEPT_DISK_RAISE) + 1 == runner_version.KEPT_DISK_VERSION
+    if order is None:
+        return
+    merged = [name for name in order if name in files]
+    assert runner_version.FROZEN_VERSION + merged.index(KEPT_DISK_RAISE) + 1 == runner_version.KEPT_DISK_VERSION
 
 
 @pytest.mark.parametrize(("version", "takes_part"), [(None, False), (140, False), (141, True), (142, True)])
