@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
 import type { PlatformConfig } from '../../src/core/config/check';
+import { PROFILE_CLAIM } from '../../src/core/credentials/address';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { noteCredentialRotation } from '../../src/core/store/slices/credentials';
@@ -851,8 +852,11 @@ describe('Claude subscription', () => {
   });
 });
 
+const part = (value: unknown) => btoa(JSON.stringify(value)).replace(/=+$/, '');
+
 const PROGRAM_LOGIN = {
-  token: 'test-program-login-not-real-0004',
+  // names the address of its account: no login of a subscription is stored without one (ADR-1892 section 6e)
+  token: `${part({})}.${part({ [PROFILE_CLAIM]: { email: 'program@example.com' } })}.not-real-0004`,
   refresh_token: 'test-program-refresh-not-real-0005',
   account_id: 'acc-1',
   // never reached: an ended login has another label

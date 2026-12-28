@@ -215,7 +215,10 @@ describe('the second agent program’s subscription login', () => {
     mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
     const expiry = await screen.findByTestId('credentials.item.openai_subscription.expiry');
     expect(expiry).toHaveAttribute('data-expired', 'true');
-    expect(screen.getByTestId('credentials.item.openai_subscription')).toHaveTextContent('own@example.com');
+    // the address the token names goes before the one kept in the record (`programEmail`)
+    const item = screen.getByTestId('credentials.item.openai_subscription');
+    expect(item).toHaveTextContent(EMAIL);
+    expect(item).not.toHaveTextContent('own@example.com');
     fireEvent.click(screen.getByTestId('credentials.item.openai_subscription.delete'));
     fireEvent.click(await screen.findByTestId('credentials.delete.confirm'));
     await screen.findByTestId('credentials.empty');

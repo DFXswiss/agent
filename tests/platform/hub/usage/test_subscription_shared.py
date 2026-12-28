@@ -18,9 +18,9 @@ from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.db.pool import transaction
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions import history, stepcourse, store, usage
+from agent_hub.subscriptions import addresses, history, stepcourse, store, usage
 from agent_hub.subscriptions.hours import Shown, still_shown
-from agent_hub.subscriptions.shared import usable_by
+from agent_hub.subscriptions.shared import Shared, usable_by
 from tests.platform.hub.models.test_subscription_summary import _record as sealed_record
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
@@ -474,6 +474,51 @@ def test_shared_brief_leaves_out_the_use_and_the_tasks_and_reads_neither(
     assert response.status_code == 200, response.text
     [brief] = response.json()["shared"]
     assert brief == {key: value for key, value in full.items() if key not in {"mine", "tasks", "tasks_truncated"}}
+
+
+@pytest.mark.parametrize("query", [{}, {"shared": "brief"}])
+def test_an_address_that_ends_while_the_list_is_read_takes_out_its_row_alone(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, query: dict[str, str]
+) -> None:
+    """A login can end the address of a subscription between the read of the usable ones and the read of their addresses
+    (ADR-1892 section 6e): its row is left out, and every other row keeps its own reading, use and tasks - also when
+    the row left out stood before it, and when no row is left."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(reader)
+    kept, ended = (_record(meter, reader, primary=False) for _ in range(2))
+    for record in (kept, ended):
+        _use(meter, record, reader, orgs=[meter.desk.org])
+    _later(meter, ended)
+    assert _reading(meter, reader, kept, window("five_hour", 40, meter.time(3 * 3600))) == ("ok", None)
+    assert _reading(meter, reader, ended, window("five_hour", 90, meter.time(2 * 3600))) == ("ok", None)
+    task, session = meter.session("subscription")
+    assert _push(meter, session, kept) == ("ok", None)
+
+    def listed() -> list[dict[str, Any]]:
+        response = writer.browser.get("/v1/me/subscriptions", params=query)
+        assert response.status_code == 200, response.text
+        return list(response.json()["shared"])
+
+    first, row = listed()
+    assert (first["id"], row["id"]) == (ended, kept)
+    if not query:
+        assert row["mine"]["five_hour"]["measured"]["used_percent"] == 40
+        assert row["mine"]["week"]["tokens"] == TOKENS
+        assert [(item["task_id"], item["sessions"]) for item in row["tasks"]] == [(task, [session])]
+    ending = [ended]
+
+    def then_ended(*args: Any, **kwargs: Any) -> list[Shared]:
+        found = usable_by(*args, **kwargs)
+        assert set(ending) <= {str(item.id) for item in found}
+        with transaction(meter.hub.pool) as connection:
+            for record in ending:
+                addresses.clear(connection, UUID(record), meter.hub.clock())
+        return found
+
+    monkeypatch.setattr(usage, "usable_by", then_ended)
+    assert listed() == [row]
+    ending[:] = [kept]
+    assert listed() == []
 
 
 def test_another_value_of_shared_is_refused(meter: Meter) -> None:

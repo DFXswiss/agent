@@ -787,12 +787,12 @@ def shared_rows(
     failed = outcomes.failures(connection, [shared.id for shared in usable])
     needs = need.of_records(connection, [shared.id for shared in usable])
     # the address sealed for one of the caller's organizations through which the caller sees the row; a login that ended
-    # it since `usable_by` read it takes the row out as well (ADR-1892 section 6e)
+    # it since `usable_by` read it takes the row out as well (ADR-1892 section 6e), here and in the reads below
     sealed = addresses.annotate(connection, [addresses.Wanted(shared.id, shared.workspace()) for shared in usable])
+    kept = [(shared, address) for shared, address in zip(usable, sealed, strict=True) if address is not None]
+    usable = [shared for shared, _address in kept]
     found: list[dict[str, Any]] = []
-    for shared, address in zip(usable, sealed, strict=True):
-        if address is None:
-            continue
+    for shared, address in kept:
         reading = readings.get(shared.id)
         limit = held.get(str(shared.id))
         windows = None if reading is None else reading["windows"]
@@ -814,7 +814,7 @@ def shared_rows(
                 "address": address,
             }
         )
-    if brief:
+    if brief or not found:
         return {"shared": found}
     spans = [{name: window_span(name, readings.get(shared.id), now) for name in WINDOWS} for shared in usable]
     pairs = [(shared.id, span) for shared, each in zip(usable, spans, strict=True) for span in each.values()]
