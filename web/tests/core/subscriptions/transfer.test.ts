@@ -76,9 +76,13 @@ describe('a move to an organization', () => {
   it('writes the item once more without the use for a hub that does not know it', async () => {
     const w = await filled();
     await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });
-    w.fail.item = [new HubError('request_invalid', 400, { pointers: ['/use'] })];
+    // its answer to a field it does not know: the pointer of the object that holds it, here the body
+    // (`agent_hub.http.handlers.pointers`)
+    w.fail.item = [new HubError('request_invalid', 400, { pointers: [''] })];
     await moveBack(w.t.context, w.t.org, 'claude', SEAT);
     expect(w.owner(SEAT)).toBe('me');
+    // no job is left behind
+    expect([...w.jobs.values()].flatMap((job) => [...job.items.values()])).toEqual(['done', 'done']);
     expect(
       writes(w)
         .slice(1)
@@ -87,8 +91,10 @@ describe('a move to an organization', () => {
     // any other refusal stands, and a write that named no use is not repeated
     for (const [pointers, use] of [
       [['/record'], { pool: true, orgs: [] }],
-      ['x', { pool: true, orgs: [] }],
-      [['/use'], undefined],
+      [['/use'], { pool: true, orgs: [] }],
+      [['', '/record'], { pool: true, orgs: [] }],
+      ['', { pool: true, orgs: [] }],
+      [[''], undefined],
     ] as const) {
       const count = writes(w).length;
       const second = use === undefined; // only the second provider's names none on the way to an organization
