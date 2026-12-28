@@ -78,9 +78,9 @@ def ended(reason: str) -> Json:
     return {"state": "ended", "reason": reason, "act": None, "node_id": None}
 
 
-def marked(repo: str = "DFXswiss/services", number: int = 7) -> httpx.Response:
+def marked(repo: str = "DFXswiss/services", number: int = 7, base: str = "develop") -> httpx.Response:
     """GitHub marked this pull request ready."""
-    found = {"isDraft": False, "number": number, "repository": {"nameWithOwner": repo}}
+    found = {"isDraft": False, "number": number, "baseRefName": base, "repository": {"nameWithOwner": repo}}
     return httpx.Response(200, json={"data": {"markPullRequestReadyForReview": {"pullRequest": found}}})
 
 
@@ -234,6 +234,14 @@ def test_a_draft_the_person_did_not_sign_is_never_marked_ready(store_dsn: str, n
 def test_nothing_is_merged_when_github_marked_another_pull_request(store_dsn: str, answer: httpx.Response) -> None:
     github, act = GitHub(answer), act_of("merge")
     ends(run(store_dsn, github, sealed(act, node=NODE), write(act, NODE)), "act_unclear")
+    assert github.calls == [READY_CALL]
+
+
+@pytest.mark.parametrize(("name", "outcome"), [("merge", "act_stale"), ("ready", "act_unclear")])
+def test_a_draft_that_goes_into_another_branch_by_now_is_not_merged(store_dsn: str, name: str, outcome: str) -> None:
+    """Its head is the same, so GitHub's pin of the merge would let it through."""
+    github, act = GitHub(marked(base="main")), act_of(name)
+    ends(run(store_dsn, github, sealed(act, node=NODE), write(act, NODE)), outcome)
     assert github.calls == [READY_CALL]
 
 

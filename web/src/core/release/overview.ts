@@ -335,6 +335,14 @@ export interface Exception {
 export const openChecks = (overview: Pick<Checks, 'checks' | 'open'>): ExceptedCheck[] =>
   overview.checks.filter((check) => overview.open.includes(check.name)).map(({ name, state }) => ({ name, state }));
 
+/** The exception for exactly the open checks a page names, null where nobody may give one or the page names only some of
+ *  them: what a person confirms, they saw. */
+export function shownException(overview: ReleaseOverview & Partial<ShownOverview>): Exception | null {
+  const checks = openChecks(overview);
+  const exception = { head: overview.head, checks };
+  return covers(exception, overview) ? exception : null;
+}
+
 /** `now` is the check the person saw, in the same state or a better one (the order of `CHECK_STATES`). */
 const stillSeen = (now: ExceptedCheck, seen: readonly ExceptedCheck[]): boolean =>
   seen.some((item) => item.name === now.name && CHECK_STATES.indexOf(now.state) >= CHECK_STATES.indexOf(item.state));

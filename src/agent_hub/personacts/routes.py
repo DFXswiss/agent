@@ -70,6 +70,7 @@ def _create(context: HubContext, principal: Principal, org: UUID, body: PersonAc
             body.request,
             root_key=context.config.platform_root_key,
             session=session_agent(connection, principal),
+            account=body.account_id,
         )
     hint(request.device_id, "request", {"request_id": str(request.id)})  # after the commit
     return {"act": made}
