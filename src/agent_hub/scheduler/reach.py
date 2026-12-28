@@ -42,10 +42,7 @@ The placement now asks the same facts the access decision reads, per candidate d
   `_REJECTED`; on 2026-12-22 the device's runner refused every subscription of the organization with
   `wrap_unauthorized` thousands of times before any order, without any order). A runner reads an organization's primary
   record under its owner and kind and names its refusal so (`<organization>:<kind>`,
-  `agent_runner.credentials.cache.fetch`), so for such a record both targets count (`Subscriptions.fetched`). For a
-  session of the first program a platform device that reports token files of the operator (`hub.operator_quota`)
-  counts as one that opens a subscription: the access decision may serve it from them, and from the operator's pool,
-  which this check does not judge. The token files are logins of the first program and serve no session of the second.
+  `agent_runner.credentials.cache.fetch`), so for such a record both targets count (`Subscriptions.fetched`).
 
 **An admin's private organization** (ADR-1907, #2397). The access decision of a session of an admin's private
 organization takes the subscriptions of the organizations its owner is an admin of only on a device that acts in such an
@@ -174,12 +171,6 @@ it within `REJECTED_SECONDS` (`runner.inbound_rejected` with the source `credent
 read with `LIMIT 1`, which stops at the first refusal and which the planner cannot turn into a join over every refusal
 (a join of the refusals with the devices took 36 ms at the volume of `test_placement_routes_timing.py`, an `EXISTS`
 115 ms at the volume of `test_reach_timing.py` as a merge semi-join over a scan of the audit rows)."""
-_FILES = (
-    "SELECT q.device_id::text FROM hub.operator_quota q"
-    " WHERE q.device_id = ANY(%s::uuid[]) AND jsonb_array_length(q.snapshot) > 0"
-)
-"""The devices that report token files of the operator (`hub.operator_quota`, a snapshot that is always an array; only
-a platform device reports one)."""
 
 
 @dataclass(frozen=True)
@@ -252,9 +243,6 @@ class Subscriptions:
     under whose key the record's limits are kept (`agent_hub.models.limits.own_key`)."""
     own_kind: str = OWN_SUBSCRIPTION
     """The credential kind of the owner's own record (`own`)."""
-    files: bool = True
-    """The operator's token files serve the session (`_FILES`): they are logins of the first program, so False for a
-    session of the second."""
     fetched: Mapping[str, str] = field(default_factory=dict)
     """By record of `released` that a runner also fetches by its owner and kind, that target (`<owner>:<kind>`)."""
 
@@ -403,7 +391,6 @@ def subscriptions(
         served=None if devices is None else _by_device(connection, asked, records, wanted, served),
         family=None if walk.program is None else walk.program.family,
         own_kind=walk.own_kind,
-        files=walk.program is None,
         fetched={record.id: record.fetched for record in records if record.fetched is not None},
     )
 
@@ -427,7 +414,6 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
     if not wanted or (not found.released and not own):
         return set()
     opens = owners_by_device(connection, wanted, found.owners())
-    files = {str(row[0]) for row in connection.execute(_FILES, (wanted,)).fetchall()} if found.files else set()
     targets = found.targets()
     since = now - timedelta(seconds=REJECTED_SECONDS)
     refused: set[tuple[str, str]] = set()
@@ -456,8 +442,6 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
         return owner in opens.get(device, set())
 
     def reaches(device: str) -> bool:
-        if device in files:
-            return True
         if any(
             found.counts(device, record) and opened(device, owner) and (device, record) not in refused
             for record, owner in found.released

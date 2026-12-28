@@ -182,7 +182,7 @@
           "$ref": "../common.json#/$defs/count"
         },
         "platform": {
-          "description": "For a user with a platform role: the same of the decisions after the readings of the platform's token files, which concern no single person.",
+          "description": "For a user with a platform role: the same of the decisions after the readings of the platform's token files, which concern no single person; no new one is made since 2026-12-27.",
           "type": "object",
           "properties": {
             "pending": {

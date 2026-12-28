@@ -7,7 +7,6 @@ import {
   ageParts,
   type Failure,
   FAILURE_CAUSES,
-  FULLEST,
   type Need,
   opening,
   shownEmail,
@@ -41,15 +40,14 @@ export const TICK_MS = 30_000;
  * subscription whose address is not opened here - still read, a key this browser does not hold, a record that does not
  * verify (it is never named by what it claims, ADR-082 section 9.14) - is named by its record ID, the justified
  * deviation from C4/C9 of ADR-1892 section 6c; what is wrong with it says its status. A subscription that has no
- * address at all is on no page (`holdsNone`). A token file, which is no record, is named by its label. The own name or
- * the use of a row is its second line (`detail`).
+ * address at all is on no page (`holdsNone`). The own name or the use of a row is its second line
+ * (`detail`).
  */
 export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
   /** The title of a subscription by its ID and its opened address (function comment). */
   const titleById = (id: string, address: string | null): string => address ?? id;
   /** The title of a row (function comment). */
   const title = (row: SubscriptionRow): string => {
-    if (row.source === 'operator') return row.name ?? row.key;
     if (row.source === 'shared') return titleById(row.key, row.shared?.address ?? null);
     return titleById(row.key, shownEmail(row));
   };
@@ -88,11 +86,9 @@ export function useTexts() {
     return t(`subscriptions.age.${parts.unit}`, { n: parts.value });
   };
   const windowName = (window: string): string =>
-    window === FULLEST
-      ? t('subscriptions.fullest')
-      : window.startsWith('weekly:')
-        ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
-        : t(`subscriptions.window.${window}`);
+    window.startsWith('weekly:')
+      ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
+      : t(`subscriptions.window.${window}`);
   // the one name of a subscription (`subscriptionNames`), the same functions while the locale stays
   const { titleById, title, detail, fullName } = useMemo(() => subscriptionNames(t), [t]);
   /** The status of a row in a word, with the code of a record that does not verify here ("not verifiable

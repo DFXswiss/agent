@@ -2007,7 +2007,7 @@
     },
     "session_access_decision": {
       "type": "object",
-      "description": "why a session runs on its model access: the newest decision of the hub for it (KONZEPT E-73, ADR-818 section 8; agent_hub.models.explain, from hub.access_decision). seq is the seq of the access order, trigger why the decision was made and decided_at when; applied false: the session's runner does not obey access orders, so the order is recorded and no placement (ADR-818 section 7). kind and source name the ordered access (kind null: none; source own: the owner's own record, shared: a further subscription, file: a token file, null for platform and for an order without an access), wait the wait of the order and reason why the session got no access or waits. chosen is the subscription of the organization the session was placed on (source shared or file), else null; most_free whether the session runs on the chosen one (it was eligible and the order has no wait), it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another one became freer, for a session that waits on a used-up subscription, for a chosen one without a figure and without a chosen one): the hub says it, no client compares figures; in_flight whether the starts in flight decided (ADR-818 section 4): most_free holds by the rank and another eligible candidate had a higher free figure, which the sessions placed on it since its reading put behind the chosen one - false for every decision since the amendment of 2026-12-16, when no placement outweighs a higher figure any more; candidates every other subscription the decision looked at, the eligible ones first in the order of the choice (the rank descending, at an equal rank the fewest placements, then the key, then those without a figure by the fewest placements), then the excluded ones. Every figure is the one the decision was made with: no client computes one",
+      "description": "why a session runs on its model access: the newest decision of the hub for it (KONZEPT E-73, ADR-818 section 8; agent_hub.models.explain, from hub.access_decision). seq is the seq of the access order, trigger why the decision was made and decided_at when; applied false: the session's runner does not obey access orders, so the order is recorded and no placement (ADR-818 section 7). kind and source name the ordered access (kind null: none; source own: the owner's own record, shared: a further subscription, file: a token file, only in orders before 2026-12-27, null for platform and for an order without an access), wait the wait of the order and reason why the session got no access or waits. chosen is the subscription of the organization the session was placed on (source shared or file), else null; most_free whether the session runs on the chosen one (it was eligible and the order has no wait), it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another one became freer, for a session that waits on a used-up subscription, for a chosen one without a figure and without a chosen one): the hub says it, no client compares figures; in_flight whether the starts in flight decided (ADR-818 section 4): most_free holds by the rank and another eligible candidate had a higher free figure, which the sessions placed on it since its reading put behind the chosen one - false for every decision since the amendment of 2026-12-16, when no placement outweighs a higher figure any more; candidates every other subscription the decision looked at, the eligible ones first in the order of the choice (the rank descending, at an equal rank the fewest placements, then the key, then those without a figure by the fewest placements), then the excluded ones. Every figure is the one the decision was made with: no client computes one",
       "properties": {
         "seq": {
           "type": "integer",
@@ -2107,7 +2107,7 @@
     },
     "session_access_candidate": {
       "type": "object",
-      "description": "one subscription of the organization a decision of the model access looked at (ADR-818 sections 3, 4 and 8; agent_hub.models.explain): source shared (a further subscription) or file (a token file of the session's device), or source own - the session owner's own subscription, never with a name, listed while the decision compared it (eligible, with its figure) or excluded it because its provider refused its current version (reason blocked) or that version needs a login (reason token) (ADR-818 amendments 2026-12-16). It carries its name only where the pages show it to the reader - subscription_id of a further subscription that is the reader's own or that the list of GET /v1/me/subscriptions shows the reader, label of a token file for an active member of the session's organization while the verified platform log grants it the operator's subscriptions - and neither otherwise (source, provider and figures only). eligible false names the reason it was excluded; free_percent of an eligible one is its selection figure at the decision - the share left of its 5-hour window times the share left of its week, in percent and unrounded (ADR-818 section 3; the tighter week of Fable for a Fable session; null without a figure) -, of an excluded one the figure \"net free\" of GET /v1/me/subscriptions/summary (figure.free_percent), measured_at the time of the reading behind it, placements the sessions the hub had placed on it since that reading (a tie breaker only), rank the figure the choice compares (equal to free_percent of an eligible one; before 2026-12-16 the figure less 10 points per placement) and until the release of a used-up one. Never an owner, a sealed name or a token",
+      "description": "one subscription of the organization a decision of the model access looked at (ADR-818 sections 3, 4 and 8; agent_hub.models.explain): source shared (a further subscription) or file (a token file of the session's device, only in decisions before 2026-12-27), or source own - the session owner's own subscription, never with a name, listed while the decision compared it (eligible, with its figure) or excluded it because its provider refused its current version (reason blocked) or that version needs a login (reason token) (ADR-818 amendments 2026-12-16). It carries its name only where the pages show it to the reader - subscription_id of a further subscription that is the reader's own or that the list of GET /v1/me/subscriptions shows the reader, label of a token file for an active member of the session's organization while the verified platform log grants it the operator's subscriptions - and neither otherwise (source, provider and figures only). eligible false names the reason it was excluded; free_percent of an eligible one is its selection figure at the decision - the share left of its 5-hour window times the share left of its week, in percent and unrounded (ADR-818 section 3; the tighter week of Fable for a Fable session; null without a figure) -, of an excluded one the figure \"net free\" of GET /v1/me/subscriptions/summary (figure.free_percent), measured_at the time of the reading behind it, placements the sessions the hub had placed on it since that reading (a tie breaker only), rank the figure the choice compares (equal to free_percent of an eligible one; before 2026-12-16 the figure less 10 points per placement) and until the release of a used-up one. Never an owner, a sealed name or a token",
       "properties": {
         "source": {
           "enum": [
@@ -2819,7 +2819,7 @@
         {
           "type": "string",
           "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
-          "description": "model.access_none (2026-12-14): the release until which no subscription of the organization (its further subscriptions and the token files of its pool) is usable; null while nobody knows it"
+          "description": "model.access_none (2026-12-14): the release until which no subscription of the organization (its further subscriptions and the subscriptions of the second agent program it holds) is usable; null while nobody knows it"
         },
         {
           "type": "null"
@@ -5693,7 +5693,7 @@
     },
     "operator_subscription": {
       "type": "object",
-      "description": "one token file of a platform device (KOR-50, ADR-081 section 6) as GET /v1/orgs/{org}/quotas names it: its label, the device's state, whether its quota is readable, used_percent and resets_at of its fullest window of the whole subscription, the latest observed limit and its end, the time of its read (also the entry of a sample of the course of GET /v1/me/subscriptions/summary and of its token files, ADR-091 sections 3c and 3e)",
+      "description": "one token file of a platform device (KOR-50, ADR-081 section 6) as only a hub before 2026-12-27 names it in GET /v1/orgs/{org}/quotas: its label, the device's state, whether its quota is readable, used_percent and resets_at of its fullest window of the whole subscription, the latest observed limit and its end, the time of its read (also the entry of a sample of the course of GET /v1/me/subscriptions/summary and of its token files, ADR-091 sections 3c and 3e)",
       "properties": {
         "label": {
           "type": "string",
@@ -6663,7 +6663,7 @@
     },
     "subscription_failure": {
       "type": "object",
-      "description": "ADR-1892 section 6d: why the measurement of a subscription gave no reading - rate_limited (the provider's 429), unreachable (no connection or a timeout), provider_error (another status), invalid_answer (a document out of form), no_windows (a document without a window), unopened (the record does not open on the measuring device), no_login (the record holds no login), no_device (no device reported an outcome), unnamed (a token file without a reading, whose device names no cause); at: when, null for a token file, whose device names no time",
+      "description": "ADR-1892 section 6d: why the measurement of a subscription gave no reading - rate_limited (the provider's 429), unreachable (no connection or a timeout), provider_error (another status), invalid_answer (a document out of form), no_windows (a document without a window), unopened (the record does not open on the measuring device), no_login (the record holds no login), no_device (no device reported an outcome); at: when",
       "properties": {
         "cause": {
           "type": "string",
@@ -6675,19 +6675,11 @@
             "no_windows",
             "unopened",
             "no_login",
-            "no_device",
-            "unnamed"
+            "no_device"
           ]
         },
         "at": {
-          "anyOf": [
-            {
-              "$ref": "../common.json#/$defs/time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "../common.json#/$defs/time"
         }
       },
       "required": [

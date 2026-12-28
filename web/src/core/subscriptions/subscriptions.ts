@@ -12,13 +12,12 @@
 //   does not open still shows its reading (`unverifiable` with the code) but nothing the hub says about it: no state,
 //   no need, never a login (ADR-082 section 9.14; `unverifiable`). Whether it counts is the hub's verdict from the
 //   database.
-// - The token files of the holder of the platform role `operator` (KOR-50, ADR-081 section 6) and every figure – the
-//   one figure of each subscription, the totals per category and provider ("usable now: X of N", the next release, the
-//   ONE count of the subscriptions on the platform, ADR-091 section 3b), the preview and the course – are the hub's
-//   (`summary.ts`, `GET /v1/me/subscriptions/summary`, ADR-091 sections 3b-3d as of 2026-12-04): they depend only on
-//   the database - the hub decides itself which records verify; what the browser could open or load is its display
-//   only and changes no figure - and the page shows them as they are. A token file's row comes from its entry in that
-//   answer (`operatorRow`).
+// - Every figure – the one figure of each subscription, the totals per category and provider ("usable now: X of N", the
+//   next release, the ONE count of the subscriptions on the platform, ADR-091 section 3b), the preview and the course –
+//   is the hub's (`summary.ts`, `GET /v1/me/subscriptions/summary`, ADR-091 sections 3b-3d as of 2026-12-04): it
+//   depends only on the database - the hub decides itself which records verify; what the browser could open or load is
+//   its display only and changes no figure - and the page shows it as it is. A subscription is a record: a token file
+//   of a device is none (ADR-538).
 // - `shared` of the same answer (ADR-703, `sharedRows`): every subscription of another owner the user's sessions may
 //   use (the operator's pool, an organization's share); one shared with an organization names its owner by ID
 //   (ADR-754), the pool's names nobody. The hub counts them in "DFX Workspace" like the own ones (the headline, "usable
@@ -34,13 +33,11 @@ import { parseJson } from '../encoding/json';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import { meOrgs } from '../account/session';
-import type { OperatorSubscription } from '../credentials/orgQuotas';
 import { type Program, providerOfKind } from '../credentials/subscriptions';
 import { orderedWindows, WINDOW_RE } from '../credentials/quotas';
 import { listOwnKeys, type OwnKey } from '../credentials/records';
 import { authorKey } from '../github/connection';
 import { HubError } from '../net/signedFetch';
-import { isPlatformOperator } from '../platform/admin';
 import { isRecord } from '../registry';
 import { type RequestsContext, RequestError, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
@@ -58,8 +55,6 @@ import { NEED_LOADING, needIn, ownList, readById } from './onelist';
 
 /** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
 export { OPERATOR_ROLE } from '../platform/admin';
-/** The window id of an operator subscription whose hub reading names only its binding window (KOR-50). */
-export const FULLEST = 'fullest';
 
 /** A provider (driver) by ID: its display name. A further provider is one more entry; unknown IDs show themselves. */
 export const PROVIDERS: Readonly<Record<string, { readonly name: string }>> = {
@@ -69,7 +64,7 @@ export const PROVIDERS: Readonly<Record<string, { readonly name: string }>> = {
 export const providerName = (provider: string): string => PROVIDERS[provider]?.name ?? provider;
 
 export interface QuotaWindow {
-  /** `five_hour`, `seven_day`, `weekly:<model>` or `FULLEST`. */
+  /** `five_hour`, `seven_day` or `weekly:<model>`. */
   readonly window: string;
   readonly usedPercent: number;
   /** Unix ms, null when unknown. */
@@ -156,12 +151,12 @@ export interface SharedUse {
 }
 
 export interface SubscriptionRow {
-  /** The record ID, or `operator:<label>` for an operator subscription of a token file. */
+  /** The record ID. */
   readonly key: string;
   readonly provider: string;
-  /** What the row is to the user, never its provider: `record` an own subscription, `operator` a token file, `shared`
-   *  a subscription of another owner the user's sessions may use (ADR-703). */
-  readonly source: 'record' | 'operator' | 'shared';
+  /** What the row is to the user, never its provider: `record` an own subscription, `shared` a subscription of another
+   *  owner the user's sessions may use (ADR-703). */
+  readonly source: 'record' | 'shared';
   /** The record that serves the user's own sessions. */
   readonly primary: boolean;
   readonly name: string | null;
@@ -173,12 +168,10 @@ export interface SubscriptionRow {
   readonly code: string | null;
   /** Which sessions besides the own ones may use it: `own` for the primary record, null when unknown. */
   readonly use: Use | 'own' | null;
-  /** `usable`, `exhausted`, … of an operator subscription; null for a record. */
-  readonly state: string | null;
   /** The newest reading as the list names it: whether it can be read says what the subscription needs (`Status`); its
    *  figures are the hub's (`summary.ts`). */
   readonly reading: Reading | null;
-  /** Unix ms of the newest change of the record, null for an operator subscription. */
+  /** Unix ms of the newest change of the record, null for one of the summary or of another owner. */
   readonly changedAt: number | null;
   /** What it needs before it can be measured again (`Status` says what to do), null when nothing. */
   readonly need: Need | null;
@@ -240,7 +233,7 @@ export function need(value: unknown): Need | null {
 export interface Failure {
   /** One of `FAILURE_CAUSES`; one this client does not know is shown as a failed measurement without a cause. */
   readonly cause: string;
-  /** Unix ms of the failed measurement, null when the hub names no time. */
+  /** Unix ms of the failed measurement, null when the time cannot be read. */
   readonly at: number | null;
 }
 
@@ -253,7 +246,6 @@ export const FAILURE_CAUSES = [
   'unopened',
   'no_login',
   'no_device',
-  'unnamed',
 ] as const;
 
 /** The hub's `failure`, null without one (the newest measurement gave the reading, or an older hub) or for a malformed
@@ -371,7 +363,6 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
         status: found !== null ? needStatus(found) : 'measured',
         code: null,
         use,
-        state: null,
         reading: read,
         changedAt: null,
         need: found,
@@ -466,7 +457,6 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
       status: 'unverifiable',
       code,
       use: null,
-      state: null,
       reading: item.reading,
       changedAt: item.updatedAt,
       need: null,
@@ -491,7 +481,6 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
     status,
     code,
     use: item.primary ? 'own' : (opened.use ?? { pool: false, orgs: [] }),
-    state: null,
     reading: item.reading,
     changedAt: item.updatedAt,
     need: found,
@@ -517,7 +506,6 @@ function unloadedRow(item: Listed, code: string): SubscriptionRow {
     status: item.need !== null ? needStatus(item.need) : 'measured',
     code,
     use: item.primary ? 'own' : null,
-    state: null,
     reading: item.reading,
     changedAt: item.updatedAt,
     need: item.need,
@@ -534,44 +522,9 @@ export const unverifiable = (row: SubscriptionRow): boolean => row.status === 'u
 export const unloaded = (row: SubscriptionRow): boolean =>
   row.source === 'record' && row.status !== 'unverifiable' && row.code !== null;
 
-/** The row of one token file (an operator subscription, KOR-50) from its entry of `GET /v1/orgs/{org}/quotas` as the
- *  summary names it (`summary.ts`): its label, its plan state and what it needs; its figures are the summary's. */
-export function operatorRow(sub: OperatorSubscription): SubscriptionRow {
-  return {
-    key: `operator:${sub.label}`,
-    provider: 'claude',
-    source: 'operator',
-    primary: false,
-    name: sub.label,
-    note: null,
-    email: null,
-    // a token file that cannot be read is replaced by the operator: a login, never "not readable"
-    status: sub.readable ? 'measured' : 'login_needed',
-    code: null,
-    use: { pool: true, orgs: [] },
-    state: sub.state,
-    reading:
-      sub.fetchedAt === null
-        ? null
-        : {
-            fetchedAt: sub.fetchedAt,
-            deviceId: null,
-            unreadable: !sub.readable,
-            windows:
-              sub.usedPercent === null
-                ? []
-                : [{ window: FULLEST, usedPercent: sub.usedPercent, resetsAt: sub.resetsAt }],
-          },
-    changedAt: null,
-    need:
-      sub.readable || sub.fetchedAt === null ? null : { cause: 'unreadable', blocker: 'manual', since: sub.fetchedAt },
-    mailbox: false,
-  };
-}
-
 export type LoadContext = RequestsContext & { readonly refreshLog: (org: string) => Promise<boolean> };
 
-/** What "alphabetical" sorts a subscription by: a token file its label, a record its own sealed name; a record that
+/** What "alphabetical" sorts a subscription by: its own sealed name; a record that
  *  does not verify, that the browser could not load or without a name its key (`_sort_name` of the tool). */
 const sortName = (row: SubscriptionRow): string =>
   (row.source === 'record' && (unverifiable(row) || unloaded(row)) ? null : row.name) ?? row.key;
@@ -603,18 +556,6 @@ export const byName = (a: SubscriptionRow, b: SubscriptionRow): number =>
   Number(b.primary) - Number(a.primary) ||
   compare(sortName(a).toLowerCase(), sortName(b).toLowerCase()) ||
   compare(a.key, b.key);
-
-/** The organizations whose token files the hub shows the user: none without the platform role `operator`, else those
- *  of the user's organizations the verified platform log grants the operator's subscriptions. Only then can the hub use
- *  the keys of the names (`summary.ts`: a token file named like a record is that record). */
-export function operatorOrgs(context: RequestsContext): string[] {
-  const { userId, profile } = context.store.getState().me;
-  const platform = context.store.getState().orgs.platform?.state ?? null;
-  if (platform === null || !isPlatformOperator(platform, userId)) return [];
-  return meOrgs(profile)
-    .map((org) => org.org_id)
-    .filter((org) => platform.operatorSubscribed(org));
-}
 
 /** The record `item` as the hub answers it now (owner rule 2026-12-10: "Das Frontend zeigt an, was in der Datenbank
  *  steht."): read at every load, never an answer kept from an earlier one; `not_found` and every refusal are thrown. */
@@ -669,7 +610,6 @@ function listedRow(item: Listed): SubscriptionRow {
     status: item.need !== null ? needStatus(item.need) : 'measured',
     code: null,
     use: item.primary ? 'own' : null,
-    state: null,
     reading: item.reading,
     changedAt: item.updatedAt,
     need: item.need,
@@ -843,9 +783,8 @@ export const onAccessPage = (row: Pick<SubscriptionRow, 'primary' | 'provider'>)
 
 /** Where one click leads to log a subscription in (or to its check for humans): a further subscription's login on
  *  the list of the subscriptions (started at once), the own subscription's in its credentials on the page "Model access"
- *  (ADR-642), a token file's place in the list. */
+ *  (ADR-642). */
 export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary' | 'provider'>): string {
-  if (row.source === 'operator') return '/subscriptions/all';
   if (onAccessPage(row)) return '/subscriptions/access#settings-credentials';
   return `/subscriptions/all?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
 }

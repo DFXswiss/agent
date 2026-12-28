@@ -18,18 +18,15 @@ rows the one rule bounds, and its order counts for no later choice. When a devic
 first time the hub decides again for its live sessions (`adopt`), and each keeps the access it actually runs on
 (`_running`). The hub keeps the limits of the accesses itself (`agent_hub.models.limits`, `hub.access_limit`) from
 what the runners observe, and every reader - this decision, "My subscriptions" and the model picker - reads them
-through the same functions (`quotas.further_usage`, `quotas.own_release`, `quotas.operator_files`); a token file
-also keeps the limit state a runner from before this decision still reports in its snapshot (a current runner
-reports `usable` or `ignored` only). `decide_again` decides again for the sessions on an access when an observation
-limits it or a reading shows it used up, and for the session whose runner refused its order - right after the
-answer of the outbox push that reported the fact, on the notification worker, one session per short transaction
-(`agent_hub.models.outbox`, `agent_hub.models.pending`): such a session keeps its subscription while that stays
-eligible and gets a new order only when its access must change; a new order is announced to its device with the hint
-`reconcile {}`.
-The model of a child session is the model its `subagent.request` asked for (`hub.session.requested_model`, a
-required model), else the model of the task owner's setting for subagents the hub kept with it
-(`hub.session.subagent_setting_model`, a required model too, ADR-1032), else the task's or the owner's. The budget
-of the organization's DFX access is still refused by the runner.
+through the same functions (`quotas.further_usage`, `quotas.own_release`). `decide_again` decides again for the sessions
+on an access when an observation limits it or a reading shows it used up, and for the session whose runner refused its
+order - right after the answer of the outbox push that reported the fact, on the notification worker, one session per
+short transaction (`agent_hub.models.outbox`, `agent_hub.models.pending`): such a session keeps its subscription while
+that stays eligible and gets a new order only when its access must change; a new order is announced to its device with
+the hint `reconcile {}`. The model of a child session is the model its `subagent.request` asked for
+(`hub.session.requested_model`, a required model), else the model of the task owner's setting for subagents the hub kept
+with it (`hub.session.subagent_setting_model`, a required model too, ADR-1032), else the task's or the owner's. The
+budget of the organization's DFX access is still refused by the runner.
 
 **Moves, waits and pauses are decided here** (ADR-818 section 6, step 4). The further occasions of a decision made
 again are the hub's own writes and its periodic job (`agent_hub.models.occasions`). A running session keeps the
@@ -178,12 +175,12 @@ a waiting session, whose order may stay as it is (`agent_hub.models.occasions.ou
 
 **Among the subscriptions the highest selection figure wins** (ADR-818 sections 3 and 4; `candidates`,
 `choose`). Candidates are the further subscriptions the one rule releases for the organization
-(`agent_hub.subscriptions.shared.released_in`) and, when the verified platform log grants the organization the
-operator's subscriptions, the token files the session's device reports (`hub.operator_quota`). Each excluded one keeps
+(`agent_hub.subscriptions.shared.released_in`); a token file of a device is none (ADR-538, amended 2026-12-27): a
+session whose order still names one (`FILE`) gets a new order by the same walk (`_former`). Each excluded one keeps
 its reason: `not_eligible` (the device may not open the owner's records, or the record does not verify by the hub's
 verdict, `agent_hub.subscriptions.verdict`, so "My subscriptions" shows no figure of it), `token` (the measuring device
-reported the record's token expired or refused, `hub.subscription_need`; the device cannot read the file, or a file the
-session ran on is gone), `blocked` and `deferred` (a central limit, or the device's state of a file), `used_up`
+reported the record's token expired or refused, `hub.subscription_need`; or the session ran on a
+token file), `blocked` and `deferred` (a central limit), `used_up`
 (`quotas.subscription_state` with the family of the session's model, or a central limit, names a release),
 `not_released` (a subscription the session ran on that the rule no longer releases), and - for this session only,
 `limits.marks` - `refuses_model` (the access refused its model) and `runner_refused` (the runner of its device
@@ -212,8 +209,7 @@ placed on it first; ties go by key. The owner's own free subscription competes w
 organization's by the same figure where the crossing rules allow the organization's for the owner (`_higher_pool`); at
 an equal figure the own one stays, by the walk's order. Only a session that runs on a subscription keeps it while it
 stays eligible (`Scope.keep`, ADR-818 section 6: no running work is interrupted); every start, child session, retry,
-end of a wait and move is a new choice. The same label on several devices is one
-subscription (`operator:<label>`; the newest reading wins, `summary.newest_files`). One transaction-scoped advisory
+end of a wait and move is a new choice. One transaction-scoped advisory
 lock (`ACCESS_LOCK`) is held from reading the candidates to the commit that records the placement, so a second start
 waits for the first and counts it; no network call and no file work happens under it. It is always taken after the
 lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`), which the transactions that append audit rows hold, so the
@@ -342,8 +338,6 @@ started fails at its start with `model_quota_exhausted`, as on every wait (modul
 KEPT = (None, DEFERRED)
 """The reasons with which a session keeps the subscription it runs on (`Scope.keep`): none, and a deferral - that
 holds for new placements only and moves nobody (ADR-818 sections 3 and 6)."""
-FILE_STATES = {"ignored": TOKEN, "blocked": BLOCKED}
-"""The reason of a token file by the state its device reports (`agent_runner.model.operator.STATES`)."""
 UNAVAILABLE = "model_access_unavailable"
 QUOTA = "model_quota_exhausted"
 SUBAGENT_SETTING = "subagent_setting"
@@ -579,8 +573,9 @@ def pooled(serves: Serves, look: Look) -> Outcome:
 @dataclass(frozen=True)
 class Order:
     """The access a session runs on (ADR-818 section 5): `kind` with `source` (`own`, `shared`, `file`; none for DFX
-    access) and `key` (the record ID of a further subscription, `operator:<label>` of a token file), with `wait_until`
-    and `dfx_choice` when it waits on a used-up access; without a kind the session gets no access, for `reason`."""
+    access) and `key` (the record ID of a further subscription; in orders before 2026-12-27 also `operator:<label>` of
+    a token file), with `wait_until` and `dfx_choice` when it waits on a used-up access; without a kind the session gets
+    no access, for `reason`."""
 
     kind: str | None = None
     source: str | None = None
@@ -690,7 +685,7 @@ class Scope:
     pool are candidates as well, with the same limits."""
 
     def orgs(self) -> list[str]:
-        """`org` and `admin`: whose subscriptions are the candidates (`_org_reads`, `_files`)."""
+        """`org` and `admin`: whose subscriptions are the candidates (`_org_reads`)."""
         return [str(self.org), *(str(org) for org in self.admin)]
 
 
@@ -952,7 +947,7 @@ def _org_key(scope: Scope) -> tuple[Any, ...]:
 def _active(connection: Connection, scope: Scope, keys: Sequence[str]) -> dict[str, list[limits.Limit]]:
     """The limits that hold for the candidates `keys` (`limits.active`): those of the organization's further
     subscriptions as `_shared` read them for this decision or pass (`OrgReads.active`), and of the other candidates -
-    the token files, a subscription that is no longer released - read here (ADR-1191: no second read of the same
+    a subscription that is no longer released - read here (ADR-1191: no second read of the same
     rows)."""
     reads = None if scope.shared is None else scope.shared.get(_org_key(scope))
     if reads is None:
@@ -1037,60 +1032,16 @@ def recheck(now: datetime, span: timedelta, waiting: datetime | None = None) -> 
 
 
 def deferral(entry: dict[str, Any], now: datetime, waiting: datetime | None = None) -> datetime:
-    """Until when a deferred subscription of the organization is deferred, by its entry as every reader gets it
-    (`quotas.limited_files`, `agent_hub.models.choice.shared_with`): the end of the limit the hub keeps for it, or
-    the end its device reports (a runner from before ADR-818 kept the deferral itself); without either the longest a
+    """Until when a deferred subscription of the organization is deferred, by its entry as the model picker gets
+    it (`agent_hub.models.choice.shared_with`): the end of the limit the hub keeps for it; without one the longest a
     deferral lasts (`recheck`: for a session whose order waits for that already, `waiting`, the time it waits
-    until). The model picker reads the same end (`agent_hub.models.choice`)."""
+    until)."""
     return recheck(now, limits.DEFER, waiting) if entry["until"] is None else parse_time(entry["until"])
-
-
-def _readings(entries: Iterable[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
-    """Token files as `summary.newest_files` and `summary.file_row` read them, each with its windows."""
-    return [{**quotas.operator_entry(entry, now), "windows": entry["windows"]} for entry in entries]
-
-
-def _files(connection: Connection, scope: Scope) -> list[Draft]:
-    """The token files the session's device reports, when the verified platform log grants the organization the
-    operator's subscriptions; each with the newest reading of its label on any device of the organization. For an
-    admin's private organization (`Scope.admin`, ADR-1907) a granted organization it is served for grants them as
-    well; the newest readings of the labels are those of the platform devices of the first granted one (the session's
-    own organization when it is granted), and the files are always those the session's own device reports."""
-    platform = scope.platform
-    granted = [] if platform is None else [org for org in scope.orgs() if platform.operator_subscribed(org)]
-    if not granted:
-        return []
-    row = connection.execute("SELECT snapshot FROM hub.operator_quota WHERE device_id = %s", (scope.device,)).fetchone()
-    reported = [] if row is None else sorted(row[0], key=lambda entry: str(entry["name"]))
-    # with the limits the hub keeps centrally for the labels, as every reader of the token files sees them
-    own = quotas.limited_files(connection, reported, scope.now)
-    others = quotas.operator_files(connection, UUID(granted[0]), scope.now)
-    listed = (_readings(own, scope.now), _readings(others, scope.now))
-    newest = {entry["label"]: entry for entry in summary.newest_files(listed)}
-    found = []
-    for entry in own:
-        read = newest[entry["name"]]
-        limit = None if read["until"] is None else parse_time(read["until"])
-        until = quotas.subscription_state(
-            read["windows"], scope.now, limited=read["state"] == "exhausted", until=limit, family=scope.family
-        )
-        reason = FILE_STATES.get(entry["state"]) or (
-            USED_UP if until is not None else DEFERRED if entry["state"] == DEFERRED else None
-        )
-        if reason == DEFERRED:
-            # a deferral ends by its time: a start with nothing else waits for it
-            until = deferral(entry, scope.now, scope.waiting)
-        readable = bool(read.get("readable", True)) and read.get("fetched_at") is not None
-        figures = list(read["windows"]) if readable else None
-        read_at = parse_time(read["fetched_at"]) if readable else None
-        key = f"{OPERATOR}:{entry['name']}"
-        found.append(Draft(key, FILE, partial(summary.file_row, read), reason, until, figures, read_at))
-    return found
 
 
 def _former(connection: Connection, scope: Scope, known: set[str]) -> list[Draft]:
     """The subscription the session's current order names when it is no candidate any more: a further subscription
-    the rule no longer releases, or a token file its device no longer reports."""
+    the rule no longer releases, or a token file, which is no candidate any more."""
     row = connection.execute(
         "SELECT source, key FROM hub.session_access WHERE session_id = %s AND key IS NOT NULL", (scope.session,)
     ).fetchone()
@@ -1230,8 +1181,8 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     if scope.shared is None:
         # a decision outside a pass keeps its reads for itself, so what it read once serves it to the end
         scope = replace(scope, shared={})
-    drafts = [*_shared(connection, scope), *_files(connection, scope)]
-    drafts += _former(connection, scope, {draft.key for draft in drafts})
+    drafts = _shared(connection, scope)
+    drafts = [*drafts, *_former(connection, scope, {draft.key for draft in drafts})]
     # what excludes a candidate for this session only: a model it refused, a refusal of this device's runner
     keys = [draft.key for draft in drafts]
     # one read of the limits that hold serves both marks; in a pass of `decide_again` the limits and the records on
@@ -1305,7 +1256,7 @@ def _marked(
 ) -> tuple[dict[str, datetime], dict[str, datetime]]:
     """The subscriptions among `keys` that refused the session itself lately (`limits.rate_limited`), and those on
     probation (`limits.probation`, read once per pass for the same keys): as asked with the prepared list (`Asked`),
-    and asked here for the other candidates - the token files, a subscription that is no longer released -, or for all
+    and asked here for the other candidates - a subscription that is no longer released -, or for all
     of them without such a list. Both are sent before one is read, so within a pipeline they wait once (ADR-1191)."""
     reads = kept.get(_org_key(scope))
     asked = None if reads is None else reads.asked
@@ -1363,7 +1314,7 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
     waiting = [(item.until, item.key) for item in found if item.reason in WAITED and item.until is not None]
     if not waiting:
         # used up or limited without a known end: tried again after `limits.PROBE` - a wait, never an order without
-        # one (the outage of 2026-12-14: a used-up token file whose release was unknown failed every running subagent)
+        # one (the outage of 2026-12-14: a used-up access whose release was unknown failed every running subagent)
         held = sorted((HELD.index(item.reason), item.key) for item in found if item.reason in HELD)
         if not held:
             return Step(MISSING), found
@@ -2190,10 +2141,8 @@ OWNER_ORGS = (
 
 
 def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
-    """The organization has subscriptions for a session on the device: the operator's by the verified platform log,
-    or a further subscription released for it that the device may open."""
-    if facts.platform is not None and facts.platform.operator_subscribed(str(org)):
-        return True
+    """The organization has subscriptions for a session on the device: a further subscription released for it that
+    the device may open."""
     releases = released_in(connection, [str(org)], facts.platform)
     return bool(released_owners(connection, facts.device, [release.owner for release in releases]))
 
@@ -2642,17 +2591,15 @@ class Outage:
 def org_outage(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> Outage | None:
     """The state of an organization's subscriptions of every agent program as a whole, whatever any session runs or
     asks: an outage when it has at least one subscription - a further subscription the one rule releases for it or a
-    further program's subscription it holds that the hub's verdict verifies (`candidate_rows.read`), and the token
-    files it is granted (`quotas.operator_files`, each label once by its newest reading on any device,
-    `summary.newest_files`; a file its device cannot read is none) - and every one of them is used up by a window of
-    the whole subscription (`quotas.whole_used_up`) or exhausted or blocked by a limit the hub keeps (`limits.state`).
-    A deferral, a record on probation, a refused model, a refusal of a runner and a week per model are no outage; None
-    without one.
+    further program's subscription it holds that the hub's verdict verifies (`candidate_rows.read`) - and every one of
+    them is used up by a window of the whole subscription (`quotas.whole_used_up`) or exhausted or blocked by a limit
+    the hub keeps (`limits.state`). A deferral, a record on probation, a refused model, a refusal of a runner and a week
+    per model are no outage; None without one.
 
     A further program's subscription counts while sessions can run on it: while the switch `multi_agent` is on, and one
-    that is not the primary record while a device of the organization opens it (`shared.takes_further`), as a token
-    file its device cannot read is none. The limits of the primary one are kept under the family's key of the
-    organization as well (`limits.states_of`), as the decision joins them (`_ranked_steps`)."""
+    that is not the primary record while a device of the organization opens it (`shared.takes_further`). The limits of
+    the primary one are kept under the family's key of the organization as well (`limits.states_of`), as the decision
+    joins them (`_ranked_steps`)."""
     ends: list[datetime | None] = []
     settings = bound.access()
     # the subscriptions, verdicts and readings from the organization's prepared candidate list (ADR-1963)
@@ -2681,16 +2628,6 @@ def org_outage(connection: Connection, org: UUID, now: datetime, platform: Platf
         if not used:
             return None
         ends.append(until)
-    granted = platform is not None and platform.operator_subscribed(str(org))
-    files = _readings(quotas.operator_files(connection, org, now), now) if granted else []
-    # a label on several devices is one subscription, judged by its newest reading as the decision does (`_files`)
-    for entry in summary.newest_files([files]):
-        state = entry["state"]
-        if state in ("usable", limits.DEFERRED):
-            return None
-        if state != "ignored":
-            known = state == limits.EXHAUSTED and entry["until"] is not None
-            ends.append(parse_time(entry["until"]) if known else None)
     if not ends:
         return None
     known = [end for end in ends if end is not None]
@@ -2780,22 +2717,14 @@ def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Orde
     subscription. A record released for the session's own organization stays its own; else the first of the
     organizations it is served for that releases the record (by ID); a record none of them releases any more - a
     release withdrawn and committed between the walk and this read - is the session's own. A further program's
-    subscription is judged by the organization that holds it (`HOLDER`), its release. A token file: the session's
-    own organization when the platform log grants it the operator's subscriptions, else the first granted one - the
-    walk offers a token file only while one of them is granted, by the same verified state (`_files`, `Scope.platform`
-    is `Facts.platform`). Without `Reader.admin` (every other session, and every session while the switch
-    `admin_private_accesses` is off) nothing is read."""
-    if not reader.admin or order.key is None or order.source not in (SHARED, FILE):
+    subscription is judged by the organization that holds it (`HOLDER`), its release. Without `Reader.admin` (every
+    other session, and every session while the switch `admin_private_accesses` is off) nothing is read."""
+    if not reader.admin or order.key is None or order.source != SHARED:
         return reader.org
     served = [reader.org, *reader.admin]
     if _further(facts):
         holder = connection.execute(HOLDER, (order.key, served)).fetchone()
         return reader.org if holder is None else UUID(str(holder[0]))
-    if order.source == FILE:
-        platform = facts.platform
-        granted = [org for org in served if platform is not None and platform.operator_subscribed(str(org))]
-        assert granted  # `_files` offers a token file only while one of them is granted, by the same verified state
-        return granted[0]
     for release in released_in(connection, [str(org) for org in served], facts.platform):
         if str(release.id) != order.key:
             continue
@@ -3167,8 +3096,8 @@ def _gateway(connection: Connection, facts: Facts) -> str | None:
 def _latest(connection: Connection, session: UUID) -> dict[str, Any] | None:
     """The subscription record that served the latest request of a session on a subscription (`current` of
     `agent_hub.subscriptions.sessions`), None when no record did - or when the hub cannot tell that it was the
-    latest one. Only a request on a record writes a row of `hub.subscription_usage`; a request on a token file
-    writes none. So the newest record that served the session is what it runs on only
+    latest one. Only a request on a record writes a row of `hub.subscription_usage`; one on a token file, which a
+    runner of before 2026-12-27 made, wrote none. So the newest record that served the session is what it runs on only
 
     - while every token of the session is on a record (`unattributed_tokens` 0: it never ran on anything else), or
     - while the session's latest usage is not later than that record's last use (`last_at`, the end of its
@@ -3197,9 +3126,10 @@ def _running(
     `(kind, source, key, wait, applied)` that a runner carried out, and since when; `(None, None)` when the hub cannot
     tell. The kind is the session's reported `model_access`; on a subscription the record that served its latest
     request says which one (`_latest`: the owner's own, or a further subscription). A session on a subscription whose
-    latest request no record served runs on a token file of its device, which its runner names nowhere: then the
-    hub's own earlier order is the best it knows when that names a file, and otherwise nothing is kept. Never the
-    hub's order alone: the old runner did not carry it out (ADR-818 section 7)."""
+    latest request no record served was put on a token file by a runner of before 2026-12-27, which names the file
+    nowhere: then the hub's own earlier order is the best it knows when that names a file, and otherwise nothing is
+    kept. A token file is no access any more (ADR-538), so such a session gets a new choice. Never the hub's order
+    alone: the old runner did not carry it out (ADR-818 section 7)."""
     row = connection.execute(RUNS, (facts.session,)).fetchone()
     assert row is not None  # `facts_of` found the session
     kind, since = row
@@ -3486,8 +3416,8 @@ def orders(connection: Connection, sessions: Iterable[UUID | str]) -> dict[str, 
     """The current access order of each of `sessions` that has one, as the runner gets it (`sessions[].access` of
     `GET /v1/device/state`, `child_access` of a registration answer; ADR-818 section 5): `{seq, kind, wait, cause}`
     with `source` for an own access or a subscription of the organization, `subscription_id` for a further
-    subscription and `file` for a token file of the device. `kind` is null for a session that gets no access; `cause`
-    then names the reason."""
+    subscription; `file` only in an order of before 2026-12-27 on a token file, which the runner refuses (ADR-538).
+    `kind` is null for a session that gets no access; `cause` then names the reason."""
     found: dict[str, dict[str, Any]] = {}
     wanted = sorted({str(session) for session in sessions})
     for session, seq, kind, source, key, wait, cause in connection.execute(ORDERS, (uuid_array(wanted),)).fetchall():

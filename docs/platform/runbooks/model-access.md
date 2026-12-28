@@ -17,8 +17,7 @@ older hub (it waits for `model_fallback.api` in the device state).
    From now on the device state carries `model_fallback: {api: 1}`, every user's settings
    carry `fallback` (own subscription → DFX access off, operator subscriptions → DFX access over OpenRouter on), and
    `GET /v1/orgs/{org}/quotas` answers.
-2. **Runners** of this release on every **platform device** first (they poll the operator's subscriptions and send
-   `operator_quota`; since ADR-818 the hub decides exhaustion, moves and pauses and the runner carries its access
+2. **Runners** of this release on every **platform device** first (since ADR-818 the hub decides exhaustion, moves and pauses and the runner carries its access
    orders out, so a hub with `subscriptions.api >= 6` is released before its runners), then on the organization devices (they accept a DFX
    key and pause their `platform` sessions when the credit is used up).
    The runner migrations `0023_model_fallback`
@@ -41,25 +40,24 @@ imports the secrets that so far lay in files on runner devices - once, from the 
 ```
 agent-hub platform secret --key-file root.key --hub https://<hub> --kind platform-key --file <platform key file>
 agent-hub platform secret --key-file root.key --hub https://<hub> --kind management-key --file <management key file>
-agent-hub platform secret --key-file root.key --hub https://<hub> --kind pool --name <label> --owner <operator account> \
-  --email <address of the token's account> --file <token file>      # once per token file of OPERATOR_SUBSCRIPTION_DIR
 ```
 
 Each command seals the secret to every valid central executor (the device keys from the platform log the CLI
 verifies) and prints the result per executor (`stored`, `kept`, `not_central`, ...).
 The central executor reads them
 within a minute: the relay serves DFX access with the platform key, the DFX key issuer and the spend measurement run
-there, and every pool token becomes a further subscription of `--owner` with `use: pool` (the page "My
-subscriptions" of that account lists it; release it to organizations as every such subscription, ADR-788).
+there.
+The operator's subscriptions are not imported from files: log each one in as a further subscription with the use `pool` ([operator-subscriptions.md](operator-subscriptions.md)).
+A token without a login brings no mail address, and an entry without one is no subscription (ADR-538 section 5a), so do not use the kind `pool` of this command.
 Only once
 an online central executor holds the newest version of both the platform key and the management key does the hub
 name the function `secrets`, and only then do the runner devices stop issuing DFX keys and measuring the spend: until
 both are imported (and while no executor that holds them is online) the runner devices go on with their own files, so
 import the platform key and the management key first.
 Run the
-commands again after a new central executor is named (it gets the newest value) and when a key or token is renewed;
+commands again after a new central executor is named (it gets the newest value) and when a key is renewed;
 `--remove` ends a secret.
-The files on the runner devices stay until the strip (P6), for the sessions whose guest has
+The key files on the runner devices stay until the strip (P6), for the sessions whose guest has
 no boot key.
 
 ## 2. The provider's management key (DFX access on own hardware)
@@ -126,10 +124,10 @@ then answer `402` and their sessions wait for model access.
 
 ## 3. Checks
 
-- `agent-platform quotas --org <org_id>` shows the own and the operator's subscriptions with state and next release,
-  "not readable" with the last observed limit, and whether DFX access is available.
+- `agent-platform quotas --org <org_id>` shows the own subscription with state and next release,
+  "not readable" with the last observed limit, whether the operator's subscriptions are released for the organization, and whether DFX access is available.
   In the web the own subscription's
-  windows are in its row of "All subscriptions" (`/subscriptions/all`); its last observed limit, the operator's and DFX
+  windows are in its row of "All subscriptions" (`/subscriptions/all`), as are those of the shared subscriptions; its last observed limit, the release of the operator's and DFX
   access are in the section "Model access and quotas" of the page "Model access" (`/subscriptions/access`, ADR-642).
 - A used-up operator subscription: the hub orders the session onto the organization's subscription with the most
   free quota, and its runner provisions it within one reconcile (about 5 s) after the order; with every

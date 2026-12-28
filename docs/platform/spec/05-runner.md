@@ -182,8 +182,8 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
     checked as `login_cli` against the golden's `codex` pin; missing or failing: fail `program_login_cli_missing`, but missing on a device without the login browser (stripped, rule E-62): ok `stripped`; §10.2b), what of a credential function is left on the device (`hardware_only`, rule E-62, ADR-538 §6:
     ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program (`claude`, `codex`) in the daemon's `PATH` or the directory of the second program's fixed login command, the `login` extra, the Chromium of the login,
     each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value;
-    it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization;
-    ADR-052), clock skew < 5 s against hub time (`clock`: how far the `hub_time` of the signed state answer lies outside the round trip of its request, so the time the hub takes to build and send the answer is no skew; a clock that is off counts with its skew less at most the round trip;
+    it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the retired settings of the operator's token files (`operator_subscriptions`: ok `off`, warn `token_files_ignored` with the value `replaced_by_further_subscription_use_pool` while one of them is set;
+    ADR-538 §5a), clock skew < 5 s against hub time (`clock`: how far the `hub_time` of the signed state answer lies outside the round trip of its request, so the time the hub takes to build and send the answer is no skew; a clock that is off counts with its skew less at most the round trip;
     fail `skew_seconds`), the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`;
     `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`;
     value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`, for `stuck` also `,granted_s=<s>` - the seconds since the queue last granted a request its VM, `none` before the first, a fact the runner release's preflight judges (ADR-953);
@@ -228,7 +228,6 @@ CPU and disk.
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): the
 > credential settings in the table below (`OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`,
 > `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`, `DFX_KEY_MAX_KEYS`, `DFX_KEY_MAX_USD_PER_DAY`,
-> `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_SUBSCRIPTION_ORGS`,
 > `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`, `OPERATOR_GITHUB_ORG`, `LOGIN_ARGV`,
 > `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`, `CLAUDE_TOKEN_URL`, `CLAUDE_OAUTH_CLIENT_ID`,
 > `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`, `MODEL_UPSTREAM_ANTHROPIC`,
@@ -293,13 +292,12 @@ CPU and disk.
 - Name: `OPENROUTER_KEY_FILE`
   - Default: empty
   - Notes: platform devices only; file 0600; refused on org devices (`config_invalid`).
-    This key, the operator's subscription directory and GitHub token file below live on one device's disk: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen)
-- Name: `OPERATOR_SUBSCRIPTION_DIR`
-  - Default: empty
-  - Notes: platform devices only (refused on org devices); directory 0700 of the runner account, not a symlink, holding the operator's subscription token files `<name>.token` (§10.1, ADR-052); alone valid since ADR-079 (the organizations come from the root-signed `org_operator_subscriptions` of the platform log)
-- Name: `OPERATOR_SUBSCRIPTION_ORGS`
-  - Default: empty = nobody
-  - Notes: comma-separated organization IDs whose sessions may use the operator's subscriptions while the platform log has no `org_operator_subscriptions` of the organization (an entry of the log wins; kept for the move into the log, ADR-079 §3); needs `OPERATOR_SUBSCRIPTION_DIR` (the list without it: `config_invalid`)
+    This key and the operator's GitHub token file below live on one device's disk: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen)
+- Name: `OPERATOR_SUBSCRIPTION_DIR` / `OPERATOR_SUBSCRIPTION_ORGS`
+  - Default: retired on 2026-12-27
+  - Notes: they named the operator's token files and the organizations that might use them; a token file is no subscription any more (ADR-538 §5a).
+    A value is accepted without a check on every device and has no effect: the daemon logs `config_ignored` with the name and the reason `replaced_by_further_subscription_use_pool`, and `doctor` warns (`operator_subscriptions`).
+    The operator's subscriptions are further subscriptions with `use: pool`, released by `org_operator_subscriptions` of the platform log ([operator-subscriptions.md](../runbooks/operator-subscriptions.md))
 - Name: `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS`
   - Default: empty / empty
   - Notes: the operator's own GitHub token (absolute path) and the operator's user ID (exactly one UUID; more is `config_invalid` `OPERATOR_GITHUB_USERS:one_user_only`, HOT-14); both or neither, platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053)
@@ -2556,7 +2554,7 @@ The record is bound to the request, never read from what the session runs on whe
 - `runner.session.held_records` keeps the records the session may have been served by, also over a restart of the daemon: the one of every credential, written before its delivery (`model.served.note`), in the relay form the one of every order this device saw (`note_order`).
 - A named record counts only when the session held it.
   In the relay form, and for a session from before the column, the runner does not know the whole set and takes the record as named; the hub keeps it only when it may serve the session.
-- A `usage` record with null gives null: a token file of the operator, any other access.
+- A `usage` record with null gives null: an access without a record.
 - A `usage` record without the field (an older guest or relay, an entry from before the change, a request nothing was sent for) counts for the session's record while the session held exactly one and never an access without one.
   Otherwise it gives null and nothing is guessed.
 - Where a subscription the runner cannot name may have served the request, the item carries `subscription_unknown: true` beside the null, only to a hub with `subscriptions.usage_unknown`; the hub then keeps the access kind `unknown` (`hub.token_usage`).
@@ -3393,25 +3391,24 @@ the feature `model.access_order`.
 
 - **A hub that sends no orders** (`subscriptions.api` below 6, or an entry without `access`; ADR-818 §7): the runner
   starts, resumes and continues no session on a model access - the session fails with the visible reason
-  `access_order_missing` - and a session that already runs keeps what its gateway holds (a bound token file is
-  renewed from the same file while the runner reads a token from it, `model.gateways.bound_target`; a session whose
+  `access_order_missing` - and a session that already runs keeps what its gateway holds (a session whose
   gateway holds a further subscription - the installed holder, the confirmed stamp or the holder its row keeps, never
   the binding alone - keeps the token while the hub's list still names that subscription for it, its record is
   opened without an order only to check its sealed use, and it loses the token when the list no longer releases it
-  for the session's organization, ADR-788 §4).
+  for the session's organization, ADR-788 §4; one still bound to a token file loses that access at once, ADR-538 §5a).
   There is no silent fallback to a
   resolution of its own.
 
 - **Start, resume, continuation** (`ordered.attempt`; `ordered.resolve` for a start): exactly the ordered access is provisioned - the owner's own
-  record of the kind, the further subscription `subscription_id`, the token file `file` of this device, or DFX
+  record of the kind, the further subscription `subscription_id`, or DFX
   access - after the runner's own check: an own record opens on this device; for a further subscription the
   ordered record is opened (`operator.refresh_shared` opens the ordered records and, only to check their sealed use
   while a gateway may hold their token, the records its live sessions are bound to and those a session's row keeps
   as its installed holder, `operator._installed`; it opens no other listed record),
   its row of
   `subscriptions.shared` names the organization the session is served for, its sealed use allows it, the record
-  verifies and its token is current; a token file is the runner's own and readable, and the organization may use the
-  operator's files; the catalog of the access serves the session's model; and a start or resume on DFX access is
+  verifies and its token is current; an order for a token file (`source: file`, only of a hub from before 2026-12-27) is refused with
+  `access_refused` and the reason `missing`; the catalog of the access serves the session's model; and a start or resume on DFX access is
   refused (`logs_read`) once the session's task has read production logs - the hub's mark `logs_read` or a query of
   the task on this device -, and is first claimed at the hub while it sends `outside_claims` (`ordered.outside`,
   `loki.claims`, ADR-775 §3: a refused claim is `logs_read`, an unanswered one tries the start again,
@@ -3468,18 +3465,9 @@ What stays on the runner is execution, its own check, measurement and reporting:
   the most free quota.
   The runner reads none of these inputs for a decision; `sessions[].fallback` and
   `sessions[].model_consent` of the device state are not read any more.
-- **The operator's token files** (ADR-052, `model.operator`): on a platform device with
-  `OPERATOR_SUBSCRIPTION_DIR`, regular files of the runner account, mode 0600, one access token in the format of
-  §11.2, opened with `O_NOFOLLOW` and checked before reading (anything else is ignored, logged once by name and never
-  read).
-  An entry is `usable` (the runner reads a token from it) or `ignored`, and nothing else: the runner keeps no
-  block, no deferral and no exhaustion of an entry.
-  An order with `source: file` names the file; the runner checks
-  that the session's organization may use the operator's files - granted in the verified platform log
-  (`org_operator_subscriptions`, ADR-079; without such an entry: listed in `OPERATOR_SUBSCRIPTION_ORGS`) - and that
-  the file is its own and readable.
-  The access is reported as `claude_subscription` (`session_transition`, web); only
-  the runner log and the textfile metrics show the file.
+- **The operator's pool** (`model.operator`): the operator's further subscriptions with `use: pool`, entries of the next point.
+  An organization may use it exactly when the verified platform log grants it (`org_operator_subscriptions`, ADR-079); no setting of the device grants anything.
+  A token file on a device is no subscription and no access since 2026-12-27 (ADR-538 §5a): the runner reads, measures and reports none and deletes none.
 - **Further subscriptions** (KOR-69, ADR-090 §3, ADR-788): the entries `sub-<record ID>` of `subscriptions.shared`.
   Only the records an access order of this device names, the records its live sessions are bound to and the records
   a session's row keeps as its installed holder (`runner.session.held_holder`, `operator._installed`) are fetched and
@@ -3493,7 +3481,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   The ordered record is used only when its row's `orgs` names an organization the session is
   served for (its own; for the hosted orchestrator one of its owner, `model.hosted.served_for`) and the record's
   **sealed** `use` allows it as well (`orgs` names it, or `pool` while the owner holds the platform role `operator`
-  and the organization may use the operator's files); a record without a token or a use, one that does not verify and
+  and the organization may use the operator's pool); a record without a token or a use, one that does not verify and
   one whose token expired are refused (`access_refused`).
   While the device state names `subscriptions.admin_private`, a session of an admin's private organization is also
   served for each organization of this device's verified logs where the private organization's only user is an
@@ -3505,8 +3493,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   keeps its token: the access is withdrawn at once (ADR-788 §4), and what the session runs on next is the hub's
   order; a list holding a row the runner cannot read is no complete projection and neither ends nor revokes an entry
   it does not name.
-  Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds the further subscriptions alone; metrics,
-  `doctor` and `operator_quota` show the token files only.
+  The pool is made once the desired state lists a shared subscription (`model.operator.ensure`).
 - **Model** (`model.selection.choose_model`): the `model_id_pref` of the session's entry (a child's requested model -
   its own `model_id`, or the base's `review2_model` the hub put in its place, ADR-1882 amendment of 2026-12-23, or
   the executor model the hub chose for a subagent of an orchestrator task at any depth whose
@@ -3565,10 +3552,10 @@ What stays on the runner is execution, its own check, measurement and reporting:
 - Routes: `POST /model/v1/messages`, `POST /model/v1/messages/count_tokens`, `HEAD|GET /model/api/hello` (local
   200).
   Anything else → 404 + `guest.error gateway_route`.
-- Operator subscription (ADR-052): the session is bound to its token file (`runner.operator_binding`), not to a value.
-  The gateway runs in the guest and cannot read the file, so the runner provisions the file's current content again
-  whenever the file's identity (device, inode, mtime, size) changes (daemon task `operator_subscriptions`, every 2 s,
-  and the reconcile step `model`); a token replaced in the file never ends the session.
+- Operator subscription: the session is bound to its entry of the pool, `sub-<record ID>` (`runner.operator_binding`), not to a value.
+  The gateway runs in the guest, so the runner provisions the entry's current token again
+  whenever the record's version changes (daemon task `operator_subscriptions`, every 2 s,
+  and the reconcile step `model`); a renewed token never ends the session.
   The binding records what was
   carried out (the session's usage names the subscription that served it); nothing is decided with it.
   The upstream
@@ -3788,13 +3775,13 @@ Otherwise the runner provisions the direct form:
   The proposal lives only for its attempt (`model.access.attempt`): from the resolution through the delivery, every exit of a start, a set-up-again start or a resume - a failure before the guest session exists, a retry, a cancellation - leaves no proposal (Review 2 of #2349, finding 4).
   A binding to an entry of the organization's pool proves no delivery (an order writes it before its delivery): without an order the renewal renews the entry the gateway holds - the confirmed stamp's or the one the row keeps - and never delivers the bound entry on a guess (`model.gateways.Holding.entry`).
   The record of a shared entry a session's row keeps as its holder is opened by the pool's refresh whatever the binding says (`model.operator.refresh_shared`), so its sealed use is checked for the session's organization also after its binding was replaced or dropped (Review 2 of #2349, finding 2).
-  A bound session without an order whose holder is not known is withdrawn only for a verified end: an ended release (`ENDED`) or a revoked approval of the bound entry withdraws it for that cause.
+  A bound session without an order whose holder is not known is withdrawn only for a verified end: an ended release (`ENDED`) of the bound entry withdraws it for that cause; a grant taken back in the platform log ends the release.
   Otherwise it keeps what it holds (`bound_holder_unknown_kept`), since only an order of the hub or a verified end of a release takes an access away (owner decision on #2371, after Review 2 of #2349, finding 3).
   A subagent whose order waits tests the entry its gateway holds (the installed one, never the binding) for an ended release; one whose holder is not known tests the entry its binding names, or with only its origin on the pool the end of every release, and otherwise keeps what it holds (`model.gateways._waiting`).
-  A daemon restarted without a pool and without token files makes the pool for the complete list of the desired state, also an empty one, when the session's row holds a shared entry or the store binds a session of unknown holder to one (`model.gateways._pool_evidence`, `model.operator.ensure`), so that list is evaluated against the held entry and never skipped (Review 2 of #2371, finding 1).
+  A daemon restarted without a pool makes the pool for the complete list of the desired state, also an empty one, when the session's row holds a shared entry or the store binds a session of unknown holder to one (`model.gateways._pool_evidence`, `model.operator.ensure`), so that list is evaluated against the held entry and never skipped (Review 2 of #2371, finding 1).
   A session whose row holds an entry of the pool is renewed as one holding that entry whatever its stored access kind says, since a switch in place whose delivery the guest took before the daemon stopped keeps the former kind in `model_access` (`model.gateways.target`, Review 2 of #2371 at 1b197332, finding 1).
   A session of unknown holder without a binding that was bound to an entry of the pool once (`runner.operator_origin`, which `unbind` keeps) may still hold an entry no check names, because an order that moved it off the pool unbound it and cleared its holder before a delivery that may never have completed (`model.operator.used_pool`, finding 2).
-  It is withdrawn once the pool's complete list releases nothing for its organizations and they may use no token file - a verified end of whatever entry it may hold (`model.operator.Pool.releases_nothing`, `model.gateways._origin_ended`) -, and otherwise keeps what it holds (`pool_holder_unknown_kept`).
+  It is withdrawn once the pool's complete list releases nothing for its organizations - a verified end of whatever entry it may hold (`model.operator.Pool.releases_nothing`, `model.gateways._origin_ended`) -, and otherwise keeps what it holds (`pool_holder_unknown_kept`).
   Without an order a session is renewed by the access kind its gateway holds - the confirmed stamp's, else the kind its row keeps with a known holder - and not by `model_access`, so a switch in place to the API key whose delivery the guest took before `taken` ran keeps the key (`model.gateways._held_session`, Review 2 of #2371 at 24fb8e53, finding 1).
   A known holder whose kind is not known (a switch of kind whose delivery was not confirmed, a withdrawal the guest took) or that names DFX access on another stored kind is kept without a delivery, and a reprovisioning of such a session withdraws it as `holder_unknown` (`model.gateways._unknown_holding`).
   A shared record whose new version was opened and verified but whose token expires within the margin is no entry and its token is offered to nobody, yet its verified sealed use stays, so an end of its release for the session's organization withdraws the session (`model.operator.Pool.lapsed`, finding 2).
@@ -3826,7 +3813,7 @@ Otherwise the runner provisions the direct form:
   the session without that stamp - fails the session with `model_access_unavailable`, and nothing is delivered.
   A provisioning of the owner's own record that names no record ID (the first program's own subscription and API key) is checked there on the record it opened from (`Stamp.opened`, the ID of `credentials.cache.opened_header`): exactly that record must still be cached.
   So a resume onto it from a pool entry, an empty holder or another access kind, whose purge the listener skips, never delivers a record purged while the guest created its session, also when another record of that kind was cached after the purge at any version (Review 2 of #2349, finding 1, and of #2365).
-  An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
+  An order of `platform` or of a shared API key is `order_invalid` as well, and so is one of a token file, which only a hub from before 2026-12-27 gives.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
   program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it
   (`outside`).
@@ -4216,7 +4203,7 @@ Log: `runner.central minted_taken`, `minted_confirmed`, `minted_take_refused`, `
 The hub names the address as routing metadata in the route of a pre-check and in `central.transfers`; the channel itself is a later step.
 Log: `runner.central channel_reported`.
 
-Not moved by step P2: the quotas of the operator's token files (§10.8), the platform key's spend and the DFX key
+Not moved by step P2: the platform key's spend and the DFX key
 issuer (§10.9) stay on the devices that hold those files until step P3; devices of an organization hand nothing over
 and are candidates of the election only for an owner no central executor is eligible for (D-538-1, amended by
 the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderes").
@@ -4368,9 +4355,8 @@ what the runner does: it carries the order out and reports facts.
   (02-data-model.md).
   What stays is measurement (`quota.after_limit`, ADR-818 §10): after a `429` of a session on a
   subscription access the device that measures that access - the owner's own subscription and a shared further one
-  on the device `quota_poll_owners` names, a token file on its device - brings the next poll of the access forward
-  and runs one round of the task `quota` at once, so the reading leaves with the items of the polls (`quota`,
-  `operator_quota`).
+  on the device `quota_poll_owners` names - brings the next poll of the access forward
+  and runs one round of the task `quota` at once, so the reading leaves with the items of the polls (`quota`).
   At most one such read per access per 60 s, none before the wait the usage endpoint demanded
   after its own `429` (`max(Retry-After, 300 s)`) and none for a record whose token the endpoint refused; a read
   the endpoint did not answer is asked for again every 60 s until it answered, a request of the access succeeded or
@@ -4575,28 +4561,12 @@ what the runner does: it carries the order out and reports facts.
 
 ### 10.8 Quotas of the operator's subscriptions (ADR-081 section 6)
 
-- A platform device with `OPERATOR_SUBSCRIPTION_DIR` polls the usage endpoint with every usable file's token every
-  900 s (a renewed file at once; a file a session just got a `429` on at once as well, §10.7 "Exhaustion and
-  limits"; after a `429` of the usage endpoint itself not before `max(Retry-After, 300 s)`), parsed like §10.6.
-  It sends the outbox item `operator_quota {at, subscriptions:
-  [{name, state, readable, windows, limited_at, until, fetched_at}]}` – the
-  complete snapshot of the device, at most every 60 s and only when something changed; file names only, never a
-  token.
-  The runner measures and reports; it keeps no limit (ADR-818 §10): it sends `state` `usable` (it reads a
-  token from the file) or `ignored` only, `limited_at` and `until` are always null, and the own subscription's
-  `quota` item carries no `limited` any more.
-  The hub derives the state of a subscription from the windows and from
-  its own limits (`hub.access_limit`).
-  The other values of the contract (`exhausted`, `blocked`, `deferred`,
-  `limited`) stay accepted from a runner before ADR-818 (roll-out, ADR-818 §7: an old runner towards a new hub).
-- Accepted: the file names (labels) of the operator's subscriptions are shown to the members of every organization
-  granted the operator's subscriptions; the operator names the files accordingly (no personal data in a file name).
-- The hub keeps the newest snapshot per device and serves `GET /v1/orgs/{org}/quotas` (03-api.md §4.3): the web shows
-  it in the section "Model access and quotas" of the page "Model access" (ADR-642) and, for the holder of the role `operator`, as the token-file
-  rows of "My subscriptions"; the agent tool as `agent-platform quotas --org`.
-  The snapshot, `doctor`
-  `operator_subscriptions` and the metric `agent_runner_operator_subscription_files` list the token files only, never
-  the shared subscriptions of the pool (`sub-<record ID>`); no count is made of them (ADR-091 §3b).
+- The operator's subscriptions are further subscriptions with `use: pool`: the measuring device reads each like every further subscription (§10.6), and `quota` carries the reading.
+  The hub derives the state of a subscription from the windows and from its own limits (`hub.access_limit`).
+- No device polls or reports a token file since 2026-12-27 (ADR-538 §5a).
+  The outbox item `operator_quota {at, subscriptions: [{name, state, readable, windows, limited_at, until, fetched_at}]}` was the snapshot of a device's token files; the hub accepts it from a runner before then and drops it.
+- `GET /v1/orgs/{org}/quotas` (03-api.md §4.3) says whether the pool is released for the organization: the web shows that in the section "Model access and quotas" of the page "Model access" (ADR-642), the agent tool as `agent-platform quotas --org`.
+  The subscriptions themselves are rows of "My subscriptions" (`shared`, ADR-703); no count is made of them here (ADR-091 §3b).
 
 ### 10.9 DFX key on organization devices (ADR-081 section 7, idea 46 case 3)
 

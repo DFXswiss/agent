@@ -422,9 +422,10 @@ def test_the_verdict_judges_the_kinds_of_both_programs_own_subscriptions() -> No
 
 
 def test_the_contract_bounds_the_rows_with_one_login_per_family() -> None:
-    """The summary's lists of subscriptions hold the caller's records (`MAX_SUBSCRIPTIONS`), 1000 token files, the
-    subscriptions of other owners one answer holds (`shared.SHARED_ANSWER`) and, while `multi_agent` is on, one own
-    login per family of the further programs (`store.FAMILY_KINDS`): every `maxItems` of the contract is that sum."""
+    """The summary's lists of subscriptions hold the caller's records (`MAX_SUBSCRIPTIONS`), the 1000 token
+    files an earlier hub listed (the bound stays), the subscriptions of other owners one answer holds
+    (`shared.SHARED_ANSWER`) and, while `multi_agent` is on, one own login per family of the further programs
+    (`store.FAMILY_KINDS`): every `maxItems` of the contract is that sum."""
     text = (FIXTURES.parents[2] / "api" / "subscriptions-summary.response.json").read_text()
     bound = MAX_SUBSCRIPTIONS + 1000 + SHARED_ANSWER + len(FAMILY_KINDS)
     found = [int(value) for value in re.findall(r'"maxItems": (\d+)', text)]

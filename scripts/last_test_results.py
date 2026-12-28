@@ -692,12 +692,12 @@ def save(file: Path, rows: Rows, now: datetime, tasks: Mapping[str, str] | None 
 def renewed(file: Path, old: Rows, rows: Rows) -> Rows:
     """`rows` in which a new run that failed takes the time back its row in `old` has for an overrun: the reason was
     given for the run before, and another failure would hide behind it."""
-    named = entries.repairs(entries.TESTS, entries.held(file))
+    named = entries.reasons(entries.TESTS, entries.held(file), old)
     return {
         name: run._replace(ignored_until="")
         if run.result == "fail"
         and times.bare(run) != times.bare(old.get(name, EMPTY))
-        and entries.overrun(named.get((name, run.ignored_until), ""))
+        and entries.overrun(named.get(name, ""))
         else run
         for name, run in rows.items()
     }
@@ -740,7 +740,7 @@ def ignore(file: Path, name: str, until: str, now: datetime, task: str = "") -> 
         if name not in rows:
             raise ReportError(f"{file}: no row {name}")
         if task and rows[name].ignored_until == until:
-            named = entries.repairs(entries.TESTS, entries.held(file)).get((name, until), "")
+            named = entries.reasons(entries.TESTS, entries.held(file), {name: rows[name]})[name]
             if named != task:  # the row itself stays, so only a time taken back first gets a line with the new reason
                 save(file, rows | {name: rows[name]._replace(ignored_until="")}, now)
         rows[name] = rows[name]._replace(ignored_until=until)

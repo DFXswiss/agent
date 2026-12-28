@@ -1,7 +1,7 @@
 """Jobs of the subscriptions area (ADR-027 section 4): `subscriptions.prune_history` removes the samples of the course
 of "net free" older than their retention (`agent_hub.subscriptions.history.prune`), every 5 minutes like the
 monitoring's rollup pass; `subscriptions.prune_steps` removes, every 5 minutes as well, the steps of the course that
-their length no longer keeps, for the next records and token files, `SWEEP_STEPS` steps of a bounded batch of
+their length no longer keeps, for the next records, `SWEEP_STEPS` steps of a bounded batch of
 `agent_hub.subscriptions.steps.prune` per pass, each in its own transaction with a pause after it (a subscription that
 is still measured loses them with its next sample already); `subscriptions.fill_steps` writes the
 steps of the samples kept before the write path existed, `FILL_STEPS` steps of `agent_hub.subscriptions.steps.fill`
@@ -88,8 +88,8 @@ GAP_STEPS = 20
 """The samples one pass of `subscriptions.fill_gaps` completes, each in its own transaction."""
 SWEEP_STEPS = 20
 """The steps of one pass of `subscriptions.prune_steps` (`StepSweep`), each in its own transaction of at most
-`steps.BATCH` records and token files: a pass takes 100 of each, as one transaction did before Review 2 of #3046 at
-959f4cd2, and holds the locks of only one step's batch at a time."""
+`steps.BATCH` records: a pass takes 100 of them, as one transaction did before Review 2 of #3046 at 959f4cd2, and
+holds the locks of only one step's batch at a time."""
 DAY_SECONDS = 1.0
 """The time between two passes of `sum_usage_days`: short, so a request finds few late rows and hours that are not
 summed (ADR-2880). A pass without work reads its two marks and the late rows, and looks up the oldest stored slot of
@@ -116,32 +116,22 @@ def prune_history(context: Any) -> int:
 
 class StepSweep:
     """The job `subscriptions.prune_steps`: one pass of at most `SWEEP_STEPS` steps of `steps.prune`, each in its own
-    transaction with the pause of the backfill after it, from where the last step ended (the last record and token file
-    of its batch; from the first again once a batch reached the end). A kind whose batch reached the end is not taken
-    again in the same pass, and the pass ends when both did. The place lives in the hub's process: after a start the
-    sweep begins at the first record again, which removes nothing twice."""
+    transaction with the pause of the backfill after it, from where the last step ended (the last record of its batch;
+    from the first again once a batch reached the end, which ends the pass). The place lives in the hub's process: after
+    a start the sweep begins at the first record again, which removes nothing twice."""
 
     def __init__(self) -> None:
         self.credential: UUID | None = None
-        self.file: tuple[UUID, str] | None = None
 
     def __call__(self, context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
         """One pass on the hub clock; the number of steps removed."""
         removed = 0
-        records = files = True
         for _ in range(SWEEP_STEPS):
             with transaction(context.pool) as connection:
-                found = steps.prune(
-                    connection, context.clock(), self.credential, self.file, records=records, files=files
-                )
-            if records:
-                self.credential = found.credential
-                records = found.credential is not None
-            if files:
-                self.file = found.file
-                files = found.file is not None
+                found = steps.prune(connection, context.clock(), self.credential)
+            self.credential = found.credential
             removed += found.removed
-            if not (records or files):
+            if found.credential is None:
                 break
             sleep(FILL_PAUSE_SECONDS)
         return removed
@@ -197,8 +187,8 @@ class NewestCheck:
 def fill_gaps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """One pass of `subscriptions.fill_gaps` (module docstring): steps of `steps.fill_gap` until no gap is left or
     `GAP_STEPS`, each in its own transaction and followed by `sleep` of the pause; the number of rows written. The
-    steps share the records and token files a request held (`steps.Busy`): the pass goes on past them, the next pass
-    tries them again."""
+    steps share the records a request held (`steps.Busy`): the pass goes on past them, the next pass tries them
+    again."""
     written = 0
     busy = steps.Busy.none()
     for _ in range(GAP_STEPS):

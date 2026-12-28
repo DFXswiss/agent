@@ -41,7 +41,7 @@ from .kit import (
     store_record,
     subscription_body,
 )
-from .test_operator import pool_dir, token
+from .test_operator import token
 from .test_usage import TOKENS, consume, immediate_usage, record, run, started
 
 USAGE_API: dict[str, Any] = {"subscriptions": {"api": 2, "shared": []}}
@@ -50,9 +50,9 @@ SHARED = orders.SHARED_PREFIX + RECORD
 __all__ = ["immediate_usage"]  # one `usage` item per record (KOR-35): the autouse fixture of test_usage.py
 
 
-def case(store_dsn: str, tmp_path: Path, body: Any) -> None:
+def case(store_dsn: str, _tmp_path: Path, body: Any) -> None:
     async def main() -> None:
-        async with model_env(store_dsn) as env, fallback_kit(env, pool_dir(tmp_path)) as found:
+        async with model_env(store_dsn) as env, fallback_kit(env) as found:
             await body(found)
 
     asyncio.run(main())
@@ -195,7 +195,7 @@ def shares(found: FKit, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(operator, "_shared_entry", read)
     monkeypatch.setattr(ordered, "_org_opened", org_opened)
-    found.pool.shared[SHARED] = Entry((0, 0, 1, 0), token(7), None)
+    found.pool.shared[SHARED] = Entry((0, 0, 1, 0), token(7))
     found.pool.uses[SHARED] = Use(ALICE, False, frozenset({ORG}), 1)
     row = {"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}
     return {"api": 6, "shared": [row], "usage_unknown": True}

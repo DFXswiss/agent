@@ -209,22 +209,22 @@ describe('a listed subscription whose newest measurement failed', () => {
     expect((await card(P1)).getByTestId('subcard.failure')).toHaveTextContent(/^Messung fehlgeschlagen\.$/);
   });
 
-  it('names the cause also beside an earlier reading, and says when the device named none', async () => {
+  it('names the cause also beside an earlier reading', async () => {
     const w = await manageWorld();
     await w.put(A, body({ name: 'Docs' }), { reading: reading(40) });
     await w.put(B, body({ name: 'Team' }), { reading: reading(40) });
-    w.failures.set(A, { cause: 'unnamed', at: null });
+    w.failures.set(A, { cause: 'unopened', at: TS });
     manageDevices(w);
     mount(w.t, PAGES, '/s');
     const card = async (id: string) => within(await screen.findByTestId(`subcard.${id}`));
     expect((await card(A)).getByTestId('subcard.failure')).toHaveTextContent(
-      /^Measurement failed: the device named no cause\.$/,
+      /^Measurement failed: the measuring device cannot open this subscription\./,
     );
     expect((await card(B)).queryByTestId('subcard.failure')).toBeNull();
     cleanup();
     mount(w.t, PAGES, '/s', 'de');
     expect((await card(A)).getByTestId('subcard.failure')).toHaveTextContent(
-      /^Messung fehlgeschlagen: Das Gerät hat keine Ursache genannt\.$/,
+      /^Messung fehlgeschlagen: Das messende Gerät kann dieses Abo nicht öffnen\./,
     );
   });
 });

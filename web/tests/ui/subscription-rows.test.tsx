@@ -25,7 +25,6 @@ const row = {
   status: 'measured',
   code: null,
   use: { pool: true, orgs: [] },
-  state: null,
   reading: null,
   changedAt: null,
   need: null,

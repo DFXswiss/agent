@@ -216,7 +216,7 @@ def test_list_names_a_subscription_the_provider_refuses_as_login_needed(
     state_of(hub).needs.clear()
     answer = json.loads(json.dumps(ANSWER))
     state_of(hub).summary = answer
-    beside(hub, account, answer, grant=False)
+    beside(hub, account, answer)
     assert_hub_order(answer, hub, account)
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
@@ -1485,7 +1485,7 @@ def test_a_record_without_a_reading_says_why(tool: Tool, hub: HubFake, account: 
 
 
 def test_every_cause_of_the_hub_has_its_text() -> None:
-    assert set(subsummary.FAILURE_TEXTS) == {*outcomes.CAUSES, outcomes.NO_DEVICE, outcomes.UNNAMED}
+    assert set(subsummary.FAILURE_TEXTS) == {*outcomes.CAUSES, outcomes.NO_DEVICE}
 
 
 def test_a_setup_token_shows_the_address_the_platform_stored(tool: Tool, hub: HubFake, account: User) -> None:

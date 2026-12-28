@@ -115,10 +115,10 @@ describe("the organization's subscriptions of both providers", () => {
       await held(P2, 'former@example.com', 2),
     ];
     w.failures.set(A, { cause: 'rate_limited', at: TS });
-    w.failures.set(P1, { cause: 'no_device', at: null });
+    w.failures.set(P1, { cause: 'no_device', at: TS });
     const { items } = await loadOrgManaged(t.context, t.org);
     expect(Object.fromEntries(items.map((item) => [item.id, [item.email, item.failure]]))).toEqual({
-      [P1]: ['stored-gpt@example.com', { cause: 'no_device', at: null }],
+      [P1]: ['stored-gpt@example.com', { cause: 'no_device', at: Date.parse(TS) }],
       [P2]: [null, null],
       [A]: ['stored@example.com', { cause: 'rate_limited', at: Date.parse(TS) }],
       [B]: ['own@example.com', null],
