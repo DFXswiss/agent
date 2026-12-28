@@ -9,6 +9,10 @@
 // - `required`: the checks GitHub itself requires and that did not pass, for which no exception is possible.
 // - `approvals`: every approval the hub stored for the request.
 //
+// A person whom GitHub lets merge releases past every open condition (ADR-3726): the page lists all of them above the
+// one button, which then says "despite open conditions"; the gesture is the explicit act, and the person's own GitHub
+// account merges. A release that was merged on GitHub is rolled out with the same button.
+//
 // One button: the gesture of one of the person's keys (a passkey they sign in with, or a dedicated key) that has not
 // approved this request, over exactly the shown text; the signature goes to the device's mailbox and to the hub, which
 // verifies it again. The valid approval is the merge order. There is no second round for a request, with one exception
@@ -42,7 +46,6 @@ import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members
 import { useAppEnv } from '../shell/context';
 import { QUIET } from './ApprovalKeys';
 import { CanaryStep } from './CanaryStep';
-import { useReleaseGrant } from './ReleaseCard';
 import { checkKey, CheckRow, LockedApproval, nameKey, NameRow } from './ReleaseOverview';
 import {
   approvalKey,
@@ -57,6 +60,7 @@ import {
   NO_REQUEST,
   NoRequest,
   NoticeLine,
+  OwnAct,
   ReasonWords,
   RequestState,
 } from './ReleaseState';
@@ -68,6 +72,7 @@ import {
   STEP_KEY,
   useReleaseFlow,
   useReleasePull,
+  useReleaseRight,
 } from './useReleaseFlow';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
@@ -90,12 +95,12 @@ function Page({ place }: { readonly place: PullPlace | null }) {
   const on = useStore(mergeRequestsOn, app.store);
   const { pull, org, wg } = place ?? NONE;
   const asked = on && place !== null;
-  const grant = useReleaseGrant(wg, asked);
+  const grant = useReleaseRight(wg, pull.number, asked, true);
   const { held } = grant;
   const found = useReleasePull(org, pull.repo, pull.number, held === true);
   const { release } = found;
   if (place !== null && on && held === true && release !== null && release !== undefined)
-    return <Signing place={place} open={release.open} />;
+    return <Signing place={place} open={release.open} granted={grant.granted} />;
   const name = place === null ? '' : pullLabel(pull);
   const loading = held === null || (held && release === undefined);
   const failed = [grant, found].find((read) => read.code !== null);
@@ -137,7 +142,16 @@ function Page({ place }: { readonly place: PullPlace | null }) {
   );
 }
 
-function Signing({ place, open }: { readonly place: PullPlace; readonly open: boolean }) {
+function Signing({
+  place,
+  open,
+  granted,
+}: {
+  readonly place: PullPlace;
+  readonly open: boolean;
+  /** The person holds a merge grant of the platform. */
+  readonly granted: boolean;
+}) {
   const { t } = useI18n();
   const flow = useReleaseFlow(place.org, place.wg, place.pull.number);
   const [step, setStep] = useQueryParam(STEP_KEY);
@@ -191,7 +205,7 @@ function Signing({ place, open }: { readonly place: PullPlace; readonly open: bo
       items={view.kind === 'ready' ? view.proposal.request.lines : NO_LINES}
       getKey={lineKey}
       Row={LineRow}
-      intro={<Approval place={place} open={open} flow={flow} signTo={signTo} />}
+      intro={<Approval place={place} open={open} granted={granted} flow={flow} signTo={signTo} />}
       ready={status === 'ready'}
       testId="release.sign"
       empty={
@@ -210,11 +224,13 @@ function Signing({ place, open }: { readonly place: PullPlace; readonly open: bo
 function Approval({
   place,
   open,
+  granted,
   flow,
   signTo,
 }: {
   readonly place: PullPlace;
   readonly open: boolean;
+  readonly granted: boolean;
   readonly flow: ReleaseFlow;
   readonly signTo: string;
 }) {
@@ -223,7 +239,7 @@ function Approval({
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <p className="m-0 text-sm font-medium text-amber-900" data-testid="release.approve.warning">
-        {t('release.approve.warning')}
+        {t(open ? 'release.approve.warning' : 'release.own.warning')}
       </p>
       <div className="flex min-w-0 flex-col gap-4" data-testid="release.approve.flow" data-view={view.kind}>
         {view.kind === 'keys' && (
@@ -233,7 +249,7 @@ function Approval({
           </Link>
         )}
         {(view.kind === 'no_target' || view.kind === 'none' || view.kind === 'refused') && <NoRequest view={view} />}
-        {view.kind === 'ready' && <Ready view={view} open={open} flow={flow} signTo={signTo} />}
+        {view.kind === 'ready' && <Ready view={view} open={open} granted={granted} flow={flow} signTo={signTo} />}
         {NO_REQUEST.includes(view.kind) && <LockedApproval code={view.kind} />}
         {notice !== null && <NoticeLine notice={notice} />}
         {view.kind !== 'loading' && (
@@ -255,19 +271,21 @@ function Approval({
 function Ready({
   view,
   open,
+  granted,
   flow,
   signTo,
 }: {
   readonly view: ReadyView;
   readonly open: boolean;
+  readonly granted: boolean;
   readonly flow: ReleaseFlow;
   readonly signTo: string;
 }) {
   const { exception } = flow;
   const { overview } = flow.state;
   const { request, expired } = view.proposal;
-  const gate = gateOf(view, overview, exception, open);
-  const { lock, wanted, exceptable } = gate;
+  const gate = gateOf(view, overview, exception, open, granted);
+  const { lock, wanted, exceptable, own } = gate;
   return (
     <>
       <div className="min-w-0" data-testid="release.approve.text" data-request={request.requestId}>
@@ -292,7 +310,8 @@ function Ready({
           onWithdraw={() => flow.setException(null)}
         />
       )}
-      {wanted && lock !== null && <LockedApproval code={lock} />}
+      {own !== null && <OwnAct own={own} />}
+      {wanted && own === null && lock !== null && <LockedApproval code={lock} />}
       <Buttons view={view} gate={gate} flow={flow} />
     </>
   );
@@ -350,7 +369,9 @@ function Buttons({
 }) {
   const { t } = useI18n();
   const { approval, keys } = view;
-  const { state, lock, wanted, renews } = gate;
+  const { state, wanted, renews, own } = gate;
+  // the person's own act passes the lock
+  const lock = own === null ? gate.lock : null;
   const { passed, kept, busy, chosen } = flow;
   const offered = state === 'open' && wanted && lock === null;
   // the merge was refused for a cause a person can fix: the same request takes one more approval, with a key not passed
@@ -368,6 +389,16 @@ function Buttons({
   const asked = again ?? (offered ? next : undefined);
   const another = (again !== null ? keys : usable).length > 1;
   const nameId = useId();
+  // what the button does with the person's own account; without it the approval's own words
+  const open = own === null ? 0 : own.conditions.length;
+  const named =
+    own === null
+      ? null
+      : own.act === 'rollout'
+        ? t('release.own.rollout')
+        : open === 0
+          ? t('release.own.give')
+          : t('release.own.despite', { count: String(open) });
   const describedBy = keys.length > 1 ? nameId : undefined;
   return (
     <>
@@ -389,12 +420,12 @@ function Buttons({
           type="button"
           className={PRIMARY}
           disabled={busy}
-          onClick={() => flow.give(view, again)}
+          onClick={() => flow.give(view, again, own)}
           aria-describedby={describedBy}
           data-testid="release.approve.again"
           data-credential={again.credentialId}
         >
-          {busy ? t('release.approve.working') : t('release.approve.again')}
+          {busy ? t('release.approve.working') : (named ?? t('release.approve.again'))}
         </button>
       )}
       {kept === null && offered && next !== undefined && (
@@ -402,12 +433,12 @@ function Buttons({
           type="button"
           className={PRIMARY}
           disabled={busy}
-          onClick={() => flow.give(view, next)}
+          onClick={() => flow.give(view, next, own)}
           aria-describedby={describedBy}
           data-testid="release.approve.give"
           data-credential={next.credentialId}
         >
-          {busy ? t('release.approve.working') : t('release.approve.give')}
+          {busy ? t('release.approve.working') : (named ?? t('release.approve.give'))}
         </button>
       )}
       {kept === null && asked !== undefined && keys.length > 1 && (

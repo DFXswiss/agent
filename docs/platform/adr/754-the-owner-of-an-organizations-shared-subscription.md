@@ -67,7 +67,7 @@ only.
    wording the usage overview already uses for another person's subscription (`subusage.foreign`).
    The page reads the
    logs of those organizations like those of the own records' organizations (`loadSubscriptions`).
-   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6c: page and tool title the row with the subscription's e-mail address or the reason there is none, never with the owner's member name; the tool's entry has no field `owner`.)
+   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6c: page and tool title the row with the subscription's e-mail address, never with the owner's member name; the tool's entry has no field `owner`.)
 4. **The provider account reference is not shown.**
    The address a subscription signed in with, its own name and its
    note stay sealed under the owner's `CK` and are never opened for anybody else.

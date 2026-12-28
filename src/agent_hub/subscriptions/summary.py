@@ -89,7 +89,8 @@ With `part` the answer is one page of one list instead (`PARTS`, `part_page`), m
 the headline of a variant (`OrgFigure`, None without a figure). The rows are the further subscriptions the one rule
 releases for the organization (`agent_hub.subscriptions.shared.released_in`: named by their use, or the operator's
 pool while the verified platform log grants it), built by `shared_rows`, and the subscriptions of a further program's
-family released by the same rule (`Release.orderable`, their family as provider).
+family released by the same rule while a device opens them (`Shared.opened`, their family as provider).
+A stored subscription no list shows yet is in no figure (`shared.listed`, ADR-1892 sections 6d and 6e).
 The headline is one per program (`provider`): a session draws only on its own program's subscriptions, so the mean over
 both would judge it by a quota it cannot use (`agent_hub.urgency.rule.VARIANTS`). No own
 subscription of a member counts: it serves only its owner's sessions. No other module computes this figure.
@@ -116,12 +117,13 @@ from agent_hub.events import ordered as paging
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, unopened
-from agent_hub.subscriptions import coursepages, history, onelist, orgowned
+from agent_hub.subscriptions import coursepages, history, onelist, orgowned, outcomes
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import (
     KINDS,
     Shared,
     admin_orgs_of,
+    listed,
     records_devices,
     released_in,
     shown,
@@ -374,6 +376,8 @@ class Row:
     """The second agent program's own subscription login (`program_rows`): what the client shows of it besides the
     figures - its `need` (`store.need_of`), as `GET /v1/me/subscriptions` names it for a record of the first
     program; None for every other row."""
+    failure: dict[str, Any] | None = None
+    """Why its measurement gave no reading (`{cause, at}`, `agent_hub.subscriptions.outcomes`); None with a reading."""
 
 
 @lru_cache(maxsize=4096)
@@ -429,6 +433,15 @@ def usage_of(value: dict[str, Any] | None, *, fable: bool = False) -> Usage | No
     """`state` (with `fable` its `fable_state`) of a record, None without one; a binding window the rule cannot name
     is none."""
     return None if value is None else _usage(value, fable=fable)
+
+
+def unread_usage(value: Usage | None, reading: dict[str, Any] | None, *, blocked: bool) -> Usage | None:
+    """The state of a record with its newest `reading`: `other` for one whose reading the provider refused - never
+    usable, in no figure and without a release (`quotas.unread`) -, unless the hub keeps a limit of it: a block
+    (`blocked`) or one with an end stays `exhausted`."""
+    if value is None or reading is None or not reading["unreadable"] or blocked or value.release is not None:
+        return value
+    return Usage("other", None, None)
 
 
 def is_view(row: Row) -> bool:
@@ -596,7 +609,7 @@ def _part(row: Row, now: int) -> tuple[str | None, float | None, int | None]:
     if unverifiable(row):
         return "unverifiable", None, None
     if row.reading is None:
-        return "unmeasured", None, None
+        return "failed", None, None
     if row.reading.unreadable:
         return "unreadable", None, None
     figure = account_free(row, now)
@@ -645,7 +658,7 @@ def reading_free(
     return product if state == "usable" else 0.0
 
 
-LEFT_OUT = ("unverifiable", "unmeasured", "unreadable", "no-figure")
+LEFT_OUT = ("unverifiable", "failed", "unreadable", "no-figure")
 """Why a headline leaves a subscription out (`_part`)."""
 
 
@@ -775,7 +788,7 @@ def _due(at: int, now: int) -> int:
 
 
 def outlook(row: Row, now: int) -> Outlook | None:
-    """The outlook of a subscription (`Outlook`); None for one its line leaves out now (`_part`: unmeasured,
+    """The outlook of a subscription (`Outlook`); None for one its line leaves out now (`_part`: failed,
     unreadable, not verifiable, no figure).
 
     - refused by the provider (`blocked`): held (`HELD_BLOCKED`), whatever its state and windows say;
@@ -1044,6 +1057,8 @@ def _records(
         verdict = verdicts.get(record, UNVERIFIABLE)
         known = verdict == VERIFIED
         workspace = item["primary"] or record in shared or not known
+        blocked = _blocked(held)
+        usage, fable = usage_of(item["state"]), usage_of(item["fable_state"], fable=True)
         rows.append(
             Row(
                 key=record,
@@ -1051,10 +1066,11 @@ def _records(
                 category=WORKSPACE if workspace else VIEW,
                 verdict=verdict,
                 reading=reading_of(item["reading"]),
-                usage=usage_of(item["state"]) if known else None,
-                fable_usage=usage_of(item["fable_state"], fable=True) if known else None,
-                blocked=_blocked(held),
+                usage=unread_usage(usage, item["reading"], blocked=blocked) if known else None,
+                fable_usage=unread_usage(fable, item["reading"], blocked=blocked) if known else None,
+                blocked=blocked,
                 asks=known and item["need"] is not None and item["need"]["blocker"] is not None,
+                failure=item["failure"],
                 asks_since=None if item["need"] is None else ms_text(item["need"]["since"]),
                 provider=item["provider"],
             )
@@ -1123,6 +1139,8 @@ def program_rows(
         workspace = item.identity.primary or str(item.identity.id) in released or not known
         windows = None if item.reading is None else item.reading["windows"]
         wanted = need_of(item.need, item.reading, blocked_since(held)) if known else None
+        state = usage_of(further_state(windows, now, limit))
+        fable_state = usage_of(further_state(windows, now, limit, fable=True), fable=True)
         rows.append(
             Row(
                 key=str(item.identity.id),
@@ -1130,13 +1148,14 @@ def program_rows(
                 category=WORKSPACE if workspace else VIEW,
                 verdict=verdict,
                 reading=reading_of(item.reading),
-                usage=usage_of(further_state(windows, now, limit)) if known else None,
-                fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True) if known else None,
+                usage=unread_usage(state, item.reading, blocked=_blocked(limit)) if known else None,
+                fable_usage=unread_usage(fable_state, item.reading, blocked=_blocked(limit)) if known else None,
                 blocked=_blocked(limit),
                 asks=wanted is not None and wanted["blocker"] is not None,
                 asks_since=None if wanted is None else ms_text(wanted["since"]),
                 provider=item.family,
                 program={"need": wanted},
+                failure=item.failure,
             )
         )
     return rows
@@ -1174,8 +1193,12 @@ def shared_rows(
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
+    failed = outcomes.failures(connection, [shared.id for shared in usable])
     return [
-        shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now)
+        replace(
+            shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now),
+            failure=outcomes.beside(failed.get(shared.id), readings.get(shared.id)),
+        )
         for shared in usable
     ]
 
@@ -1198,8 +1221,10 @@ def shared_row(
         category=WORKSPACE,
         verdict=verdict,
         reading=reading_of(reading),
-        usage=usage_of(state) if known else None,
-        fable_usage=usage_of(fable_state, fable=True) if known else None,
+        usage=unread_usage(usage_of(state), reading, blocked=_blocked(limit)) if known else None,
+        fable_usage=unread_usage(usage_of(fable_state, fable=True), reading, blocked=_blocked(limit))
+        if known
+        else None,
         blocked=_blocked(limit),
         provider=provider_of(shared.kind),
     )
@@ -1228,6 +1253,7 @@ def subscription(row: Row, now: int) -> dict[str, Any]:
         "measured_at": None if row.reading is None else when(row.reading.at),
         "by_file": False,  # always: no reading is a token file's any more; older clients require the field
         "unreadable": row.reading is not None and row.reading.unreadable,
+        "failure": row.failure,
         "state": None if row.usage is None else row.usage.state,
         "release": None if row.usage is None else when(row.usage.release),
         "figure": None
@@ -1570,13 +1596,15 @@ def org_rows(
     admin: bool = False,
 ) -> list[Row]:
     """The rows of the subscriptions the sessions of `org` may use (module docstring): the further subscriptions of
-    either program the one rule releases for it and the decision can give a session (`Release.orderable`) - the order
-    of the rows of a viewer without own records (`subscription_rows`), so both sum alike -, each with the limits of
-    every key it is kept under (`limits.states_of`). `devices`: only the subscriptions whose owner's records one of
-    these devices opens
+    either program the one rule releases for it and a device opens (`Shared.opened`) - the order of the rows of a
+    viewer without own records (`subscription_rows`), so both sum alike -, each with the limits of every key it is kept
+    under (`limits.states_of`), only those a list shows (`shared.listed`). `devices`: only the subscriptions whose
+    owner's records one of these devices opens
     (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
-    session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the subscriptions
-    the sessions on these devices may actually run on; None: all of them. For an admin's private organization while the
+    session's access applies, `agent_hub.models.access._shared`, in one statement for every device), one that needs a
+    device feature (`shared.Release.needs`) only through those that announced it, one the operator's pool alone
+    releases (`shared.Release.only_pooled`) only through a platform device - the subscriptions the
+    sessions on these devices may actually run on; None: all of them. For an admin's private organization while the
     switch `admin_private_accesses` is on (`admin`, ADR-1907) also those of the organizations its sessions are served
     for (`shared.admin_orgs_of`), as they are placed on them; never the other way."""
     served = [org, *(UUID(found) for found in admin_orgs_of(connection, [str(org)], on=admin))]
@@ -1584,20 +1612,25 @@ def org_rows(
     private = str(org) if len(served) > 1 else None
     releases = released_in(connection, [str(found) for found in served], platform, kinds=KINDS, private=private)
     # one that no device of its organization opens counts as none (`Shared.opened`)
-    usable = [item for item in shown(connection, [found for found in releases if found.orderable()]) if item.opened]
+    usable = [item for item in shown(connection, releases) if item.opened]
     if devices is not None:
         # imported here: only the urgency figure asks for it, and the summary's import graph stays as it was
         from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415
 
-        opened = eligible_owners_of(connection, devices, {str(item.owner) for item in usable})
-        # a further record of a further program needs a device that keeps those records by ID as well (ADR-1882)
-        by_id = {item.id for item in releases if item.family() is not None and not item.primary}
-        holders = {str(item.owner) for item in usable if item.id in by_id}
-        keeping = eligible_owners_of(connection, records_devices(connection, devices), holders) if holders else set()
-        usable = [item for item in usable if UUID(str(item.owner)) in (keeping if item.id in by_id else opened)]
+        # a further record of a further program needs a device that announced it opens those (ADR-1882)
+        # and one the operator's pool alone releases, of either program, a platform device
+        needs = {item.id: (item.needs(), item.only_pooled()) for item in releases}
+        opened: dict[tuple[str | None, bool], set[UUID]] = {}
+        for need in {needs[item.id] for item in usable}:
+            feature, pooled = need
+            among = devices if need == (None, False) else records_devices(connection, devices, feature, platform=pooled)
+            holders = {str(item.owner) for item in usable if needs[item.id] == need}
+            opened[need] = eligible_owners_of(connection, among, holders)
+        usable = [item for item in usable if UUID(str(item.owner)) in opened[needs[item.id]]]
+    usable = listed(connection, usable)
     keys = {str(item.id): [str(item.id)] for item in usable}
     for item in usable:
-        if item.primary:
+        if item.primary:  # only a login of a further program names it
             keys[str(item.id)].append(limits.own_key(item.owner, provider_of(item.kind)))
     return shared_rows(connection, usable, now, platform, held=limits.states_of(connection, keys, now))
 

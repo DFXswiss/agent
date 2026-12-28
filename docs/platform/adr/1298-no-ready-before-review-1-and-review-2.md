@@ -8,6 +8,7 @@ is gone, and the GitHub client refuses every Ready write of a runner.
 Extends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (its review rule now also decides Ready) and the executor of `github.update_pull_request` (HOT-30); it weakens no rule of them.
 Amended on 2026-12-26 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): for Ready, a review record the hub carried over to a head that only takes the base branch in counts as a review of exactly that head.
 Since 2026-12-27 that holds too for a head whose own commits change nothing but CSV files ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may mark ready without these reviews through their own GitHub account ([amendment](#amendment-2026-12-28-a-persons-own-ready)).
 
 - [KONZEPT](../KONZEPT.md): [E-80](../KONZEPT.md#e-80)
 - Deviates from DESIGN.md: no
@@ -136,3 +137,10 @@ Why it passed:
   Since 2026-12-27 a Review 2 that already recorded a merge blocker at the head refuses Ready there too (`review2_defects`; ADR-1153, amendment of 2026-12-27).
 - The session rules say so only while the switch is on (`images/harness/RULES.md`, the block of `hub_self_merge`); every other pull request keeps both reviews as above.
 - Since 2026-12-26 the hub takes only an admin's draft out of draft by its own decision ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); a Ready a session asks for is decided by this rule for everybody, as before.
+
+## Amendment (2026-12-28): a person's own Ready
+
+- Decision 8 left a person's own Ready to GitHub's page; since [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) (rule [E-102](../KONZEPT.md#e-102)) the person gives it on the platform as well.
+- The person's own GitHub account marks the pull request ready with the device request `github.person_act`, which only the central executor carries out; GitHub judges the right at the write.
+- A missing Review 1 or Review 2 (`review1_missing`, `review2_missing`) is a condition the person names, and the audit row `pr.person_act` keeps it.
+- "No path of the platform" in decisions 1 and 6 therefore means every path of a session, a job and the hub itself; for them the rule and its refusals stay as they are.

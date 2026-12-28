@@ -30,7 +30,7 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   // the figures first (owner rule 2026-12-12: within 100 ms): the records are opened once they are there or failed
   const [figured, setFigured] = useState(false);
-  const { rows, late, error, reload, addresses } = useSubscriptions(!figured);
+  const { rows, late, error, reload } = useSubscriptions(!figured);
   const now = useNow(true, TICK_MS);
   // only the variant shown is read (SUB-VARIANT, 06-web.md section 12.2a): half the answer of both
   const read = useSummary(rangeId, fable ? 'fable' : 'general');
@@ -60,6 +60,8 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
     read,
     /** The newest reads of the list and of its figures did not fail: `page` is what the hub says now. */
     current: error === null && !read.failed,
+    /** The newest read of the list alone did not fail: `rows` is whole, whatever became of the figures. */
+    listCurrent: error === null,
     // the list and its figures: loading until both are there, a failure of either with "Reload"
     load: {
       rows: page === null ? null : rows,
@@ -67,8 +69,6 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
       reload: error !== null ? reload : read.reload,
     },
     reload,
-    /** The members' addresses of the own records the load could not store (`AddressOutcomes`). */
-    addresses,
   };
 }
 

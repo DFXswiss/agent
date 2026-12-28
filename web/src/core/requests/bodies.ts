@@ -17,6 +17,7 @@
 // (`telegram.link {code_hash}`, answered `done` or failed, `core/credentials/telegram.ts`).
 import { isUuid7 } from '../encoding/ids';
 import { isRecord } from '../registry';
+import { isSubscriptionKind } from '../subscriptions/kinds';
 
 export const REQUEST_KINDS = [
   'github.connect',
@@ -37,6 +38,7 @@ export const REQUEST_KINDS = [
   // the GitHub approval of a release (ADR-1821 section 7), handed in with the release approval only
   // (`core/release/releaseReview.ts` registers its bodies)
   'github.release_review',
+  'github.person_act',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -84,7 +86,9 @@ export const AUTOMATION_REASONS = [
   'mail_timeout',
   'browser_failed',
 ] as const;
-export type AutomationReason = (typeof AUTOMATION_REASONS)[number];
+/** The reasons of `program.login`: its account must allow the one-time code (`contracts/requests/program.login…`). */
+export const PROGRAM_AUTOMATION_REASONS = [...AUTOMATION_REASONS, 'device_code_off'] as const;
+export type AutomationReason = (typeof PROGRAM_AUTOMATION_REASONS)[number];
 /** The consents an owner can give for a new account (ADR-100 section 5); only these boxes are ever ticked. */
 export const CONSENTS = ['terms', 'age', 'marketing'] as const;
 export type Consent = (typeof CONSENTS)[number];
@@ -93,6 +97,9 @@ export const BIRTH_DATE_RE = /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])
 /** A picture of a check for humans: JPEG in standard base64, at most 100 KiB. */
 const JPEG_B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const MAX_JPEG_B64 = 136536;
+
+/** The fields of an own mailbox (`contracts/credentials/mailbox.json`), all required, no other one. */
+export const MAILBOX_FIELDS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'] as const;
 
 /** https URLs, or http on the loopback host (hermetic doubles); at most 2048 characters. */
 export const URL_RE = /^(https:\/\/[!-~]{1,2040}|http:\/\/(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(\/[!-~]{0,2000})?)$/;
@@ -144,7 +151,7 @@ export interface GithubBody {
   readonly use?: { readonly wgs: readonly string[] };
 }
 
-/** The sandbox's picture of a check for humans (`claude.login.picture`, KOR-73; relayed, never stored). */
+/** The sandbox's picture of a check for humans (`{claude,program}.login.picture`, KOR-73; relayed, never stored). */
 export interface VerifyImage {
   readonly width: number;
   readonly height: number;
@@ -297,47 +304,46 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
     case 'model.check':
     case 'model.login':
     case 'github.release_review':
+    case 'github.person_act':
     case 'vnc.open':
       return registered.get(kind)?.request(body, followUp) ?? false;
     case 'program.login':
-      // `contracts/requests/program.login.request.json`: the second program's subscription; for an organization's one
-      // (ADR-1882 as amended on 2026-12-24) its `owner`; for either owner the record to fill (a person's since
-      // 2026-12-27) and, only with it, the label and the note
+      // `contracts/requests/program.login.request.json`: the second program's subscription with the options of
+      // `claude.login` (the owner's order of 2026-12-27) and the record's own mailbox, which its device stores; the
+      // program takes no pasted code, so a follow-up is a click or the relay
+      if (body.owner !== undefined && !isUuid7(body.owner)) return false;
+      if (followUp) return !('code' in body) && isLoginFollowUp(withoutOwner(body));
       return (
-        !followUp &&
-        keysAre(body, ['kind'], ['owner', 'subscription_id', 'name', 'note']) &&
+        keysAre(body, ['kind'], ['mode', ...LOGIN_OPTIONS]) &&
         body.kind === 'openai_subscription' &&
-        optionalUuid(body.owner) &&
-        optionalUuid(body.subscription_id) &&
+        (body.mode === undefined || body.mode === 'manual' || body.mode === 'automatic') &&
         (body.subscription_id !== undefined || (body.name === undefined && body.note === undefined)) &&
-        (body.name === undefined || isLabel(body.name, 64)) &&
-        (body.note === undefined || isLabel(body.note, 500))
+        // its login names its account itself, so the relay takes no address
+        (body.email === undefined || body.mode === 'automatic') &&
+        validLoginOptions(body)
       );
     case 'credential.check':
       return (
         !followUp &&
         keysAre(body, ['kind']) &&
-        (body.kind === 'anthropic_api_key' || body.kind === 'claude_subscription')
+        (body.kind === 'anthropic_api_key' || (typeof body.kind === 'string' && isSubscriptionKind(body.kind)))
       );
     case 'claude.login':
       // ADR-1892: `owner` names the organization that owns the subscription, in the root (with the subscription) and
       // in every follow-up
       if (body.owner !== undefined && !isUuid7(body.owner)) return false;
       if (followUp) return isLoginFollowUp(withoutOwner(body));
-      // KOR-69 (ADR-090 section 2): a further subscription, its label and note and, automatic only, the address;
-      // KOR-73 (ADR-100 section 5): automatic only, the data of a new account; ADR-106: `vnc`, this client can take the
-      // screen of a check for humans over
+      // KOR-69 (ADR-090 section 2): a further subscription, its label and note; the address the automation signs in
+      // with, or the account's in the relay (ADR-1892 section 6e);
+      // KOR-73 (ADR-100 section 5): automatic only, the data of a new account; ADR-1892 section 6e: automatic and with
+      // the subscription only, its own mailbox, which the device stores with the login (its values are checked by the
+      // sender, `isMailbox` of `core/credentials/subscriptions.ts`); ADR-106: `vnc`, this client can take
+      // the screen of a check for humans over
       return (
-        keysAre(body, ['mode'], ['subscription_id', 'name', 'note', 'email', 'account', 'extended', 'vnc', 'owner']) &&
+        keysAre(body, ['mode'], LOGIN_OPTIONS) &&
         (body.owner === undefined || body.subscription_id !== undefined) &&
-        (body.extended === undefined || body.extended === true) &&
-        (body.vnc === undefined || body.vnc === true) &&
         (body.mode === 'manual' || body.mode === 'automatic') &&
-        optionalUuid(body.subscription_id) &&
-        (body.name === undefined || isLabel(body.name, 64)) &&
-        (body.note === undefined || isLabel(body.note, 500)) &&
-        (body.email === undefined || (body.mode === 'automatic' && matches(body.email, EMAIL_RE, 254))) &&
-        (body.account === undefined || (body.mode === 'automatic' && isAccount(body.account)))
+        validLoginOptions(body)
       );
     case 'mac.restore':
     case 'process.profile':
@@ -348,6 +354,24 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
   }
 }
 
+/** The options a subscription login of either program may carry beside its mode. */
+const LOGIN_OPTIONS = ['subscription_id', 'name', 'note', 'email', 'account', 'mailbox', 'extended', 'vnc', 'owner'];
+
+const validLoginOptions = (body: Record<string, unknown>): boolean =>
+  (body.extended === undefined || body.extended === true) &&
+  (body.vnc === undefined || body.vnc === true) &&
+  optionalUuid(body.subscription_id) &&
+  (body.name === undefined || isLabel(body.name, 64)) &&
+  (body.note === undefined || isLabel(body.note, 500)) &&
+  (body.email === undefined || matches(body.email, EMAIL_RE, 254)) &&
+  (body.account === undefined || (body.mode === 'automatic' && isAccount(body.account))) &&
+  // its values are checked by its sender (`isMailbox` of `core/credentials/subscriptions.ts`)
+  (body.mailbox === undefined ||
+    (body.mode === 'automatic' &&
+      body.subscription_id !== undefined &&
+      isRecord(body.mailbox) &&
+      keysAre(body.mailbox, MAILBOX_FIELDS)));
+
 /** A fraction of a picture's width or height. */
 const isFraction = (value: unknown): boolean => typeof value === 'number' && value >= 0 && value <= 1;
 
@@ -356,7 +380,8 @@ function withoutOwner(body: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'owner'));
 }
 
-/** A follow-up of `claude.login`: the code, a click into the picture of a check for humans, or giving up (KOR-73). */
+/** A follow-up of a subscription login: the code (`claude.login` only), a click into the picture of a check for humans,
+ *  or giving up (KOR-73). */
 function isLoginFollowUp(body: Record<string, unknown>): boolean {
   if ('click' in body)
     return (
@@ -394,19 +419,19 @@ function failed(body: Record<string, unknown>): boolean {
   return keysAre(body, ['step', 'code']) && (FAILURE_CODES as readonly unknown[]).includes(body.code);
 }
 
-/** `verify {frame}` of `claude.login` (KOR-73): the stored response names the frame only; its picture comes apart
+/** `verify {frame}` of a subscription login (KOR-73): the stored response names the frame only; its picture comes apart
  * through the hub's relay (`isLoginPicture`, ADR-100 amendment of 2026-12-12: the hub stores no pictures). */
 function isVerify(body: Record<string, unknown>): boolean {
   return keysAre(body, ['step', 'frame']) && isInt(body.frame, 1, 100);
 }
 
-/** The relayed picture of a check for humans (`contracts/requests/claude.login.picture.json`). */
+/** The relayed picture of a check for humans (`contracts/requests/{claude,program}.login.picture.json`). */
 export interface LoginPicture {
   readonly frame: number;
   readonly image: VerifyImage;
 }
 
-/** `claude.login.picture {frame, image}`, the plaintext of the relayed picture, or null when it is not one. */
+/** `claude.login.picture` and `program.login.picture` `{frame, image}`, the plaintext of the relayed picture, or null when it is not one. */
 export function checkLoginPicture(body: unknown): LoginPicture | null {
   if (!isRecord(body) || !keysAre(body, ['frame', 'image']) || !isInt(body.frame, 1, 100)) return null;
   const image = body.image;
@@ -418,6 +443,20 @@ export function checkLoginPicture(body: unknown): LoginPicture | null {
     matches(image.data, JPEG_B64_RE, MAX_JPEG_B64) &&
     (image.data as string).length >= 4;
   return valid ? (body as unknown as LoginPicture) : null;
+}
+
+/** The steps a subscription login of either program answers alike: the check for humans, a stage, done. */
+function isLoginStep(body: Record<string, unknown>): boolean {
+  if (body.step === 'verify') return isVerify(body);
+  if (body.step === 'needs_human')
+    return keysAre(body, ['step', 'vnc_available']) && typeof body.vnc_available === 'boolean';
+  if (body.step === 'progress')
+    return keysAre(body, ['step', 'stage']) && (PROGRESS_STAGES as readonly unknown[]).includes(body.stage);
+  return (
+    body.step === 'done' &&
+    keysAre(body, ['step'], ['email']) &&
+    (body.email === undefined || matches(body.email, EMAIL_RE, 254))
+  );
 }
 
 /** The response body of a device for `kind`, or null when it is not one the contracts allow. */
@@ -452,16 +491,7 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
             (body.automation === undefined || body.automation === 'failed') &&
             (body.reason === undefined || (AUTOMATION_REASONS as readonly unknown[]).includes(body.reason))
           );
-        if (body.step === 'verify') return isVerify(body);
-        if (body.step === 'needs_human')
-          return keysAre(body, ['step', 'vnc_available']) && typeof body.vnc_available === 'boolean';
-        if (body.step === 'progress')
-          return keysAre(body, ['step', 'stage']) && (PROGRESS_STAGES as readonly unknown[]).includes(body.stage);
-        return (
-          body.step === 'done' &&
-          keysAre(body, ['step'], ['email']) &&
-          (body.email === undefined || matches(body.email, EMAIL_RE, 254))
-        );
+        return isLoginStep(body);
       case 'credential.check':
       case 'mailbox.check':
         return body.step === 'done' && keysAre(body, ['step', 'valid']) && typeof body.valid === 'boolean';
@@ -469,17 +499,20 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'model.check':
       case 'model.login':
       case 'github.release_review':
+      case 'github.person_act':
       case 'vnc.open':
         return registered.get(kind)?.response(body) ?? false;
       case 'program.login':
-        // the device-code login: the address and, where the program shows one, its code; `done` without a token
+        // the device-code login: the address and, where the program shows one, its code; the rest as `claude.login`
         if (body.step === 'authorize')
           return (
-            keysAre(body, ['step', 'url'], ['user_code']) &&
+            keysAre(body, ['step', 'url'], ['user_code', 'automation', 'reason']) &&
             matches(body.url, PROGRAM_URL_RE, 2048) &&
-            (body.user_code === undefined || matches(body.user_code, PROGRAM_CODE_RE, 32))
+            (body.user_code === undefined || matches(body.user_code, PROGRAM_CODE_RE, 32)) &&
+            (body.automation === undefined || body.automation === 'failed') &&
+            (body.reason === undefined || (PROGRAM_AUTOMATION_REASONS as readonly unknown[]).includes(body.reason))
           );
-        return body.step === 'done' && keysAre(body, ['step']);
+        return isLoginStep(body);
       case 'mac.restore':
       case 'process.profile':
       case 'terminal.attach':

@@ -469,7 +469,14 @@ def test_an_own_devices_keys_come_from_its_organizations_verified_log(monkeypatc
     }
     found = wiring.source_for(context(monkeypatch, members=members))
     assert found is not None
-    assert found.peer_keys("own", "org-1") == Keys(kem=b"K" * 32, sig=b"S" * 32)
+    assert found.peer_keys("own", "org-1") == Keys(kem=b"K" * 32, sig=b"S" * 32, own=True)
+    # a device of the platform log is never an own one, also when an organization's log names it (rule E-62)
+    known = {"known": members["own"]}
+    party = wiring.party_for(context(monkeypatch, members=known))
+    assert party is not None
+    assert party.peer_keys("known", "org-1") == Keys(kem=b"k" * 32, sig=b"s" * 32, own=False)
+    found = wiring.source_for(context(monkeypatch, members=members))
+    assert found is not None
     # only the log of the run's organization counts: the same device named in another organization's log is not taken
     assert found.peer_keys("own", "org-2") is None
     assert found.peer_keys("own", "") is None

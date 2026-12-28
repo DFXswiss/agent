@@ -1,0 +1,46 @@
+{
+  "description": "Endpoints added by ADR-3726 (contracts/changes/ADR-3726.md): what a person may do on GitHub works on the platform.",
+  "rights": [
+    "device_addressed",
+    "org:member",
+    "user"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/person-acts",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/person-acts",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/me/github-account",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/requests/{id}/person-act",
+      "rights": [
+        "device_addressed"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

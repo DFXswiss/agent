@@ -4,9 +4,12 @@
 // token, key or password reaches the DOM.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { b64uDecode } from '../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { bodyJson } from '../../src/core/encoding/json';
-import { sealResponse } from '../../src/core/crypto/request';
+import { openRequest, sealResponse } from '../../src/core/crypto/request';
 import type { PlatformConfig } from '../../src/core/config/check';
+import { PROFILE_CLAIM } from '../../src/core/credentials/address';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { noteCredentialRotation } from '../../src/core/store/slices/credentials';
@@ -17,6 +20,8 @@ import { setLoad } from '../../src/core/store/slices/chat';
 import { frames, putTaskTotals, type SessionUsage } from '../../src/core/store/slices/usage';
 import { loadTask } from '../../src/core/tasks/send';
 import { section as credentialsSection, CredentialsSection } from '../../src/ui/settings/sections/credentials';
+import { CredentialList } from '../../src/ui/settings/sections/credentials/CredentialList';
+import { SUBSCRIPTION_KINDS, type SubscriptionKind } from '../../src/core/subscriptions/kinds';
 import { CLOCK_MS } from '../../src/ui/calm/TimeLabel';
 import { section as modelSection, ModelSection } from '../../src/ui/settings/sections/model';
 import { CredentialRotationToasts, headerItem, TOAST_MS } from '../../src/ui/shell/header/credentials';
@@ -37,6 +42,7 @@ import {
 import { botBody, TOKEN as TELEGRAM_TOKEN } from '../core/credentials/telegram-hub';
 import { actor } from '../core/log/world';
 import { SHOWN, TASK_USAGE } from '../core/consumption/world';
+import { ownedEntry } from './addresses-world';
 import { mount } from './chat-world';
 import { explained } from './explained';
 
@@ -46,6 +52,7 @@ interface Sent {
   id: string;
   kind: string;
   follows: string;
+  envelope: never;
   bodies: { body: unknown; final: boolean }[];
   state: string;
   /** Grows with every change: the `device_response` hint the watcher reacts to. */
@@ -58,11 +65,13 @@ function device(t: CredWorld) {
   let refuse: HubError | null = null;
   t.client.on('POST /v1/device-requests', (body) => {
     if (refuse !== null) throw refuse;
-    const header = (body as { envelope: { header: { id: string; kind: string; follows: string } } }).envelope.header;
+    const envelope = (body as { envelope: { header: { id: string; kind: string; follows: string } } }).envelope;
+    const header = envelope.header;
     const request: Sent = {
       id: header.id,
       kind: header.kind,
       follows: header.follows,
+      envelope: envelope as never,
       bodies: [],
       state: 'delivered',
       tick: 0,
@@ -116,18 +125,30 @@ function device(t: CredWorld) {
     request.tick += 1;
     await act(async () => noteResponse(t.store, request.id, request.tick));
   };
+  /** The body of a sent request as the device reads it. */
+  const opened = async (index: number) => {
+    const signer = b64uDecode(t.me.identity.public().sig);
+    const plain = await openRequest(t.device.identity.kem, sent[index]!.envelope, signer);
+    return JSON.parse(fromUtf8(plain)) as Record<string, unknown>;
+  };
   return {
     sent,
     respond,
     setState,
+    opened,
     refuse: (error: HubError | null) => {
       refuse = error;
     },
   };
 }
 
+/** What a device that runs the first program's login announces; every login needs the address (ADR-1892 section 6e). */
+const LOGINS = ['subscriptions', 'subscriptions.addresses'];
+/** What a device that runs the second program's login alone announces. */
+const PROGRAM_ONLY = ['login.program', 'subscriptions.addresses'];
+
 /** The row of the world's device with the features it announced (a device that runs logins by default). */
-function deviceRow(t: CredWorld, features: readonly string[] = ['subscriptions']) {
+function deviceRow(t: CredWorld, features: readonly string[] = LOGINS) {
   return {
     device_id: t.device.id,
     kind: 'org',
@@ -148,10 +169,45 @@ async function world(): Promise<CredWorld> {
 const credentialsPage = (t: CredWorld) =>
   mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
 
+const part = (value: unknown) => btoa(JSON.stringify(value)).replace(/=+$/, '');
+
+const PROGRAM_LOGIN = {
+  // names the address of its account: no login of a subscription is stored without one (ADR-1892 section 6e)
+  token: `${part({})}.${part({ [PROFILE_CLAIM]: { email: 'program@example.com' } })}.not-real-0004`,
+  refresh_token: 'test-program-refresh-not-real-0005',
+  account_id: 'acc-1',
+  // never reached: an ended login has another label
+  expires_at: '2999-01-01T00:00:00.000Z',
+  kind: 'oauth_login',
+};
+
+/** A login with an expiry of each provider, the control of its login, and what the list says of it. */
+const EXPIRING: Readonly<Record<SubscriptionKind, { login: object; control: string; origin: string; why: string }>> = {
+  claude_subscription: {
+    login: LOGIN_TOKEN,
+    control: 'claude.connect',
+    origin: 'From the Claude Code login',
+    why: 'a login of Claude Code is renewed only on the computer it comes from',
+  },
+  openai_subscription: {
+    login: PROGRAM_LOGIN,
+    control: 'openai-login.connect',
+    origin: 'Login on an execution device',
+    why: 'The platform renews this login by itself',
+  },
+};
+
 /** No secret of the fixtures anywhere in the document. */
 function noSecrets() {
   const html = document.body.innerHTML;
-  for (const secret of [API_KEY.key, MAILBOX.imap_password, SUBSCRIPTION.token, GITHUB.token]) {
+  for (const secret of [
+    API_KEY.key,
+    MAILBOX.imap_password,
+    SUBSCRIPTION.token,
+    LOGIN_TOKEN.token,
+    PROGRAM_LOGIN.token,
+    GITHUB.token,
+  ]) {
     expect(html).not.toContain(secret);
   }
 }
@@ -234,6 +290,29 @@ describe('credentials list', () => {
     }
   });
 
+  it.each([
+    { kind: 'claude_subscription', content: { ...SUBSCRIPTION, email: null } },
+    { kind: 'openai_subscription', content: { token: 'program-login-not-real' } },
+  ])(
+    'lists no $kind without an address, and one from before by the address the hub holds',
+    async ({ kind, content }) => {
+      const t = await world();
+      const { header } = await seed(t, kind, content);
+      const { id } = header as { id: string };
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+      let held: unknown[] = [];
+      t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: held }));
+      credentialsPage(t);
+      // the body names none and the hub holds none (ADR-1892 section 6e): not shown, not even as an entry without a text
+      expect(await screen.findByTestId('credentials.empty')).toBeVisible();
+      expect(screen.queryByTestId(`credentials.item.${kind}`)).toBeNull();
+      cleanup();
+      held = [await ownedEntry(t.me.id, t.credKey, id, 'stored@example.com', { kind })];
+      credentialsPage(t);
+      expect(await screen.findByTestId(`credentials.item.${kind}.detail`)).toHaveTextContent('stored@example.com');
+    },
+  );
+
   it('lists every kind with its summary, version and codes, never a secret', async () => {
     const t = await world();
     await seed(t, 'github', GITHUB, { author: t.device });
@@ -257,10 +336,8 @@ describe('credentials list', () => {
     expect(document.body.innerHTML).not.toContain(TELEGRAM_TOKEN.split(':')[1]);
     expect(screen.getByTestId('credentials.item.anthropic_api_key.version')).toHaveTextContent(/^Version 3, changed /);
     expect(screen.queryByTestId('credentials.item.anthropic_api_key.detail')).toBeNull();
-    // a subscription is never shown without its account: one whose origin names no address says so
-    expect(screen.getByTestId('credentials.item.claude_subscription.detail')).toHaveTextContent(
-      'Account: e-mail unknown',
-    );
+    // a subscription from before whose body names no address: nothing stands in its place
+    expect(screen.queryByTestId('credentials.item.claude_subscription.detail')).toBeNull();
     expect(screen.getByTestId('credentials.item.mailbox.detail')).toHaveTextContent(
       'claude@example.com on imap.example.com',
     );
@@ -284,23 +361,68 @@ describe('credentials list', () => {
     expect(document.body.innerHTML).not.toContain('Be brief.');
   });
 
-  it('shows the origin and expiry of a subscription token, an expired one highlighted (ADR-056 section 7)', async () => {
-    const t = await world();
-    await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2000-01-01T00:00:00.000Z' });
+  it.each(SUBSCRIPTION_KINDS)(
+    'shows the origin and expiry of a %s, an expired one highlighted with its reason (ADR-056 section 7)',
+    async (kind) => {
+      const { login, control, origin, why } = EXPIRING[kind];
+      const t = await programWorld();
+      await seed(t, kind, { ...login, expires_at: '2000-01-01T00:00:00.000Z' });
+      credentialsPage(t);
+      expect(await screen.findByTestId(`credentials.item.${kind}.origin`)).toHaveTextContent(origin);
+      const expiry = screen.getByTestId(`credentials.item.${kind}.expiry`);
+      expect(expiry).toHaveAttribute('data-expired', 'true');
+      expect(expiry).toHaveTextContent(/^Expired /);
+      // why it ended; the one control of the login reads "Log in again"
+      expect(screen.getByTestId(`credentials.item.${kind}.why`)).toHaveTextContent(why);
+      expect(screen.getByTestId(control)).toHaveTextContent('Log in again');
+      expect(screen.getByTestId(control)).toHaveAttribute('data-renew', 'true');
+      expect(screen.getAllByRole('button', { name: 'Log in again' })).toHaveLength(1);
+      noSecrets();
+    },
+  );
+
+  it.each(
+    SUBSCRIPTION_KINDS.flatMap((kind) => [
+      { kind, relogin: 'renewal_refused' as const, words: 'The provider refused to renew this login.' },
+      { kind, relogin: 'logged_out' as const, words: 'This login was logged out.' },
+    ]),
+  )(
+    'says of a $kind that ended before its expiry why ($relogin), never "valid until"',
+    async ({ kind, relogin, words }) => {
+      const t = await world();
+      const summary = {
+        kind,
+        email: null,
+        origin: 'oauth_login',
+        expiresAt: '2999-01-01T00:00:00.000Z',
+        relogin,
+      } as const;
+      const stored = { kind, version: 1, epoch: 1, updatedAt: '2026-11-21T12:00:00.000Z' };
+      const entry = { ...stored, status: 'verified', summary, code: null } as const;
+      const element = <CredentialList entries={[entry]} onChanged={() => undefined} now={Date.now()} />;
+      mount(t, [{ path: '/settings', element }], '/settings');
+      const why = await screen.findByTestId(`credentials.item.${kind}.why`);
+      expect(why).toHaveAttribute('role', 'alert');
+      expect(why).toHaveTextContent(words);
+      expect(why).toHaveTextContent(
+        kind === 'claude_subscription' ? 'under “Claude subscription”' : 'under “ChatGPT subscription”',
+      );
+      expect(screen.queryByTestId(`credentials.item.${kind}.expiry`)).toBeNull();
+    },
+  );
+
+  it.each([
+    { relogin: 'renewal_refused', words: 'The provider refused to renew this login.' },
+    { relogin: 'logged_out', words: 'This login was logged out.' },
+  ])('offers "Log in again" for a stored login without a token ($relogin)', async ({ relogin, words }) => {
+    // the only own record that names such a reason: the web's Claude record is a setup or a login token
+    const t = await programWorld();
+    await seed(t, 'openai_subscription', { relogin, email: 'own@example.com' });
     credentialsPage(t);
-    const origin = await screen.findByTestId('credentials.item.claude_subscription.origin');
-    expect(origin).toHaveTextContent('From the Claude Code login');
-    const expiry = screen.getByTestId('credentials.item.claude_subscription.expiry');
-    expect(expiry).toHaveAttribute('data-expired', 'true');
-    expect(expiry).toHaveTextContent(/^Expired /);
-    // why the platform cannot renew it; the one control of the login reads "Log in again"
-    expect(screen.getByTestId('credentials.item.claude_subscription.why')).toHaveTextContent(
-      'a login of Claude Code is renewed only on the computer it comes from',
-    );
-    expect(screen.getByTestId('claude.connect')).toHaveTextContent('Log in again');
-    expect(screen.getByTestId('claude.connect')).toHaveAttribute('data-renew', 'true');
-    expect(screen.getAllByRole('button', { name: 'Log in again' })).toHaveLength(1);
-    noSecrets();
+    expect(await screen.findByTestId('credentials.item.openai_subscription.why')).toHaveTextContent(words);
+    expect(screen.getByTestId('credentials.item.openai_subscription.detail')).toHaveTextContent('own@example.com');
+    expect(screen.getByTestId('openai-login.connect')).toHaveTextContent('Log in again');
+    expect(screen.getByTestId('openai-login.connect')).toHaveAttribute('data-renew', 'true');
   });
 
   it('logs an expired token in again with "Log in again"; the entry then shows the new login', async () => {
@@ -311,6 +433,7 @@ describe('credentials list', () => {
     expect(screen.queryByTestId('claude.flow')).toBeNull();
     fireEvent.click(await screen.findByTestId('claude.connect'));
     expect(await screen.findByTestId('claude.flow')).toBeVisible();
+    fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
     expect(d.sent[0]).toMatchObject({ kind: 'claude.login', follows: '' });
@@ -336,20 +459,21 @@ describe('credentials list', () => {
     noSecrets();
   });
 
-  it('shows a token that ends while the page is open as ended, with its reason and "Log in again"', async () => {
+  it.each(SUBSCRIPTION_KINDS)('shows a %s that ends while the page is open as ended, with its reason', async (kind) => {
+    const { login, control } = EXPIRING[kind];
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     try {
-      const t = await world();
+      const t = await programWorld();
       const ends = new Date(Date.now() + CLOCK_MS / 2).toISOString();
-      await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: ends });
+      await seed(t, kind, { ...login, expires_at: ends });
       credentialsPage(t);
-      const expiry = await screen.findByTestId('credentials.item.claude_subscription.expiry');
+      const expiry = await screen.findByTestId(`credentials.item.${kind}.expiry`);
       expect(expiry).toHaveAttribute('data-expired', 'false');
-      expect(screen.getByTestId('claude.connect')).toHaveTextContent('Connect again');
+      expect(await screen.findByTestId(control)).toHaveTextContent('Connect again');
       act(() => vi.advanceTimersByTime(CLOCK_MS));
-      expect(screen.getByTestId('credentials.item.claude_subscription.expiry')).toHaveAttribute('data-expired', 'true');
-      expect(screen.getByTestId('credentials.item.claude_subscription.why')).toBeVisible();
-      expect(screen.getByTestId('claude.connect')).toHaveTextContent('Log in again');
+      expect(screen.getByTestId(`credentials.item.${kind}.expiry`)).toHaveAttribute('data-expired', 'true');
+      expect(screen.getByTestId(`credentials.item.${kind}.why`)).toBeVisible();
+      expect(screen.getByTestId(control)).toHaveTextContent('Log in again');
     } finally {
       vi.useRealTimers();
     }
@@ -450,6 +574,9 @@ describe('credentials list', () => {
         [{ path: '/settings', element: <CredentialsSection /> }],
         `/settings?renew=${renew}#settings-credentials`,
       );
+      // the login by link and code of the first provider names no address: its owner does (ADR-1892 section 6e)
+      if (opened === 'claude')
+        fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
       fireEvent.click(await screen.findByTestId(`${opened}.start`));
       expect(await screen.findByTestId(`${opened}.waiting`)).toBeVisible();
       await waitFor(() => expect(router.state.location.search).toBe(''));
@@ -464,15 +591,16 @@ describe('credentials list', () => {
     },
   );
 
-  it('shows a valid login token with its expiry', async () => {
-    const t = await world();
-    await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2999-01-01T00:00:00.000Z' });
+  it.each(SUBSCRIPTION_KINDS)('shows a valid %s with its expiry', async (kind) => {
+    const { login, control } = EXPIRING[kind];
+    const t = await programWorld();
+    await seed(t, kind, { ...login, expires_at: '2999-01-01T00:00:00.000Z' });
     credentialsPage(t);
-    const expiry = await screen.findByTestId('credentials.item.claude_subscription.expiry');
+    const expiry = await screen.findByTestId(`credentials.item.${kind}.expiry`);
     expect(expiry).toHaveAttribute('data-expired', 'false');
     expect(expiry).toHaveTextContent(/^Valid until /);
-    expect(screen.queryByTestId('credentials.item.claude_subscription.why')).toBeNull();
-    expect(screen.getByTestId('claude.connect')).toHaveTextContent('Connect again');
+    expect(screen.queryByTestId(`credentials.item.${kind}.why`)).toBeNull();
+    expect(await screen.findByTestId(control)).toHaveTextContent('Connect again');
   });
 
   it('shows a long-lived token without expiry', async () => {
@@ -705,6 +833,7 @@ describe('Claude subscription', () => {
     // once the program is there, the device is offered and the login goes to it
     t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t)] }));
     fireEvent.click(screen.getByTestId('claude.devices.retry'));
+    fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
     expect(d.sent[0]).toMatchObject({ kind: 'claude.login', follows: '' });
@@ -718,7 +847,13 @@ describe('Claude subscription', () => {
     expect(await screen.findByTestId('claude.mode.automatic')).toBeDisabled();
     expect(screen.getByTestId('claude.mode')).toHaveTextContent('store a mailbox below first');
     expect(screen.getByTestId('claude.mode.manual')).toBeChecked();
-    fireEvent.click(await screen.findByTestId('claude.start'));
+    // the relay's login names no account: nothing starts without its address (ADR-1892 section 6e)
+    const start = await screen.findByTestId('claude.start');
+    expect(start).toBeDisabled();
+    fireEvent.change(screen.getByTestId('claude.email'), { target: { value: 'claude' } });
+    expect(start).toBeDisabled();
+    fireEvent.change(screen.getByTestId('claude.email'), { target: { value: ' claude@example.com ' } });
+    fireEvent.click(start);
     expect(await screen.findByTestId('claude.waiting')).toBeVisible();
     expect(d.sent[0]).toMatchObject({ kind: 'claude.login', follows: '' });
     await d.respond(0, { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' });
@@ -765,7 +900,9 @@ describe('Claude subscription', () => {
     credentialsPage(t);
     fireEvent.click(await screen.findByTestId('claude.connect'));
     expect(await screen.findByTestId('claude.mode.automatic')).toBeChecked();
+    expect(screen.queryByTestId('claude.email')).toBeNull();
     fireEvent.click(screen.getByTestId('claude.mode.manual'));
+    expect(screen.getByTestId('claude.email')).toBeVisible();
     fireEvent.click(screen.getByTestId('claude.mode.automatic'));
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
@@ -785,6 +922,7 @@ describe('Claude subscription', () => {
     const d = device(t);
     credentialsPage(t);
     fireEvent.click(await screen.findByTestId('claude.connect'));
+    fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
     await d.respond(0, { step: 'authorize', url: 'https://claude.ai/x' });
@@ -813,15 +951,6 @@ describe('Claude subscription', () => {
   });
 });
 
-const PROGRAM_LOGIN = {
-  token: 'test-program-login-not-real-0004',
-  refresh_token: 'test-program-refresh-not-real-0005',
-  account_id: 'acc-1',
-  // never reached: an ended login has another label
-  expires_at: '2999-01-01T00:00:00.000Z',
-  kind: 'oauth_login',
-};
-
 /** The world with the hub's routes of the second program's records and the switch `multi_agent` on (or off). */
 async function programWorld(multiAgent = true): Promise<CredWorld> {
   const t = await world();
@@ -834,7 +963,7 @@ async function programWorld(multiAgent = true): Promise<CredWorld> {
   }
   t.client.on('GET /v1/me/model-credentials', () => ({ credentials: [], executors: [] }));
   // the device runs the second program's login as well (`login.program`)
-  t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['subscriptions', 'login.program'])] }));
+  t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, [...LOGINS, 'login.program'])] }));
   setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: multiAgent } } as unknown as PlatformConfig);
   return t;
 }
@@ -878,6 +1007,53 @@ describe('the second agent program’s login on a device', () => {
     expect(screen.getByTestId('openai-login.connect')).toHaveTextContent(/^Connect again$/);
   });
 
+  it('runs by itself with the stored mailbox, as the first program’s login does', async () => {
+    const t = await programWorld();
+    const d = device(t);
+    credentialsPage(t);
+    fireEvent.click(await screen.findByTestId('openai-login.connect'));
+    await screen.findByTestId('openai-login.start');
+    // without a stored mailbox the automatic mode is shown and cannot be chosen
+    expect(screen.getByTestId('openai-login.mode.manual')).toBeChecked();
+    expect(screen.getByTestId('openai-login.mode.automatic')).toBeDisabled();
+    cleanup();
+    await seed(t, 'mailbox', MAILBOX);
+    const features = ['subscriptions', 'subscriptions.addresses', 'login.program', 'login.program_options'];
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
+    credentialsPage(t);
+    // the list of the first visit is shown until the new one, which names the mailbox, is read
+    await screen.findByTestId('credentials.item.mailbox');
+    fireEvent.click(await screen.findByTestId('openai-login.connect'));
+    fireEvent.click(await screen.findByTestId('openai-login.start'));
+    await screen.findByTestId('openai-login.waiting');
+    expect(await d.opened(0)).toEqual({ kind: 'openai_subscription', mode: 'automatic', extended: true });
+    await d.respond(0, { step: 'progress', stage: 'mail_code_received' });
+    expect(await screen.findByTestId('openai-login.progress')).toHaveAttribute('data-stage', 'mail_code_received');
+    const url = 'https://auth.example.com/codex/device';
+    await d.respond(0, { step: 'authorize', url, automation: 'failed', reason: 'device_code_off' });
+    expect(await screen.findByTestId('openai-login.automation-reason')).toHaveTextContent('security settings');
+    expect(screen.getByTestId('openai-login.open')).toHaveAttribute('href', url);
+  });
+
+  it.each([true, false])('counts the mailbox of its own record for the automatic login (%s)', async (own) => {
+    const t = await programWorld();
+    await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, ...(own && { mailbox: MAILBOX }) });
+    credentialsPage(t);
+    await screen.findByTestId('credentials.item.openai_subscription');
+    fireEvent.click(screen.getByTestId('openai-login.connect'));
+    if (own) {
+      // the world's device would store the login without that mailbox: it is not offered, one that keeps it is
+      const failed = await screen.findByTestId('openai-login.devices.failed');
+      expect(failed).toHaveAttribute('data-code', 'device_outdated');
+      const features = [...PROGRAM_ONLY, 'login.program_options'];
+      t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
+      fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
+    }
+    const automatic = await screen.findByTestId('openai-login.mode.automatic');
+    if (own) expect(automatic).toBeEnabled();
+    else expect(automatic).toBeDisabled();
+  });
+
   it('shows an address without a code, the failures of the device, of the start and of the hub, and tries again', async () => {
     const t = await programWorld();
     const d = device(t);
@@ -910,19 +1086,24 @@ describe('the second agent program’s login on a device', () => {
     const t = await programWorld();
     const d = device(t);
     // the device runs the first program's login only (no `login.program`): it is no choice, and the cause is named
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['subscriptions'])] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, LOGINS)] }));
     credentialsPage(t);
     fireEvent.click(await screen.findByTestId('openai-login.connect'));
     const failed = await screen.findByTestId('openai-login.devices.failed');
     expect(failed).toHaveAttribute('data-code', 'device_outdated');
     expect(failed).toHaveTextContent('needs a newer release of the device');
     expect(screen.queryByTestId('openai-login.start')).toBeNull();
+    // nor is a device whose runner would store the login without its address (ADR-1892 section 6e)
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['subscriptions', 'login.program'])] }));
+    fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
+    expect(await screen.findByTestId('openai-login.devices.failed')).toHaveAttribute('data-code', 'device_outdated');
+    expect(screen.queryByTestId('openai-login.start')).toBeNull();
     // a device that runs it but is offline: no device is online
-    t.client.on('GET /v1/me/devices', () => ({ devices: [{ ...deviceRow(t, ['login.program']), online: false }] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [{ ...deviceRow(t, PROGRAM_ONLY), online: false }] }));
     fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
     await waitFor(() => expect(screen.getByTestId('openai-login.devices.failed')).toHaveAttribute('data-code', ''));
     // once it is online it is offered, and the login goes to it
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['login.program'])] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_ONLY)] }));
     fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
     expect(await screen.findByTestId('openai-login.start')).toBeVisible();
     expect(d.sent).toEqual([]);

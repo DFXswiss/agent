@@ -5,6 +5,7 @@ Supersedes the session refusal of [ADR-1433](1433-merging-is-the-hubs-work-merge
 It also supersedes the refusal of sessions in [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 2 and [ADR-1822](1822-an-authorized-agent-tells-the-hub-to-merge-now.md) section 2.
 Changed by [ADR-1939](1939-the-hub-decides-and-writes-ready.md) (2026-12-21, WP-29b of ADR-1932): the Ready rule of section 1 is the hub's (`agent_hub.operations.readying`), and the hub's own writer marks the draft ready; the rule itself, the draft hold and the accounts that hold nothing stay as this ADR decides them.
 It weakens no condition of ADR-1660 sections 4 and 5, [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) points 2 to 6 or [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md).
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person marks ready and merges in the browser through their own GitHub account, also past an open condition they name; for every agent this ADR stands unchanged.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88), [E-91](../KONZEPT.md#e-91), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no

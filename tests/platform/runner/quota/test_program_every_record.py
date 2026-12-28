@@ -16,7 +16,7 @@ from agent_runner.login.program_login import KIND
 from agent_runner.quota import program_account, program_quota
 from agent_runner.quota.parsers import program_windows
 from agent_runner.quota.renewal import EARLY_RETRY_S, Outcome
-from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
+from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 
 from ..credentials.identity_kit import ORG_A
@@ -58,6 +58,7 @@ def run(dsn: str, body: Body) -> None:
                 context=env.context,
                 client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(usage.handler)),
                 central=central,
+                clock=lambda: 0.0,
             )
             await body(env, hub, usage, found)
 
@@ -205,6 +206,26 @@ def test_the_wait_after_a_429_holds_for_a_new_login_and_for_a_read_after_a_limit
     run(store_dsn, body)
 
 
+def test_the_wait_after_a_429_counts_from_the_answer_and_not_from_the_start_of_the_round(store_dsn: str) -> None:
+    """A slow record before it: the wait of the second record starts when its own answer arrives."""
+
+    async def body(env: Env, hub: SubscriptionHub, usage: Usage, found: program_quota.ProgramQuotaPoller) -> None:
+        second = add(hub, "b")
+        await synced(env)
+        at = iter([100.0, 145.0])  # the start of the round, the arrival of the `429` 45 s later
+        found.clock = lambda: next(at, 0.0)
+        usage.answers["access-b"] = [httpx.Response(429, headers={"retry-after": "1200"})]
+        await found.tick(STATE, NOW)
+        assert found.records[second].limited_until == NOW + 45 + 1200
+        found.clock = lambda: 0.0
+        await found.tick(STATE, NOW + 1244)
+        assert usage.asked == ["access-b"]
+        await found.tick(STATE, NOW + 1245)
+        assert usage.asked == ["access-b", "access-b"]
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize(
     "failure",
     [
@@ -243,20 +264,18 @@ def test_the_first_reading_is_tried_again_soon_after_a_passing_failure(
     run(store_dsn, body)
 
 
-def test_a_refused_login_is_held_for_its_version_alone(store_dsn: str) -> None:
+def test_a_refused_login_is_read_in_every_round_like_the_others(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, usage: Usage, found: program_quota.ProgramQuotaPoller) -> None:
         second, third = add(hub, "b"), add(hub, "c")
         await synced(env)
-        usage.answers["access-b"] = [httpx.Response(401)]
-        await found.tick(STATE, NOW)
-        items = {item["subscription_id"]: item for item in await quota_items(env)}
-        assert items[second]["unavailable"] is True
-        assert "windows" in items[third]
-        usage.asked.clear()
-        await found.tick(STATE, NOW + POLL_S)
-        assert usage.asked == ["access-c"]
-        await found.tick(STATE, NOW + UNAVAILABLE_S)
-        assert sorted(usage.asked) == ["access-b", "access-c", "access-c"]
+        usage.answers["access-b"] = [httpx.Response(401), httpx.Response(403, json={"error": {}}), httpx.Response(401)]
+        for turn in range(4):
+            await found.tick(STATE, NOW + turn * POLL_S)
+            await found.tick(STATE, NOW + turn * POLL_S + 30)
+        assert sorted(usage.asked) == 4 * ["access-b"] + 4 * ["access-c"]
+        items = await quota_items(env)
+        assert ["windows" in item for item in items if item["subscription_id"] == second] == [False, False, False, True]
+        assert ["windows" in item for item in items if item["subscription_id"] == third] == 4 * [True]
 
     run(store_dsn, body)
 

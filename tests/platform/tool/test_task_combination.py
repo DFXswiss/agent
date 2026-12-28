@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 
 from agent_platform import tasks, window
-from agent_platform.diagnose import REASONS, task_next
+from agent_platform.diagnose import ACCESS, CONNECT, OTHERS, REASONS, chosen_access, task_next
+from tests.platform.kind_cases import each_kind
 
 FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api"
 TASK = json.loads((FIXTURES / "task-get.response" / "valid" / "facts.json").read_text(encoding="utf-8"))
@@ -23,6 +24,18 @@ def test_the_combination_only_for_a_pinned_task() -> None:
     assert tasks.combination_of(TASK["task"]) == {}
     assert tasks.combination_of({**TASK["task"], "combination": PINNED}) == {"combination": PINNED}
     assert tasks.combination_of({**TASK["task"], "combination": None}) == {}
+
+
+@each_kind()
+def test_the_step_of_a_pinned_task_names_the_login_by_its_provider(subscription_kind: str) -> None:
+    """No step speaks of a first or second program."""
+    family, login = {
+        "claude_subscription": ("claude", "the Claude Code login"),
+        "openai_subscription": ("openai", "the login of a ChatGPT subscription"),
+    }[subscription_kind]
+    step = CONNECT[family, "subscription"]
+    assert login in step
+    assert "agent program" not in step
 
 
 def test_the_missing_part_only_while_the_hub_names_it() -> None:
@@ -72,3 +85,62 @@ def test_the_next_step_connects_the_pinned_access(family: str, kind: str, comman
     answer["task"] = {**row, "main_session_id": answer["sessions"][0]["session"]["session_id"]}
     answer["sessions"][0]["session"].update(state_reason=reason, combination_detail=detail)
     assert step in window.situation(answer)
+
+
+class _Owner:
+    """An account whose hub answers the settings `settings`; `asked` counts the reads."""
+
+    def __init__(self, settings: object) -> None:
+        self.user_id = TASK["task"]["owner_id"]
+        self.settings = settings
+        self.asked = 0
+
+    def me(self) -> dict[str, Any]:
+        self.asked += 1
+        return {"settings": self.settings}
+
+
+WITHOUT_ACCESS = {**TASK["task"], "state": "failed", "state_reason": "model_access_unavailable", "combination": None}
+LOGIN, KEY = "`agent-platform claude connect`", "`agent-platform credentials set-api-key`"
+
+
+@pytest.mark.parametrize(
+    ("preference", "commands", "by_itself"),
+    [
+        ("auto", {LOGIN, KEY}, True),
+        ("subscription", {LOGIN}, True),
+        ("api_key", {KEY}, True),
+        ("platform", set(), False),
+    ],
+)
+def test_the_next_step_without_a_pin_names_only_what_continues_the_task(
+    preference: str, commands: set[str], by_itself: bool
+) -> None:
+    """The owner's model access decides which login continues the task (`agent_hub.sessions.model_kinds`): no other one
+    is promised, and with DFX access alone none is - as the card of the web app says it (`askedAccess`)."""
+    owner: Any = _Owner({"model_access": preference})
+    step = task_next(WITHOUT_ACCESS, None, chosen_access(owner, WITHOUT_ACCESS))
+    assert step == ACCESS[preference]
+    assert {command for command in (LOGIN, KEY) if command in step} == commands
+    assert ("continues by itself" in step) is by_itself
+    assert ("write to the task" in step) is not by_itself
+    answer = copy.deepcopy(TASK)
+    answer["task"] = WITHOUT_ACCESS
+    assert step in window.situation(answer, preference)
+
+
+@pytest.mark.parametrize("settings", [None, {}, {"model_access": "<script>"}])
+def test_settings_the_hub_does_not_name_are_the_default(settings: object) -> None:
+    owner: Any = _Owner(settings)
+    assert chosen_access(owner, WITHOUT_ACCESS) == "auto"
+
+
+def test_the_settings_are_read_only_when_the_next_step_depends_on_them() -> None:
+    """Neither for a pinned task nor another failure, nor for a task of somebody else, whose choice the hub tells
+    nobody: that task waits for its owner."""
+    owner: Any = _Owner({"model_access": "subscription"})
+    others = {**WITHOUT_ACCESS, "owner_id": "018f0000-0000-7000-8000-00000000dead"}
+    rows = [{**WITHOUT_ACCESS, "combination": PINNED}, {**WITHOUT_ACCESS, "state_reason": "oom"}, TASK["task"], others]
+    assert [chosen_access(owner, row) for row in rows] == [None] * 4
+    assert owner.asked == 0
+    assert task_next(others, None, None) == OTHERS

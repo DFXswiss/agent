@@ -90,6 +90,8 @@ import psycopg.errors
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import notices
+from agent_hub.credentials.given import KINDS as ADDRESSED
+from agent_hub.credentials.given import NONE, Given
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, canonical, format_time, is_b64u, require_keys
 from agent_hub.crypto.errors import CryptoError, fail
@@ -451,10 +453,12 @@ def _insert(
     content: tuple[str, bytes, bytes],
     now: datetime,
     primary: bool,
+    address: tuple[int | None, str | None] = (None, None),
 ) -> UUID:
     """Store a new record (`size_exceeded` beyond `MAX_RECORDS` and, for a subscription, beyond the
     `MAX_SUBSCRIPTIONS` of its program, `program_full`; `409 id_conflict` for a used ID, and for a record of
-    `ORCHESTRATOR_KINDS` also for one of a deleted record, `written_before`)."""
+    `ORCHESTRATOR_KINDS` also for one of a deleted record, `written_before`). `address`: the epoch and the sealed
+    address of a subscription (`given.Given.checked`), without which the database refuses one (ADR-1892 section 6e)."""
     if kind in SUBSCRIPTION_KINDS:
         if held_subscriptions(connection, owner.id, kind) >= MAX_SUBSCRIPTIONS:
             raise program_full(kind)
@@ -471,7 +475,8 @@ def _insert(
         with connection.transaction():
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-                " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                " owner_kind, created_at, is_primary, address_epoch, address)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (
                     record_id,
                     owner.id,
@@ -483,6 +488,7 @@ def _insert(
                     owner.kind,
                     now,
                     primary,
+                    *address,
                 ),
             )
     except psycopg.errors.UniqueViolation:
@@ -493,27 +499,34 @@ def _insert(
 def _created_under(connection: Connection, kind: str, record_id: UUID, now: datetime) -> None:
     """A new subscription record ends every address stored under its ID (ADR-1892 section 6c): a caller names the ID of
     a new record, so a record created under the ID of a deleted one never shows that record's address
-    (`agent_hub.subscriptions.addresses.clear_for_login`, one statement, in the transaction of the insert)."""
+    (`agent_hub.subscriptions.addresses.clear`, one statement, in the transaction of the insert)."""
     from agent_hub.subscriptions import addresses  # noqa: PLC0415 - the subscriptions area imports this module
 
-    if kind in addresses.KINDS:
-        addresses.clear_for_login(connection, record_id, now)
+    if kind in ADDRESSED:
+        addresses.clear(connection, record_id, now)
 
 
 def _update(
-    connection: Connection, record_id: UUID, header: Mapping[str, Any], content: tuple[str, bytes, bytes], now: datetime
+    connection: Connection,
+    record_id: UUID,
+    header: Mapping[str, Any],
+    content: tuple[str, bytes, bytes],
+    now: datetime,
+    *,
+    address: tuple[int | None, str | None] = (None, None),
 ) -> None:
+    """Replace the stored version; a subscription keeps its stored address unless the write brings one (`address`)."""
     connection.execute(
-        "UPDATE hub.credential SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s, updated_at = %s"
-        " WHERE id = %s",
-        (header["version"], header["epoch"], *content, now, record_id),
+        "UPDATE hub.credential SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s, updated_at = %s,"
+        " address_epoch = coalesce(%s, address_epoch), address = coalesce(%s, address) WHERE id = %s",
+        (header["version"], header["epoch"], *content, now, *address, record_id),
     )
 
 
 def _audit(
     connection: Connection,
     action: str,
-    actor: Author,
+    actor: Author | None,
     now: datetime,
     *,
     target_kind: str,
@@ -521,7 +534,7 @@ def _audit(
     detail: Mapping[str, Any],
     org_id: UUID | None = None,
 ) -> None:
-    actor_kind, actor_id = actor.actor
+    actor_kind, actor_id = ("hub", None) if actor is None else actor.actor
     append_audit(
         connection,
         AuditRow(
@@ -531,7 +544,7 @@ def _audit(
             action=action,
             result="ok",
             org_id=org_id,
-            device_id=actor.device_id,
+            device_id=None if actor is None else actor.device_id,
             target_kind=target_kind,
             target_id=target_id,
             detail=dict(detail),
@@ -636,11 +649,13 @@ def put_record(
     root_key: bytes,
     bot_id: int | None = None,
     owner_kind: str = USER,
+    given: Given = NONE,
 ) -> Change:
     """Store a new version of the user's primary record of `kind` (module docstring); `bot_id` the plaintext bot ID of
     a `telegram_bot` record (required for it, refused for every other kind), mirrored in the same transaction. With
     `owner_kind` `org` the organization's primary record of a kind of `ORG_PRIMARY_KINDS`, sealed under the current
-    epoch of its credential key (`403 forbidden` for any other kind); the caller checked the writer (`writes_for`)."""
+    epoch of its credential key (`403 forbidden` for any other kind); the caller checked the writer (`writes_for`).
+    `given`: the sealed addresses a subscription comes with (`agent_hub.credentials.given`)."""
     if (bot_id is not None) != (kind == TELEGRAM_BOT):
         raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
     if not primary_kind(owner_kind, kind):
@@ -658,14 +673,17 @@ def put_record(
     if expected_version != current:
         raise HubError("version_conflict", detail={"expected": current})
     user = Owner(owner, owner_kind)
+    address = given.checked(kind, header["epoch"], new=stored is None)
     if stored is None:
-        record_id = _insert(connection, owner=user, kind=kind, header=header, content=content, now=now, primary=True)
+        record_id = _insert(
+            connection, owner=user, kind=kind, header=header, content=content, now=now, primary=True, address=address
+        )
         _created_under(connection, kind, record_id, now)
     elif str(stored.id) != header["id"]:
         raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
         record_id = stored.id
-        _update(connection, record_id, header, content, now)
+        _update(connection, record_id, header, content, now, address=address)
     if bot_id is not None and telegram.mirror(connection, record_id, owner, bot_id, now):
         detail = telegram.audit_detail(connection, owner)  # the state went back to `unchecked`
         _audit(connection, "telegram.status", author, now, target_kind="user", target_id=str(owner), detail=detail)
@@ -875,6 +893,8 @@ def put_identity(
     login: bool = True,
     org_subscriptions: bool = False,
     create: bool = True,
+    given: Given = NONE,
+    expected_sig: bytes | None = None,
 ) -> Change:
     """Store a version of the owner's record `record_id` of `kind` (module docstring): the checks of `put_record`, with
     the record addressed by its ID (a record of another owner or kind under the ID is `409 id_conflict`). A user's
@@ -894,7 +914,8 @@ def put_identity(
     `/owner`). A subscription of the second program is written by the same rules, a person's and an organization's
     (owner order of 2026-12-27). `create` False: only a stored record is written, a missing one is `403 forbidden` -
     judged under the owner's lock, so no deletion between the caller's check and the write creates a record the caller
-    may not create."""
+    may not create. `given`: the sealed addresses a subscription comes with (`agent_hub.credentials.given`).
+    `expected_sig`: the signature of the stored record the caller opened, compared like `expected_version`."""
     lock_owner(connection, owner.id, owner.kind)
     _check_key(owner, kind, key, org_subscriptions=org_subscriptions)
     epoch = key.epoch if key is not None else cred_epoch(connection, str(owner.id))
@@ -916,19 +937,30 @@ def put_identity(
     if row is None and not create:
         raise HubError("forbidden")
     current = 0 if row is None else row[2]
-    if expected_version != current:
+    other = expected_sig is not None and row is not None and bytes(row[5]) != expected_sig
+    if expected_version != current or other:
         raise HubError("version_conflict", detail={"expected": current})
+    address = given.checked(kind, header["epoch"], new=row is None)
     recipients: frozenset[str] = frozenset()
     if key is not None:
         recipients = _new_org_epoch(connection, owner.id, key, author=author, now=now, root_key=root_key)
     if row is None:
         primary = login and _new_primary(connection, owner, kind)
-        _insert(connection, owner=owner, kind=kind, header=header, content=content, now=now, primary=primary)
+        _insert(
+            connection,
+            owner=owner,
+            kind=kind,
+            header=header,
+            content=content,
+            now=now,
+            primary=primary,
+            address=address,
+        )
         _created_under(connection, kind, record_id, now)
     else:
         if not login and _is_primary(connection, record_id):
             raise HubError("request_invalid", detail={"pointers": ["/login"]})
-        _update(connection, record_id, header, content, now)
+        _update(connection, record_id, header, content, now, address=address)
     if kind == GITHUB:
         _store_app(connection, record_id, app, author=author, now=now)
     version = cast(int, header["version"])
@@ -941,10 +973,11 @@ def delete_identity(
     connection: Connection,
     identity: Identity,
     *,
-    actor: Author,
+    actor: Author | None,
     now: datetime,
     root_key: bytes,
     wg: UUID | None = None,
+    opened: tuple[int, bytes] | None = None,
 ) -> Change:
     """Hard-delete a record of a kind in `MULTI_KINDS`, an organization's or a person's own, the primary one of the
     second program included (PR-3381); what names it goes with it (foreign keys: defaults, readings, mirrors), no other
@@ -952,8 +985,17 @@ def delete_identity(
     the deletion for the owner `identity` names, read before this owner's lock: the record goes only while it still has
     that owner, else `404 not_found` - a transfer that moved it to another owner meanwhile
     (`subscriptions.orgowned.put_item`, which holds the owners' locks) is never undone by a deletion authorized for the
-    former one."""
+    former one. `opened`, the version and the signature of the record the caller opened, removes exactly that one: a
+    newer version, and one created again under the ID, is `409 version_conflict` with the stored version (`expected`).
+    Without `actor` the hub removes it itself (`agent_hub.subscriptions.unfinished`)."""
     lock_owner(connection, identity.owner.id, identity.owner.kind)
+    if opened is not None:
+        stored = connection.execute(
+            "SELECT version, sig FROM hub.credential WHERE id = %s AND owner_id = %s AND owner_kind = %s FOR UPDATE",
+            (identity.id, identity.owner.id, identity.owner.kind),
+        ).fetchone()
+        if stored is not None and (stored[0], bytes(stored[1])) != opened:
+            raise HubError("version_conflict", detail={"expected": stored[0]})
     row = connection.execute(
         "DELETE FROM hub.credential WHERE id = %s AND owner_id = %s AND owner_kind = %s RETURNING version",
         (identity.id, identity.owner.id, identity.owner.kind),

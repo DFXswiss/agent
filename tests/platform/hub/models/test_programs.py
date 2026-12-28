@@ -14,6 +14,8 @@ and how it reaches the runner and the guest.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -23,6 +25,7 @@ from agent_guest.gateway_credentials import parse_credential
 from agent_guest.relay_grant import Grant, credential_body
 from agent_hub.agents import combinations, programs, relay
 from agent_hub.agents.combinations import ALLOWED, CLAUDE_CODE, PROGRAM_FAMILIES, PROGRAMS, Combination
+from agent_hub.config import CatalogInvalid, parse_model_catalog
 from agent_hub.errors import HubError
 from agent_hub.models import allowed
 from agent_hub.operations import register
@@ -33,7 +36,9 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import CATALOG, T0, _decide, _settings
 from tests.platform.hub.models.test_pinned import (
     CODEX_KEY,
+    CODEX_LOGIN,
     _desk,
+    _obeying,
     _order,
     _platform,
     _pooled,
@@ -44,6 +49,9 @@ from tests.platform.hub.models.test_pinned import (
 
 GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
 FIRST_MODEL = CATALOG["access"]["api_key"]["allowed"][0]
+PARSED = parse_model_catalog(CATALOG)
+RELEASED_CATALOG = Path(__file__).resolve().parents[4] / "contracts" / "model-catalog.example.json"
+"""The catalog the release ships as the hub's (`docs/platform/runbooks/model-removal.md`)."""
 
 
 def test_one_table_per_family_and_per_program() -> None:
@@ -80,7 +88,60 @@ def test_every_named_family_default_is_on_the_familys_list() -> None:
     assert set(programs.FAMILY_DEFAULTS) == set(programs.FAMILY_MODELS)
     for family, default in programs.FAMILY_DEFAULTS.items():
         assert default is None or programs.allows(family, default)
-    assert programs.FAMILY_DEFAULTS["openai"] == "gpt-5.2-codex"  # the second program never runs its own default
+    assert programs.FAMILY_DEFAULTS["openai"] == "gpt-6.2-sol"  # the second program never runs its own default
+
+
+def test_every_family_default_runs_on_every_access_kind_of_its_family() -> None:
+    """The one rule of a default for both programs (ADR-1027 amendment of 2026-12-28): the first program's defaults
+    must be allowed for both of its kinds (`agent_hub.config._first_program_defaults`), and so must a further family's
+    named default - a default one of its kinds refuses is the bug of 2026-12-28, in which every session of the second
+    program on a subscription login was bound to a model that login cannot run and failed at its start."""
+    for family in programs.FAMILY_MODELS:
+        kinds = frozenset(row.kind for row in ALLOWED if row.family == family)
+        assert kinds, family
+        assert programs.default_runs_everywhere(family, kinds), family
+        default = programs.FAMILY_DEFAULTS[family]
+        for row in (row for row in ALLOWED if row.family == family):
+            assert combinations.model_allowed(PARSED, row, default), (row, default)
+
+
+def test_a_default_one_access_kind_refuses_fails_the_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The check above fails for the former default, which the provider refuses on a subscription login - and the hub
+    refuses to start with it, as with a first-program default its catalog does not allow on both kinds."""
+    released = json.loads(RELEASED_CATALOG.read_text(encoding="utf-8"))
+    parse_model_catalog(released)  # the defaults of both programs keep the rule
+    # the first program's platform default, which the release ships as the hub's catalog
+    assert released["first_program_defaults"]["opus"] == "claude-opus-5-6"
+    first = json.loads(json.dumps(released))
+    first["access"]["subscription"]["allowed"].remove("claude-opus-5-6")
+    with pytest.raises(CatalogInvalid, match=r"first_program_defaults\.opus"):
+        parse_model_catalog(first)
+    monkeypatch.setitem(programs.FAMILY_DEFAULTS, "openai", "gpt-5.2-codex")
+    assert not programs.default_runs_everywhere("openai", frozenset({"subscription", "api_key"}))
+    assert programs.default_runs_everywhere("openai", frozenset({"api_key"}))
+    with pytest.raises(CatalogInvalid, match="the default of the family openai"):
+        parse_model_catalog(released)
+
+
+def test_a_model_an_access_kind_refuses_is_no_model_of_that_kind() -> None:
+    """`gpt-5.2-codex` runs on an API key only: a subscription task may not name it, no session on a subscription is
+    bound to it, and the allow-list of such a session leaves it out - as a catalog model outside a kind's `allowed`
+    list for the first program. `gpt-6.3-astra` stays a model of both kinds."""
+    login = Combination("codex-app-server", "openai", "subscription")
+    key = Combination("codex-app-server", "openai", "api_key")
+    assert not combinations.model_allowed(PARSED, login, "gpt-5.2-codex")
+    assert combinations.model_allowed(PARSED, key, "gpt-5.2-codex")
+    for model in ("gpt-6.2-sol", "gpt-6.3-astra"):
+        assert combinations.model_allowed(PARSED, login, model)
+        assert combinations.model_allowed(PARSED, key, model)
+    assert programs.session_model("openai", "gpt-5.2-codex", kind="subscription") == "gpt-6.2-sol"
+    assert programs.session_model("openai", "gpt-5.2-codex", "gpt-6.3-astra", kind="subscription") == "gpt-6.3-astra"
+    assert programs.session_model("openai", "gpt-5.2-codex", kind="api_key") == "gpt-5.2-codex"
+    on_login = programs.state_entry("codex-app-server", "openai", "gpt-5.2-codex", kind="subscription")
+    assert on_login["model_id"] == "gpt-6.2-sol"
+    assert [item["model_id"] for item in on_login["models_allowed"]] == ["gpt-6.2-sol", "gpt-6.3-astra"]
+    on_key = programs.state_entry("codex-app-server", "openai", None, kind="api_key")
+    assert [item["model_id"] for item in on_key["models_allowed"]] == ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-5.2-codex"]
 
 
 def test_the_state_entry_names_a_model_of_the_family_or_its_default() -> None:
@@ -89,10 +150,10 @@ def test_the_state_entry_names_a_model_of_the_family_or_its_default() -> None:
     assert programs.state_entry("antigravity-cli", "google", "gpt-5.2-codex")["model_id"] is None
     assert programs.state_entry("antigravity-cli", "google", None)["model_id"] is None
     # the second program: a task without a model, or with another family's, runs the family's named default
-    assert programs.state_entry("codex-app-server", "openai", None)["model_id"] == "gpt-5.2-codex"
-    assert programs.state_entry("codex-app-server", "openai", "gemini-4-neon-high")["model_id"] == "gpt-5.2-codex"
+    assert programs.state_entry("codex-app-server", "openai", None)["model_id"] == "gpt-6.2-sol"
+    assert programs.state_entry("codex-app-server", "openai", "gemini-4-neon-high")["model_id"] == "gpt-6.2-sol"
     assert programs.state_entry("codex-app-server", "openai", "gpt-5.2-codex")["model_id"] == "gpt-5.2-codex"
-    assert programs.session_model("openai", None) == "gpt-5.2-codex"
+    assert programs.session_model("openai", None) == "gpt-6.2-sol"
     assert programs.session_model("google", None) is None
     assert programs.session_model("no-such-family", None) is None
     # of several named models the first one of the family's list: the request, the setting for subagents, the task
@@ -136,9 +197,9 @@ def test_the_chain_from_the_hub_to_the_guest_carries_the_hubs_model_list_and_too
         keys.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", model, task)
     # the hub
     [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
-    assert entry["program"] == programs.state_entry(program, family, model)
+    assert entry["program"] == programs.state_entry(program, family, model, kind="api_key")
     runs = programs.session_model(family, model)  # the family's named default for a task without a model
-    assert runs == (model if model is not None or family == "google" else "gpt-5.2-codex")
+    assert runs == (model if model is not None or family == "google" else "gpt-6.2-sol")
     assert entry["model_id_pref"] == runs  # never the owner's default of the first program
     assert entry.get("model_required", False) is (runs is not None)
     assert entry["access"]["kind"] == "api_key"
@@ -161,6 +222,29 @@ def test_the_chain_from_the_hub_to_the_guest_carries_the_hubs_model_list_and_too
     assert policy.context_window(FIRST_MODEL) is None
     other = "gpt-5.2-codex" if family == "google" else "gemini-4-neon-high"
     assert policy.context_window(other) is None
+
+
+def test_a_main_session_of_the_second_program_on_a_subscription_runs_the_default_its_login_runs(keys: Keys) -> None:
+    """The start of the bug of 2026-12-28: a main session of the second program on the owner's subscription login,
+    whose task names no model, is bound to the family's default, which every kind runs - also while its task names the
+    model the login refuses. The hub's device state names it with a list without the refused model, and the runner
+    starts the session on exactly that model."""
+    desk = _desk(keys)
+    _obeying(keys, combinations.RUNTIME_FEATURES["codex-app-server"])
+    assert _put(keys, CODEX_LOGIN).status_code == 200
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    task, session = desk.started()
+    assert _order(keys, session)[:2] == ("subscription", "own")  # the choice: the owner's own login
+    for named in (None, "gpt-5.2-codex"):
+        keys.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", named, task)
+        [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
+        assert entry["program"]["model_id"] == "gpt-6.2-sol", named
+        assert (entry["model_id_pref"], entry["model_required"]) == ("gpt-6.2-sol", True)
+        assert [item["model_id"] for item in entry["program"]["models_allowed"]] == ["gpt-6.2-sol", "gpt-6.3-astra"]
+        # the binding: the runner starts the session on the hub's model, on the ordered access
+        found = runner_desired.parse(entry)
+        choice = ordered._served(SimpleNamespace(catalog=None), found, orders.parse(entry["access"]))
+        assert (choice.access, choice.model_id) == ("subscription", "gpt-6.2-sol")
 
 
 def _limited(keys: Keys, monkeypatch: pytest.MonkeyPatch, combination: dict[str, str] = GOOGLE_KEY) -> tuple[str, str]:

@@ -3,7 +3,7 @@
 // volume projects, because `measure` (`budget.ts`) calls `calmCheck` for every id that starts with `route:`:
 //
 // - C2 height: `document.documentElement.scrollHeight` at most 1385 px (desktop) and 2532 px (phone), not checked for
-//   the landing pages of `C2_ACCEPTED`;
+//   the landing pages of `C2_ACCEPTED` at the sizes it accepts them (both, or the one it names);
 // - C3 rows, for every landing page without exception (the owner's decision of 2026-12-18 on release #1560): no list
 //   inside `main` with more than 10 rendered, visible direct items (`ul`, `ol`, `tbody`, `[role=list]`,
 //   `[role=rowgroup]`, `[data-calm-list]`; the rows of the shared `WindowedList` count by `data-shown`), and no more
@@ -25,7 +25,7 @@
 //   with an ellipsis is a visible cut, not a hidden one, and does not count;
 // - C7 no milliseconds, C8 no raw state word as the whole text of an element, C9 no UUID (full or shortened) in the
 //   visible text of `main` (a collapsed disclosure and `title` attributes are not visible text), except the one full
-//   UUID of a sentence of `C9_ACCEPTED`.
+//   UUID that is the whole text of a place of `C9_ACCEPTED`.
 //
 // A full-list sub-page (C4: the page a person opens on purpose with "show all n") is no landing page: it may be long
 // and list more than 10 items. The guard knows it from the page itself, never from a list of routes: the building
@@ -37,8 +37,8 @@
 // Like `layout-checks.ts`, each check returns readable problems instead of failing, so one run lists every problem of
 // every route. The figures of each view go to `test-results/.volume/calm.jsonl`; the allow-list and the verdict over a
 // run are in `calm-allow.ts`.
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import { WEB_DIR } from '../fixtures/env.ts';
 import { horizontalOverflow, settled } from '../helpers/layout-checks.ts';
@@ -72,8 +72,10 @@ export const CALM: Readonly<
 /** The landing pages that may be taller than C2 allows, each with the decision that accepts it; every other criterion
  *  still applies to them. A key is the view id the volume spec measures: a registered route, or a registered route
  *  with the feature switch it is measured under (`route:/o/:org (start_net_free)`), so the exception reaches exactly
- *  the page its decision names. */
-export const C2_ACCEPTED: Readonly<Record<string, string>> = {
+ *  the page its decision names. A decision as text holds at both sizes; one that accepts a single size names it
+ *  (`{ reason, only: 'desktop' }`), and C2 still holds at the other. */
+export type C2Acceptance = string | { readonly reason: string; readonly only: CalmSize };
+export const C2_ACCEPTED: Readonly<Record<string, C2Acceptance>> = {
   'route:/subscriptions': 'ADR-796 section 8 point 6: the two charts stand one below the other in the full width',
   // the hubs of the volume suite have `pulls_one_page` on: every view of the pull requests on one page, each of
   // its lists with at most ten entries (C3 applies to it)
@@ -94,13 +96,44 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   // same two charts, and for a platform admin the GitHub quota below them
   'route:/o/:org':
     'ADR-1189 section 11: the start page shows the two charts of the subscriptions and the GitHub quota open, one below the other in the full width',
+  // the two charts of the platform open at load (ADR-3035 point 4, the owner's order of 2026-12-26), since #3758 one
+  // below the other: the second chart's card (162 px) on the 1 340 px of `tr-8fd0cb603556`; the phone keeps C2
+  'route:/platform/fleet': {
+    reason:
+      'ADR-3757 point 9: the two charts of the platform stand one below the other in the full width, about 1 502 px on the desktop',
+    only: 'desktop',
+  },
+  // the course per bucket and the models, since #3758 one below the other: 1 302 px before, 1 584 px after on the
+  // desktop in the measuring rig of #3758; the phone keeps C2. Closing the course card by default is the one means that
+  // would keep C2 (one row per list instead of three, `OVERVIEW_ROWS`, would save only about 170 px). It is not taken:
+  // the course is the page's only chart, open as the chart card of the prototype's page "Costs" (the DFX Work design,
+  // 06-web.md section 12.3a), and ADR-3757 point 9 puts the rule before C2
+  'route:/o/:org/costs': {
+    reason:
+      'ADR-3757 point 9: the course of the costs stands in the full width with the models below it, about 1 584 px on the desktop',
+    only: 'desktop',
+  },
 };
-/** The sentences that may show one full UUID (C9), each with the decision that accepts it; a key is the start of their
- *  message keys in the catalogs. The exception reaches the whole sentence only (`acceptedSentence`), on every page and
- *  in every element alike: a UUID alone, a shortened one, a second one or one in another text stays a finding. */
+
+/** Whether C2 is accepted for the view `id` at `size` (`C2_ACCEPTED`). */
+export function c2Accepted(id: string, size: CalmSize): boolean {
+  if (!Object.hasOwn(C2_ACCEPTED, id)) return false;
+  const acceptance = C2_ACCEPTED[id]!;
+  return typeof acceptance === 'string' || acceptance.only === size;
+}
+/** Why the title of a subscription may be an ID (C9). */
+const NAMELESS =
+  'ADR-1892 section 6c: a subscription whose address does not open in this browser is named by its record ID';
+/** The places that may show one full UUID (C9), each with the decision that accepts it; a key is the test id of the
+ *  element that shows it. The exception reaches a place only while the UUID is its whole text: a shortened one, a second
+ *  one or one within another text stays a finding, and so does a UUID anywhere else. */
 export const C9_ACCEPTED: Readonly<Record<string, string>> = {
-  'subscriptions.address.missing.':
-    'ADR-1892 section 6c: a subscription without an address is told apart by its ID, which its repair names as well',
+  'subscriptions.account.title': NAMELESS,
+  'subcard.title': NAMELESS,
+  'orgsubs.row.name': NAMELESS,
+  'subusage.row.link': NAMELESS,
+  'subusage.detail.title': NAMELESS,
+  'value.subscription.name.text': NAMELESS,
 };
 /** The most rows a list of a landing page shows (C3). */
 export const MAX_ROWS = 10;
@@ -353,28 +386,13 @@ function read(input: {
   };
 }
 
-/** The sentences of `C9_ACCEPTED` as the catalogs hold them, in both languages, each as the pattern of the whole text:
- *  a full UUID in the place of `{id}`, their only value. */
-const ACCEPTED_SENTENCES: readonly RegExp[] = Object.keys(C9_ACCEPTED).flatMap((start) => {
-  const area = start.split('.')[0]!;
-  return ['en', 'de'].flatMap((locale) => {
-    const file = join(WEB_DIR, 'src/core/i18n/lazy', `${area}.${locale}.json`);
-    return Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>)
-      .filter(([key]) => `${area}.${key}`.startsWith(start))
-      .map(([, sentence]) => {
-        const parts = sentence.split('{id}').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-        return new RegExp(`^${parts.join(FULL_UUID)}$`);
-      });
-  });
-});
+/** Whether the place `where` is one of `C9_ACCEPTED` and shows a full UUID and nothing else. */
+const accepted = ({ text, where }: IdText): boolean =>
+  Object.hasOwn(C9_ACCEPTED, where) && new RegExp(`^${FULL_UUID}$`).test(text);
 
-/** Whether `text` is one of the sentences of `C9_ACCEPTED` and nothing else, with its one full UUID as the only one. */
-const acceptedSentence = (text: string): boolean =>
-  text.match(new RegExp(ANY_UUID, 'g'))?.length === 1 && ACCEPTED_SENTENCES.some((sentence) => sentence.test(text));
-
-/** The findings of C9: every text with a UUID but the accepted sentences, at most `SAMPLES` by name. */
+/** The findings of C9: every text with a UUID but the accepted places, at most `SAMPLES` by name. */
 function uuidProblems(texts: readonly IdText[]): string[] {
-  const found = texts.filter(({ text }) => !acceptedSentence(text)).map(({ id, where }) => `"${id}" (${where})`);
+  const found = texts.filter((item) => !accepted(item)).map(({ id, where }) => `"${id}" (${where})`);
   const more = found.length - SAMPLES;
   return [...found.slice(0, SAMPLES), ...(more > 0 ? [`… ${more} more`] : [])].map((item) => `C9 UUID ${item}`);
 }
@@ -410,12 +428,12 @@ export function askedProblems(raw: Pick<Raw, 'asked'>, id: string, open: readonl
 }
 
 /** The readable problems of what a page showed at `size` (`sideways`: the document's `horizontalOverflow`): C2, C3,
- *  C12, C7, C8 and C9 of a landing page (C2 not for the view `id` of `C2_ACCEPTED`); a full-list sub-page (C4) may be
+ *  C12, C7, C8 and C9 of a landing page (C2 not for the view `id` at a size `C2_ACCEPTED` accepts); a full-list sub-page (C4) may be
  *  long and list every item, so only C12, C7, C8 and C9 of it. Lists in dialogs and "more" controls of both. */
 export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[] | null, id = ''): string[] {
   const { width, height, max } = CALM[size];
   return [
-    ...(!raw.fullList && !(id in C2_ACCEPTED) && raw.height > max
+    ...(!raw.fullList && !c2Accepted(id, size) && raw.height > max
       ? [`C2 height ${raw.height} px > ${max} at ${width} × ${height}`]
       : []),
     ...(raw.fullList ? [] : raw.long.map((item) => `C3 list ${item} > ${MAX_ROWS}`)),

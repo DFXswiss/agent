@@ -13,6 +13,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.subscriptions import store
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter, window
 
 
@@ -28,6 +29,7 @@ def _further(meter: Meter, owner: Actor) -> str:
         meter.hub.clock(),
         meter.hub.clock(),
     )
+    seen(meter.hub)
     return record
 
 
@@ -50,9 +52,12 @@ def test_the_device_state_announces_the_subscriptions_api(meter: Meter) -> None:
         "family_elected": True,  # the readings of the second program are taken from whatever device is elected
         "shared": [],
         "duplicates": [],
+        "outcomes": True,  # ADR-1892 section 6d: the hub takes failures and the addresses, for both programs
+        "addresses": True,  # ADR-1892 section 6e: no subscription without its address
         "usage_unknown": True,  # `usage.subscription_unknown` (ADR-103 section 1)
         "primary_renewal": True,  # the renewal of a person's own first-program login, whatever the switches
         "quota_version": True,  # `quota.record_version` beside `account_ref`, whatever the switches
+        "renewal_claims": True,  # the hub gives the claims of the renewals (`agent_hub.credentials.claims`)
         "admin_private": True,  # ADR-1907: the switch `admin_private_accesses` is on in the tests' feature file
     }
 
@@ -86,8 +91,8 @@ def test_a_reading_of_a_further_subscription_is_kept_per_record(meter: Meter) ->
     }
     # the owner's own windows and limit are untouched
     assert meter.rows("SELECT count(*) FROM hub.quota_snapshot WHERE owner_id = %s", writer.id) == [(0,)]
-    primary = [key for key, value in readings.items() if key not in (first, second)]
-    assert [readings[key] for key in primary] == [None]
+    # the owner's own record has the outcome of `Meter.subscribe`, a failure: listed without a reading (section 6d)
+    assert {record for record, found in readings.items() if found is not None} == {first, second}
     # an older report than the stored one changes nothing; a newer one replaces it
     assert _reading(meter, writer, first, window("seven_day", 99), fetched=meter.time(-20)) == ("ok", None)
     assert _listed(writer)[first]["windows"] == [window("seven_day", 12.5)]  # type: ignore[index]
@@ -121,7 +126,8 @@ def test_the_primary_reading_comes_from_the_owners_windows(meter: Meter) -> None
     writer = meter.scene.writer
     meter.subscribe(writer)
     primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
-    assert _listed(writer) == {primary: None}
+    meter.execute("DELETE FROM hub.subscription_failure")
+    assert _listed(writer) == {}  # listed with its first outcome only (ADR-1892 section 6d)
     windows = (window("seven_day", 40), window("five_hour", 90))
     first, second = meter.time(-3), meter.time(-2)
     assert meter.quota(writer.id, *windows, fetched=first) == ("ok", None)
@@ -176,7 +182,9 @@ def test_every_subscription_names_its_state_by_the_rule_of_the_org_summary(meter
     primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
     used_up, free, unread = _further(meter, writer), _further(meter, writer), _further(meter, writer)
     soon, later = meter.hub.clock() + timedelta(hours=1), meter.hub.clock() + timedelta(days=2)
-    assert _states(writer)[used_up] is None  # no reading, no state
+    failed = {"owner_id": writer.id, "subscription_id": used_up, "failure": "unreachable"}
+    assert meter.status("quota", {**failed, "fetched_at": meter.time(-30)}, meter.low) == ("ok", None)
+    assert _states(writer) == dict.fromkeys((primary, used_up, free, unread))  # a failure is no reading: no state
     # 5 hours used up, the week nearly free: exhausted until the 5 hours reset
     five = window("five_hour", 100, format_time(soon))
     assert _reading(meter, writer, used_up, five, window("seven_day", 13, format_time(later))) == ("ok", None)
@@ -192,7 +200,7 @@ def test_every_subscription_names_its_state_by_the_rule_of_the_org_summary(meter
     states = _states(writer)
     assert states[used_up] == {"usable": False, "binding": "five_hour", "release": format_time(soon)}
     assert states[free] == {"usable": True, "binding": "seven_day", "release": None}
-    assert states[unread] == {"usable": True, "binding": None, "release": None}
+    assert states[unread] == {"usable": False, "binding": None, "release": None}  # refused (ADR-1892 section 6f)
     assert states[primary] == {"usable": False, "binding": "seven_day", "release": format_time(later)}
 
 
@@ -210,7 +218,9 @@ def test_every_subscription_names_its_state_for_using_fable_only(meter: Meter) -
     primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
     fable_up, free = _further(meter, writer), _further(meter, writer)
     soon, later = meter.hub.clock() + timedelta(hours=1), meter.hub.clock() + timedelta(days=2)
-    assert _fable_states(writer)[fable_up] is None  # no reading, no state
+    failed = {"owner_id": writer.id, "subscription_id": fable_up, "failure": "unreachable"}
+    assert meter.status("quota", {**failed, "fetched_at": meter.time(-30)}, meter.low) == ("ok", None)
+    assert _fable_states(writer) == dict.fromkeys((primary, fable_up, free))  # a failure is no reading: no state
     fable = window("weekly:Fable", 100, format_time(later))
     five = window("five_hour", 20, format_time(soon))
     assert _reading(meter, writer, fable_up, five, window("seven_day", 40, format_time(later)), fable) == ("ok", None)

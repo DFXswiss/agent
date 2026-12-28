@@ -54,6 +54,13 @@ shows "Login successful." and exits 0. Variant ``no-profile`` asks for the scope
 ``other-account`` stores `OTHER_ACCOUNT` as the account's address instead of the one that signed in. Without
 ``CLAUDE_CONFIG_DIR`` nothing is stored.
 
+``login --device-auth`` is the second program's device-code login (openai/codex tag ``rust-v0.166.0``,
+``codex-rs/login/src/device_code_auth.rs``): it gets a one-time code from the auth-page double, prints the address of
+the code's page and the code (`DEVICE_LINK`, `DEVICE_CODE`), asks every ``--prompt-delay`` seconds (at most
+`DEVICE_POLL`) whether the login was confirmed, stores it in ``$CODEX_HOME/auth.json`` and ends by itself with exit 0;
+an error answer or no confirmation within ``--code-timeout`` ends it with exit 1 and nothing stored. Nothing is typed
+into it. Variants ``no-url`` and ``other-account`` as below.
+
 Variants (``--variant``): ``ok`` (default); ``no-url`` never opens a browser nor shows a URL and gives up after
 ``--code-timeout`` seconds; ``timeout`` shows the URL and the input field but ignores every input and fails after
 ``--code-timeout``. The layout follows the terminal's width (``--columns`` overrides it): longer rows, the URL and the
@@ -119,6 +126,10 @@ own reason after the prefix (`ExchangeFailed.reason`), never a text of the endpo
 it as a refused code."""
 REFUSED_GRANT = "invalid_grant"
 """The token endpoint's error for a code it refuses (the auth-page double answers it with 400, as OAuth does)."""
+DEVICE_LINK = "1. Open this link in your browser and sign in to your account"
+DEVICE_CODE = "2. Enter this one-time code (expires in 15 minutes)"
+DEVICE_POLL = 0.2
+"""Seconds between two questions of the device-code login (the real program waits longer)."""
 KEYCHAIN_PROBE = ("find-generic-password", "-s", "Claude Code-credentials-double", "-w")
 KEYCHAIN_USABLE = (0, 44)
 """Lookup results that allow the write attempt: found, not found."""
@@ -334,7 +345,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m agent_doubles.login_cli", description="Login-CLI double (mimics claude setup-token)"
     )
-    parser.add_argument("command", nargs="*", default=["setup-token"], help="setup-token | auth login")
+    parser.add_argument("command", nargs="*", default=["setup-token"], help="setup-token | auth login | login")
+    parser.add_argument("--device-auth", action="store_true", help="login: the second program's device-code login")
     parser.add_argument("--claudeai", action="store_true", help="auth login: the Claude subscription (the default)")
     parser.add_argument("--email", help="auth login: the address filled in on the login page")
     parser.add_argument("--auth-url", required=True, help="base URL of the auth-page double")
@@ -480,8 +492,10 @@ def main(
     env = os.environ if environ is None else environ
     try:
         args = build_parser().parse_args(argv)
-        if args.command not in (["setup-token"], ["auth", "login"]):
-            raise ValueError("command must be setup-token or auth login")
+        if args.command not in (["setup-token"], ["auth", "login"], ["login"]) or args.device_auth != (
+            args.command == ["login"]
+        ):
+            raise ValueError("command must be setup-token, auth login or login --device-auth")
         auth_url = _valid_auth_url(args.auth_url)
         context = ssl.create_default_context(cafile=str(args.ca_file)) if args.ca_file is not None else None
     except SystemExit as exc:
@@ -489,6 +503,8 @@ def main(
     except (ValueError, OSError, ssl.SSLError) as exc:
         print(f"login double: {exc}", file=sys.stderr)
         return EXIT_USAGE
+    if args.device_auth:
+        return device_login(args, auth_url, context, stream, env=env, urlopen=urlopen, clock=clock, sleep=sleep)
     args.stdin_fd = stdin_fd
     config_dir = env.get("CLAUDE_CONFIG_DIR")
     if config_dir:
@@ -515,6 +531,69 @@ def main(
     painter.show(rows)
     sleep(SUCCESS_EXIT)
     painter.emit("\x1b[?25h")
+    return EXIT_OK
+
+
+def _device_request(
+    auth_url: str, path: str, body: Mapping[str, str], context: ssl.SSLContext | None, urlopen: Callable[..., Any]
+) -> dict[str, Any] | None:
+    """The answer of a device-code route, None while the login is not confirmed (403)."""
+    request = urllib.request.Request(
+        auth_url + path, data=json.dumps(body).encode(), headers={"content-type": "application/json"}, method="POST"
+    )
+    try:
+        with urlopen(request, timeout=30, context=context) as response:
+            return dict(json.loads(response.read()))
+    except urllib.error.HTTPError as error:
+        if error.code == 403:
+            return None
+        raise
+
+
+def device_login(
+    args: argparse.Namespace,
+    auth_url: str,
+    context: ssl.SSLContext | None,
+    stream: TextIO,
+    *,
+    env: Mapping[str, str],
+    urlopen: Callable[..., Any],
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> int:
+    """``login --device-auth`` (module docstring); the exit code."""
+
+    def show(text: str) -> None:
+        stream.write(text)
+        stream.flush()
+
+    show("\nWelcome to Codex (login double)\n\nFollow these steps to sign in using device code authorization:\n\n")
+    end = clock() + args.code_timeout
+    try:
+        if args.variant == "no-url":
+            sleep(args.code_timeout)
+            return EXIT_FAILED
+        started = _device_request(auth_url, codes.DEVICE_START_PATH, {}, context, urlopen) or {}
+        show(f"{DEVICE_LINK}\n   {auth_url}{codes.DEVICE_PATH}\n\n{DEVICE_CODE}\n   {started['user_code']}\n\n")
+        asked = {"device_id": str(started["device_id"])}
+        while (answer := _device_request(auth_url, codes.DEVICE_TOKEN_PATH, asked, context, urlopen)) is None:
+            if clock() >= end:
+                show("Error: device auth timed out\n")
+                return EXIT_FAILED
+            sleep(min(args.prompt_delay, DEVICE_POLL))
+    except (OSError, ValueError, KeyError) as error:
+        show(f"Error: device auth failed ({type(error).__name__})\n")
+        return EXIT_FAILED
+    if args.variant == "other-account":
+        answer["access_token"] = codes.device_token(args.seed, 0, OTHER_ACCOUNT)
+    home = env.get("CODEX_HOME")
+    if home:
+        tokens = {name: answer.get(name) for name in ("access_token", "refresh_token", "account_id")}
+        stored = {"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "tokens": {"id_token": "", **tokens}}
+        target = Path(home) / "auth.json"
+        target.write_text(json.dumps(stored), encoding="utf-8")
+        target.chmod(0o600)
+    show("Successfully logged in\n")
     return EXIT_OK
 
 

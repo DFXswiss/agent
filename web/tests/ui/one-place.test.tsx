@@ -283,6 +283,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   // the one place of the task's review verdict, the actions, the migration check and the responsible person
   GlanceWaiting: 'src/ui/screens/task/TaskScreen.tsx',
   PullCard: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
+  // one subscription as a row (`subscriptions/SubscriptionRows.tsx`): in the one list of the subscriptions only
+  // (ADR-796 section 13), rendered by the row of that list, which also holds the subscriptions without figures
+  ListRow: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
 };
 
 /** Figures that are no component of their own, by the name of their label and test id, with the one module that shows
@@ -298,9 +301,6 @@ const ROWS: Readonly<Record<string, string>> = {
   MonitorRow: 'src/ui/screens/monitors/MonitorsScreen.tsx',
   // every responsible person of the old pull requests of a workgroup (PR-STALE-BY-PERSON), one row each
   StalePersonRow: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
-  // one subscription as a row (`subscriptions/SubscriptionRows.tsx`): in the one list of the subscriptions only
-  // (ADR-796 section 13)
-  ListRow: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -608,12 +608,13 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       "an operation as an event of the conversation at its time, and in the task's register of operations with its " +
       'list page and its detail dialog',
   },
-  // the memory and CPU timeline of one ended job (JOB-TIMELINE, `screens/monitoring/JobMemory.tsx`)
+  // the memory and CPU timeline of one ended job (JOB-TIMELINE, `screens/monitoring/JobMemory.tsx`); an ended CI check
+  // opens its own in the row below its row of the tab "CI" (`JobMemoryButton`, `JobMemoryPanel`, ADR-3757)
   OpenJobMemory: {
-    modules: ['src/ui/chat-items/test.run.tsx', 'src/ui/chat-items/workvm.run.tsx', 'src/ui/task-tabs/ci/CiTab.tsx'],
+    modules: ['src/ui/chat-items/test.run.tsx', 'src/ui/chat-items/workvm.run.tsx'],
     reason:
       'the timeline of a different job, each at the place of that job: an ended test run and an ended command of ' +
-      'workvm_exec on their cards of the conversation, an ended CI check on its row in the tab "CI" (ADR-691)',
+      'workvm_exec on their cards of the conversation',
   },
   // the sentence of what is missing for an agent combination (ADR-1027 section 6)
   CombinationUnavailable: {
@@ -1211,6 +1212,11 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org',
     // every open deploy request that waits for the user (ADR-849 section 7): the rows Home shows the first ten of
     module: 'src/ui/screens/home/DeploysScreen.tsx',
+  },
+  '/o/:org/github-quota': {
+    landing: '/o/:org',
+    // every GitHub identity with its free share: the rows of the section "GitHub quota", which shows the first ten
+    module: 'src/ui/screens/home/GitHubQuotaScreen.tsx',
   },
   '/o/:org/people': {
     landing: '/o/:org',

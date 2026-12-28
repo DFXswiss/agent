@@ -184,6 +184,29 @@ describe('the page "Open pull requests"', () => {
     expect(state.reads).toBe(reads + 1);
   });
 
+  it('gives the heading and the history chart the full content column, the table the 680 px column (ADR-3757)', async () => {
+    const t = await taskWorld();
+    serveCounts(t);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    await screen.findByTestId('open-pulls.table');
+    const page = screen.getByTestId('open-pulls');
+    const top = screen.getByTestId('open-pulls.top');
+    const history = screen.getByTestId('open-pulls.history');
+    expect(top).toContainElement(history);
+    expect(top).toContainElement(screen.getByRole('heading', { level: 1 }));
+    expect(top.parentElement).toBe(page);
+    expect(top).toHaveClass('w-full');
+    // no maximum width, margin or padding between the chart and the page's content column
+    for (let node = history.parentElement; node !== null && node !== page; node = node.parentElement)
+      expect(node.className).not.toMatch(/(^|\s)([\w-]+:)*(max-w-|m[xlrse]?-(?!0(\s|$))|p[xlrse]-)/);
+    // the 680 px column holds the table and stands apart from the chart, below it
+    const column = screen.getByTestId('open-pulls.overview').closest<HTMLElement>('.max-w-\\[680px\\]');
+    expect(column).not.toBeNull();
+    expect(column).not.toContainElement(history);
+    expect(top.contains(column)).toBe(false);
+    expect(top.compareDocumentPosition(column!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('says that it reads before the first answer, and a dash for a total the hub does not hold', async () => {
     const t = await taskWorld();
     let release: (() => void) | null = null;

@@ -242,7 +242,7 @@ context_object: contexts | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids task_id:uu
   released_at:time
 credential: credentials | id:uuid owner_id:uuid kind:code version:number epoch:number header_text:json
   ct:bytes@ciphertext sig:bytes updated_at:time owner_kind:code created_at:time is_primary:flag
-  record_digest:bytes
+  address:code@ciphertext address_epoch:number address_legacy:flag record_digest:bytes
 credential_notice: credentials | device_id:uuid owner_id:uuid kind:code changed_at:time
 central_credential: credentials | id:uuid owner_id:uuid kind:code version:number header_text:json
   ct:bytes@ciphertext sig:bytes recipients:codes created_at:time updated_at:time removed_at:time
@@ -395,7 +395,11 @@ subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unre
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time
+  device_id:uuid record_version:number
+subscription_failure: metrics | credential_id:uuid owner_id:uuid cause:code failed_at:time
   device_id:uuid
+renewal_claim: credentials | credential_id:uuid device_id:uuid version:number claimed_at:time
+quota_unopened: metrics | credential_id:uuid device_id:uuid version:number failed_at:time
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time
 telegram_bot_use: credentials | id:uuid credential_id:uuid owner_id:uuid bot_id:number state:code refused:number
@@ -669,12 +673,14 @@ core_pull_ignore: corepulls | id:uuid org_id:uuid user_id:uuid core_pull_id:uuid
 core_pull_intent: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code kind:code key:code mode:code
   detail:clear recorded_at:time
 core_pull_intent_run: corepulls | id:uuid org_id:uuid key:code outcome:code ran_at:time
+core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
 core_pull_open_person: corepulls | snapshot_id:uuid org_id:uuid slot:time person_id:uuid wg_id:uuid open:number
   older_24h:number older_3d:number older_7d:number
 core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos:codes total:number uncounted:number
   complete:flag unattributed:number older_24h:number older_3d:number older_7d:number
 core_pull_order: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code task_id:uuid kind:code
   session_id:uuid ordered_at:time delivered_at:time delivered_by:uuid review2_model:code
+  refused:codes
 core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time
 core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_number:number found_at:time
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code
@@ -810,7 +816,8 @@ github_hub_word: metrics | identity:code resource:code rate_limit:number remaini
 github_limit_change: metrics | identity:code resource:code at:time rate_limit:number
 github_owner_word: webhooks | device_id:uuid owner:code open_changes:number received_at:time
 github_quota_identity: metrics | resource:code identity:code last_hour:time
-github_quota_scarcest: metrics | resource:code identity:code reset_at:time written_at:time
+github_quota_scarcest: metrics | resource:code identity:code reset_at:time written_at:time rate_limit:number
+  remaining:number free_percent:number usable:number live:number
 github_quota_wait: metrics | identity:code resource:code lane:code waits:number longest_s:number first_at:time
   last_at:time
 github_task_hour: metrics | identity:code resource:code hour:time task_id:uuid calls:number
@@ -865,7 +872,7 @@ merge_operation: corepulls | operation_id:uuid wg_id:uuid task_id:uuid actor_id:
 merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number base:clear head_sha:code
   actor_kind:code actor_id:uuid origin:code grant_id:uuid order_id:uuid policy_version:code idempotency_key:code
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
-  updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear
+  updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number
@@ -885,7 +892,7 @@ milestone_task: milestones | id:uuid milestone_id:uuid task_id:uuid added_at:tim
 milestone_transition: milestones | milestone_id:uuid seq:number state:code reasons:codes at:time cause:code
   notified:uuid
 model_retry_due: tasks | owner_id:uuid written_at:time done_at:time writes:number after_at:time after_id:uuid
-  raised_ids:uuids failures:number due_at:time
+  raised_ids:uuids failures:number due_at:time kinds:json
 monitor: monitors | task_id:uuid org_id:uuid wg_id:uuid state:code reason:code interval_s:number wakes_per_hour:number
   daily_cost_cap_micro_usd:number check_version:number last_started_at:time last_ok_at:time last_reported_at:time
   last_hit_at:time last_error_code:code paused_by:uuid cap_since:time cost_day:time cost_base_micro_usd:number
@@ -993,6 +1000,12 @@ release_request: deploys | id:uuid request_id:code org_id:uuid wg_id:uuid number
   merge_request_id:uuid created_by:uuid created_at:time updated_at:time
 release_review: deploys | release_id:uuid org_id:uuid wg_id:uuid request_id:uuid merge_request_id:uuid person_id:uuid
   device_id:uuid outcome:code outcome_at:time written_at:time writes:number created_at:time
+person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid account_id:number act:code repo:clear
+  number:number base:clear head_sha:code method:code node_id:code run_id:number workflow:clear branch:clear
+  passed_over:clear role:code role_read_at:time release_id:uuid created_at:time written_at:time outcome:code
+  outcome_at:time
+github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time
+github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number
 repo_change: overview | id:uuid org_id:uuid watch_id:uuid at:time kind:code tag:code item_id:uuid ref:code
   from_value:code to_value:code
@@ -1055,6 +1068,7 @@ subscription_usage_hour: metrics | credential_id:uuid hour:time user_id:uuid ses
   requests:number input_tokens:number output_tokens:number cache_read_tokens:number cache_write_tokens:number
 subscription_usage_hour_fill: metrics | id:number filled_from:time filled_to:time
 task_combination: tasks | task_id:uuid agent_program:code provider_family:code access_kind:code created_at:time
+  by_hub:flag
 task_count: tasks | wg_id:uuid state:code status:code urgency:code category:code reason:code tasks:number
 task_count_by: tasks | wg_id:uuid dim:code value:code state:code status:code urgency:code category:code reason:code
   tasks:number
@@ -1114,7 +1128,7 @@ work_placement: operations | id:uuid work_start:number session_id:uuid task_id:u
   started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time
 work_start: operations | seq:number session_id:uuid caller:uuid ticket:code cpus:number memory_mib:number kind:code
   created_at:time expires_at:time retry_at:time target:uuid closed_at:time disk_mib:number reason:code yield_pool:flag
-  operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time
+  operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time vault_items:uuids
 workflow: workflows | id:uuid org_id:uuid version:number created_by:uuid created_at:time archived_at:time
   archived_by:uuid
 workflow_run_request: corepulls | id:uuid org_id:uuid repo:code action:code workflow:code branch:clear number:number

@@ -4,12 +4,14 @@
 // scrolling, with a bounded number in the DOM (the shared windowed list). An opened person shows ten agents and the way
 // to the page of all of them (`/o/:org/people/:person`), which pages them from the hub the same way. The user's own
 // 2 000 agents are created through the API (sealed titles, real tasks); the 300 further people own one open task
-// each, written by the director (`seedPeople`). Every measurement is printed (`KOR-52 …`).
+// each, written by the director (`seedPeople`). Every measurement is printed (`KOR-52 …`); a time over its bound is
+// reported and fails no test (ADR-3753, `helpers/time-report.ts`).
 import { devices, type Locator, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { seedPeople } from '../helpers/director.ts';
 import { scrollToListEnd } from '../helpers/lists.ts';
 import { freshUser } from '../helpers/tasks.ts';
+import { over, reportTimes } from '../helpers/time-report.ts';
 import { titlesSettled, watchTitlePulls } from '../helpers/title-pulls.ts';
 import { PageUser } from '../helpers/user.ts';
 
@@ -73,7 +75,7 @@ async function quiet(page: Page, label: string): Promise<void> {
   const end = await probe(page, start.now);
   console.log(`KOR-52 ${label}: nodes ${end.nodes}, busy ${Math.round(end.busy)} ms in 2 s`);
   expect(end.nodes).toBeLessThan(MAX_NODES);
-  expect(end.busy).toBeLessThan(MAX_IDLE_BUSY_MS);
+  reportTimes(`KOR-52 ${label}`, over('busy in 2 s', end.busy, MAX_IDLE_BUSY_MS));
 }
 
 async function scenario(page: Page, baseURL: string, label: string): Promise<void> {

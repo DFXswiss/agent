@@ -1,7 +1,0 @@
-{
-  "source": "src/agent_hub/subscriptions/addresses.py",
-  "why": "The kinds with an address are a list written by hand.",
-  "found": {
-    "kind": 2
-  }
-}

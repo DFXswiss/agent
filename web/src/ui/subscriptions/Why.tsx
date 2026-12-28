@@ -57,15 +57,22 @@ function Item({ children, testId }: { readonly children: ReactNode; readonly tes
 
 /** The measurement behind a figure: its age and where it comes from. */
 function Measured({ account, now }: { readonly account: Account; readonly now: number }) {
-  const { t, age } = useTexts();
+  const { t, age, failureLine } = useTexts();
   if (account.measuredAt === null) return null;
   return (
-    <p className="text-gray-700" data-testid="subscriptions.why.measured">
-      {t('subscriptions.why.measured', {
-        age: age(account.measuredAt, now),
-        source: t('subscriptions.by.device'),
-      })}
-    </p>
+    <>
+      <p className="text-gray-700" data-testid="subscriptions.why.measured">
+        {t('subscriptions.why.measured', {
+          age: age(account.measuredAt, now),
+          source: t('subscriptions.by.device'),
+        })}
+      </p>
+      {account.failure !== null && (
+        <p className="text-gray-700" data-testid="subscriptions.why.failure">
+          {failureLine(account.failure, now)}
+        </p>
+      )}
+    </>
   );
 }
 

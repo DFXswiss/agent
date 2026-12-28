@@ -99,6 +99,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "orchestration",
         "orgs",
         "outbox",
+        "personacts",
         "placement",
         "platform",
         "platformjoin",

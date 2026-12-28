@@ -1190,6 +1190,7 @@ Only presentation stays in the
 client: units and locale (a byte count in GiB, a share in percent, the hub's `cost_micro_usd` in USD) and the age of a
 value on its own clock, greyed once that clock is past the hub's `stale_at`.
 Smartphone: one column, every chart drawn across the content width of its card with its value range and its time range (`06-web.md` §12.1, ADR-3670).
+At every width every chart fills the full width of its content area and never stands beside another chart ([ADR-3757](../adr/3757-every-chart-fills-the-full-width.md)).
 
 CPU state of a VM (CPU-HEALTH): the overview gives every VM and work VM `cpu_state` - `ok`, `tight` or `full`, the
 light names of the memory state - from its newest fresh sample that measured the CPU, null without one (`cpu_state`,
@@ -1294,13 +1295,17 @@ Per device the overview names the starts waiting on it for a VM with their reaso
 A report, sample or queue older than 60 s is shown as not known, never as idle or zero.
 The head and pull request of a CI check reach only a reader who is an active member of its organization (`ci_pulls`), from the hub's own record of that organization's pull requests (E-93); nothing is read from a device or GitHub within the request.
 
-**One state, one load figure, the charts** (ADR-3035, contracts/changes/FLEET-STATE.md).
+**One state, one figure of the free capacity, the charts** (ADR-3035, contracts/changes/FLEET-STATE.md, contracts/changes/FLEET-FREE-CAPACITY.md).
 Every device has exactly one state (`status.state`): `offline` before `paused` before `restricted` before `online`; `restricted` names an online, open device the hub limits (capacity warning, runner below the minimum version, a device state other than `active`, a newest sample that says it is not reachable).
 Failed starts are no reason of a state (§1.2, "VM lifecycle failures are no host health"): the hub's count of them (`start_failures`) is a detail of the scheduling, shown apart from the state, and changes neither `status` nor `summary.states`.
 `status.reasons` names every reason that applies, also what a state of higher precedence hides, and `summary.states` counts the devices per state, adding up to `summary.devices`.
 Every device has one load figure (`load_use.pct`): 100 less the free figure the hub stores with each load measurement, the smallest of the CPU, memory and disk shares (ADR-2020 D-2020-15), rounded up; null without a figure, never a fallback to the CPU and memory alone.
-The CPU, memory and disk figures of a device, its hardware sizes, the charts of its CPU, memory, disk and load and its VMs in their groups belong to its own page.
-The overview shows per device its state, its one load figure, its last contact, its active work and the count of its VMs per group, and above the devices the charts of the whole platform.
+The pages show what is free, never the use: `load_use.free_pct` = 100 less that figure per device, and `free` for the whole platform.
+`free` is the newest computed 300-s step of the platform's chart: per device the averaged figure of the resource it has least of left (CPU, memory or disk), weighted by its CPU cores, taken from 100 (`agent_hub.platform.fleet_series.free_pct`, the one definition of the head figure and both charts).
+The background build of the stored answer reads it (`agent_hub.platform.fleet_series.newest_free`); it is null while the newest step ended more than 15 minutes before, so a pass that stands still shows as no measurement, never as 0 % free or as an older value.
+`summary.usable` counts the devices that take new work: the `online` ones and those `restricted` by `capacity_low` alone (`agent_hub.platform.fleet_state.usable`).
+The CPU, memory and disk figures of a device, its hardware sizes, the charts of what is free of it and of its CPU, memory and disk and its VMs in their groups belong to its own page.
+The overview shows per device its state, its free capacity, its last contact, its active work and the count of its VMs per group, and above the devices the free capacity and the charts of the whole platform.
 The charts read only stored steps: the job `monitoring.fleet_steps` (every 300 s, `agent_hub.platform.fleet_steps`) sums each runner device's load measurements per step of 300, 1800, 7200 and 21600 s (`hub.fleet_device_step`) and the platform's per step (`hub.fleet_platform_step`).
 A platform step holds the load figure averaged per device and weighted by its CPU cores, how many devices were measured, and the CPU core-hours the sessions and work VMs measured (the runner usage's term, ADR-477).
 Each measurement's load figure is rounded up to a whole percent before it is added, as the device table rounds it (`agent_hub.scheduler.load.use_pct`), and the step averages those exactly, so table and chart agree.

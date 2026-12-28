@@ -1,23 +1,26 @@
 // Whether the hub leads the pull requests of a workgroup, in jsdom (owner order of 2026-12-28, `HubLeadsSection.tsx`):
 // the card beside auto-merge on the workgroup's settings page with its state as the hub answers it (loading, on and off
 // since a time, never set read as off without a time), the button of an admin of the organization that switches it on
-// and off, a reader without a control, a failed read and a failed change, and its texts in both languages.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+// and off, a reader without a control, a failed read and a failed change, nothing of one workgroup under another after
+// a navigation (a pending read, a pending change, a failed read of the destination), and its texts in both languages.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import de from '../../src/core/i18n/lazy/wg-settings.de.json';
 import en from '../../src/core/i18n/lazy/wg-settings.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
+import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { routes } from '../../src/ui/screens/wg-settings/routes';
-import { taskWorld } from '../core/tasks/world';
+import { idOf, World } from '../core/log/world';
+import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
 const AT = '2026-12-28T10:00:00.000Z';
 const NEVER = { enabled: false, set_by: null, set_at: null };
 
-function settingsPage(t: Parameters<typeof mount>[0]) {
-  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
-  t.client.on(`GET /v1/workgroups/${t.wg}/auto-merge`, () => NEVER);
-  t.client.on(`GET /v1/workgroups/${t.wg}/logs`, () => ({
+function answers(t: TaskWorld, wg: string) {
+  t.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_after: null }));
+  t.client.on(`GET /v1/workgroups/${wg}/auto-merge`, () => NEVER);
+  t.client.on(`GET /v1/workgroups/${wg}/logs`, () => ({
     released: false,
     set_by: null,
     set_at: null,
@@ -25,7 +28,24 @@ function settingsPage(t: Parameters<typeof mount>[0]) {
     queries: [],
     next_before: null,
   }));
-  mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings`);
+}
+
+function settingsPage(t: TaskWorld) {
+  answers(t, t.wg);
+  return mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings`);
+}
+
+/** A second organization of the user with its own workgroup, whose settings page the same screen shows. */
+async function elsewhere(t: TaskWorld) {
+  const other = new World(await idOf('other org'), await idOf('other wg'));
+  other.add(t.me);
+  await other.batch(t.me, [
+    { type: 'genesis', subject: t.me.id, pub: t.me.identity.public(), default_wg: other.defaultWg, private: false },
+  ]);
+  ensureOrg(t.store, other.org);
+  setLog(t.store, other.org, other.log!);
+  answers(t, other.defaultWg);
+  return { path: `/o/${other.org}/w/${other.defaultWg}/settings`, wg: other.defaultWg };
 }
 
 const card = () => screen.getByTestId('wg-settings.hub-leads');
@@ -43,7 +63,7 @@ describe('the card “Hub leads pull requests”', () => {
     await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/hub-leads`).length).toBeGreaterThan(0));
     answer(NEVER);
     expect(await screen.findByTestId('wg-settings.hub-leads.state')).toHaveTextContent(
-      'Off: the hub switches the working mode coordinator on for no task.',
+      'Off: the hub switches the working mode “Coordinator” on for no task.',
     );
     expect(state()).toHaveAttribute('data-enabled', 'false');
     expect(state()).not.toHaveTextContent('since');
@@ -144,6 +164,55 @@ describe('the card “Hub leads pull requests”', () => {
     fireEvent.click(screen.getByTestId('wg-settings.hub-leads.toggle'));
     await waitFor(() => expect(state()).toHaveAttribute('data-enabled', 'true'));
     expect(screen.queryByTestId('wg-settings.hub-leads.failed')).toBeNull();
+  });
+
+  it('shows nothing of one workgroup under another while the other one loads', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/hub-leads`, () => ({ enabled: true, set_by: t.me.id, set_at: AT }));
+    const other = await elsewhere(t);
+    t.client.on(`GET /v1/workgroups/${other.wg}/hub-leads`, () => new Promise(() => undefined));
+    const { router } = settingsPage(t);
+    await waitFor(() => expect(state()).toHaveAttribute('data-enabled', 'true'));
+    await act(() => router.navigate(other.path));
+    await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${other.wg}/hub-leads`).length).toBeGreaterThan(0));
+    expect(screen.getByTestId('wg-settings.hub-leads.loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('wg-settings.hub-leads.state')).toBeNull();
+    expect(screen.queryByTestId('wg-settings.hub-leads.toggle')).toBeNull();
+  });
+
+  it('never shows the late answer of a change under the workgroup opened since', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/hub-leads`, () => NEVER);
+    let answer: (body: unknown) => void = () => undefined;
+    t.client.on(`PUT /v1/workgroups/${t.wg}/hub-leads`, () => new Promise((resolve) => (answer = resolve)));
+    const other = await elsewhere(t);
+    t.client.on(`GET /v1/workgroups/${other.wg}/hub-leads`, () => NEVER);
+    const { router } = settingsPage(t);
+    fireEvent.click(await screen.findByTestId('wg-settings.hub-leads.toggle'));
+    await waitFor(() => expect(t.client.of(`PUT /v1/workgroups/${t.wg}/hub-leads`)).toHaveLength(1));
+    await act(() => router.navigate(other.path));
+    await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${other.wg}/hub-leads`).length).toBeGreaterThan(0));
+    await waitFor(() => expect(state()).toHaveAttribute('data-enabled', 'false'));
+    await act(async () => answer({ enabled: true, set_by: t.me.id, set_at: AT }));
+    expect(state()).toHaveAttribute('data-enabled', 'false');
+    expect(state()).not.toHaveTextContent('since');
+    expect(screen.getByTestId('wg-settings.hub-leads.toggle')).toBeEnabled();
+    expect(t.client.of(`PUT /v1/workgroups/${other.wg}/hub-leads`)).toHaveLength(0);
+  });
+
+  it('shows only the failed read of the workgroup opened, never the state of the one before', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/hub-leads`, () => ({ enabled: true, set_by: t.me.id, set_at: AT }));
+    const other = await elsewhere(t);
+    t.client.on(`GET /v1/workgroups/${other.wg}/hub-leads`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    const { router } = settingsPage(t);
+    await waitFor(() => expect(state()).toHaveAttribute('data-enabled', 'true'));
+    await act(() => router.navigate(other.path));
+    expect(await screen.findByTestId('wg-settings.hub-leads.failed')).toHaveAttribute('role', 'alert');
+    expect(screen.queryByTestId('wg-settings.hub-leads.state')).toBeNull();
+    expect(screen.queryByTestId('wg-settings.hub-leads.toggle')).toBeNull();
   });
 
   it('has every text in both languages', () => {

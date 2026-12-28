@@ -29,7 +29,8 @@ A malformed `--return-code` is `invalid_argument` and keeps the pairing (no atte
 while the pairing is still open waits for the confirmation like a plain `--wait` and returns `"state":"waiting"` at
 the timeout without using the attempt. Terminal cases delete `pending.json` and its key item: success, expiry
 before the confirmation or the claim (`pairing_timeout`: the hub answers `pairing_unknown`) and failure
-(`pairing_failed`). A transient failure (`hub_unreachable`, another refusal) keeps the pending pairing for a retry.
+(`pairing_failed`). A transient failure (`hub_unreachable`, `hub_timeout`, another refusal) keeps the pending pairing
+for a retry.
 Before it claims, the tool marks the pending pairing (`claim_sent`): when a retry then finds the pairing gone
 (`pairing_unknown`), the claim may have succeeded at the hub with its answer lost, so the hub may list an active agent
 without local state. That is `pairing_failed` with `reason: claim_lost`, whose next step asks the user to disconnect

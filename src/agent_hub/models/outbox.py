@@ -207,7 +207,8 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     sessions are ordered under the record's ID (`access._program_reads`), so the reading is applied to the record's
     key too (`limits.read`, `limits.sessions_on`, `_serve`; module docstring of `agent_hub.models.limits`, "A record
     that works again")."""
-    if binding.family_ignored(body.family):
+    if binding.family_ignored(body.family) or body.failure is not None or body.unopened is not None:
+        # a failed measurement or a record the device could not open read nothing: no limit ends and no decision follows
         return
     keys: list[str]
     if body.family is not None:

@@ -3,10 +3,9 @@
 // `/subscriptions` and, while one of them waits, from "Needs a decision" of the home page.
 //
 // - ONE list over every organization the reader is an active admin of: the subscriptions the hub names as waiting for a
-//   login or a check, the longest waiting first, then each record whose address could not be stored for the members
-//   (`useOrgSubscriptions`, `OrgEntryRow` with "Log in now" and "Own mailbox").
+//   login or a check, the longest waiting first (`useOrgSubscriptions`, `OrgEntryRow` with "Log in now" and "Own mailbox").
 // - Above it what concerns an organization's records as a whole (`OrgNotices`): a rotation that is due, signatures the
-//   hub has not checked yet, addresses that were not stored, a read that failed.
+//   hub has not checked yet, a read that failed.
 // - The search over the titles, names and organizations (in the state of the page only, never in the address: the titles
 //   are e-mail addresses), "Sort by" (`?sort=`) and, with more than one organization or a chosen one, the filter of it
 //   (`?org=`). One the reader is no admin of any more stays chosen as "Not available", without rows, until "Reset".
@@ -49,15 +48,15 @@ const sameItem = (a: Item, b: Item): boolean =>
   a.entry === b.entry && a.title === b.title && a.text === b.text && a.now === b.now;
 const matches = ({ entry }: Item, values: Readonly<Record<string, string>>): boolean =>
   (values[ORG_KEY] ?? '') === '' || entry.row.org === values[ORG_KEY];
-/** Since when it waits (one the hub names no time for first, as `orgWaiting`); a row that waits for nothing last. */
-const since = ({ entry }: Item): number => (entry.waits ? (entry.row.need?.since ?? 0) : Number.MAX_SAFE_INTEGER);
+/** Since when it waits (one the hub names no time for first, as `orgWaiting`). */
+const since = ({ entry }: Item): number => entry.row.need?.since ?? 0;
 
 function Row({ item }: { readonly item: Item }) {
   return <OrgEntryRow entry={item.entry} now={item.now} />;
 }
 
 function OrgList() {
-  const { t, locale, recordTitle } = useTexts();
+  const { t, locale, titleById } = useTexts();
   const now = useNow(true, TICK_MS);
   const list = useOrgSubscriptions();
   const orgs = useAdminOrgs();
@@ -66,10 +65,10 @@ function OrgList() {
     const named = new Map(names);
     return list.entries.map((entry): Item => {
       const { row } = entry;
-      const title = recordTitle(row.key, row.email, row.code);
+      const title = titleById(row.key, row.email);
       return { entry, title, text: [title, row.name ?? '', named.get(row.org)].join(' '), now };
     });
-  }, [list.entries, names, now, recordTitle]);
+  }, [list.entries, names, now, titleById]);
   const sorts = useMemo<readonly SortDef<Item>[]>(
     () => [
       {

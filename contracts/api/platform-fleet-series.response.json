@@ -66,6 +66,19 @@
               }
             ]
           },
+          "free_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the free capacity of the platform in the step, 100 less load_pct with one decimal place; null exactly while load_pct is null; absent from an older hub"
+          },
           "devices": {
             "$ref": "../common.json#/$defs/count"
           },

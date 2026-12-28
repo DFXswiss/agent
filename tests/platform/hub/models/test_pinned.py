@@ -15,6 +15,7 @@ import dataclasses
 import logging
 from collections.abc import Callable
 from datetime import timedelta
+from importlib.resources import files
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -153,6 +154,7 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
         "set_at": None,
     }
     assert found["agent_combinations"] == combinations.published()
+    assert found["agent_program_choice"] is True
     assert keys.rows("SELECT count(*) FROM hub.wg_agent_default") == [(0,)]  # the migration wrote no row
     first, _session = desk.started()
     # the creator holds no record and the organization no subscription nor DFX access: `auto` starts on `subscription`;
@@ -224,6 +226,66 @@ def _record(keys: Keys, owner: str, kind: str) -> None:
         T0,
         T0,
     )
+
+
+RETIRED_DEFAULT = "20261228145812_wg_default_refused_model"
+"""The migration that takes the second program's retired model out of the workgroup defaults of its subscription."""
+
+
+def test_a_stored_default_of_a_subscription_loses_the_model_that_subscription_refuses(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    """The migration `20261228145812_wg_default_refused_model`, run as it is: a workgroup default of the second
+    program's subscription that names `gpt-5.2-codex` - a model the provider refuses for that sign-in, so every new task
+    inheriting it failed at its start, and is refused at `/model_id` once the hub reads the access kinds of the family's
+    models - keeps its combination and loses its model, with the former value in the row history. A default of the API
+    key with that model, one of the subscription with another model, and one of the first program stay as they are."""
+    org = keys.org
+    rows_before = [
+        (new_id(), "codex-app-server", "openai", "subscription", "gpt-5.2-codex"),
+        (new_id(), "codex-app-server", "openai", "api_key", "gpt-5.2-codex"),
+        (new_id(), "codex-app-server", "openai", "subscription", "gpt-6.3-astra"),
+        (new_id(), "codex-app-server", "openai", "subscription", None),
+        (new_id(), "claude-code", "claude", "subscription", SUBSCRIPTION_MODEL),
+    ]
+    for wg, program, family, kind, model in rows_before:
+        keys.execute(
+            "INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind, model_id,"
+            " set_by, set_at) VALUES (%s, %s, %s, %s, %s, %s, NULL, %s)",
+            wg,
+            org,
+            program,
+            family,
+            kind,
+            model,
+            T0,
+        )
+    text = files("agent_hub.db").joinpath("migrations", f"{RETIRED_DEFAULT}.sql").read_text(encoding="utf-8")
+    owner.execute(text[text.index("UPDATE hub.wg_agent_default") :])
+    found = dict(keys.rows("SELECT wg_id::text, model_id FROM hub.wg_agent_default WHERE org_id = %s", org))
+    assert found == {
+        rows_before[0][0]: None,
+        rows_before[1][0]: "gpt-5.2-codex",
+        rows_before[2][0]: "gpt-6.3-astra",
+        rows_before[3][0]: None,
+        rows_before[4][0]: SUBSCRIPTION_MODEL,
+    }
+    # the combination stays, and the row history keeps the model the default named before (E-66)
+    assert _pinned_default(keys, rows_before[0][0]) == ("codex-app-server", "openai", "subscription")
+    kept = keys.rows(
+        "SELECT old_values ->> 'model_id' FROM hub.row_history WHERE table_name = 'wg_agent_default' AND op = 'update'"
+    )
+    assert kept == [("gpt-5.2-codex",)]
+    # run again, it changes nothing
+    owner.execute(text[text.index("UPDATE hub.wg_agent_default") :])
+    assert dict(keys.rows("SELECT wg_id::text, model_id FROM hub.wg_agent_default WHERE org_id = %s", org)) == found
+
+
+def _pinned_default(keys: Keys, wg: str) -> tuple[Any, ...]:
+    [row] = keys.rows(
+        "SELECT agent_program, provider_family, access_kind FROM hub.wg_agent_default WHERE wg_id = %s", wg
+    )
+    return tuple(row)
 
 
 def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -326,6 +388,58 @@ def test_a_request_names_its_own_combination_or_is_refused(keys: Keys) -> None:
         assert refused.status_code == 400, extra
         assert refused.json()["detail"]["pointers"] == pointers
     assert keys.rows("SELECT count(*) FROM hub.task_combination") == [(1,)]
+
+
+@pytest.mark.parametrize(
+    ("default", "model", "pinned"),
+    [
+        # a model of the second program under a default of the first one, and the other way round
+        (CLAUDE_KEY, "gpt-5.2-codex", ("codex-app-server", "openai", "api_key")),
+        (CODEX_LOGIN, SUBSCRIPTION_MODEL, ("claude-code", "claude", "subscription")),
+        (CLAUDE_LOGIN, "gpt-6.2-sol", ("codex-app-server", "openai", "subscription")),
+    ],
+)
+def test_a_model_of_the_other_program_decides_the_program_of_a_new_task_under_an_admin_default(
+    keys: Keys, default: dict[str, str], model: str, pinned: tuple[str, str, str]
+) -> None:
+    """`pinning.of_model` (ADR-1027 section 5, amendment of 2026-12-28): a request that names only a model of the other
+    program's family gets the row of that family with the default's access kind, as a request naming that combination
+    does - the workgroup's default program is no reason to refuse it, for both programs alike."""
+    desk, scene = _desk(keys), keys.bill.scene
+    _obeying(keys, "agent.codex-app-server")
+    assert _put(keys, default).status_code == 200
+    task = new_id()
+    response = scene.writer.browser.post(
+        "/v1/tasks",
+        json={"task_id": task, "wg_id": desk.wg, "events": desk.task_events(scene.writer, task), "model_id": model},
+    )
+    assert response.status_code == 200, response.text
+    assert _pinned(keys, task) == [pinned]
+    assert response.json()["task"]["combination"]["model_id"] == model
+
+
+def test_a_model_no_row_of_the_defaults_access_kind_runs_is_refused_at_the_model(keys: Keys) -> None:
+    """The model decides the family, the default keeps the access kind: a model that kind of its family does not run - a
+    retired model of the second program on a subscription - is `400 request_invalid` at `/model_id`, never a task
+    pinned elsewhere."""
+    desk, scene = _desk(keys), keys.bill.scene
+    _obeying(keys, "agent.codex-app-server")
+    for default in (CODEX_LOGIN, CLAUDE_LOGIN):
+        assert _put(keys, default).status_code == 200
+        fresh = new_id()
+        refused = scene.writer.browser.post(
+            "/v1/tasks",
+            json={
+                "task_id": fresh,
+                "wg_id": desk.wg,
+                "events": desk.task_events(scene.writer, fresh),
+                "model_id": "gpt-5.2-codex",
+            },
+            **NO_CONTRACT,
+        )
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), default
+        assert refused.json()["detail"] == {"pointers": ["/model_id"]}
+    assert keys.rows("SELECT count(*) FROM hub.task_combination") == [(0,)]
 
 
 def test_the_combination_never_changes_and_the_model_stays_inside_it(keys: Keys) -> None:
@@ -645,7 +759,7 @@ def test_a_relayed_family_the_logs_bar_is_asked_for_no_record_and_no_relay(
     # the columns of `access.SESSION` in their order
     row = (
         *(org, owner, device, 0, "auto", None, False, False, True, None, False, True, task, None, None, False, None),
-        *(logs, *pin, profile, False, "normal", False),
+        *(logs, *pin, profile, False, "normal", False, False, [None, None, None]),
     )
     connection: Any = SimpleNamespace(execute=lambda *_args: SimpleNamespace(fetchone=lambda: row))
     facts = access_module.facts_of(connection, session, T0, b"")
@@ -822,7 +936,7 @@ def test_the_second_programs_record_of_the_other_kind_never_counts(keys: Keys) -
 
 def test_the_second_programs_record_the_device_cannot_open_waits_like_the_first(keys: Keys) -> None:
     """An own record the session's device cannot open (it holds no `CK` of the owner): not usable now, tried again
-    after `RECHECK` - exactly the first program's rule (`_own_record`)."""
+    after `RECHECK` - exactly the first program's rule (`_shut_until`)."""
     desk = _desk(keys)
     _obeying(keys, "agent.codex-app-server")
     assert _put(keys, CODEX_KEY).status_code == 200

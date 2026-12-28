@@ -1,30 +1,39 @@
-// "Add several subscriptions" (KOR-73, ADR-100 section 2): one row per subscription (label, address, its own mailbox,
-// the data of a new account; at most `MAX_BATCH` rows), one choice of the organizations that may use them, and one
-// button that starts every login, paced, on a device that runs logins side by side (`addSubscriptions`, each in its
-// own sandbox and slot; no further one once the dialog is closed). The progress of each subscription is shown in its
-// row, which names its provider (SUB-PROVIDER), as soon as its login started (`LoginRequest`: stages, the check for
-// humans, link and code, done or failed); "again" restarts the login of that row alone (its record exists by then).
+// "Add several subscriptions" (KOR-73, ADR-100 section 2): one row per subscription (provider, label, how it signs in,
+// the data of a new account, its own mailbox; at most `MAX_BATCH` rows), one choice of the organizations that may use
+// them, and one button that starts every login, paced, on a device that runs logins of its provider side by side
+// (`addSubscriptions`, each in its own sandbox and slot; no further one once the dialog is closed). The progress of each
+// subscription is shown in its row, which names its provider (SUB-PROVIDER), as soon as its login started
+// (`LoginRequest`: stages, the check for humans, link and code, done or failed); "again" restarts the login of that row
+// alone. Each row chooses its provider (`ProgramChoice`, a new row the one of the row above it), both with the same
+// form. No record is written before its login is complete: the device stores it with the account's own address and the
+// mailbox of its row, then its use is set (`CompleteSubscription.tsx`); closing before that says so (`CloseLogin`). A
+// login that fails leaves nothing behind.
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   type BatchEntry,
+  type BatchPlace,
   type BatchStarted,
   addSubscriptions,
+  batchLogin,
   MAX_BATCH,
   type NoDeviceCause,
   noDeviceCause,
-  PARALLEL,
+  type Program,
+  PURPOSES,
   startSubscriptionLogin,
   subscriptionDevices,
 } from '../../core/credentials/subscriptions';
-import { EMAIL_RE, isLabel } from '../../core/requests/bodies';
-import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
+import { EMAIL_RE } from '../../core/requests/bodies';
+import type { PreparedRequest } from '../../core/requests/client';
 import { providerName } from '../../core/subscriptions/subscriptions';
 import { Info, InfoRow } from '../calm/Info';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { LoginRequest } from '../settings/sections/credentials/LoginFlow';
-import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { RELOAD_MS } from './addedPace';
+import { labelOr } from './AddSubscription';
+import { CloseLogin } from './CloseLogin';
 import {
   AccountFields,
   type AccountDraft,
@@ -35,77 +44,92 @@ import {
   type MailboxDraft,
   mailboxOf,
   OrgChoice,
+  ProgramChoice,
+  useProgram,
 } from './fields';
+import { CompleteSubscription } from './CompleteSubscription';
+import { failureCode, useRefusal } from './refusal';
 import '../../core/i18n/lazy/subscription-login';
 
 const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
-/** The least time between two reads of the list after finished rows of a batch. */
-const RELOAD_MS = 5000;
 
 interface Row {
   readonly key: number;
+  readonly program: Program;
   readonly name: string;
+  /** Signed in through the user's own mailbox. */
+  readonly automatic: boolean;
   readonly email: string;
   readonly mailbox: MailboxDraft;
   readonly account: AccountDraft;
 }
 
-const emptyRow = (key: number): Row => ({ key, name: '', email: '', mailbox: EMPTY_MAILBOX, account: EMPTY_ACCOUNT });
+const emptyRow = (key: number, program: Program): Row => ({
+  key,
+  program,
+  name: '',
+  automatic: false,
+  email: '',
+  mailbox: EMPTY_MAILBOX,
+  account: EMPTY_ACCOUNT,
+});
 
-/** The batch entry of a row (`null` while it is not valid). */
-export function entryOf(row: Row, orgs: readonly string[]): BatchEntry | null {
+/** The batch entry of a row for a login of `program` (`null` while it is not valid); only an automatic login signs in
+ *  with the address, and a row with its own mailbox is always one (`startSubscriptionLogin`). */
+export function entryOf(row: Row, orgs: readonly string[], program: Program): BatchEntry | null {
+  const { automatic } = row;
   const email = row.email.trim();
-  if (!isLabel(row.name.trim(), 64) || !(email === '' || (EMAIL_RE.test(email) && email.length <= 254))) return null;
+  if (!labelOr(row.name, 64)) return null;
+  if (automatic && !(email === '' || (EMAIL_RE.test(email) && email.length <= 254))) return null;
   const mailbox = mailboxOf(row.mailbox);
-  const account = mailbox === undefined ? undefined : accountOf(row.account);
+  const account = automatic ? accountOf(row.account) : undefined;
   if (mailbox === null || account === null) return null;
   return {
-    record: { name: row.name, email, orgs, ...(mailbox !== undefined && { mailbox }) },
+    program,
+    name: row.name,
+    orgs,
+    ...(mailbox !== undefined && { mailbox }),
+    ...(automatic && { automatic, email }),
     ...(account !== undefined && { account }),
   };
 }
 
 function Started({
-  device,
-  screen,
+  place,
   entry,
   started,
   onDone,
 }: {
-  readonly device: string;
-  /** The device can offer the login's screen (`LoginInput.screen`). */
-  readonly screen: boolean;
+  readonly place: BatchPlace;
   readonly entry: BatchEntry;
   readonly started: BatchStarted;
-  readonly onDone: () => void;
+  /** The login of this subscription is stored, its use too. */
+  readonly onDone: (id: string) => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [prepared, setPrepared] = useState<PreparedRequest | null>('prepared' in started ? started.prepared : null);
   const [error, setError] = useState<string | null>('error' in started ? started.error : null);
-  const [done, setDone] = useState(false);
-  const own = entry.record.mailbox !== undefined;
+  const [stage, setStage] = useState<'login' | 'complete' | 'done'>('login');
   // stable: the login calls it from an effect each time it changes
+  const id = started.subscriptionId;
   const finished = useCallback(() => {
-    setDone(true);
-    onDone();
-  }, [onDone]);
+    setStage('done');
+    onDone(id);
+  }, [onDone, id]);
+  const loggedIn = useCallback(() => {
+    if ((entry.orgs ?? []).length > 0) setStage('complete');
+    else finished();
+  }, [entry, finished]);
   const again = async () => {
     setError(null);
     setPrepared(null);
     try {
-      const input = {
-        subscriptionId: started.subscriptionId,
-        mode: own ? ('automatic' as const) : ('manual' as const),
-        // the record again: written when the first attempt did not, left alone when it did
-        create: entry.record,
-        screen,
-        ...(entry.account !== undefined && { account: entry.account }),
-      };
-      setPrepared(await startSubscriptionLogin(app.tasks, device, input, true));
+      const input = { ...batchLogin(id, entry), screen: place.screen };
+      setPrepared(await startSubscriptionLogin(app.tasks, place.device, input, true));
     } catch (failure) {
-      setError(requestErrorCode(failure));
+      setError(failureCode(failure));
     }
   };
   return (
@@ -113,10 +137,12 @@ function Started({
       className="flex flex-col gap-2 rounded-lg border border-gray-300 p-4"
       data-testid={`subbatch.row.${started.subscriptionId}`}
     >
-      <h4 className="font-semibold">{entry.record.name}</h4>
-      {/* every login of a batch is one of the first program (`startSubscriptionLogin`) */}
-      <p className="text-sm text-gray-700" data-testid="subbatch.provider" data-provider="claude">
-        {providerName('claude')}
+      {/* by what was entered: until the login is complete there is no record that names its address */}
+      <h4 className="font-semibold [overflow-wrap:anywhere]">
+        {entry.name?.trim() || entry.email || entry.mailbox?.email || id}
+      </h4>
+      <p className="text-sm text-gray-700" data-testid="subbatch.provider" data-provider={entry.program}>
+        {providerName(entry.program)}
       </p>
       {error !== null && (
         <>
@@ -128,8 +154,11 @@ function Started({
           </button>
         </>
       )}
-      {prepared !== null && <LoginRequest prepared={prepared} onDone={finished} onRetry={() => void again()} />}
-      {done && (
+      {prepared !== null && (
+        <LoginRequest program={entry.program} prepared={prepared} onDone={loggedIn} onRetry={() => void again()} />
+      )}
+      {stage === 'complete' && <CompleteSubscription id={id} orgs={entry.orgs ?? []} onDone={finished} />}
+      {stage === 'done' && (
         <p role="status" data-testid="subbatch.done">
           {t('subscription-login.batch.done')}
         </p>
@@ -138,11 +167,19 @@ function Started({
   );
 }
 
-export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void; readonly onClose: () => void }) {
+export function AddSeveral({
+  onAdded,
+  onClose,
+}: {
+  /** Logins of the batch ended: the IDs of the new subscriptions, which the list names seconds later (`useAdded`). */
+  readonly onAdded: (ids: readonly string[]) => void;
+  readonly onClose: () => void;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
-  const [rows, setRows] = useState<readonly Row[]>([emptyRow(1), emptyRow(2)]);
+  const reason = useRefusal();
+  const { both, offered, program: chosen } = useProgram();
+  const [rows, setRows] = useState<readonly Row[]>([emptyRow(1, chosen), emptyRow(2, chosen)]);
   const [orgs, setOrgs] = useState<readonly string[]>([]);
   const [phase, setPhase] = useState<
     | { readonly kind: 'form' }
@@ -151,13 +188,12 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
     | { readonly kind: 'error'; readonly code: string }
     | {
         readonly kind: 'started';
-        readonly device: string;
-        readonly screen: boolean;
+        readonly places: Readonly<Partial<Record<Program, BatchPlace>>>;
         readonly entries: readonly BatchEntry[];
       }
   >({ kind: 'form' });
   const [startedRows, setStartedRows] = useState<readonly BatchStarted[]>([]);
-  const entries = rows.map((row) => entryOf(row, orgs));
+  const entries = rows.map((row) => entryOf(row, orgs, offered.includes(row.program) ? row.program : chosen));
   const valid = entries.every((entry) => entry !== null);
   const change = (key: number, next: Partial<Row>) =>
     setRows(rows.map((row) => (row.key === key ? { ...row, ...next } : row)));
@@ -165,14 +201,26 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
   // closing the dialog reads it at once when a read is due, and starts no further login of the batch
   const mounted = useRef(false);
   const reload = useRef<{ timer: ReturnType<typeof setTimeout>; run: () => void } | null>(null);
-  const added = useCallback(() => {
-    if (reload.current !== null) return;
-    const run = () => {
-      reload.current = null;
-      onAdded();
-    };
-    reload.current = { timer: setTimeout(run, RELOAD_MS), run };
-  }, [onAdded]);
+  const ended = useRef<readonly string[]>([]);
+  const [done, setDone] = useState<ReadonlySet<string>>(new Set());
+  const added = useCallback(
+    (id: string) => {
+      setDone((ids) => new Set(ids).add(id));
+      ended.current = [...ended.current, id];
+      if (reload.current !== null) return;
+      const run = () => {
+        const ids = ended.current;
+        reload.current = null;
+        ended.current = [];
+        onAdded(ids);
+      };
+      reload.current = { timer: setTimeout(run, RELOAD_MS), run };
+    },
+    [onAdded],
+  );
+  // a started login whose chosen use is saved only once it is done (`CloseLogin`)
+  const pending =
+    phase.kind === 'started' && orgs.length > 0 && startedRows.some((row) => !done.has(row.subscriptionId));
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -188,18 +236,21 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
     const ready = entries.filter((entry): entry is BatchEntry => entry !== null);
     setPhase({ kind: 'starting' });
     try {
-      const found = await subscriptionDevices(app.tasks);
-      const device = found.preselected;
-      // without a device that runs logins side by side: why (a missing login program is named, 2026-12-07)
-      if (device === null || !found.parallel)
-        return setPhase({ kind: 'none', cause: await noDeviceCause(app.tasks, PARALLEL) });
+      const places: Partial<Record<Program, BatchPlace>> = {};
+      for (const program of new Set(ready.map((entry) => entry.program))) {
+        const found = await subscriptionDevices(app.tasks, program);
+        // without a device that runs logins of this provider side by side no login starts: why (a missing login
+        // program is named, 2026-12-07)
+        if (found.preselected === null || !found.parallel)
+          return setPhase({ kind: 'none', cause: await noDeviceCause(app.tasks, PURPOSES[program].parallel) });
+        places[program] = { device: found.preselected, screen: found.screen };
+      }
       // each row shows its progress as soon as its login started (the starts are paced, `START_SPACING_MS`)
-      const { screen } = found;
-      setPhase({ kind: 'started', device, screen, entries: ready });
+      setPhase({ kind: 'started', places, entries: ready });
       const onStarted = (started: BatchStarted) => setStartedRows((rows) => [...rows, started]);
-      await addSubscriptions(app.tasks, device, ready, { onStarted, active: () => mounted.current, screen });
+      await addSubscriptions(app.tasks, places, ready, { onStarted, active: () => mounted.current });
     } catch (error) {
-      setPhase({ kind: 'error', code: requestErrorCode(error) });
+      setPhase({ kind: 'error', code: failureCode(error) });
     }
   };
   return (
@@ -222,7 +273,14 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
               data-testid={`subbatch.entry.${index}`}
             >
               <legend>{t('subscription-login.batch.row', { number: index + 1 })}</legend>
-              <label htmlFor={`subbatch-${row.key}-name`}>{t('subscription-login.name')}</label>
+              {both && (
+                <ProgramChoice
+                  id={`subbatch.entry.${index}`}
+                  value={row.program}
+                  onChange={(program) => change(row.key, { program })}
+                />
+              )}
+              <label htmlFor={`subbatch-${row.key}-name`}>{t('subscription-login.org.name-optional')}</label>
               <input
                 id={`subbatch-${row.key}-name`}
                 className={INPUT}
@@ -231,28 +289,39 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
                 onChange={(event) => change(row.key, { name: event.target.value })}
                 data-testid={`subbatch.entry.${index}.name`}
               />
-              <label htmlFor={`subbatch-${row.key}-email`}>{t('subscription-login.sign-in-email')}</label>
-              <input
-                id={`subbatch-${row.key}-email`}
-                type="email"
-                className={INPUT}
-                maxLength={254}
-                value={row.email}
-                onChange={(event) => change(row.key, { email: event.target.value })}
-                data-testid={`subbatch.entry.${index}.email`}
-              />
+              <label className="flex min-h-11 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={row.automatic}
+                  onChange={() => change(row.key, { automatic: !row.automatic })}
+                  data-testid={`subbatch.entry.${index}.automatic`}
+                />
+                {t('subscription-login.automatic')}
+              </label>
+              {row.automatic && (
+                <>
+                  <label htmlFor={`subbatch-${row.key}-email`}>{t('subscription-login.email')}</label>
+                  <input
+                    id={`subbatch-${row.key}-email`}
+                    type="email"
+                    className={INPUT}
+                    maxLength={254}
+                    value={row.email}
+                    onChange={(event) => change(row.key, { email: event.target.value })}
+                    data-testid={`subbatch.entry.${index}.email`}
+                  />
+                  <AccountFields
+                    id={`subbatch.entry.${index}.account`}
+                    value={row.account}
+                    onChange={(account) => change(row.key, { account })}
+                  />
+                </>
+              )}
               <MailboxFields
                 id={`subbatch.entry.${index}.mailbox`}
                 value={row.mailbox}
                 onChange={(mailbox) => change(row.key, { mailbox })}
               />
-              {mailboxOf(row.mailbox) !== undefined && (
-                <AccountFields
-                  id={`subbatch.entry.${index}.account`}
-                  value={row.account}
-                  onChange={(account) => change(row.key, { account })}
-                />
-              )}
               {rows.length > 1 && (
                 <button
                   type="button"
@@ -269,7 +338,9 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
             type="button"
             className={BUTTON}
             disabled={rows.length >= MAX_BATCH}
-            onClick={() => setRows([...rows, emptyRow(Math.max(...rows.map((row) => row.key)) + 1)])}
+            onClick={() =>
+              setRows([...rows, emptyRow(Math.max(...rows.map((row) => row.key)) + 1, rows.at(-1)?.program ?? chosen)])
+            }
             data-testid="subbatch.add-row"
           >
             {t('subscription-login.batch.add-row')}
@@ -301,22 +372,17 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
         <>
           <h4 className="font-semibold">{t('subscription-login.batch.progress')}</h4>
           <ul className="flex flex-col gap-2" data-testid="subbatch.progress">
-            {startedRows.map((started, index) => (
-              <Started
-                key={started.subscriptionId}
-                device={phase.device}
-                screen={phase.screen}
-                entry={phase.entries[index] as BatchEntry}
-                started={started}
-                onDone={added}
-              />
-            ))}
+            {startedRows.map((started, index) => {
+              const entry = phase.entries[index] as BatchEntry;
+              const place = phase.places[entry.program] as BatchPlace;
+              return (
+                <Started key={started.subscriptionId} place={place} entry={entry} started={started} onDone={added} />
+              );
+            })}
           </ul>
         </>
       )}
-      <button type="button" className={BUTTON} onClick={onClose} data-testid="subbatch.close">
-        {t('subscription-login.close')}
-      </button>
+      <CloseLogin pending={pending} onClose={onClose} testId="subbatch.close" />
     </section>
   );
 }

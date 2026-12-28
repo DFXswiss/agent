@@ -1,0 +1,8 @@
+{
+  "source": "contracts/api/objects.json",
+  "why": "The rows of sessions and models list or describe the program of one provider.",
+  "found": {
+    "value": 3,
+    "text": 6
+  }
+}

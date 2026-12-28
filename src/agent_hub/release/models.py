@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from agent_hub.auth.fields import Uuid7
+from agent_hub.personacts.models import PassedOver
 
 Credential = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,1400}$")]
 """An approval key's credential ID (`auth.approval_keys`), unpadded base64url (at most 1023 bytes)."""
@@ -27,6 +28,16 @@ class ExceptedCheck(BaseModel):
     state: Literal["failed", "missing", "running", "skipped"]
 
 
+class ActBody(BaseModel):
+    """The person's own act beside the approval (ADR-3726, `personacts.release`): the conditions passed over, and the
+    device request envelope of kind `github.person_act` for the merge; null for the rollout of a release that was
+    merged on GitHub."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    passed_over: PassedOver
+    request: dict[str, Any] | None
+
+
 class ApprovalBody(BaseModel):
     """Body of `POST /v1/workgroups/{wg}/release-approvals`."""
 
@@ -42,6 +53,13 @@ class ApprovalBody(BaseModel):
     section 12)."""
     review: dict[str, Any] | None = None
     """The device request envelope of kind `github.release_review` (form checked by `requests.store`)."""
+    act: ActBody | None = None
+
+    @model_validator(mode="after")
+    def _one_way(self) -> ApprovalBody:
+        if self.act is not None and (self.exception is not None or self.review is not None):
+            raise ValueError("act")
+        return self
 
 
 class UpdateReport(BaseModel):

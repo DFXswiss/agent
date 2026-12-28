@@ -37,7 +37,8 @@ test('@LIVE-03 @R-4.2 @R-6.5 @R-14.4 @R-P.6 @R-P.10 @live @needs-vm subscription
     const onboarded = await onboard(page, orchestrator, 'Ada Live03');
     const userId = await depositCredential(page, onboarded.recoveryCode, 'claude_subscription', {
       token,
-      email: null,
+      // the test's own: the provider is not asked for the account of the operator's token
+      email: 'live-03@example.com',
       kind: 'setup_token',
     });
     await chooseModelAccess(page, 'subscription', MODEL);

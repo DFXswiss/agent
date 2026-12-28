@@ -234,9 +234,12 @@ export const PromptQueue = memo(function PromptQueue({
   }, [app, task.task_id]);
   useEffect(() => watch.current!.prompts(prompts), [prompts]);
   const actions = useQueueActions(task, writer, texts);
-  if (queue === null || queue.prompts.length === 0) return null;
   // the hub's number; a hub that names none answers the whole queue
-  const count = queue.total ?? queue.prompts.length;
+  const count = queue === null ? 0 : (queue.total ?? queue.prompts.length);
+  if (queue === null || count === 0) return null;
+  // the link compares with the rows that stand here, not with ten: after a withdrawal whose new read failed there are
+  // nine of them, and the tenth prompt is on the list page only
+  const shown = queue.prompts.slice(0, QUEUE_FIRST);
   const heading = t(`queue.heading.${new Intl.PluralRules(locale).select(count)}`, {
     count: formatNumber(count, locale),
   });
@@ -261,14 +264,14 @@ export const PromptQueue = memo(function PromptQueue({
           data-calm-list=""
           data-testid="chat.queue.list"
         >
-          {queue.prompts.slice(0, QUEUE_FIRST).map((prompt) => (
+          {shown.map((prompt) => (
             <li key={promptKey(prompt)} data-calm-item="" {...(claude ? claudeAttributes : promptAttributes)(prompt)}>
               <Row item={prompt} />
             </li>
           ))}
         </ul>
       </QueueContext.Provider>
-      {count > QUEUE_FIRST && (
+      {count > shown.length && (
         <Link
           className={
             claude

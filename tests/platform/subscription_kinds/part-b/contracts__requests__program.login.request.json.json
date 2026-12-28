@@ -1,0 +1,9 @@
+{
+  "source": "contracts/requests/program.login.request.json",
+  "why": "This login takes one subscription kind only.",
+  "found": {
+    "kind": 2,
+    "term": 1,
+    "text": 2
+  }
+}

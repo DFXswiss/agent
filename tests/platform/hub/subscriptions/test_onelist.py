@@ -28,6 +28,7 @@ from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions import test_records as own_records
 from tests.platform.hub.subscriptions import test_use as uses
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.subscriptions.test_org_program_manage import (
     UNCHECKED,
     _created,
@@ -46,7 +47,7 @@ from tests.platform.hub.usage.support import window
 FIRST = SUBSCRIPTION
 FIELDS = {
     "id", "kind", "provider", "owner_id", "primary", "version", "epoch", "created_at", "updated_at", "use", "reading",
-    "state", "fable_state", "duplicate", "need", "limits",
+    "failure", "state", "fable_state", "duplicate", "need", "limits",
 }  # fmt: skip
 """The fields of every row, whatever its provider."""
 NOBODY = {"pool": False, "orgs": []}
@@ -151,7 +152,7 @@ def test_a_row_names_at_most_the_newest_limits() -> None:
 
 
 def test_a_record_without_a_row_is_left_out() -> None:
-    """A record the rows do not name - none today, `rows_for` names each one - is no half row."""
+    """A record the rows do not name - one no list shows yet (`outcomes.pending`) - is no half row."""
     connection: Any = SimpleNamespace(execute=lambda *_: SimpleNamespace(fetchall=list))
     identity: Any = SimpleNamespace(id=uuid4(), updated_at=AT)
     assert onelist.rows(connection, uuid4(), onelist.Read([identity], {}, [])) == []
@@ -169,6 +170,7 @@ def test_a_person_reads_the_subscriptions_of_both_providers_in_one_shape(desk: A
     assert studio.desk.put(writer, legacy, 0).status_code == 200
     primary, second = str(legacy["header"]["id"]), _own(studio, writer)
     further = uses._put(studio.desk, writer, FIRST, pool=False, orgs=[studio.org])
+    seen(studio.hub)  # a record is listed once its measurement has an outcome (ADR-1892 section 6d)
     _aged(studio, second, further, primary)
     answer = _mine(writer)
     rows = answer["subscriptions"]
@@ -263,6 +265,7 @@ def test_the_routes_by_id_serve_a_persons_record_of_either_provider(desk: Any, k
     family = limits.own_key(writer.id, "openai") if kind == KIND else limits.own_key(writer.id)
     made = _limit(studio, family if primary else record_id, limits.EXHAUSTED, minutes=2, until=timedelta(hours=1))
     assert [item["id"] for item in writer.browser.get(f"{path}/limits").json()["limits"]] == [made]
+    seen(studio.hub)
     [row] = _mine(writer)["subscriptions"]
     assert [item["kind"] for item in row["limits"]] == [limits.EXHAUSTED]
     assert writer.browser.delete(path).json() == {"kind": kind}

@@ -396,6 +396,15 @@ OLD_SSH_HELPER = (
     " Release it (request_operation type workvm.release) and call again once the device has built the current work"
     " image."
 )
+PLATFORM_DEVICE = (
+    "This VM runs on a device of the platform, or on one this device cannot prove to be its organization's own; such a"
+    " device may never read or use a credential (rule E-62). No vault item or SSH key was opened and nothing ran."
+)
+"""A placed VM whose target is no proven own device of the organization (`WorkVms.credentials_allowed`)."""
+RELEASE_IT = (
+    " Release it (request_operation type workvm.release) and call again: a new work VM of a session on a device of its"
+    " organization runs on such a device."
+)
 SSH_RELAY = "The SSH agent connection of the work VM did not start; no SSH key was forwarded, nothing ran. Try again."
 SSH_FULL = (
     f"At most {sshagent.MAX_PER_VM} jobs with SSH keys run at once in one work VM; no SSH key was forwarded and nothing"
@@ -458,7 +467,7 @@ STILL_ENDING = (
 SIZE_LIMIT = "This work VM size is above the limit of the device."
 """`limit_exceeded` of a size the device does not give: a requested size, or what a resource declaration needs."""
 TEST_SIZE_LIMIT = "This test VM size is above the limit of the device."
-"""`SIZE_LIMIT` for the test VM of a `test.run`, which is no work VM (ADR-2054, corrected on 2026-12-24)."""
+"""`SIZE_LIMIT` for the VM of a `test.run` or of a CI check, which is no work VM (`NO_WORK_SCOPES`, ADR-2054)."""
 IMPLICIT_TOOLS = frozenset({"workvm_exec", "workvm_browse"})
 VOLUME_TOOLS = frozenset({"workvm_exec", "workvm_browse", "workvm_sync"})
 """The tools that write in the VM: the task volume is opened before each of them (`open_volume`)."""
@@ -534,6 +543,9 @@ OWNED_SCOPES = frozenset({RUN_SCOPE, BROWSER_SCOPE, LOGIN_SCOPE, CI_SCOPE})
 17): no per-task limit, not torn down by the idle pass or stopped by the credit stop of this
 manager (their owner ends them). CI VMs are admitted as kind `ci` (`agent_runner.admission.CI`), the others as
 `work`."""
+NO_WORK_SCOPES = frozenset({RUN_SCOPE, CI_SCOPE})
+"""The VM of one `test.run` and of one CI check: no work VMs (ADR-2054), so the device's default limit of work VMs does
+not hold them (`Settings.largest`)."""
 PLACED_SCOPE = "placed"
 """The work VM the hub placed on this device for a session of any device (ML-18, `agent_runner.workvm.placed_target`).
 Not an owned scope: it idles, stops, keeps its disk and gives way like the device's own work VMs, by its last call. Its
@@ -598,13 +610,14 @@ class Settings:
     """`Config.vm_class`: the class of the device (`vm.device_class`); every work, test, browser, login and CI VM and
     every pool entry gets the RAM and disk of its row of that class (`sizes`)."""
     run_max_cpus: int | None = None
-    """The cores of the largest test VM of a `test.run`: what the device physically has, or fewer where a person limited
-    this one device (`service.run_max_cpus`); None: `max_cpus`."""
+    """The cores of the largest VM of a `test.run` or of a CI check (`NO_WORK_SCOPES`): what the device physically has,
+    or fewer where a person limited this one device (`service.run_max_cpus`); None: `max_cpus`."""
 
     def largest(self, scope: str) -> int:
-        """The cores of the largest VM of `scope`: the test VM of a `test.run` has a bound of its own, every other VM
-        the device's `max_cpus` (ADR-2054 as corrected on 2026-12-24)."""
-        return self.run_max_cpus if scope == RUN_SCOPE and self.run_max_cpus is not None else self.max_cpus
+        """The cores of the largest VM of `scope`: the VM of a `test.run` and of a CI check, which are no work VMs, have
+        a bound of their own, every other VM the device's `max_cpus` (ADR-2054 as corrected on 2026-12-24 and
+        2026-12-28)."""
+        return self.run_max_cpus if scope in NO_WORK_SCOPES and self.run_max_cpus is not None else self.max_cpus
 
     @property
     def sizes(self) -> Mapping[int, tuple[int, int, int]]:
@@ -2000,9 +2013,9 @@ class WorkVms:
         `test.run` sizes itself with its scope `run`) is held to the cap: more cores, from the call's `cpus` or from a
         resource declaration, are `vm_size_invalid` with the sentence that names each source and its cores.
         `any_class`: a placed run (rule E-92, ADR-1776), sized by every class's table and the largest size of all, never
-        by this device's class or cores limit - the hub judges the targets'. The sentences of a test VM (`run`) name the
-        sizes of the class table, those of a work VM only its 1 core (ADR-2054)."""
-        test_vm = scope == RUN_SCOPE
+        by this device's class or cores limit - the hub judges the targets'. The sentences of a VM that is no work VM
+        (`NO_WORK_SCOPES`) name the sizes of the class table, those of a work VM only its 1 core (ADR-2054)."""
+        test_vm = scope in NO_WORK_SCOPES
         try:
             settings = self.deps.settings
             if any_class:
@@ -2164,7 +2177,8 @@ class WorkVms:
         _cores(cpus, self.deps.settings.vm_class)
         largest = self.deps.settings.largest(scope)
         if cpus > largest:
-            text = SIZE_LIMIT if scope != RUN_SCOPE else f"{TEST_SIZE_LIMIT} It gives one at most {largest} CPU cores."
+            test_vm = scope in NO_WORK_SCOPES
+            text = f"{TEST_SIZE_LIMIT} It gives one at most {largest} CPU cores." if test_vm else SIZE_LIMIT
             raise OperationFailed("limit_exceeded", message=text)
 
     async def check_start(self, session: LocalSession, *, cpus: int, wait: bool = True, scope: str = "task") -> None:
@@ -7257,11 +7271,23 @@ class WorkVms:
         result["resources"] = body
         return result
 
+    def credentials_allowed(self, vm: WorkVm) -> bool:
+        """Whether a job in `vm` may get a vault item or the use of an SSH key (rule E-62, ADR-101): the device that
+        runs the VM reads what its calls carry. A VM of this device may, by the hub's answer for each item; one on
+        another device only when this device's own verified logs prove an own device of the organization
+        (`PlacedSource.own_target`), whatever the hub placed. Everything else counts as a platform device."""
+        if vm.remote_placement is None:
+            return True
+        return self.deps.placed is not None and self.deps.placed.own_target(vm)
+
     async def vault_items(
         self, context: Any, vm: WorkVm, session: LocalSession, entries: Sequence[Mapping[str, Any]], env_tool: str
     ) -> list[vault_vm.Placed]:
-        """The vault items of a job in `vm` (ADR-904 stage S1c): the VM's helper must place them (`OLD_HELPER`), then
-        each is asked from the hub for the session and opened (`vault_vm.place`); `CheckFailed` with the reason."""
+        """The vault items of a job in `vm` (ADR-904 stage S1c): the VM's device may read them (`credentials_allowed`)
+        and its helper must place them (`OLD_HELPER`), then each is asked from the hub for the session and opened
+        (`vault_vm.place`); `CheckFailed` with the reason."""
+        if not self.credentials_allowed(vm):
+            raise CheckFailed("rights_denied", message=PLATFORM_DEVICE + RELEASE_IT)
         await self._helper_at_least(vm, jobs.VAULT_HELPER, OLD_HELPER)
         return await vault_vm.place(context, session.id, entries, env_tool)
 
@@ -7280,7 +7306,11 @@ class WorkVms:
         (`ssh.open_keys`), and the relay is ready before the job starts; a refusal is the tool error of its code
         (`VAULT_ERRORS`) with the reason, a relay that does not answer `unavailable` (`SSH_RELAY`). Beyond
         `sshagent.MAX_PER_VM` running forwardings of the VM the call is `unavailable` (`SSH_FULL`) before the hub is
-        asked."""
+        asked. A VM whose device may not use a credential (`credentials_allowed`) gets none: that device could ask for
+        signatures while the relay is open."""
+        if not self.credentials_allowed(vm):
+            self.deps.log(f"runner.workvm ssh_refused session_id={session.id} error=platform_device")
+            raise CallFailed("forbidden", PLATFORM_DEVICE + RELEASE_IT)
         if not self.ssh_agents.room(vm):
             self.deps.log(f"runner.workvm ssh_refused session_id={session.id} error=full")
             raise CallFailed("unavailable", SSH_FULL)

@@ -41,7 +41,7 @@ export const asOne = (path: string): string => `${path}${path.includes('?') ? '&
 const notFound = (error: unknown): boolean => error instanceof HubError && error.code === 'not_found';
 
 /** Whether a hub before the one list refused its query parameter (module comment). */
-const older = (error: unknown): boolean =>
+export const older = (error: unknown): boolean =>
   error instanceof HubError &&
   error.code === 'request_invalid' &&
   !(isRecord(error.detail) && Array.isArray(error.detail.pointers));
@@ -62,6 +62,16 @@ export async function asked(
 /** The header of a sealed record as the hub sent it, `{}` for a malformed one. */
 const headerOf = (record: unknown): Record<string, unknown> =>
   isRecord(record) && isRecord(record.header) ? record.header : {};
+
+/** Exactly one stored state of a record: the version of its signed header and its signature. */
+export interface Seen {
+  readonly version: number;
+  readonly sig: string;
+}
+
+/** Whether `record`, as the hub sent it, is in the state `seen`. */
+export const isSeen = (record: unknown, seen: Seen): boolean =>
+  isRecord(record) && record.sig === seen.sig && headerOf(record).version === seen.version;
 
 /** A record of the second provider of an older hub as a row of the one list; a hub that names no `primary` lists the
  *  primary one alone, one that names no time of the change leaves the time it was signed (module comment). */
@@ -212,18 +222,16 @@ export const unknownField = (error: unknown): boolean =>
   error.detail.pointers.length === 1 &&
   error.detail.pointers[0] === '';
 
-/** Writes a new version of the user's own login of the second provider by its kind, the one route the hub takes it on.
- *  There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
- *  changed); a hub before that field is asked once more without it. */
-export async function writeSecond(
+/** Writes `body` with the fields of `newer`; a hub that does not know them is asked once more without them. */
+async function write(
   context: RequestsContext,
+  target: string,
   body: Readonly<Record<string, unknown>>,
-  sameLogin: boolean,
+  newer: Readonly<Record<string, unknown>> | null,
 ): Promise<void> {
-  const target = `/v1/me/credentials/${PROGRAM_KIND}`;
-  if (sameLogin) {
+  if (newer !== null) {
     try {
-      await context.client.request('PUT', target, { body: { ...body, same_login: true } });
+      await context.client.request('PUT', target, { body: { ...body, ...newer } });
       return;
     } catch (error) {
       if (!unknownField(error)) throw error;
@@ -232,11 +240,35 @@ export async function writeSecond(
   await context.client.request('PUT', target, { body });
 }
 
+/** Writes a new version of a subscription by its ID; `sig`: only over the record with this signature, which a hub from
+ *  before compares by its version alone. */
+export const writeById = (
+  context: RequestsContext,
+  id: string,
+  body: Readonly<Record<string, unknown>>,
+  sig?: string,
+): Promise<void> =>
+  write(context, `/v1/subscriptions/${encodeURIComponent(id)}`, body, sig === undefined ? null : { expected_sig: sig });
+
+/** Writes a new version of the user's own login of the second provider by its `kind`, the one route the hub takes it on.
+ *  There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
+ *  changed). */
+export const writeSecond = (
+  context: RequestsContext,
+  kind: string,
+  body: Readonly<Record<string, unknown>>,
+  sameLogin: boolean,
+): Promise<void> => write(context, `/v1/me/credentials/${kind}`, body, sameLogin ? { same_login: true } : null);
+
 /** `DELETE /v1/subscriptions/{id}`, `not_found` counts as done; `second` as `readById` has it: the own login of the
- *  second provider an older hub still holds is refused, and nothing is removed (module comment). */
-export async function removeById(context: RequestsContext, id: string, second: boolean): Promise<void> {
+ *  second provider an older hub still holds is refused, and nothing is removed (module comment). With `only` the hub
+ *  removes the record in this state alone (`version_conflict` for any other); an older one refuses that (`older`). */
+export async function removeById(context: RequestsContext, id: string, second: boolean, only?: Seen): Promise<void> {
+  const record = encodeURIComponent(id);
+  const state = only === undefined ? '' : `version=${only.version}&sig=${encodeURIComponent(only.sig)}`;
   try {
-    await context.client.request('DELETE', `/v1/subscriptions/${encodeURIComponent(id)}`);
+    if (state === '') await context.client.request('DELETE', `/v1/subscriptions/${record}`);
+    else await context.client.request('DELETE', `/v1/subscriptions/${record}?${state}`);
   } catch (error) {
     if (!notFound(error)) throw error;
     if (second && (await secondById(context, id)) !== null) throw new RequestError('removal_hub_outdated');

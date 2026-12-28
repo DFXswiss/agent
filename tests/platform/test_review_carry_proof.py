@@ -278,13 +278,98 @@ def test_the_script_judges_the_place_by_the_whole_file(monkeypatch: pytest.Monke
     spec.loader.exec_module(script)
     base, head = "top\na\nb\n", "top\na\nc whole\n"
     monkeypatch.setattr(script, "content", lambda place, name: base)
-    monkeypatch.setattr(script, "settled", lambda file, places: "judged by its texts")
+    monkeypatch.setattr(script, "settled", lambda file, places, work: "judged by its texts")
     entries = tuple(("100644", blob_id(text)) for text in (base, head, base, head))
     for last, proofs in (("c whole", {}), ("c", {"a.py": "judged by its texts"})):
         file = script.own_change.File("a.py", "modified", None, f"@@ -1,3 +1,3 @@\n top\n a\n-b\n+{last}")
         found = script.own_change.Difference((), (), (file,))
         assert script.own_change.placed(file, base, base) is True
-        assert script.proven(found, ("1", "2", "3", "4"), {"a.py": entries}) == proofs
+        work = script.own_change.budget()
+        assert script.proven(found, ("1", "2", "3", "4"), {"a.py": entries}, work) == proofs
+
+
+def lined(count: int, *, own: str = "", base: str = "") -> str:
+    """A text of `count` lines whose sides each replace all of them but the first and the last."""
+    return "".join(
+        f"{at} {own or base}\n" if (own or base) and 0 < at < count - 1 else f"{at}\n" for at in range(count)
+    )
+
+
+@pytest.mark.parametrize("lines", [3, 600])
+@pytest.mark.parametrize(
+    ("place", "attributes", "driven"),
+    [
+        (".gitattributes", "*.md merge=union\n", True),
+        ("docs/.gitattributes", "a.md merge=union\n", True),
+        (".gitattributes", "[attr]joined merge=union\n*.md joined\n", True),
+        (".gitattributes", "*.png binary\n*.lock merge=union\n", False),
+        ("other/.gitattributes", "*.md merge=union\n", False),
+    ],
+)
+def test_a_markdown_file_git_merges_with_another_driver_is_in_no_conflict(
+    clone: Clone, lines: int, place: str, attributes: str, driven: bool
+) -> None:
+    """The repository names Git's union merge for its Markdown files: Git merges what its default merge leaves in
+    conflict, so a text by hand in its place is a change nobody reviewed."""
+    text = "docs/a.md"
+    clone.git("switch", "-q", "--detach", "pull~1")
+    fork = clone.commit({text: lined(lines), place: attributes})
+    clone.reviewed = clone.commit({text: lined(lines, own="own")})
+    clone.git("switch", "-q", "--detach", fork)
+    clone.git("switch", "-qC", "develop")
+    clone.commit({text: lined(lines, base="base")})
+    assert own_change.conflicted(lined(lines), lined(lines, own="own"), lined(lines, base="base"))
+    assert in_conflict(clone, clone.reviewed) == (set() if driven else {text})
+    clone.git("merge", "--abort", check=False)
+    code, found = clone.judge(clone.merge({text: "written by hand\n"}))
+    if driven:
+        assert (code, found["reason"], found["files"]) == (1, "own_change", [text])
+    else:
+        assert (code, found["proof"], found["kept"]) == (0, "lists", [text])
+
+
+ODD = (":(odd)notes.CSV", ":(glob)*.csv", ":!no.csv", "*.csv", "a[b]?.csv", "-x.csv", "two words\n.csv", 'a"b\\c.csv')
+"""Names Git reads as patterns, as options or in quotes where nobody tells it otherwise."""
+
+
+def test_a_name_git_reads_as_a_pattern_is_that_very_file(clone: Clone) -> None:
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    head = clone.commit(dict.fromkeys(ODD, "x\n"))
+    code, found = clone.judge(head)
+    assert (code, found["proof"], found["kept"]) == (0, "lists", sorted(ODD))
+    assert clone.judge(clone.commit({"*.py": "x\n"}))[1]["reason"] == "own_commit"
+    # of a file beside them the change itself is compared, not that of what its name matches
+    names = [name.lower().replace(".csv", ".py") for name in ODD]
+    clone.git("switch", "-q", "--detach", "pull~1")
+    fork = clone.commit(dict.fromkeys((*names, *ODD), CODE))
+    clone.reviewed = clone.commit(dict.fromkeys((*names, *ODD), OWN))
+    clone.git("switch", "-q", "--detach", fork)
+    clone.git("switch", "-qC", "develop")
+    clone.commit(dict.fromkeys((*names, *ODD), "top\n" + CODE))
+    code, found = clone.judge(clone.merge())
+    assert (code, found["proof"], found["kept"]) == (0, "lists", sorted(ODD))
+    code, found = clone.judge(clone.merge({"*.py": "top\n" + OWN + "by hand\n"}))
+    assert (code, found["files"]) == (1, ["*.py"])
+
+
+def test_no_patch_is_loaded_before_the_files_are_counted_nor_of_a_csv_file(
+    clone: Clone, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trace = tmp_path_factory.mktemp("trace") / "git"
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+
+    def patches(head: str) -> list[str]:
+        trace.write_text("", encoding="utf-8")
+        clone.judge(head)
+        return [line.rpartition(" -- ")[2] for line in trace.read_text("utf-8").splitlines() if "-U3" in line]
+
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    assert patches(clone.commit({ENTRY: "a\n"})) == []
+    assert set(patches(clone.merge(MERGED))) == {"code.py", SPEC}
+    names = [f"src/{number}.py" for number in range(review_carry.MAX_FILES)]
+    clone.git("switch", "-q", "--detach", "pull~1")
+    clone.reviewed = clone.commit(dict.fromkeys(names, "x\n"))
+    assert patches(clone.merge()) == []
 
 
 def in_conflict(clone: Clone, head: str) -> set[str]:

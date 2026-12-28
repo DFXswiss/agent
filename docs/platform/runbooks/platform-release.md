@@ -26,6 +26,7 @@ is not yet switched on on the device:
 [production-release-without-ssh.md](production-release-without-ssh.md).
 The one-step release, one approval before the merge on the page of the release pull request:
 [one-step-release.md](one-step-release.md).
+It also says how a person releases with open conditions, and how a release merged on GitHub is rolled out.
 
 A commit reaches `staging` and `main` only through
 the release pull requests `develop` -> `staging` and `staging` -> `main`, which only the release automation opens

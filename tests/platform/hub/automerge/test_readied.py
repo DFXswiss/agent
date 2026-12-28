@@ -265,6 +265,9 @@ def after_another(
     ran: list[Any] = []
 
     async def build(read: Any, *args: Any, **named: Any) -> Any:
+        if ran:
+            return await plain(read, *args, **named)
+
         async def alone(own: Any) -> None:
             with hubfacts.one_build():
                 await plain(own, *args, **named)
@@ -301,6 +304,15 @@ def test_a_shared_answer_of_a_file_counts_from_when_it_was_asked(
     assert (readied.DRAFTS.of(draft.key) is None) is pushed
 
 
+SQUASH = ["squash"]
+
+
+def squash_alone(lane: Lane) -> None:
+    """A rule of the base allows one merge method alone from now on."""
+    rule = {"type": "pull_request", "parameters": {"allowed_merge_methods": SQUASH}}
+    lane.github.world.answers[f"/repos/{REPO}/rules/branches/develop"] = [rule]
+
+
 @pytest.mark.parametrize("said", [False, True], ids=["expired", "said"])
 @pytest.mark.parametrize("changed", [False, True])
 def test_a_rule_that_changed_after_the_build_read_it_is_no_proof(
@@ -308,11 +320,12 @@ def test_a_rule_that_changed_after_the_build_read_it_is_no_proof(
 ) -> None:
     """Review 1 of #3649, second round: another build read the new rules meanwhile, so answers about them stand. Red
     before: they were taken for the ones this build had used. Review 2 of #3676: the same without a delivery, when the
-    old answer expired; red before as well."""
+    old answer expired; red before as well. After a delivery the build keeps no facts, and its repeat reads the new
+    rules (Review 2 of #3748)."""
 
     async def rule(alone: Any) -> None:
         if changed:
-            draft.github.world.answers[f"/repos/{REPO}/rules/branches/develop"] = [{"type": "non_fast_forward"}]
+            squash_alone(draft)
         if said:
             standing.said("repository_ruleset", b"{}")
         else:
@@ -324,7 +337,15 @@ def test_a_rule_that_changed_after_the_build_read_it_is_no_proof(
     after_another(draft, monkeypatch, rule)
     stood = standing.STANDING.stood(STORED, "develop", draft.scene.clock())
     assert standing.whole(stood, STORED, "develop")
-    assert (readied.DRAFTS.of(draft.key) is None) is changed
+    facts, _built, _knew, failure = draft.kept()
+    assert facts["merge_methods"] != SQUASH
+    assert (readied.DRAFTS.of(draft.key) is None) is (changed or said)
+    assert failure == ("outdated" if said else None)
+    if said:
+        draft.scene.clock.advance(1)
+        draft.build(told=True)
+        facts, _built, _knew, failure = draft.kept()
+        assert ((facts["merge_methods"] == SQUASH), failure) == (changed, None)
 
 
 def test_a_build_notes_the_oldest_answer_it_used() -> None:
@@ -499,6 +520,96 @@ def test_a_rule_that_changes_during_the_read_of_a_ready_builds_again(
     facts, now, *_rest = draft.kept()
     assert built < now == draft.scene.clock()
     assert facts["draft"] is False
+
+
+def while_github_answers(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch, happens: Callable[[hubfacts.AppRead], Any]
+) -> dict[str, Any]:
+    """The facts of a Ready during whose read of GitHub something `happens`; they are built again."""
+    plain, built = hubfacts._ready_answer, draft.kept()[1]
+
+    async def answer(read: hubfacts.AppRead, *args: Any) -> Any:
+        found = await plain(read, *args)
+        await happens(read)
+        return found
+
+    monkeypatch.setattr(hubfacts, "_ready_answer", answer)
+    draft.out_of_draft()
+    taken = draft.scene.clock()
+    assert draft.build() > CARRIED
+    facts: dict[str, Any] = draft.kept()[0]
+    assert built < draft.kept()[1] == taken
+    return facts
+
+
+def test_the_build_after_a_changed_rule_never_uses_the_answer_of_another_build_of_its_pass(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3700. Red before: another pull request of the pass had asked for the rules, and the build that
+    follows a Ready kept the merge methods of before the change for minutes."""
+
+    async def rule(read: hubfacts.AppRead) -> None:
+        assert await hubfacts.merge_methods(read, STORED, "develop") != SQUASH
+        squash_alone(draft)
+        standing.said("repository_ruleset", b"{}")
+
+    assert while_github_answers(draft, monkeypatch, rule)["merge_methods"] == SQUASH
+
+
+def test_a_rule_whose_answer_expires_during_the_read_of_a_ready_builds_again(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3700: no delivery said the change. Red before: the second look took the time the pull request was
+    taken at, so an answer older than `STANDS_S` still counted."""
+    stood = standing.STANDING.stood(STORED, "develop", draft.scene.clock())
+
+    async def slow(_read: hubfacts.AppRead) -> None:
+        squash_alone(draft)
+        draft.scene.clock.advance(standing.STANDS_S - 60)  # the answers are a minute older than the facts
+        assert standing.STANDING._answers  # still kept, only too old
+        assert standing.STANDING.stood(STORED, "develop", draft.scene.clock()) != stood
+
+    assert while_github_answers(draft, monkeypatch, slow)["merge_methods"] == SQUASH
+
+
+def test_facts_that_age_during_the_read_of_a_ready_are_built_again(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3700. Red before: their age counted until the pull request was taken."""
+    monkeypatch.setattr(hubfacts, "_grounds", lambda *_: True)  # the age alone decides
+
+    async def slow(_read: hubfacts.AppRead) -> None:
+        draft.scene.clock.advance(hubfacts.REBUILD_S)
+
+    assert while_github_answers(draft, monkeypatch, slow)["draft"] is False
+
+
+def before_the_last_look(monkeypatch: pytest.MonkeyPatch, happens: Callable[[], object]) -> None:
+    """Something `happens` in the next build right before it looks whether the head moved (`AppRead.fresh`)."""
+    plain, once = hubfacts.AppRead.fresh, [happens]
+
+    async def fresh(read: hubfacts.AppRead, path: str, params: Any = None) -> Any:
+        if once:
+            once.pop()()
+        return await plain(read, path, params)
+
+    monkeypatch.setattr(hubfacts.AppRead, "fresh", fresh)
+
+
+def test_a_build_whose_rules_expired_while_it_ran_is_not_remembered(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3748. Red before: what stands was asked with the time the pull request was taken at, so a build that
+    took longer than `STANDS_S` was remembered with answers that no longer stood."""
+    assert None not in (readied.DRAFTS.of(draft.key), unchanged.UNCHANGED.of(draft.key))
+    before_the_last_look(monkeypatch, lambda: draft.scene.clock.advance(standing.STANDS_S))
+    unchanged.UNCHANGED.keep(draft.key, None)  # a renewal would build nothing
+    standing.STANDING._answers.clear()  # the build asks for the rules itself
+    draft.due()
+    taken = draft.scene.clock()
+    draft.build()
+    assert draft.kept()[1::2] == (taken, None)  # the facts keep the time they were taken at
+    assert (readied.DRAFTS.of(draft.key), unchanged.UNCHANGED.of(draft.key)) == (None, None)
 
 
 REVIEWS = f"/repos/{REPO}/pulls/{NUMBER}/reviews"
@@ -690,6 +801,44 @@ def lane(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> Lane:
     found = Lane(Scene(stored, monkeypatch, STATES["reviewed"]), monkeypatch)
     found.scene.reader(review1_on_head=True, review1_result="no_defect")
     return found
+
+
+@pytest.mark.parametrize("when", ["while it waits for the rules", "at its last look"])
+def test_facts_whose_rules_changed_during_their_build_are_never_kept(
+    lane: Lane, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """Review 2 of #3748. Red before: only the builds after the delivery read the new rules; the one that ran already
+    kept the merge methods of before, and the hub decided on them."""
+
+    def change() -> None:
+        squash_alone(lane)
+        standing.said("repository_ruleset", b"{}")
+
+    if when == "at its last look":
+        before_the_last_look(monkeypatch, change)
+    else:
+        plain, once = lane.github.rest, [change]
+
+        async def rest(path: str, params: Any = None, *, keep: bool = True) -> Any:
+            found = await plain(path, params, keep=keep)
+            if once and "/rules/branches/" in path:
+                once.pop()()
+            return found
+
+        monkeypatch.setattr(lane.github, "rest", rest)
+    key = (lane.stored.repo, NUMBER)
+    lane.due()
+    lane.build()
+    assert lane.kept()[::3] == (None, "outdated")
+    assert lane.decided == []
+    assert unchanged.UNCHANGED.of(key) is None
+    assert set(TOLD.asked()) == {key}  # no event names it: the hub builds it once more by itself
+    lane.scene.clock.advance(1)
+    lane.build(told=True)
+    facts, _built, _knew, failure = lane.kept()
+    assert (facts["merge_methods"], failure) == (SQUASH, None)
+    assert lane.decided == [[key]]
+    assert TOLD.asked() == {}
 
 
 @pytest.mark.parametrize("told", [True, False], ids=["event", "reader"])

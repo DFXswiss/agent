@@ -11,8 +11,9 @@ is shared with another device's process but the hub.
 `run_device(spec)` is the process's entry point. Like a runner daemon, every device follows its desired state
 (`run_placements`) with `Target` until the parent creates its stop file; the session's device also runs the one
 `test.run` through `TestRuns` and `Source` and writes its result to `spec["result"]` as soon as it has it. With
-`spec["next_operation"]` it tries that run again as the operation pipeline would, and then runs a second one. At the end
-each device writes what it saw as JSON to `spec["out"]`.
+`spec["next_operation"]` it tries that run again as the operation pipeline would, and then runs a second one. While the
+file `hold` lies beside its stop file, the device sends the hub no ask for a run and says so with the file `held`. At
+the end each device writes what it saw as JSON to `spec["out"]`.
 """
 
 from __future__ import annotations
@@ -34,17 +35,19 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_runner import taskkeys
 from agent_runner.contexts import offload
+from agent_runner.crypto import vault as vault_format
 from agent_runner.crypto.keys import ed25519_private, x25519_private
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.runplace import stream
-from agent_runner.runplace.source import Keys, Source
+from agent_runner.runplace.source import WORK_START, Keys, Source
 from agent_runner.runplace.stream import channel_for
 from agent_runner.runplace.target import Target
 from agent_runner.store.pool import open_pool
 from agent_runner.sync.extensions import HeartbeatSection
 from agent_runner.sync.http import HubClient
 from agent_runner.sync.ws import WsClient
+from agent_runner.vaultuse import item
 from agent_runner.vm import capacity as vm_capacity
 from agent_runner.workvm import sync
 from agent_runner.workvm.manager import WorkVms
@@ -161,9 +164,7 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
         client: Any = channel
         peers = {device: Keys(kem=bytes.fromhex(k), sig=bytes.fromhex(s)) for device, (k, s) in spec["peers"].items()}
 
-        async def post(path: str, body: Any) -> Any:
-            return await hub.request("POST", path, dict(body))
-
+        post = _posts(spec, hub)
         kem = x25519_private(bytes.fromhex(spec["kem"]))
         follow = asyncio.ensure_future(_target(spec, runs, post, client, peers, kem, signing, machine, hub))
         out: dict[str, Any] = {}
@@ -176,7 +177,7 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
         out.update(await follow)
         stopping.set()
         await asyncio.wait_for(running, 30)
-        out["started"] = len(machine.started)
+        out |= {"started": len(machine.started), "placed_items": [job.get("vault") for job in machine.started]}
         out["members"] = _members(machine)
         async with db.connection() as conn:
             cursor = await conn.execute(
@@ -190,6 +191,42 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
         return out
     finally:
         await db.close()
+
+
+def _posts(spec: dict[str, Any], hub: HubClient) -> Any:
+    """The signed requests of this device to the hub, its uses of vault items included."""
+    if "vault" in spec:
+        _vault(spec, hub)
+
+    hold = Path(spec["stop"]).with_name("hold")
+
+    async def post(path: str, body: Any) -> Any:
+        while path == WORK_START and hold.exists():
+            # the parent decides what the hub does before this ask: it holds the ask here and is told so
+            hold.with_name("held").touch()
+            await asyncio.sleep(0.02)
+        named = dict(body)
+        if spec.get("names_no_items"):  # a runner of before ADR-1776's amendment of 2026-12-28
+            named.pop("vault", None)
+        return await hub.request("POST", path, named)
+
+    return post
+
+
+def _vault(spec: dict[str, Any], hub: HubClient) -> None:
+    """The vault items of the run on this device: each use is the production request of `vaultuse.item` to the hub with
+    this device's own signature; the sealed record the hub answers is opened with the collection's key and the author's
+    key of the specification, in place of the ones a daemon reads from its verified logs and its key store."""
+
+    async def opened(_context: Any, item_id: str, answer: Any) -> item.Opened:
+        body = vault_format.open_item(
+            bytes.fromhex(spec["vault_key"]), answer["record"], bytes.fromhex(spec["vault_author"])
+        )
+        return item.Opened(item_id, answer["scope"], answer["kind"], json.loads(body)["fields"])
+
+    patched = cast(Any, item)
+    patched.runtime = lambda _context: SimpleNamespace(client=hub)
+    patched.opened = opened
 
 
 async def _source(  # noqa: PLR0917 - one device's parts
@@ -210,14 +247,16 @@ async def _source(  # noqa: PLR0917 - one device's parts
         kem=kem,
         signing=signing,
         log=machine.logs.append,
-        poll=float(spec.get("poll", 0.05)),
-        follow_poll=float(spec.get("poll", 0.05)),
+        poll=0.05,
+        follow_poll=0.05,
         queue_seconds=float(spec["queue_seconds"]),
     )
     local = dataclasses.replace(
         local_session(spec["session"], task_id=spec["task"]), org_id=spec["org"], wg_id=spec["wg"]
     )
     params = {"cpus": spec["cpus"], "kind": "unit", "command": "pytest -q", "cwd": "/workspace/repos/o/r"}
+    if spec.get("vault"):
+        params["vault"] = spec["vault"]
 
     def ctx(operation: str, attempt: int = 1) -> OperationContext:
         return OperationContext(

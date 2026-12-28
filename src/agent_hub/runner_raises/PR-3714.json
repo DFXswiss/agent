@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "the runner asks the hub before it renews a subscription login at the provider and says which record it cannot open, so two devices never renew one login at once and a device that cannot read a login gives the duty up"}

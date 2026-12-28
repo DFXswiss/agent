@@ -15,14 +15,16 @@ records show (ADR-1137, no GitHub read) and answers at once:
 - the pull request is open (`409 conflict` `not_open`), `head_sha` is its head (`not_the_head`, the code of the
   comment command's `ci.order_dropped`), the head's Review 1 counts no defect (`review1_missing`, the code of the
   review rule; while the switch `records_decide` is on only from its review record, while it is off only from its
-  comment, `review_source.held`), and no member's start of the head is open (`duplicate`).
+  comment, `review_source.held`; the head of a release gets no Review 1 and needs none, `RELEASE`), and no member's
+  start of the head is open (`duplicate`).
 
 Each of these refusals after the rights check is audited `pr.ci_start` with result `denied` and the reason
 (`Refused`, appended by the route in a transaction of its own, `audit_refusal`); a stored start is audited `requested`.
 
 The CI controller of a device reads the open starts of the workgroups the device is assigned to (`device:wg`,
 `DeviceView.assigned`) whose head is still the head of the open pull request in `hub.core_pull` (`open_starts`,
-the members' before the hub's own, each oldest first, at most `DEVICE_SHOWN` together), and ends each once (`end`,
+the members' before the hub's own, each oldest first, at most `DEVICE_SHOWN` together; when more of the hub's own wait
+than fit, they take turns, `TURN_S`), and ends each once (`end`,
 scoped to the same workgroups): `taken` - then it starts the checks exactly as for a comment (the same `pending` of
 `agent_runner.ci.controller`) - or `refused` `unknown_check`, the one reason only it can judge (a name the definition it
 follows the head with does not hold). The end is one conditional update of an open row of a
@@ -31,8 +33,8 @@ controllers; the same end again by the same device answers the same state (a los
 is `409 conflict` `ended`. What the hub's records decide needs no controller: an open start whose pull request is no
 longer open reads `not_open`, one whose head was pushed over `not_the_head`, one no controller ended within `OPEN_FOR_S`
 `expired` (`state_of`); the device list no longer names it, its end is `409 conflict` with that reason, and a new start
-of the head may be asked. Within a minute the job `cistart.ended` (`agent_hub.cistart.jobs`) stores that state as the
-end of the start (`end_outdated`), so none stays open for ever. The hub deletes no row.
+of the head may be asked. The job `cistart.ended` (`agent_hub.cistart.jobs`) runs every minute and stores that state as
+the end of the start (`end_outdated`), at most 100 starts per run, so none stays open for ever. The hub deletes no row.
 
 The hub orders a start itself when the controller owes a head its light checks (`order`, `agent_hub.cistart.jobs`,
 ADR-3419): such a start has no actor (`actor_id` null) and is ended like any other. It orders the light checks of the
@@ -85,6 +87,14 @@ one start is at most about 1200 bytes as JSON (the ID 36, the repository 140, th
 at most 40 characters with their quotes and commas 860, the time 24, the keys and punctuation about 80), so 20 starts
 are at most about 24 KiB - well below the line with its envelope, while 100 would not fit
 (`agent_runner.ci.starts.STARTS_MAX` bounds the relay the same way)."""
+DEVICE_READ = 100
+"""The most open starts one read of the device looks at to fill its page (`open_starts`): the hub's own ones that wait
+beyond the page take turns in it."""
+TURN_S = 300
+"""How long the page shows the same ones of the hub's own waiting starts while their number stays the same: a few polls
+of the controller. So ten starts no controller takes hide an eleventh for one turn at most. It is no guarantee for every
+number: with many waiting at once, or few places beside the members' starts, one may still expire unseen; the hub then
+orders it again."""
 HUB_REASONS = ("not_open", "not_the_head", "review1_missing", "duplicate")
 """The reasons the hub judges from its own records (`409 conflict`)."""
 CONTROLLER_REASONS = ("unknown_check",)
@@ -107,19 +117,31 @@ CURRENT = (
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = s.number AND p.state = 'open' AND p.head_sha = s.head_sha"
 )
 """Only a start whose head is the head of the open pull request (the device's read)."""
+RELEASE = (
+    "coalesce(p.release AND (p.head, p.base) IN (('develop', 'staging'), ('staging', 'main'))"
+    " AND f.facts ->> 'fork' IS DISTINCT FROM 'true'"
+    " AND (f.facts ->> 'fork' = 'false' OR o.head_sha = p.head_sha), false)"
+)
+"""Whether the pull request is a release of the repository's own branches, `develop` -> `staging` or `staging` ->
+`main`: its head counts as reviewed (ADR-1929 point 4, as in `agent_runner.ci.controller`). The branch is proven as
+`release.review_page` proves it: the facts say it is no fork's, or the repository's own branch stands at the head."""
 PULL = {
     records: "SELECT p.state, p.head_sha, p.review1_result, p.review1_head_sha, EXISTS (SELECT 1"
     " FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id WHERE ct.repo_id = r.id"
     " AND ct.number = p.number AND t.wg_id = %(wg)s), "
     + review_source.held(1, records)
+    + f", {RELEASE}"
     + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " LEFT JOIN hub.core_branch o ON o.repo_id = r.id AND o.name = p.head AND o.unlisted_at IS NULL"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
     for records in (False, True)
 }
 """The hub reader's facts of a pull request of the organization's repository (ADR-1137), as `merging.requests.PULL`
 reads them, with the head's Review 1 and whether a review row of the source the switch `records_decide` names holds it
-(`review_source.held`: a review record while on, a comment while off): no row for a repository of another
-organization, one the hub reads only for the overview (`coordinated` false) or an unknown number."""
+(`review_source.held`: a review record while on, a comment while off) and whether it is a release (`RELEASE`): no row
+for a repository of another organization, one the hub reads only for the overview (`coordinated` false) or an unknown
+number."""
 OPEN_HEAD = (
     "SELECT id FROM hub.ci_start WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s AND state = 'open'"
     " AND created_at > %s AND actor_id IS NOT NULL LIMIT 1"
@@ -193,6 +215,8 @@ class Pull:
     review1_held: bool = False
     """Whether a review row of the head of the source the switch `records_decide` names holds the Review 1 of the
     columns (`review_source.held`); the columns of the other source are history and count for nothing."""
+    release: bool = False
+    """Whether it is a release of the repository's own branches, whose head needs no Review 1 (`RELEASE`)."""
 
 
 class Refused(HubError):
@@ -213,7 +237,7 @@ def pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int,
     row = connection.execute(PULL[records], {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
     if row is None:
         return None
-    return Pull(str(row[0]), str(row[1]), row[2], row[3], bool(row[4]), bool(row[5]))
+    return Pull(str(row[0]), str(row[1]), row[2], row[3], bool(row[4]), bool(row[5]), bool(row[6]))
 
 
 def state_of(row: tuple[Any, ...], now: datetime) -> str:
@@ -344,7 +368,7 @@ def create(
     if found.head_sha != head_sha:
         raise refuse("not_the_head")
     held = found.review1_held and found.review1_result == "no_defect" and found.review1_head_sha == head_sha
-    if not held:
+    if not (held or found.release):
         raise refuse("review1_missing")
     _lock(connection, org, name, number)
     since = now - timedelta(seconds=OPEN_FOR_S)
@@ -464,15 +488,23 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
     number, head_sha, created_at}], cut}`: the members' oldest starts, then the hub's own oldest ones in the places that
     are left (`OPEN_OF_WGS`). A start of the hub's own stands in both lists and takes a place in each, so both together
     hold at most `DEVICE_SHOWN` entries and the runner, which bounds them the same way, never cuts one from
-    `automatic` alone."""
+    `automatic` alone. When more of the hub's own wait than fit, the places go around among them every `TURN_S`,
+    and those on the page stay oldest first."""
     wgs = _wgs(found)
     if not wgs:
         return {"starts": [], "automatic": [], "cut": False}
     since = now - timedelta(seconds=OPEN_FOR_S)
-    rows = connection.execute(OPEN_OF_WGS, (wgs, since, DEVICE_SHOWN + 1)).fetchall()
+    rows = connection.execute(OPEN_OF_WGS, (wgs, since, DEVICE_READ)).fetchall()
+    members = [row for row in rows if row[7] is not None]
+    waiting = rows[len(members) :]
+    places = max(DEVICE_SHOWN - len(members), 0) // 2
+    if len(waiting) > places:
+        turn = int(now.timestamp() // TURN_S) * places % len(waiting)
+        turns = sorted((turn + place) % len(waiting) for place in range(places))  # oldest first, also around the end
+        waiting = [waiting[index] for index in turns]
     starts: list[dict[str, Any]] = []
     automatic: list[dict[str, Any]] = []
-    for row in rows:
+    for row in [*members, *waiting]:
         own = row[7] is None
         if len(starts) + len(automatic) + (2 if own else 1) > DEVICE_SHOWN:
             break

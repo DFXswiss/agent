@@ -24,6 +24,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.credentials import records
+from agent_hub.credentials.given import KINDS, Given
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -33,13 +34,15 @@ from agent_hub.features import MULTI_AGENT, ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSC
 from agent_hub.health import subscriptions as health_subscriptions
 from agent_hub.models import limits
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions import addresses, checks, refusals, verdict
+from agent_hub.subscriptions import checks, refusals, verdict
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.subscription_addresses import SEALED
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_program_subscription import (
     OWNER_RELATIONS,
@@ -159,6 +162,7 @@ def _write(studio: Studio, record: Json, expected: int, device: Any = None, **ex
 
 
 def _list(studio: Studio, person: Any = None, query: str = "") -> Json:
+    seen(studio.hub)
     answer = (person or studio.scene.admin).browser.get(f"/v1/orgs/{studio.org}/subscriptions{query}")
     assert answer.status_code == 200, answer.text
     return dict(answer.json())
@@ -664,7 +668,7 @@ def test_the_contract_names_the_addresses_of_every_record_a_person_can_hold() ->
     the first program only."""
     contract = Path(__file__).resolve().parents[4] / "contracts" / "api" / "subscriptions-list.response.json"
     named = json.loads(contract.read_text(encoding="utf-8"))["properties"]
-    everything = records.MAX_SUBSCRIPTIONS * len(addresses.KINDS)
+    everything = records.MAX_SUBSCRIPTIONS * len(KINDS)
     before, one = (form["maxItems"] for form in named["subscriptions"]["anyOf"])
     # the bound of the one list also covers an owner of 200 further records beside a primary one (PR-3381)
     assert everything <= named["own_addresses"]["maxItems"] == one
@@ -732,6 +736,7 @@ def _fill(studio: Studio, kind: str, count: int) -> None:
                 " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
                 (uuid7(), studio.org, kind, b"x" * 28, b"s" * 64, now, now),
             )
+    seen(studio.hub)
 
 
 def _counts(studio: Studio) -> tuple[int, int]:
@@ -836,7 +841,7 @@ def test_a_transfer_counts_the_program_it_moves_alone(desk: Any, monkeypatch: py
     mine = [_mine(studio) for _ in range(3)]
     job, started = _start(studio, mine[0])
     assert started.status_code == 200, started.text
-    # a pending item of the second program that becomes a further record of the organization (`orgowned.Moved.further`)
+    # a pending item of the second program, marked with it as every start marks its items
     studio.execute(
         "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
         " updated_at, further, further_kind) VALUES (%s, %s, %s, %s, 'pending', now(), true, %s)",
@@ -878,6 +883,7 @@ def _creating(studio: Studio, kind: str) -> Callable[[Any], Any]:
             root_key=studio.hub.config.platform_root_key,
             kind=kind,
             org_subscriptions=True,
+            given=Given(address=(1, SEALED)),
         )
 
     return create
@@ -1131,6 +1137,37 @@ def test_a_moved_login_counts_against_the_limit_of_its_program(desk: Any, monkey
     _full(_item(studio, admin, job, _sealed(studio, admin, mine, 2), 1), "second")
     assert _mark(studio, mine) == [(admin.id, "user", True, 1)]
     assert _counts(studio) == (3, 3)
+
+
+@pytest.mark.parametrize("program", ["first", "second"])
+def test_two_jobs_never_reserve_the_last_place_together(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, program: str
+) -> None:
+    """Review 2 of #3378: one place of the limit (3 here) is left and the organization holds no primary record. The
+    first job reserves it, of the second program for the login that becomes the primary record; the second job is
+    refused at its start, so an accepted one always finishes."""
+    _small(monkeypatch)
+    studio = _studio(desk)
+    admin, other = studio.scene.admin, studio.promote(studio.scene.writer)
+    first = program == "first"
+    kind = first_program.KIND if first else KIND
+    _fill(studio, kind, 2)
+    if first:
+        mine = _mine(studio)
+        job, started = _start(studio, mine)
+        late = _start(studio, _mine(studio))[1]
+    else:
+        mine = _own(studio, admin)
+        job, started = _transfer(studio, admin, "to_org", mine)
+        late = _transfer(studio, other, "to_org", _own(studio, other))[1]
+    assert started.status_code == 200, started.text
+    _full(late, program)
+    marked = "SELECT further, further_kind FROM hub.subscription_transfer_item WHERE transfer_id = %s"
+    assert studio.rows(marked, job) == [(True, kind)]
+    moved = _moved(studio, job, mine) if first else _item(studio, admin, job, _sealed(studio, admin, mine, 2), 1)
+    assert moved.json() == {"state": "done", "version": 2}, moved.text
+    assert _mark(studio, mine) == [(studio.org, "org", not first, 2)]
+    assert _counts(studio) == ((3, 0) if first else (0, 3))
 
 
 def test_a_pending_login_becomes_primary_when_the_primary_record_is_gone(desk: Any) -> None:
