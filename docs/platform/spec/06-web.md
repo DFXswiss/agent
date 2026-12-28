@@ -390,6 +390,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored`
   - Screen: the full lists behind its figures: the test runs, the endpoints and the ignored entries of both, 100 a page from the hub while scrolling, filtered by repository, state and branch (§5.6c, ADR-796)
   - Right: user (every repository: org:member)
+- Route: `/github/:owner/ignored/repositories`
+  - Screen: every maintained repository of that owner with its ignored measurements and tests, with a search over the names and two orders (§5.6c, ADR-3234)
+  - Right: user (every repository: org:member)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
@@ -401,6 +404,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: user
 - Route: `/settings/connections/vault`
   - Screen: the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796)
+  - Right: user
+- Route: `/settings/connections/vault/workgroups`
+  - Screen: every workgroup one item of the agent vault may be used in (`?item=`, §8.5)
   - Right: user
 - Route: `/subscriptions`
   - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, how many subscriptions wait for the user, the totals per category and provider, one link to the list of the subscriptions and the two charts, no list (§4.0 "My subscriptions", ADR-091, ADR-796)
@@ -3959,7 +3965,8 @@ Until the setting names a task no run can start, and the page says so.
 - Head: the owner with "On GitHub" and seven figures, each a link to the rows it counts: maintained repositories, open pull requests, ignored entries, red and due test runs, due endpoints and endpoints over 100 ms.
   Seven figures and one card per repository are the owner's approved design, an exception to C14 and C2 (ADR-2895 point 12).
   The whole tile is the link; where two tiles stand in a row, the third one takes its row alone, so no spot stays empty.
-- Ignored per repository ([ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md)): a table with one row for every maintained repository, in the order of the hub, the most ignored entries first; its three columns are the repository (the link to its page `/o/:org/repos/:owner/:name`), its ignored measurements and its ignored tests.
+- Ignored per repository ([ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md)): a table of the first ten maintained repositories in the order of the hub, the most ignored entries first, then "Show all {n}" to `/github/:owner/ignored/repositories?org=<id>`, the list of all of them.
+  Its three columns are the repository (the link to its page `/o/:org/repos/:owner/:name`), its ignored measurements and its ignored tests.
   Each number is the link to its entries (`/github/:owner/endpoints?state=ignored&repo=<name>`, `/github/:owner/tests?state=skipped&repo=<name>`), with the time it was read beside it.
   A number that is not the newest says why in a word (being read, newer state to follow, last read failed); "none kept here" stands where the repository has no such list and, for the tests, no marker, and "not read yet" where the hub knows nothing, never a 0.
 - Ignored test runs and endpoints: at most five of the ten the hub sends, so the page keeps the height of C2 (§12.3c), the soonest expiry first, then "Show all {n}" to `/github/:owner/ignored`; each with its repository, result, expiry and the task or pull request that repairs it, or the mark "Assigned to nobody".
@@ -3971,6 +3978,9 @@ Until the setting names a task no run can start, and the page says so.
   Each count of the test runs and endpoints is a link, also in its colour, to exactly the rows of this repository and this list it counts, for example its ignored test runs (`/github/:owner/tests?state=ignored&repo=<name>`).
   What holds a release stands in plain words (`holds.tsx`), one line per kind and all items of the gate in one, each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
   From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
+- The list of the repositories (list `github-owner.ignored-repos`) shows the same numbers and links per repository and reads the answer of the overview, which holds every row.
+  It has a search over the names and two orders in the address (`?sort=`): the hub's, the most ignored entries first (the default), and by name.
+  Its organization comes with the link (`?org=`); without one it is the first organization of the user that maintains a repository of the owner.
 - Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page while scrolling (§12.4).
   No control brings rows (§12.4), and a failed read of a further page keeps the rows and says so at their end with "Try again".
   A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
@@ -3987,9 +3997,10 @@ Until the setting names a task no run can start, and the page says so.
   While the hub holds none of the lists asked for (`total` null), they show no number and say that no list was read yet, or that none is kept.
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
-- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.by-repo` (`.info`, `.table`, `.repo`, `.count`, `.state`),
+- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.by-repo` (`.info`, `.table`, `.repo`, `.count`, `.state`, `.all.show-all`),
   `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.branch.age`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`,
   `github-owner.failed` (`data-org`), `github-owner.retry`.
+- Test IDs of the list of the repositories: `github-owner.ignored-repos` (`.back`, `.rows`), `github-owner.ignored-repo`, and `github-owner.by-repo.repo`, `.count` and `.state` of the table.
 - Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.none`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`, `.reason`, `.result`, `.marker`).
 
 ## 6. Whiteboards and notifications
@@ -5251,6 +5262,10 @@ The core is
   user's collections falls back to the personal one, which is read anew.
   An item that does not open is "not
   verifiable" with its code.
+  "Details" names the first ten workgroups of the policy; "Show all" leads to
+  `/settings/connections/vault/workgroups?item=<id>`, the list of all of them, with a search and two orders in the address (`?sort=`): the policy's (the default) and by name.
+  There an item that does not open says "not verifiable" with its code above its workgroups, and is read again once the log or the keys of its organization arrive.
+  Its way back leads to the full list of the item's collection, and to the vault's page while the item is not known.
   The volume gate measures the section and the full list with the 24 items of the volume
   user's personal collection (`counts.vault_items`).
 - **Actions** (where the user writes the collection; one primary action, the others in the card's menu, "Revoke" apart
@@ -7287,6 +7302,13 @@ A choice that can grow with the organization is no list but a searched field, on
   A text that reaches the closed field without a key (pasted, from a phone's keyboard) takes the place of the shown name and is searched alone.
   The choices stand in the flow of a form or dialog, so nothing cuts them off, and lie over the page in a row of filters, so the fields beside it stay in place.
   Every select of the web client whose options come from data or can be more than ten is a `PickerSelect`; a plain `<select>` is only for a closed set of at most ten.
+
+A search ranks its matches, because only the first ten are shown: the entry whose whole text is the search first, then an entry that holds it as whole words, then one with a word that starts with it, then any other; within a rank the order of the source stays (`ui/lists/choices.ts`).
+So "Team 1" can be chosen beside "Team 10" to "Team 19".
+Entries of the same text are told apart by a number, counted in the order of their IDs, that is shown with the name and found by the search ("Team 1 – no. 2"); it is never a part of an ID (§12.3c C9).
+A number that would give an entry the name another one really has is left out: beside an entry called "Ops – no. 1", two called "Ops" are "Ops – no. 2" and "Ops – no. 3".
+The people of a mention in a prompt (ADR-906 section 9) follow both rules, and the candidates for a parent task the ranking alone, since each shows its key or number.
+The custom fields of a topic in "Capture task" are rows of the `Picker` as well: at most ten at a time, and the line of the chosen ones names every field that holds a value.
 
 Each says how many entries match, names every chosen entry while it is searched - also one the search hides - and has no control for further entries: the search narrows them.
 The one dialog whose choices come from the hub page by page, the platform candidates of §7.3, keeps its own "Load more" below the `Picker`, and the search matches the loaded ones.
