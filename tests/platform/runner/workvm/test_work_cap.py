@@ -434,15 +434,18 @@ def test_a_ci_check_above_the_device_is_refused_with_its_largest_size(world: Wor
     """More cores than the device has, or than a person limited it to, start no VM."""
     sized(world, run_max_cpus=4)
 
-    async def body(vms: WorkVms) -> OperationFailed:
+    async def body(vms: WorkVms) -> tuple[OperationFailed, OperationFailed]:
+        with pytest.raises(OperationFailed) as sized_so:
+            vms.size_for(None, 8, scope=CI_SCOPE)
         with pytest.raises(OperationFailed) as caught:
             await vms.obtain(session(), scope=CI_SCOPE, cpus=8, kind="ci")
-        return caught.value
+        return sized_so.value, caught.value
 
-    failed = world.run(body)
-    assert failed.code == "limit_exceeded"
+    sizing, failed = world.run(body)
+    assert (sizing.code, failed.code) == ("limit_exceeded", "limit_exceeded")
+    assert str(sizing.message).startswith(manager_module.TEST_SIZE_LIMIT)
     assert failed.message == f"{manager_module.TEST_SIZE_LIMIT} It gives one at most 4 CPU cores."
-    assert world.started == []
+    assert live(world) == []
 
 
 @pytest.mark.parametrize("largest", [8, 4])  # what the device has, or what a person limited it to
