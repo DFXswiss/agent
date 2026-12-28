@@ -49,7 +49,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from agent_platform import delegate
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
-from agent_platform.errors import PlatformError
+from agent_platform.errors import PlatformError, unanswered
 from agent_platform.hub import anon_request, lookup_body, refused, segment
 from agent_platform.orgs import genesis, org_join, private_name
 from agent_platform.pairing import DISPLAY_NAME_MAX, JS_TRIM, guard_existing, hub_config, parse_invite, replace_options
@@ -254,12 +254,12 @@ def register_own(
 
 
 def _send_once_more(origin: str, path: str, body: object) -> dict[str, Any]:
-    """An anonymous request sent again with the identical body when the first answer got lost (`hub_unreachable`):
-    the hub answers an identical repeat with the stored answer."""
+    """An anonymous request sent again with the identical body when the first answer got lost or did not come in time
+    (`errors.unanswered`): the hub answers an identical repeat with the stored answer."""
     try:
         return anon_request(origin, "POST", path, body)
     except PlatformError as error:
-        if error.code != "hub_unreachable":
+        if not unanswered(error):
             raise
     return anon_request(origin, "POST", path, body)
 

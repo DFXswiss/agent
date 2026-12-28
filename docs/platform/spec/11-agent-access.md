@@ -588,6 +588,12 @@ loopback (the key compiled into the web build) or `--platform-root-key`; respons
 pairing.
 Texts it prints (`reason`, `next`) come from fixed lists in the tool, never from the hub.
 
+A request without an answer fails with one of two codes (`agent_platform.hub.no_answer`).
+`hub_timeout`: the request went out and no complete answer came in time (the read timeout, or the deadline of the attempt after the request began to go out); the hub was reached, so the next step names a defect of the hub and not the network.
+`hub_unreachable`: there was no connection, none was free on this computer, the request did not go out completely, or the connection broke.
+In session mode every failure of the relay is `hub_unreachable`, because the tool cannot tell whether the request reached the hub.
+Both leave the outcome of a write open, and every retry, wait and lookup of the tool treats them alike (`errors.unanswered`).
+
 The limit of the agent's key (`429 rate_limited`, 600 a minute for every command of one agent together, 03-api.md §1)
 is waited out (`agent_platform.hub`): a request the hub refuses for the rate was not processed, so the tool sends the
 same body again, signed anew, after `Retry-After` (1 s without one), while its waits stay within 30 s per request; only
@@ -695,6 +701,7 @@ commands and options as `agent-platform <group> --help` lists them):
     Every command and option below takes a subscription of either program (ADR-1882 as amended on 2026-12-27): `add --program` and `"program": true` in an entry of `add-many` add one of the second program;
     `subscriptions login --request <id> [--wait]` follows the login of either program, and `--code` sends the first program's code from stdin (`invalid_argument` `login_code` for the second one's, whose person enters the shown code at the provider);
     the options of a second-program login need a device of the purpose `program_parallel`, with `--vnc` `program_screen` (`no_device` otherwise);
+    its login by hand names its account itself, so `email` without an automatic login is `invalid_argument` `email` in `add`, `add-many` and `login --id`, before anything is sent;
     an automatic login of the second program is sent with `extended`, also `program login --mode automatic`, so a check for humans waits for the person (`verify` with `next`);
     No subscription is stored without its account's address (ADR-1892 §6e): every write that creates, uploads, moves or newly releases a record brings it sealed for the owner (`address`) and for the organizations whose members see the record (`addresses`).
     No record exists before its login completed: `add` and `add-many` send `claude.login` or `program.login` with everything the record is to hold (`name`, `note`, `mailbox`), and the device stores it with the address the login itself names; a login that fails leaves nothing behind.
@@ -779,7 +786,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `subscriptions add --for-org <org_id>` (its admins) adds a subscription the organization owns, of the first program or with `--program` of the second (`--name` and `--note` optional there; the login continues with `subscriptions login --request <id>`);
     `subscriptions login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for it what they do for a first-program one, the primary one included, `mailbox` too;
     `use`, `rename`, `note`, `logout` and `remove` take the caller's own subscription of either program by its ID (ADR-1882 as amended on 2026-12-27), and `use --measure` seals the empty use, which serves nobody, also on an organization's subscription;
-    a login that names its subscription needs a device that keeps the records by their ID, else it is `hub_refused` with `program_device_outdated`; the first one without a name and the primary one without a name or note are plain logins, which every device takes;
+    a login that names its subscription needs a device that keeps the records by their ID, else it is `hub_refused` with `program_device_outdated`; a new one always names its ID, also the organization's first; the primary one without a name, a note or a mailbox is a plain login, which every device takes;
     a login whose account another subscription of the organization, written before it, already has is taken back by the command that follows it to its end (`subscriptions login`, `claude login` or `program login`, with `--request` or `--wait`), whatever the program;
     it is `invalid_argument` with `same_account_login`, the other subscription's ID and `revoke_at`: a subscription the login made is removed, an existing one is logged out;
     a login names in `not_compared` each of the organization's subscriptions of its provider whose account was not compared (`id`, `provider` and why in `unverifiable`): its record does not open here (the code), or one of the two logins names no address (`no_address`), which is no match and takes no login back;
@@ -912,9 +919,10 @@ commands and options as `agent-platform <group> --help` lists them):
     `hub_refused` `device_not_assigned` for one that does not verify),
     `list` shows kind, version and whether a central executor can use it now (never a key), `check --kind google_api_key|google_subscription` is the device request `model.check` to the central executor the hub prefers for `model_access`;
     the second program's family `openai` is no part of it since the owner decision of 2026-12-14 (its key and subscription login are records under `CK`: `credentials set-api-key --family openai`, `credentials set-subscription --family openai`), only a row of it stored before is listed and removable (`remove` takes every kind);
-    `program login [--mode manual|automatic] [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_login`: it announced `login.program`): the device request `program.login {kind: "openai_subscription"}`,
+    `program login [--mode manual|automatic] [--email] [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_login`: it announced `login.program`): the device request `program.login {kind: "openai_subscription"}`,
     whose `authorize` address is opened in the browser with the code to confirm there, and the device stores the record under `CK` itself;
     it is the login of the person's own primary record, and `--request` an alias of `subscriptions login --request`;
+    `--email` is the address of the automatic login (`invalid_argument` `email` for the manual one), and a record that holds a mailbox or does not open here is logged in only on a device of the purpose `program_parallel`, because an older runner stores the login without the mailbox;
     `program login --org <org_id>` (admins of the organization, ADR-1882 as amended on 2026-12-21 and 2026-12-23) is the organization's subscription of the program: the request names the organization and goes to a device that holds the organization's credential key, as `claude login` of the organization, which stores the record under that key for every session of the organization;
     its renewal and the reading of its quota are the elected key holder's, as for the organization's first-program subscriptions;
     only on a hub with `multi_agent` on (`features.multi_agent` of `GET /v1/config`), else `hub_refused` `multi_agent_off` before anything is sent;
@@ -955,9 +963,10 @@ commands and options as `agent-platform <group> --help` lists them):
     `hub_refused` `device_not_assigned` for one that does not verify),
     `list` shows kind, version and whether a central executor can use it now (never a key), `check --kind google_api_key|google_subscription` is the device request `model.check` to the central executor the hub prefers for `model_access`;
     the second program's family `openai` is no part of it since the owner decision of 2026-12-14 (its key and subscription login are records under `CK`: `credentials set-api-key --family openai`, `credentials set-subscription --family openai`), only a row of it stored before is listed and removable (`remove` takes every kind);
-    `program login [--mode manual|automatic] [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_login`: it announced `login.program`): the device request `program.login {kind: "openai_subscription"}`,
+    `program login [--mode manual|automatic] [--email] [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_login`: it announced `login.program`): the device request `program.login {kind: "openai_subscription"}`,
     whose `authorize` address is opened in the browser with the code to confirm there, and the device stores the record under `CK` itself;
     it is the login of the person's own primary record, and `--request` an alias of `subscriptions login --request`;
+    `--email` is the address of the automatic login (`invalid_argument` `email` for the manual one), and a record that holds a mailbox or does not open here is logged in only on a device of the purpose `program_parallel`, because an older runner stores the login without the mailbox;
     `program login --org <org_id>` (admins of the organization, ADR-1882 as amended on 2026-12-21 and 2026-12-23) is the organization's subscription of the program: the request names the organization and goes to a device that holds the organization's credential key, as `claude login` of the organization, which stores the record under that key for every session of the organization;
     its renewal and the reading of its quota are the elected key holder's, as for the organization's first-program subscriptions;
     only on a hub with `multi_agent` on (`features.multi_agent` of `GET /v1/config`), else `hub_refused` `multi_agent_off` before anything is sent;
@@ -1229,6 +1238,7 @@ Commands whose output grows with the data take `--limit N` and `--fields a,b` (`
 result's lists keep at most N items (the last ones for `task show` and `session terminal`, whose text keeps its
 last N lines), their objects only the named keys; a cut list is named under `limited`, and `next_after` of
 `task follow` moves behind the last event returned.
+`audit` asks the hub for no more rows than `--limit` names (at most 100, also without the option), so nothing is cut and its `next_before` goes on behind the last row read; the cursor is kept for a page with fewer rows than asked for, even none, because more may follow.
 Without the options the output is unchanged.
 
 No command holds the whole chat of a long task (HOT-29): `task show` reads only the newest chat events from the end
@@ -1410,7 +1420,7 @@ In `task search` the list function `watchedBy(<person>)` - a person by name or
 ID, or `currentUser()` - selects after `IN` and `NOT IN` of `task` the tasks a person watches; the hub evaluates it,
 so a client part that holds it is `not_evaluable` (03-api.md §4.6).
 
-Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`, `hub_unreachable`, `hub_refused`,
+Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`, `hub_unreachable`, `hub_timeout`, `hub_refused`,
 `pairing_timeout`, `pairing_failed`, `claude_login_missing`, `claude_login_expired`, `claude_cli_missing`,
 `setup_token_failed`, `no_org`, `no_device`, `not_admin`, `invalid_argument`, `state_damaged`, `internal`, `no_write_access`, `not_inviter`,
 `device_request_failed`, `hub_too_old`, `pairing_pending`, `no_pending_pairing`, `pairing_busy`, `already_paired` (ADR-082 §9.14), `last_admin`, `not_found`, `credentials_blocked`,

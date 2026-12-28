@@ -513,6 +513,8 @@ export type Summary =
       readonly expiresAt: string | null;
       /** Why the login ended whatever its expiry says, null while the record names no such reason. */
       readonly relogin: NonNullable<ProgramSubscriptionBody['relogin']> | null;
+      /** The record holds its own mailbox; absent without one. */
+      readonly mailbox?: true;
     }
   | { readonly kind: 'mailbox'; readonly email: string; readonly host: string }
   | { readonly kind: 'dfx_debug'; readonly apiUrl: string; readonly wgs: readonly string[] }
@@ -545,6 +547,7 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
         origin: login.kind ?? 'pasted_token',
         expiresAt: login.expires_at ?? null,
         relogin: 'relogin' in login ? (login.relogin ?? null) : null,
+        ...(value.mailbox !== undefined && { mailbox: true }),
       };
     }
     case 'mailbox':
