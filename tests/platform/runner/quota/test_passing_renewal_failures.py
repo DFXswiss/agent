@@ -194,7 +194,7 @@ PASSING = pytest.mark.parametrize(
 
 
 def is_primary(kind: str, owner: str) -> bool:
-    """A person holds one record of the second program, the primary one."""
+    """Of the second program these tests give a person the primary record alone."""
     return kind == PRIMARY or (kind == PROGRAM_KIND and owner == ALICE)
 
 

@@ -71,6 +71,7 @@ Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.
    When the same cause comes a second time, it takes another way (ADR-3364); when a protection makes the repair impossible, it finishes everything else and reports the cause in one plain sentence.
    A run that still works is no missing head: the coordinator does not stop with `no_push` while an operation or a subagent the hub counts to the pull request or a check run of the head goes on; while the hub leads, a writing subagent counts from its first push.
    After the end of an operation or a check run the session has `DELIVERY_BOUND` to push the result; the whole wait ends `CHECKS_WAIT` after the fix job.
+   Amended by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): while the hub leads, a conflict, fix or `ask` job without a new head is ordered again instead, without an end.
 10. **A conversation stays a conversation.**
     A session a person started only to talk answers in the chat, also with a question back, because it interrupts no work.
     The same holds for the chat of an orchestrator with its user, which starts and steers other sessions and has no operation that asks.

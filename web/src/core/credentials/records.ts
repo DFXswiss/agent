@@ -22,7 +22,8 @@
 //   `contracts/credentials/<kind>.json` allows it (`params_invalid` otherwise).
 // - `putCredential`: `PUT /v1/me/credentials/{kind}` with `expected_version` (0 = create; an update keeps the stored
 //   record ID, HUB-13); a `409 version_conflict` (another browser or device wrote in between) is retried once with
-//   the stored version.
+//   the stored version. A new token of the second agent program's subscription keeps the owner's words of the record it
+//   replaces (`withKept`, PR-3381), as every login on a device does.
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
 //   `credentials` slice.
@@ -752,6 +753,34 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
   return entries;
 }
 
+/** What a new login keeps of the record it replaces, by kind: its owner's words, as on a device (`KEPT` in
+ *  `agent_runner.credentials.subscriptions`). The account's address goes, because a pasted token names no account. */
+const KEPT: Partial<Record<CredentialKind, readonly string[]>> = { openai_subscription: ['name', 'note', 'use'] };
+
+/** `body` with the words of the stored record it replaces (`KEPT`). A record that does not open is replaced, as a
+ *  device's login does it, unless only a missing log keeps it closed: then nothing is stored, so no word is lost. */
+async function withKept(
+  context: RequestsContext,
+  kind: CredentialKind,
+  body: unknown,
+  stored: unknown,
+  keys: readonly OwnKey[],
+): Promise<unknown> {
+  const names = KEPT[kind];
+  if (names === undefined || stored === null) return body;
+  let previous: unknown;
+  try {
+    previous = (await openRecord(context, kind, stored, keys)).body;
+  } catch (error) {
+    const { me, orgs } = context.store.getState();
+    const ids = meOrgs(me.profile).map((item) => item.org_id);
+    if (openCode(error) === 'author_not_writer' && logsIncomplete(orgs, ids)) throw error;
+    return body;
+  }
+  const kept = Object.entries(previous as Record<string, unknown>).filter(([name]) => names.includes(name));
+  return { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) };
+}
+
 async function putOnce(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
@@ -759,7 +788,8 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
   const stored = listed === undefined ? null : await fetchRecord(context, kind);
   const storedId = isRecord(stored) && isRecord(stored.header) ? stored.header.id : undefined;
   const expected = stored === null ? 0 : listed!.version;
-  const key = await currentKey(context, userId, identity);
+  const owned = await listOwnKeys(context, userId, identity);
+  const key = sealingKey(context.store, owned);
   const record = await sealRecord({
     id: typeof storedId === 'string' ? storedId : uuid7(context.now()),
     owner: userId,
@@ -769,7 +799,7 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
     author: userId,
     ts: formatTime(context.now()),
     key: key.key,
-    body,
+    body: await withKept(context, kind, body, stored, owned.opening),
     signer: identity.sig.privateKey,
   });
   const answer = await context.client.request('PUT', `/v1/me/credentials/${kind}`, {

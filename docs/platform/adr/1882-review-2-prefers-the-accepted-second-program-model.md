@@ -18,6 +18,7 @@ Amended on 2026-12-27 (section "Built: a limit per program" point 5): a rotation
 Amended on 2026-12-27 (section "Built: every list names the provider"): every list of subscriptions names the provider of each entry in the one field `provider`, and the agent tool and the web show it.
 Amended on 2026-12-27 by the owner's decision that no subscription is a primary one (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of the second program is measured by its ID, at once after its login.
 Amended on 2026-12-27 by the owner's order to treat both programs the same (section "Amendment of 2026-12-27: both programs alike for a person"): a person holds, lends and may not double subscriptions of the second program by the rules of the first one.
+Amended on 2026-12-27 by the owner's order to treat both kinds of subscription the same in every part (section "Built: one list and one shape"): one list, one shape and one set of routes by ID for both providers.
 Amended a second time on 2026-12-27 by the owner's order that both programs' subscriptions are treated the same (section "Built: the need of every login"): a person's login reports what it needs like an organization's and like one of the first program.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
@@ -324,6 +325,7 @@ This amendment follows that rule for the organization's record of the second pro
    The hub's `MINIMUM` stays 6 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), so an older runner keeps its work and refuses only those two forms (`contracts/changes/org-program-subscription.md`).
 5. **The same list and the rotation.**
    `GET /v1/orgs/{org}/subscriptions` carries the organization's record as `program_records` (one statement, at most one row), which `agent-platform subscriptions org` shows and `agent-platform subscriptions org-rotate` seals again with the organization's other records.
+   *Amended 2026-12-27 (section "Built: one list and one shape"): the clients read it in the one list; `program_records` stays for older ones.*
 6. **The device's check of the request.**
    The runner lets the reviewer request of decision 4 through as the amendment of 2026-12-22 "the runner judges no subagent's model" below says.
    A `subagent.request` passes the runner with the form of its `model_id` checked only, under every profile, and the hub decides it in check H4b ([ADR-820](820-a-device-decides-nothing.md)); the device reads no Review 2 model for it.
@@ -459,7 +461,7 @@ It must work in production as it is now, without the relay.
 5. **Display.**
    The list of the organization's subscriptions a member's sessions may use (`subscriptions.shared.usable_by`) names the organization's record beside its first-program subscriptions.
    So "My subscriptions" (`GET /v1/me/subscriptions` `shared`, `GET /v1/me/subscriptions/summary`) shows it to every member as a subscription of the organization (source `shared`, provider of the family), and never as the person's own subscription ("Dein ChatGPT-Abo", source `program`).
-   The session page names it by its ID to such a member, as the organization's other subscriptions (`models.explain`); `agent-platform subscriptions org` lists it under the organization (`program_subscriptions`).
+   The session page names it by its ID to such a member, as the organization's other subscriptions (`models.explain`); `agent-platform subscriptions org` lists it under the organization (`program_subscriptions`, since 2026-12-27 in the one list `subscriptions`).
 6. **What stays.**
    ADR-775 section 3 holds unchanged: a task that read production logs gets no session of the family and no reviewer (`review_child.LOGS_READ`), whichever record exists; for such tasks the isolated review of DFXswiss/agent#2221 remains.
    No model, program or credential falls back to another (decision 9).
@@ -646,6 +648,7 @@ These points bind the changes that build the rest; "Not built" below names what 
    So the volume of those figures cannot occur there; switching it off again removes no stored record.
 3. **The list.**
    `program_records` of `GET /v1/orgs/{org}/subscriptions` names every record with its reading, state and need, the primary one first; an older client reads `kind` and `record` as before.
+   *Amended 2026-12-27 (section "Built: one list and one shape"): a client that asks with `list=one` gets one array for both kinds.*
 4. **The login.**
    A `program.login` may name its subscription (`subscription_id`, and `slot` in plaintext); without one it is the primary record's.
    Logins of different records run side by side.
@@ -850,6 +853,7 @@ A list that holds subscriptions of both programs must say which entry is which; 
    The usage route names it for the subscriptions of both programs, whose use the hub keeps since the section "Amendment of 2026-12-27: every subscription is an equal record".
    It names it a second time per subscription of a person (`people[].subscriptions[]`), so a client that lists a person's subscriptions needs no lookup.
    The subscriptions the decision of a session looked at (`subscriptions.decision` of `GET /v1/sessions/{session}`) name it too, also those the reader sees without a name: the provider says nothing about whose record it is.
+   The parts of a category and of its providers in `GET /v1/me/subscriptions/summary` (`sections[].subscriptions[]`, `sections[].groups[].subscriptions[]`) name it too, so nobody joins them by key.
    The operator's subscriptions of `GET /v1/orgs/{org}/quotas` name it as well: every token file of a platform device is the first program's.
 3. **The agent tool.**
    `subscriptions list` and `subscriptions org` name `provider` per entry and `providers`, the count per provider of exactly the entries listed beside it.
@@ -912,6 +916,43 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
    A session bound to DFX access keeps `openrouter`.
    The column and the device state keep their two values: every decision that needs the family reads the combination.
 
+### Built: one list and one shape
+
+The owner's order of 2026-12-27: a subscription of the second provider and one of the first are treated the same in every part of the platform, with no path, right, limit, state, text or figure for one and not for the other.
+It supersedes every older sentence of this record that states such a difference for the lists, the figures and the routes by ID.
+
+Defect: an organization's list answered two arrays, `subscriptions` and `program_records`, with different fields, and mixed the KAS login into the second one.
+A person's own login of the second provider was in the figures alone, with the source `program`, and in no list; it was managed by its kind.
+
+1. **One list.**
+   `GET /v1/me/subscriptions` and `GET /v1/orgs/{org}/subscriptions` answer with `list=one` every subscription of the owner in one array, newest change first, each with the same fields (`agent_hub.subscriptions.onelist`, `contracts/changes/PR-3381.md`).
+   A value a provider cannot have is null in the same field: `fable_state`, because the second provider has no such week.
+   `duplicate` is judged for both kinds since #3378.
+2. **No subscription, no row.**
+   The organization's KAS login stands in `kas`; the sealed records of both kinds come in one array with `records=sealed`.
+3. **The figures.**
+   With `list=one` the summary names a caller's own record `record`, whatever its provider: `source` says what the record is to the caller.
+4. **The routes by ID** serve a person's own record of the second provider too: its read, its limits, its addresses and its removal.
+   A further one is written by its ID too (#3378); the person's primary one is written through `/v1/me/credentials/openai_subscription`, as the first provider's is through its kind.
+5. **Older clients and older hubs.**
+   Without the parameter every answer is as before, field by field.
+   A hub from before refuses the parameter; the agent tool (`agent_platform.sublist`) and the web (`core/subscriptions/onelist.ts`) ask once more without it and map the answer of before, each in one module.
+   Chosen over a new route, because the rights, the reads and the checks are the same, and over a changed answer, because an older client would lose its fields.
+6. **The order.**
+   The list has one order for both providers, the newest change first, and no primary one before the others.
+   So a second login of one account is marked on the later entry of that order (`same_account_as`).
+7. **The switches** stay as they are: while `multi_agent` is off a person's list and routes by ID name no record of the second provider, and its removal works.
+8. **A login keeps its owner's words on every path.**
+   The device that stores a login over a stored record, an organization's or a person's, keeps its `name`, `note` and `use`, and for the same account its `email`, also when the request names none of them (`program_records.store_login`, `subscriptions.kept_fields`).
+   A token pasted in the web keeps the first three (`core/credentials/records.ts`); its address goes, because a pasted token names no account.
+   The rule stands where the record is written, not in the request, so an older client that sends no words loses none.
+9. **A write says when the login is the stored one.**
+   A person's primary record is written by its kind, and there the hub takes every new version for a new login: it ends used-up marks and blocks and clears the stored addresses.
+   The hub cannot open the record to see that only the name or the note changed, so the owner's client says it with `same_login`, as it states the mirror of a sealed use.
+   A false statement keeps limits and addresses of the writer's own subscription only, and a login by a device or a write without the field has the effects of before.
+   Chosen over a digest of the account as `account_ref`, because a digest recognises an upload that names its account and never a record a device's login stored.
+   A write with `same_login` that names no account leaves the account the last upload named, so the next upload of that account is still the same login (`accounts.login_kept`, #3378).
+
 ### Built: the need of every login
 
 The owner's order of 2026-12-27: the subscriptions of both programs are treated the same in every part of the platform, without a path, right, limit, state, text or figure for one that the other lacks.
@@ -944,8 +985,8 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
 
 ### Not built yet
 
-- Records, routes, contracts, tool and web still carry the mark `primary` and store that record apart; removing it for both programs, with the migration of the stored records, is the next change of this order.
-- The login options and `mailbox` of the second program and the display follow after it.
+- The second provider's automatic login with a mailbox of its own, and its login commands, are #3379; until then `mailbox` refuses its records, which is no lasting difference.
+- Records, routes, contracts, tool and web still carry the mark `primary` and store that record apart; #3322 removes it for both programs, with the migration of the stored records.
 
 ## Amendment of 2026-12-27: both programs alike for a person
 
@@ -1004,7 +1045,7 @@ The order supersedes every older sentence that states a difference; this section
 - Which record a session is given: the walk of the decision, the picker, the defaults and the reach ask the rule for the first program and read an organization's records of the second one by their owner and its mirror.
   So the state of an organization as a whole ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6) and its figure ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md)) count of the second program only the records the organization holds (`shared.Release.orderable`).
   The readers named here have to ask `released_in` with `kinds=("openai_subscription",)` for a session of the second program and order a person's released record only to a device with `model.program_personal`.
-- The login commands and the mailbox, the check of a stored login (`credential.check`), and one list with one shape for both programs.
+- The check of a stored login (`credential.check`) for the second program.
 
 ## What remains before the preferred model applies
 

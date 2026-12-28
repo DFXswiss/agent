@@ -6,7 +6,7 @@ section 6c as amended; the web's twins are `web/src/core/subscriptions/addresses
 Every subscription is named by its e-mail address, never by its owner's member name and never by a placeholder:
 
 - an own record by the address its opened record names (`subscriptions list` opens it);
-- a login of the second program by the address its access token names (`token_address`), or, where it names none, the
+- a record of the second provider by the address its access token names (`token_address`), or, where it names none, the
   one its record keeps (`program_address`), read from the opened record, never from an address stored for the members;
 - a subscription of another owner - an organization's, a person's share, one of the operator's pool - by the address
   the hub returns with its row (`address`: sealed for one of the reader's organizations,
@@ -16,11 +16,11 @@ Every subscription is named by its e-mail address, never by its owner's member n
 
 Where no address can be shown the entry says exactly that with the subscription's ID and the step that repairs it
 (`missing`: the reason of the hub - `admins`, `owner`, `admins_login`, `owner_login`, `outside`, `absent` - or of the
-reader - `unopened`, `unloaded`, `none`, `unverifiable`, `program`, `file`, `gone`) and carries `address_missing` with
+reader - `unopened`, `unloaded`, `none`, `unverifiable`, `file`, `gone`) and carries `address_missing` with
 the reason. The steps name the tool's own command where the page names a visit of “All subscriptions” or, for an
 organization's subscription, of “Organization subscriptions that need action”.
 
-A login of the second program whose token cannot be decoded is named by the address its record keeps; every answer that
+A login of the second provider whose token cannot be decoded is named by the address its record keeps; every answer that
 shows, stores or compares that address carries `address_fallback` with the reason (`token_unreadable`), never a part of
 the token. A logged-out login has no token, so its record is the only source and no fallback happens.
 
@@ -46,6 +46,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from agent_platform.errors import PlatformError
+from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.state import ORG
@@ -105,10 +106,6 @@ MISSING = {
         "No address stored (subscription {id}) - log the subscription in again, which stores its account's address."
     ),
     "unverifiable": "Address cannot be read: the subscription does not verify (subscription {id}) - log it in again.",
-    "program": (
-        "No address known (subscription {id}) - its ChatGPT login names no address; log it in again under “Model"
-        " access”, then it shows its account's address."
-    ),
     "file": (
         "Token file {label} (subscription {id}) - it has no address; add the subscription under “Add subscription” to"
         " show its address."
@@ -231,60 +228,15 @@ def named(opener: Opener, record_id: str, address: object, owner: str | None = N
 
 
 def own_title(entry: dict[str, Any]) -> dict[str, Any]:
-    """The title of an own record of `subscriptions list` (its opened address), else why there is none."""
+    """The title of an own record of `subscriptions list` (its opened address, with `address_fallback` when the entry
+    names a reason), else why there is none."""
     record_id = str(entry.get("id"))
     if "unverifiable" in entry or entry.get("status") == "unverifiable":
         return missing("unverifiable", record_id)
     email = entry.get("email")
-    return {"title": email} if is_address(email) else missing("none", record_id)
-
-
-Program = tuple[str, str | None, str | None]
-"""An opened login of the second program: its record ID, its address (`program_address`) and why that is the stored
-one (`address_fallback`)."""
-
-
-def program_title(found: Program | str | None, record_id: str) -> dict[str, Any]:
-    """The title of the own login of the second program (`programAddress` of the web) from `own_program`: its
-    address (`program_address`), with `address_fallback` when it names a reason, `program` for a record that names
-    none, `unopened` for a login that does not open, `unloaded` for another or no login."""
-    if found == "unopened":
-        return missing("unopened", record_id)
-    if not isinstance(found, tuple) or found[0] != record_id:
-        return missing("unloaded", record_id)
-    _id, email, fallback = found
-    if email is None:
-        return missing("program", record_id)
-    return {"title": email, "email": email, **fallback_field(fallback)}
-
-
-def own_program(account: Any) -> Program | str | None:
-    """`(record ID, address, why it is the stored one)` of the caller's own login of the second program, opened with
-    its `CK` (`orgsubs._own_program`); None without one, `unopened` when it does not open."""
-    found = _own_program_opened(account)
-    return found if not isinstance(found, tuple) else (found[0], found[1][2], found[1][3])
-
-
-def _own_program_opened(account: Any) -> tuple[str, tuple[int, str, str | None, str | None]] | str | None:
-    """`(record ID, (version of its verified header, its signature, address, why it is the stored one))` of the
-    caller's own login of the second program (`own_program`); None without one, `unopened` when it does not open or its
-    body does not pass `contracts/credentials/openai_subscription.json` (`valid_program_subscription`)."""
-    from agent_platform import orgsubs, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
-    from agent_platform.credentials import valid_program_subscription  # noqa: PLC0415
-
-    try:
-        found = orgsubs._own_program_record(account)  # the one opening of the program login
-    except (subscriptions.Unverifiable, PlatformError):
-        return "unopened"
-    if found is None:
-        return None
-    record_id, version, sig, body = found
-    try:
-        if not valid_program_subscription(body):
-            return "unopened"
-        return record_id, (version, sig, program_address(body), address_fallback(body))
-    finally:
-        body.clear()
+    if not is_address(email):
+        return missing("none", record_id)
+    return {"title": email, **fallback_field(entry.get("address_fallback"))}
 
 
 # --- storing the addresses (`subscriptions addresses`) ------------------------------------------------------------
@@ -379,44 +331,18 @@ def _sealed(
 Opened = dict[str, tuple[int, str, str | None, str | None]]
 """What the writer opened of its records, by record ID: the version of the verified header, the signature of that
 record (`sig`), the address the record names (None when it names none) and why that is the stored one of a login of the
-second program (`address_fallback`, None without a fallback and for the first program). A record that does not verify or
-open, or whose body does not pass its contract, is not named: nothing of it is written."""
-
-
-def _further_programs(account: Any, record_ids: list[str]) -> Opened:
-    """The version, signature and address of the caller's further records of the second program `record_ids`, each read
-    by its ID and opened with the caller's `CK`; one that is gone, cannot be read, does not open or whose body does not
-    pass `contracts/credentials/openai_subscription.json` (`valid_program_subscription`) is left out."""
-    from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions names its rows by this module
-    from agent_platform.credentials import valid_program_subscription  # noqa: PLC0415
-
-    emails: Opened = {}
-    for record_id in record_ids:
-        try:
-            answer = subscriptions.fetch(account, record_id)
-            if answer is None:
-                continue
-            header, body = subscriptions.open_own(account, record_id, answer, account.cred_keys(), kind=PROGRAM_KIND)
-        except (subscriptions.Unverifiable, PlatformError):
-            continue
-        try:
-            if valid_program_subscription(body):
-                opened = (int(str(header["version"])), str(answer["record"]["sig"]))
-                emails[record_id] = (*opened, program_address(body), address_fallback(body))
-        finally:
-            body.clear()
-    return emails
+second provider (`address_fallback`, None without a fallback and for the first provider). A record that does not verify
+or open, or whose body does not pass its contract, is not named: nothing of it is written."""
 
 
 def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
-    """The caller's address entries and the version, signature and address of each own record opened with its `CK`
-    (`subscriptions.overview` names only a record of the first program whose body `subscriptions.contract_body` admits;
-    of the second one the primary record and every further one with work are opened by their own reads)."""
-    from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions names its rows by this module
+    """The caller's address entries and the version, signature and address of each own record, of either provider,
+    opened with its `CK` (`subscriptions.overview` names only a record whose body its contract admits exactly)."""
+    from agent_platform import sublist, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
 
-    entries = _entries(account.call("GET", "/v1/me/subscriptions"), "own_addresses")
+    entries = _entries(sublist.mine(account), "own_addresses")
     emails: Opened = {}
-    if any(entry.get("kind") == CLAUDE_KIND for entry in entries):
+    if entries:
         versions: dict[str, tuple[int, str]] = {}
         for item in subscriptions.overview(account, named=False, versions=versions)["subscriptions"]:
             record_id = str(item["id"])
@@ -424,88 +350,42 @@ def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
             if item.get("status") == "unverifiable" or "unverifiable" in item or record_id not in versions:
                 continue
             email = item.get("email") if is_address(item.get("email")) else None
-            emails[record_id] = (*versions[record_id], email, None)
-    programs = [entry for entry in entries if entry.get("kind") == PROGRAM_KIND]
-    if programs:
-        program = _own_program_opened(account)
-        if isinstance(program, tuple):
-            emails[program[0]] = program[1]
-        further = [str(entry["id"]) for entry in programs if entry["due"] or entry["sealed"]]
-        emails.update(_further_programs(account, [record_id for record_id in further if record_id not in emails]))
+            emails[record_id] = (*versions[record_id], email, item.get("address_fallback"))
     return entries, emails
 
 
-def _org_records(account: Any, org: str, answer: dict[str, Any], keys: dict[int, bytes]) -> Opened:
-    """The version, signature and address of each `claude_subscription` record of the organization's answer, opened
-    with its credential key (`subscriptions.open_own` checks the signed kind, `subscriptions.contract_body` the body
-    against exactly its contract); a record that does not open or whose body the contract does not allow is left
-    out."""
-    from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions names its rows by this module
-
-    emails: Opened = {}
-    for item in answer.get("records", []) if isinstance(answer.get("records"), list) else []:
-        record_id = str(item.get("id")) if isinstance(item, dict) else ""
-        record: Any = item.get("record") if isinstance(item, dict) else None
-        try:
-            header, body = subscriptions.open_own(
-                account, record_id, {"owner_id": org, "record": record}, keys, org=org
-            )
-        except subscriptions.Unverifiable:
-            continue
-        # an admitted body names an address or none (`email` of the contract); the opener's `valid_body` makes a
-        # `mailbox` a dict, whose password is cleared with the body
-        admitted = subscriptions.contract_body(body)
-        email = body.get("email")
-        body.pop("mailbox", {}).clear()
-        body.clear()
-        if not admitted:
-            # a body the contract does not allow exactly is never taken for one without an address (ADR-1892)
-            continue
-        # the version of the record this answer carried and the writer verified, never the `version` of `addresses`:
-        # the hub reads the two in separate statements, so a login may store a new version in between
-        emails[record_id] = (int(str(header["version"])), str(record["sig"]), email, None)
-    return emails
-
-
-def _org_program(log: Any, readers: frozenset[str], keys: dict[int, bytes], org: str, record: Any) -> Opened:
-    """The version, signature and address of the organization's login of the second program `record`: only one whose
-    signed header names the organization and the kind, whose author the verified log names a reader of the key
-    (`orgsubs.opened_org_record`) and whose body passes `contracts/credentials/openai_subscription.json`
-    (`valid_program_subscription`); none otherwise."""
-    from agent_platform import orgsubs, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
-    from agent_platform.credentials import valid_program_subscription  # noqa: PLC0415
-
-    header = record.get("header") if isinstance(record, dict) else None
-    if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (org, PROGRAM_KIND):
-        return {}
-    try:
-        version, body = orgsubs.opened_org_record(log, readers, keys, record)
-    except subscriptions.Unverifiable:
-        return {}
-    try:
-        if not valid_program_subscription(body):
-            return {}
-        opened = (version, str(record["sig"]), program_address(body), address_fallback(body))
-        return {str(header.get("id")): opened}
-    finally:
-        body.clear()
-
-
 def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], Opened]:
-    """The organization's address entries and the version, signature and address of each of its records, all from one
-    answer and opened with the organization's credential key; a record that does not open is left out."""
-    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs names subscriptions by this module
-    from agent_platform.reader import excluded  # noqa: PLC0415
-    from agent_runner.crypto.log.wraps import cred_readers  # noqa: PLC0415
+    """The organization's address entries and the version, signature and address of each of its records, of either
+    provider, all from one answer and opened with the organization's credential key (`subscriptions.open_own` checks the
+    signed owner and kind, the author and the body). A record that does not open, or whose body its contract does not
+    allow exactly, is left out: it is never taken for one without an address (ADR-1892)."""
+    from agent_platform import sublist, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
 
-    answer = account.call("GET", f"/v1/orgs/{segment(org)}/subscriptions?records=sealed")
+    answer = sublist.of_org(account, org, sealed=True)
     entries = _entries(answer, "addresses")
     keys = account.org_cred_keys(org)
-    emails = _org_records(account, org, answer, keys)
-    log = account.org_log(org)
-    readers = cred_readers([log.state], org, excluded(account, log))
-    for item in orgsubs._program_rows(answer):  # the one reading of the program rows
-        emails.update(_org_program(log, readers, keys, org, item.get("record")))
+    records = sublist.records_by_id(answer)
+    emails: Opened = {}
+    for row in rows_of(answer, "subscriptions"):
+        record_id, second = str(row.get("id")), row.get("kind") == PROGRAM_KIND
+        record = records.get(record_id) or {}  # none for this row: refused as a record without a header
+        found = {"owner_id": org, "record": record}
+        kind = PROGRAM_KIND if second else CLAUDE_KIND
+        try:
+            header, body = subscriptions.open_own(account, record_id, found, keys, org=org, kind=kind)
+        except subscriptions.Unverifiable:
+            continue
+        # an admitted body names an address or none; the opener's `valid_body` makes a `mailbox` a dict, whose password
+        # is cleared with the body
+        admitted = second or subscriptions.contract_body(body)
+        email = program_address(body) if second else body.get("email")
+        fallback = address_fallback(body) if second else None
+        body.pop("mailbox", {}).clear()
+        body.clear()
+        if admitted:
+            # the version of the record this answer carried and the writer verified, never the `version` of `addresses`:
+            # the hub reads the two in separate statements, so a login may store a new version in between
+            emails[record_id] = (int(str(header["version"])), str(record["sig"]), email, fallback)
     return entries, emails
 
 

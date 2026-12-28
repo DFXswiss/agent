@@ -1,7 +1,7 @@
-// U-WEB-credentials (ADR-1892 section 4, ADR-1882 as amended on 2026-12-25): an active admin moves a subscription of
-// either agent program between the own ones and an organization in the browser, without a new login: the record is
+// U-WEB-credentials (ADR-1892 section 4, ADR-1882 as amended on 2026-12-27): an active admin moves a subscription of
+// either provider between the own ones and an organization in the browser, without a new login: the record is
 // opened first, the job recorded, the record sealed for its new owner with the same ID and the next version, with the
-// mirror of its use (as amended on 2026-12-27). A login
+// mirror of its use. A login
 // that is renewed within the next minutes, one whose account the organization already holds and one the hub refuses do
 // not move and say why; a move that ended half-way goes on with its job. Every address and token is invented.
 import { describe, expect, it } from 'vitest';
@@ -9,12 +9,12 @@ import type { Sealed } from '../../../src/core/crypto/signed';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setIdentity } from '../../../src/core/store/slices/me';
 import { MOVE_MARGIN_MS, moveBack, moveToOrg, RENEW_BEFORE_MS } from '../../../src/core/subscriptions/transfer';
-import { fill, type ManageWorld, manageWorld, MINE, P1, P2, P3, programBody, SEAT } from '../credentials/manage-hub';
+import { fill, type ManageWorld, manageWorld, MINE, P2, P3, programBody, SEAT } from '../credentials/manage-hub';
 import { A, body } from '../credentials/sub-hub';
 import { idOf } from '../log/world';
 
-/** The user's primary login of the second program, and an own further one of either program. */
-const PROGRAM = { program: 'openai' } as const;
+/** The user's primary login of the second provider, and an own further one of either provider. */
+const PROGRAM = { id: MINE, provider: 'openai' } as const;
 const FURTHER = '0190f000-0000-7000-8000-0000000000fb';
 const ELSEWHERE = '0190f000-0000-7000-8000-0000000000fc';
 const starts = (w: ManageWorld) => w.t.client.of(`POST /v1/orgs/${w.t.org}/subscription-transfers`);
@@ -27,10 +27,10 @@ async function filled(options: Parameters<typeof manageWorld>[0] = {}) {
 }
 
 describe('a move to an organization', () => {
-  it('moves a further subscription of the first program with everything its record holds', async () => {
+  it('moves a further subscription of the first provider with everything its record holds', async () => {
     const w = await filled();
     const before = await w.opened(SEAT);
-    expect(await moveToOrg(w.t.context, w.t.org, { program: 'claude', id: SEAT })).toEqual([]);
+    expect(await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT })).toEqual([]);
     expect(w.owner(SEAT)).toBe('org');
     // with the organization named as the one it serves
     expect(await w.opened(SEAT)).toEqual({ ...before, use: { pool: false, orgs: [w.t.org] } });
@@ -44,38 +44,38 @@ describe('a move to an organization', () => {
   it.each([
     ['claude', body, false],
     ['openai', programBody, true],
-  ] as const)('moves a further one of %s both ways with whom it serves', async (program, login, second) => {
+  ] as const)('moves a further one of %s both ways with whom it serves', async (provider, login, second) => {
     const w = await filled();
     const use = { pool: false, orgs: [w.t.org, ELSEWHERE] };
     const own = { pool: false, orgs: [w.t.org] };
     const nobody = { pool: false, orgs: [] };
     const uses = () => writes(w).map((call) => (call.body as { use?: unknown }).use);
     await w.put(FURTHER, login({ email: 'further@example.com', use }), { program: second, own: true });
-    await moveToOrg(w.t.context, w.t.org, { program, id: FURTHER });
+    await moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER });
     expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['org', use]);
-    await moveBack(w.t.context, w.t.org, program, FURTHER);
+    await moveBack(w.t.context, w.t.org, provider, FURTHER);
     expect([w.owner(FURTHER), w.hub.rows.get(FURTHER)!.primary]).toEqual(['me', false]);
     expect(uses()).toEqual([use, use]);
-    // without a sealed use the first program's record names the organization, since an older runner refuses one that
-    // names none; the second program's serves it by the hub's mirror. The person's serves nobody again
-    const served = program === 'claude' ? own : undefined;
+    // without a sealed use the first provider's record names the organization, since an older runner refuses one that
+    // names none; the second provider's serves it by the hub's mirror. The person's serves nobody again
+    const served = provider === 'claude' ? own : undefined;
     await w.put(FURTHER, login({ email: 'further@example.com' }), { program: second, own: true });
-    await moveToOrg(w.t.context, w.t.org, { program, id: FURTHER });
+    await moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER });
     expect((await w.opened(FURTHER)).use).toEqual(served);
-    await moveBack(w.t.context, w.t.org, program, FURTHER);
+    await moveBack(w.t.context, w.t.org, provider, FURTHER);
     expect((await w.opened(FURTHER)).use).toBeUndefined();
     expect(uses().slice(2)).toEqual([served, nobody]);
     // a use that names the organization alone is the organization's: it ends when the record comes back
     await w.put(FURTHER, login({ email: 'further@example.com', use: own }), { program: second, own: true });
-    await moveToOrg(w.t.context, w.t.org, { program, id: FURTHER });
-    await moveBack(w.t.context, w.t.org, program, FURTHER);
+    await moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER });
+    await moveBack(w.t.context, w.t.org, provider, FURTHER);
     expect((await w.opened(FURTHER)).use).toBeUndefined();
     expect(uses().slice(4)).toEqual([own, nobody]);
   });
 
   it('writes the item once more without the use for a hub that does not know it', async () => {
     const w = await filled();
-    await moveToOrg(w.t.context, w.t.org, { program: 'claude', id: SEAT });
+    await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });
     w.fail.item = [new HubError('request_invalid', 400, { pointers: ['/use'] })];
     await moveBack(w.t.context, w.t.org, 'claude', SEAT);
     expect(w.owner(SEAT)).toBe('me');
@@ -91,30 +91,31 @@ describe('a move to an organization', () => {
       [['/use'], undefined],
     ] as const) {
       const count = writes(w).length;
-      const second = use === undefined; // only the second program's names none on the way to an organization
+      const second = use === undefined; // only the second provider's names none on the way to an organization
       const login = second ? programBody({ email: 'further@example.com' }) : body({ use });
       await w.put(FURTHER, login, { program: second, own: true });
       w.jobs.clear();
       w.fail.item = [new HubError('request_invalid', 400, { pointers })];
-      const move = moveToOrg(w.t.context, w.t.org, { program: second ? 'openai' : 'claude', id: FURTHER });
+      const move = moveToOrg(w.t.context, w.t.org, { provider: second ? 'openai' : 'claude', id: FURTHER });
       await expect(move).rejects.toMatchObject({ code: 'request_invalid' });
       expect(writes(w)).toHaveLength(count + 1);
     }
   });
 
-  it('moves the own login of the second program, which becomes a further one beside the primary one', async () => {
-    const w = await filled();
+  it.each([false, true])('moves the own login of the second provider, from an older hub too (%s)', async (older) => {
+    const w = await filled({ older });
     const content = programBody({ email: 'mine@example.com', expires_at: w.at(RENEW_BEFORE_MS + MOVE_MARGIN_MS + 1) });
     await w.put(MINE, content, { program: true, own: true, primary: true });
     // one of the organization's records does not open here: it was not compared, and the answer names it
     await w.put(P3, programBody(), { program: true, key: w.t.credKey });
     expect(await moveToOrg(w.t.context, w.t.org, PROGRAM)).toEqual([{ id: P3, code: 'decrypt_failed' }]);
+    // a further one beside the organization's primary one
     expect([w.owner(MINE), w.hub.rows.get(MINE)!.primary]).toEqual(['org', false]);
     expect(await w.opened(MINE)).toEqual(content);
     expect(starts(w)[0]!.body).toMatchObject({ filter: 'program=openai_subscription', subscriptions: [MINE] });
   });
 
-  it('moves one that names no address, and to an organization without one of the program', async () => {
+  it('moves one that names no address, and to an organization without one of the provider', async () => {
     const w = await manageWorld();
     await w.put(MINE, programBody(), { program: true, own: true, primary: true });
     expect(await moveToOrg(w.t.context, w.t.org, PROGRAM)).toEqual([]);
@@ -146,12 +147,12 @@ describe('a move to an organization', () => {
 
   it('starts nothing for a record that is gone, does not open or is not the asked one', async () => {
     const w = await manageWorld();
-    await expect(moveToOrg(w.t.context, w.t.org, PROGRAM)).rejects.toMatchObject({ code: 'program_missing' });
-    const seat = { program: 'claude', id: SEAT } as const;
+    await expect(moveToOrg(w.t.context, w.t.org, PROGRAM)).rejects.toMatchObject({ code: 'not_found' });
+    const seat = { provider: 'claude', id: SEAT } as const;
     await expect(moveToOrg(w.t.context, w.t.org, seat)).rejects.toMatchObject({ code: 'not_found' });
-    // the asked program is not the record's
+    // the asked provider is not the record's
     await w.put(FURTHER, programBody(), { program: true, own: true });
-    const other = { program: 'claude', id: FURTHER } as const;
+    const other = { provider: 'claude', id: FURTHER } as const;
     await expect(moveToOrg(w.t.context, w.t.org, other)).rejects.toMatchObject({ code: 'header_invalid' });
     await w.put(SEAT, body(), { own: true, key: w.key });
     await expect(moveToOrg(w.t.context, w.t.org, seat)).rejects.toMatchObject({ code: 'decrypt_failed' });
@@ -243,14 +244,11 @@ describe('a move that did not end', () => {
     const due = await filled();
     due.before.item = () => due.put(MINE, programBody({ expires_at: due.at(0) }), own);
     await expect(moveToOrg(due.t.context, due.t.org, PROGRAM)).rejects.toMatchObject({ code: 'renewal_due' });
-    // the login was replaced by another record meanwhile
+    // the login was removed meanwhile
     const gone = await filled();
-    gone.before.item = async () => {
-      gone.hub.rows.delete(MINE);
-      await gone.put(P3, programBody(), own);
-      gone.hub.rows.set(MINE, { ...gone.hub.rows.get(P1)!, version: 9 });
-    };
-    await expect(moveToOrg(gone.t.context, gone.t.org, PROGRAM)).rejects.toMatchObject({ code: 'program_missing' });
+    gone.before.item = async () => void gone.hub.rows.delete(MINE);
+    gone.fail.item = [new HubError('version_conflict', 409)];
+    await expect(moveToOrg(gone.t.context, gone.t.org, PROGRAM)).rejects.toMatchObject({ code: 'not_found' });
   });
 
   it('takes no answer for a move but `done`', async () => {
@@ -268,9 +266,9 @@ describe('a move that did not end', () => {
 });
 
 describe('a move back to the user', () => {
-  it('moves either program back, the second one as the primary login of a person without one', async () => {
-    const w = await filled();
-    await moveToOrg(w.t.context, w.t.org, { program: 'claude', id: SEAT });
+  it.each([false, true])('moves either provider back, at an older hub too (%s)', async (older) => {
+    const w = await filled({ older });
+    await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });
     await moveBack(w.t.context, w.t.org, 'claude', SEAT);
     expect([w.owner(SEAT), (await w.opened(SEAT)).name]).toEqual(['me', 'My seat']);
     await moveToOrg(w.t.context, w.t.org, PROGRAM);
@@ -287,12 +285,12 @@ describe('a move back to the user', () => {
 
   it('says that only the person who moved it may, and what a hub from before 2026-12-27 refuses', async () => {
     const w = await filled();
-    for (const [program, id] of [
+    for (const [provider, id] of [
       ['claude', A],
       ['openai', P2],
     ] as const) {
       w.fail.start = [new HubError('request_invalid', 400, { pointers: ['/subscriptions'] })];
-      await expect(moveBack(w.t.context, w.t.org, program, id)).rejects.toMatchObject({ code: 'not_moved_by_you' });
+      await expect(moveBack(w.t.context, w.t.org, provider, id)).rejects.toMatchObject({ code: 'not_moved_by_you' });
     }
     w.fail.start = [new HubError('conflict', 409, { reason: 'exists' })];
     await expect(moveBack(w.t.context, w.t.org, 'openai', P2)).rejects.toMatchObject({ code: 'program_exists' });
@@ -302,6 +300,8 @@ describe('a move back to the user', () => {
     const w = await filled();
     w.hub.rows.set(P3, w.hub.rows.get(P2)!);
     await expect(moveBack(w.t.context, w.t.org, 'openai', P3)).rejects.toMatchObject({ code: 'header_invalid' });
+    // a record of the other provider than the row said
+    await expect(moveBack(w.t.context, w.t.org, 'claude', P2)).rejects.toMatchObject({ code: 'header_invalid' });
     w.hub.handle = () => 'nothing' as never;
     await expect(moveBack(w.t.context, w.t.org, 'openai', P2)).rejects.toMatchObject({ code: 'header_invalid' });
     expect(starts(w)).toEqual([]);

@@ -3928,7 +3928,7 @@ Otherwise the runner provisions the direct form:
   The owner's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
   `program.login` takes `subscription_id`, `name` and `note`, for an organization and for the sender alike; without `subscription_id` it writes the primary record.
-  A login of a stored record keeps the name, the note and the sealed `use` of its owner.
+  A login over a stored record, by its ID or the primary one, a person's too (PR-3381), keeps its `name`, `note` and `use`, and for the same account its `email`; a record the device cannot open is replaced.
   A person's records are listed towards a hub with `subscriptions.api >= 11`.
   **The sealed use, for both programs** (`model.operator`): a record serves a session only for an organization its use names or its pool reaches; without a `use` a person's record serves nobody else and an organization's that organization, and an empty use serves nobody.
   A login that creates an organization's record of the first program seals the use that names the organization, because a runner from before 2026-12-27 refuses one without a use (`credentials.subscriptions.new_fields`).

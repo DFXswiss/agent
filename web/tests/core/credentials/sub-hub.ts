@@ -37,6 +37,8 @@ export interface Row {
   version: number;
   reading: unknown;
   owner?: string;
+  /** The kind of its record, the first provider's without one. */
+  kind?: string;
 }
 
 export class SubHub {
@@ -44,6 +46,8 @@ export class SubHub {
   readonly puts: { id: string; body: Record<string, unknown> }[] = [];
   /** The records whose read the hub refuses. */
   readonly failGet = new Map<string, HubError>();
+  /** The records whose read the hub answers only once the promise is settled. */
+  readonly heldGet = new Map<string, Promise<unknown>>();
   failPut: HubError[] = [];
   failDelete: HubError | null = null;
 
@@ -52,7 +56,9 @@ export class SubHub {
     t.client.request = async (method: string, target: string, options: { body?: unknown } = {}) => {
       const match = /^\/v1\/subscriptions\/([^/]+)$/.exec(target);
       if (match === null) return fallback(method, target, options);
-      return this.handle(method, decodeURIComponent(match[1]!), options.body as Record<string, unknown>);
+      const id = decodeURIComponent(match[1]!);
+      if (method === 'GET') await this.heldGet.get(id);
+      return this.handle(method, id, options.body as Record<string, unknown>);
     };
     t.client.on('GET /v1/me/subscriptions', () => this.list());
     // the figures of "My subscriptions" as the hub builds them from the same rows (the figures themselves are the
@@ -85,6 +91,8 @@ export class SubHub {
     return {
       subscriptions: this.ordered().map(([id, row]) => ({
         id,
+        kind: row.kind ?? 'claude_subscription',
+        provider: row.kind === 'openai_subscription' ? 'openai' : 'claude',
         owner_id: this.t.me.id,
         primary: row.primary,
         version: row.version,
@@ -148,8 +156,12 @@ export class SubHub {
   ) {
     // a record written again gets the next version, as every write at the hub does
     const version = (this.rows.get(id)?.version ?? 0) + 1;
-    const kind = extra.kind ?? 'claude_subscription';
-    const options: Parameters<typeof sealed>[1] = { id, kind, body: content, version };
+    const options: Parameters<typeof sealed>[1] = {
+      id,
+      kind: extra.kind ?? 'claude_subscription',
+      body: content,
+      version,
+    };
     if (extra.author !== undefined) options.author = extra.author;
     if (extra.key !== undefined) options.key = extra.key;
     const record = await sealed(this.t, options);

@@ -35,6 +35,8 @@ that record:
   before the device read it. The primary record is read only when the list names another ID or version of it than this
   device caches, or one of the two has none. The list alone clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
+  An organization's and a person's record keep their owner's words alike (`subscriptions.kept_fields`), also when the
+  request names neither the record nor its words, as an older client's.
 """
 
 from __future__ import annotations
@@ -283,7 +285,4 @@ async def store_login(
         except CredentialUnavailable as unavailable:
             if unavailable.code != "primary":
                 raise
-    elif not await is_org(context, owner):
-        # a person's primary record: the write from before, which reads the current record for its version and ID only
-        return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep)
     return await _store_primary(context, owner, record_id, fields, request_id=request_id, delays=delays, sleep=sleep)

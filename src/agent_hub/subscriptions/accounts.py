@@ -120,6 +120,20 @@ def uploaded(connection: Connection, owner: UUID, ref: str | None, now: datetime
     connection.execute(UPLOADED, {"owner": owner, "ref": ref, "at": now, "kind": kind})
 
 
+KEPT = (
+    "UPDATE hub.subscription_account p SET seen_at = GREATEST(p.seen_at, %s) FROM hub.credential c"
+    " WHERE c.id = p.credential_id AND c.owner_id = %s AND c.kind = %s AND c.is_primary"
+    " AND p.source = 'upload' AND p.seen_at >= c.updated_at"
+)
+"""The naming of the current version of the owner's primary record goes on for its next version (`login_kept`)."""
+
+
+def login_kept(connection: Connection, owner: UUID, now: datetime, kind: str = FIRST) -> None:
+    """Before a write that leaves the login alone and names no account (`same_login`): the account the upload of the
+    current version named stays the one of the next version, so `same` still knows it."""
+    connection.execute(KEPT, (now, owner, kind))
+
+
 def measured(
     connection: Connection, owner: UUID, subscription: UUID | None, ref: str, at: datetime, *, kind: str = FIRST
 ) -> None:

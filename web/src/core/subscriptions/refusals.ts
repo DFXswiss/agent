@@ -12,13 +12,11 @@ export const REFUSALS = [
   'same_account',
   /** The platform renews the login within the next minutes, so it does not move now. */
   'renewal_due',
-  /** The user holds no login of the second program (any more). */
-  'program_missing',
-  /** The person holds a login of the second program already and takes no other. */
+  /** The person holds a login of the second provider already, and the hub is from before 2026-12-27. */
   'program_exists',
-  /** A further subscription of the second program is switched off (`org_program_subscriptions`). */
+  /** A further subscription of the second provider is switched off (`org_program_subscriptions`). */
   'program_further_off',
-  /** The chosen device cannot store a subscription of the second program by its ID yet. */
+  /** The chosen device cannot store a subscription of the second provider by its ID yet. */
   'program_device_outdated',
   'first_program_full',
   'second_program_full',
@@ -66,7 +64,7 @@ export function moveBackRefusal(error: unknown): unknown {
   return refusalOf(error);
 }
 
-/** `refusalOf` for a login of the second program, which names its record as the request's slot: a device that keeps no
+/** `refusalOf` for a login of the second provider, which names its record as the request's slot: a device that keeps no
  *  records by their ID, or a new record while the switch is off. */
 export function programLoginRefusal(error: unknown): unknown {
   if (error instanceof HubError && error.code === 'peer_outdated') return new RequestError('program_device_outdated');

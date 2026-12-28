@@ -342,7 +342,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "login to another organization."
     ),
     ("invalid_argument", "program_missing"): (
-        "You hold no own subscription login of the second agent program to move (`agent-platform credentials list`); "
+        "You hold no own subscription login of the second agent program to move (`agent-platform subscriptions list`); "
         "nothing was changed."
     ),
     ("invalid_argument", "same_account"): (
@@ -408,10 +408,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "subscriptions remove --id <subscription_id>`), then run the command again."
     ),
     ("hub_refused", "program_exists"): (
-        "The new owner already holds a subscription login of the second agent program, so nothing was moved. A person "
-        "holds one: to take one back, first move or delete your own (`agent-platform credentials list`). An "
+        "The new owner already holds a subscription login of the second agent program, so nothing was moved. An "
         "organization holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
-        "environment."
+        "environment. A person holds several on every hub since 2026-12-27; on an older one first move or remove your "
+        "own (`agent-platform subscriptions list`)."
     ),
     ("hub_refused", "not_moved_by_you"): (
         "The hub moves a subscription of an organization back only to the person whose move brought it there, so "

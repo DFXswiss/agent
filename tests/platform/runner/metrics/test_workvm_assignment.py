@@ -26,7 +26,7 @@ from agent_runner.workvm.manager import CI_SCOPE, RUN_SCOPE, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import install
 
-from ..workvm.kit import SESSION, START, World, session
+from ..workvm.kit import SESSION, START, Job, World, session
 from ..workvm.test_placed_vm import Reports, carrier, over, source_shell, started, version
 from ..workvm.test_remote_calls_stream import Hub
 from .test_sinks import DEVICE_ID, snapshot
@@ -156,6 +156,20 @@ def test_a_placed_work_vm_is_its_sessions_own_and_executes_with_its_calls_and_jo
         target.follow([])
         await over(target)
         await shell.close()
+
+    world.run(body)
+
+
+def test_a_job_of_an_own_work_vm_is_no_placed_one(world: World) -> None:
+    """The health pass reads the job list of every VM; only one the hub placed here enters `placed_jobs`, as the jobs of
+    an own VM have their records on this device."""
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {"cpus": 1})
+        world.helper.jobs["j-0123456789ab"] = Job(command="sleep")
+        await vms.health_pass()
+        assert "list" in [command for _vm, command in world.shell_calls]
+        assert vms.placed_jobs == set()
 
     world.run(body)
 

@@ -67,7 +67,17 @@ version of an own subscription ends them in the transaction of its write (`agent
 ADR-818 section 6 amendment 2026-12-17).
 The owner's newly stored version of a subscription kind (`agent_hub.subscriptions.addresses.KINDS`) ends the stored
 addresses of the record in the transaction of its write (`addresses.clear_for_login`, ADR-1892 section 6c) when it is
-no login of the same account (`accounts.same`); a repeat of the stored bytes keeps them.
+no login of the same account (`accounts.same`) and does not say that the login is the stored one (below); a repeat of
+the stored bytes keeps them.
+
+**A write that leaves the login alone** (`same_login: true`, PR-3381, ADR-1882 as amended on 2026-12-27). The owner's
+primary `openai_subscription` is renamed and annotated through this route, and the hub cannot open the record to see
+that only the owner's words changed. So the owner's client says so, as it states the mirror of a sealed use: such a
+write ends no used-up mark, no block and no stored address, keeps the naming of the account it does not name, and is no
+occasion to decide the access of sessions again. `PUT /v1/subscriptions/{id}` does decide again after every write,
+because the record's sealed use may have changed; a primary login lends nobody anything. A false statement keeps only
+limits and the account's naming of the writer's own subscription. Any other kind with it, and a write without a stored
+version to keep (`expected_version` 0), is `400 params_invalid`.
 
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
@@ -178,12 +188,14 @@ BotId = Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
 
 
 class PutBody(RecordBody):
-    """Body of `PUT /v1/me/credentials/{kind}`; `account_ref` only for a subscription of either
-    program (`records.SUBSCRIPTION_KINDS`, HOT-39), `bot_id` only and
-    always for `telegram_bot` (`records.put_record`)."""
+    """Body of `PUT /v1/me/credentials/{kind}`; `account_ref` only for a subscription of either program
+    (`records.SUBSCRIPTION_KINDS`, HOT-39), `bot_id` only and always for `telegram_bot` (`records.put_record`),
+    `same_login` only for a new version of an `openai_subscription` whose login is the stored one (module
+    docstring)."""
 
     account_ref: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
     bot_id: BotId | None = None
+    same_login: Literal[True] | None = None
 
 
 class DevicePutBody(RecordBody):
@@ -314,6 +326,9 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
     subscription = found_kind in records.SUBSCRIPTION_KINDS
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
+    words_only = body.same_login is True
+    if words_only and (found_kind != records.PROGRAM_SUBSCRIPTION or body.expected_version == 0):
+        raise HubError("params_invalid")
     if found_kind == records.KAS and org_kas_on(context):
         # the KAS login is the organization's (module docstring): no user stores or replaces one any more
         raise HubError("forbidden", detail={"reason": "org_owned"})
@@ -329,7 +344,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             accounts.refuse_duplicate(connection, user, body.account_ref, found_kind)
             # a login of the account the current version holds (the sync of the owner's tool) keeps the marks of the
             # own subscription (`occasions.new_version`); read before this upload names its account
-            same = accounts.same(connection, user, body.account_ref, found_kind)
+            same = words_only or accounts.same(connection, user, body.account_ref, found_kind)
         # the time of the write is read once the owner's principal is held: a push that held it meanwhile (a mark, a
         # `429` of the former login) lies before the write, so neither the streak nor the grace counts it as the new
         # login's (`limits._STREAK`, `limits.GRACE`)
@@ -340,6 +355,8 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         occasions.new_version(
             connection, user, found_kind, now, expected_version=body.expected_version, same_account=same
         )
+        if words_only and body.account_ref is None:
+            accounts.login_kept(connection, user, now, found_kind)  # read against the version the write replaces
         change = records.put_record(
             connection,
             owner=user,
@@ -351,18 +368,20 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
         )
-        if subscription and change.stored:
+        if subscription and change.stored and not (words_only and body.account_ref is None):
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
-            # account since the write keeps its naming
+            # account since the write keeps its naming, and so does a write that leaves the login alone
             accounts.uploaded(connection, user, body.account_ref, now, found_kind)
         if change.stored and found_kind in addresses.KINDS and not same:
             # ADR-1892 section 6c: an upload of another account - or of one it does not name - replaces the account
             # of the primary record, so its stored addresses end with the write, as with a login on a device (Limit 1);
             # the owner's client writes the new ones
             addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), now)
+        account = _account_change(connection, user, found_kind, now)
+        if words_only:
+            return change, account, effects  # the login is the one the last decisions were made on
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
-        account = _account_change(connection, user, found_kind, now)
         # ADR-818 section 6: the hub decides the access of the owner's live sessions again, right after the answer,
         # in transactions that lock the task rows before any audit row (`agent_hub.models.pending`); the open row
         # belongs to this attempt, so an attempt aborted as a deadlock victim leaves none
