@@ -957,7 +957,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "workflow_run_request": (
             "entity",
-            "one per start or re-run of a workflow a user asked for, at most one open heavy one per branch",
+            "one per start or re-run of a workflow a user asked for, at most one open heavy one per branch of a"
+            " coordinated repository",
         ),
         "merge_operation": (
             "record",

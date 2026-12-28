@@ -20,13 +20,29 @@
       ]
     },
     "workflow": {
-      "type": "string",
-      "pattern": "^[A-Za-z0-9._-]{1,95}\\.ya?ml$"
+      "description": "null of a re-run outside the list the hub coordinates while the hub's copy of the run names none",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,95}\\.ya?ml$"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "branch": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 255
+      "description": "null of a re-run outside the list the hub coordinates while the hub's copy of the run names none; also of a fork's branch there",
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "number": {
       "description": "the open pull request whose head branch it is; null for develop, staging and main",
@@ -41,9 +57,16 @@
       ]
     },
     "head_sha": {
-      "description": "of a start the branch's head the hub keeps, of a re-run the commit the run tested",
-      "type": "string",
-      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+      "description": "of a start the branch's head the hub keeps, of a re-run the commit the run tested; null of a re-run outside the list the hub coordinates while the hub's copy of the run names none",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "run_id": {
       "description": "of a re-run: the run it names",
@@ -150,6 +173,10 @@
           "type": "null"
         }
       ]
+    },
+    "outside": {
+      "description": "a re-run in a repository the hub does not coordinate but its GitHub installation reaches (ADR-3800): GitHub judges the run",
+      "type": "boolean"
     }
   },
   "required": [
@@ -167,7 +194,8 @@
     "reason",
     "created_at",
     "ended_at",
-    "run"
+    "run",
+    "outside"
   ],
   "additionalProperties": false
 }

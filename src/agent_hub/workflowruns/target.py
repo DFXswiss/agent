@@ -2,8 +2,8 @@
 that judges a target, for the request (`store.create`), again for its claim and once more right before the write
 (`jobs`).
 
-- The repository is a core repository the hub keeps for the organization, listed and coordinated (`REPOSITORY`). A re-run
-  in any other repository its installation reaches is `agent_hub.workflowruns.outside`.
+- The repository is a core repository the hub keeps for the organization, listed and coordinated (`REPOSITORY`). A
+  re-run in any other repository its installation reaches is `agent_hub.workflowruns.outside`.
 - `develop`, `staging` and `main` (`catalog.LEADS`) are decided before any pull request, so a release pull request's
   head `staging` is the branch. They need an admin of the organization: a run there takes the one heavy slot everybody
   waits for, and no workgroup owns the branch.

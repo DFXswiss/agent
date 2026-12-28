@@ -23,6 +23,9 @@ from tests.platform.hub.merging.support import HEAD, pull, repo_id
 AGENT, APP = "dfxswiss/agent", "dfxswiss/app"
 GITHUB = {AGENT: 4711, APP: 4712}
 """GitHub's repository IDs of the kept repositories."""
+OUTSIDE = "dfxswiss/example"
+"""A repository the hub does not coordinate; `Estate.reach` has the installation reach it."""
+IDS = {**GITHUB, OUTSIDE: 4713}
 FORK = 9999
 LEAD = "d" * 40
 """The head of develop, staging and main."""
@@ -53,6 +56,24 @@ class Estate:
                     branch,
                     LEAD,
                 )
+
+    def reach(self, *names: str, mirrored: bool = True) -> None:
+        """GitHub named `names` as the repositories the organization's installation reaches; the mirror holds a row of
+        `OUTSIDE` when `mirrored`."""
+        self.desk.execute(
+            "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, now())"
+            " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos",
+            self.org,
+            list(names),
+        )
+        if mirrored:
+            self.desk.execute(
+                "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived,"
+                " default_ref, fact_digest, seq, as_of, written_at, source) VALUES (%s, 'dfxswiss', 70, 'DFXswiss', %s,"
+                " false, false, false, 'develop', sha256('a'), 1, now(), now(), 'delivery')",
+                IDS[OUTSIDE],
+                OUTSIDE,
+            )
 
     @property
     def requests(self) -> str:
@@ -198,7 +219,7 @@ class Estate:
             " source, event) VALUES (%s, 'dfxswiss', %s, %s, %s, %s, %s, %s, '{}', %s, %s, %s, sha256('a'), %s, %s,"
             " 'read', %s)",
             run,
-            GITHUB[name],
+            IDS[name],
             head,
             attempt,
             None if file is None else f".github/workflows/{file}",
@@ -206,7 +227,7 @@ class Estate:
             "failure" if conclusion is None and status == "completed" else conclusion,
             at,
             branch,
-            GITHUB[name] if head_repository == 0 else head_repository,
+            IDS[name] if head_repository == 0 else head_repository,
             at,
             at,
             event,
@@ -301,11 +322,13 @@ class Coordinating:
         *,
         ready: bool = True,
         permitted: bool = True,
+        reached: bool = True,
         undecided: str | None = None,
         decided: tuple[bool, ...] = (False,),
     ) -> None:
         self.org, self.ready, self.permitted = org.lower(), ready, permitted
         self.undecided, self.decided = undecided, list(decided)
+        self.reached, self.asked = reached, list[str]()
 
     def available(self) -> bool:
         return self.ready
@@ -327,6 +350,11 @@ class Coordinating:
 
     def permission(self, org: str, repo: str) -> bool | None:
         return self.permitted and org == self.org if self.decides(repo) else None
+
+    def reachable(self, org: str, repo: str) -> bool | None:
+        """Outside the list alone: whatever `permitted` says of the listed ones."""
+        self.asked.append(repo)
+        return self.reached and org == self.org if self.decides(repo) else None
 
 
 def sender(estate: Estate, provider: Provider | None, **coordinating: Any) -> Sender:

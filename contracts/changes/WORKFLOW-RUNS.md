@@ -4,6 +4,7 @@ Additive contract changes (ADR-027 section 3) of the start and re-run of permitt
 The user in person, a local agent of the user and the user's hosted orchestrator ask alike, with the user's rights ([ADR-1750](../../docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)); the agent of a task's session is refused and keeps `github.workflow_dispatch` and `github.rerun` ([ADR-1259](../../docs/platform/adr/1259-sessions-start-allowed-workflows.md)).
 The hub checks a request on its own facts, stores it and answers at once; its job `workflowruns.send` sends it to GitHub outside the request and at most once.
 There is no switch.
+Amended on 2026-12-28 by [ADR-3800](../../docs/platform/adr/3800-re-run-of-workflow-runs-in-every-repository.md): section "Outside the coordinated repositories".
 
 An older client never names a new route.
 An older hub answers `404 not_found` on them, and the agent tool passes that on.
@@ -31,8 +32,23 @@ Every refusal uses an existing code; a `409 conflict` names its `detail.reason`,
 - `api/org-workflow-run-requests-post.request.json` / `.response.json`: `{action: "start", repo, workflow, branch, idempotency_key}` or `{action: "rerun", repo, run_id, all?, idempotency_key}` → the request.
   A field of the other action is refused (`400 request_invalid`), also with the value `null`.
 - `api/org-workflow-run-request.request.json` / `.response.json`: → the request with its state, reason and the run it made.
-- `api/org-workflow-runs.request.json` / `.response.json`: query `repo`, `branch` → `{repo, workflows, runs, current, cut}`, the permitted workflows and at most 30 kept runs, newest first.
+- `api/org-workflow-runs.request.json` / `.response.json`: query `repo`, `branch` → `{repo, workflows, runs, current, cut, outside}`, the permitted workflows and at most 30 kept runs, newest first.
 - Fixtures: `valid` and `invalid` of every request and response.
+
+## Outside the coordinated repositories (ADR-3800)
+
+The same three routes serve a repository the hub does not coordinate, once the organization's GitHub installation reaches it (`hub.installation_reach`).
+
+- `POST …/workflow-run-requests` with `action` `rerun`: an admin of the organization re-runs any run of any branch, its failed jobs or with `all` every job.
+  GitHub judges the run: its refusal ends the request `refused` with `http_<status>`, for example `http_404` for a run it does not know and `http_403` for one it does not run again.
+  The reviewed list, the hard deny, Review 1 and the slot of the branch hold only the repositories the hub coordinates.
+- With `action` `start`: `409 conflict` with the new `detail.reason` `start_outside`.
+- Everybody but an admin gets `403 forbidden` `org_admin`, whether the installation reaches the repository or not; an admin gets `404 not_found` for one it does not reach.
+- `GET …/workflow-runs`: the runs GitHub's deliveries named, `workflows` empty, for an admin of the organization.
+  The hub reads nothing at GitHub for it (KONZEPT E-93), so an older run may be missing; the re-run takes its ID all the same.
+- A stored request also ends `refused` with `repository_kept` (the hub coordinates the repository by then), `rights_lost` or `run_changed` (the mirror holds a newer attempt than at the request).
+- Every answer names the new required field `outside`; of a request with `outside` true `workflow`, `branch` and `head_sha` are null while the hub's mirror holds none of the run.
+  An older client ignores the field and prints an empty workflow; no older client could ask for such a request.
 
 ## Audit
 
@@ -42,4 +58,5 @@ Every refusal uses an existing code; a `409 conflict` names its `detail.reason`,
 ## Storage
 
 - New table `hub.workflow_run_request` (migration `20261226100904_workflow_run_request`), its row history kept per organization, in the organization's backup; the hub deletes no row.
+- It gains the column `outside` (migration `20261228190500_workflow_run_outside`), and its columns `workflow`, `branch`, `head_sha` and `run_attempt` may be NULL of a request with `outside` true alone.
 - `hub.gh_workflow_run` gains three indexes (migration `20261226100903_github_mirror_run_branch`) on the columns of `20261226095416_github_mirror_run_origin`: a branch is the repository's own only when `head_repository_id` is its ID.

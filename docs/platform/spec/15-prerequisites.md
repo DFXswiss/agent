@@ -1473,6 +1473,12 @@ packages that add them.
   - Why it is needed: a start or re-run of a GitHub workflow for a user's orchestrators: the hub's reviewed list (`workflowruns/catalog.py`) does not hold this workflow, or not this action on this kind of branch; a workflow that deploys, releases or publishes is never on it
   - Handling: the step the platform starts (E-05): nothing is sent; `workflow-run list` names what may start; a new entry of the list is a reviewed change
   - Started by: agent, person
+- Code: `start_outside`
+  - Where: request (`409 conflict`, `detail.reason`; `agent_hub.workflowruns.outside`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `rights`
+  - Why it is needed: a start of a GitHub workflow in a repository the hub does not coordinate: the hub starts only what its reviewed list names, and there it only re-runs a finished run (ADR-3800)
+  - Handling: the step the platform starts (E-05): nothing is sent; an admin re-runs a finished run with `workflow-run rerun`, or a person starts a new one on GitHub
+  - Started by: agent, person
 - Code: `branch_unknown`
   - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
   - Class: `technical`

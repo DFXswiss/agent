@@ -1098,7 +1098,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `pr ci-starts --wg --before`
   - State: done
 - Action: workflow-run-start
-  - Screen: – (agent only: the hub starts or re-runs a permitted GitHub workflow for the user's local agent and hosted orchestrator, contracts/changes/WORKFLOW-RUNS.md; a person starts one on GitHub)
+  - Screen: – (agent only: the hub starts or re-runs a permitted GitHub workflow for the user's local agent and hosted orchestrator, and re-runs any run of a repository it does not coordinate for an admin (ADR-3800), contracts/changes/WORKFLOW-RUNS.md; a person starts one on GitHub)
   - Command: `workflow-run start --repo --workflow --branch --org --key`, `workflow-run rerun --repo --run --all --org --key`
   - State: done
 - Action: workflow-run-view
