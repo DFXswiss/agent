@@ -28,7 +28,8 @@ def load() -> ModuleType:
 
 pages = load()
 
-NOW = datetime(2026, 12, 28, 18, 0, tzinfo=UTC)
+NOW = datetime(2026, 12, 27, 18, 0, tzinfo=UTC)
+"""The times of the tests lie before the clock of every run: a measurement in the future counts as older."""
 BUDGET = """
 export const PAGE_BUDGET_MS = 100;
 export const HUB_BUDGET_MS = 50;
@@ -107,12 +108,13 @@ def test_pages_gives_every_held_page_and_project_its_two_rows(files: tuple[Path,
     path, _ = files
     path.write_text(
         "endpoint,duration_ms,measured_at,ignored_until\nvolume route:/gone visit,0,0,\n\n"
-        "volume route:/community visit,41,2026-12-28T16:00:00.000Z,\n",
+        "volume route:/community visit,41,2026-12-27T16:00:00.000Z,\n",
         encoding="utf-8",
     )
     assert run(files, "--pages") == 0
-    assert list(rows(path)) == ROWS
-    assert rows(path)["volume route:/community visit"] == ("41", "2026-12-28T16:00:00.000Z", "")
+    # in the order of the list: the page, then the project, then the kind
+    assert list(rows(path)) == sorted(ROWS, key=lambda name: (name.split(" ")[1], *name.split(" ")[::2]))
+    assert rows(path)["volume route:/community visit"] == ("41", "2026-12-27T16:00:00.000Z", "")
     assert rows(path)["volume route:/community hub"] == ("0", "0", "")
     assert "removed, no held page: volume route:/gone visit" in capsys.readouterr().err
     assert "\n\n" in path.read_text(encoding="utf-8")
@@ -124,21 +126,21 @@ def test_fed_lines_enter_the_slowest_value_with_the_newest_time(files: tuple[Pat
     log = "\n".join(
         [
             "noise",
-            "  PAGE-TIME 2026-12-28T16:00:00.000Z volume route:/community visit=41 hub=9",
-            "PAGE-TIME 2026-12-28T16:01:00.000Z volume route:/community visit=30 hub=0",
-            "PAGE-TIME 2026-12-28T16:02:00.000Z volume-mobile route:/community visit=412 hub=-",
-            "PAGE-TIME 2026-12-28T16:02:00.000Z volume-mobile route:/community visit=- hub=61",
-            "PAGE-TIME 2026-12-28T16:03:00.000Z volume route:/not/held visit=10 hub=5",
+            "  PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=41 hub=9",
+            "PAGE-TIME 2026-12-27T16:01:00.000Z volume route:/community visit=30 hub=0",
+            "PAGE-TIME 2026-12-27T16:02:00.000Z volume-mobile route:/community visit=412 hub=-",
+            "PAGE-TIME 2026-12-27T16:02:00.000Z volume-mobile route:/community visit=- hub=61",
+            "PAGE-TIME 2026-12-27T16:03:00.000Z volume route:/not/held visit=10 hub=5",
             "PAGE-TIME not-a-time volume route:/community visit=10 hub=5",
-            "PAGE-TIME 2026-12-28T16:03:00.000Z volume",
+            "PAGE-TIME 2026-12-27T16:03:00.000Z volume",
         ]
     )
     assert run(files, stdin=log) == 0
     got = rows(path)
-    assert got["volume route:/community visit"] == ("41", "2026-12-28T16:01:00.000Z", "")
-    assert got["volume route:/community hub"] == ("9", "2026-12-28T16:01:00.000Z", "")
-    assert got["volume-mobile route:/community visit"] == ("412", "2026-12-28T16:02:00.000Z", "")
-    assert got["volume-mobile route:/community hub"] == ("61", "2026-12-28T16:02:00.000Z", "")
+    assert got["volume route:/community visit"] == ("41", "2026-12-27T16:01:00.000Z", "")
+    assert got["volume route:/community hub"] == ("9", "2026-12-27T16:01:00.000Z", "")
+    assert got["volume-mobile route:/community visit"] == ("412", "2026-12-27T16:02:00.000Z", "")
+    assert got["volume-mobile route:/community hub"] == ("61", "2026-12-27T16:02:00.000Z", "")
     err = capsys.readouterr().err
     assert "4 rows entered, 2 PAGE-TIME lines skipped" in err
     assert "left out, no held page: volume route:/not/held hub" in err
@@ -146,23 +148,23 @@ def test_fed_lines_enter_the_slowest_value_with_the_newest_time(files: tuple[Pat
     assert "over its bound: volume-mobile route:/community visit: 412 ms > 400 ms" in err
     assert "volume route:/community visit:" not in err
     # an older line changes nothing, and a zero is a measurement, never the row of one that never ran
-    assert run(files, stdin="PAGE-TIME 2026-12-28T15:00:00.000Z volume route:/community visit=0 hub=0") == 0
-    assert rows(path)["volume route:/community visit"] == ("41", "2026-12-28T16:01:00.000Z", "")
-    assert run(files, stdin="PAGE-TIME 2026-12-28T17:00:00.000Z volume route:/community visit=0 hub=0") == 0
-    assert rows(path)["volume route:/community visit"] == ("0.0", "2026-12-28T17:00:00.000Z", "")
+    assert run(files, stdin="PAGE-TIME 2026-12-27T15:00:00.000Z volume route:/community visit=0 hub=0") == 0
+    assert rows(path)["volume route:/community visit"] == ("41", "2026-12-27T16:01:00.000Z", "")
+    assert run(files, stdin="PAGE-TIME 2026-12-27T17:00:00.000Z volume route:/community visit=0 hub=0") == 0
+    assert rows(path)["volume route:/community visit"] == ("0.0", "2026-12-27T17:00:00.000Z", "")
 
 
 def test_a_value_within_its_bound_takes_the_ignore_back_and_a_slower_one_keeps_it(files: tuple[Path, Path]) -> None:
     path, _ = files
     assert run(files, "--pages") == 0
-    line = "PAGE-TIME 2026-12-28T16:00:00.000Z volume route:/community visit=120 hub=51"
+    line = "PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=120 hub=51"
     assert run(files, stdin=line) == 0
     for name in ("volume route:/community visit", "volume route:/community hub"):
         assert run(files, "--ignore", name, "2027-01-10T00:00:00Z") == 0
-    line = "PAGE-TIME 2026-12-28T16:05:00.000Z volume route:/community visit=99 hub=52"
+    line = "PAGE-TIME 2026-12-27T16:05:00.000Z volume route:/community visit=99 hub=52"
     assert run(files, stdin=line) == 0
-    assert rows(path)["volume route:/community visit"] == ("99", "2026-12-28T16:05:00.000Z", "")
-    assert rows(path)["volume route:/community hub"] == ("52", "2026-12-28T16:05:00.000Z", "2027-01-10T00:00:00Z")
+    assert rows(path)["volume route:/community visit"] == ("99", "2026-12-27T16:05:00.000Z", "")
+    assert rows(path)["volume route:/community hub"] == ("52", "2026-12-27T16:05:00.000Z", "2027-01-10T00:00:00Z")
     assert run(files, "--unignore", "volume route:/community hub") == 0
     assert rows(path)["volume route:/community hub"][2] == ""
 
@@ -182,7 +184,7 @@ def test_check_judges_every_row_at_its_bound_and_its_age(files: tuple[Path, Path
     assert "- without row: volume route:/community visit" in capsys.readouterr().out
     assert run(files, "--pages") == 0
     fresh = "\n".join(
-        f"PAGE-TIME 2026-12-28T16:00:00.000Z {project} {page} visit={visit} hub=50"
+        f"PAGE-TIME 2026-12-27T16:00:00.000Z {project} {page} visit={visit} hub=50"
         for page in ("route:/community", "route:/o/:org/topics")
         for project, visit in (("volume", 100), ("volume-mobile", 400))
     )
@@ -190,11 +192,11 @@ def test_check_judges_every_row_at_its_bound_and_its_age(files: tuple[Path, Path
     capsys.readouterr()
     assert run(files, "--check") == 0
     assert capsys.readouterr().out == "page times: passed\n"
-    assert run(files, "--check", now=datetime(2026, 12, 31, 16, 0, 1, tzinfo=UTC)) == 1
+    assert run(files, "--check", now=datetime(2026, 12, 30, 16, 0, 1, tzinfo=UTC)) == 1
     assert "not within the last 72 hours" in capsys.readouterr().out
-    assert run(files, "--check", now=datetime(2026, 12, 28, 15, 0, tzinfo=UTC)) == 1  # a time in the future
+    assert run(files, "--check", now=datetime(2026, 12, 27, 15, 0, tzinfo=UTC)) == 1  # a time in the future
     capsys.readouterr()
-    slow = "PAGE-TIME 2026-12-28T16:30:00.000Z volume-mobile route:/community visit=401 hub=51"
+    slow = "PAGE-TIME 2026-12-27T16:30:00.000Z volume-mobile route:/community visit=401 hub=51"
     assert run(files, stdin=slow) == 0
     capsys.readouterr()
     assert run(files, "--check") == 1
@@ -220,7 +222,7 @@ def test_an_ignored_row_within_its_bound_is_named_without_a_verdict(files: tuple
     path, _ = files
     assert run(files, "--pages") == 0
     assert run(files, "--ignore", "volume route:/community hub", "2027-01-10T00:00:00Z") == 0
-    line = "PAGE-TIME 2026-12-28T16:00:00.000Z volume route:/community visit=1 hub=60"
+    line = "PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=1 hub=60"
     assert run(files, stdin=line) == 0
     text = path.read_text(encoding="utf-8").replace(",60,", ",6,")
     path.write_text(text, encoding="utf-8")
@@ -234,7 +236,7 @@ def test_an_ignored_row_within_its_bound_is_named_without_a_verdict(files: tuple
 def test_a_list_of_another_shape_is_refused_and_left_alone(files: tuple[Path, Path], capsys) -> None:
     path, _ = files
     path.write_text("page,ms\n", encoding="utf-8")
-    assert run(files, stdin="PAGE-TIME 2026-12-28T16:00:00.000Z volume route:/community visit=1 hub=1") == 2
+    assert run(files, stdin="PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=1 hub=1") == 2
     assert "nothing was written" in capsys.readouterr().err
     assert path.read_text(encoding="utf-8") == "page,ms\n"
 
