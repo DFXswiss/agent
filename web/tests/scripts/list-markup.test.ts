@@ -304,8 +304,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/chat-items/operation/Card.tsx': {
     count: 2,
     reason:
-      'the facts of one operation (a handful) and the first ten labels of one entry (OVERVIEW_LIMIT, the rest at ' +
-      'GitHub); its issues, pull requests and comments are OverviewLists, whole on their list page operation.result',
+      'the facts of one operation (a handful) and the first ten labels of one entry (OVERVIEW_LIMIT); ' +
+      'its labels, issues, pull requests and comments are whole on their list page operation.result',
   },
   'src/ui/claude-items/file-group.tsx': {
     count: 1,

@@ -5,10 +5,10 @@ import { FILES_READ, filesPath, loadSessionFiles } from '../../../src/core/chat/
 import type { StoredEvent } from '../../../src/core/net/sse';
 import type { EventEntry } from '../../../src/core/store/slices/events';
 
-const span = { org: 'o', wg: 'w', session: 's', from: 10, to: 40 };
+const span = { org: 'o', wg: 'w', task: 't', session: 's', from: 10, to: 40 };
 
-/** A context whose hub answers `seqs` and `next`; `targets` holds the addresses asked for. */
-function world(seqs: readonly number[], next: number | null) {
+/** A context whose hub answers `seqs` and `next`, events of `task`; `targets` holds the addresses asked for. */
+function world(seqs: readonly number[], next: number | null, task = 't') {
   const targets: string[] = [];
   const context = {
     client: {
@@ -21,7 +21,7 @@ function world(seqs: readonly number[], next: number | null) {
       items.map((item) => ({
         scopeSeq: item.scope_seq,
         status: 'verified',
-        header: { ts: '2026-12-27T10:00:00.000Z' },
+        header: { ts: '2026-12-27T10:00:00.000Z', task },
         body: { path: `f${item.scope_seq}` },
       })) as unknown as EventEntry[],
   };
@@ -34,6 +34,7 @@ describe('loadSessionFiles', () => {
     const page = await loadSessionFiles(context, span, null);
     expect(targets[0]).toContain('kinds=session.file');
     expect(targets[0]).toContain('session=s');
+    expect(targets[0]).toContain('task=t');
     expect(targets[0]).toContain('before=41');
     expect(targets[0]).toContain(`limit=${FILES_READ}`);
     expect(page.rows.map((row) => row.seq)).toEqual([40, 39, 30]);
@@ -46,6 +47,11 @@ describe('loadSessionFiles', () => {
     expect(targets[0]).toContain('before=30');
     expect(page.rows.map((row) => row.seq)).toEqual([29, 10]);
     expect(page.nextBefore).toBeNull();
+  });
+
+  it('shows no change of a session of another task, whatever the hub answers', async () => {
+    const { context } = world([40, 39], null, 'other');
+    expect((await loadSessionFiles(context, span, null)).rows).toEqual([]);
   });
 });
 

@@ -3,7 +3,8 @@
 // link the hub answers to this reader, newest first, read in pages of 100 as the list is scrolled, each as the row of
 // the task page with the other task's number and title and, for a writer, "Remove". A removal reads the range loaded so
 // far again. A link reads its other task when it is shown; while a search is on, the other tasks of every loaded link
-// are read as well (at most 8 at a time), so the search covers what each row says. A failed read of a further page is
+// are read as well (at most 8 at a time), so the search covers what each row says; a link whose task could not be read
+// just now stays in the search, with the failure and "Read again" above the list. A failed read of a further page is
 // said above the list with "Read again", a failed first read instead of the list. "Add link" stays on the task page.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
@@ -23,6 +24,7 @@ import {
   linkAttributes,
   type LinkItem,
   linkKey,
+  type LinkedRead,
   LinkRow,
   readLinkedTask,
   sameLink,
@@ -38,6 +40,7 @@ import '../../../core/i18n/lazy/watching';
 
 const linkId = (link: TaskLink): string => link.link_id;
 const NO_LINKS: readonly TaskLink[] = [];
+const NO_ANSWERS: ReadonlyMap<string, LinkedRead> = new Map();
 
 function LinksPage({ row }: { readonly row: TaskRow }) {
   const { app } = useAppEnv();
@@ -63,9 +66,33 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
   const [sort] = useQueryParam(SORT_KEY);
   // the search and the order by name need the title of every link
   const searching = query.trim() !== '' || sort === 'name';
+  // what came of these reads by task: until its title is known or refused for good, a link stays in the search, which
+  // cannot say yet that it does not match
+  const [answers, setAnswers] = useState<ReadonlyMap<string, LinkedRead>>(NO_ANSWERS);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (searching) for (const link of links) void readLinkedTask(app, otherTask(link));
-  }, [app, searching, links]);
+    if (!searching) return;
+    let live = true;
+    for (const link of links) {
+      const other = otherTask(link);
+      void readLinkedTask(app, other).then((answer) => {
+        if (live) setAnswers((known) => (known.get(other) === answer ? known : new Map(known).set(other, answer)));
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [app, searching, links, attempt]);
+  const held = useCallback(
+    ({ link }: LinkItem): boolean => {
+      const answer = answers.get(otherTask(link));
+      return answer !== 'known' && answer !== 'refused';
+    },
+    [answers],
+  );
+  const failed = searching
+    ? links.map((link) => answers.get(otherTask(link))).find((answer) => typeof answer === 'object')
+    : undefined;
   const others = useMemo(() => links.map(otherTask), [links]);
   const rows = useStore(
     useMemo(() => selectTaskRows(others), [others]),
@@ -109,13 +136,14 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
         const side = t(`ticketing.link.${linkSide(item.link)}`);
         return `${side} ${other === undefined ? t('ticketing.links.unknown') : name(other)}`;
       }}
+      held={held}
       ready={list.rows !== null}
       hasMore={list.more}
       loading={list.paging.loading}
       failed={list.paging.failed}
       onLoadMore={list.paging.loadMore}
       testId="task.links.page"
-      {...(((!failedFirst && list.code !== null) || code !== null) && {
+      {...(((!failedFirst && list.code !== null) || code !== null || failed !== undefined) && {
         intro: (
           <>
             {!failedFirst && list.code !== null && (
@@ -126,8 +154,16 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
                 testId="task.links.page.more-failed"
               />
             )}
+            {failed !== undefined && (
+              <FailedRead
+                textKey="ticketing.links.page.titles-failed"
+                code={failed.code}
+                retry={() => setAttempt((value) => value + 1)}
+                testId="task.links.page.titles-failed"
+              />
+            )}
             {code !== null && (
-              <p className="text-sm text-red-800" role="alert" data-testid="task.links.remove-error" data-code={code}>
+              <pclassName="text-sm text-red-800" role="alert" data-testid="task.links.remove-error" data-code={code}>
                 {t('ticketing.links.remove-failed', { reason: error(code).title })}
               </p>
             )}

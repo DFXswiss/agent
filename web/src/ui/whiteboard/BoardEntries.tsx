@@ -1,9 +1,11 @@
 // The entries of a whiteboard on a page of its own (06-web.md section 6.1): every note, newest first, side by side as
 // far as the width allows, as a `WindowedList` (`WINDOW` rows at first, `PAGE` more per move, at most `MAX_ROWS`:
 // entries are heavy Markdown) memoized on their content; the hub's rows are read page by page while the list is
-// scrolled.
+// scrolled. A page with a search and an order (`BoardProps.list`) gives the entries it chose, in its order.
+import '../../core/i18n/lazy/calm';
 import type { ListPaging } from '../../core/lists/window';
 import type { BoardItem } from '../../core/whiteboards/project';
+import { useI18n } from '../i18n';
 import { WindowedList } from '../lists/WindowedList';
 import { entryAttributes, EntryItem, itemKey, NOTES, sameItem } from './EntryItem';
 
@@ -12,7 +14,17 @@ export const WINDOW = 40;
 export const PAGE = 20;
 export const MAX_ROWS = 60;
 
-export function BoardEntries({ items, paging }: { readonly items: readonly BoardItem[]; readonly paging: ListPaging }) {
+export function BoardEntries({
+  items,
+  paging,
+  searched = null,
+}: {
+  readonly items: readonly BoardItem[];
+  readonly paging: ListPaging;
+  /** While a search narrows the entries: how many it looks through. */
+  readonly searched?: number | null;
+}) {
+  const { t } = useI18n();
   return (
     <WindowedList
       listId="whiteboard.entries"
@@ -32,6 +44,15 @@ export function BoardEntries({ items, paging }: { readonly items: readonly Board
       loading={paging.loading}
       failed={paging.failed}
       onLoadMore={paging.loadMore}
+      {...(searched !== null && {
+        loaded: searched,
+        // while the hub has a further page the sentence is one of the entries read so far, as on every full list
+        empty: (
+          <p className="text-sm text-gray-600" data-testid="whiteboard.none">
+            {t(paging.hasMore ? 'calm.list.none.loaded' : 'calm.list.none')}
+          </p>
+        ),
+      })}
     />
   );
 }

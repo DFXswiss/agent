@@ -768,9 +768,15 @@ describe('muted users', () => {
   it('lists every mute on its page, reads on while scrolling and unmutes there', async () => {
     const w = world();
     ready(w.store, { moderator: true });
+    let muted = many(101);
     w.spies.mutes.mockImplementation((_limit, before) =>
-      Promise.resolve(before == null ? mutesPage(many(100), 101, 'b1') : mutesPage(many(1, 100), 101)),
+      Promise.resolve(
+        before == null
+          ? mutesPage(muted.slice(0, 100), muted.length, muted.length > 100 ? 'b1' : null)
+          : mutesPage(muted.slice(100), muted.length),
+      ),
     );
+    const row = (user: string) => document.querySelector<HTMLElement>(`[data-key="${user}"]`);
     mount(w, 'en', '/community/mutes');
     await screen.findAllByTestId('community.mutes.item');
     expect(w.spies.mutes).toHaveBeenLastCalledWith(100, null);
@@ -778,9 +784,21 @@ describe('muted users', () => {
     await waitFor(() => toEnd('community.mutes.page.rows'));
     await waitFor(() => readOn('community.mutes.page.rows'));
     await waitFor(() => expect(w.spies.mutes).toHaveBeenLastCalledWith(100, 'b1'));
+    // the row of the second page stands in the list
+    await waitFor(() => expect(row('u100')).not.toBeNull());
+    expect(screen.getByTestId('community.mutes.page.rows')).toHaveAttribute('data-total', '101');
     w.spies.setMuted.mockRejectedValueOnce(new HubError('unavailable', 503));
     fireEvent.click(screen.getAllByTestId('community.mutes.unmute')[0]!);
     expect(await screen.findByTestId('community.mutes.error')).toHaveTextContent('Service unavailable');
+    // an unmute that succeeds: the list is read again and the user is gone, the refusal as well
+    w.spies.setMuted.mockImplementationOnce(async (user) => {
+      muted = muted.filter((mute) => mute.user !== user);
+    });
+    fireEvent.click(within(row('u100')!).getByTestId('community.mutes.unmute'));
+    await waitFor(() => expect(row('u100')).toBeNull());
+    expect(w.spies.setMuted).toHaveBeenLastCalledWith('u100', false);
+    expect(screen.getByTestId('community.mutes.page.rows')).toHaveAttribute('data-total', '100');
+    expect(screen.queryByTestId('community.mutes.error')).toBeNull();
     expect(screen.getByTestId('community.mutes.page.back')).toHaveAttribute('href', '/community');
   });
 

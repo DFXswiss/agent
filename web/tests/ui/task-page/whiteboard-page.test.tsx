@@ -1,0 +1,95 @@
+// U-WEB-task-whiteboard-page (06-web.md section 6.1; calm pages C4): the page of a task's whiteboard - the search over
+// text and author, which keeps an entry a person edits; "oldest first" only of the whole board, whose pages are read
+// first; and the sentence of a search without a match.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { putEvents } from '../../../src/core/store/slices/events';
+import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { BoardScreen } from '../../../src/ui/screens/task/BoardScreen';
+import { taskRow } from '../../core/tasks/world';
+import { boardWorld } from '../../core/whiteboards/world';
+import { entry, meta, mountPath, TASK } from '../ticketing-kit';
+
+const BOARDS = 'GET /v1/whiteboards';
+const TEXTS = ['Alpha plan', 'Beta plan', 'Gamma notes'];
+
+/** The board of the task with three entries, the last one of another person; the hub has a second page behind `gate`. */
+async function world(at = '', gate: Promise<void> | null = null) {
+  const t = await boardWorld();
+  putTasks(t.store, [taskRow(t, { number: 7 }) as TaskRow]);
+  meta(t, 10, TASK, { title: 'Own task' });
+  putEvents(t.store, t.org, [
+    entry(t, t.org, 900, { kind: 'member.profile', ref: t.ada.id, author: t.ada.id }, { display_name: 'Ada Admin' }),
+    entry(t, t.org, 901, { kind: 'member.profile', ref: t.bob.id, author: t.bob.id }, { display_name: 'Bob Builder' }),
+  ]);
+  t.client.on(BOARDS, async (_body, target) => {
+    if (!target.includes('before=')) return { entries: [], next_before: gate === null ? null : 'c1', total: 3 };
+    await gate;
+    return { entries: [], next_before: null, total: 3 };
+  });
+  mountPath(t, '/o/:org/t/:task/whiteboard', <BoardScreen />, `/o/${t.org}/t/${TASK}/whiteboard${at}`);
+  await screen.findByTestId('whiteboard.empty');
+  act(() =>
+    putEvents(
+      t.store,
+      t.wg,
+      TEXTS.map((text, n) => {
+        const author = n === 2 ? t.bob.id : t.ada.id;
+        const header = { kind: 'whiteboard.entry', scope: 'wg', scope_id: t.wg, wg: t.wg, task: TASK };
+        return entry(t, t.wg, 20 + n, { ...header, ref: `ref-${n}`, author }, { level: 'task', text });
+      }),
+    ),
+  );
+  return t;
+}
+
+const shown = () => screen.queryAllByTestId('whiteboard.item').map((item) => item.dataset.entry);
+const search = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
+
+describe('the page of the whiteboard of a task', () => {
+  it('searches text and author, and says when no entry matches', async () => {
+    await world();
+    expect(shown()).toEqual(['ref-2', 'ref-1', 'ref-0']);
+    search('PLAN');
+    await waitFor(() => expect(shown()).toEqual(['ref-1', 'ref-0']));
+    search('bob');
+    await waitFor(() => expect(shown()).toEqual(['ref-2']));
+    search('nowhere');
+    expect(await screen.findByTestId('whiteboard.none')).toHaveTextContent('No entry matches this selection.');
+    search('');
+    await waitFor(() => expect(shown()).toHaveLength(3));
+  });
+
+  it('keeps an entry that is being edited while the search is on', async () => {
+    await world();
+    const alpha = screen.getAllByTestId('whiteboard.item')[2]!;
+    fireEvent.click(within(alpha).getByTestId('whiteboard.note.more'));
+    fireEvent.click(within(alpha).getByTestId('whiteboard.item.edit'));
+    fireEvent.change(within(alpha).getByTestId('whiteboard.editor.text'), { target: { value: 'Alpha draft' } });
+    search('gamma');
+    await waitFor(() => expect(shown()).toEqual(['ref-2', 'ref-0']));
+    expect(within(screen.getAllByTestId('whiteboard.item')[1]!).getByTestId('whiteboard.editor.text')).toHaveValue(
+      'Alpha draft',
+    );
+    fireEvent.click(screen.getByTestId('whiteboard.editor.cancel'));
+    await waitFor(() => expect(shown()).toEqual(['ref-2']));
+  });
+
+  it('stands oldest first only once the whole board is read', async () => {
+    let release = () => {};
+    const t = await world(
+      '',
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    expect(shown()).toEqual(['ref-2', 'ref-1', 'ref-0']);
+    fireEvent.change(screen.getByTestId('task.whiteboard.page.sort'), { target: { value: 'oldest' } });
+    expect(await screen.findByTestId('whiteboard.whole')).toHaveTextContent('Reading every entry …');
+    expect(shown()).toEqual([]);
+    await waitFor(() => expect(t.client.of(BOARDS).at(-1)!.target).toContain('before=c1'));
+    await act(async () => release());
+    await waitFor(() => expect(shown()).toEqual(['ref-0', 'ref-1', 'ref-2']));
+    expect(screen.queryByTestId('whiteboard.whole')).toBeNull();
+  });
+});

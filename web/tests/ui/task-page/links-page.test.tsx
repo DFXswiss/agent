@@ -90,6 +90,32 @@ describe('the full list of the links of a task', () => {
     expect(items()[0]).toHaveAttribute('data-task', other(1));
   });
 
+  it('keeps a link in the search while its task cannot be read, says so and reads it again', async () => {
+    const t = await world();
+    let fail = true;
+    t.client.on(`GET /v1/tasks/${other(1)}`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { task: taskRow(t, { task_id: other(1), number: 13 }), sessions: [] };
+    });
+    meta(t, 12, other(1), { title: 'Beta payroll' });
+    t.client.on(LINKS, () => ({ links: [link('a', OTHER), link('b', other(1))], next_before: null, total: 2 }));
+    show(t);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    expect(screen.queryByTestId('task.links.page.titles-failed')).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'payroll' } });
+    // the search does not know the title: it says so and drops only the link it knows not to match
+    const failed = await screen.findByTestId('task.links.page.titles-failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    await waitFor(() => expect(items().map((item) => item.dataset.task)).toEqual([other(1)]));
+    expect(screen.queryByTestId('task.links.page.none')).toBeNull();
+    fail = false;
+    fireEvent.click(within(failed).getByTestId('task.links.page.titles-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('task.links.page.titles-failed')).toBeNull());
+    await waitFor(() => expect(items()[0]).toHaveTextContent('#13 Beta payroll'));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nowhere' } });
+    expect(await screen.findByTestId('task.links.page.none')).toBeInTheDocument();
+  });
+
   it('says a failed first read instead of the list, then no links, and an older hub in its own words', async () => {
     const t = await world();
     let failure: HubError | null = new HubError('unavailable', 503);
