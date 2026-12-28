@@ -15,7 +15,7 @@ import io
 import sys
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -23,6 +23,7 @@ from typing import Any, cast
 import pytest
 
 from agent_runner import bulkio, sealfile
+from agent_runner.crypto.encoding import format_time
 from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.store.migrate import migrate
@@ -50,13 +51,15 @@ def world(runner_dsn: str, tmp_path: Path) -> World:
 
 class Reports:
     """The hub's answers to the reports of the target: the state after each event, unless `script` names the next
-    answers of an event (a state, or the error the hub client raises)."""
+    answers of an event (a state, or the error the hub client raises). An answer `stopped` names until when the disk is
+    kept, as the hub does: from the first stop on, by the clock of the device (`carrier`), until the VM runs again."""
 
     STATES: Mapping[str, str] = {
         "accepted": "accepted",
         "started": "running",
         "alive": "running",
         "stopped": "stopped",
+        "ending": "ended",
         "ended": "ended",
         "refused": "refused",
     }
@@ -64,6 +67,8 @@ class Reports:
     def __init__(self, **script: Sequence[str | Exception]) -> None:
         self.script = {event: list(answers) for event, answers in script.items()}
         self.seen: list[dict[str, Any]] = []
+        self.vms: WorkVms | None = None
+        self.kept_until: datetime | None = None
 
     async def post(self, path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         assert path == "/v1/device/work-placements/report"
@@ -74,7 +79,13 @@ class Reports:
         answer = answers.pop(0) if answers else self.STATES[body["event"]]
         if isinstance(answer, Exception):
             raise answer
-        return {"state": answer}
+        if answer == "running":
+            self.kept_until = None
+        if answer != "stopped" or self.vms is None:
+            return {"state": answer}
+        keep = timedelta(seconds=self.vms.deps.settings.keep_stopped_seconds)
+        self.kept_until = self.kept_until or self.vms.deps.now() + keep
+        return {"state": answer, "kept_until": format_time(self.kept_until)}
 
     def life(self) -> list[tuple[str, str | None]]:
         """The reported events with their reasons, without the renewals of the lease."""
@@ -108,6 +119,7 @@ def carrier(vms: WorkVms, reports: Reports, link: Hub | None = None) -> PlacedTa
         raise AssertionError("a placed VM asks for no second work start ticket")
 
     vms.deps.start_request = no_ticket
+    reports.vms = vms
     link.target.calls = calls.Calls(link.target.channel, kem=link.target.kem, peer_keys=peer)
     return PlacedTarget(
         device=str(link.target.device_id),
@@ -161,7 +173,8 @@ async def nothing_left(world: World, target: PlacedTarget, vm: records.WorkVm) -
     assert await records.live(vms.deps.db) == []
     assert list(world.tmp.iterdir()) == []
     assert target.calls.placed == {}
-    assert (target.stops, target.owned, target.begun, target.confirmed, target.boots) == ({}, {}, set(), set(), {})
+    assert (target.stops, target.owned, target.begun, target.boots) == ({}, {}, set(), {})
+    assert vms.placed_deciding == set()
     assert vm.id not in vms.last_call
     assert vm.id not in vms.calls
     assert vm.id not in vms.placed_jobs
@@ -580,10 +593,10 @@ def test_an_idle_vm_stops_starts_at_the_next_call_and_goes_after_its_keep_time(w
         assert not target.tasks[PLACEMENT].done()  # a stopped VM is no end
 
         world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
-        assert await vms.idle_pass() == [vm.id]
+        assert await vms.idle_pass() == []  # its placement runs: only the hub ends it
         await over(target)
         await shell.close()
-        assert reports.life()[-1] == ("ended", "idle")
+        assert reports.life()[-2:] == [("ending", "idle"), ("ended", "idle")]
         await nothing_left(world, target, vm)
 
     world.run(body)
@@ -774,22 +787,27 @@ def test_a_placed_vm_whose_end_was_not_confirmed_starts_again_at_the_next_call(w
     world.run(body)
 
 
-def test_the_vm_of_a_closed_task_ends_its_placement(world: World) -> None:
+def test_the_vm_of_a_closed_task_goes_with_its_placement(world: World) -> None:
+    """The hub ends the placement of a closed task: the end of the task on this device deletes no disk by itself."""
+
     async def body(vms: WorkVms) -> None:
         reports = Reports()
         target = carrier(vms, reports)
         vm = await started(target, reports)
-        assert await vms.close_task(TASK) == [vm.id]
+        assert await vms.close_task(TASK) == []
+        assert not target.stops[PLACEMENT].done()
+        assert [found.id for found in await records.live(vms.deps.db, "running")] == [vm.id]
+        reports.script["alive"] = ["cancelled"]
         await over(target)
-        assert reports.life()[-1] == ("ended", "task_closed")
+        assert reports.life()[-1] == ("ended", "cancelled")
         await nothing_left(world, target, vm)
 
     world.run(body)
 
 
 def test_a_process_that_outlives_its_vm_leaves_no_last_use(world: World) -> None:
-    """The VM of a closed task is deleted while a long-lived process still counts as its use: the end of the process
-    comes after the deletion and keeps no time of the VM that went."""
+    """The VM is deleted while a long-lived process still counts as its use: the end of the process comes after the
+    deletion and keeps no time of the VM that went."""
 
     async def body(vms: WorkVms) -> None:
         link, reports = Hub(), Reports()
@@ -800,11 +818,11 @@ def test_a_process_that_outlives_its_vm_leaves_no_last_use(world: World) -> None
         shell = source_shell(link)
         relay = await shell.spawn(AGENT)
         await echoed(relay)
-        assert await vms.close_task(TASK) == [vm.id]
+        assert await vms.delete(vm, reason="slot_gone")
         await over(target)
         assert await asyncio.wait_for(relay.wait(), 10.0) == remote.LOST
         await shell.close()
-        assert reports.life()[-1] == ("ended", "task_closed")
+        assert reports.life()[-1] == ("ended", "slot_gone")
         await nothing_left(world, target, vm)
 
     world.run(body)
@@ -1293,13 +1311,15 @@ def test_a_vm_whose_start_failed_after_it_ran_goes_with_its_placement(world: Wor
     world.run(body)
 
 
-def test_a_device_failure_before_started_is_refused_and_after_it_ended(
+def test_a_device_failure_before_started_ends_the_vm_and_after_it_keeps_the_disk(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The hub leaves the device out for a while only after `refused`; once `started` was sent it may count the
-    placement as running and takes no `refused` any more."""
+    """Once `started` was sent the hub may count the placement as running, or a stop or a resume of it: the disk waits
+    for the next list."""
 
     async def body(vms: WorkVms) -> None:
+        vms.reconciled = True
+
         def full(*_: Any) -> Path:
             raise OSError(28, "secret")
 
@@ -1317,10 +1337,13 @@ def test_a_device_failure_before_started_is_refused_and_after_it_ended(
         reports = Reports(started=[KeyError("secret")])
         target = carrier(vms, reports)
         target.follow([order()])
-        await until(lambda: PLACEMENT in target.over)
         await over(target)
-        assert reports.life() == [("accepted", None), ("started", None), ("ended", "failed")]
+        assert reports.life() == [("accepted", None), ("started", None), ("refused", "failed")]
         assert (target.owned, target.begun, target.calls.placed) == ({}, set(), {})
+        assert (target.kept, target.over) == ({PLACEMENT}, {})
+        assert list(world.instances.values()) == ["Stopped"]
+        target.follow([])
+        await over(target)
 
     world.run(body)
     assert world.instances == {}
@@ -1407,10 +1430,9 @@ def test_a_last_report_that_fails_is_sent_again(world: World) -> None:
 # -- the reconcile step, the hint and the wiring -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("desired", [{}, {"work_placements": []}], ids=["missing", "empty"])
-def test_a_desired_state_without_placements_ends_the_live_ones(world: World, desired: dict[str, Any]) -> None:
-    """The hub names no placement any more - its switch went off and it sends no section, or an empty one -: every live
-    placement ends cleanly. No desired state at all changes nothing."""
+def test_an_empty_list_of_placements_ends_the_live_ones(world: World) -> None:
+    """The hub names no placement any more: every live one ends cleanly. A desired state without the section, or none at
+    all, says nothing about them and changes nothing."""
 
     async def body(vms: WorkVms) -> None:
         reports, ctx = Reports(), SimpleNamespace()
@@ -1423,9 +1445,10 @@ def test_a_desired_state_without_placements_ends_the_live_ones(world: World, des
         await step({"work_placements": [order()]})
         await until(lambda: ("started", None) in reports.life())
         (vm,) = await records.live(vms.deps.db)
-        await step(None)
-        assert not target.stops[PLACEMENT].done()
-        await step(desired)
+        for silent in (None, {}, {"work_placements": None}):
+            await step(silent)
+            assert not target.stops[PLACEMENT].done()
+        await step({"work_placements": []})
         await over(target)
         assert reports.life()[-1] == ("ended", "withdrawn")
         await nothing_left(world, target, vm)

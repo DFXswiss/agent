@@ -268,6 +268,8 @@ TABLES = {
         "placement",
         # the same migration: the newest resume the hub named for a work VM on another device
         "remote_resumed_at",
+        # 20261228081500_workvm_kept_until (ML-18): until when the hub has this device keep the disk of its placement
+        "kept_until",
     ],
     "workvm_mirror": ["workvm_id", "session_id", "root", "manifest", "updated_at"],
     "workvm_image": ["name", "state", "built_at"],

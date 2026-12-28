@@ -16,7 +16,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_runner.crypto.encoding import format_time
+from agent_runner.crypto.encoding import format_time, parse_time
 from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.sync.http import HubRefusal
 from agent_runner.workvm import reconcile, records
@@ -32,6 +32,8 @@ from .test_remote_calls_stream import ORG, PLACEMENT
 __all__ = ["world"]
 
 SERVED = [("accepted", None), ("started", None)]
+ENDED = [("ending", "restart"), ("ended", "restart")]
+"""A VM that ran at the restart: the hub confirms its end, the disk goes, and the hub hears that it is gone."""
 FIRST, SECOND = "2026-12-27T12:00:00.001Z", "2026-12-27T12:00:00.002Z"
 """The hub's names of two resumes."""
 
@@ -299,9 +301,10 @@ def test_a_list_from_before_the_stop_changes_nothing(world: World) -> None:
     async def body(vms: WorkVms) -> None:
         reports = Reports()
         target, vm = await stopped(vms, reports)
-        reports.script["alive"] = ["stopped"]  # the hub's answer decides, not the list
+        reports.script["ending"] = ["stopped"]  # the hub's answer decides, not the list
         await told(target, order("running"))
-        assert (reports.life(), target.kept, target.over) == (SERVED, {PLACEMENT}, {})
+        assert reports.life() == [*SERVED, ("ending", "restart")]
+        assert (target.kept, target.over) == ({PLACEMENT}, {})
         assert (await row(vms, vm)).state == "stopped"
 
     world.run(body)
@@ -370,8 +373,9 @@ def test_a_vm_whose_stop_failed_is_stopped_before_it_starts_again(world: World, 
     world.run(body)
 
 
-def test_the_disk_goes_after_the_keep_time_of_the_device_without_the_hub(world: World) -> None:
-    """The keep time begins at the hub's stop, also for a VM that was idle and stopped long before."""
+def test_the_disk_goes_after_the_time_the_hub_named_without_another_word(world: World) -> None:
+    """The answer to the report names it, also for a VM that was idle and stopped long before: the disk does not go by
+    the time of that stop before the next list names the hub's (Review 2 of #3629)."""
 
     async def body(vms: WorkVms) -> None:
         vms.reconciled = True
@@ -383,8 +387,9 @@ def test_the_disk_goes_after_the_keep_time_of_the_device_without_the_hub(world: 
         world.now += timedelta(hours=2)
         reports.script["alive"] = ["stopped"]
         await over(target)
-        assert (await row(vms, vm)).stopped_at == world.now
-        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds - 1)
+        keep = timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
+        assert (await row(vms, vm)).kept_until == world.now + keep
+        world.now += keep - timedelta(seconds=1)
         assert await vms.idle_pass() == []
         world.now += timedelta(seconds=2)
         assert await vms.idle_pass() == [vm.id]
@@ -437,6 +442,7 @@ def test_a_resume_that_fails_leaves_the_keep_time_as_it_was(
         assert [name for name, _ in world.calls].count("start") == 2
         found = await row(vms, vm)
         assert (found.state, found.stopped_at) == ("stopped", first)
+        assert found.kept_until == parse_time(end)
         world.now += timedelta(seconds=59)
         assert await vms.idle_pass() == []
         world.now += timedelta(seconds=1)
@@ -447,11 +453,11 @@ def test_a_resume_that_fails_leaves_the_keep_time_as_it_was(
 
 
 @pytest.mark.parametrize("resumed", [True, False], ids=["resume", "first-start"])
-def test_a_vm_that_stopped_before_the_hub_refused_its_start_keeps_the_time_of_its_stop(
+def test_a_vm_that_stopped_before_the_hub_refused_its_start_goes_by_the_time_of_the_hub(
     world: World, resumed: bool
 ) -> None:
-    """The VM stops here while its report `started` is on the way, and the hub answers `stopped`: it never confirmed
-    that the VM ran. Without the hub the disk goes at the end of its last stop, for a resume of the one before it."""
+    """The VM stops here while its report `started` is on the way, and the hub answers `stopped`: the time it names
+    counts, for a resume the one of the stop before it."""
 
     async def body(vms: WorkVms) -> None:
         reports = Reports()
@@ -463,7 +469,8 @@ def test_a_vm_that_stopped_before_the_hub_refused_its_start_keeps_the_time_of_it
             listed = {**kept("placed", FIRST), "kept_until": format_time(end)}
         else:
             vms.reconciled = True
-            target, end, listed = carrier(vms, reports), world.now + keep, order()
+            target, listed = carrier(vms, reports), order()
+            end = world.now + timedelta(seconds=10) + keep  # the hub hears `started` ten seconds from now
         reports.script["started"] = ["stopped"]
         post = reports.post
 
@@ -477,7 +484,7 @@ def test_a_vm_that_stopped_before_the_hub_refused_its_start_keeps_the_time_of_it
         target.post = stops_first
         await told(target, listed)
         (vm,) = await records.live(vms.deps.db)
-        assert (vm.state, vm.stopped_at, target.kept) == ("stopped", end - keep, {PLACEMENT})
+        assert (vm.state, vm.kept_until, target.kept) == ("stopped", end, {PLACEMENT})
         world.now = end - timedelta(seconds=1)
         assert await vms.idle_pass() == []
         world.now = end
@@ -504,21 +511,43 @@ def test_a_start_whose_end_was_not_confirmed_renews_no_keep_time(world: World) -
 
 def test_the_disk_stays_as_long_as_the_hub_says(world: World) -> None:
     """The hub counted a resume whose answer was lost here, and its session stopped the VM again: the list names the
-    later end. An earlier one changes nothing, and none moves the stop past now."""
+    later end. An earlier one, of a list made before, changes nothing."""
 
     async def body(vms: WorkVms) -> None:
         target, vm = await stopped(vms, Reports())
         first = world.now
-        world.now += timedelta(hours=2)
-        later = first + timedelta(hours=1)
-        for stop, expected in (
+        later, latest = first + timedelta(hours=1), first + timedelta(hours=3)
+        for stop, counts in (
             (first - timedelta(hours=1), first),
             (later, later),
             (first, later),
-            (world.now + timedelta(hours=1), world.now),
+            (latest, latest),
         ):
             await told(target, {**kept(attempt=FIRST), "kept_until": until_then(vms, stop)})
-            assert (await row(vms, vm)).stopped_at == expected
+            assert (await row(vms, vm)).kept_until == parse_time(until_then(vms, counts))
+        world.now = parse_time(until_then(vms, latest)) - timedelta(seconds=1)
+        assert await vms.idle_pass() == []
+        world.now += timedelta(seconds=1)
+        assert await vms.idle_pass() == [vm.id]
+
+    world.run(body)
+
+
+def test_a_resume_with_a_later_time_that_fails_keeps_the_disk_until_then(world: World) -> None:
+    """The order of the resume names the time as well: the start fails at once, and the disk goes at that time and not
+    at the one this device heard before (Review 2 of #3629)."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target, vm = await stopped(vms, reports)
+        later = world.now + timedelta(hours=1)
+        world.exhausted.add(ORG)
+        await told(target, {**kept("placed", FIRST), "kept_until": until_then(vms, later)})
+        assert reports.life()[-1] == ("refused", "credit_exhausted")
+        world.now = parse_time(until_then(vms, later)) - timedelta(seconds=1)
+        assert await vms.idle_pass() == []
+        world.now += timedelta(seconds=1)
+        assert await vms.idle_pass() == [vm.id]
 
     world.run(body)
 
@@ -657,7 +686,7 @@ def test_a_vm_the_hub_counts_as_running_again_goes_with_a_restart(world: World) 
         again = at_the_hub()
         fresh = await restarted(world, target, again)
         await told(fresh, {**order("running"), "resumed_at": FIRST})
-        assert again.life()[1:] == [("ended", "restart")]
+        assert again.life()[1:] == ENDED
         await nothing_left(world, fresh, vm)
 
     world.run(body)
@@ -786,8 +815,8 @@ def test_a_stop_or_start_a_crash_cut_off_leaves_the_disk(world: World, left: str
 
 
 def test_a_disk_the_hub_lists_no_more_goes_after_a_restart(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The placement ended while the runner was down, so the list is empty or missing: the reconcile step judges what
-    was left all the same, and a device without anything left builds no target."""
+    """The placement ended while the runner was down, so the list is empty: the reconcile step judges what was left all
+    the same, and a device without anything left builds no target. A desired state without the list judges nothing."""
 
     async def body(vms: WorkVms) -> None:
         _former, vm = await stopped(vms, Reports())
@@ -800,11 +829,13 @@ def test_a_disk_the_hub_lists_no_more_goes_after_a_restart(world: World, monkeyp
 
         monkeypatch.setattr(reconcile, "existing", lambda _context: fresh)
         monkeypatch.setattr(reconcile, "placed_target_for", build)
-        run = cast(Any, SimpleNamespace(desired={}, context=SimpleNamespace()))
+        run = cast(Any, SimpleNamespace(desired={"work_placements": []}, context=SimpleNamespace()))
         await reconcile.placements_step(run)
         assert built == []
         await fresh.reconcile()
         assert fresh.placed_left
+        await reconcile.placements_step(cast(Any, SimpleNamespace(desired={}, context=run.context)))
+        assert built == []
         await reconcile.placements_step(run)
         assert len(built) == 1
         await over(target)
@@ -816,7 +847,7 @@ def test_a_disk_the_hub_lists_no_more_goes_after_a_restart(world: World, monkeyp
 
 def test_a_running_vm_goes_with_the_restart_of_the_runner_also_when_its_placement_is_named(world: World) -> None:
     """13-work-vm.md section 12.2d: which calls ran was known to the former daemon only. The restart stops the VM, and
-    it goes once the hub says that its placement still runs; a hub that says nothing yet ends nothing."""
+    it goes once the hub confirmed the end of its placement; a hub that says nothing yet ends nothing."""
 
     async def body(vms: WorkVms) -> None:
         reports = Reports()
@@ -824,16 +855,16 @@ def test_a_running_vm_goes_with_the_restart_of_the_runner_also_when_its_placemen
         vm = await started(former, reports)
         assert (await row(vms, vm)).placement == PLACEMENT
         world.now += timedelta(seconds=30)
-        again = at_the_hub(alive=[HubRefusal(401, "unauthorized")])
+        again = at_the_hub(ending=[HubRefusal(401, "unauthorized")])
         target = await restarted(world, former, again)
         found = await row(target.workvms, vm)
         assert (found.state, found.stopped_at, found.last_used_at) == ("stopped", world.now, world.now)
         assert list(world.instances.values()) == ["Stopped"]
         await told(target, order("running"))
-        assert (again.life()[1:], target.kept, target.over) == ([], {PLACEMENT}, {})
+        assert (again.life()[1:], target.kept, target.over) == (ENDED[:1], {PLACEMENT}, {})
         assert list(world.instances.values()) == ["Stopped"]
         await told(target, order("running"))
-        assert again.life()[1:] == [("ended", "restart")]
+        assert again.life()[1:] == [ENDED[0], *ENDED]
         await nothing_left(world, target, vm)
 
     world.run(body)
@@ -851,10 +882,11 @@ def test_a_vm_the_hub_stopped_while_its_runner_was_away_keeps_its_disk(world: Wo
         again = at_the_hub()
         target = await restarted(world, former, again)
         if listed == "running":
-            again.script["alive"] = ["stopped"]
+            again.script["ending"] = ["stopped"]
         if listed != "placed":
             await told(target, order("running") if listed == "running" else kept())
-            assert (again.life()[1:], target.kept) == ([], {PLACEMENT})
+            asked = ENDED[:1] if listed == "running" else []
+            assert (again.life()[1:], target.kept) == (asked, {PLACEMENT})
             assert (await row(target.workvms, vm)).state == "stopped"
         await runs_again(target, again)
         assert "delete" not in {name for name, _ in world.calls}
@@ -980,7 +1012,7 @@ def test_a_kept_disk_whose_vm_lima_cannot_end_stays(world: World, cause: str, en
             assert (reports.life()[1:], target.kept) == ([], {PLACEMENT})
             world.now += timedelta(seconds=1)
             await told(target, listed)
-            assert reports.life()[1:] == [("ended", "restart")]
+            assert reports.life()[1:] == ENDED
         await told(target)
         await nothing_left(world, target, vm)
 
@@ -1001,7 +1033,7 @@ def test_a_vm_that_ran_at_the_restart_ends_also_when_its_slot_cannot_be_listed(w
         found = await row(target.workvms, vm)
         assert (found.state, found.stopped_at, found.last_used_at) == ("running", world.now, world.now)
         await told(target, order("running"))
-        assert again.life()[1:] == [("ended", "restart")]
+        assert again.life()[1:] == ENDED
         await nothing_left(world, target, vm)
 
     world.run(body)
@@ -1049,29 +1081,180 @@ def test_a_disk_the_hub_did_not_judge_waits_for_the_next_list(world: World, sile
     world.run(body)
 
 
-def test_without_the_hub_a_restart_deletes_nothing_before_the_keep_time(world: World) -> None:
-    """The restart is the stop of a VM that ran, so the device's own keep time begins there and ends the disk."""
+def test_without_the_hub_a_restart_deletes_nothing(world: World) -> None:
+    """The hub counts the placement as running, or as stopped or resumed since, and named no time: neither the device's
+    own keep time nor its room ends the disk before the hub was asked."""
 
     async def body(vms: WorkVms) -> None:
         reports = Reports()
         former = carrier(vms, reports)
         vm = await started(former, reports)
         world.now += timedelta(seconds=30)
-        target = await restarted(world, former, at_the_hub())
-        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds - 1)
-        assert await target.workvms.idle_pass() == []
-        assert list(world.instances.values()) == ["Stopped"]
-        world.now += timedelta(seconds=1)
-        assert await target.workvms.idle_pass() == [vm.id]
+        again = at_the_hub(ending=[AWAY] * REPORT_TRIES)
+        target = await restarted(world, former, again)
+        world.now += timedelta(seconds=2 * vms.deps.settings.keep_stopped_seconds)
+        for _ in range(2):  # before the first list, and after one whose question got no answer
+            assert await target.workvms.idle_pass() == []
+            assert not await target.workvms._drop_one_stopped()
+            assert list(world.instances.values()) == ["Stopped"]
+            await told(target, order("running"))
+        assert again.life()[1:] == [ENDED[0]] * REPORT_TRIES + ENDED
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("resumed", [False, True], ids=["stop", "stop-and-resume"])
+def test_an_answer_of_before_a_stop_that_comes_late_deletes_no_disk(world: World, resumed: bool) -> None:
+    """Review 2 of #3629: the runner restarted, and the hub accepts the stop of the source, and its resume, while the
+    answer `running` to a report from before them is on its way. That answer deletes nothing: only the one to `ending`
+    is a word on the end, and the hub gives it after the stop here. The resume starts the disk."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        former = carrier(vms, reports)
+        vm = await started(former, reports)
+        world.now += timedelta(seconds=30)
+        again = at_the_hub()
+        target = await restarted(world, former, again)
+        accepted: list[str] = []
+        post = again.post
+
+        def stops() -> None:
+            if not accepted:
+                accepted.append("stop")
+                if resumed:
+                    target.follow([kept("placed", FIRST)])
+
+        async def overtaken(path: str, body: Any) -> Any:
+            if body["event"] == "ending":
+                stops()
+                again.script["ending"] = ["stopped"]
+            answer = await post(path, body)
+            if body["event"] == "alive":
+                stops()  # the hub answered before it and accepts it before the answer arrives
+            return answer
+
+        target.post = overtaken
+        target.follow([order("running")])
+        if resumed:
+            await until(lambda: again.life().count(("started", None)) == 2)
+            assert attempts(again, "started") == [None, FIRST]
+        else:
+            await over(target)
+            assert (await row(target.workvms, vm)).kept_until == again.kept_until
+        assert "delete" not in {name for name, _ in world.calls}
+        assert [found.id for found in await records.live(vms.deps.db)] == [vm.id]
+        assert ("ended", "restart") not in again.life()
+        await told(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_the_disk_outlives_the_keep_time_of_the_device_while_its_stop_is_reported(world: World) -> None:
+    """Review 2 of #3629: the VM was idle and stopped here for almost its whole keep time when the runner restarts. The
+    hub acknowledges `stopped` and counts its time from then on: the idle passes during the report and before the next
+    list delete nothing, nor does a lack of room, also over another restart. At the hub's time the disk goes."""
+
+    async def body(vms: WorkVms) -> None:
+        former, vm = await idle(world, vms)
+        again = at_the_hub()
+        target = await restarted(world, former, again)
+        keep = timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
+        stop = (await row(target.workvms, vm)).stopped_at
+        assert stop is not None
+        world.now = stop + keep - timedelta(seconds=1)
+        post = again.post
+
+        async def expires(path: str, body: Any) -> Any:
+            answer = await post(path, body)
+            if body["event"] == "stopped":
+                world.now += timedelta(seconds=2)
+                assert await target.workvms.idle_pass() == []
+            return answer
+
+        target.post = expires
+        await told(target, order("running"))
+        assert again.life()[1:] == [("stopped", "restart")]
+        end = again.kept_until
+        assert end is not None
+        assert world.now < end
+        fresh = WorkVms(world.deps(vms.deps.db))
+        await fresh.reconcile()
+        for daemon in (target.workvms, fresh):
+            assert (await row(daemon, vm)).kept_until == end
+            assert await daemon.idle_pass() == []
+            assert not await daemon._drop_one_stopped()
+        world.now = end - timedelta(seconds=1)
+        assert await fresh.idle_pass() == []
+        world.now = end
+        assert await fresh.idle_pass() == [vm.id]
         assert world.instances == {}
+
+    world.run(body)
+
+
+def test_a_closed_task_ends_no_kept_disk_before_the_hub(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        target, vm = await stopped(vms, Reports())
+        assert await vms.close_task(vm.task_id) == []
+        assert (await row(vms, vm)).state == "stopped"
+        await told(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_an_older_list_changes_nothing_after_a_resume(world: World) -> None:
+    """A list made before the resume names the attempt before it: its time and its state say nothing any more."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target, vm = await stopped(vms, reports)
+        reports.script["accepted"] = ["stopped"]
+        await told(target, kept("placed", SECOND))
+        seen, before = len(reports.seen), await row(vms, vm)
+        for older in (kept(attempt=FIRST), kept(), order("running")):
+            await told(target, older)
+        assert (len(reports.seen), await row(vms, vm)) == (seen, before)
+        assert target.attempts == {PLACEMENT: SECOND}
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("answer", ["stopped", "ended", "away"])
+def test_an_idle_vm_of_a_running_placement_goes_only_with_the_word_of_the_hub(world: World, answer: str) -> None:
+    """Its device kept it stopped for the whole keep time. The source may have stopped it just then: the disk stays."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.reconciled = True
+        script: list[str | Exception] = [AWAY] * REPORT_TRIES if answer == "away" else [answer]
+        reports = Reports(ending=script)
+        target = carrier(vms, reports)
+        vm = await started(target, reports)
+        world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+        assert await vms.idle_pass() == [vm.id]
+        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
+        assert await vms.idle_pass() == []
+        await over(target)
+        if answer == "stopped":
+            assert reports.life() == [*SERVED, ("ending", "idle")]
+            found = await row(vms, vm)
+            assert (found.state, found.kept_until, target.kept) == ("stopped", reports.kept_until, {PLACEMENT})
+            await told(target)
+        else:
+            asked = REPORT_TRIES + 1 if answer == "away" else 1
+            assert reports.life() == [*SERVED, *[("ending", "idle")] * asked, ("ended", "idle")]
+        await nothing_left(world, target, vm)
 
     world.run(body)
 
 
 @pytest.mark.parametrize("end", ["withdrawn", "begins"])
 def test_what_is_left_of_a_start_that_never_served_goes(world: World, end: str) -> None:
-    """The former daemon ended before the hub heard `started`: the placement begins anew with a new VM. One withdrawn
-    before the old VM was judged leaves nothing either."""
+    """The former daemon ended before the hub heard `started`: the hub says so, and the placement begins anew with a new
+    VM. One withdrawn before the old VM was judged leaves nothing either."""
 
     async def body(vms: WorkVms) -> None:
         reached = asyncio.Event()
@@ -1086,7 +1269,7 @@ def test_what_is_left_of_a_start_that_never_served_goes(world: World, end: str) 
         former.follow([order()])
         await reached.wait()
         (left,) = await records.live(vms.deps.db)
-        again = Reports()
+        again = Reports(ending=["accepted"])
         target = await restarted(world, former, again)
         assert (await row(target.workvms, left)).state == "stopped"
         if end == "withdrawn":
@@ -1095,13 +1278,38 @@ def test_what_is_left_of_a_start_that_never_served_goes(world: World, end: str) 
             await until(lambda: PLACEMENT in target.asks)
         else:
             target.follow([order("accepted")])
-            await until(lambda: again.life() == SERVED)
+            await until(lambda: again.life() == [ENDED[0], *SERVED])
             assert await records.delete_reason(vms.deps.db, left.id) == "restart"
             (made,) = await records.live(vms.deps.db)
             assert (made.id != left.id, made.placement) == (True, PLACEMENT)
         await told(target)
         assert again.life()[-1] == ("ended", "withdrawn")
         await nothing_left(world, target, left)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("answer", ["stopped", "running", "ended", "away"])
+def test_what_is_left_of_a_start_the_hub_does_not_call_unstarted_stays(world: World, answer: str) -> None:
+    """The list is from before the former daemon's `started`: the VM may have served, so its disk goes only when the
+    hub says that the placement ended."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        former = carrier(vms, reports)
+        vm = await started(former, reports)
+        script: list[str | Exception] = [AWAY] * REPORT_TRIES if answer == "away" else [answer]
+        again = at_the_hub(ending=script)
+        target = await restarted(world, former, again)
+        await told(target, order("accepted"))
+        if answer != "ended":
+            assert ((await row(target.workvms, vm)).state, target.kept) == ("stopped", {PLACEMENT})
+            assert target.over == {}
+            assert await target.workvms.idle_pass() == []
+            assert "delete" not in {name for name, _ in world.calls}
+            await told(target)
+        await nothing_left(world, target, vm)
+        assert [name for name, _ in world.calls].count("clone") == 1
 
     world.run(body)
 

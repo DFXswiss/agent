@@ -64,6 +64,12 @@ keys the source reads from its own verified logs) and have a known class. Every 
 - A target whose runner restarted serves no call of before, since only the former runner knew which calls ran. When it
   had stopped the VM itself by then (idle), it reports `stopped`: `running` becomes `stopped` as by `stop`, `kept_until`
   counts from the report, and the source, which learns it from its next poll, resumes the disk under a new call key.
+- A target deletes a disk only after the hub ended its placement or once the last `kept_until` the hub named passed. So
+  a VM it can serve no more - its runner restarted while the VM ran, or it was idle for its whole keep time - it reports
+  `ending` first: under the same locks as a stop and a resume the hub ends a placement that runs, and answers one that
+  was stopped or resumed meanwhile as it is, whose disk stays. A start that goes on keeps its state.
+- Every answer `stopped` to a report names the `kept_until` that holds (`_told`), without a statement of its own. It is
+  left out while the newer attempt runs, because no time counts then.
 - A target that no longer has the disk reports `ended`, which ends the placement.
 - A resume never moves to another device, although a start may take any (rule E-92): the disk is on this one.
 - The job `workplace.kept` (`agent_hub.workplace.jobs`) ends a stopped placement once `kept_until` passed, its session
@@ -122,7 +128,7 @@ from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import CLASSES, memory_mib
 
 Connection = Any
-EVENTS = frozenset({"accepted", "refused", "alive", "started", "stopped", "ended"})
+EVENTS = frozenset({"accepted", "refused", "alive", "started", "stopped", "ending", "ended"})
 REASON_CANCEL = frozenset({"released", "stopped", "session_ended", "task_closed", "restart"})
 """Why the source ends its placement (`cancel`): the VM's release or stop, the end of its session or task, or the
 source's restart."""
@@ -582,9 +588,10 @@ def report(  # noqa: PLR0911, PLR0912 - each event, and a placement whose source
     reason: str | None = None,
     resumed_at: str | None = None,
 ) -> dict[str, Any]:
-    """The target's report of a placement (module docstring): `{state}` after it. A report of a placement that ended
-    changes nothing and answers its state, so the target deletes the VM; a report of another device is `404
-    not_found`. A stopped placement answers `stopped`, so the target ends the VM and keeps its disk; it ends when the
+    """The target's report of a placement (module docstring): `{state}` after it, with `kept_until` for a stopped one
+    (`_told`). `ending` asks for the end of a placement that runs; every other one keeps its state. A report of a
+    placement that ended changes nothing and answers its state, so the target deletes the VM; a report of another device
+    is `404 not_found`. A stopped placement answers `stopped`, so the target ends the VM and keeps its disk; it ends when the
     target reports the disk gone (`ended`). `stopped` of a running placement stops it as its source's `stop` does
     (module docstring, "A stopped VM keeps its disk"). A report of an older attempt (`resumed_at`, module docstring)
     changes nothing and answers `stopped` until the placement ended."""
@@ -595,19 +602,25 @@ def report(  # noqa: PLR0911, PLR0912 - each event, and a placement whose source
     if found is None or found.target != device:
         raise HubError("not_found")
     if found.state in (*LIVE, STOPPED) and resumed_at != found.attempt:
-        return {"state": STOPPED}  # an older attempt: its VM must not run, and the newer one stays as it is
+        return _told(STOPPED, found.kept_until)  # an older attempt: its VM must not run, the newer one stays as it is
     if found.state not in LIVE and (found.state, event) != (STOPPED, "ended"):
-        return _state(db, found.id)
+        return _told(found.state, found.kept_until)
     gone = source_gone(db, found, now)
     if gone is not None:
         return _cancelled(db, found, gone, now)
     if found.kept_until is not None and event != "ended" and settle(db, found, now) is None:
-        return {"state": STOPPED}  # the resume is over: whatever its target did, the VM must not run
+        return _told(STOPPED, found.kept_until)  # the resume is over: whatever its target did, the VM must not run
     if event == STOPPED:
         if found.state != "running":
             raise HubError("request_invalid")  # a start that is still going on is refused, never stopped
-        _stopped(db, found.id, now + timedelta(seconds=keep_seconds(db, found.target)), reason)
-        return {"state": STOPPED}
+        until = now + timedelta(seconds=keep_seconds(db, found.target))
+        _stopped(db, found.id, until, reason)
+        return _told(STOPPED, until)
+    if event == "ending":
+        if found.state != "running":
+            return {"state": found.state}  # a start that goes on is refused or stopped, never ended by this
+        _end(db, found.id, "ended", reason, now)
+        return {"state": "ended"}
     lease = now + ATTEMPT_LEASE
     if event == "accepted":
         if found.state == "placed":
@@ -621,7 +634,7 @@ def report(  # noqa: PLR0911, PLR0912 - each event, and a placement whose source
             raise HubError("request_invalid")  # a running VM ends with `ended`, never by a refusal
         if found.kept_until is not None:  # a resume: the disk stays where it is
             _stopped(db, found.id, found.kept_until, reason or "refused")
-            return {"state": STOPPED}
+            return _told(STOPPED, found.kept_until)
         _end(db, found.id, "refused", reason or "refused", now)
         _give_back(db, found.work_start, now)
         return {"state": "refused"}
@@ -662,6 +675,14 @@ STARTED = (
 
 def _renew(db: Connection, placement_id: UUID, lease: datetime) -> None:
     db.execute("UPDATE hub.work_placement SET expires_at = %s WHERE id = %s", (lease, placement_id))
+
+
+def _told(state: str, kept_until: datetime | None) -> dict[str, Any]:
+    """The answer to a report of a placement whose row the caller holds: its state, and while it is `stopped` until when
+    the target keeps the disk, which is the only time the target may count by (module docstring)."""
+    if state != STOPPED or kept_until is None:
+        return {"state": state}
+    return {"state": state, "kept_until": format_time(kept_until)}
 
 
 def _state(db: Connection, placement_id: UUID) -> dict[str, Any]:

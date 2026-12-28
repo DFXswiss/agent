@@ -1,0 +1,19 @@
+# ML-18 – the hub decides the end of a kept disk
+
+Spec: `docs/platform/spec/13-work-vm.md` section 12.2d, `docs/platform/spec/03-api.md` section 6.1.
+
+- `POST /v1/device/work-placements/report` accepts one more `event`, `ending`, with the forms of the others.
+  A target sends it when it can serve the VM of a placement no more: the VM ran when its runner restarted, or it stood idle and stopped for the device's whole keep time.
+  A running placement ends `ended` with the report's reason, decided under the lock a stop and a resume of its source take.
+  A stopped one answers `stopped`, a start that goes on its state, and an ended one its end; none of them changes.
+- The answer `stopped` of the same endpoint carries `kept_until`, the time until which the target keeps the disk.
+  It is left out only for a report of an older attempt while the newer one runs.
+- The target deletes a kept disk only after the hub confirmed the end of the placement, or once the last `kept_until` it heard is over.
+  Neither its own keep time, nor a lack of disk room, nor the end of the task on the device deletes one before.
+- A desired state without the section `work_placements` ends no placement on the target; an empty list ends all, as before.
+- **Deploy order: the hub first, then the runners.**
+  - A new runner at a hub of before: `ending` is refused with 400, so the disk stays until the lease ran out and the placement is listed no more; an answer `stopped` names no time, so the next list does.
+  - A hub of this change with a runner of before: the runner ignores `kept_until`, never sends `ending` and reports `ended` after it deleted the disk, which the hub accepts as before; the two gaps this change closes stay open on that device until its runner is updated.
+  - The switch `work_vm_anywhere` goes on only after both run everywhere.
+- **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-3644.json`, kind `rule`): there is no new order to a runner.
+- `runner.workvm` gains `kept_until` (runner migration `20261228081500_workvm_kept_until`), NULL for every row that exists; the hub's tables stay as they are.

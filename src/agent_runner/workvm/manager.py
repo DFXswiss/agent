@@ -94,7 +94,8 @@
   `decisions.idle.workvm_s` (default 600) is stopped (reason `idle`): it gives its slot and
   RAM back and starts again with its disk on the next call or request. A stopped VM is deleted once it stood
   `decisions.idle.workvm_keep_stopped_s` (default 86400, reason `idle`); a VM whose deletion failed is deleted again,
-  and own `wvm-` instances without a row (left by a failed deletion) are swept.
+  and own `wvm-` instances without a row (left by a failed deletion) are swept. The disk of a placement of the hub goes
+  only by the hub's word, by its age as well (`_kept_for_hub`).
 - **slot pass** (`slot_pass`, every minute): the rows that hold a slot are compared with the instances Lima lists and
   with the sessions of this device: a VM whose instance is gone, a start nobody finishes, a VM that is no longer
   running and a VM whose sessions all ended give their slot back, so no slot stays held.
@@ -1608,6 +1609,9 @@ class WorkVms:
         """The placed VMs whose kept disk starts for a resume the hub does not count as running yet
         (`placed_target._again`): their row keeps `stopped_at` when it becomes `running` (`_started_again`), until the
         hub does (`placed_target._counted`)."""
+        self.placed_deciding: set[str] = set()
+        """The placements on this device `placed_target` works on now (`PlacedTarget._begin`): the hub may decide about
+        their disks at any moment, so none goes by its age or for its room (`_kept_for_hub`)."""
         self.closing: set[asyncio.Task[None]] = set()
         """The closes of hub tickets their start did not wait for to the end (`_end_ticket`), kept until they end."""
         self.placed_browsers: set[str] = set()
@@ -3097,12 +3101,14 @@ class WorkVms:
 
     async def _drop_one_stopped(self) -> bool:
         """Give the disk of a stopped VM back to a waiting request (the disk room is short; a stopped VM holds no
-        slot): the oldest that held nothing unsaved (`_saved`), else the oldest, none a call waits for (`_resuming`).
+        slot): the oldest that held nothing unsaved (`_saved`), else the oldest, none a call waits for (`_resuming`) and
+        none whose disk is kept for a placement (`_kept_for_hub`).
         The reason of the deletion is `idle`. True when it left the stopped VMs: a stopped VM whose slot another VM
         holds and that Lima did not delete stays stopped (`_delete_parked`), and one a call started again meanwhile
         stays as well, so the request waits for the next wake instead of asking Lima again at once. None goes while the
         network boundary does not hold: its session cannot fetch its files then (`delete`, `claim`)."""
-        stopped = [vm for vm in await records.live(self.deps.db, "stopped") if not self.resuming[vm.id]]
+        rows = await records.live(self.deps.db, "stopped")
+        stopped = [vm for vm in rows if not self.resuming[vm.id] and not self._kept_for_hub(vm)]
         if not stopped:
             return False
         oldest = next((vm for vm in stopped if self._saved(vm)), stopped[0])
@@ -3928,7 +3934,8 @@ class WorkVms:
         `claim` (a stopped VM that goes for its `age` or for its `disk`) only a VM goes that is still stopped since the
         stop the caller read and that no call waits for, while the network boundary holds and no round of its guard
         runs: a call may have started it again meanwhile, and the guard renews its keep time (`_mark_deleting`). For its
-        age it must still be past its keep time then (`_expired`). `lost`: the hub said that the VM's placement on
+        age it must still be past its keep time then (`_expired`), and either way its disk may not be kept for a
+        placement (`_kept_for_hub`). `lost`: the hub said that the VM's placement on
         another device ended, so its jobs are not asked and what became of them is not known (`Ended.lost`); a VM of
         another placement under its ID stays, looked at under the VM's lock."""
         work = self._delete(
@@ -4082,7 +4089,8 @@ class WorkVms:
                 if current is None or current.state != "stopped":
                     return None
                 same = current.stopped_at == vm.stopped_at and (claim != "age" or self._expired(current))
-                if claim and (self._guarded(guard) or not same or self.resuming[vm.id]):
+                stays = not same or self._kept_for_hub(current)
+                if claim and (self._guarded(guard) or stays or self.resuming[vm.id]):
                     return None
                 if saved_for is not None:
                     users = await records.suspended_users(self.deps.db, vm.task_id, session_id=vm.session_id)
@@ -4100,12 +4108,15 @@ class WorkVms:
         """Mark the stopped VM `deleting` while its stop is still the same one (True), under the slot lock. None: it is
         not, or a condition of the deletion was lost during the mark, and the row goes back to `stopped`: a call began
         to wait for the VM (its start still waits for this lock, so it finds the row stopped), a round of the guard
-        began, or the clock moved back before the end of the keep time. The guard renews the keep time only of rows
-        that are `stopped`, so it is renewed here: with the way back, and again when a round runs or ran during it."""
+        began, the clock moved back before the end of the keep time, or the target of its placement began to ask the
+        hub about it (`_kept_for_hub`; whatever the hub says then, its task waits for the VM's lock). The guard renews
+        the keep time only of rows that are `stopped`, so it is renewed here: with the way back, and again when a round
+        runs or ran during it."""
         guard = (self.guarding, self.guard_rounds)
         if not await records.claim_stopped(self.deps.db, vm, reason):
             return None
-        if not (self._guarded(guard) or self.resuming[vm.id] or (claim == "age" and not self._expired(vm))):
+        stays = self._kept_for_hub(vm) or (claim == "age" and not self._expired(vm))
+        if not (self._guarded(guard) or self.resuming[vm.id] or stays):
             return True
         seen = (self.guarding, self.guard_rounds)
         back: dict[str, Any] = {"state": "stopped", "delete_reason": None}
@@ -4120,8 +4131,22 @@ class WorkVms:
         """Whether a round of the network guard runs, or ran since `before` (`guarding` and `guard_rounds` then)."""
         return self.guarding or before != (False, self.guard_rounds)
 
+    def _kept_for_hub(self, vm: WorkVm) -> bool:
+        """Whether only the hub may end the disk of the VM now (13-work-vm.md section 12.2d): it is the disk of a
+        placement here, and the last time the hub named for it is not over, the hub named none that holds
+        (`WorkVm.kept_until`), or the target works on the placement now (`placed_deciding`). No figure of this device
+        shortens it, neither its own keep time nor its room."""
+        if vm.placement is None:
+            return False
+        return vm.placement in self.placed_deciding or vm.kept_until is None or self.deps.now() < vm.kept_until
+
     def _expired(self, vm: WorkVm) -> bool:
-        """Whether the stopped VM was kept for its whole time (`decisions.idle.workvm_keep_stopped_s`)."""
+        """Whether the stopped VM goes by its age: it was kept for its whole time (`_kept_whole`), the disk of a
+        placement for the hub's (`_kept_for_hub`)."""
+        return self._kept_whole(vm) if vm.placement is None else not self._kept_for_hub(vm)
+
+    def _kept_whole(self, vm: WorkVm) -> bool:
+        """Whether the VM is stopped for the device's whole keep time (`decisions.idle.workvm_keep_stopped_s`)."""
         keep = timedelta(seconds=self.deps.settings.keep_stopped_seconds)
         return self.deps.now() - (vm.stopped_at or vm.last_used_at) >= keep
 
@@ -5028,7 +5053,8 @@ class WorkVms:
     async def close_task(self, task_id: str) -> list[str]:
         """Every VM of a closed task goes at once (`task_closed`, ADR-080 section 5): first every implicit start of the
         task still in flight is cancelled (`_cancel_starts`), then every kept start failure of the task
-        (`start_failed`, task and subagent scopes) is forgotten; returns the IDs of the VMs."""
+        (`start_failed`, task and subagent scopes) is forgotten; returns the IDs of the VMs. A VM the hub placed here
+        (`PLACED_SCOPE`) goes with its placement, which the hub ends with the task (`placed_target`)."""
         while keys := [key for key, start in self.starting.items() if start.vm.task_id == task_id]:
             await self._cancel_starts(keys)  # until none is left: no call resizing one starts it again
         for key in [key for key, failed in self.start_failed.items() if failed.vm.task_id == task_id]:
@@ -5036,7 +5062,7 @@ class WorkVms:
         self.forget_places(task_id)  # the task's place; its sessions' places end with the sessions
         removed: list[str] = []
         for vm in await records.every(self.deps.db):
-            if vm.task_id == task_id and vm.state != "deleting":
+            if vm.task_id == task_id and vm.state != "deleting" and vm.scope != PLACED_SCOPE:
                 await self.delete(vm, reason="task_closed")
                 removed.append(vm.id)
         return removed
@@ -6363,7 +6389,7 @@ class WorkVms:
         a running or stopped VM is kept as it is; the slot pass settles it once Lima answers. A placed VM that still
         runs is stopped here: what ran in it was known to the former daemon only, so nothing goes on in it. The restart
         is the last use of one that ran, which tells it from one the device had stopped before
-        (`placed_target.PlacedTarget._kept_disk`), also while its slot cannot be read. While that stop fails its row
+        (`placed_target.PlacedTarget._asked`), also while its slot cannot be read. While that stop fails its row
         keeps `stopped_at`, so its keep time counts from here."""
         if not self._adoptable(vm):
             return False
