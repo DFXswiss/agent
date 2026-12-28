@@ -75,8 +75,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
 - **Light checks the platform runs** (ADR-3826): a head of a repository of `coordinator.light.PLATFORM` needs the
   aggregate status of the CI controller (`light.STATUS`, `agent/ci`) on the head itself, whatever its lifecycle
   requires: without it `checks` does not pass, `light_missing` is true and it is named as not started
-  (`_aggregate_missing`); a pending or failed one counts like every status. Before, only the run of the required workflow that never came kept
-  such a head from merging before its light checks had begun.
+  (`_aggregate_missing`); a pending or failed one counts like every status. Before, only the run of the required
+  workflow that never came kept such a head from merging before its light checks had begun.
 - **Visual carry by records** (docs/platform/pull-request-records.md, the kind `visual_review`): while the switch
   `records_decide` is on, `build_due` reads the visual review records of the due heads in one statement and the build
   of a head that has some adds the fact `visual_carried` (`agent_hub.automerge.visual_carry`), which the review

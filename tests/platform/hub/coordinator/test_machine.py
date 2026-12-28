@@ -547,6 +547,10 @@ def test_where_the_platform_runs_the_light_checks_no_github_run_is_re_run() -> N
     assert "github.get_job_logs" in prompt
     assert texts.PLATFORM_FIX_STEP in prompt
     assert "github.rerun" not in prompt
+    # ADR-3826: the check the hub judges is fixed in the text of the pull request, after the step of the rows
+    assert texts.NOTICE_STEP in prompt
+    assert prompt.index(texts.ROWS_STEP) < prompt.index(texts.NOTICE_STEP)
+    assert texts.NOTICE_STEP not in texts.text(_order("fix_checks"), "DFXswiss/app", 7)
     queued = texts.text(_order("rerun", runs=red.rerun), repo, 7)
     assert texts.PLATFORM_RERUN_STEP in queued
     assert "github.rerun" not in queued

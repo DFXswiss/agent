@@ -22,9 +22,10 @@ The rule (`evaluate`):
 
 What is JavaScript and not Python, kept: `\\s` and `trim()` are JavaScript's whitespace (`WS`, `_trim`), not Python's
 `str.isspace`; `.` stops at every line terminator of JavaScript and `$` without the flag `m` is the end of the text
-only; `/i` folds ASCII letters only (`re.ASCII`); `split(/\\r?\\n/)` is no `splitlines`. The JavaScript's regular expressions
-that may backtrack over a whole 64 KiB text are written out as scans that read each character a bounded number of times
-(`_fence_marker`, `_strip_tags`, `_strip_images`, `_Runs`, `_Ahead`), so a text of 64 KiB is judged in linear time.
+only; `/i` folds ASCII letters only (`re.ASCII`); `split(/\\r?\\n/)` is no `splitlines`. The JavaScript's regular
+expressions that may backtrack over a whole 64 KiB text are written out as scans that read each character a bounded
+number of times (`_fence_marker`, `_strip_tags`, `_strip_images`, `_Runs`, `_Ahead`), so a text of 64 KiB is judged in
+linear time.
 
 `CHECKS`: the repositories whose control check the hub judges, each with the path of the workflow the trusted lifecycle
 may require and the name of its check; `judge` answers None for every other repository.

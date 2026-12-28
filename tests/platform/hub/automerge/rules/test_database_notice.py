@@ -602,7 +602,8 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
         quiet(
             "src/subdomains/core/accounting/services/ledger-cutover.service.ts",
             "@@ -314,7 +314,7 @@\n     // comment\n     // comment\n     // comment\n"
-            "-      relations: { cryptoInput: true },\n+      relations: { cryptoInput: { paymentLinkPayment: true } },\n"
+            "-      relations: { cryptoInput: true },\n"
+            "+      relations: { cryptoInput: { paymentLinkPayment: true } },\n"
             "     });\n     this.liability(rows);",
         ),
     )

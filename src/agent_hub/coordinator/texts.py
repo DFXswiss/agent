@@ -449,15 +449,20 @@ ROWS_STEP = (
 )
 """Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs or for an edit of an
 entry, not for a fix of the code."""
+NOTICE_STEP = (
+    "1d. The hub judges the check Database change notice of this repository itself, and no run of it lies on GitHub:"
+    " when the change touches a migration (migration/*.js, not below migration/seed/), or its list of files may be cut,"
+    f" put the exact line {database_notice.MARKER} on its own line into the visible text of the pull request (not"
+    " into details, a comment or code). That edit needs no push; the hub judges the text again."
+)
+"""Step 1d of a `fix_checks` job of a repository whose control check the hub judges (`database_notice.CHECKS`,
+ADR-3826): the check fails on the text of the pull request, not on its code."""
 FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request. When no check"
     f" on GitHub is red, or {HEAVY_ROWS} alone, look first at the test runs this change ignores: the hub refuses one"
     " whose time lies too far ahead, or whose entry names a task that is closed, missing or this pull request's own."
     " Name a task that may repair it, or the overrun of 100 ms when the run is red for that alone, as your rules say,"
-    " or take the ignored time back. In DFXswiss/backend the hub judges the check Database change notice itself and"
-    " no run of it lies on GitHub: when the change touches a migration (migration/*.js, not migration/seed/), or its"
-    f" list of files may be cut, put the exact line {database_notice.MARKER} on its own line into the visible"
-    " text of the pull request (not into details, a comment or code); that edit needs no push.",
+    " or take the ignored time back.",
     BASE_STEP,
     ROWS_STEP,
     "2. Fix the cause on the pull request's branch, run the targeted tests, commit and push to the same branch.",
@@ -756,6 +761,8 @@ def _red(order: Order, repo: str) -> list[str]:
     the review that may still run (its run, ADR-1478)."""
     if order.kind == machine.FIX_CHECKS:
         steps = list(FIX_CHECKS_STEPS)
+        if repo.lower() in database_notice.CHECKS:
+            steps.insert(steps.index(ROWS_STEP) + 1, NOTICE_STEP)
         if light.platform_runs(repo):
             steps[-1] = PLATFORM_FIX_STEP
         elif light.manual_retry(repo):
