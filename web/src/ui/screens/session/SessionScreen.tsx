@@ -157,7 +157,11 @@ function SessionServed({ session }: { readonly session: string }) {
   // the times of the uses read relative to now ("12:10"), refreshed each minute
   const now = useNow(true, 60_000);
   return (
-    <p className="text-sm text-gray-600" data-testid="session.subscriptions" data-current={found?.current ?? ''}>
+    <p
+      className="text-sm text-gray-600"
+      data-testid="session.subscriptions"
+      data-current={found?.current?.subscriptionId ?? ''}
+    >
       {servedText(t, locale, found, name, now)}
     </p>
   );

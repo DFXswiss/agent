@@ -337,6 +337,13 @@ START_KEPT = (
     " lost: workvm.release gives this work VM and its files up at once, and the next request gets a new one."
 )
 """The message when a stopped VM that may hold unsaved work did not start for a reason that does not pass by itself."""
+NOT_THERE = (
+    "The stopped work VM did not start: the device that holds its disk is not reachable or has no room for it right"
+    " now. It is kept stopped with its files on that device, but not for ever: it goes when the session ends or when"
+    " the time a stopped VM is kept is over. Try again in a few minutes. When it keeps failing, tell the user what may"
+    " be lost: workvm.release gives this work VM and its files up at once, and the next request gets a new one."
+)
+"""The message when a stopped VM on another device could not start again (`WorkVms._resume_placed`)."""
 STOPPED = "Stopped"
 """Lima's status of an instance none of whose processes runs: the only one that confirms an end (`_halted`)."""
 FLUSH_SECONDS = 5.0
@@ -1589,6 +1596,9 @@ class WorkVms:
         """The pool entries and waits of the old daemon are gone (the first `reconcile`)."""
         self.runs_reconciled = False
         """The test runs of the old daemon were ended (`tasks.run_workvm`, once per daemon)."""
+        self.placed_left = False
+        """A VM the hub placed here before this daemon was taken up again (`_adopt`): `placed_target` is asked to judge
+        it although the hub may list no placement any more (`reconcile.placements_step`)."""
         self.reconciled = False
         """The start reconciliation ran to its end in this daemon (`reconcile`; the daemon task does not repeat it)."""
         self.taken_up = asyncio.Event()
@@ -4260,6 +4270,15 @@ class WorkVms:
         lock = self._lock(vm.id)
         if vm.stopped_at is None and lock.locked():
             return vm
+        if vm.remote_placement is not None:
+            async with lock:
+                current = await records.get(self.deps.db, vm.id)
+                if current is not None and current.state == "stopping":
+                    await self.keep_placed(current, reason="failed")
+                    current = await records.get(self.deps.db, vm.id)
+            if current is not None and current.state == "stopping":
+                raise OperationFailed("workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message=NOT_THERE)
+            return None if current is None or current.state == "deleted" else current
         async with lock:
             current = await records.get(self.deps.db, vm.id)
             if current is not None and current.state == "stopping":
@@ -4375,7 +4394,7 @@ class WorkVms:
         hold unsaved work is ended by force (`_halted`) and stays stopped with its disk; one that still runs then is
         `running` again and the next stop tries again. Only a VM with nothing unsaved, or one of `OWNED_SCOPES`, is
         deleted (`failed`); one the boundary guard ended during its stop stays with its disk all the same. A VM on
-        another device has no stopped state (`placed_source`): it is deleted with the reason of the stop."""
+        another device is stopped by the hub and keeps its disk there (`_stop_placed`)."""
         if vm.remote_placement is not None:
             return await self._stop_placed(vm, reason=reason, unless_busy=unless_busy or reason == "idle")
         async with self._lock(vm.id):
@@ -4449,14 +4468,81 @@ class WorkVms:
         return True
 
     async def _stop_placed(self, vm: WorkVm, *, reason: str, unless_busy: bool) -> bool:
-        """The stop of a VM on another device (`stop`): it ends; False when it does not run or is in use."""
-        current = await records.get(self.deps.db, vm.id)
-        if current is None or current.state != "running":
+        """The stop of a VM on another device (`stop`): it stops and its target keeps the disk (`keep_placed`), or it
+        ends when no disk is kept; False when it does not run, is in use or the hub gave no word yet (its row stays
+        `stopping`, and the pass tells the hub again). A VM of `OWNED_SCOPES` ends with the reason of the stop."""
+        if vm.scope in OWNED_SCOPES or self.deps.placed is None:
+            current = await records.get(self.deps.db, vm.id)
+            if current is None or current.state != "running":
+                return False
+            try:
+                return await self.delete(vm, reason=reason, unless_busy=unless_busy)
+            except InUse:
+                return False
+        async with self._lock(vm.id):
+            current = await records.get(self.deps.db, vm.id)
+            if current is None or current.state != "running" or (unless_busy and await self._in_use(current, reason)):
+                return False
+            await records.update(self.deps.db, vm.id, state="stopping")
+            if unless_busy and self.calls[vm.id]:
+                # a call began while the state changed: it saw `running`, so the VM stays
+                await records.update(self.deps.db, vm.id, state="running")
+                return False
+            await self._settle_runs(current, ended=Ended(vm.id, vm.task_id, "stopped", reason))
+            await self.wait_captures(vm.id)
+            return await self.keep_placed(current, reason=reason)
+
+    async def keep_placed(self, vm: WorkVm, *, reason: str) -> bool:
+        """Under the VM's lock: the hub stops the VM on its device and keeps the disk there (`placed_source`), and the
+        row says so; where no disk is kept the VM ends. False while the hub gives no word: the row stays `stopping`, and
+        the pass of the placed VMs or the next call tells the hub again. The time of the first stop stays. A job a
+        stop that was cut off left open is `lost` once the VM is stopped (`_settle_runs`), as for a VM of this
+        device."""
+        assert self.deps.placed is not None
+        kept = await self.deps.placed.stop(vm, reason)
+        if kept is None:
+            await records.update(self.deps.db, vm.id, state="stopping")
             return False
-        try:
-            return await self.delete(vm, reason=reason, unless_busy=unless_busy)
-        except InUse:
-            return False
+        if kept != "stopped":
+            return await self._remove(vm, reason=kept)
+        await self._settle_runs(vm, ended=Ended(vm.id, vm.task_id, "stopped", reason), ask=False)
+        stopped_at = vm.stopped_at or self.deps.now()
+        await records.update(self.deps.db, vm.id, state="stopped", stopped_at=stopped_at)
+        self.deps.log(f"runner.workvm stopped workvm_id={vm.id} reason={reason} placed=1")
+        return True
+
+    async def _resume_placed(self, vm: WorkVm) -> WorkVm | None:
+        """`_resume` of a VM on another device: it starts there from its disk (`placed_source.resume`). None once its
+        disk is gone, so the caller gets a new VM as after a kept time here; while its device is away, has no room or
+        did not start it, `workvm_unavailable` with `NOT_THERE`, the VM stopped with its disk. With `STILL_ENDING`
+        while the hub has not taken the end of a VM whose disk is gone. The row is `starting` meanwhile and goes back
+        on every other way out, also of a caller cancelled while the row is written."""
+        placed = self.deps.placed
+        assert placed is not None  # `_settled` or the pass of `placed` wrote the row `stopped`
+        with self._resuming(vm.id):
+            async with self._lock(vm.id):
+                current = await records.get(self.deps.db, vm.id)
+                if current is None or current.state != "stopped":
+                    return None if current is None or current.state == "deleted" else current
+                try:
+                    await records.update(self.deps.db, vm.id, state="starting")
+                    cause = await placed.resume(self, current)
+                    if cause is None:
+                        running = await records.update(
+                            self.deps.db, vm.id, state="running", stopped_at=None, last_used_at=self.deps.now()
+                        )
+                        self.deps.log(f"runner.workvm resumed workvm_id={vm.id} placed=1")
+                        return running
+                except BaseException:
+                    await _to_the_end(self.keep_placed(current, reason="failed"))
+                    raise
+                self.deps.log(f"runner.workvm resume_kept workvm_id={vm.id} cause={cause}")
+                await _to_the_end(self.keep_placed(current, reason="failed"))
+            left = await records.get(self.deps.db, vm.id)
+            if left is None or left.state == "deleted":
+                return None
+            message = STILL_ENDING if left.state == "deleting" else NOT_THERE
+            raise OperationFailed("workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message=message)
 
     async def _unsaved(self, vm: WorkVm) -> str | None:
         """Why the running VM may hold work its session's workspace lacks (`unsaved`), None when it holds none; called
@@ -4559,6 +4645,8 @@ class WorkVms:
         disk. The resume is a start in flight of the VM (`_resuming`, `_held_by`) until it returns - also after it left
         the queue -, and a call counts itself in `calls` right after, without a wait between (`_call`)."""
         self.volumes.opened.discard(vm.id)  # a start leaves the task volume closed (`volume_ready`)
+        if vm.remote_placement is not None:
+            return await self._resume_placed(vm)
         with self._resuming(vm.id):
             await self._volume_back(wait=wait)
             await self._boundary_back()
@@ -6150,14 +6238,14 @@ class WorkVms:
 
     def _adoptable(self, vm: WorkVm) -> bool:
         """A leftover that is taken up again while its instance exists (`_adopt`); the others go in any case, a placed
-        VM too: what ran in it was known to the former daemon only (`placed_target`, "After a restart"). A `starting`
-        one only when it was a stopped VM before (`_resumed`): its disk may hold unsaved work. The VM of a test run
-        goes on with its run (`kept_runs`)."""
+        VM that ran too: what ran in it was known to the former daemon only (`placed_target`, "After a restart"). A
+        stopped one of a placement is taken up like every stopped VM. A `starting` one only when it was a stopped VM
+        before (`_resumed`): its disk may hold unsaved work. The VM of a test run goes on with its run (`kept_runs`)."""
         if vm.id in self.kept_runs:
             return vm.state == "running"
-        return vm.scope not in OWNED_SCOPES | {PLACED_SCOPE} and (
-            vm.state in ("running", "stopped", "stopping") or self._resumed(vm)
-        )
+        if vm.scope == PLACED_SCOPE:
+            return vm.placement is not None and (vm.state in ("stopped", "stopping") or self._resumed(vm))
+        return vm.scope not in OWNED_SCOPES and (vm.state in ("running", "stopped", "stopping") or self._resumed(vm))
 
     async def _adopt(self, vm: WorkVm, statuses: dict[str, str] | None) -> bool:
         """Whether a VM left over from before a restart is taken up again (`reconcile`); a running VM whose instance
@@ -6166,6 +6254,7 @@ class WorkVms:
         a running or stopped VM is kept as it is; the slot pass settles it once Lima answers."""
         if not self._adoptable(vm):
             return False
+        self.placed_left |= vm.scope == PLACED_SCOPE
         if statuses is None:
             self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state={vm.state} instance=unknown")
             return True

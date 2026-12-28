@@ -1497,6 +1497,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " by each pass (platform.fleet_steps, 20261226213000_fleet_steps); not exported, so a restore keeps the"
             " seeded row and the hub computes the steps again",
         ),
+        "fleet_work_mark": (
+            "additive",
+            "one row per 21600-s step whose work a rollup pass changed: an update only counts its marks up or raises"
+            " the count of them done to one it read (rollup.mark_fleet_steps, platform.fleet_steps,"
+            " 20261228004001_fleet_work_mark); never deleted",
+        ),
         "subscription_step_fill": (
             "cursor",
             "one row, the cursor of the one-time backfill of the step tables, seeded by its migration and moved by"

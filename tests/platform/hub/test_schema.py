@@ -9,9 +9,12 @@ every [AO] table, rights of section 1.4, constraints and indexes the specificati
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import psycopg
@@ -81,6 +84,31 @@ def test_the_one_view_reads_two_tables_of_its_columns(owner: psycopg.Connection[
     assert shown == EXPECTED["audit_count_open"] == EXPECTED["audit_count_closed"]
 
 
+def _hub_columns() -> ModuleType:
+    """`e2e/platform/checks/hub_columns.py`, which is no package of this suite and imports only the standard library."""
+    path = Path(__file__).resolve().parents[3] / "e2e" / "platform" / "checks" / "hub_columns.py"
+    spec = importlib.util.spec_from_file_location("hub_columns_of_e2e", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_every_column_is_mapped_onto_what_the_hub_sees(owner: psycopg.Connection[Any]) -> None:
+    """ADR-046: every column has its entry in the map of 04-crypto.md section 7 with a content type its SQL type fits,
+    no entry is left without a column, and the query over the values runs. A pull request that adds or drops a column
+    owes the run of this module, so it learns here of an entry in `hub_columns.py` it has to add or drop."""
+    checks = _hub_columns()
+    rows = owner.execute(checks.COLUMNS_SQL).fetchall()
+    columns = [{"table": table, "column": column, "type": data_type} for table, column, data_type in rows]
+    assert checks.report(columns, [])["problems"] == []
+    query = checks.values_sql(checks.checked(columns))
+    assert query is not None
+    assert {bad for _table, _column, bad in owner.execute(query).fetchall()} <= {0}
+
+
 COLUMN = "column"
 """The kind `_hub_names` gives a column (a relation carries its `pg_class.relkind`)."""
 
@@ -123,6 +151,10 @@ NOT_PULL_REQUEST_PREFIXES = (
     # the notes of tasks about a pull request, `pull_note` and its indexes, beside the records above (ADR-2925,
     # migration 20261226153000_pull_note): each names a pull request the hub keeps, its text is sealed
     "pull_note",
+    # who a pull request waits for, `pull_person_wait` and its indexes (ADR-1517 section 8, migration
+    # 20261227120033_pull_person_wait): it names the row of `hub.core_pull` or `hub.pull_record_pull`, whose facts the
+    # hub keeps in the clear, and the login only for a core repository
+    "pull_person_wait",
     # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
     # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
     "pr_fix",

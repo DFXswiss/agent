@@ -59,7 +59,6 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.mergepolicy.inputs import declared
 from agent_hub.pulls import overview as pull_overview
 from agent_hub.pulls import review_source, skips
 from agent_hub.pulls.lists import BRANCHES, LISTS, TESTS, TIMES
@@ -414,8 +413,8 @@ def _gate_holds(gated: bool, checks: Checks, known: set[str]) -> list[dict[str, 
     The gate and its items are commit statuses; a check run of that name is the gate's own job and no item.
     A gate that did not pass and names no such item stands for itself, whatever else holds the release: only the gate
     knows all it waits for, for example the review comments of a release, which the hub does not judge.
-    Where a release waits for the gate (`gated`: `declared`, or the organization's setting `hub.core_merge_rule`), a
-    gate without a status is `missing`, as the merge assessment judges it."""
+    Where a release waits for the gate (`gated`: the organization's setting `hub.core_merge_rule`), a gate without a
+    status is `missing`, as the merge assessment judges it."""
     states = {check.name: check.state for check in checks if check.run is None and _of_gate(check.name)}
     whole = states.pop(GATE, "missing" if gated else None)
     if whole == "passed":
@@ -491,11 +490,10 @@ def _repo(
     if row[6] is not None:
         by_state = {state: int((row[7] or {}).get(state, 0)) for state in PULL_STATES}
         counts = {"open": sum(by_state.values()), **by_state}
-    gated = bool(row[11]) or GATE in declared(row[1], "main")
     releases = [
         {
             **{name: pull[name] for name in ("number", "title", "head", "base")},
-            "holds": _holds(gated, pull, heads[(row[0], pull["head_sha"])], lists["staging"]),
+            "holds": _holds(bool(row[11]), pull, heads[(row[0], pull["head_sha"])], lists["staging"]),
         }
         for pull in row[9]
     ]

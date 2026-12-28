@@ -34,7 +34,7 @@
   "refusal.expired": "Der Antrag ist abgelaufen.",
   "refusal.superseded": "Das Gerät hat einen neueren Antrag vorgeschlagen; signiere jenen.",
   "refusal.deployed": "Das Gerät hat diesen Antrag bereits ausgerollt.",
-  "refusal.cut": "Das Postfach enthält mehr Einträge, als ein Lesen erfasst; ein Eintrag zu dieser Anfrage kann fehlen.",
+  "refusal.cut": "Das Postfach enthält mehr Einträge, als ein Lesen erfasst; ein Eintrag zu diesem Antrag kann fehlen.",
   "reason.too_large": "er ist grösser als 1024 Bytes",
   "reason.not_ascii": "er ist kein druckbares ASCII mit LF-Zeilenenden",
   "reason.no_final_newline": "er endet nicht mit einem Zeilenvorschub",

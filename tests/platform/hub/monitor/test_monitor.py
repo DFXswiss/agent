@@ -743,15 +743,28 @@ def _run_after_resume(ops: Ops, task: str, now: datetime) -> str:
     return run
 
 
-def test_the_daily_cost_cap(ops: Ops) -> None:
+@pytest.mark.parametrize(
+    ("access", "model", "basis"),
+    [
+        ("platform", "deepseek/deepseek-v4-pro", "provider"),
+        ("subscription", "claude-opus-5-5", "subscription_equivalent"),
+        ("subscription", "gpt-5.2-codex", "subscription_equivalent"),
+        ("subscription", "gpt-6.3-astra", "subscription_equivalent"),
+    ],
+)
+def test_the_daily_cost_cap(ops: Ops, access: str, model: str, basis: str) -> None:
+    """The cap counts the equivalent cost of a subscription like a paid cost, for the models of both programs."""
     day = datetime(2030, 1, 1, 12, tzinfo=UTC)
     task, session = _on(ops)
     _checked(ops, task)
     assert _put(ops, task, {"daily_cost_cap_micro_usd": 100}).status_code == 200
+    ops.desk.execute("UPDATE hub.session SET model_access = %s, model_id = %s WHERE id = %s", access, model, session)
     ops.desk.execute(
         "INSERT INTO hub.usage_counter (session_id, cost_micro_usd, cost_basis, updated_at)"
-        " VALUES (%s, 50, 'provider', now()) ON CONFLICT (session_id) DO UPDATE SET cost_micro_usd = 50",
+        " VALUES (%s, 50, %s, now()) ON CONFLICT (session_id)"
+        " DO UPDATE SET cost_micro_usd = 50, cost_basis = excluded.cost_basis",
         session,
+        basis,
     )
     ops.desk.execute("UPDATE hub.monitor SET state_at = %s, last_ok_at = %s WHERE task_id = %s", day, day, task)
     ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)  # no run, so no stale

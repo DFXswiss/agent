@@ -100,6 +100,9 @@ class Relayed:
         self.raw: list[list[tuple[str, str]]] = []
         """Every header line of each request, also a name sent twice."""
         self.answer = b'data: {"type":"response.completed"}\n\n'
+        self.status = 200
+        self.content_type: str | None = "text/event-stream"
+        """The answer's ``Content-Type``; None: it names none."""
         self.served_by: str | None = None
         """The subscription record the answer names (``SUBSCRIPTION_HEADER``)."""
         self.broken: bytes | None = None
@@ -117,8 +120,9 @@ class Relayed:
                     self.close_connection = True
                     return
                 answer = owner.answer
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
+                self.send_response(owner.status)
+                if owner.content_type is not None:
+                    self.send_header("Content-Type", owner.content_type)
                 self.send_header("Content-Length", str(len(answer)))
                 self.send_header("x-request-id", "req_1")
                 if owner.served_by is not None:
@@ -591,6 +595,51 @@ def test_the_relay_form_of_the_second_program_journals_the_usage_of_each_request
     assert (found.slots.taken, found.slots.given, found.slots.free) == (1, 1, 4)  # the slot was taken and came back
 
 
+@pytest.mark.parametrize("form", ["direct", "relay"])
+@pytest.mark.parametrize("named", [None, "text/event-stream; charset=utf-8", "application/json"])
+def test_the_usage_is_read_whatever_content_type_the_answer_names(
+    *,
+    api_port: int,
+    session: Session,
+    context: Any,
+    relayed: Relayed,
+    monkeypatch: pytest.MonkeyPatch,
+    form: str,
+    named: str | None,
+) -> None:
+    """The provider's endpoint for a subscription login streams its events without a ``Content-Type``: the tokens count
+    all the same, and the program is told the form it asked for."""
+    relayed.content_type = named
+    relayed.answer = (
+        b"event: response.completed\ndata: "
+        + json.dumps({"type": "response.completed", "response": {"usage": USAGE}}).encode()
+        + b"\n\n"
+    )
+    direct_form = form == "direct"
+    gateway(
+        monkeypatch,
+        direct(relayed.port, "subscription") if direct_form else provisioning(relayed.port, "openai-responses"),
+    )
+    status, headers, raw = post_full(api_port, OPENAI, RESPONSES, SENT)
+    assert (status, raw) == (200, relayed.answer)
+    assert {name.lower(): value for name, value in headers}["content-type"] == (named or "text/event-stream")
+    [(_sid, body)] = usage_records(context)
+    assert (body["input_tokens"], body["cache_read_tokens"], body["output_tokens"]) == (100, 20, 30)
+
+
+def test_a_refusal_without_a_content_type_is_read_as_json(
+    api_port: int, session: Session, context: Any, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    relayed.status, relayed.content_type = 403, None
+    relayed.answer = json.dumps({"error": {"message": "This model is not available for your plan."}}).encode()
+    gateway(monkeypatch, direct(relayed.port, "subscription"))
+    status, headers, _raw = post_full(api_port, OPENAI, RESPONSES, SENT)
+    assert status == 403
+    assert {name.lower(): value for name, value in headers}["content-type"] == "application/json"
+    [(_sid, body)] = usage_records(context)
+    assert (body["status"], body["refusal"], body["input_tokens"]) == (403, "model_not_in_plan", 0)
+
+
 SERVED_A = "01a269d0-0000-7000-8000-0000000000a1"
 SERVED_B = "01a269d0-0000-7000-8000-0000000000b2"
 ABSENT = "absent"
@@ -712,9 +761,10 @@ def test_the_relay_form_of_the_second_program_refuses_a_spent_budget(
 def test_the_meter_of_a_responses_answer() -> None:
     from agent_guest.responses_usage import MAX_ANSWER_BYTES, ResponsesMeter  # noqa: PLC0415
 
-    stream = ResponsesMeter(streaming=True, status=200)
+    stream = ResponsesMeter(status=200)
     data = json.dumps({"type": "response.incomplete", "response": {"usage": USAGE}}).encode()
-    for chunk in (b"event: x\ndata: {bad\n", b"data: " + data[:10], data[10:]):  # split anywhere, no final newline
+    # white space first, split anywhere, lines ending in \r\n, no final newline
+    for chunk in (b"\r\n", b" \n", b"event: x\r\ndata: {bad\r\n", b"data: " + data[:10], data[10:]):
         stream.feed(chunk)
     stream.finish()
     assert stream.tokens() == {
@@ -724,35 +774,38 @@ def test_the_meter_of_a_responses_answer() -> None:
         "cache_write_tokens": 0,
         "thinking_tokens": 7,
     }
-    plain = ResponsesMeter(streaming=False, status=200)
+    plain = ResponsesMeter(status=200)
     plain.feed(json.dumps({"usage": {"input_tokens": 5, "output_tokens": True}}).encode())
     plain.finish()
     assert plain.tokens()["input_tokens"] == 5
     assert plain.tokens()["output_tokens"] == 0
-    refused = ResponsesMeter(streaming=False, status=403)
+    refused = ResponsesMeter(status=403)
     refused.feed(json.dumps({"error": {"message": "This model is not available for your plan."}}).encode())
     refused.finish()
     assert refused.refusal == "model_not_in_plan"
-    big = ResponsesMeter(streaming=False, status=200)
-    big.feed(b"x" * (MAX_ANSWER_BYTES + 1))
+    big = ResponsesMeter(status=200)
+    big.feed(b"{" + b"x" * MAX_ANSWER_BYTES)
+    big.feed(b"more")  # a JSON answer too large to read is only counted from then on
     big.finish()
-    assert big.unread
-    assert big.usage is None
-    assert big.size == MAX_ANSWER_BYTES + 1
-    nothing = ResponsesMeter(streaming=True, status=200)
+    assert (big.size, big.unread, big.usage) == (MAX_ANSWER_BYTES + 5, True, None)
+    nothing = ResponsesMeter(status=200)
     nothing.finish()
     assert nothing.tokens()["input_tokens"] == 0
-    big.feed(b"more")  # an answer too large to read is only counted from then on
-    assert (big.size, big.unread) == (MAX_ANSWER_BYTES + 5, True)
-    from agent_guest.responses_usage import MAX_LINE_BYTES  # noqa: PLC0415
-
-    long = ResponsesMeter(streaming=True, status=200)
-    long.feed(b"data: " + b"x" * MAX_LINE_BYTES)  # a line too long to read, no line end yet
+    long = ResponsesMeter(status=200)
+    long.feed(b"data: " + b"x" * MAX_ANSWER_BYTES)  # a line too long to read, no line end yet
     assert long.unread
+    long.feed(b"its rest\n\ndata: " + data + b"\n\n")  # only that line is lost, as in the first program's meter
     long.finish()
-    assert long.usage is None
-    for raw in (b"not json", b"[1, 2]"):  # a JSON answer that is no object names no usage
-        odd = ResponsesMeter(streaming=False, status=500)
+    assert long.tokens()["input_tokens"] == 100
+    whole = ResponsesMeter(status=200)  # the event that ends the answer carries all of it: above 1 MiB it is read
+    output = [{"type": "message", "text": "x" * (1024 * 1024)}]
+    ended = {"type": "response.completed", "response": {"output": output, "usage": USAGE}}
+    whole.feed(b"data: " + json.dumps(ended).encode() + b"\n\n")
+    whole.finish()
+    assert (whole.unread, whole.tokens()["output_tokens"]) == (False, 30)
+    # no JSON object, or one that broke off, names no usage
+    for raw in (b"not json", b"[1, 2]", b'{"usage": {"input_tokens": 5'):
+        odd = ResponsesMeter(status=500)
         odd.feed(raw)
         odd.finish()
         assert (odd.usage, odd.refusal) == (None, None)
@@ -780,7 +833,7 @@ def test_the_usage_record_of_a_refused_or_unjournaled_answer(monkeypatch: pytest
     call = SimpleNamespace(
         checked=SimpleNamespace(model="gpt-6-codex"), raw=b"{}", control=control, session_id=SESSION_ID
     )
-    meter = ResponsesMeter(streaming=False, status=403)
+    meter = ResponsesMeter(status=403)
     meter.feed(json.dumps({"error": {"message": "This model is not available for your plan."}}).encode())
     meter.finish()
     body = relay_gateway.usage_body(call, credential, 403, meter)  # type: ignore[arg-type]
@@ -800,7 +853,12 @@ def test_the_usage_record_of_a_refused_or_unjournaled_answer(monkeypatch: pytest
     errors = io.StringIO()
     monkeypatch.setattr(sys, "stderr", errors)
     relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
-    assert errors.getvalue() == "agent-guest-api: journal usage failed: journal_full\n"
+    unnamed = "agent-guest-api: an answered model request named no usage\n"
+    failed = "agent-guest-api: journal usage failed: journal_full\n"
+    assert errors.getvalue() == unnamed + failed
+    meter.usage = dict(USAGE)  # an answer whose usage was read says nothing
+    relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
+    assert errors.getvalue() == unnamed + failed + failed
 
 
 @pytest.mark.parametrize(

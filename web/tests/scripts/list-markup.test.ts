@@ -585,16 +585,20 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   // the AI value overview (ADR-1164): its tasks, people, models and subscriptions are OverviewLists and WindowedLists
   'src/ui/screens/costs/value/parts.tsx': {
-    count: 1,
-    reason: 'the assumptions of one answer as sentences (a closed list of 18 codes, at most eleven of the method)',
+    count: 2,
+    reason:
+      'the assumptions of one answer as sentences (a closed list of 18 codes, at most eleven of the method), and one ' +
+      'table of tiers per provider (the closed list of the agent programs, two)',
   },
-  'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx': {
-    count: 1,
-    reason: 'the price field of every subscription tier (a closed list of six tiers)',
+  'src/ui/screens/costs/value/prices.tsx': {
+    count: 2,
+    reason:
+      'one group of price fields per provider (the closed list of the agent programs, two), and in it a field per ' +
+      'plan of it (closed lists of six and eight)',
   },
   'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': {
     count: 1,
-    reason: 'the tiers a subscription can be given (a closed list of six tiers)',
+    reason: "the tiers a subscription can be given (its provider's plans, closed lists of six and eight)",
   },
   'src/ui/task-tabs/consumption/ConsumptionTab.tsx': {
     count: 1,
@@ -839,7 +843,10 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   'src/ui/composer/HandlingChoice.tsx': { count: 1, reason: 'the three ways a task is handled' },
   'src/ui/pulls/AutoMerge.tsx': { count: 1, reason: 'the three settings of auto-merge' },
   'src/ui/screens/audit/AuditView.tsx': { count: 1, reason: 'the four periods, "all" included' },
-  'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': { count: 1, reason: 'the six tiers and "none"' },
+  'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': {
+    count: 1,
+    reason: 'the plans of one provider (six or eight) and "none"',
+  },
   'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the seven expiries at most (EXPIRY_HOURS)' },
   'src/ui/screens/members/AccessPicker.tsx': { count: 1, reason: 'the access to one workgroup: none, read, write' },
   'src/ui/screens/members/AdmitSection.tsx': { count: 1, reason: 'the two roles' },
