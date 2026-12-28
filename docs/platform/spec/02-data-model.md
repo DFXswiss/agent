@@ -2617,7 +2617,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: `steps_before`: the same for `device_capacity_step` (migration `20261214230136_device_capacity_step`)
   - Notes: `usage_before`: the same for `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h` and `runner_usage_day`, never below `coarse_before` (migration `20261215032233_runner_usage`)
   - Notes: `fleet_marked_through`: the `received_through` up to which the rollup pass marked the steps of the fleet's charts (`fleet_work_mark`), set by each pass of this release (migration `20261228015409_fleet_marked_through`)
-  - Notes: NULL or before the cursor a pass locks: a pass without marks ran meanwhile, and that pass marks the rollups' 90 days once more; exported with the row, so a restored hub sees no gap
+  - Notes: NULL or other than the cursor a pass locks (each pass of this release leaves the two equal): a pass without marks ran meanwhile, and that pass marks the rollups' 90 days once more; exported with the row, so a restored hub sees no gap
 - Table: `prompt_steps_by_time`
   - Columns: `only_row` boolean PK (always true), `since` timestamptz
   - Notes: one row, seeded by migration `0083_prompt_steps_by_time` with the time it ran: steps of a main session received from then on deliver only a prompt the hub received before them, earlier steps are counted by number (`agent_hub.sessions.prompts`, 03-api.md section 4.6.4 "Delivered")
@@ -2680,15 +2680,16 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `fleet_step_cursor`
   - Columns: `id` smallint PK (= 1), `computed_through` timestamptz NULL, `backfill_before` timestamptz NULL, `backfill_done` boolean (default false), `received_through` timestamptz NULL, `redo_before` timestamptz NULL
   - Notes: how far the job `monitoring.fleet_steps` computed (the end of the newest 300-s step; NULL before its first pass) and how far its back-fill reached backwards (the start of the oldest step computed; `backfill_done` once it reached the oldest measurement or the start of the rollups' 90 days); seeded by its migration, not exported (hub migration `20261226213000_fleet_steps`).
-    `received_through`: nothing reads or writes it any more (hub migration `20261228004001_fleet_work_mark`); it stays for the hub of the release before during a rolling update, which read the late work from `metric_sample` by `received_at` up to it (hub migration `20261227221157_fleet_step_late_and_redo`).
+    `received_through`: nothing reads or writes it any more (hub migration `20261228004001_fleet_work_mark`); it stays for the hub of the release before (a rollback without a migration), which read the late work from `metric_sample` by `received_at` up to it (hub migration `20261227221157_fleet_step_late_and_redo`).
     `redo_before`: the stored steps from there backwards to `backfill_before` are recomputed once more, one longest step per pass, then NULL - set to `computed_through` so the steps stored before take the load figure rounded per measurement (hub migration `20261227221157_fleet_step_late_and_redo`).
     The redo recomputes the load alone and leaves a step's `core_seconds` and the `cores` of its device steps of every length exactly as stored, also NULL
 - Table: `fleet_work_mark`
   - Columns: `ts` timestamptz PK, a multiple of 21600 s; `marks` bigint (≥ 1, default 1), `done` bigint (0..`marks`, default 0); partial index `fleet_work_mark_open` (`ts`) WHERE `done` < `marks`
   - Notes: the longest steps of the fleet's charts whose work of sessions and work VMs a rollup pass changed (ADR-3035, hub migration `20261228004001_fleet_work_mark`).
     The pass (`agent_hub.monitoring.rollup.mark_fleet_steps`) inserts a row or counts `marks` up for every such step but the one that holds its clock, last in the transaction in which it writes the rollups and prunes their raw samples.
-    After a pass that set no marks (`metric_rollup_cursor.fleet_marked_through` NULL or before the cursor it locked: the release before, during a rolling update) it marks every 21600-s step of the rollups' 90 days once more, in one statement (hub migration `20261228015409_fleet_marked_through`).
-    The job `monitoring.fleet_steps` takes at most eight open rows (`done` < `marks`) per pass, newest first, recomputes the platform steps of each that ends after the rollups' retention and raises `done` to the count of marks it read right before it moves its cursor, so a mark set again meanwhile stays open.
+    After a pass that set no marks (`metric_rollup_cursor.fleet_marked_through` NULL or other than the cursor it locked: the release before) it marks every 21600-s step of the rollups' 90 days once more, in one statement (hub migration `20261228015409_fleet_marked_through`).
+    The job `monitoring.fleet_steps` takes at most eight open rows (`done` < `marks`) per pass: first those whose step reaches the rollups' retention edge within 24 hours, oldest first, then the others, newest first.
+    It recomputes the platform steps of each that ends after the rollups' retention and raises `done` to the count of marks it read right before it moves its cursor, so a mark set again meanwhile stays open.
     An update only adds (class `additive`, §2.10, bounds class `record`); no row is deleted, at most four rows a day; no organization's data, so no export carries it, and a restored hub computes every step again from its seeded cursor
 - Table: `workvm_assignment`
   - Columns: (`vm_id`,`session_id`) PK, `device_id` uuid, `ts`, `role` CHECK in (`task`,`session`,`run`,`ci`,`browser`,`login`), `image` text NULL, `executing` boolean, `check_id` text NULL, `check_name` text NULL, `head_sha` text NULL (a check only on a VM of role `ci`)
