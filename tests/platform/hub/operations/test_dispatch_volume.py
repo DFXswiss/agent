@@ -26,8 +26,13 @@ rarely on 8 CPU / 16 GiB, at p99 on 4 CPU / 8 GiB, so the share depends on the m
 and is tracked separately with the owner's written deferral; the assertion of the route cases returns once it is fixed.
 The figures and the plan are printed (`pytest -s`) for the pull request. `AGENT_HUB_DISPATCH_VOLUME_ROWS` sets `ROWS`.
 
-Marked `timing` like the other volume tests of the hub (`tests/platform/hub/*/test_volume.py`): it runs without the
-coverage tracer and with the earlier tests' objects frozen (`tests/platform/conftest.py`, `pytest_runtest_call`).
+The measurement is marked `timing` like the other volume tests of the hub (`tests/platform/hub/*/test_volume.py`): it
+runs without the coverage tracer and with the earlier tests' objects frozen (`tests/platform/conftest.py`,
+`pytest_runtest_call`). Every run proves the same plans and decisions on `SMALL_ROWS` links and judges no time there
+(ADR-3753, `test_check_h4c_probes_the_links_by_tag_and_decides_each_registration`).
+
+`hub.task_mode` holds `MODES` rows of other tasks at both volumes: PostgreSQL reads an empty or tiny table by a
+sequential scan once it is analyzed, so only on a filled one does the plan of the light check say anything.
 """
 
 from __future__ import annotations
@@ -55,14 +60,19 @@ from tests.platform.hub.quiet import quiet
 ROWS = int(os.environ.get("AGENT_HUB_DISPATCH_VOLUME_ROWS", "1000000"))
 WG_LINKS = 100_000
 PER_WG = 1_000
+SMALL_ROWS = 3 * PER_WG
+"""The links of the tests of every run, `PER_WG` of them in the registering workgroup."""
+MODES = 3_000
+"""Mode rows of other tasks (`seed_modes`)."""
 OWN_LINKS = 10
 RUNS = 200
 BOUND_S = 0.100
 OWN = tag("own-pull")
 ROUTE = "/v1/device/operations"
 REMOVED_RE = re.compile(r"Rows Removed by Filter: (\d+)")
-SEEDED = ("hub.pr_link",)
-"""The table `seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
+SEEDED = ("hub.pr_link", "hub.task_mode")
+"""The tables `seed` and `seed_modes` fill, quieted before the first plan and the first timed call
+(`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 
 class HubTime:
@@ -117,6 +127,20 @@ def seed(ops: Ops, task: str, session: str, other: str, other_session: str, *, r
     ops.desk.execute("ANALYZE hub.pr_link")
 
 
+def seed_modes(database: HubDatabase, wg: str) -> None:
+    """`MODES` mode rows of invented tasks, half of them of the mode `coordinator` and half of each mode on, written as
+    the superuser without the triggers and the keys to a task."""
+    with database.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute(
+            "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, wg_id)"
+            " SELECT md5('mode-' || n)::uuid, CASE WHEN n %% 2 = 0 THEN 'coordinator' ELSE 'auto_merge' END, 1,"
+            " CASE WHEN n %% 4 < 2 THEN 'on' ELSE 'off' END, md5('chooser')::uuid, 'web', now(), %s::uuid"
+            " FROM generate_series(1, %s) AS n",
+            (wg, MODES),
+        )
+
+
 @dataclass(frozen=True)
 class Volume:
     """The seeded links (`seed`) and what the test reads of them: the task and session that register, the session's
@@ -136,6 +160,7 @@ def seeded(ops: Ops, migrated_db: HubDatabase, rows: int, wg_links: int) -> Volu
         task, session = ops.session()
         other, other_session = ops.session()
         seed(ops, task, session, other, other_session, rows=rows, wg_links=wg_links)
+        seed_modes(migrated_db, ops.scene.sessions[session][1])
         wg = UUID(ops.scene.sessions[session][1])
         assert ops.desk.rows("SELECT count(*) FROM hub.pr_link") == [(rows,)]
         assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE wg_id = %s", wg) == [(wg_links,)]
@@ -161,8 +186,8 @@ def volume(ops: Ops, migrated_db: HubDatabase) -> Volume:
 
 @pytest.fixture
 def small_volume(ops: Ops, migrated_db: HubDatabase) -> Volume:
-    """The same seed, small, for the test of its class (`test_the_seed_is_fixture_setup_and_the_hub_stays_counted`)."""
-    return seeded(ops, migrated_db, 3 * PER_WG, PER_WG)
+    """The same seed, small, for the tests of every run."""
+    return seeded(ops, migrated_db, SMALL_ROWS, PER_WG)
 
 
 @pytest.fixture
@@ -200,17 +225,40 @@ def probe_plan(connection: Any, tags: list[str], wg: UUID, task: str) -> str:
     return text
 
 
+def probes_by_tag(connection: Any, volume: Volume, tags: list[str], others: list[str]) -> None:
+    """The tag is part of every probe, for a matching set, a set of unknown tags and one of the workgroup's links of
+    another task alike: no row of the workgroup is read and dropped."""
+    for given in (tags, others, [*volume.workgroup, OWN]):
+        text = probe_plan(connection, given, volume.wg, volume.task)
+        conditions = [line for line in text.splitlines() if "Index Cond" in line]
+        assert conditions, text
+        assert all("tag = given.tag" in line for line in conditions), text
+        assert "pr_link_pkey" in text
+        # at most the one row a probe found, when it is another task's link (a filter value is per loop)
+        assert all(int(n) <= 1 for n in REMOVED_RE.findall(text)), text
+        assert "Seq Scan on pr_link" not in text
+        assert "Hash" not in text
+
+
+def probes_the_mode(connection: Any, task: str) -> None:
+    """ADR-1478: the light check's lookup of the task's mode row (`dispatch.COORDINATED`) probes the primary key of
+    `hub.task_mode` with the task and the mode, never another index and never the table as a whole."""
+    plan = connection.execute("EXPLAIN (ANALYZE, BUFFERS) " + dispatch.COORDINATED, (UUID(task),)).fetchall()
+    text = "\n".join(str(line[0]) for line in plan)
+    print(f"plan of the light check:\n{text}")
+    assert "Index Scan using task_mode_pkey on task_mode" in text, text
+    [condition] = [line for line in text.splitlines() if "Index Cond" in line]
+    assert "task_id =" in condition, text
+    assert "mode =" in condition, text
+    assert "Seq Scan" not in text, text
+
+
 def light_cases(ops: Ops, task: str, session: str, named: dict[str, Any], hub_time: HubTime) -> list[float]:
     """ADR-1478: the light check's lookup of the task's mode row (`dispatch.COORDINATED`, the primary key of
     `hub.task_mode`) and the registration of a light dispatch - refused for a task without the mode, accepted for one
     with it, and the repetition of an accepted one -, measured like the cases above; the statement's times in ms."""
     with ops.hub.pool.connection() as connection:
-        plan = connection.execute("EXPLAIN (ANALYZE, BUFFERS) " + dispatch.COORDINATED, (UUID(task),)).fetchall()
-        text = "\n".join(str(line[0]) for line in plan)
-        print(f"plan of the light check:\n{text}")
-        # an index scan (the primary key, or the partial index of the rows that are on), never a scan of the table
-        assert "Index" in text, text
-        assert "Seq Scan" not in text, text
+        probes_the_mode(connection, task)
         statement = figures("light statement", timed(lambda: connection.execute(dispatch.COORDINATED, (UUID(task),))))
     lit = {**named, "light": True}
 
@@ -249,27 +297,39 @@ def test_the_seed_is_fixture_setup_and_the_hub_stays_counted(
     assert any(entry.hub and not entry.in_call for entry in classified), classified  # the requests of the setup
 
 
+def test_check_h4c_probes_the_links_by_tag_and_decides_each_registration(ops: Ops, small_volume: Volume) -> None:
+    task, session, wg = small_volume.task, small_volume.session, small_volume.wg
+    others = [tag(f"other-{n}") for n in range(dispatch.MAX_TAGS - 1)]
+    facts = dispatch.DispatchFacts(epoch=1, tags=[*others, OWN], workflow="same")
+    with ops.hub.pool.connection() as connection:
+        probes_by_tag(connection, small_volume, facts.tags, others)
+        probes_the_mode(connection, task)
+        assert dispatch.matched(connection, facts, wg_id=wg, task_id=UUID(task)) == OWN
+
+    named = {"epoch": 1, "tags": facts.tags, "workflow": "same"}
+    assert ops.register(ops.request(session, "github.comment")).json() == {"state": "accepted"}
+    refused = ops.register(body(ops, session, {**named, "tags": others}))
+    assert refused.json()["dispatch_pull"] == {"refused": "not_own"}
+    lit = {**named, "light": True}
+    without = ops.register(body(ops, session, lit))
+    assert without.json()["dispatch_pull"] == {"refused": dispatch.LIGHT}
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={}).status_code == 200
+    for pull in (named, lit):
+        accepted = body(ops, session, pull)
+        for _registration in ("new", "repeated"):
+            assert ops.register(accepted).json()["dispatch_pull"] == {"tag": OWN}
+
+
 @pytest.mark.timing
 def test_check_h4c_holds_the_bound_at_production_volume(
     ops: Ops, volume: Volume, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    task, session, wg, workgroup = volume.task, volume.session, volume.wg, volume.workgroup
+    task, session, wg = volume.task, volume.session, volume.wg
     others = [tag(f"other-{n}") for n in range(dispatch.MAX_TAGS - 1)]
     facts = dispatch.DispatchFacts(epoch=1, tags=[*others, OWN], workflow="same")
 
     with ops.hub.pool.connection() as connection:
-        # the tag is part of every probe, for a matching set, a set of unknown tags and one of the workgroup's links of
-        # another task alike: no row of the workgroup is read and dropped
-        for tags in (facts.tags, others, [*workgroup, OWN]):
-            text = probe_plan(connection, tags, wg, task)
-            conditions = [line for line in text.splitlines() if "Index Cond" in line]
-            assert conditions, text
-            assert all("tag = given.tag" in line for line in conditions), text
-            assert "pr_link_pkey" in text
-            # at most the one row a probe found, when it is another task's link (a filter value is per loop)
-            assert all(int(n) <= 1 for n in REMOVED_RE.findall(text)), text
-            assert "Seq Scan on pr_link" not in text
-            assert "Hash" not in text
+        probes_by_tag(connection, volume, facts.tags, others)
         statement = figures(
             "statement", timed(lambda: dispatch.matched(connection, facts, wg_id=wg, task_id=UUID(task)))
         )
