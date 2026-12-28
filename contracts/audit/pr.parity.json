@@ -67,6 +67,11 @@
       "description": "the time of the intent, or without one the time of what happened",
       "$ref": "../common.json#/$defs/time"
     },
+    "outcome": {
+      "description": "in difference with the cause write_failed: the code the hub's own write ended with, never a text; absent in every other row and in those of an older hub",
+      "type": "string",
+      "pattern": "^(failed|refused:[a-z0-9_]{1,40})$"
+    },
     "rules": {
       "description": "in compared: the number of the rules the day was compared by; absent in the rows of an older hub, which counts as older than every number",
       "type": "integer",

@@ -351,7 +351,7 @@ def _end(world: World) -> None:
         _pass(world)
     for sha in {pull.head for pull in world.pulls.values()}:
         shown, truth = world.shown.get(sha), world.truth(sha)
-        if sha in world.failed and truth is not None:
+        if sha in world.failed:  # with a run or without one
             assert shown is not None, f"nothing makes up for the failed write on {sha[0]}"
         if shown is None:
             continue
