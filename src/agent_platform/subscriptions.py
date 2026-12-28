@@ -122,8 +122,9 @@ measure only). The token is created on the device and never printed here.
   verified member names of the user's organizations (`PeopleNames`, null when none names them). Own subscriptions
   carry `name` and `email` as `list` shows them; a subscription of the workspace (`workspace`, ADR-896: another
   owner's the user's sessions may use through the user's organizations) lists every person of those organizations'
-  use; any other subscription of another owner lists only the caller's row; a further one is named by its
-  `label` as `shared` of `list` names those, without `owner_id` (ADR-703), another person's primary one by `owner_id`.
+  use; any other subscription of another owner lists only the caller's row. Each one's `title` is its address, else its
+  ID (ADR-1892 section 6e); another owner's further one carries no `owner_id` (ADR-703), another person's primary one
+  keeps it.
   `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083). Per person
   `by_session` (ADR-103 sections 5 and 8), only with `--subscription` (that subscription alone), `--session` or
   `--task`, else null with the reason in `by_session` of the answer: every session with its task, first and last use,
@@ -293,12 +294,20 @@ class LoginForm:
     """Where the user ends a login of the account."""
     switched: bool
     """Only a hub with the feature `multi_agent` on takes it."""
+    plan: Callable[[dict[str, Any]], str | None]
+    """The plan an opened login names, read only where this provider names it; None when it names none."""
+
+
+def _stored_plan(body: dict[str, Any]) -> str | None:
+    """The plan the record itself holds."""
+    plan: str | None = body.get("subscription_type")
+    return plan
 
 
 LOGIN_FORMS = {
-    "claude": LoginForm("claude.login", (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN), REVOKE_AT, False),
+    "claude": LoginForm("claude.login", (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN), REVOKE_AT, False, _stored_plan),
     "openai": LoginForm(
-        PROGRAM_LOGIN, (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN), PROGRAM_REVOKE_AT, True
+        PROGRAM_LOGIN, (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN), PROGRAM_REVOKE_AT, True, plan_of
     ),
 }
 """The login of each provider family of the registry (`agent_runner.subscription_kinds`)."""
@@ -684,13 +693,10 @@ UNKNOWN_PLAN = "unknown"
 """The `type` of a plan the login does not name, of either provider."""
 
 
-def _plan(body: dict[str, Any]) -> dict[str, Any]:
-    """The plan of an opened login of either provider: the type its record holds (`subscription_type`) or its access
-    token names (`plan_of`), else `UNKNOWN_PLAN`, and the tier where the record holds one (`rate_limit_tier`)."""
-    return {
-        "type": body.get("subscription_type") or plan_of(body) or UNKNOWN_PLAN,
-        "tier": body.get("rate_limit_tier"),
-    }
+def _plan(kind: str, body: dict[str, Any]) -> dict[str, Any]:
+    """The plan of an opened login of `kind`: the type its provider's login names (`LoginForm.plan`), else
+    `UNKNOWN_PLAN`, and the tier where the record holds one (`rate_limit_tier`)."""
+    return {"type": login_form(kind).plan(body) or UNKNOWN_PLAN, "tier": body.get("rate_limit_tier")}
 
 
 UNCHECKED = "unchecked"
@@ -754,7 +760,7 @@ def _entry(
         use="own_sessions" if meta["primary"] else body.get("use") or meta["use"] or {"pool": False, "orgs": []},
         login=body.get("kind"),
         expires_at=body.get("expires_at"),
-        plan=_plan(body),
+        plan=_plan(meta["kind"], body),
         mailbox=body["mailbox"]["email"] if "mailbox" in body else None,
     )
     if meta["primary"] and isinstance(body.get("name"), str):
