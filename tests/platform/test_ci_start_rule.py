@@ -6660,6 +6660,7 @@ PER_HEAD_WRONG = (
     "every head of `develop` goes on to its end",
     "every head goes on to its end",
     "every head keeps its own run to its end",
+    "every head keeps its own light run",
     "no later merge replaces or cancels",
 )
 """The superseded exception of develop (ADR-957, addendum "A newer head of develop cancels the light runs of older
@@ -7032,7 +7033,8 @@ def test_a_closed_or_merged_pull_request_never_joins_a_push_group_of_its_base_or
 def test_a_newer_head_of_a_branch_cancels_the_light_runs_of_older_heads(name: str) -> None:
     """ADR-957, addendum "A newer head of develop cancels the light runs of older heads": every head of a branch shares
     the group of its ref, develop included, and the newer run cancels the older one, queued or running. A start by hand
-    is in the same group. No push of another branch, by its canceller either, leads into the group of develop."""
+    is in the same group. No push of another branch, by its canceller either, leads into the group of develop, but one
+    whose name differs only in case (GitHub compares group names without case; ADR-902 forbids such names)."""
     group = committed()[name]["concurrency"]["group"]
     assert committed()[name]["concurrency"]["cancel-in-progress"] is True
 

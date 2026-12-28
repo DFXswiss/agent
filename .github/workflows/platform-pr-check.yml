@@ -93,7 +93,8 @@ concurrency:
   # One group per branch, develop included: a newer commit cancels the queued or running run of the older one at once
   # (ADR-957, addendum "A newer head of develop cancels the light runs of older heads"). The release pull request
   # develop -> staging carries the newest head of develop, so it reads that head's run. A cancelled run is no success:
-  # the status `light checks of develop` of its head stays `pending` or ends `error`.
+  # the status `light checks of develop` of its head stays `pending` or ends `error`, unless its result was stored
+  # before.
   group: platform-pr-check-${{ github.ref }}
   cancel-in-progress: true
 

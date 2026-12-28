@@ -396,6 +396,7 @@ The exception never helped the release either: the release pull request `develop
 - A cancelled run is no success anywhere.
   GitHub ends its check runs `cancelled`, which the hub counts as a failure.
   A run cancelled while it waits lists no check run at all, and then the status `light checks of develop` stays `pending`; for a run cancelled later the job `check` posts `error`.
+  Only a run cancelled after GitHub stored its result keeps that result ("Limits" of the addendum above): every part of it had ended by then.
 
 ### Consequences
 
@@ -404,6 +405,8 @@ The exception never helped the release either: the release pull request `develop
 - An older head whose run was cancelled has no result of its own, so a red newest head does not say which merge made it red.
 - A re-run or a start by hand on `develop` is in the same group and cancels the run in progress.
   So only the run of the newest head is re-run: the re-run of an older head would cancel the run of the newest one, whose own re-run then renews its result.
+- GitHub compares group names without case, so a run on a branch named `Develop` would cancel the runs of `develop`, as for `staging` and `main`; [ADR-902](902-no-ci-before-review-1.md) forbids such names.
+- A light run saves mypy's cache only after its checks passed ([ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)), so a cancelled run of `develop` saves none, and later runs read the last one saved.
 
 ### Options considered
 
