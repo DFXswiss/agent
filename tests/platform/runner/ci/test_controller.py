@@ -1373,7 +1373,9 @@ def test_a_head_that_comes_back_without_checks_drops_its_last_word_only_for_a_st
 
 
 @pytest.mark.parametrize("posts_anew", [False, True])
-@pytest.mark.parametrize(("statuses", "contexts"), [("checks", ["agent/unit", "agent/lint"]), ("aggregate", ["agent/ci"])])
+@pytest.mark.parametrize(
+    ("statuses", "contexts"), [("checks", ["agent/unit", "agent/lint"]), ("aggregate", ["agent/ci"])]
+)
 def test_a_last_word_outlives_the_polls_of_another_pull_request_on_the_same_commit(
     tmp_path: Path, statuses: str, contexts: list[str], posts_anew: bool
 ) -> None:

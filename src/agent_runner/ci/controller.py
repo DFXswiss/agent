@@ -2872,20 +2872,19 @@ class Controller:
         return self.wall() - pull.created_at < LINK_WAIT_S
 
     def _store(self, head: Head) -> None:
-        """Follow `head`; one that comes back, or whose base changed the definition, is followed anew. A last word of its
-        earlier turn (a leftover) goes with the first status the head posts on the same context (`_overtake`)."""
+        """Follow `head`; one that comes back, or whose base changed the definition, is followed anew. A last word of
+        its earlier turn (a leftover) goes with the first status the head posts on the same context (`_overtake`)."""
         self.heads[(head.repository.key, head.number)] = head
 
     def _overtake(self, head: Head, context: str) -> None:
-        """Drop the leftovers of the head's commit on `context`, on which the head posts a status now (`_status`): an old
-        last word never follows a newer status. One of a context on which nothing new is posted stays until GitHub takes
-        it, else that status would stay `pending` or lose its `failure`: a check the definition no longer names, a heavy
-        one no command ordered again, a light one of a draft without the label `ci`, the aggregate of a head without
-        checks, and the last word of another pull request on the same commit while this head's status is unchanged."""
+        """Drop the leftovers of the head's commit on `context`, on which the head posts a status now (`_status`): an
+        old last word never follows a newer status. One of a context on which nothing new is posted stays until GitHub
+        takes it, else that status would stay `pending` or lose its `failure`: a check the definition no longer names, a
+        heavy one no command ordered again, a light one of a draft without the label `ci`, the aggregate of a head
+        without checks, and the last word of another pull request on the same commit while this head's status is
+        unchanged."""
         posted = (head.repository.key, head.sha, context)
-        self.leftovers = [
-            item for item in self.leftovers if (item.repository.key, item.sha, item.context) != posted
-        ]
+        self.leftovers = [item for item in self.leftovers if (item.repository.key, item.sha, item.context) != posted]
 
     async def _accept(
         self, repository: Repository, pull: Pull, attribution: Attribution, *, light: bool | None = None
