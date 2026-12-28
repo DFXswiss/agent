@@ -102,4 +102,6 @@ def test_the_read_of_the_untold_hits_takes_its_index(ops: Ops, migrated_db: HubD
         untold = admin.execute(
             f"EXPLAIN SELECT count(*) FROM hub.monitor_hit WHERE task_id = %s AND ({store.UNTOLD})", (task,)
         ).fetchall()
-    assert "monitor_hit_untold" in "\n".join(str(row[0]) for row in untold)
+    plan = "\n".join(str(row[0]) for row in untold)
+    assert " using monitor_hit_untold on " in plan, plan
+    assert "Index Cond: (task_id = " in plan, plan  # the task's hits alone, not a walk through the whole index
