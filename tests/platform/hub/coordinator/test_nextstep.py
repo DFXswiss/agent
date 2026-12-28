@@ -271,6 +271,10 @@ def test_the_wait_for_a_rerun_names_only_the_time_the_hub_knows() -> None:
     assert rerun(own) == ("waiting", "rerun_pending", "hub", *times(at, None))
     assert rerun(job("rerun", at)) == ("waiting", "rerun_pending", "checks", *times(at, at + machine.RERUN_WAIT))
     assert rerun(state("checks", at)) == ("waiting", "rerun_pending", "checks", *times(at, at + machine.RERUN_WAIT))
+    # the same while a review works on: the end of the hub's own re-run is unknown, not that of the review
+    review = {**job("review_2", ago(hours=1)), "wait_reason": "rerun_pending", "rerun_since": format_time(at)}
+    works = derive(Pull(HEAD), review, LIVE, NOW)
+    assert shown(works) == ("running", "review_2", "session", *times(LIVE.since, None))
 
 
 def test_a_wait_whose_time_ran_out_is_idle() -> None:
@@ -827,12 +831,13 @@ def test_the_first_job_of_review_2_waits_in_the_step_of_review_1(leads: bool) ->
     assert (held.step, held.order.kind, held.wait_reason) == ("review_1", "review_1", machine.REVIEW_RUNNING)
     assert (held.held_run, State.of(held.json(later))) == (2, held)
     assert cases.step(clean, held, timedelta(minutes=32)) == held  # no pass writes it anew
-    kept, key = nextstep.Kept(held.json(later), hub=leads), store.key_of(REPO, 7)
+    repo = cases.REPO  # the one the kept job names: the machine ties the review to it
+    kept, key = nextstep.Kept(held.json(later), hub=leads), store.key_of(repo, 7)
     runs = session(REVIEW, "working", main=False, reviews=True, created_at=began, moved=began)
     everyone = {item.id: item for item in (session(created_at=cases.NOW), runs)}
     test_run = (MAIN, later, None, "test.run", OP, later)
-    written: list[nextstep.Link] = [(MAIN, REPO, 7, cases.NOW)]
-    task = Task(kept.value, {}).with_work([test_run], everyone, written, [(REVIEW, REPO, 7, began)], later)
+    written: list[nextstep.Link] = [(MAIN, repo, 7, cases.NOW)]
+    task = Task(kept.value, {}).with_work([test_run], everyone, written, [(REVIEW, repo, 7, began)], later)
     works = task.lives()
     around = task.counted(kept, key, works, (False, None))
     led = Pull(found.head, hub=leads)
