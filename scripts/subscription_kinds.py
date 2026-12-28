@@ -47,7 +47,7 @@ import subprocess
 import sys
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache, cached_property, partial
 from pathlib import Path, PurePosixPath
@@ -92,8 +92,9 @@ OWNERS = {
 FIELDS = ("kind", "family", "program", "agent", "api_key_kind", "name")
 KIND = re.compile(r"[a-z]+(?:_[a-z]+)*_subscription")
 """The form of a kind: the scan finds a kind put together from its parts by its ending."""
-SUFFIX = r"_subscription(?![\w$])"
-"""The ending of a kind, as a whole: `_subscriptions` is a word of its own."""
+SUFFIX = r"_subscription(?!\w)"
+"""The ending of a kind, as a whole: `_subscriptions` is a word of its own. A `$` may stand behind it, which begins the
+next expression of a template or ends a pattern."""
 ENDING = re.compile(SUFFIX)
 FILLED = re.compile(rf"(?:%s|%\(\w+\)s|\{{\w*\}}){SUFFIX}")
 """A kind that `%` or `format` of Python puts together."""
@@ -156,7 +157,7 @@ class Registry:
 
     @cached_property
     def pattern(self) -> re.Pattern[str]:
-        return re.compile(rf"(?<![\w$])(?:{'|'.join(self.kinds)})(?![\w$])")
+        return re.compile(rf"(?<![\w$])(?:{'|'.join(self.kinds)})(?!\w|\$(?!\{{))")
 
     def named(self, text: str) -> frozenset[str]:
         """The kinds a text names as whole words."""
@@ -881,6 +882,8 @@ QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
 PAIRS = {"(": ")", "[": "]", "{": "}", "${": "}"}
 HEADS = frozenset({"if", "while", "for", "with"})
 """The words whose parentheses end before a statement, so a `/` behind them begins a regular expression."""
+MEMBER = frozenset({".", "#"})
+"""The signs before a member of an object: whatever its name is, it is no word of the language and no constant."""
 BEFORE_VALUE = frozenset(
     {"return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "yield", "await"}
     | {"instanceof", "default"}
@@ -905,17 +908,18 @@ class Token:
     start: int
     parts: tuple[str | tuple[Token, ...], ...] = ()
     """Of a template its texts and between them the tokens of its expressions: a text stands first and last."""
+    places: tuple[int, ...] = ()
+    """Of a template where each of its texts begins."""
 
     @property
     def value(self) -> str:
         return self.text[1:-1] if self.form in {"string", "template"} else self.text
 
-    @property
-    def filled(self) -> int:
-        """How often an expression of the template stands before the ending of a kind, also in the templates that are
-        an expression of it alone."""
-        own = sum(isinstance(part, str) and bool(ENDING.match(part)) for part in self.parts[2::2])
-        return own + sum(token.filled for token in self.nested)
+    def filled(self, seen: Container[int]) -> int:
+        """How many of the places `seen`, each the `}` before the ending of a kind, stand in the template, also in the
+        templates that are an expression of it alone."""
+        own = sum(place - 1 in seen for place in self.places[1:])
+        return own + sum(token.filled(seen) for token in self.nested)
 
     @property
     def nested(self) -> list[Token]:
@@ -935,6 +939,8 @@ class Level:
     """Where its tokens go: an expression of a template has its own list, anything else that of the level around."""
     name: str = ""
     parts: list[str | tuple[Token, ...]] = field(default_factory=list)
+    places: list[int] = field(default_factory=list)
+    """Of a template what `Token.parts` and `Token.places` hold."""
 
 
 class Reader:
@@ -974,6 +980,7 @@ class Reader:
         level = self.levels[-1]
         end = matched(TEMPLATE_TEXT, self.text, self.at).end()
         level.parts.append(self.text[self.at : end])
+        level.places.append(self.at)
         if self.text.startswith("${", end):
             self.levels.append(Level("${", end, []))
             self.at = end + 2
@@ -982,7 +989,7 @@ class Reader:
         if self.text.startswith("`", end):
             self.levels.pop()
             text = GAP.join(part for part in level.parts if isinstance(part, str))
-            level.tokens.append(Token("template", f"`{text}`", level.start, tuple(level.parts)))
+            level.tokens.append(Token("template", f"`{text}`", level.start, tuple(level.parts), tuple(level.places)))
 
     def contents(self) -> None:
         """The contents of an element: a text up to an expression, another element or the end of this one."""
@@ -1075,7 +1082,7 @@ class Reader:
                 self.heads.add(start)
         elif word in PAIRS or word == "`":
             *_, dot, before = "", "", *(token.text for token in level.tokens[-2:])
-            self.levels.append(Level(word, start, level.tokens, "" if dot == "." else before))
+            self.levels.append(Level(word, start, level.tokens, "" if dot in MEMBER else before))
             if word == "`":
                 return None
         level.tokens.append(Token("sign", word, start))
@@ -1088,7 +1095,7 @@ class Reader:
             return len(tokens) > 1 and self.divides(tokens[-3:-1])
         if last.form == "sign":
             return last.text in {"]", "++", "--"} or (last.text == ")" and last.start not in self.heads)
-        return last.form != "name" or last.text not in BEFORE_VALUE or before.text == "."
+        return last.form != "name" or last.text not in BEFORE_VALUE or before.text in MEMBER
 
 
 def matched(pattern: re.Pattern[str], text: str, at: int) -> re.Match[str]:
@@ -1233,7 +1240,7 @@ def joined_with(tokens: Sequence[Token]) -> Iterator[list[int]]:
             continue
         if not chain:
             alone = token.text == "+" and tokens[index - 1].form in ends
-            alone = alone and (index < 2 or tokens[index - 2].text != ".")
+            alone = alone and (index < 2 or tokens[index - 2].text not in MEMBER)
             chain = [index - 1 if alone else -1]
         after, sign = padded[index + 1], padded[index + 2]
         whole = after.form in ends and sign.text not in {".", "(", "["}
@@ -1342,22 +1349,22 @@ class Scripts:
         pieces = self.pieces(source, value, chains[0])
         return "" if GAP in pieces else "".join(pieces)
 
-    def built(self, registry: Registry, source: str) -> Iterator[int]:
-        """The places of the kinds put together with `+` or in a template, but for those of the form
-        `${family}_subscription`, which `words_of` finds."""
+    def built(self, registry: Registry, source: str, seen: Container[int]) -> Iterator[int]:
+        """The places of the kinds put together with `+` or in a template, but for those at the places `seen`, which
+        `words_of` has reported."""
         tokens = self.modules[source].tokens
         read: set[int] = set()
         for chain in joined_with(tokens):
             templates = [tokens[at] for at in chain if at >= 0 and tokens[at].form == "template"]
             if made := made_of(registry, self.pieces(source, tokens, chain)):
                 read |= {token.start for token in templates}
-                yield from [tokens[max(chain)].start] * (made - sum(token.filled for token in templates))
+                yield from [tokens[max(chain)].start] * (made - sum(token.filled(seen) for token in templates))
         for token in tokens:  # an expression of a template stands behind it
             if token.start in read:
                 read |= {part.start for part in token.nested}
             elif token.form == "template" and (made := made_of(registry, self.texts(source, token))):
                 read |= {part.start for part in token.nested}
-                yield from [token.start] * (made - token.filled)
+                yield from [token.start] * (made - token.filled(seen))
 
     def holders(self, registry: Registry) -> Iterator[str]:
         """The constants, own and imported, that name a kind, the ending of one or a provider."""
@@ -1384,9 +1391,10 @@ class Scripts:
                 place = self.resolve(source, path) if path is not None else None
             return self.held(place, token.text), self.exact(place, token.text)
 
-        for place in (*words_of(registry, script.code), *lists_of(registry, script)):
+        words = list(words_of(registry, script.code))
+        for place in (*words, *lists_of(registry, script)):
             add(*place)
-        for start in self.built(registry, source):
+        for start in self.built(registry, source, {start for start, shape, _what in words if shape == "built"}):
             add(start, "built", "_subscription")
         padded: list[Token | None] = [None, None, *script.tokens, None, None]
         for index, token in enumerate(script.tokens, start=2):

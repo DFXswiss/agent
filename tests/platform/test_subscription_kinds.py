@@ -816,6 +816,7 @@ HIDING = {
     "a regular expression behind a head": "if (a) /`/.test(a);",
     "a regular expression behind a word": "function f() { return /`/; }",
     "a regular expression behind a block": "{ a; }\n/[/`]\\//.test(a);",
+    "a private member named like a word": "const u = this.#with(1) / 2 + this.#in / 2 + g(a) / 2; // it's `",
     "a division": "const u = (a) / 2 + b[0] / 2 + c++ / 2 + d.in / 2 + 1.5 / 2; // it's `",
     "a comment in an expression": "const u = `${/* ` ' */ a}\\`$`;",
     "a comment of several lines": "/* it's\n// ` */",
@@ -1153,6 +1154,10 @@ SCRIPT_FORMS = [
     ("`a${`${x}_subscription`}`", {"built": 1}),
     ("`${x}${`_subscription`}`", {"built": 1}),
     ("(x + '_subscription')", {"built": 1}),
+    ("`/v1/me/credentials/${x}_subscription${query}`", {"built": 1}),
+    ("`a${`${x}_subscription${query}`}b`", {"built": 1}),
+    ("`${FIRST}_subscription${query}`", {"built": 1}),
+    ("`${x}_subscription${on ? '?all=1' : ''}`", {"built": 1}),
 ]
 SCRIPT_PLACES = {
     "a constant": "const y = @;",
@@ -1173,6 +1178,30 @@ SCRIPT_PLACES = {
     "the contents of an element": "const y = <p>it's {[@]}</p>;",
     "an attribute of an element": "const y = <Card look={[@]} />;",
 }
+BEHIND = ["", "?a=1", "/a", "'", '"', ".json", "-a", " a", "$", "$a", "\\n"]
+"""What may stand directly behind the ending of a kind in any text."""
+SCRIPT_BEHIND = [
+    *BEHIND,
+    "${y}",
+    "${`a`}",
+    "${`a${y}`}",
+    "${on ? '?a=1' : ''}",
+    "${''}",
+    "${FIRST}",
+    "${f(y)}/a",
+    "\\${y}",
+]
+PYTHON_BEHIND = [
+    *BEHIND,
+    "{y}",
+    "{y!r}",
+    "{y:>3}",
+    "{f'a{y}'}",
+    "{'?a=1' if on else str()}",
+    "{str()}",
+    "{FIRST}",
+    "{f(y)}/a",
+]
 CONTRACT_FORMS = [
     ({"description": "for claude_subscription"}, {"kind": 1}),
     ({"const": "claude_subscription"}, {"kind": 1}),
@@ -1228,6 +1257,32 @@ def test_a_form_is_found_in_every_place_of_a_script(head: str, place: str) -> No
         assert problem(text, elements=True) == ""
         if (got := here("web/src/rule.tsx", text, line, {"web/src/names.ts": SCRIPT_NAMES})) != shapes:
             wrong[form] = got
+    assert wrong == {}
+
+
+@pytest.mark.parametrize("before", ["${x}", "a${x}", "${FIRST}", "${f(x)}", "${on ? x : y}", "${`${x}`}"])
+def test_nothing_behind_the_ending_hides_a_kind_in_a_script(before: str) -> None:
+    wrong = {}
+    for behind in SCRIPT_BEHIND:
+        form = f"`{before}_subscription{behind}`"
+        for code in ("@", "`a${@}`", "'a' + @", "@ + y", "f(@)"):
+            text, line = placed(SCRIPT_NAMES, f"const u = {code};", form)
+            if (got := here("web/src/rule.ts", text, line, {})) != {"built": 1}:
+                wrong[code, form] = got
+    assert wrong == {}
+    text, line = placed(SCRIPT_NAMES, "const u = @;", "`/${x}/claude_subscription${query}`")
+    assert here("web/src/rule.ts", text, line, {}) == {"kind": 1}
+
+
+@pytest.mark.parametrize("before", ["{x}", "a{x}", "{FIRST}", "{f(x)}", "{x if on else y}", "{f'{x}'}"])
+def test_nothing_behind_the_ending_hides_a_kind_in_python(before: str) -> None:
+    wrong = {}
+    for behind in PYTHON_BEHIND:
+        form = f'f"""{before}_subscription{behind} """'
+        for code in ("@", "str(@)", "'a' + @", "@ + y"):
+            text, line = placed(NAMES, f"u = {code}", form)
+            if (got := here("src/agent_hub/rule.py", text, line, {})) != {"built": 1}:
+                wrong[code, form] = got
     assert wrong == {}
 
 
