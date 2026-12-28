@@ -59,14 +59,7 @@ import { formatTime } from '../encoding/time';
 import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
-import {
-  isHeaderTime,
-  isProgramSubscriptionBody,
-  listOwnKeys,
-  type OwnKey,
-  ownKeys,
-  sealingKey,
-} from './records';
+import { isHeaderTime, isProgramSubscriptionBody, listOwnKeys, type OwnKey, ownKeys, sealingKey } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
