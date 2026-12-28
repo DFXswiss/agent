@@ -249,13 +249,10 @@ def test_no_record_is_removed_while_a_report_about_it_is_being_kept(
             assert need.counts(keeping, owner=owner, subscription=record, version=1, fetched_at=at, now=at)
         else:
             assert not outcomes.of_former(keeping, owner=owner, kind=held.kind, record=record, at=at)
-        with (
-            pytest.raises(psycopg.errors.LockNotAvailable),
-            meter.hub.pool.connection() as removing,
-            removing.transaction(),
-        ):
+        with meter.hub.pool.connection() as removing, removing.transaction(force_rollback=True):
             removing.execute("SET LOCAL lock_timeout = '200ms'")
-            removing.execute("DELETE FROM hub.credential WHERE id = %s", (record,))
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                removing.execute("DELETE FROM hub.credential WHERE id = %s", (record,))
 
 
 def _waits_on_a_lock(meter: Meter) -> None:

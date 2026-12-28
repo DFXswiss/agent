@@ -1069,10 +1069,11 @@ def test_a_primary_login_stored_again_under_the_same_version_is_never_reported_u
         primary = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
         await primary.tick(ADDRESSES, NOW)
         assert needs(await quota_items(env)) == [("unavailable", INCOMPLETE)]
-        login = make_record(login_token(NOW + 86_400), kind=kind, record_id=first["header"]["id"])
+        login = make_record(login_token(NOW + 86_400 * 9), kind=kind, record_id=first["header"]["id"])
         env.hub.records[(ALICE, kind)] = login
         await primary.tick(ADDRESSES, NOW + POLL_S)
-        assert len(await quota_items(env)) == 1
+        [_unfinished, read] = await quota_items(env)  # the new login is read in the same round
+        assert needs([read]) == [("windows", None)]
         assert not primary.facts[ALICE][2].empty
 
     run(store_dsn, body)

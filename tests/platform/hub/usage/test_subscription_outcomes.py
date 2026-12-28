@@ -15,8 +15,8 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.central import store as central_store
+from agent_hub.subscriptions import addresses, hours, outcomes, store, summary, usage
 from agent_hub.subscriptions import history as samples
-from agent_hub.subscriptions import hours, outcomes, store, summary, usage
 from agent_hub.subscriptions.shared import Shared, usable_by
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -93,12 +93,12 @@ def test_a_measurement_of_the_record_before_says_nothing_about_the_new_one(
     it to another owner, and logged in again."""
     writer = meter.scene.writer
     former, before = _record(meter, writer, kind, primary=True), meter.time()
-    said: dict[str, Any] = {
+    said: dict[str, dict[str, Any]] = {
         "windows": {"windows": [window("seven_day", 12)]},
         "unavailable": {"unavailable": True},
         "failure": {"failure": "unreachable"},
-    }[late]
-    body = {"owner_id": writer.id, **({} if family is None else {"family": family}), **said}
+    }
+    body = {"owner_id": writer.id, **({} if family is None else {"family": family}), **said[late]}
     meter.hub.clock.advance(1)
     if gone == "removed":
         meter.execute("DELETE FROM hub.credential WHERE id = %s", former)
@@ -324,7 +324,7 @@ def test_a_shared_subscription_that_goes_while_the_list_is_read_leaves_no_row(
         for record, of in ((kept, CLAUDE), (gone, kind), (last, CLAUDE))
     ]
     meter.execute("DELETE FROM hub.credential WHERE id = %s", gone)
-    monkeypatch.setattr(usage.addresses, "annotate", lambda _connection, wanted: [{} for _ in wanted])
+    monkeypatch.setattr(addresses, "annotate", lambda _connection, wanted: [{} for _ in wanted])
     with meter.hub.pool.connection() as connection:
         if figures:
             rows = [row.key for row in summary.shared_rows(connection, usable, now, None)]
