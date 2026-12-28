@@ -14,7 +14,9 @@ review.
   Take the rows of the lists of test runs and response times by the repository's script (`--resolve`).
 - The hub carries nothing over when a commit of the branch's own changes any other file, Markdown included, or when any
   other file conflicted or was edited by hand in the merge.
-  A Markdown file that was not in conflict counts as such a file.
+  A Markdown file that was not in conflict in that very merge counts as such a file.
+  So does a renamed file that was or becomes something else than CSV, and a CSV file that is or becomes a program or a
+  link.
   Neither does it for a pull request whose base branch was ever changed or rewritten, nor while the newest record of
   either run names a merge blocker.
 - A row of the lists of test runs and response times your branch renewed before it took the base in stays renewed, also

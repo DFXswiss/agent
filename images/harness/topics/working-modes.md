@@ -3,8 +3,8 @@
 # Working modes
 
 A mode is a way of working that a person chose for the task.
-While the switch `hub_leads_pulls` is on, the hub itself switches `coordinator` on for a task with an open pull request
-in a core repository; a person may switch it off.
+Where the workgroup's setting `hub_leads` is on, the hub itself switches `coordinator` on for a task with an open pull
+request in a core repository; a person may switch it off.
 
 - Switch a mode on with `task.mode` only when the instruction of a person in this turn asks for it, and quote the exact
   words that do.

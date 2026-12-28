@@ -1,5 +1,6 @@
-"""U-HUB-coordinator while the hub leads every pull request (switch `hub_leads_pulls`; ADR-1417, addendum "The hub leads
-every pull request"; `agent_hub.coordinator.enrol`, `agent_hub.coordinator.store`), against a real PostgreSQL."""
+"""U-HUB-coordinator while the hub leads every pull request of the workgroup (its setting `hub.wg_hub_leads`, owner
+order of 2026-12-28; ADR-1417, addendum "The hub leads every pull request"; `agent_hub.coordinator.enrol`,
+`agent_hub.coordinator.store`), against a real PostgreSQL."""
 
 from __future__ import annotations
 
@@ -11,7 +12,6 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub import features
 from agent_hub.autofix import store as autofix
 from agent_hub.coordinator import enrol, light, light_begun, machine, store, texts
 from agent_hub.crypto.ids import uuid7
@@ -44,11 +44,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
-
-@pytest.fixture
-def switches() -> features.Switches | None:
-    """Every feature on, `hub_leads_pulls` too (`tests/platform/feature_switches.py`)."""
-    return None
+pytestmark = pytest.mark.usefixtures("leads")
 
 
 def _modes(ops: Ops, task: str) -> list[tuple[Any, ...]]:

@@ -1058,6 +1058,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Nachtrag (Auftrag des Owners vom 2026-12-27):** Solange die Arbeitsweise `coordinator` nicht erprobt ist, ist sie keine Voreinstellung, und eine solche Voreinstellung ist eine Einstellung statt eines Schalters.
   Das ändert den Nachtrag vom 2026-12-21: Der Schalter `coordinator_default` entfällt, und vorausgewählt ist `coordinator` nur, wenn ein Admin der Organisation sie auf der Seite „Task-Bearbeitung“ einstellt (`default_modes`, ohne Einstellung leer).
   Dass die Person die Vorauswahl sieht und abwählen kann, bleibt ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The default is a setting“).
+- **Nachtrag (Auftrag des Owners vom 2026-12-28):** Ob der Hub die Pull Requests einer Arbeitsgruppe führt, ist eine Einstellung dieser Arbeitsgruppe statt eines Schalters.
+  Das ändert den Nachtrag vom 2026-12-24: Der Schalter `hub_leads_pulls` entfällt, und der Hub schaltet `coordinator` nur für Aufgaben einer Arbeitsgruppe ein, in der ein Admin der Organisation die Einstellung in den Einstellungen der Arbeitsgruppe eingeschaltet hat (`hub_leads`, ohne Einstellung aus).
+  Ist sie aus, schaltet der Hub dort keine Arbeitsweise mehr ein; die schon eingeschalteten bleiben an, bis eine Person sie ausschaltet ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „Whether the hub leads is a setting of the workgroup“).
 
 <a id="e-33"></a>
 
@@ -4697,6 +4700,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Ergänzt am 2026-12-26:** Ein Review bleibt gültig, wenn ein neuer Head nur den Ziel-Branch aufnimmt und die eigene Änderung des Pull Requests dieselbe bleibt; der Hub beweist das mit einem Vergleich, und nur die Checks müssen am neuen Head grün sein.
   Das gilt für alle Repositories, mit denen die Plattform arbeitet, aus einer einzigen zentralen Definition und ohne einen Eintrag je Repository; auch der Merge der Plattform und Auto-Merge zählen den Review dann.
   - **Umsetzung:** [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
+- **Ergänzt am 2026-12-27:** Eine CSV-Datei zählt nicht als Änderung: Ein Head, dessen eigene Commits nur CSV-Dateien ändern, behält Review 1 und Review 2.
+  Ebenso behält sie ein Head, dessen Merge des Ziel-Branchs nur in Markdown- und CSV-Dateien in Konflikt stand; eine Markdown-Datei, die ohne Konflikt geändert wurde, ist eine Änderung.
+  - **Wortlaut:** «messzeilen sind csv dateien, csv datein zählen nicht als änderung / auch bei merge conflicts in md oder csv dateien zählt es nicht als ändeurng und darf nicht nochmals review 1 verlangen»
+  - **Umsetzung:** [ADR-3588](adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
   Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
   Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.

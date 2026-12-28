@@ -483,6 +483,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/placement": "structural: the workgroup's one default device and VM",
     # ADR-695 section 10: the workgroup's one switch (`hub.auto_merge_release`, keyed by the workgroup)
     "/v1/workgroups/{wg}/auto-merge": "structural: the workgroup's one auto-merge switch and merge account",
+    # ADR-1417, the owner's order of 2026-12-28: the workgroup's one row (`hub.wg_hub_leads`, keyed by the workgroup)
+    "/v1/workgroups/{wg}/hub-leads": "structural: whether the hub leads the workgroup's pull requests",
     # ADR-1106: the one live booking (`hub.mac_booking_live`) with its newest HOLDERS_MAX (100) holders and at most 200
     # agents (`agent_hub.macbooking.store.agents`, LIMIT 200)
     "/v1/workgroups/{wg}/mac-booking": "capped:200",
