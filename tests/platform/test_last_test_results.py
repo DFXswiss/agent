@@ -17,6 +17,8 @@ from typing import Any
 
 import pytest
 
+from tests.platform import timing_guard
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -618,6 +620,30 @@ def test_a_run_passes_only_with_every_test_the_source_holds(root: Path, capsys: 
     # its start is the one of its first test, its seconds are those of all
     assert enter(root, case(start=LATER), case("test_d")) == 0
     assert held(root) == {OLD: Run(AT, "2.000", "4", "pass")}
+
+
+def test_a_timing_test_its_run_skips_holds_and_another_skip_is_no_result(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A test marked `timing` that a test run skips because no test run judges a time (docs/a38.md, ADR-3753) is no
+    missing result: the run passes with it, and fails when another test fails. Another skip is still no result."""
+    (root / "tests/test_old.py").write_text("def test_c(): ...\ndef test_d(): ...\n", encoding="utf-8")
+    timed = case("test_d", f'<skipped type="pytest.skip" message="{results.TIME_BOUND_SKIP}"/>')
+    assert enter(root, case(), timed) == 0
+    assert capsys.readouterr().out == f"{OLD}: pass\n"
+    assert held(root) == {OLD: Run(AT, "2.000", "4", "pass")}
+    assert enter(root, case(start=LATER, inside="<failure/>"), timed) == 0
+    assert held(root)[OLD].result == "fail"
+    (root / "results.csv").unlink()
+    capsys.readouterr()
+    assert enter(root, case(), case("test_d", '<skipped message="needs a device"/>')) == 0
+    assert capsys.readouterr().out == f"{OLD}: no result, tests/test_old.py::test_d is missing or skipped\n"
+    assert results.skip_result(None) is None
+
+
+def test_the_reason_of_a_skipped_timing_test_is_the_one_of_the_guard() -> None:
+    """The script knows the skip of a test marked `timing` by the reason `tests/platform/timing_guard.py` gives it."""
+    assert results.TIME_BOUND_SKIP == timing_guard.SKIPPED
 
 
 def test_a_listed_skip_and_a_file_that_cannot_be_read(root: Path, capsys: pytest.CaptureFixture[str]) -> None:

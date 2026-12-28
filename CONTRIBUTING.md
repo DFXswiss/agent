@@ -703,19 +703,19 @@ So every test marked `timing` is skipped in every test run, legacy and platform,
 It runs only in a measuring run of the response times, which `python scripts/measure_response_time.py` starts with the plugin `response_times_recorder`, and there it is a tool of the measurement.
 A hub statement over 100 ms in a platform test is named with that test (the warning `SlowStatement`, the user property `slow_statement` and the run's closing list) and fails it only in such a measuring run (`JUDGES` of `tests/platform/hub/statement_budget.py`).
 The 100 ms rule is judged by the list of the response times alone (["Every hub call within 100 ms"](#every-hub-call-within-100-ms)).
-The jobs `timing` of `test.yml` and `platform-runner` and the second command of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json` still start these tests, which skip.
-Coverage tracing slows the measured code, so CI runs them in a separate step without it.
-The platform suite runs them in the job `timing` of `platform-runner`, one at a time (`-n 0`) and never next to the other workers of a shard; their calls run without the tracer there (`tests/platform/conftest.py`).
+The jobs `timing` of `test.yml` and `platform-runner` and the second command of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json` still start these tests, which skip; `scripts/last_test_results.py` counts such a skip as holding, not as missing.
+The rest of this paragraph says how these tests measure where they run.
+Coverage tracing slows the measured code, so they run without it.
+Their calls run without the tracer of `coverage run` (`tests/platform/conftest.py`).
 A hub test that seeds a volume calls `quiet` of `tests/platform/hub/quiet.py` after its seed and before its first timed call (`VACUUM (ANALYZE)` of the seeded tables, a wait for autovacuum, `CHECKPOINT`), so the server's checkpoints and autovacuum of the seed do not fall into the measurement.
 A hub test marked `timing` reports the server's WAL, I/O and checkpoint figures of its measurement (since `quiet`, else since its start) in the section `io figures` of a failure (`tests/platform/hub/io_figures.py`); the CI jobs let the server record their flush times (`scripts/ci_postgres_observe.sql`, observability only, no durability option).
 A backend adds its counters to the server's statistics at most once per second, an idle one up to 10 s later, so the report of a failed call waits until the figures stayed the same for 11 s (at most 30 s per test, 90 s per test process and until 19.5 s before the test's hard limit, one more reading and the teardown, else the section says so).
 The last line of that section says how long after the call its end was taken, since what the server did until then is counted too.
 The beginning waits for nothing, so up to the last second of each backend's work before it is counted into the measurement; the record of a single slow statement is the server's log (`log_min_duration_statement`).
-Run the same measurement locally with:
+Run the coverage measurement locally with:
 
 ```sh
 coverage erase && coverage run -m pytest -m "not timing" && coverage combine && coverage report
-pytest -m timing
 ```
 
 The test marked `volume` (`tests/platform/hub/volume`) meets the requirement of ADR-1191 section 7 in part: every call of its table at a volume like production's, judged by the hub's own recording of each request and statement (`agent_hub.http.timing`) against 100 ms.
