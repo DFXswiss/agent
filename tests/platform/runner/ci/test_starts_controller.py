@@ -73,6 +73,8 @@ class StartsLink(FakeLink):
         """How many of the next ends the hub takes but whose answer never comes back (`LinkDown`)."""
         self.silent = 0
         """How many of the next answers do not say whose start it is (an older hub or runner)."""
+        self.mixed: tuple[str, ...] | None = None
+        """The names a hub from before the list `automatic` gives its own starts, which it lists among the members'."""
 
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
         if op not in ("starts", "start_end"):
@@ -85,6 +87,8 @@ class StartsLink(FakeLink):
             raise LinkRefused("unknown_op")
         if op == "starts":
             listed = self.hub.listed()
+            if self.mixed is not None:
+                return {"starts": [{"checks": list(self.mixed), **item} for item in listed], "automatic": None}
             return {
                 "starts": [item for item in listed if "checks" in item],
                 "automatic": [item for item in listed if "checks" not in item],
@@ -334,6 +338,30 @@ def test_a_member_s_start_the_hub_listed_needs_no_word_of_the_answer(tmp_path: P
     _ticks(control, clock, 2)
     assert link.ops("start_end") == [TAKEN]
     assert _started(link) == [(7, SHA, "lint")]
+
+
+@pytest.mark.parametrize(
+    ("asked", "started"), [(own_start(), ["unit"]), (start(checks=("lint", "unit")), ["lint", "unit"])]
+)
+def test_a_list_that_does_not_tell_the_hub_s_own_starts_apart_makes_nobody_a_member(
+    tmp_path: Path, asked: dict[str, Any], started: list[str]
+) -> None:
+    """A hub from before the list `automatic` lists its own order with names among the members', and its answers do not
+    say whose it is. Nothing starts until it does: then the hub's own order runs the light check alone. Red on the old
+    state: the missing list made its order a member's, so the heavy `lint` started."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    link.hub.starts[START] = asked
+    link.mixed, link.silent = ("lint", "unit"), 2
+    _tick(control)
+    assert "member" not in _ledger(tmp_path)["starts"][0]
+    clock[0] += 10.0
+    _ticks(control, clock, 2)
+    assert (link.ops("start_end"), _started(link)) == ([TAKEN] * 2, [])
+    for number in range(1, 4):
+        _ticks(control, clock, 2)
+        link.finish(f"ck-{number:012d}")
+    assert sorted(name for _number, _sha, name in _started(link)) == started
 
 
 def test_an_unknown_outcome_keeps_the_intent_and_asks_the_same_end_again(tmp_path: Path) -> None:

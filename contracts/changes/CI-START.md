@@ -54,4 +54,4 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 
 - `api/device-ci-start-post.response.json`: new required field `automatic` (boolean), true when the hub ordered the start itself, also on the repeat of an end.
   An older runner does not read it.
-  From an older hub it is missing, and a newer controller then holds only a start it saved with names before it knew the list `automatic`.
+  From an older hub it is missing, and a newer controller then holds only a start with names whose list did not tell the hub's own starts apart: one it saved before it knew the list `automatic`, or one of a hub from before that list.

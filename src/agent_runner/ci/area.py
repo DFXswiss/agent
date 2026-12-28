@@ -706,9 +706,9 @@ class Area:
 
     async def hub_starts(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The members' open starts of checks and, as `automatic`, the hub's own starts of the light checks
-        (`ci.starts.HubStarts.open`); `unknown_op` while the device is not enrolled, `hub_unavailable` when the hub did
-        not answer. `action`: whether the hub offers the starts (its switch
-        `ci_start_action`), from which the controller ends the comment command (`Controller.comments_end`); `fresh`
+        (`ci.starts.HubStarts.open`), None from a hub that does not list them apart; `unknown_op` while the device is
+        not enrolled, `hub_unavailable` when the hub did not answer. `action`: whether the hub offers the starts (its
+        switch `ci_start_action`), from which the controller ends the comment command (`Controller.comments_end`); `fresh`
         true asks the hub also while the read rests."""
         if self.starts is None:
             raise LinkRefused("unknown_op")

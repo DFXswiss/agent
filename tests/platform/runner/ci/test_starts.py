@@ -81,7 +81,19 @@ def test_both_lists_together_keep_the_bound_of_one_line() -> None:
     many = [_largest(index) for index in range(STARTS_MAX)]
     hub.answers = [{"starts": many[:5], "automatic": many, "cut": True}]
     assert len(asyncio.run(starts.open())) == 5
+    assert starts.automatic is not None
     assert len(starts.automatic) == STARTS_MAX - 5
+
+
+def test_a_hub_that_does_not_list_its_own_starts_apart_is_relayed_as_such() -> None:
+    """A hub from before the list `automatic` puts its own starts among the members', so the controller must not take
+    a missing list for "none of them is the hub's own"."""
+    hub, clock = FakeHub(), [0.0]
+    starts = _starts(hub, clock)
+    area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
+    hub.answers = [{"starts": [ITEM], "cut": False}, {"starts": [ITEM], "automatic": [], "cut": False}]
+    assert asyncio.run(area.handle("starts", {}))["automatic"] is None
+    assert asyncio.run(area.handle("starts", {}))["automatic"] == []
 
 
 @pytest.mark.parametrize(
@@ -214,7 +226,7 @@ def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
     clock[0] = OFF_S - 1
     assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
     clock[0] = OFF_S
-    hub.answers = [{"starts": [], "cut": False}, HubRefusal(404, "not_found")]
+    hub.answers = [{"starts": [], "automatic": [], "cut": False}, HubRefusal(404, "not_found")]
     assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": True}
     clock[0] = OFF_S + 1  # the way back: the hub answers `404` again
     assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
@@ -229,7 +241,7 @@ def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
     hub.answers = [HubRefusal(404, "not_found")]
     assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
     clock[0] = 1.0  # the activation: the hub offers the starts from now on
-    hub.answers = [{"starts": [], "cut": False}]
+    hub.answers = [{"starts": [], "automatic": [], "cut": False}]
     assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
     assert len(hub.calls) == 1  # the plain read rests
     assert asyncio.run(area.handle("starts", {"fresh": True})) == {"starts": [], "automatic": [], "action": True}

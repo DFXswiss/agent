@@ -422,10 +422,10 @@ def test_the_failure_of_one_head_does_not_stop_the_next(
     at = checkpoints.outbox.hub.clock() - timedelta(minutes=3)
     desk.execute("UPDATE hub.core_review SET at = %s", at)
 
-    def failing(connection: Any, **values: Any) -> bool:
+    def failing(connection: Any, *args: Any, **values: Any) -> bool:
         if values["number"] == NUMBER:
             raise RuntimeError("invented")
-        return order(connection, **values)
+        return order(connection, *args, **values)
 
     monkeypatch.setattr(store, "order", failing)
     assert _pass(checkpoints) == 1

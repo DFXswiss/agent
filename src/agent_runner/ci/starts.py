@@ -110,8 +110,9 @@ class HubStarts:
     on: bool = field(default=False)
     """Whether the hub's last answer offered the starts (its switch `ci_start_action` on); False after `404 not_found`
     and while the read rests. The area relays it as `action`, from which the controller ends the comment command."""
-    automatic: list[dict[str, Any]] = field(default_factory=list)
-    """The hub's own open starts of the last `open` (module docstring), which the area relays as `automatic`."""
+    automatic: list[dict[str, Any]] | None = field(default_factory=list)
+    """The hub's own open starts of the last `open` (module docstring), which the area relays as `automatic`; None from
+    a hub from before that list, whose own starts stand among the members' (`Controller._intend`)."""
 
     async def open(self, *, fresh: bool = False) -> list[dict[str, Any]]:
         """The members' open starts, and in `automatic` the hub's own (module docstring); none while the hub has the
@@ -136,7 +137,8 @@ class HubStarts:
         self.off_until = 0.0
         self.on = True
         starts = _starts(answer.get("starts"))[:STARTS_MAX]
-        self.automatic = _starts(answer.get("automatic"), automatic=True)[: STARTS_MAX - len(starts)]
+        own = answer.get("automatic")
+        self.automatic = _starts(own, automatic=True)[: STARTS_MAX - len(starts)] if isinstance(own, list) else None
         return starts
 
     async def end(self, start_id: str, outcome: str, reason: str | None) -> tuple[str, bool | None]:

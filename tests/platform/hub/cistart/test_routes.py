@@ -43,6 +43,7 @@ from tests.platform.hub.tasks.support import audit_rows
 TAKEN = {"state": "taken", "automatic": False}
 """The answer to the end of a member's start."""
 
+
 def _refusal(reason: str) -> tuple[int, dict[str, object]]:
     return 409, {"error": "conflict", "detail": {"reason": reason}}
 
