@@ -723,8 +723,9 @@ coverage erase && coverage run -m pytest -m "not timing" && coverage combine && 
 pytest -m timing
 ```
 
-The test marked `volume` (`tests/platform/hub/volume`) meets the requirement of ADR-1191 section 7 in part: every call of its table at a volume like production's, judged by the hub's own recording of each request and statement (`agent_hub.http.timing`) against 100 ms.
-Missing for the whole requirement: a workflow that runs it in CI on a dedicated runner, the other routes (it measures 10 of the inventory's 519 route rows), a failure for the listed calls (`KNOWN_OVER` decides no verdict), cold cells with an empty page cache, and the tables its scene leaves empty.
+The test marked `volume` (`tests/platform/hub/volume`) measures every call of its table at a volume like production's, judged by the hub's own recording of each request and statement (`agent_hub.http.timing`) against 100 ms; under ADR-3753 it is a test that fails for a slow request, so it is an open deviation of this repository until its check moves into the measurement of the response times.
+Under ADR-3753 the separate measurement of the response times, not a run of this test, is planned for a dedicated CI runner.
+Missing for the whole requirement of ADR-1191 section 7: the other routes (it measures 10 of the inventory's 519 route rows), a failure for the listed calls (`KNOWN_OVER` decides no verdict), cold cells with an empty page cache, and the tables its scene leaves empty.
 A call that is not in its list of known violations (`KNOWN_OVER`) fails it with one request or statement over 100 ms: strict, no retry, no percentile, no threshold above 100 ms.
 A listed call never decides the verdict: every run measures it with 370 warm requests (a call over 100 ms in one request of 80 is then seen with probability 0.99) and reports it at the end of the output and in the JSON report (`AGENT_HUB_VOLUME_REPORT`), "over in this run: k of n" with the worst request and its statements, or "held in this run: 0 of n".
 The reason: its violations are rare stalls of single statements, and under the earlier rule "a listed call that holds fails" the same head was red in one run and green in the next.
