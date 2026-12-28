@@ -64,6 +64,7 @@ The user decided (2026-12-03):
    operator's pool while the verified platform log
    grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator`
    there - the rule the runner applies to the sealed use (ADR-090 §3).
+   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md): a record an organization of the caller owns is listed when its use mirror names that organization; the owner is then no member but the organization itself.)
    The hub knows only the mirror.
    (Amended by
    [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md), 2026-12-08: this rule is
@@ -94,7 +95,8 @@ The user decided (2026-12-03):
 2. **What is shown: numbers, never the owner** (amended by
    [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md), 2026-12-07: one shared with an organization
    the caller and the owner are both active members of names its owner, `owner_id`; the operator's pool stays
-   without owner; the row is named by its e-mail address, never by the member name, ADR-1892 §6c).
+   without owner; the row is named by its e-mail address, never by the member name, ADR-1892 §6c; one an organization
+   owns carries that organization's ID as `owner_id` and that organization in `via`, ADR-1892).
    `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
    (the tool's label is `shared-` and its last eight characters, the random part of the UUIDv7; the page names it
    "Shared subscription" with its ID as a small second line, `NoName` of ADR-073, which keeps ID fragments off the

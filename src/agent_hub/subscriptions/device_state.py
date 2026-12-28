@@ -16,8 +16,9 @@ takes the reading of such a login for the record it names (10, `quota.family` wi
 - the four only while the feature `multi_agent` is on, else the hub announces 6 (`api_of`);
 `shared` lists the further subscriptions this device may be asked to use, by the one rule of the list
 (`store.shared_for`, `shared.released_in`: their mirrored use names an organization the device is assigned in that their
-owner is an active member of, or - on a platform device - the operator's pool while their owner holds the platform role
-`operator` and the verified platform log grants it to such an organization; and the device holds the owner's `CK`),
+owner is an active member of or that owns them itself, or - on a platform device - the operator's pool while their
+owner holds the platform role `operator` and the verified platform log grants it to such an organization; and the
+device holds the owner's `CK`),
 each with `orgs`, the organizations whose sessions may use it. The runner uses one only for a session of an
 organization `orgs` names and the sealed `use` of the record allows, and - a runner that obeys the access orders -
 only the one the session's order names (ADR-818 section 5).

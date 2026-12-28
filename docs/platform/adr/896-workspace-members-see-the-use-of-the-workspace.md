@@ -38,7 +38,8 @@ Asked which way to go, the owner decided on
    A subscription of the caller's workspace is one the caller's sessions may use through an
    organization the caller is an active member of: the scope of `shared` (ADR-703 §1, the one rule of ADR-788,
    `agent_hub.subscriptions.shared.usable_by`) - a further record of another owner whose use names an organization the
-   caller and the owner are both active members of, or the operator's pool while the platform log grants it to one of
+   caller and the owner are both active members of, one an organization of the caller owns (ADR-1892), or the
+   operator's pool while the platform log grants it to one of
    the caller's organizations.
    Its **workspace organizations** for the caller are those organizations (`Shared.orgs`,
    the ones of the pool `Shared.pooled`).

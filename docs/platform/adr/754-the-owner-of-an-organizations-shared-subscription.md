@@ -7,7 +7,8 @@ beside its name instead of standing on a second line; amended by
 [ADR-1892](1892-subscriptions-owned-by-an-organization.md) sections 6b and 6c (2026-12-23): the web and the agent
 tool title every shared subscription with its e-mail address sealed for the organization's members, no longer with
 its owner's member name (summary, §3, §4, §9 and the last alternative);
-the grouping by organization and the `owner_id` of the list stay
+the grouping by organization and the `owner_id` of the list stay; for a subscription an organization owns the
+`owner_id` is that organization's ID (summary, §1, §2)
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
@@ -52,6 +53,7 @@ only.
    The caller is a member of that
    organization and reads the owner's name in its member list anyway, so the ID discloses nothing new to the caller.
    An older hub sends no `owner_id`; the clients then show the subscription as before.
+   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md): an organization can own a subscription; it is listed to its members while its use names that organization, and its `owner_id` is the organization's ID, which is no member's. The condition of two active members holds for a person's subscription only.)
 3. **The clients show the member name the organization's member list shows.**
    The page takes it from the verified
    names of the organization the subscription is grouped under (`selectDirectory`, `personName`: the member's own name,

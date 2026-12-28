@@ -42,9 +42,9 @@ measure only). The token is created on the device and never printed here.
   then the operator's pool with `org_id` and `org` null), each subscription once and most room first - `provider` as
   above (null from an older hub), `label` (`shared-` and
   the last eight characters of its ID), `title` (its e-mail address, opened from the hub's `address` of the row, else
-  why there is none, `subaddresses.named`, ADR-1892 section 6c), `owner_id` (an organization share: its owner's ID;
-  the pool: null; never the owner's member name or the subscription's own name), `use` (`pool`, the user's
-  organizations it is shared with), the
+  why there is none, `subaddresses.named`, ADR-1892 section 6c), `owner_id` (the user ID of the
+  member who shared it, the organization's ID for one it owns, null for the pool; never the owner's member name or
+  the subscription's own name), `use` (`pool`, the user's organizations it is shared with), the
   last reading as above without the measuring device, `state`, `mine` (per running window, `five_hour` and `week`, the
   user's requests, tokens, sessions, `token_share` and `estimated_percent`) and `tasks` (the user's tasks with their
   sessions on it in the running week); every one the user's sessions may use, never cut (ADR-788 section 2 l). Nothing

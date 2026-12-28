@@ -1,7 +1,8 @@
 """U-HUB-usage (ADR-703): `shared` of `GET /v1/me/subscriptions` and the rows with the source `shared` the figures of
-`GET /v1/me/subscriptions/summary` count - every subscription of another owner the caller's sessions may use (its use
-names an organization the caller and its owner are both active members of, or the operator's pool for a granted
-organization), with its reading without the measuring device, the hub's states, the caller's own use per running
+`GET /v1/me/subscriptions/summary` count - every subscription of another owner the caller's sessions may use (a
+person's one whose use names an organization the caller and its owner are both active members of, one an organization
+of the caller owns, or one of the operator's pool for a granted organization), with its reading without the
+measuring device, the hub's states, the caller's own use per running
 window and the caller's tasks on it; of the owner only the ID of an organization share in the list (ADR-754), nothing
 of other people in the list - their use of the caller's workspace is on "Who used how much" and in the hours
 (ADR-896)."""
@@ -188,7 +189,7 @@ def test_an_organization_counts_only_while_the_owner_is_an_active_member(meter: 
         both: ({"pool": True, "orgs": [org]}, reader.id),
     }
     # the owner left the organization: its name in the mirror counts no more, and with it the owner's ID goes
-    # (ADR-754: only an organization both are active members of shows the owner)
+    # (ADR-754: a person is shown as the owner only through an organization both are active members of)
     meter.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE principal_id = %s AND org_id = %s",
         reader.id,
