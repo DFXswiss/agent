@@ -290,9 +290,10 @@ class Shared:
         return sorted({*self.orgs, *self.pooled})
 
     def owner_shown(self) -> str | None:
-        """The owner as the caller may see it (ADR-754): the owner's ID when the subscription is usable through an
-        organization the caller and the owner are both active members of (`orgs`), so the caller's client names the
-        owner as that organization's member list does; None when only the operator's pool makes it usable."""
+        """The owner's ID as far as the caller may read it (ADR-754): when the subscription is usable through an
+        organization the caller and the owner are both active members of (`orgs`); None when only the operator's pool
+        makes it usable. The client does not show the owner: it shows the subscription's e-mail address, or the reason
+        why there is none, and the organization that shares it."""
         return str(self.owner) if self.orgs else None
 
 
