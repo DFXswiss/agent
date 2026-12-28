@@ -807,6 +807,10 @@ export const RENEW_PARAM = 'renew';
 /** The value of `RENEW_PARAM` that opens the own ChatGPT login; every other value opens the own Claude one. */
 export const RENEW_OPENAI = 'openai';
 
+/** The program whose own login a value of `RENEW_PARAM` asks for: the one of that provider, else the first one. */
+export const renewProgram = (value: string): Program =>
+  (SUBSCRIPTIONS.find((entry) => entry.family === value) ?? SUBSCRIPTIONS[0]).family;
+
 /** Where one click starts a login (an action, a notification): `loginPath`, for the own subscription of either provider
  *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). Of a
  *  provider this version does not know no login is opened, never the first one's. */

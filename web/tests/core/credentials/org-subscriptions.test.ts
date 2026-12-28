@@ -372,7 +372,7 @@ describe("an organization's subscriptions in an admin's browser", () => {
     expect((await orgLoginDevices(t.context, t.org, true, 'claude')).cause).toBeNull();
   });
 
-  it("chooses for the second program's login a device that runs it, and never names the first one's program", async () => {
+  it("chooses for the second program's login a device that runs it, and names the missing login program alike", async () => {
     const { t } = await orgWorld();
     const row = (can: string[], features: string[] = []) => ({
       device_id: t.device.id,
@@ -390,6 +390,8 @@ describe("an organization's subscriptions in an admin's browser", () => {
     expect([found.preselected, found.cause]).toEqual([t.device.id, null]);
     expect(t.client.of('GET /v1/me/devices').at(-1)!.target).toContain('purpose=program_login');
     t.client.on('GET /v1/me/devices', answer([row(['subscription_login'], ['login.cli_missing'])], null));
+    expect((await orgLoginDevices(t.context, t.org, false, 'openai')).cause).toBe('login_cli_missing');
+    t.client.on('GET /v1/me/devices', answer([row(['subscription_login'])], null));
     expect((await orgLoginDevices(t.context, t.org, false, 'openai')).cause).toBe('device_outdated');
     // with its own mailbox a device that takes the options, as for the first program
     expect(found.parallel).toBe(false);

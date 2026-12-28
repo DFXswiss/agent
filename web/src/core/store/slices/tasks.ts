@@ -124,6 +124,8 @@ export interface SessionRow {
   readonly github_identity?: string | null;
   /** The model, its access and the version of Claude Code (the header of the tab "Claude Code"); absent from an older hub. */
   readonly model_id?: string | null;
+  /** The name of that model in the hub's model catalog (`labelledModel`); absent from an older hub. */
+  readonly model_label?: string | null;
   readonly model_access?: string | null;
   readonly agent_version?: string | null;
   /** What is missing while the session waits or failed with `combination_unavailable` (ADR-1027 section 6:

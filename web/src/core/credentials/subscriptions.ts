@@ -723,16 +723,17 @@ export type NoDeviceCause = 'login_cli_missing' | 'device_outdated' | null;
 
 /** Why no online device serves `purpose`, read with `GET /v1/me/devices`: null when a device can serve it (none of them
  *  is online now) or the user has no device at all; `login_cli_missing` when a device announced `LOGIN_CLI_MISSING`
- *  (install the login program there); else `device_outdated` (no device can serve it). The feature speaks of the first
- *  program's login alone. */
+ *  (install the login program there); else `device_outdated` (no device can serve it). A device that announces the
+ *  feature offers the login of neither program, so it is the cause for both. */
 export async function noDeviceCause(context: RequestsContext, purpose: Capability): Promise<NoDeviceCause> {
   const listed = await eligibleDevices(context);
   if (listed.length === 0 || listed.some((item) => item.can.includes(purpose))) return null;
-  const first = purpose !== PROGRAM_LOGIN && purpose !== PROGRAM_PARALLEL;
-  return first && listed.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
-    ? 'login_cli_missing'
-    : 'device_outdated';
+  return missingCause(listed);
 }
+
+/** Why none of `devices` can run a login. */
+const missingCause = (devices: readonly { readonly features?: readonly string[] | undefined }[]): NoDeviceCause =>
+  devices.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true) ? 'login_cli_missing' : 'device_outdated';
 
 /** The devices that may run a login of `program` (`subscriptionDevices`: never a device whose login program is missing;
  *  the agent tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then); `parallel` as
@@ -866,7 +867,7 @@ const trimmed = (value: string | undefined): string | undefined => {
  *  the organization's subscription (`GET /v1/me/devices?purpose=…&org=`, the devices that hold its key now) whose keys
  *  the organization's verified log confirms (`orgDeviceKeys`), its preferred one preselected; with `parallel` the
  *  purpose of a login of `program` with the subscription's own mailbox (`PURPOSES`). Without one, why:
- *  `login_cli_missing` (the first program's logins only) or `device_outdated` when a device of the key cannot serve it,
+ *  `login_cli_missing` (of either program) or `device_outdated` when a device of the key cannot serve it,
  *  else null (none of them is online, or none holds the key - an admin rotates it, `agent-platform subscriptions
  *  org-rotate`). */
 export async function orgLoginDevices(
@@ -895,10 +896,7 @@ export async function orgLoginDevices(
   // verified log does not confirm (or none online) names no cause
   let cause: NoDeviceCause = null;
   if (preselected === null && listed.devices.length > 0 && !listed.devices.some((item) => item.can.includes(purpose)))
-    cause =
-      program === 'claude' && listed.devices.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
-        ? 'login_cli_missing'
-        : 'device_outdated';
+    cause = missingCause(listed.devices);
   return { devices, preselected, ...abilities(chosen, program), cause };
 }
 

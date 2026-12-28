@@ -4,7 +4,7 @@
 // expand)" as Claude Code does – a click opens them, the detailed transcript shows them all; a very long text shows
 // `CLIP_CHARS` characters at a time with "Show more" and "Download" (HOT-05).
 import { useState } from 'react';
-import { modelName } from '../../../core/chat/claude';
+import { labelledModel } from '../../../core/chat/claude';
 import type { TimelineItem } from '../../../core/chat/timeline';
 import { binding } from '../../../core/sessions/binding';
 import { formatNumber } from '../../../core/i18n';
@@ -20,19 +20,23 @@ import '../../../core/i18n/lazy/claude';
 export const plural = (locale: string, count: number): 'one' | 'other' =>
   new Intl.PluralRules(locale).select(count) === 'one' ? 'one' : 'other';
 
-/** The model of session `id` as Claude Code names it, else null. A bound session (ADR-791) shows the model it is
+/** The model of session `id` in words (`labelledModel`), else null. A bound session (ADR-791) shows the model it is
  * bound to with its provider family; an unbound one (an older hub) the model it runs on. */
 export function useModel(id: string | null): string | null {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const entry = useStore((state) => (id === null ? undefined : state.tasks.sessions[id]), app.store);
   const bound = binding(entry);
+  const running = entry?.row.model_id ?? null;
+  // the hub's name belongs to the model the session runs on
+  const label = entry?.row.model_label;
   if (bound !== null) {
-    const model = bound.modelId === null ? t('claude.binding.default') : modelName(bound.modelId);
-    return t(`claude.binding.${bound.family}`, { model });
+    const { family, modelId } = bound;
+    const model =
+      modelId === null ? t('claude.binding.default') : labelledModel(modelId, modelId === running ? label : null);
+    return t(`claude.binding.${family}`, { model });
   }
-  const model = entry?.row.model_id ?? null;
-  return model === null ? null : modelName(model);
+  return running === null ? null : labelledModel(running, label);
 }
 
 /** The meta line of an item of the session: its time, its subagent's label and the session's model. */
