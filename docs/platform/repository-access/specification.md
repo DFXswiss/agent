@@ -996,7 +996,8 @@ The groups in short; the numbers in brackets are the notes below the table:
 2. Repositories, tests and endpoints are filtered over the reach, and the counts are its stored figures.
    An admin sees every record, and `missing.repos` goes to admins only.
 3. An owner without a repository is no `404` here, so an admin can map a new owner; section 5.7 says what the answer holds.
-4. Below `/v1/orgs/{org}`: `/pull-overview`, `/pulls/ignores`, `/measuring-runs`, `/merge-rules`, `/pr-intents`, `/workflow-runs`, `/repairs/…`, `/records/{record}/findings`, `/release-reviews` and `/deploy-attention`.
+4. Below `/v1/orgs/{org}`: `/pull-overview`, `/pulls/ignores`, `/measuring-runs`, `/merge-rules`, `/pr-intents`, `/workflow-runs`, `/repairs/…`, `/records/{record}/findings` and `/release-reviews`.
+   `/deploy-attention` follows with RA-09, by the releases of its targets, because a deploy target has no repository before.
    The routes `/merge-freeze` and `/merge-managers` need no filter: they hold for the whole organization and name no repository (`contracts/api/org-merge-freeze.response.json`, `org-merge-managers.response.json`).
 5. `/v1/device/github-mirror/…`, which always names an operation, and `/v1/device/core-pulls/…` with `operation`.
 6. Below `/v1/device`: `/core-repos`, `/core-pulls/…` without `operation`, `/core-reviews/…`, `/core-local-ci/…`, `/pr-watch`, `/pr-links/…`, `/ci-starts`, `/fix-orders`, `/notices`, `/state`, `/tasks/…` and `/workgroups/{wg}/…`.
@@ -1201,7 +1202,7 @@ An admin can publish because an admin can read every workgroup; a publication of
 | `/v1/workgroups/{wg}/merge-grants`, `/merge-orders`, `/merge-requests`, `/pr-links/…` | the decision; grants and orders by repository | RA-06 |
 | every route of section 6.2 | the filter | RA-07; reads of a device RA-05 and RA-06 as named there |
 | `PUT /v1/orgs/{org}/github-owners/{owner}`, `POST /v1/platform/github-owners/{owner}/confirm` | only the confirmation answers `409` for another organization's owner (section 5.7) | RA-07 |
-| `/v1/workgroups/{wg}/deploy-targets`, `/v1/deploy-targets/{id}/…` | access by release instead of the owning workgroup | RA-09 |
+| `/v1/workgroups/{wg}/deploy-targets`, `/v1/deploy-targets/{id}/…`, `/v1/orgs/{org}/deploy-attention` | access by release instead of the owning workgroup | RA-09 |
 
 From RA-05 on `POST /v1/device/operations` refuses with `repository_not_released`, and without the field with `runner_outdated`, for every type that names a repository (section 4.2).
 
@@ -1544,7 +1545,7 @@ Deployed before RA-05.
   A module named in RA-06 and here has routes of both; Part 3 of `inventory.md` names the package of each route.
 - **Tables:** those of section 2.17 without `hub.admission_preview`; `hub.core_pull_open_repository` and `hub.core_pull_open_repository_person`; `hub.audit.repository_id`; the two indexes of `hub.gh_owner_map` (section 5.7).
   Any further figure a page shows for the whole organization becomes a figure of the reach sets.
-- **Routes and rights:** section 6.2.
+- **Routes and rights:** section 6.2, without `/v1/orgs/{org}/deploy-attention` (RA-09).
 - **Command line and web:** a withheld figure is shown as "being updated"; otherwise no change of form.
 - **Migration and backfill:** the job builds the sets in use and their figures before the readers change, so nobody meets an empty page.
 - **Acceptance:**
@@ -1566,7 +1567,7 @@ Deployed before RA-05.
 - **Goal:** a target belongs to the repository, and only a released workgroup rolls out.
 - **Modules:** `src/agent_hub/deploy/`, `src/agent_platform/` deploy commands, web `wg-settings` deploy part.
 - **Tables:** 2.13.
-- **Routes and rights:** R21 to R23, R25; creating a target needs an admin in person and names the repository.
+- **Routes and rights:** R21 to R23, R25; `/v1/orgs/{org}/deploy-attention` by release; creating a target needs an admin in person and names the repository.
 - **Migration and backfill:** every active target gets a release for its workgroup with its present sealed body; `repository_id` is named by an admin's client, which can open the body (R25).
   A target without it works as before for its workgroup until RA-10 (section 2.13).
 - **Acceptance:**
