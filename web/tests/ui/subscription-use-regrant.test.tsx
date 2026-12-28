@@ -79,7 +79,7 @@ async function scene(one: One, before: (A: string) => Use, cards = 1) {
   const hub = {
     /** How the next write goes wrong. */
     next: null as (typeof CASES)[number] | null,
-    /** What the next write waits for before the hub stores it. */
+    /** What the next write waits for before the hub stores it, or before its read fails (`never sent`). */
     hold: null as Promise<void> | null,
     list: 'arrives' as 'arrives' | 'fails' | 'waits',
     arrived: new Promise<void>((resolve) => (arrive = resolve)),
@@ -94,6 +94,9 @@ async function scene(one: One, before: (A: string) => Use, cards = 1) {
     if (!target.endsWith(`/${one.id}`)) return request(method, target, options);
     if (method === 'GET' && hub.next === 'never sent') {
       hub.next = null;
+      const { hold } = hub;
+      hub.hold = null;
+      await hold;
       throw new HubError('unavailable', 0);
     }
     if (method !== 'PUT') return request(method, target, options);
@@ -340,6 +343,62 @@ describe('two saves of the use that overlap', () => {
     await second.saved();
     expect(await held()).toEqual({ pool: false, orgs: [] });
   });
+});
+
+/** Both directions: the choice is released before, or not. */
+const TOLD = CHOICES.flatMap((row) => [true, false].map((given) => ({ ...row, given })));
+
+describe('an open form when the save of another one ends', () => {
+  it.each(TOLD)(
+    'no longer names the choice once nothing was sent ($provider, $kind, released before: $given)',
+    async ({ given, name, use, ...one }) => {
+      role.operator = true;
+      const s = await scene(one as unknown as One, (A) => use(A, given));
+      let fail: () => void = () => undefined;
+      s.hub.hold = new Promise<void>((resolve) => (fail = resolve));
+      s.hub.next = 'never sent';
+      s.open();
+      s.toggle(name(s.A));
+      s.send();
+      await waitFor(() => expect(s.hub.next).toBeNull());
+      s.close();
+      s.open();
+      expect(s.card.getByTestId('subuse.doubt')).toBeVisible();
+      s.toggle(B);
+      fail();
+      await waitFor(() => expect(s.card.queryByTestId('subuse.doubt')).toBeNull());
+      expect(s.hub.puts).toHaveLength(0);
+      // what the person changed meanwhile stays, and only that is written
+      expect(s.box(B)).not.toBeChecked();
+      await s.saved();
+      expect(await s.held()).toEqual(only(use(s.A, given)));
+    },
+  );
+
+  it.each(TOLD)(
+    'names the choice once it got no answer ($provider, $kind, released before: $given)',
+    async ({ given, name, use, ...one }) => {
+      role.operator = true;
+      const { A, hub, formOf, held } = await scene(one as unknown as One, (org) => use(org, given), 2);
+      const [first, second] = [formOf(0), formOf(1)];
+      second.open();
+      second.toggle(B);
+      expect(second.card.queryByTestId('subuse.doubt')).toBeNull();
+      hub.next = 'answer lost';
+      hub.list = 'fails';
+      first.open();
+      first.toggle(name(A));
+      first.send();
+      await first.card.findByTestId('subuse.failed');
+      expect(await held()).toEqual(use(A, !given));
+      await waitFor(() => expect(second.card.getByTestId('subuse.doubt')).toBeVisible());
+      expect(second.box(B)).not.toBeChecked();
+      await second.saved();
+      // left alone it stays as the hub holds it
+      expect(await held()).toEqual(only(use(A, !given)));
+      expect(second.card.queryByTestId('subuse.doubt')).toBeNull();
+    },
+  );
 });
 
 describe('"Only measure" without an answer', () => {
