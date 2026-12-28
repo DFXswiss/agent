@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -46,6 +47,7 @@ class _Process:
     pulls_loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
     """The event loop of `personacts.pulls`, whose pass may run beside that of the rights."""
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
+    tried: dict[UUID, datetime] = field(default_factory=dict)
 
 
 PROCESS = _Process()
@@ -128,6 +130,7 @@ def collect(context: Any) -> int:
                 UUID(org),
                 permitted=lambda repo: scope.permits(org, repo),
                 run=PROCESS.loop.run_until_complete,
+                tried=PROCESS.tried,
             )
         finally:  # a failed unlock closes the connection, so the lock never stays on a pooled one
             advisory.unlock(

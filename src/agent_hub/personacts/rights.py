@@ -9,7 +9,8 @@
   that account. Only while the person's account is that one it counts as `confirmed`; another name ends it.
 - **Read in the background** (`run_pass`, the job `personacts.rights`): the collaborators of each coordinated repository
   of the App's organization in which a member named an account, and the role GitHub gives each named one; an account
-  GitHub does not list has none (`none`). A failed read leaves the rights to age out.
+  GitHub does not list has none (`none`). A failed read leaves the rights to age out. A pass takes the repositories
+  whose last read or try is longest ago first, so one that always fails never keeps another from its turn.
 - **Used** (`of`): only within `MAX_AGE` of the read. No request reads GitHub (E-93, ADR-1191).
 """
 
@@ -18,7 +19,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -69,13 +70,16 @@ _OF = (
 )
 """The person's account and its right in one repository, each by its key."""
 _REPOS = (
-    "SELECT r.id, r.full_name, (SELECT array_agg(DISTINCT a.account_id) FROM hub.org_member m"
-    " JOIN hub.github_account a ON a.user_id = m.principal_id WHERE m.org_id = r.org_id AND m.removed_seq IS NULL)"
-    " FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated"
-    " ORDER BY (SELECT min(g.read_at) FROM hub.github_right g WHERE g.repo_id = r.id) NULLS FIRST, r.full_name"
-    " LIMIT %(limit)s"
+    "WITH named AS (SELECT DISTINCT a.account_id FROM hub.org_member m JOIN hub.github_account a"
+    " ON a.user_id = m.principal_id WHERE m.org_id = %(org)s AND m.removed_seq IS NULL)"
+    " SELECT r.id, r.full_name, array_agg(n.account_id ORDER BY n.account_id),"
+    " CASE WHEN bool_and(g.read_at IS NOT NULL) THEN min(g.read_at) END"
+    " FROM hub.core_repo r CROSS JOIN named n"
+    " LEFT JOIN hub.github_right g ON g.repo_id = r.id AND g.account_id = n.account_id"
+    " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated GROUP BY r.id, r.full_name"
+    " ORDER BY r.full_name"
 )
-"""The repositories to read, the one read longest ago first, with the accounts the organization's members named."""
+"""The repositories with the accounts the organization's members name now, and when all of them were last read."""
 _KEEP = (
     "INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at) VALUES (%s, %s, %s, %s, %s)"
     " ON CONFLICT (repo_id, account_id) DO UPDATE SET role = EXCLUDED.role, read_at = EXCLUDED.read_at"
@@ -159,18 +163,22 @@ def run_pass(
     *,
     permitted: Callable[[str], bool],
     run: Callable[[Any], dict[int, str]],
+    tried: dict[UUID, datetime] | None = None,
 ) -> int:
     """Read and keep the rights of the named accounts in every repository of `org` (module docstring); the number of
-    repositories read. The pass ends while the App's budget is low."""
+    repositories read. The pass ends while the App's budget is low. `tried` keeps when each repository was last
+    asked for, the caller's from pass to pass."""
+    asked_at = {} if tried is None else tried
     with transaction(pool) as connection:
-        rows = connection.execute(_REPOS, {"org": org, "limit": REPOS_PER_PASS}).fetchall()
+        rows = connection.execute(_REPOS, {"org": org}).fetchall()
     done = 0
-    for repo_id, repo, accounts in rows:
-        if not accounts or not permitted(str(repo)):
-            continue
+    never = datetime.min.replace(tzinfo=UTC)
+    due = [row for row in rows if permitted(str(row[1]))]
+    due.sort(key=lambda row: max(row[3] or never, asked_at.get(row[0], never)))
+    for repo_id, repo, accounts, _read_at in due[:REPOS_PER_PASS]:
         if guard.state(clock().timestamp()) != "ok":
             break
-        asked = clock()  # the age counts from before the request
+        asked = asked_at[repo_id] = clock()  # the age counts from before the request
         try:
             roles = run(read(github, str(repo)))
         except GitHubAppError as error:

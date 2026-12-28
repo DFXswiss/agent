@@ -481,7 +481,7 @@ def test_a_further_subscription_starts_a_session_only_when_it_serves_the_task(
     settings.bind(desk.hub.config)
     owner = str(desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
     access_cases.further(desk, case, owner, desk.hub.clock(), release)
-    serves = access_cases.walked(case, release)
+    serves = access_cases.walked(release)
     expected = answer("started" if serves else "waits")
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [expected]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1 + serves,)]

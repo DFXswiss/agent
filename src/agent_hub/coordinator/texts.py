@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import cast
 
+from agent_hub.automerge import ignores
 from agent_hub.automerge.rules.checks import HEAVY_ROWS
 
 from . import light, machine
@@ -747,9 +748,9 @@ def review_prompt(order: Order, repo: str, number: int, *, classes: bool = False
 
 
 def _red(order: Order, repo: str) -> list[str]:
-    """The steps of a red head: `fix_checks` - first ending a Review 1 that may still run (run 1, ADR-1478), with the
-    findings of a Review 1 with defects (its comment, ADR-1478) - or `rerun` with the runs it names (ADR-1467), and with
-    the review that may still run (its run, ADR-1478)."""
+    """The steps of a red head: `fix_checks` - with the rows the hub refuses (`ignores.told`), first ending a Review 1
+    that may still run (run 1, ADR-1478), with the findings of a Review 1 with defects (its comment, ADR-1478) - or
+    `rerun` with the runs it names (ADR-1467), and with the review that may still run (its run, ADR-1478)."""
     if order.kind == machine.FIX_CHECKS:
         steps = list(FIX_CHECKS_STEPS)
         if light.platform_runs(repo):
@@ -763,6 +764,8 @@ def _red(order: Order, repo: str) -> list[str]:
             steps.insert(1, RECORD_FINDINGS_STEP)  # the row of a Review 1 record names no comment (`Order.findings`)
         elif order.comment_id is not None:
             steps.insert(1, FINDINGS_STEP.format(comment=order.comment_id))
+        if order.refused:
+            steps.insert(0, ignores.told(order.refused).rstrip("\n"))
         return [STOP_REVIEW, *steps] if order.run == 1 else steps
     if light.platform_runs(repo):
         return [PLATFORM_RERUN_STEP]  # a re-run job ordered before the hub knew `light.PLATFORM`

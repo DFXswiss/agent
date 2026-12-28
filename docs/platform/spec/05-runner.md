@@ -4306,7 +4306,8 @@ A `401` renews only the version it was for: a login that replaced it, and that t
 An answer that arrives after another record took the place of the login it was for, also at the same version, says nothing about the new login: that one is neither renewed nor reported because of it, and is read at the next tick.
 The same holds when the login is replaced only while the renewal after its `401` is under way, whatever that renewal ends with; only the wait after a `429` holds on for the owner's login of the first program.
 An item names no version, and towards some hubs no record ID, so the hub counts it for the login it holds: the record and its version are compared once more when a reading or a need is stored for sending, for every login of both programs.
-A new login under the same record ID therefore never gets the need of the one before it; the marks of a reading go to the record and version that were read.
+Once the device has cached a new login under the same record ID, it therefore stores no need of the one before it any more; the marks of a reading go to the record and version that were read.
+The comparison knows only what the device has cached: until it has cached the new login, a need for the old login can still reach the hub, and so can one that was stored before and still waits in the outbox of an offline device.
 A refresh token the provider calls dead (`invalid_grant`) is removed only from the record it was sent for: another record in its place keeps its tokens, also with the same refresh token, and is marked only for an answer of its own.
 A waiting renewal counts as written only when the record at the hub holds both its tokens: a provider may rotate the refresh token alone, and then the new one is merged into the record that was edited meanwhile.
 It is never merged into another record that took its place, for both programs: it stays until the owner's list proves its own record gone.
@@ -4698,8 +4699,9 @@ The merge of a release of DFXswiss/agent carries the approval of the release tex
 It opens the person's `github` record; a GitHub App's record and the operator's account are never used.
 It then asks the hub whether it may write and names the account it opened (`POST /v1/device/requests/{id}/person-act`); the hub gives one permission per request and names the act, which must be the one of the body.
 While the hub reads a pull request outside the kept repositories anew (`read_awaited`), it asks again every 2 seconds for up to 30 seconds, and then ends the act `act_stale` ([ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)).
-A draft the hub names to mark ready must be the `node_id` the person signed; another one ends the act `act_invalid` before any write.
-Then it writes the act within 60 seconds, a merge with the head pinned and a draft marked ready first, with no read before or after it (E-93); it merges only when GitHub's answer to the Ready names the pull request of the act, and ends `act_unclear` otherwise.
+A draft the hub names to mark ready must be the `node_id` of the body, which only a merge and `ready` carry, and GitHub's answer must name the pull request of the act before it is merged.
+GitHub pins the head of a merge and an approval only: `ready`, `close` and `reopen` take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
+Then it writes the act within 60 seconds, a merge with the head pinned and a draft marked ready first, with no read before or after it (E-93).
 A lost answer is never followed by a second write.
 It answers `done` with the outcome, which it also posts beside the sealed response: `done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid` or `act_unclear`.
 

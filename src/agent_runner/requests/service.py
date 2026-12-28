@@ -124,7 +124,7 @@ SLOTS: dict[str, str | tuple[str, ...]] = {
     "process.profile": ("vm", "target"),
     "terminal.attach": "window",
     "github.release_review": "text",
-    "github.person_act": ("act", "repo", "number", "run_id", "workflow"),
+    "github.person_act": ("act", "repo", "number", "run_id", "workflow", "branch"),
 }
 """The body field (or fields) that name the slot of a root of the kind (module docstring point 3); a
 `process.profile` takes the process it profiles, so captures of different targets run side by side (ADR-465); a

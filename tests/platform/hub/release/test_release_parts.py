@@ -242,7 +242,7 @@ def test_a_closed_release_names_no_check_and_still_what_it_brought(checkpoints: 
     filled(checkpoints)
     release_pull(checkpoints, state="closed")
     right = {"account_id": None, "role": None, "read_at": None, "reason": "account_unknown"}
-    own = {"act": "rollout", "refusal": "not_merged", "conditions": [], "right": right, "node_id": None}
+    own: dict[str, Any] = {"act": "rollout", "refusal": "not_merged", "conditions": [], "right": right, "node_id": None}
     confirmed: dict[str, Any] = {
         "checks_state": "unread",
         "open": [],
@@ -252,7 +252,7 @@ def test_a_closed_release_names_no_check_and_still_what_it_brought(checkpoints: 
     }
     short = read(checkpoints, limit="10")
     # closed without a merge: nothing the asking person could give, neither the merge nor its rollout
-    confirmed["own"] = own | {"right": short["own"]["right"]}
+    confirmed["own"] = {**own, "right": short["own"]["right"]}
     assert {name: short[name] for name in CONFIRMED} == confirmed
     assert [short["checks"], *(short[name] for name in COUNTS)] == [[], 0, 0, 0]
     assert (len(short["pulls"]), short["pulls_total"], short["migrations_total"]) == (10, 1200, 14)

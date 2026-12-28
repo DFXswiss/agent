@@ -1,6 +1,6 @@
 // The confirmation of one act of a person on GitHub (ADR-3726): the target with its head, every condition the person
 // passes over, for a merge its method, and one button that says "despite open conditions". The click is the explicit,
-// recorded act, as GitHub asks an administrator for one. When more is open than the list showed (`conditions_changed`),
+// recorded act, as GitHub asks an administrator for one. What GitHub does not promise is said before it (`limitOf`). When more is open than the list showed (`conditions_changed`),
 // the dialog shows the present list and asks again; nothing is passed over unseen.
 import { useState } from 'react';
 import { mergeErrorReason } from '../../core/merges/api';
@@ -42,6 +42,13 @@ export interface Asked {
   readonly method?: Method | null;
 }
 
+/** What GitHub does not promise of the act: it pins the head of a merge and an approval only, and a draft stays ready
+ *  when its merge is refused. */
+const limitOf = (act: string, conditions: readonly string[]): 'draft' | 'head' | null => {
+  if (act === 'merge') return conditions.includes('draft') ? 'draft' : null;
+  return ['ready', 'close', 'reopen'].includes(act) ? 'head' : null;
+};
+
 export function ActDialog({
   org,
   asked,
@@ -63,6 +70,7 @@ export function ActDialog({
   const [methods, setMethods] = useState(asked.methods ?? METHODS);
   const [method, setMethod] = useState<Method>(asked.method ?? usual);
   const [made, setMade] = useState<PersonAct | null>(null);
+  const limit = limitOf(order.act, conditions);
   const run = async () => {
     try {
       const wanted = order.act === 'merge' ? { ...order, method } : order;
@@ -113,6 +121,11 @@ export function ActDialog({
             ))}
           </select>
         </label>
+      )}
+      {limit !== null && (
+        <p className="m-0 text-sm text-gray-700" data-testid="acts.dialog.limit">
+          {t(`acts.limit.${limit}`)}
+        </p>
       )}
       <p className="m-0 text-sm text-gray-700" data-testid="acts.dialog.logged">
         {t(conditions.length > 0 ? 'acts.logged' : 'acts.named')}

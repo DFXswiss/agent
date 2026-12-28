@@ -1886,8 +1886,8 @@ same count, and equal devices take turns.
 ```sh
 agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key
-printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the second agent program's key
-printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # its subscription login's token; --email <address> when the token names none
+printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the OpenAI key
+printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # the token of your ChatGPT login; --email <address> when the token names none
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
@@ -1901,9 +1901,9 @@ agent-platform claude watch [--interval 300]                     # sync in a loo
 agent-platform claude service remove                             # stop the background sync
 agent-platform claude login --email me@example.com               # Claude login through a device; then
 printf '%s' "<code>" | agent-platform subscriptions login --request <request_id> --code
-agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
+agent-platform program login           # your ChatGPT subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
-agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
+agent-platform program login --org <org_id>  # admins: the organization's ChatGPT subscription, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally
 agent-platform subscriptions login --request <request_id> --wait 120  # follows a login of either until it is done; one of
@@ -2859,6 +2859,10 @@ makes the checks right after the answer, so list again to see whether one of the
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+More than 200 of them move in several jobs one after another: `transfers` names every job, and `--job` and
+`--back --job` take one each.
+When one of them stops, `transfer_id` names it and `transfers` the ones before it: go on with `--job`, then run the same
+command again for the rest.
 It compares each of them, for both agent programs, with the organization's subscriptions and with each other before it
 starts: one of an account that is there already stays yours (`same_account_as`), and so does one whose renewal is due
 (`renewal_due`, move it after `retry_after`); the others move.
@@ -2867,7 +2871,7 @@ The dry run names this in each entry, and the answer lists in `left_out` what st
 either agent program, and `--back --id <subscription>` brings one back that you moved there, also from the web.
 One of an account the organization already holds is refused before anything moves (`same_account`; the dry run names the
 organization's in `same_account_as`), for both agent programs and with `--program` too.
-`subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
+`subscriptions transfer --org <org> --program` moves your own ChatGPT subscription login to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
 (`renewal_due_job`: go on with `--job <transfer_id>`), and `--back --job` brings it back to you.

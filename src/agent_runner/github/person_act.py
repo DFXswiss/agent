@@ -8,7 +8,7 @@ anything (`central.role.current`), with no outcome.
 The body (`contracts/requests/github.person_act.request.json`) names the act with its head pinned. The executor trusts
 neither the hub nor the body alone and writes only when every check holds, in this order:
 
-1. the request was signed by the person's own identity, never by an agent or a session (`Flow.person`);
+1. the request was signed by the person's own identity, never by an agent or a session (`Flow.person`).
    What an agent of the person asked for the person confirmed in their browser, which sealed and signed this request
    (`agent_hub.stepconfirm.gate.ACT`), so this check knows no exception for an agent;
 2. the body has the form of its act (`_formed`), a re-run of the failed jobs alone with `failed_only`; the merge

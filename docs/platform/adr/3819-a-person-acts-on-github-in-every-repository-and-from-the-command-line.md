@@ -32,7 +32,7 @@ Rule E-102 names no list of repositories and no kind of client, so the three go.
 4. The row belongs to the person who named it: nobody else sees it, and no act of another person is judged from it.
 5. The act pins base and head from that read, and GitHub judges the write.
    No condition of the platform exists there but the organization's merge freeze.
-   What GitHub's own rules hold is a warning; the hub asks for no role `admin` there, because GitHub alone knows who passes its rules.
+   What GitHub's own rules hold is a warning, as in a kept repository: GitHub alone knows who passes them.
    When GitHub said no word on its rules, as for every draft, that is a warning too (`github_unread`).
 6. Nothing is written on a pull request into `main`, `master` or `staging` of such a repository (`release_base`).
    The hub cannot tell what a release of that repository needs; the text names the way that works, github.com.
@@ -75,10 +75,9 @@ While the methods are not known, for example with a merge queue, GitHub judges t
 
 ### The one draft
 
-A merge and Ready name the pull request's node ID, which is what GitHub takes to mark a draft ready.
-The person signs it with the act (`node_id` in the sealed body), and the executor refuses another one or an additional one before any write (`act_invalid`).
-After the Ready of a merge the executor merges only when GitHub's answer names exactly the pull request of the act.
-An agent names the node ID with its request; the hub refuses another one than its own (`node_mismatch`), and the confirmation shows it.
+The person signs the node ID of the draft with a merge and with Ready, and the executor marks no other one ready (ADR-3726).
+In a repository the hub does not keep it comes from the stored read, never from a request to GitHub at the write.
+An agent names it with its request; the hub refuses another one than its own (`node_mismatch`), and the confirmation shows it.
 
 ### Re-runs
 
@@ -126,10 +125,9 @@ There is no feature switch.
 | A session posing as a local agent | the pairing at the hub refuses it, and it cannot sign for the person |
 | An agent that asks for the wrong act | the person sees the whole act and the agent before confirming |
 
-Four limits stay:
+Three limits stay beside those of ADR-3726:
 
 - The base can move within the time named under "The base and the head at the write".
-- GitHub pins the head of a merge and of an approval only: Ready, a close and a reopening take the pull request as it stands then.
 - An agent paired before [ADR-082](082-agent-own-identity.md) may still hold a copy of the person's identity key, and with it could sign as the person, as it could before this decision.
 - In a kept repository a person who names an account that is not theirs sees that account's role, as since ADR-3726.
   It gives no right: the executor names the real account before every write.
@@ -142,8 +140,7 @@ The names of the repository, base and head of such a pull request are stored in 
   The order reserves these bases; github.com stays the way for them.
 - The one read of the central executor for the proof is a check of a credential, as `credential.check` makes for every other kind, and no read of a repository (rule E-93).
 - The migration comes before the hub, the hub before the central executor.
-  Until the central executor is updated it answers the proof `failed`, so no repository outside the kept ones opens, and it refuses an act whose body names a node ID.
-  An act ordered by an older browser within the 15 minutes before the update of the executor may end `act_invalid`; nothing was written then, and the person orders it again.
+  Until the central executor is updated it answers the proof `failed`, so no repository outside the kept ones opens, and it refuses a re-run of the failed jobs alone (`act_invalid`, nothing written).
 
 ## Alternatives
 

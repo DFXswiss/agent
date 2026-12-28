@@ -42,6 +42,8 @@
   "open": "Not met ({count})",
   "logged": "GitHub writes this in your name. The conditions above are logged with your name and the time.",
   "named": "GitHub writes this in your name.",
+  "limit.draft": "The draft is marked as ready first. It stays ready if GitHub then refuses the merge.",
+  "limit.head": "GitHub ties this to no commit: it holds for the pull request as it stands then, also after a new push.",
   "method": "Merge method",
   "method.merge": "Merge commit",
   "method.squash": "Squash and merge",

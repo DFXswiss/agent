@@ -21,6 +21,6 @@ Spec: `docs/platform/spec/13-work-vm.md` section 12.2d, `docs/platform/spec/03-a
   The limits are those of before.
 - **Deploy order: the hub first, then the runners.**
   A hub of before refuses `stopped` with 400: the disk stays on the target until the lease ran out and the placement is listed no more.
-  The switch `work_vm_anywhere` goes on only after both run everywhere.
+  The switch `work_vm_anywhere` waits for no runner: the hub keeps out every device whose runner is below version 141 or unknown ([ML-18-END-DECIDED-AT-HUB.md](ML-18-END-DECIDED-AT-HUB.md)).
 - **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-3629.json`, kind `rule`): there is no new order to a runner.
 - No table, migration or column changes.

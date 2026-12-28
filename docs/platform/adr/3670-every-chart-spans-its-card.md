@@ -96,7 +96,8 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
 - A chart on a phone takes about 100 px more height than the small drawing did.
   The landing pages that show a chart open at load were checked against the calm-page rule C2 of [ADR-796](796-calm-pages.md).
   The pages Pull Requests, the subscriptions and the organization start page are accepted exceptions of C2 already.
-  The platform overview `/platform/fleet` has none; its compact cards keep it within C2, measured below.
+  The platform overview `/platform/fleet` had none; its compact cards keep it within C2 on the phone, measured below.
+  Since its two charts stand one below the other on the desktop as well (ADR-3757), it is an accepted exception of C2 on the desktop by ADR-3757 point 9, and so is the cost overview `/o/:org/costs`.
 - The charts of the subscriptions page lose their switch and look as before.
 - A chart below 861 px needs no chart library and still loads none: the axis computation `xRange` moved to `web/src/ui/charts/range.ts`, out of the lazily loaded uPlot chunk.
 - The rows of the figures of ADR-3035 for the phone were taken with the small drawings; this ADR measures the new ones.
@@ -123,5 +124,8 @@ The document height (`scrollHeight`) of `/platform/fleet` at 390 × 844 px on th
 
 - Point 2: "the content width of its card or container" counts only where that card or container itself fills the full width up to the page's content column (ADR-3757 point 3); a card at half the width, a column of a grid or a cell of a table is no such container.
 - Point 10: from 861 px too, a chart that a row of a table opens takes a row of its own across every column of the table; a chart in a cell beside other cells, with or without the least width of 18 rem (`inCell`), is a placement ADR-3757 point 6 forbids.
+- Point 12: `web/e2e/devices/ci-timeline.spec.ts` no longer checks the cell "Log" on a line of its own at 735 px.
+  It opens the timeline in the row below the check's row, one cell over every column, and checks at 861 and 1280 px (uPlot) and at 735 px (the card table) that the row spans the table and each of its three charts the row, in English and German, without sideways scrolling.
+  A narrowing step from 1280 to 861 px with the timeline open then checks that each chart follows its row and the page does not scroll sideways (#3758).
 - The heights of points 2, 3 and 8 stay as they are.
 - The implementation pull request of ADR-3757 (#3758) brings the mechanical check for that rule and names it.

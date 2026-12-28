@@ -71,6 +71,9 @@ const PASSING: readonly string[] = [
   UNDELIVERED,
 ];
 
+/** How often the offer is read again while the hub does not know the person's right on GitHub yet. */
+export const RIGHT_MS = 15_000;
+
 /** The release pull request `staging` -> `main` as the hub's reader names it, with whether it is open; undefined until
  *  known, null for any other pull request and on failure, which `code` names. */
 export function useReleasePull(
@@ -106,7 +109,8 @@ export function useReleasePull(
 
 /** Whether the person may use the release action of the workgroup: with a live merge grant of the platform (`granted`),
  *  or, where the page asks for it (`own`), because the hub offers them their own act (ADR-3726), also once it was taken.
- *  Null while unknown; a failed read says no, with its code. */
+ *  Null while unknown; a failed read says no, with its code. While the hub has not read the person's right on GitHub,
+ *  the offer is read again every `RIGHT_MS`. */
 export function useReleaseRight(
   wg: string,
   number: number,
@@ -120,6 +124,7 @@ export function useReleaseRight(
   const [found, setFound] = useState<{
     readonly held: boolean;
     readonly code: string | null;
+    readonly waits?: boolean;
     readonly unproven?: boolean;
   } | null>(null);
   const [round, setRound] = useState(0);
@@ -129,15 +134,25 @@ export function useReleaseRight(
     loadOverview(app.tasks, wg, number, 1).then(
       (overview) => {
         const refusal = overview.own === null ? 'none' : overview.own.refusal;
+        const waits = refusal === 'right_unread' || refusal === 'account_unknown';
         const unproven = refusal === 'account_unconfirmed';
-        if (live) setFound({ held: refusal === null || refusal === 'request_ordered', code: null, unproven });
+        if (live) setFound({ held: refusal === null || refusal === 'request_ordered', code: null, waits, unproven });
       },
-      (error: unknown) => live && setFound({ held: false, code: requestErrorCode(error) }),
+      (error: unknown) => {
+        // a failed read ends no wait: the next one may answer
+        if (live) setFound((before) => ({ held: false, code: requestErrorCode(error), waits: before?.waits === true }));
+      },
     );
     return () => {
       live = false;
     };
   }, [app, wg, number, asks, round]);
+  const waits = asks && found?.waits === true;
+  useEffect(() => {
+    if (!waits) return undefined;
+    const timer = setInterval(() => setRound((before) => before + 1), RIGHT_MS);
+    return () => clearInterval(timer);
+  }, [waits]);
   const { reload: again } = grant;
   const reload = useCallback(() => {
     setFound(null);

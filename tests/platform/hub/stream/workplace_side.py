@@ -29,9 +29,11 @@ from agent_runner import sealfile, taskkeys
 from agent_runner.central import operations
 from agent_runner.contexts import env as contexts_env
 from agent_runner.contexts import offload
+from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.keys import ed25519_private, x25519_private
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.orgs import book as org_book
 from agent_runner.runplace.source import Keys
 from agent_runner.runplace.stream import channel_for
 from agent_runner.sessions import service as sessions_service
@@ -40,6 +42,7 @@ from agent_runner.store.pool import open_pool
 from agent_runner.sync import runtime, ws
 from agent_runner.sync.http import HubClient
 from agent_runner.vaultuse import ssh
+from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.vm import capacity as vm_capacity
 from agent_runner.workvm import hints, jobs, reconcile, remote, service
 from agent_runner.workvm.browser import Browsers
@@ -57,6 +60,7 @@ from tests.platform.runner.workvm.test_ssh_jobs import make_key
 
 STORAGE_KEY = bytes(range(32))
 PAUSE = 0.05
+VALUE = "the-value-of-the-item"
 RELAY = """
 import struct, sys
 said, heard = sys.stdout.buffer, sys.stdin.buffer
@@ -127,11 +131,19 @@ async def _main(spec: dict[str, Any], home: Path, pipe: Any) -> None:
     async def guest_for(_env: Any, _local: Any) -> Any:
         return machine.guest()
 
+    opened: list[str] = []
+
     async def open_keys(_context: Any, _session: str, items: list[str]) -> list[ssh.Key]:
+        opened.extend(items)
         return [make_key(item) for item in items]
 
+    async def place(_context: Any, _session: str, entries: Sequence[Any], _tool: str) -> list[vault_vm.Placed]:
+        opened.extend(entry["item"] for entry in entries)
+        return [vault_vm.Placed(entry["name"], entry.get("as", "env"), VALUE) for entry in entries]
+
     snapshot.guest_for = cast(Any, guest_for)
-    ssh.open_keys = cast(Any, open_keys)  # opening a vault item has its own suite (`runner/vaultuse/test_ssh.py`)
+    # opening a vault item has its own suites (`runner/vaultuse/test_ssh.py`, `test_vm.py`)
+    ssh.open_keys, vault_vm.place = cast(Any, open_keys), cast(Any, place)
     db = await open_pool(machine.dsn)
     try:
         async with db.connection() as conn:
@@ -156,6 +168,7 @@ async def _main(spec: dict[str, Any], home: Path, pipe: Any) -> None:
         context = _daemon(spec, home, machine, socket, hub, lambda: wall[0])
         channel = channel_for(context)
         orders = Orders(machine, wall, context, home / "relay.answer")
+        orders.opened = opened
         vms = _workvms(context, orders, db)
         await vms.reconcile()
         deadline = time.monotonic() + 30
@@ -210,7 +223,18 @@ def _daemon(  # noqa: PLR0917 - what a daemon has of its own
     # this process is this one device, so what a daemon builds from its home is set for the whole process
     sessions_service.service_for = cast(Any, lambda _context: SimpleNamespace(env=env))
     contexts_env.contexts_for = cast(Any, lambda _context: SimpleNamespace(hub=hub))
-    operations.device_keys = cast(Any, lambda _context: peers.get)
+    # the peers stand in the platform log, or, for own devices, only in the organization's membership log
+    certified: dict[str, Keys] = {} if spec["own"] else peers
+    operations.device_keys = cast(Any, lambda _context: certified.get)
+    if spec["own"]:
+        members = {
+            device: SimpleNamespace(
+                kind="device", platform_seq=None, kem=b64u_encode(keys_.kem), sig=b64u_encode(keys_.sig)
+            )
+            for device, keys_ in peers.items()
+        }
+        log = SimpleNamespace(state=SimpleNamespace(member=members.get))
+        org_book.book_for = cast(Any, lambda _context: SimpleNamespace(device_id=spec["device"], log=lambda _org: log))
     return context
 
 
@@ -268,6 +292,8 @@ class Orders:
     vms: WorkVms
     placed: PlacedSource
     browsers: Browsers
+    opened: list[str]
+    """The vault items this device opened."""
 
     def __init__(self, machine: Machine, wall: list[float], context: Any, relayed: Path) -> None:
         self.machine, self.wall, self.relayed = machine, wall, relayed
@@ -373,6 +399,8 @@ class Orders:
             "machine": {name: (state, machine.slot_of.get(name, 0)) for name, state in machine.instances.items()},
             "clones": sum(operation == "clone" for operation, _slot in machine.calls),
             "started": [job["command"] for job in machine.started],
+            "values": [entry["value"] for job in machine.started for entry in job.get("vault", ())],
+            "opened": self.opened,
             "applied": [data for _root, data in machine.helper.applied],
             "imports": [(directory, data) for directory, data, _replace in machine.imports],
             "browsed": len(machine.browser.requests),

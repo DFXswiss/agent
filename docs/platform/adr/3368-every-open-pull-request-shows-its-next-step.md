@@ -28,7 +28,12 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
    Where the hub does not lead the workgroup ([ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md)), the coordinator does not tell the pull requests of a task apart: a delivered review or fix job waits for all work of the task, and the field shows the same (amended on 2026-12-28, DFXswiss/agent#3748).
    A review that runs already holds the first review job; the field then names that subagent and never an operation (`machine._review_running`, amended on that day, DFXswiss/agent#3769).
    The first job of Review 2 can be held in the step of Review 1, so the kept state names the held run (`held_run` in the JSON of `hub.task_mode.driver_state`, a number, written only while it is held; no table and no column changes).
-   Once that review ended, other work on the pull request is shown as work, without the review's end, until the coordinator's next pass; while a red check runs again, running work is shown with the end of the wait for that re-run, which is null for the hub's own re-run (both amended on that day after Review 2 of DFXswiss/agent#3769 and #3788).
+   Once that review ended, other work on the pull request is shown as work, without the review's end, until the coordinator's next pass (amended on that day after Review 2 of DFXswiss/agent#3769).
+   While the machine waits for the re-run of a red check, running work is shown with the end of that wait (amended on that day after Review 2 of DFXswiss/agent#3769 and #3788).
+   Where the end of a wait depends on facts the kept state does not hold, the machine names the end itself and the field shows it: `wait_until` in the JSON of `hub.task_mode.driver_state`, a time in UTC, written only for such a wait and cleared with it; no table and no column changes (amended on that day, DFXswiss/agent#3799).
+   It decides nothing.
+   Before, the field worked every end out from the reason and the step, and reviews kept finding waits for which that was wrong.
+   A state stored before that change has no `wait_until` until the coordinator's next pass; until then the field works the end out as before.
 3. The first that holds is shown:
    1. the hub's merge runs or is queued;
    2. only the owner's merge is missing;

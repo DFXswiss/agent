@@ -10,6 +10,7 @@ only writer of the workgroup, as a release into the VMs of a task needs it (ADR-
 
 from __future__ import annotations
 
+import uuid
 from datetime import timedelta
 from typing import Any
 
@@ -79,10 +80,10 @@ def working(scene: Moves, *away: Actor) -> tuple[str, str]:
     return task, session
 
 
-def ask(scene: Moves, session: str, op: str, items: list[str] | None, ticket: int = 1, **options: Any) -> Any:
-    body = run(session, op, ticket)
+def ask(scene: Moves, session: str, op: str, items: list[str] | None, ticket: int = 1, *, action: str = "poll") -> Any:
+    body = run(session, op, ticket, action=action)
     body = body if items is None else {**body, "vault": items}
-    return scene.fleet.client(scene.short).post(PATH, json=body, **options)
+    return scene.fleet.client(scene.short).post(PATH, json=body)
 
 
 def report(scene: Moves, device: Actor, answer: Json, event: str, **extra: Any) -> Json:
@@ -195,10 +196,44 @@ def test_a_replaced_attempt_opens_nothing_and_the_next_one_does(scene: Moves) ->
     assert use(scene, third, item, session)[0] == 200
 
 
-@pytest.mark.parametrize("ending", ["lease", "operation", "device", "kind"])
+def uses(scene: Moves) -> int:
+    """How many uses of an item the hub audited."""
+    ((count,),) = scene.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'vault.use'")
+    return int(count)
+
+
+def belongs_to_another_organization(scene: Moves, device: Actor) -> None:
+    """The device's owner is another organization, a member of which it is, so its key still signs it in
+    (`agent_hub.device.keys.RESOLVE`); it stays assigned to the scene's workgroup."""
+    other = scene.desk.scene.world.public_org()
+    scene.desk.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " VALUES (%s, %s, 'device', 'device', 0)",
+        other.id,
+        device.id,
+    )
+    scene.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", other.id, device.id)
+
+
+def unassigned(scene: Moves, device: Actor) -> None:
+    """The admin takes the device, whose only workgroup it is, out of the workgroup: an entry of the signed log, from
+    which the hub reads a device's workgroups, and new keys for those who stay."""
+    found = scene.desk.scene
+    draft, admin = found.draft, found.admin
+    draft.add("device_unassign", admin, device=device.id, wg=found.wg)
+    wraps: list[Json] = []
+    for scope, scope_id in (("wg", found.wg), ("org", found.org)):
+        draft.add("rotate", admin, scope=scope, scope_id=scope_id, epoch=2)
+        wraps += draft.wraps(admin, scope, scope_id, 2, [admin, found.writer, found.reader, scene.short])
+    response = draft.post(admin, wraps)
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("ending", ["lease", "operation", "device", "kind", "owner", "assignment"])
 def test_an_attempt_that_holds_no_longer_opens_nothing(scene: Moves, ending: str) -> None:
-    """Its lease ran out, its operation ended, its device is active no more, or it is no own device of the
-    organization (rule E-62): refused at once, before anything settled the attempt's row."""
+    """Its lease ran out, its operation ended, its device is active no more, is no own device (rule E-62) or one of
+    another organization, or is assigned to the workgroup no more: refused at once, before anything settled the
+    attempt's row, and no use is audited."""
     task, session = working(scene)
     item, _ = item_of(scene, task)
     op = operation(scene, session)
@@ -211,9 +246,16 @@ def test_an_attempt_that_holds_no_longer_opens_nothing(scene: Moves, ending: str
         scene.desk.execute("UPDATE hub.operation SET state = 'failed' WHERE id = %s", op)
     elif ending == "device":
         scene.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", scene.room.id)
-    else:
+    elif ending == "kind":
         scene.desk.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", scene.room.id)
+    elif ending == "owner":
+        belongs_to_another_organization(scene, scene.room)
+    else:
+        unassigned(scene, scene.room)
+    audited = uses(scene)
+    assert audited >= 1
     assert use(scene, scene.room, item, session)[0] in ((401, 403) if ending == "device" else (403,))
+    assert uses(scene) == audited
     assert scene.desk.rows("SELECT state FROM hub.run_placement") == [("running",)]
 
 
@@ -263,6 +305,52 @@ def test_a_ticket_of_a_runner_that_named_no_items_goes_on_and_gets_none(scene: M
     assert use(scene, scene.room, item, session) == FORBIDDEN
     # another ticket of the operation brings none either
     assert ask(scene, session, op, [item], ticket=2).status_code == 409
+
+
+@pytest.mark.parametrize("names", ["the same", "none"])
+def test_a_close_with_other_items_ends_nothing_and_a_rightful_one_ends_the_run(scene: Moves, names: str) -> None:
+    """A runner that gives a run up after its restart names no items (`agent_runner.runplace.source.start_of`)."""
+    _, session = working(scene)
+    items = sorted(new_id() for _ in range(2))
+    op = operation(scene, session)
+    starts(scene, scene.room, ask(scene, session, op, items).json())
+    rows = "SELECT state, reason FROM hub.run_placement"
+    for others in (items[:1], [*items, new_id()], [new_id()]):
+        assert ask(scene, session, op, others, action="close").status_code == 409
+    assert scene.desk.rows(rows) == [("running", None)]
+    answer = ask(scene, session, op, items[::-1] if names == "the same" else None, action="close")
+    assert (answer.status_code, answer.json()) == (200, {"state": "closed"})
+    assert scene.desk.rows(rows) == [("cancelled", "operation_ended")]
+
+
+def test_a_close_that_names_items_ends_a_ticket_that_has_none(scene: Moves) -> None:
+    """The runner was updated while its run was placed."""
+    _, session = working(scene)
+    op = operation(scene, session)
+    starts(scene, scene.room, ask(scene, session, op, None).json())
+    assert ask(scene, session, op, [new_id()], action="close").json() == {"state": "closed"}
+    assert scene.desk.rows("SELECT state FROM hub.run_placement") == [("cancelled",)]
+
+
+def spelled(form: str) -> str:
+    """An ID that names an item to `uuid.UUID` and is not the contract's lower-case UUIDv7."""
+    one = new_id()
+    if form == "version 4":
+        return str(uuid.uuid4())
+    if form == "upper case":
+        return "A" + one[1:].upper()  # at least one letter
+    return {"no dashes": one.replace("-", ""), "braces": f"{{{one}}}", "urn": f"urn:uuid:{one}"}[form]
+
+
+@pytest.mark.parametrize("action", ["poll", "close"])
+@pytest.mark.parametrize("form", ["version 4", "upper case", "no dashes", "braces", "urn"])
+def test_an_item_that_is_no_lower_case_uuidv7_is_invalid_and_opens_no_ticket(
+    scene: Moves, form: str, action: str
+) -> None:
+    _, session = working(scene)
+    body = {**run(session, operation(scene, session), action=action), "vault": [new_id(), spelled(form)]}
+    assert scene.fleet.client(scene.short).post(PATH, json=body, **UNCHECKED).status_code == 400
+    assert scene.desk.rows("SELECT 1 FROM hub.work_start WHERE kind = 'run'") == []
 
 
 @pytest.mark.parametrize("form", ["empty", "twice", "many", "null", "text"])

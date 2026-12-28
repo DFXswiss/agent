@@ -45,8 +45,8 @@
 - `review2_task_models` (ADR-1882 second amendment of 2026-12-23): per task of the device's sessions none of whose
   accesses can start a preferred Review 2 model in effect, `{preferred: model}` - the base's model the hub decided for
   the task's pull requests (`agent_hub.agents.review2_fallback.task_models`), which `github.get_pull_request` names;
-  read with `review2_fallbacks` in one statement (`review2_fallback.of_tasks_and_models`), so the request runs no
-  statement more for it (ADR-1191).
+  read with `review2_fallbacks` in one statement (`review2_fallback.of_tasks_and_models`), so the request runs a
+  statement more only for tasks without a primary and an own record (`review2_fallback._unstartable`, ADR-1191).
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the

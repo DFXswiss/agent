@@ -4137,7 +4137,9 @@ Until the setting names a task no run can start, and the page says so.
   `release.reviews.task`, `release.reviews.report`, `release.reviews.start` (`data-step`), `release.reviews.failed` (`data-code`, `data-reason`).
 - The person's own act ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)): the page offers what the hub says the person's GitHub account may do on this pull request (`GET /v1/orgs/{org}/person-acts`): merge, mark ready, approve, close, reopen, re-run a run or start a workflow.
   It names every open condition of the platform and of GitHub as the hub lists them, and the person confirms them all before the act is sent; a lock names its reason and offers nothing.
+  Before the confirmation it says what GitHub does not promise: Ready, a close and a reopening are tied to no commit, and a draft stays ready when GitHub refuses its merge.
   After `conditions_changed` the page shows the new list, and nothing was sent to GitHub.
+  Each time it is opened it names the person's connected account to the hub again.
   For a pull request the organization does not keep, the page names it to the hub (`POST /v1/orgs/{org}/person-pulls`) and reads the stored state every 3 seconds while the hub's read is due (`outside`).
   It says in one quiet line that the read is awaited, that GitHub did not answer or that GitHub does not show the pull request (`acts.outside`, `data-state`); a person with several organizations sees the last one for none of them.
   While GitHub has not named the person's account to the hub, the page has the central executor ask for it once per visit (`credential.check` of the kind `github`, ADR-3819).
@@ -4148,6 +4150,7 @@ Until the setting names a task no run can start, and the page says so.
   In the settings section "Confirmations" an act an agent asks for shows whole, with the pull request's ID at GitHub (`confirmations.act`), and confirming it seals and signs exactly that act.
   The request is sealed to the central executor in the browser; while none is online, nothing is sent and the page says so.
   The page shows the outcome and, after a lost answer, that the hub's facts will show what came of it.
+  The outcome is the central executor's report of GitHub's answer.
   On the page of the release the same act goes beside the approval with the passkey, before the merge or after one made on GitHub (ADR-1821 section 16).
 - A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.
 - Readable workgroups without any key of the browser yet are counted in one line ("still being unlocked") and not searched.
@@ -4654,9 +4657,9 @@ all still shown, in these places:
   The second shows the work the platform carried per step in CPU core hours (`core_hours`).
   On the wide screens both plots are 80 px high with their time axis (`OVERVIEW_HEIGHT`, the shared chart's `height`), lower than a chart of the monitoring page, in compact cards (the chart's `compact`) without a legend (`legend` false): each has one line, whose name repeats its title, and the tooltip and the data table still name it.
   Below 861 px each compact card draws its chart across its content width, 64 px high, with its value range and its newest value in one row above the drawing and its time range below it (§12.1, ADR-3670).
-  These charts and the five rows of the devices (below) keep the landing page with the charts open and drawn within C2 (§12.3c), measured in the volume gate with the app shell and a day of the hub's fleet steps; ADR-3035 names the figures.
+  These charts and the five rows of the devices (below) kept the landing page with the charts open and drawn within C2 (§12.3c) while the charts stood side by side, measured in the volume gate with the app shell and a day of the hub's fleet steps; ADR-3035 names the figures.
   Without the charts, develop at `32c791ac` was already 1 390 px high on the desktop with ten rows, over the 1 385 px of C2.
-  The figures of C2 with the charts were measured with the two charts side by side on the desktop; #3758, which sets them one below the other (ADR-3757), measures the page again.
+  One below the other (ADR-3757) the second chart's card adds 162 px on the desktop, about 1 502 px, so the page is an accepted exception of C2 (`C2_ACCEPTED`, ADR-3757 point 9); the phone height is unchanged.
   A step without a value, and a step the hub has not computed yet (`computed: false`), is a gap of its line, never a zero.
   A range without any value reads "No data", a failed read is a sentence with its reason, and the charts load only while the disclosure is open.
   **The rows**: each row shows, in this order, the device's own name, its one state, its load, the last contact, its active work, the number of its VMs and the row menu with "Copy ID".
@@ -5817,7 +5820,12 @@ task by its number and, where the caller reads it, its title.
   top to bottom: 1 over the whole width, then 4 and 5 side by side where there is room, then 2 and 3.
   Where the course and the models stand as cards of their own (`CostsScreen.tsx`), they stand above 4 and 5, and the models card shows the first three rows like 4 and 5 (`OVERVIEW_ROWS`).
   The course card, which holds the charts, fills the full width at every width and the models card stands below it, never beside it ([ADR-3757](../adr/3757-every-chart-fills-the-full-width.md)).
-  Before that rule the two cards stood side by side from `lg`, because stacked in the full width the volume gate had measured 2 160 px on the desktop, over C2; ADR-3757 point 9 decides how the page keeps C2 or names its exception.
+  Before that rule the two cards stood side by side from `lg`, because stacked in the full width the volume gate had measured 2 160 px on the desktop, over C2.
+  With the models below the course the overview is about 1 584 px high on the desktop (1 302 px before, both in the measuring rig of #3758), so it is an accepted exception of C2 on the desktop by ADR-3757 point 9 (`C2_ACCEPTED` of `web/e2e/volume/calm.ts`); on the phone it keeps C2.
+  Closing the course card by default is the one means that would keep C2; fewer rows do not reach it, since even one row per list instead of the three of `OVERVIEW_ROWS` would save about 170 px.
+  That means is not taken: the course is the page's only chart, open as the chart card of the prototype's page "Costs" (the DFX Work design, §12.3a), and ADR-3757 point 9 puts the rule before C2.
+  No owner's decision beyond the prototype names the open course card; a decision to close it would let the page keep C2 and end this exception.
+  The exception holds on the desktop only: the volume gate still checks the phone limit of 2 532 px for this page and for `/platform/fleet` (`C2_ACCEPTED` with `only: 'desktop'`).
   The parts:
   1. Two headline figures side by side, never added: "Real costs (charged)" and "Computed costs (equivalent at market
      prices)", each with an (i) that opens the shared `Explain` sheet (`web/src/ui/responsive/Explain`, not
@@ -5846,8 +5854,8 @@ task by its number and, where the caller reads it, its title.
      `formatCompact` value axis, the hub's buckets as the time axis; `HoursChart` of `web/src/ui/subscriptions/` is the
      model, ADR-103, ADR-896); the period is the page's switch above.
   4. "By person": the first three of the hub's `by_person` (`OVERVIEW_ROWS`; the hub sends at most 10; three keep the
-     overview within the calm page height, criterion C2 of §12.3c - with five the volume gate measured 2 882 px on the
-     phone, over its 2 532), each with name, the number of tasks, real and computed amount and the
+     overview within the calm page height on the phone, criterion C2 of §12.3c - with five the volume gate measured 2 882 px on the
+     phone, over its 2 532; on the desktop the page is an accepted exception of C2 by ADR-3757 point 9, above), each with name, the number of tasks, real and computed amount and the
      hub's share of the computed costs (`computed_share`) as a `UsageBar`; the name opens the person's page.
      "Show all
      {n}" (n = the hub's `totals.people`) leads to `/o/:org/costs/people` (`FullListPage`).
@@ -6251,8 +6259,7 @@ The long-task monitor
   A screen reader hears the drawing's name once: the names with their values, the value range and the time range; the visible rows are hidden from it.
   The line chart `LineChart` has one form at every width (§12.3a "Charts"): it spans the content width of its card body less the card's inset of 16 px left and right, 220 px high and 180 px below `md`, and at least 180 px where a caller gives it a `height`, with its largest value and its unit and 0 in a gutter at its left and its first, middle and last x label below it.
   Its accessible name is its title alone, its axis texts are hidden from a screen reader, and the table of its figures in a disclosure of the same card is its accessible alternative.
-  At every width a place inside a card that is narrower than the card (a cell of a table, a column of a grid) gives the chart the width of the card: the open memory and CPU timeline of the CI checks takes a line of its own across the table (`line` of `ResponsiveTable` below 861 px, a row across every column from 861 px), so the page does not scroll sideways (C12).
-  Until the implementation of ADR-3757, from 861 px that timeline still opens in its cell with a least width of 18 rem (288 px, `inCell` of `OpenJobMemory`); that is open work of ADR-3757 point 11, never a placement the rule allows.
+  At every width a place inside a card that is narrower than the card (a cell of a table, a column of a grid) gives the chart the width of the card: the open memory and CPU timeline of the CI checks takes a row of its own across every column of the table at every width (`below` of `ResponsiveTable`), so the page does not scroll sideways (C12).
   `web/tests/ui/charts-span-their-card.test.ts` reads the text of `web/src` and fails on uPlot or a part of the shared chart imported outside `web/src/ui/charts` (also lazily and with `.tsx`) and on another chart library anywhere.
   Outside the shared charts it fails on a polyline, a polygon, `points={…}`, a `<rect>` sized from values, a `Path2D`, a 2D canvas and the commands of an SVG path built from values (the forms of ADR-3670 point 11).
   From the parsed tree of each file, with every value it may have (an expression it cannot judge so is reported),
@@ -6264,11 +6271,24 @@ The long-task monitor
   At every viewport width every chart (every use of the shared `Chart` or `LineChart`, every component that renders one, and anything else that draws a series of values) fills the full width of its content area: the content box of the page's content column, or of the innermost container it stands in that itself spans the full width up to the content column.
   Such a container is a card, a section, the panel of a disclosure, a dialog, a drawer, a popover or a row of a table across every column (ADR-3757 point 3).
   Two charts never stand side by side: their boxes never share a horizontal line of the page, and several charts stand one below the other, each in the full width.
+  For this one chart is one distinct rendered drawing: a component that renders a `Chart` or `LineChart` (such as `HoursChart`) is no second chart beside the drawing it renders, and it must still fill the full width.
   No element between a chart and the content column is a grid with more than one column at any breakpoint, CSS columns, a flex row with other content beside the chart, a table cell or column shared with other content, a fraction or percentage of the width below the full, a maximum width other than the page's own, or a width that does not stretch (ADR-3757 point 6).
-  Only horizontal spacing counts, and vertical spacing (`mt-2`, `pb-2`, `gap-y-…`) is allowed.
-  No element between a chart and the content column has a horizontal margin (such as `ml-4 sm:ml-8` of an indented row of a chat), and no plain wrapper inside a container has a horizontal padding; the own horizontal padding of a container (the card's inset, the page's padding, `pl-6` of the panel of `Disclosure`, `md:px-4` of a row of a table) is allowed.
+  Only horizontal spacing counts, and vertical spacing (`mt-2`, `pb-2`, `gap-y-…`) is allowed; the shorthands for all sides (`m-…`, `p-…`, `margin` or `padding` on all sides in a style) count for their left and right part.
+  No element between a chart and the content column has a horizontal margin (such as `ml-4 sm:ml-8` of an indented row of a chat), and no plain wrapper inside a container has a horizontal padding.
+  The own horizontal padding of a container is allowed: the card's inset (also its own `p-4`, as the card of `web/src/ui/charts/Chart.tsx`), the page's padding, `pl-6` of the panel of `Disclosure`, `md:px-4` of a row of a table.
   The chart's own header line (title, i symbol, value, range switch, switch "Preview", the control of its data table), its legend, its range rows, one row of controls shared by charts one below the other, and text above or below it stay allowed.
   The heights above stay as they are, and the rule has no exception by page, breakpoint or feature; it takes precedence over the height of C2 (§12.3c) as ADR-3757 point 9 says.
+- `web/tests/ui/charts-fill-the-full-width.test.ts` enforces that every chart fills the full width ([ADR-3757](../adr/3757-every-chart-fills-the-full-width.md), CONTRIBUTING.md "Every chart fills the full width").
+  From the parsed tree of each file of `web/src` it fails on a `<Chart>` or `<LineChart>`, or a component of the same file that renders one, that stands in an element of the same file which places it against the rule at any width, with or without a variant such as `lg:`.
+  Those places are a grid of more than one column (`grid-cols-<n>` with n > 1, a template of several tracks, `grid-cols-subgrid`, `grid-flow-col`, `auto-cols-…`, `gridTemplateColumns` in a style; a span over every column such as `col-span-full` exempts nothing) and CSS columns (`columns-…`, `columnCount` in a style).
+  They are also a row (`flex-row`, or `flex` or `inline-flex` without `flex-col`) that holds it beside a sibling, also one given as a plain expression such as `{note}`, or repeats it, a cell of a table (`<td>`, `<th>`, `role="cell"`) and a fractional width (`w-1/2`, `basis-1/3`, `w-[50%]`, a style in percent).
+  They are also an alignment that does not stretch it (`items-start` or `self-center` in a flex column or a grid, `justify-items-center` in a grid, unless its child is `w-full`) and a width that does not stretch (a maximum width other than `max-w-full` and `max-w-none`, `w-fit`, `w-min`, `w-max`, a float).
+  A width that does not stretch is also an inline box that takes the width of its content (`inline-block`, `inline-flex`, also `inline-flex flex-col`, and `inline-grid`, which with several columns is named for its columns as well) and a fixed flex basis (`basis-64`, `basis-px`, `basis-[20rem]`; `basis-full`, `basis-auto`, `basis-0` and `basis-[100%]` pass).
+  They are also a horizontal margin on any element around it (`ml-4`, `sm:ml-8`, `mx-4`, `space-x-4`, `m-4` and a style's `margin` for their left and right part, `marginLeft`), while `mx-auto` is no margin finding but centres a width below the full.
+  A row of the chat timeline whose item can show a chart (`ChatItem.charts`, the memory timeline of a run) is never indented, also a subagent's, and two charts side by side are one finding of their row.
+  A wrapper in another file, a class from a prop or a function, a width in `calc(…)` and whether a chart in a dialog or drawer fills the dialog's content width are for the review.
+  Horizontal padding is for the review too: it is allowed as the own padding of a container that spans the full width (a card with its `p-4`, a section, the `Disclosure` panel's `pl-6`, a dialog, a table row across every column) and forbidden on a plain wrapper.
+  The topic timeline (`TimelineScreen.tsx`) is no chart under this rule.
 
 ### 12.1a The navigation of work management (WM-18; [ADR-906](../adr/906-work-management.md) §§2, 10)
 
@@ -7508,6 +7528,7 @@ A **list page** is a sub-page whose single purpose is one list.
     Exception by the owner's decision of 2026-12-11: "My subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796 §8 point 6).
     The start page `/o/:org` may be higher for the same two charts (ADR-1189 §11).
     While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher as well, because it holds every view of the pull requests (ADR-1516 section 12); C3 holds for each of its lists.
+    The platform overview `/platform/fleet` and the cost overview `/o/:org/costs` may be higher on the desktop, because their charts stand one below the other in the full width (ADR-3757 point 9, 2026-12-28).
 - #: C3
   - Criterion: A list on a page that shows anything else as well has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`), and no more than these are loaded from the Agent API.
     A list with more shows its first ten in the page's main order and one link "Alle {n} anzeigen" / "Show all {n}" with the total to its list page, which keeps the chosen filters.

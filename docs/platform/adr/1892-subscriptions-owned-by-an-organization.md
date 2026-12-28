@@ -313,7 +313,8 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   Their addresses are not carried over: the hub cannot open them to seal them in the new form, and the writers above store each address anew.
 - The stop of section 6b ends with this amendment: its rows' sentences without a step give way to the reasons above with their steps, because the writers above store the addresses in the record.
   What the stop kept stays: every subscription search keeps its text in the page's state (`localSearch`, ADR-796), and no client writes the removed kind.
-- Performance (ADR-1191): every new or changed statement is one indexed statement - `CURRENT` on the primary key (`record_id`, `org_id`) of `hub.subscription_address_head`, `MEMBERS` and `EPOCHS` on primary keys, `OWN_RECORDS` on the index (`owner_id`, `kind`) of `hub.credential`, the write one insert.
+- Performance (ADR-1191): every new or changed statement is one indexed statement, and the write is one insert.
+  Which index each read uses stands under "Reads" in the docstring of `agent_hub.subscriptions.addresses`.
   `tests/platform/hub/subscriptions/test_subscription_address.py` measures `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed` and `PUT /v1/subscriptions/{id}/addresses` as routes, every single request within 100 ms.
   It measures `PUT /v1/device/subscriptions/{id}`, `PUT /v1/device/credentials/{owner}/{kind}` and `GET /v1/sessions/{id}` statement by statement only: the clear of a login (`addresses.clear_for_login`) and the statements of `annotate` for the most entries one session serves, each within 100 ms.
   The figures come from the timing job of `platform-runner`, which a person starts.

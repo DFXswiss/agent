@@ -11,9 +11,8 @@ import type { TaskWorld } from '../tasks/world';
 
 export const PULL = { repo: 'DFXswiss/agent', number: 2274 };
 export const HEAD = '2'.repeat(40);
-export const AT = '2026-12-28T10:00:00.000Z';
-/** GitHub's own ID of the pull request. */
 export const NODE = 'PR_kwDOexample2274';
+export const AT = '2026-12-28T10:00:00.000Z';
 export const ACT_ID = '0193002d-0000-7000-8000-0000000000e1';
 
 export const right = (change: Record<string, unknown> = {}) => ({

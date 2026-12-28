@@ -160,6 +160,8 @@ function useListPage() {
     /** The rows without figures: all of them before the first ones, later the new ones (`unfigured`). */
     bare: bare ?? NO_ROWS,
     none,
+    /** `none` is what the hub says now: a later read of the list that failed leaves open whether there is one. */
+    noneNow: none && read.listCurrent,
     listed: read.listed || (bare !== null && bare.length > 0),
     now,
     fable,
@@ -314,7 +316,7 @@ function ListBody({
       {(page !== null || state.none) && (
         // one live region for all it can say, so a screen reader hears every change of it
         <div role="status">
-          {unknown && !state.none ? (
+          {unknown && !state.noneNow ? (
             // whether one waits comes first: a list that holds none does not say it while the hub may know one
             <p className="text-gray-700" data-testid="subscriptions.all.none">
               {t('subscriptions.waiting.unknown')}
@@ -363,9 +365,9 @@ function ListBody({
 export function SubscriptionsAllScreen() {
   const { t } = useTexts();
   const state = useListPage();
-  const { fable, page, listed } = state;
+  const { fable, page, listed, bare: unfiguredRows } = state;
   // without figures the rows stand by name, the one order that needs none
-  const bare = page === null && state.bare.length > 0;
+  const bare = page === null && unfiguredRows.length > 0;
   const [waitingValue] = useQueryParam(WAITING_KEY);
   const only = waitingValue === '1';
   const sorts = useMemo<readonly SortChoice[]>(
@@ -388,6 +390,8 @@ export function SubscriptionsAllScreen() {
     const providers = [
       ...new Set([
         ...(sections ?? []).flatMap((section) => section.groups.map((group) => group.provider)),
+        // the rows without figures are in no group; one whose provider the hub does not name offers none
+        ...unfiguredRows.flatMap((row) => row.provider ?? []),
         ...(provider ? [provider] : []),
       ]),
     ];
@@ -416,7 +420,7 @@ export function SubscriptionsAllScreen() {
           ]
         : []),
     ];
-  }, [t, sections, category, provider]);
+  }, [t, sections, unfiguredRows, category, provider]);
   // a page that lists nothing (none yet, still read, a failed read) offers no filter, but the ones the address sets
   // stand with their chips and "Reset": they would narrow the rows again
   const active = useMemo(() => {

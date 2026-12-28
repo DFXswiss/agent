@@ -325,10 +325,7 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
         "read_at": now,
     }
     statements: dict[str, tuple[str, Any]] = {
-        "rights: the repositories and their accounts": (
-            rights._REPOS,
-            {"org": org, "limit": rights.REPOS_PER_PASS},
-        ),
+        "rights: the repositories and their accounts": (rights._REPOS, {"org": org}),
         "rights: one kept right": (rights._KEEP, (repo, ACCOUNT, org, "admin", now)),
         "pulls: what waits": (outside._DUE, {"waits": now - outside.WAITS, "limit": outside.PER_PASS}),
         "pulls: one kept read": (outside._KEEP, kept),

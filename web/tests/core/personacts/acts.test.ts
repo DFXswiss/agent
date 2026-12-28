@@ -147,6 +147,7 @@ describe('an order', () => {
     expect(body).toEqual({ ...MERGE, passed_over: ['checks_red'] });
     expect(request.header).toMatchObject({ kind: PERSON_ACT, device: device.id });
     const plain = await openRequest(device.identity.kem, request, t.me.identity.sigPublic());
+    // the hub gets the act without its node ID, which only the sealed body names
     expect(JSON.parse(fromUtf8(plain))).toEqual({ ...NONE, ...MERGE, repo: 'dfxswiss/agent', node_id: NODE });
   });
 

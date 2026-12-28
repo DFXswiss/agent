@@ -7,7 +7,8 @@
 //   GitHub does not show it. A read is asked for again every `ASK_MS` while the page is visible. The runs of the branch
 //   are there for a kept repository only.
 // - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
-//   to the hub from the person's sealed record when the hub does not know it (`nameAccount`), once. For a pull request
+//   to the hub from the person's sealed record once each time it is opened (`nameAccount`), so another account the
+//   person connected since takes the place of the old one, whose right is then offered no more. For a pull request
 //   outside the kept repositories the hub reads nothing before GitHub confirmed that account (`useProof`).
 // - An act GitHub would refuse has no button: the wrong state shows nothing, a conflict or missing facts say why, a
 //   missing right says so once. Every other one is offered, with the number of open conditions it passes over, and is
@@ -128,16 +129,21 @@ function useActs(org: string, pull: PullRef) {
     const timer = setInterval(reload, WAITING_MS);
     return () => clearInterval(timer);
   }, [waiting, reload]);
-  // the hub does not know the account: the page names it once, and the hub reads its right in the background
-  const unknown = answer?.right.reason === 'account_unknown';
+  // the page names the account once, and the hub reads its right in the background
+  const named = useRef(false);
+  const known = answer?.right.account_id;
   useEffect(() => {
-    if (!unknown) return;
+    if (known === undefined || named.current) return;
+    named.current = true;
     nameAccount(app.tasks).then(
-      (found) => (found !== null ? reload() : setConnected(false)),
+      (found) => {
+        if (found === null) setConnected(false);
+        else if (found !== known) reload();
+      },
       // a record that does not open here says nothing: the line of the right keeps saying that it is unknown
       () => undefined,
     );
-  }, [app, unknown, reload]);
+  }, [app, known, reload]);
   const place = useMemo(() => ({ org }), [org]);
   const unproven = useProof(answer?.right.reason === 'account_unconfirmed', place, reload);
   return { read, reload, account: connected ? (unproven ? 'unproven' : 'known') : ('unconnected' as Account) };
