@@ -1349,6 +1349,6 @@ def test_a_full_disk_keeps_no_older_turn(
     def full(*_args: Any, **_kwargs: Any) -> Any:
         raise OSError(errno.ENOSPC, "full")
 
-    monkeypatch.setattr(sessions.tempfile, "mkstemp", full)
+    monkeypatch.setattr("tempfile.mkstemp", full)
     manager._turn_file_write(SESSION, "newer", None)
     assert manager._unrecorded_turn(session) is None

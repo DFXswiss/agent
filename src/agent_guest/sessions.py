@@ -2527,7 +2527,12 @@ class SessionManager:
         for listed in self.context.state.sessions():
             with self._lock:
                 session = self.context.state.session(listed.id)
-                busy = listed.id in self._running or listed.id in self._starts or listed.id in self._stopping
+                busy = (
+                    listed.id in self._running
+                    or listed.id in self._codex
+                    or listed.id in self._starts
+                    or listed.id in self._stopping
+                )
                 if session is None or busy:
                     continue
                 # A recorded suspend is finished below, outside the lock (``stop`` takes it).
@@ -2536,14 +2541,7 @@ class SessionManager:
                 if session.state not in RUNNING_STATES or suspending:
                     self._reloading.pop(session.id, None)  # a prompt adopted it and it ended before this start-up hook
                 if session.state in RUNNING_STATES and not suspending:
-                    if self.agent_kind(session.id) == "claude":
-                        self._watch_again(session)
-                        actions[session.id] = "watched"
-                    elif self._reloading.get(session.id) or self._adopt(session):
-                        actions[session.id] = "resumed"
-                    else:
-                        self._fail(session, "agent_exited")
-                        actions[session.id] = "failed"
+                    actions[session.id] = self._go_on(session)
                 elif session.state == "sandbox_ready":
                     self._fail(session, "agent_start_failed")
                     actions[session.id] = "failed"
@@ -2561,13 +2559,24 @@ class SessionManager:
                     self.tmux.kill_session(tmux.session_name(session.id))
         return actions
 
+    def _go_on(self, session: Session) -> str:
+        """(Under the lock.) What ``reattach`` does with a running session: its action."""
+        if self.agent_kind(session.id) == "claude":
+            self._watch_again(session)
+            return "watched"
+        if self._reloading.get(session.id) or self._adopt(session):
+            return "resumed"
+        self._fail(session, "agent_exited")
+        return "failed"
+
     def _adopt(self, session: Session) -> _CodexRunning | None:
         """(Under the lock.) Stand in for the worker that the former control process had for a session of the second
         program: it takes the prompts until the next one is there. None when its start was not recorded, and after a
         boot of the VM, which leaves no harness file below ``/run``: the session ends then as the first program's, whose
         pane is gone."""
         run = self._meta(session.id).get("run")
-        kept, since = (run.get("start"), run.get("since")) if isinstance(run, dict) else (None, None)
+        run = run if isinstance(run, dict) else {}
+        kept, since = run.get("start"), run.get("since")
         if self.agent_kind(session.id) != "codex" or not isinstance(kept, dict) or set(kept) != set(KEPT_START):
             return None
         if not isinstance(since, int | float):
