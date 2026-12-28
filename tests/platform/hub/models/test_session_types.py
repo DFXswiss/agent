@@ -55,7 +55,7 @@ from tests.platform.hub.models.test_pinned import (
 )
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review_child import ASTRA
-from tests.platform.hub.models.test_review_child_org import _holds_key, _org_record
+from tests.platform.hub.models.test_review_child_org import _holds_key, _org_record, _wrap
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.usage.support import window
 
@@ -429,3 +429,39 @@ def test_the_hosted_orchestrator_walks_its_programs_subscriptions_of_an_organiza
     other = json.dumps({**BUILTIN[ORCHESTRATOR].as_json(), "name": "review"})
     _task(keys, session, agent_profile=other)
     assert _decide(keys, session, T0) == Order("subscription", "own")
+
+
+@BOTH
+def test_the_hosted_orchestrator_takes_the_first_organization_with_a_verified_subscription(
+    keys: Keys, named: dict[str, str]
+) -> None:
+    """Of two organizations of its owner, in the order of their IDs, the first one holds only a record a stranger
+    signed: it serves nothing, so the later one's verified record does, for either program. Without a verified record
+    anywhere the session walks like every other one; with one in the first organization that one serves again."""
+    writer, second = keys.bill.scene.writer.id, named is CODEX_LOGIN
+    kind = "openai_subscription" if second else "claude_subscription"
+    device = keys.bill.platform(keys.device)
+    later, private = _private_org(keys, device), _private_org(keys, device)
+    assert keys.org < later
+    _record(keys, writer, kind)
+    session = _session(keys, device, org_id=private)
+    _task(keys, session, org_id=private, agent_profile=json.dumps(BUILTIN[ORCHESTRATOR].as_json()))
+    if second:
+        [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)
+        with keys.hub.pool.connection() as connection:
+            pinning.store(connection, task, pinning.SECOND, T0)
+        _holds_key(keys)
+        _wrap(keys, device, org=later)
+
+    def held(org: str, *, forged: bool = False) -> str:
+        if second:
+            return org_credential(keys, org, kind, primary=True, forged=forged)
+        return _further(keys, writer, 20, orgs=[org], forged=forged)
+
+    stranger = held(keys.org, forged=True)
+    assert _decide(keys, session, T0) == Order("subscription", "own")
+    record = held(later)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", stranger)
+    first = held(keys.org)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, first)

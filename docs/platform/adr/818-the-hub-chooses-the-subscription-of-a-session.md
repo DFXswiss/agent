@@ -161,11 +161,13 @@ It supersedes every sentence above, and every sentence of another ADR, that give
 - A pinned session walks only the steps of its pinned kind, for both programs.
 - The hosted orchestrator runs on either program ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 13), on that program's subscriptions of an organization its owner is an active member of (`access.pool_org`, `access.pooled`).
   The rule asks neither the program nor the pinned kind (`access._served`): while such an organization serves it, it takes neither its owner's own access nor DFX access.
+  An organization serves it only with a record the hub's verdict verifies and the session's device opens, for both programs; of several such organizations the first by ID does, and one without such a record is passed over.
   The session's device opens the record for exactly these organizations (`agent_runner.model.ordered._served_opened`).
 - The Review 2 reviewer's request judges the accesses in the same order (`agent_hub.agents.review_child._access`): own subscription, the organization's where the crossing rules allow it, own API key.
   It asks the same verdict for the organization's records (`review_child._verified`): one that is not verified counts as not held.
 - A session of the second program that ran on an organization's record when this rule took effect keeps exactly that record while it stays eligible.
   The migration `20261227164741_session_access_crossed` marks these orders (`hub.session_access.crossed`), and an order for another subscription drops the mark.
+  The migration `20261228100237_session_access_crossed_held` marks the ones the hold by urgency paused at that moment as well: not an order that waits for a used-up quota, and none decided later.
   A hold by urgency ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md)) pauses such a session on its record and never takes the record from it (`access._waiting`).
 - A limit of a refused model counts for the model the hub sends to the session's device (`access.Facts.model`): for the second program the model of the session's own combination or of its task, else the family's default - never the owner's default model, which such a session does not run.
 - What still differs follows from data the hub does not have for the second program.

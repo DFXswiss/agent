@@ -1026,6 +1026,28 @@ def _no_row() -> summary.Row | None:
     return None
 
 
+def _kept_reads(connection: Connection, scope: Scope) -> OrgReads:
+    """`_org_reads`, made once per organization in a pass of `decide_again` (`Scope.shared`)."""
+    if scope.shared is None:
+        return _org_reads(connection, scope)
+    key = _org_key(scope)
+    found: OrgReads | None = scope.shared.get(key)
+    if found is None:
+        found = scope.shared[key] = _org_reads(connection, scope)
+    return found
+
+
+def _opened_owners(connection: Connection, scope: Scope, reads: OrgReads) -> set[UUID]:
+    """The owners of the records `reads` whose key the session's device holds, by the one release rule of an
+    organization's subscriptions (`released_owners`, ADR-1882 amendment of 2026-12-23); without the answer asked ahead
+    (`Asked`) only the owners of a verified record are asked for."""
+    if reads.asked is not None and reads.asked.device == scope.device:
+        return reads.asked.eligible()
+    verified = zip(reads.releases, reads.verdicts, strict=True)
+    owners = [release.owner for release, verdict in verified if verdict == summary.VERIFIED]
+    return released_owners(connection, scope.device, owners)
+
+
 def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     """The further subscriptions the one rule releases for the organization (ADR-788), each with the limit the hub
     keeps centrally for it (`limits.state`) - the state "My subscriptions" shows of it. The reads that do not depend
@@ -1034,21 +1056,13 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     in one statement (ADR-1191 section 4: no statement per subscription and session)."""
     kept = {} if scope.shared is None else scope.shared
     org_key = _org_key(scope)
-    reads = kept.get(org_key)
-    if reads is None:
-        reads = kept[org_key] = _org_reads(connection, scope)
+    reads = _kept_reads(connection, scope)
     releases, verdicts, stale, readings = reads.releases, reads.verdicts, reads.stale, reads.readings
     # the drafts depend on the session only by its device (eligibility) and its model's family (`subscription_state`)
     drafts_key = ("drafts", *org_key, scope.device, scope.family)
     if drafts_key in kept:
         return list(kept[drafts_key])
-    # the one release rule of an organization's subscriptions (`released_owners`, ADR-1882 amendment of 2026-12-23)
-    if reads.asked is not None and reads.asked.device == scope.device:
-        eligible = reads.asked.eligible()
-    else:
-        verified = zip(releases, verdicts, strict=True)
-        owners = [release.owner for release, verdict in verified if verdict == summary.VERIFIED]
-        eligible = released_owners(connection, scope.device, owners)
+    eligible = _opened_owners(connection, scope, reads)
     held = limits.states_in(reads.active)
     found = []
     for key, release, verdict in zip(reads.keys, releases, verdicts, strict=True):
@@ -1884,22 +1898,29 @@ OWNER_ORGS = (
 
 
 def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
-    """The organization has subscriptions for a session on the device: a further subscription released for it that
-    the device may open, for a session of the second agent program a record of its family that the device may open
-    (`_program_reads` reads the same ones). The access kind the task is pinned to is not asked, for either program:
-    the hosted orchestrator runs on the organization's subscriptions
-    (`pooled`), and on its owner's own access only where no organization serves it. The session's device opens the
-    record for the same organizations (`agent_runner.model.ordered._served_opened`): an active user membership of the
-    owner is enough, for either program."""
+    """The organization has subscriptions for a session on the device, by the reads and the two conditions of its pool
+    (`_shared`), for either agent program: a record that verifies by the hub's verdict and that the device may open.
+    One without such a record serves nothing, so the next organization is asked. The access kind the task is pinned to
+    is not asked, for either program: the hosted orchestrator runs on the organization's subscriptions (`pooled`), and
+    on its owner's own access only where no organization serves it. The session's device opens the record for the same
+    organizations (`agent_runner.model.ordered._served_opened`): an active user membership of the owner is enough, for
+    either program."""
     program = _program(facts)
-    if program is not None:
-        kind = record_kind("subscription", program.family)
-        held = org_record(connection, org, kind) is not None or (
-            facts.takes_further and bool(shared_rule.org_further(connection, org, kind))
-        )
-        return held and bool(released_owners(connection, facts.device, [org]))
-    releases = released_in(connection, [str(org)], facts.platform)
-    return bool(released_owners(connection, facts.device, [release.owner for release in releases]))
+    scope = Scope(
+        facts.session,
+        org,
+        facts.device,
+        facts.platform,
+        None,
+        facts.now,
+        shared=None if facts.verified is None else facts.verified.shared,
+        program=None if program is None else program.family,
+        takes_further=facts.takes_further,
+    )
+    reads = _kept_reads(connection, scope)
+    opened = _opened_owners(connection, scope, reads)
+    judged = zip(reads.releases, reads.verdicts, strict=True)
+    return any(verdict == summary.VERIFIED and release.owner in opened for release, verdict in judged)
 
 
 def pool_org(connection: Connection, facts: Facts) -> UUID | None:
@@ -1908,7 +1929,7 @@ def pool_org(connection: Connection, facts: Facts) -> UUID | None:
     `orchestrator` (the name the hub gives only to the tasks it created as hosted orchestrators and locks there,
     ADR-320 section 3; since ADR-912 with its read-only lookups) in the private organization of its owner, the first
     organization by ID the owner is an active user member of, in which the device acts and that has subscriptions for
-    it; None for every other session."""
+    it (`_served`: verified ones the device may open); None for every other session."""
     if facts.depth != 0:
         return None
     profile = effective(connection, facts.session)
@@ -2948,7 +2969,8 @@ applied)`), the reason it names (`REASON_AT`; read for the hold by urgency only:
 REASON_AT = 5
 """The place of the order's reason in a row of `CURRENT`, after the five columns a decision compares."""
 CROSSED_AT = 6
-"""The place of the mark `crossed` in a row of `CURRENT` (hub migration 20261227164741_session_access_crossed): the
+"""The place of the mark `crossed` in a row of `CURRENT` (hub migrations 20261227164741_session_access_crossed
+and 20261228100237_session_access_crossed_held, the second for the sessions the hold by urgency paused then): the
 session ran on this subscription of the organization before the one walk applied the crossing rules to its program, and
 it keeps exactly that one while it stays eligible (`_staying`). No decision sets it; one for another subscription clears
 it (`RECORD`)."""

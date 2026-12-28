@@ -25,7 +25,8 @@
     (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week of that family; for Fable
     the week of Fable) - the earliest release among them, null when none is known; the own subscription whose current
     version its provider refused or that needs a login is `no_access`, and a further subscription that needs a login
-    offers nothing, as the hub's decision excludes them (`access.own_refusal`, `access.NEEDS_LOGIN`); a blocked one
+    offers nothing, as the hub's decision excludes them (`access.own_refusal`, `access.NEEDS_LOGIN`), and neither
+    does one of the pool the hub's verdict does not verify, of either agent program (`_verified`); a blocked one
     offers nothing, and a `deferred` one counts as used up until its deferral ends - or until the release of a window it
     has used up -: a task on the model waits for that time, as the hub's decision orders it
     (`agent_hub.models.access.pool`, ADR-818 section 3);
@@ -92,6 +93,7 @@ from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
 from agent_hub.subscriptions import shared as shared_rule
+from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
 from agent_hub.subscriptions.store import family_reading, reading_of
@@ -347,11 +349,22 @@ def shared_with(
     """The further subscriptions the organization's pool serves: those the one rule
     of the list and of the placement releases for the organization (`agent_hub.subscriptions.shared.released_in`,
     ADR-788) - for an admin's private organization also for the organizations `admin` it is served for (ADR-1907,
-    `shared.admin_orgs`) -, as pool entries (`_entries`)."""
+    `shared.admin_orgs`) -, as pool entries (`_entries`): only those the hub's verdict verifies (`_verified`)."""
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
     private = str(org) if admin else None
-    ids = [release.id for release in released_in(connection, [str(org), *admin], platform, private=private)]
-    return _entries(connection, ids, now)
+    releases = released_in(connection, [str(org), *admin], platform, private=private)
+    owners = {release.id: release.owner for release in releases}
+    return _entries(connection, _verified(connection, owners, platform, access.record_kind("subscription", None)), now)
+
+
+def _verified(
+    connection: Connection, owners: Mapping[UUID, UUID], platform: PlatformState | None, kind: str
+) -> list[UUID]:
+    """The records of `owners` (each with its owner), all of `kind`, that verify by the hub's one verdict of a
+    subscription record, asked for all of them at once (`agent_hub.subscriptions.verdict.of_records`): the decision
+    places no session on another one of either agent program (`access._shared`), so the list offers none."""
+    judged = verdict_rule.of_records(connection, owners.items(), platform, kinds=(kind,))
+    return [record for record in owners if judged[record] == verdict_rule.VERIFIED]
 
 
 def _entries(
@@ -481,7 +494,15 @@ def _family_model(
 
 
 def _family_access(
-    connection: Connection, user: UUID, family: str, root_key: bytes, org: UUID, *, admin: Sequence[str], now: datetime
+    connection: Connection,
+    user: UUID,
+    family: str,
+    root_key: bytes,
+    org: UUID,
+    *,
+    admin: Sequence[str],
+    platform: PlatformState | None,
+    now: datetime,
 ) -> dict[str, Any]:
     """The accesses of a further program's family, in the form of the catalog models' (`org_models`): for a family that
     is not relayed (`openai`) the caller's own records of both kinds under `CK` (`access.has_record`; a refused own
@@ -498,34 +519,40 @@ def _family_access(
         "user": user,
         "refused": refused,
         "subscription": held and not refused,
-        "operator": _family_pool(connection, org, admin, family, now),
+        "operator": _family_pool(connection, org, admin, family, platform=platform, now=now),
         "api_key": access.has_record(connection, user, api_key.credential_kind),
     }
 
 
 def _family_pool(
-    connection: Connection, org: UUID, admin: Sequence[str], family: str, now: datetime
-) -> list[dict[str, Any]] | None:
+    connection: Connection,
+    org: UUID,
+    admin: Sequence[str],
+    family: str,
+    *,
+    platform: PlatformState | None,
+    now: datetime,
+) -> list[dict[str, Any]]:
     """The subscriptions of `family` the organization `org` holds (ADR-1882) and, for an admin's private organization,
     those of the organizations `admin` it is served for (ADR-1907; `shared.admin_records` and `shared.admin_further`
-    judge the volume bound again in their own statements and fail closed), as pool entries (`_entries`); None without
-    one. A further record counts while a device of `org` runs sessions on it (`shared.takes_further`, asked only when
-    there may be one). The limits of the record every runner of the program opens are kept under its organization's key
-    of the family as well."""
+    judge the volume bound again in their own statements and fail closed), as pool entries (`_entries`): only
+    those the hub's verdict verifies (`_verified`). A further record counts while a device of `org` runs sessions on it
+    (`shared.takes_further`, asked only when there may be one). The limits of the record every runner of the program
+    opens are kept under its organization's key of the family as well."""
     kind = access.record_kind("subscription", family)
     primary = access.org_record(connection, org, kind)
-    owners: dict[UUID, UUID | str] = {} if primary is None else {primary: org}
-    owners |= {record: owner for owner, record in shared_rule.admin_records(connection, org, admin, kind).items()}
-    records = list(owners)
+    unnamed = {} if primary is None else {primary: org}
+    for owner, record in shared_rule.admin_records(connection, org, admin, kind).items():
+        unnamed[record] = UUID(owner)
+    owners = dict(unnamed)
     further = shared_rule.org_further(connection, org, kind)
     if (further or admin) and shared_rule.takes_further(connection, org):
-        records += further
-        for others in shared_rule.admin_further(connection, org, admin, kind).values():
-            records += others
-    if not records:
-        return None
-    unnamed = {str(record): limits.own_key(owner, family) for record, owner in owners.items()}
-    return _entries(connection, records, now, unnamed)
+        owners |= dict.fromkeys(further, org)
+        for owner, others in shared_rule.admin_further(connection, org, admin, kind).items():
+            owners |= dict.fromkeys(others, UUID(owner))
+    records = _verified(connection, owners, platform, kind)
+    by_family = {str(record): limits.own_key(unnamed[record], family) for record in records if record in unnamed}
+    return _entries(connection, records, now, by_family)
 
 
 def _family_models(
@@ -535,6 +562,7 @@ def _family_models(
     org: UUID,
     admin: Sequence[str],
     *,
+    platform: PlatformState | None,
     crossing: dict[str, bool],
     catalog: ModelCatalog,
     now: datetime,
@@ -543,7 +571,7 @@ def _family_models(
     over the family's accesses (`_family_access`), which are read once per family, with the list prices of `catalog`."""
     listed: list[dict[str, Any]] = []
     for family, items in programs.FAMILY_MODELS.items():
-        accesses = _family_access(connection, user, family, root_key, org, admin=admin, now=now)
+        accesses = _family_access(connection, user, family, root_key, org, admin=admin, platform=platform, now=now)
         listed.extend(
             _family_model(connection, family, item, accesses=accesses, crossing=crossing, catalog=catalog, now=now)
             for item in items
@@ -650,7 +678,17 @@ def org_models(
                 if not programs.offered(model)
             ),
             *(
-                _family_models(connection, user, root_key, org, admin, crossing=crossing, catalog=catalog, now=now)
+                _family_models(
+                    connection,
+                    user,
+                    root_key,
+                    org,
+                    admin,
+                    platform=platform,
+                    crossing=crossing,
+                    catalog=catalog,
+                    now=now,
+                )
                 if families
                 else ()
             ),
