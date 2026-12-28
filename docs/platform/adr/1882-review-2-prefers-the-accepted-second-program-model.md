@@ -960,15 +960,19 @@ Two people with one subscription each could therefore not lend it, while a secon
    The empty use ("only measure") serves nobody.
 3. The change itself loses nothing: the login stays in the record, the newest reading and the marks of a used-up quota that hold go with it (`agent_hub.subscriptions.store.carry`, `agent_hub.models.limits.carry`).
    A block is not taken over, because every new version of a record ends one.
-4. A device writes a renewed login of a primary record without its ID, so the write is refused with `409 conflict` and reason `in_use` while a claim on the stored version is younger than 15 minutes (`agent_hub.credentials.claims.running`).
-   A renewal the device could not store for longer than that, or whose record was only sealed anew meanwhile, finds no primary record any more; the owner logs in again then.
+4. No renewal on a device holds this write back: a claim is for devices alone ([ADR-092](092-full-subscription-login-and-renewal-on-the-device.md) section 2).
+   The first form refused the write with `409 conflict` while a claim was younger than 15 minutes.
+   No duration was right there: a device may hold an unwritten renewal for longer, which was lost, and a longer wait keeps a person from an own record.
+   Instead the device's renewal follows the record: its write without an ID finds no primary record, the owner's list names the record as a further one, and the renewal is written by the ID, only over the login it was made of (`agent_runner.quota.renewal`, step 8).
+   A runner from before this does not do so: a renewal under way on it at that moment is lost, and the owner logs in again.
+   As with every edit of which the hub cannot tell whether the login stayed, the claim ends with this write; only when the hub elects another device before the renewal is written, that device may ask the provider after 15 minutes, and the owner may have to log in again.
 5. A write of the primary record without `use` stays `403 forbidden` there, and the endpoints without an ID (`/v1/me/credentials/{kind}`, a login without an ID) work as before.
    After the change they find no record, and a login through them stores a new one.
    The sync service of the agent tool is such a login: where it runs, it stores the local login of the first program as a new record for the own sessions.
-6. No runner changes: it reads `primary` false and handles the record like a further one it knows since [ADR-090](090-every-subscription-logged-in-centrally.md).
+6. Beside point 4 no runner changes: it reads `primary` false and handles the record like a further one it knows since [ADR-090](090-every-subscription-logged-in-centrally.md).
    A web client or a tool from before offers no use for the record and keeps working; a new one at a hub from before gets `403 forbidden` and nothing changes.
 
-A renewal that arrives late and the login of the sync service do not find their record by its ID yet.
+The login of the sync service does not find its record by its ID yet.
 Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
 
 ### Built: one list and one shape

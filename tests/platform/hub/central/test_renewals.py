@@ -995,3 +995,58 @@ def test_a_claim_that_was_given_back_holds_nobody_and_allows_no_write(
     assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"})
     assert claim(desk, higher, writer, record)
     assert renewed(desk, higher, writer, record, 2, primary=primary).json() == {"version": 2}
+
+
+def released(desk: Desk, owner: Actor, record: Json, version: int) -> Any:
+    """The owner chooses the use of the record, which takes the mark of a primary one."""
+    header = record["header"]
+    new = desk.record(owner, header["kind"], record_id=header["id"], version=version, body=PROGRAM_LOGIN)
+    body = {"record": new, "expected_version": version - 1, "use": {"pool": False, "orgs": []}}
+    return owner.browser.put(f"/v1/subscriptions/{header['id']}", json=body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND], ids=["first", "second"])
+@pytest.mark.parametrize("state", ["under-way", "unwritten", "returned", "replaced"])
+def test_the_use_of_a_primary_record_waits_for_no_claim(
+    desk: Desk, pair: tuple[Actor, Actor], kind: str, state: str
+) -> None:
+    """ADR-1882, amendment of 2026-12-28, with ADR-092 section 2: a claim holds back devices, never a person. The
+    renewal of the claiming device finds no primary record any more and is stored by the ID of the record alone."""
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = _primary(kind)(desk, writer)
+    assert claim(desk, lower, writer, record)
+    version = 1
+    if state == "unwritten":
+        passed(desk, CLAIM_S + 1, lower, higher)
+    if state == "returned":
+        assert not claim(desk, lower, writer, record, returned=True)
+    if state == "replaced":
+        version = 2
+        by_the_owner(desk, writer, record, version, primary=True)
+    answer = released(desk, writer, record, version + 1)
+    assert (answer.status_code, answer.json()) == (200, {"version": version + 1})
+    marked = desk.world.rows("SELECT is_primary FROM hub.credential WHERE id = %s", record["header"]["id"])
+    assert marked == [(False,)]
+    late = renewed(desk, lower, writer, record, version + 2, primary=True)
+    assert (late.status_code, late.json()) == (404, {"error": "not_found"})
+    # made of the version before: the device reads what stands there now and decides (`agent_runner.quota.renewal`)
+    stale = renewed(desk, lower, writer, record, version + 1, primary=False)
+    assert (stale.status_code, stale.json()["error"]) == (409, "version_conflict")
+    assert renewed(desk, lower, writer, record, version + 2, primary=False).json() == {"version": version + 2}
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND], ids=["first", "second"])
+def test_another_device_waits_for_a_request_under_way_also_after_the_use_was_chosen(
+    desk: Desk, pair: tuple[Actor, Actor], kind: str
+) -> None:
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = _primary(kind)(desk, writer)
+    assert claim(desk, lower, writer, record)
+    assert released(desk, writer, record, 2).json() == {"version": 2}
+    online(desk, lower, ago=WINDOW)
+    assert polls(desk, higher) == [writer.id]
+    assert not claim(desk, higher, writer, record, version=2)
+    passed(desk, CLAIM_S, higher)
+    assert claim(desk, higher, writer, record, version=2)

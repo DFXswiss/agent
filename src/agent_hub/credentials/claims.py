@@ -22,8 +22,9 @@ asks the provider (`POST /v1/device/renewal-claims`), one rule for every subscri
   the next one may ask at once. After `UNANSWERED` the elected device takes over, so a device that never comes back
   leaves no login dead; a person can log in at any time.
 
-`running` tells the one write that would leave such a renewal without a record: a person's primary record that loses its
-mark (`agent_hub.subscriptions.routes`).
+A claim holds back devices alone, never a person: a login, a logout and every edit are stored at once, also the use that
+takes the mark of a primary record (`agent_hub.subscriptions.routes._released`). A renewal that waited on the device
+follows that record by its ID (`agent_runner.quota.renewal`, step 8).
 
 The caller holds the owner's lock (`records.lock_owner`), which every write of a record takes as well: of two claims,
 or of a claim and a write, one is decided after the other.
@@ -58,7 +59,6 @@ _CARRY = (
     "UPDATE hub.renewal_claim r SET version = c.version FROM hub.credential c WHERE c.id = r.credential_id"
     " AND c.id = ANY(%s::uuid[]) AND r.version = c.version - 1 AND r.device_id IS DISTINCT FROM %s::uuid"
 )
-_RUNNING = "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND version = %s AND claimed_at > %s LIMIT 1"
 _FINISH = (
     "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND device_id = %s AND version = %s AND claimed_at > %s"
 )
@@ -90,9 +90,3 @@ def may_finish(connection: Any, record: UUID, device: UUID, *, version: int, now
     """The device claimed a renewal of the login the record holds at `version`, the stored one, and may still write
     it."""
     return connection.execute(_FINISH, (record, device, version, now - FINISH)).fetchone() is not None
-
-
-def running(connection: Any, record: UUID, version: int, now: datetime) -> bool:
-    """A device claimed the renewal of `version` of the record less than `CLAIM_S` ago. A renewal that arrived made the
-    next version, so its claim names an older one and holds nothing back."""
-    return connection.execute(_RUNNING, (record, version, now - timedelta(seconds=CLAIM_S))).fetchone() is not None

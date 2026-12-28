@@ -15,6 +15,8 @@ ADR-027 section 2: additive, on top of [PR-3714](PR-3714.md).
 - `quota` with `unopened` is taken from every device that is eligible for the owner, not from the elected one alone.
 - No migration: `hub.renewal_claim.version` names the version that holds the login.
   The previous hub code runs on the same rows; it moves no claim on, so a claim ends earlier while both run.
+- `PUT /v1/subscriptions/{id}` with `use` no longer answers `409 conflict` with reason `in_use` for a running renewal ([PR-3853](PR-3853.md)): a claim holds back devices, never a person.
+  The web and the agent tool keep their words for that answer of an older hub.
 
 ## Runner
 
@@ -22,11 +24,13 @@ ADR-027 section 2: additive, on top of [PR-3714](PR-3714.md).
 - A round begun before the hub was replaced claims once the state it reads right before the request announces the claims.
 - After a version conflict a renewal is written only over the login it was made of.
 - The device the hub names renews a person's primary login of the first program also when it is no central executor.
+- A waiting renewal of a primary record whose owner chose its use is written by the ID of the record.
 
 ## Compatibility
 
 - An older runner with this hub gives nothing back: after a failed request the next elected device waits up to 24 hours, the same device does not.
 - This runner with a hub of PR-3714: that hub refuses the field, the runner logs it, and the claim ends by its time.
+- An older runner loses a renewal that is under way while the owner chooses the use of the primary record; the owner logs in again.
 
 ## Fixtures
 

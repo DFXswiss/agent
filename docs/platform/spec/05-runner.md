@@ -4102,6 +4102,7 @@ An entry under `models` opens no access: the second program's models are listed 
   The device the hub names renews it, as every other login of either program: only central executors once one is eligible for the owner, an ordinary runner until then (ADR-1882 as amended on 2026-12-28).
   A stored renewal is also written after the hub named another device for the owner, as the second program's; the provider is not asked again for it.
   Towards an older hub it is not renewed.
+  When its owner chooses its use while a renewal waits or is under way, the record is no primary one any more: the row moves to the table of the records by ID and is written there, for both programs, only over the login it was made of (`quota.renewal`, step 8).
   When another record took its place while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
   Without a waiting renewal the new record takes the old one's place with the next list of its owner that names it and no longer the old one, on every device and for every kind of login, also a setup token or one the provider refused to renew (`credentials/subscriptions.py`).
   Neither request nor answer is logged.

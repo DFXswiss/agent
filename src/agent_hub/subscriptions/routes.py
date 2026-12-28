@@ -962,15 +962,10 @@ def _released(
     the owner's own sessions in those organizations among them - and is measured, limited and renewed under its ID like
     every other subscription. Its reading and the marks of a used-up quota that hold go with it (`store.carry`). Called
     under the owner's lock (`records.put_identity`) with the record `found` as stored now. A record without the mark
-    stays as it is.
-
-    `409 conflict` with reason `in_use` while a device renews the login of the version this write replaced
-    (`claims.running`): the device writes the new token to the record without an ID, where it finds none after this,
-    and the token the provider replaced would be lost. The client repeats the write."""
+    stays as it is. A renewal of the login never holds this write back: the device that made it finds no primary record
+    any more and writes it to this one by its ID (`agent_runner.quota.renewal`, step 8)."""
     if not found.primary or found.owner.kind != records.USER:
         return change
-    if claims.running(connection, found.id, change.version - int(change.stored), now):
-        raise HubError("conflict", detail={"reason": "in_use"})
     devices = records.unmark(connection, found, now=now, root_key=root_key)
     store.carry(connection, found.id, found.owner.id, found.kind, now)
     return replace(change, devices=tuple(sorted({*change.devices, *devices})))

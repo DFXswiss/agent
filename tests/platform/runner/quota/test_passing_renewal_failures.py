@@ -992,6 +992,101 @@ def test_a_second_conflict_is_decided_as_the_first(store_dsn: str, kind: str, ow
     run(store_dsn, kind, owner, body)
 
 
+FIRST_RECORD = pytest.mark.parametrize("kind", [PRIMARY, PROGRAM_KIND], ids=["first", "second"])
+
+
+def use_chosen(scene: Scene, body: dict[str, object], version: int) -> None:
+    """The owner chooses the use of the primary record: `body` is stored under its ID, and the mark goes (ADR-1882)."""
+    del scene.env.hub.records[(ALICE, scene.record_kind)]
+    scene.hub.add(body, owner=ALICE, kind=scene.record_kind, version=version, record_id=scene.id)
+
+
+async def round_of(scene: Scene, at: float) -> None:
+    """One round of every poller, in the order of `quota.tasks.tick`."""
+    section: dict[str, object] = {"api": program_records.PERSONAL_API, "primary_renewal": True}
+    desired = {"quota_poll_owners": [ALICE], "subscriptions": section}
+    await scene.first.tick(desired, at)
+    await scene.further.tick(desired, at)
+    await scene.renewing.tick(desired, at)
+    await scene.program.tick(desired, at)
+
+
+async def rows_waiting(scene: Scene) -> list[int]:
+    found = []
+    async with scene.env.pool.connection() as conn:
+        for table in ("credential_renewal", "subscription_renewal", "program_renewal"):
+            row = await (await conn.execute(f"SELECT count(*) FROM runner.{table}")).fetchone()
+            assert row is not None
+            found.append(int(row[0]))
+    return found
+
+
+@FIRST_RECORD
+@pytest.mark.parametrize("when", ["under-way", "unwritten"])
+def test_a_renewal_follows_the_primary_record_whose_use_was_chosen(store_dsn: str, kind: str, when: str) -> None:
+    """The write without an ID finds no record any more: the row goes on by the ID, the renewed login lands in the
+    record with its use, and the replaced refresh token is not sent a second time."""
+    used = {**login_of(kind, "0"), "use": {"pool": False, "orgs": []}}
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.hub.state_api = program_records.PERSONAL_API
+        if when == "under-way":
+            provider.during = lambda: use_chosen(scene, used, 2)
+        else:
+            scene.env.hub.put_refusals.append((503, {"error": "unavailable"}))
+        await round_of(scene, NOW)
+        assert provider.asked == 1
+        if when == "unwritten":
+            assert await rows_waiting(scene) == [1, 0, 0]
+            use_chosen(scene, used, 2)
+        for at in range(30, SOON, 30):
+            await round_of(scene, NOW + at)
+        assert (provider.asked, await rows_waiting(scene)) == (1, [0, 0, 0])
+        stored = scene.hub.opened(scene.id)
+        assert (version_of(scene), stored["token"], stored["refresh_token"]) == (3, "access-1", "refresh-1")
+        assert stored["use"] == used["use"]
+        assert scene.hub.served[scene.id].primary is False
+        assert "pending_moved" in scene.env.log()
+
+    run(store_dsn, kind, ALICE, body)
+
+
+@FIRST_RECORD
+def test_a_login_stored_with_the_chosen_use_is_never_replaced(store_dsn: str, kind: str) -> None:
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.hub.state_api = program_records.PERSONAL_API
+        provider.during = lambda: use_chosen(scene, {**login_of(kind, "new"), "use": {"pool": False, "orgs": []}}, 2)
+        await round_of(scene, NOW)
+        for at in range(30, SOON, 30):
+            await round_of(scene, NOW + at)
+        stored = scene.hub.opened(scene.id, author="alice")
+        assert (version_of(scene), stored["token"], provider.asked) == (2, "access-new", 1)
+        assert await rows_waiting(scene) == [0, 0, 0]
+        assert "reason=newer_login" in scene.env.log()
+
+    run(store_dsn, kind, ALICE, body)
+
+
+@FIRST_RECORD
+def test_a_waiting_renewal_of_the_primary_record_counts_for_its_id(store_dsn: str, kind: str) -> None:
+    """The list named the record as a further one before the row moved: its refresh token was sent already."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.hub.state_api = program_records.PERSONAL_API
+        scene.env.hub.put_refusals.append((503, {"error": "unavailable"}))
+        await round_of(scene, NOW)
+        use_chosen(scene, login_of(kind, "0"), 2)
+        found = await subscriptions.fetch(scene.env.context, scene.id, scene.record_kind)
+        assert found is not None
+        assert not found.primary
+        asked = scene.further.renewals().pending_of if kind == PRIMARY else scene.renewing._pending
+        waiting = await asked(found)
+        assert waiting is not None
+        assert (waiting.id, waiting.base_version, provider.asked) == (scene.id, 1, 1)
+
+    run(store_dsn, kind, ALICE, body)
+
+
 HELD = {"refresh_token": "r"}
 MARK = {"relogin": renewal.RELOGIN}
 
