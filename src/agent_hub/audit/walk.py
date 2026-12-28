@@ -69,7 +69,7 @@ PAGE_SECONDS = 0.03
 """The time a page plans its steps for, as `agent_hub.events.read.PAGE_SECONDS`: a page whose rows come from the disk
 ends after fewer of them instead of taking longer than the 100 ms of its call."""
 ENTRIES = 5000
-"""The index entries one step reads per run at most, spread over its ranges."""
+"""The index entries one step reads per run at most, spread over its ranges; of wide ones fewer (`Kind.weight`)."""
 FIRST_ENTRIES = 1000
 """The same of a page's first step. On a cold cache 5,000 entries are some 60 blocks read one after the other, 17 ms of
 a page of one row; most pages need no more than these."""
@@ -119,13 +119,15 @@ class Kind:
     index the key does not state; and whether the key holds `(- seq)` in place of `seq DESC`. It does where another
     index yields the order otherwise: `audit_wg` that of the workgroup of a session, a task or a target, `audit_session`
     and `audit_task` that of a member's own actions on them, each with the rows of everybody else to pass.
-    `audit_org_target_newest` yields that of own actions on a target, but holds `seq > 0`, which no search states."""
+    `audit_org_target_newest` yields that of own actions on a target, but holds `seq > 0`, which no search states.
+    `weight`: a step reads that part of its entries, so that wide ones fill no more blocks than those of the others."""
 
     index: str
     key: tuple[str, ...] = ()
     holds: frozenset[str] = frozenset()
     only: str = ""
     negated: bool = False
+    weight: int = 1
 
 
 _TIMED = frozenset({"action", "at"})
@@ -140,9 +142,10 @@ TASK = Kind("audit_org_task", ("task_id", "wg_id"), _TIMED, negated=True)
 SESSION = Kind("audit_org_session", ("session_id", "wg_id"), _TIMED, negated=True)
 OWN_TASK = Kind("audit_own_task", ("actor_id", "task_id"), _PLACED, PERSONS, negated=True)
 OWN_SESSION = Kind("audit_own_session", ("actor_id", "session_id"), _PLACED, PERSONS, negated=True)
-TARGET = Kind("audit_org_target_wg", ("target_id", "wg_id"), _TIMED, negated=True)
-"""The rows of a target in a workgroup; those without one are in no such range."""
-OWN_TARGET = Kind("audit_own_target", ("actor_id", "target_id"), _PLACED, PERSONS, negated=True)
+TARGET = Kind("audit_org_target_wg", ("target_id", "wg_id"), _TIMED, negated=True, weight=2)
+"""The rows of a target in a workgroup; those without one are in no such range. A target is a text: an entry takes some
+150 bytes, so 5,000 of them fill 100 blocks (V49.PR4070)."""
+OWN_TARGET = Kind("audit_own_target", ("actor_id", "target_id"), _PLACED, PERSONS, negated=True, weight=2)
 _NARROW = {"task": (TASK, OWN_TASK), "session": (SESSION, OWN_SESSION), "target": (TARGET, OWN_TARGET)}
 """The filters whose rows are ranges by workgroup, with those of a member's own actions; `target` for a member alone."""
 _TEXTS = frozenset({"action", "target_id"})
@@ -343,7 +346,7 @@ def scan_statement(
             if kind.negated:
                 below, newest = f"(- seq) > - %(below{arm})s::bigint", "(- seq)"
             enough = ROWS if fits == "true" else entries  # without a filter more entries find no further candidate
-            params[f"most{arm}"] = most or max(RANGE_MIN, min(enough, entries // len(run)))
+            params[f"most{arm}"] = most or max(RANGE_MIN, min(enough, entries // (len(run) * kind.weight)))
             arms.append(
                 f"SELECT {number} AS run, %(most{arm})s::bigint AS most, s.counted, s.low, s.fitting"
                 f" FROM {source} CROSS JOIN LATERAL (SELECT count(*) AS counted, min(e.seq) AS low,"

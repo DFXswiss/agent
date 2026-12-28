@@ -703,7 +703,8 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
     watch: Watch, owner: psycopg.Connection[Any]
 ) -> None:
     """Before the table has statistics and after, with a plan for the values and with one for all values; also for an
-    organization without rows."""
+    organization without rows. Without statistics the cost of two indexes decides which one serves an action of a
+    workgroup (`walk.scan_statement`), and it differs with the IDs: either may, within the same bound."""
     org, now = UUID(watch.mine.id), watch.now()
     ids = {name: UUID(new_id()) for name in ("user", "else", "other", "wg", "task", "session")}
     owner.execute("ALTER TABLE hub.audit SET (autovacuum_enabled = false)")
@@ -771,7 +772,9 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
                     found = explain(watch, walk.PINNED, walk.scan_statement(ask, runs, at, walk.ENTRIES), mode)
                     named |= {used for used, _read in found}
                     assert sum(read for _index, read in found) <= walk.ENTRIES * len(runs), (context, name, found)
-                assert named == indexes[name], (context, name)
+                    assert sum(read for used, read in found if "target" in used) <= walk.ENTRIES / 2, (context, found)
+                either = set[str]() if analyzed or ask.workgroups is None else {"audit_org_action", "audit_wg_action"}
+                assert named - either == indexes[name] - either, (context, name)
                 days = explain(watch, walk.PINNED, walk.days_statement(ask), mode)
                 assert {used for used, _read in days} == {"audit_org_day"}, (context, name, days)
                 assert sum(read for _index, read in days) <= 2, (context, name, days)
