@@ -15,13 +15,16 @@ import pytest
 from agent_hub.audit import counts
 from agent_hub.audit.query import COLUMNS, HIDDEN
 from agent_hub.backup.restore import fill_counts
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.migrate import default_directory
 from agent_hub.jobs import Job
 from agent_hub.registry import JOBS, concat_sequences
-from tests.platform.hub.analysis.support import Reads
+from tests.platform.hub.analysis.support import Reads, pages_read
+from tests.platform.hub.analysis.test_audit_timing import _SEED
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
+from tests.platform.hub.quiet import quiet
 
 _STRANGER = "0193002d-0000-7000-8000-000000000054"
 """An organization the workgroup is not of."""
@@ -401,3 +404,34 @@ def test_a_pass_takes_every_row_in_bounded_steps(reads: Reads, monkeypatch: pyte
 def test_the_job_is_registered() -> None:
     found = {job.name: job for job in concat_sequences(JOBS) if isinstance(job, Job)}
     assert found["audit.counts"].interval_seconds == counts.FOLD_SECONDS == 10
+
+
+ROWS = 20_000
+PAGES = 200
+"""At most this many pages of tables and indexes a read of 92 days visits: the counts visit about 120. Those of single
+days alone are on about 280 pages, and the rows themselves on about 610 (ADR-1191)."""
+
+
+def test_the_reads_of_92_days_visit_the_counts_and_not_the_rows(reads: Reads, migrated_db: HubDatabase) -> None:
+    """20,000 rows of over 400 actions: the counts of the whole period, and the pages of an action that occurs only at
+    the far end or not at all."""
+    oldest = reads.audit("hook.denied", reads.ago(days=91, hours=12))
+    task = reads.task(reads.ago(days=92))
+    seed = {"now": reads.now(), "rows": ROWS, "step": timedelta(days=91) / ROWS, "of_task": ROWS, "task": task}
+    seed["session"] = reads.session(task, reads.ago(days=92))
+    with migrated_db.admin() as admin:
+        admin.execute(_SEED, {**seed, "org": reads.scene.org, "wg": reads.wg})
+    assert counts.run_fold(reads.hub.app.state.hub, sleep=lambda _seconds: None) > ROWS
+    quiet(migrated_db, "hub.audit", "hub.audit_count_open", "hub.audit_count_closed", "hub.audit_prefix_count")
+    [(actions,)] = _rows(reads, "SELECT count(DISTINCT action) FROM hub.audit_count")
+    assert actions > 400
+    period = (reads.scene.org, reads.wg, reads.ago(days=92), reads.now())
+    with reads.hub.pool.connection() as connection:
+        touched = {
+            "counts": pages_read(connection, lambda at: counts.grouped(at, *period, action=None, limit=201)),
+            "far end": pages_read(connection, lambda at: counts.page(at, *period, action="hook.denied", limit=51)),
+            "absent": pages_read(connection, lambda at: counts.page(at, *period, action="milestone.create", limit=51)),
+        }
+    assert {label: count for label, count in touched.items() if count > PAGES} == {}, touched
+    far = reads.ok("audit", since=format_time(reads.ago(days=92)), action="hook.denied")
+    assert [row["seq"] for row in far["rows"]] == [oldest]
