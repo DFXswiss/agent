@@ -1628,6 +1628,33 @@ def test_a_record_that_is_slow_to_read_never_holds_the_lease_of_another_run(
     assert carried(scene, hub, then)["state"] == "passed"
 
 
+@pytest.mark.parametrize("failing", ["_names", "_read"])
+def test_a_kept_file_that_cannot_be_read_for_a_moment_loses_no_run(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """Red before: a directory that could not be read had no record, and a record that could not be read was removed."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+    read, failures = getattr(runkeep, failing), [OSError("busy"), OSError("busy")]
+
+    def busy(*args: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return read(*args)
+
+    async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
+        await follows(scene)
+        await stop(first)
+        monkeypatch.setattr(runkeep, failing, busy)
+        await judged(following())
+        assert not failures
+        await ends(scene)
+        return await run
+
+    assert carried(scene, hub, then)["state"] == "passed"
+    assert not any("keep_failed" in line for line in scene[DEVICE_B].world.logs)
+
+
 def test_an_attempt_that_cannot_be_looked_at_holds_no_other_and_is_looked_at_again(scene: dict[str, Device]) -> None:
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     runs_on(scene)
