@@ -178,10 +178,11 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
     : currentKey(context, move.userId, move.identity);
 }
 
-/** Whether the hub refused the field `use` of a request. */
-function namesUse(error: HubError): boolean {
+/** Whether the hub does not know a field of the request: it names the object that holds the field, here the whole body
+ *  (`''`), and nothing else. `/use` is the refusal of a hub that knows the field and not this use. */
+function unknownField(error: HubError): boolean {
   const { pointers } = detailOf(error);
-  return error.code === 'request_invalid' && Array.isArray(pointers) && pointers.includes('/use');
+  return error.code === 'request_invalid' && Array.isArray(pointers) && pointers.length === 1 && pointers[0] === '';
 }
 
 /** The body a moved record holds at its new owner (ADR-1882, amendment of 2026-12-27; `_seal_use` of
@@ -221,7 +222,7 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
   try {
     const answer = await put({ ...item, ...use }).catch((error: unknown) => {
       // a hub from before 2026-12-27 knows no `use` here
-      if (use.use !== undefined && error instanceof HubError && namesUse(error)) return put(item);
+      if (use.use !== undefined && error instanceof HubError && unknownField(error)) return put(item);
       throw error;
     });
     if (!isRecord(answer) || answer.state !== 'done') throw new HubError('unavailable', 200);
