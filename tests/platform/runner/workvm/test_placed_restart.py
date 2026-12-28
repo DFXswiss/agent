@@ -511,16 +511,18 @@ UNPROVEN = (ATTEMPT, {"reason": "restart"})
 
 @pytest.mark.parametrize("apart", [1, -1], ids=["in order", "clock set back"])
 @pytest.mark.parametrize(
-    ("other", "states", "snapshot", "unsure"),
+    ("other", "states", "snapshot", "note"),
     [
-        (UNPROVEN, "01", None, True),
-        (UNPROVEN, "01", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, True),
-        (UNPROVEN, "10", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, True),
-        (UNPROVEN, "11", {"digest": "1" * 64, "anew": True, "requested": None}, True),  # nobody knows the requested one
-        (UNPROVEN, "00", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, False),
-        (UNPROVEN, "00", None, False),
-        (PROVEN, "10", {"digest": "0" * 64, "anew": False, "requested": "0" * 64}, True),
-        (PROVEN, "01", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, False),
+        (UNPROVEN, "01", None, testrun.UNSURE),
+        (UNPROVEN, "01", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, testrun.UNSURE),
+        (UNPROVEN, "10", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, testrun.UNSURE),
+        (UNPROVEN, "01", {"digest": "1" * 64, "anew": True, "requested": None}, testrun.UNSURE),
+        (UNPROVEN, "11", {"digest": "1" * 64, "anew": True, "requested": None}, testrun.UNCHECKED),
+        (PROVEN, "11", {"digest": "1" * 64, "anew": True, "requested": None}, testrun.UNCHECKED),
+        (UNPROVEN, "00", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, None),
+        (UNPROVEN, "00", None, None),
+        (PROVEN, "10", {"digest": "0" * 64, "anew": False, "requested": "0" * 64}, testrun.UNSURE),
+        (PROVEN, "01", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, None),
     ],
 )
 def test_an_answer_for_runs_that_may_have_started_says_of_none_on_which_workspace_it_ran(
@@ -529,16 +531,32 @@ def test_an_answer_for_runs_that_may_have_started_says_of_none_on_which_workspac
     other: tuple[str, dict[str, Any]],
     states: str,
     snapshot: dict[str, Any] | None,
-    unsure: bool,
+    note: str | None,
     apart: int,
 ) -> None:
     """The named run is only the one with the smallest random ID, and nothing says that its command started. Red before:
     where its digest was another one than the requested, or than the one of the run with the earliest time, the answer
-    said that it ran on the session's workspace; where only the other run's was, it said nothing."""
+    said that it ran on the session's workspace; where only the other run's was, it said nothing. Red before as well:
+    where nobody knew the requested workspace, it said that the runs did not all have it."""
     result = after(scene[DEVICE_A], UNPROVEN, other, apart=apart, lost=1, states=states, snapshot=snapshot)
     assert (result["run_id"], result["reason"]) == ("tr-000000000000", "vm_lost")
-    assert testrun.ANEW not in result["tail"]
-    assert (testrun.UNSURE in result["tail"]) == unsure
+    said = [text for text in (testrun.ANEW, testrun.UNSURE, testrun.UNCHECKED) if text in result["tail"]]
+    assert said == ([] if note is None else [note])
+    assert result["tail"].endswith(MAY_HAVE_RUN)
+    assert scene[DEVICE_A].world.started == []
+
+
+def test_the_only_run_that_may_have_started_is_given_its_workspace_without_a_word_that_it_ran(
+    scene: dict[str, Device],
+) -> None:
+    """Its row says `vm_lost`, so the answer knows the run and its workspace, but not whether its command started. Red
+    before: the answer said that it ran on the session's workspace."""
+    snapshot = {"digest": "1" * 64, "anew": True, "requested": "0" * 64}
+    lost_vm = (ATTEMPT, {"reason": "vm_lost"})
+    result = after(scene[DEVICE_A], lost_vm, PROVEN, lost=1, states="10", snapshot=snapshot)
+    assert (result["run_id"], result["reason"]) == ("tr-000000000000", "vm_lost")
+    assert testrun.ANEW in result["tail"]
+    assert " ran " not in result["tail"]
     assert result["tail"].endswith(MAY_HAVE_RUN)
     assert scene[DEVICE_A].world.started == []
 
