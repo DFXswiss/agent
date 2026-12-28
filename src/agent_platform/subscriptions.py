@@ -86,8 +86,10 @@ measure only). The token is created on the device and never printed here.
   provider, the user's or an organization's, the primary one included (`managed`); `logout` keeps its name, note,
   address, mailbox and use and says why there is no login (`relogin` `logged_out`).
 - `use` takes a further subscription of either provider, a person's and an organization's alike (ADR-1882, amendment of
-  2026-12-27), a person's primary one too: with its first use it is no primary one any more, and it serves the user's
-  own sessions only where its use names their organization (amendment of 2026-12-28). An organization's subscription
+  2026-12-27), a person's primary one too: with its first use it is no primary one any more (amendment of 2026-12-28).
+  The user's own sessions run on it with `--own` in every organization, and without it wherever the use releases it: in
+  the organizations it names, with the pool in those the pool serves, and in an admin's private organization while
+  ADR-1907 is switched on. Any number of the user's subscriptions can have `--own`. An organization's subscription
   serves its organization once its use names it. The hub names it for one of the second provider that comes without a
   use; one of the first provider without a use is measured only. `use --measure` seals the empty use, which serves
   nobody.
@@ -100,14 +102,16 @@ measure only). The token is created on the device and never printed here.
   primary record is changed here (else `invalid_argument`, `reason: primary`); the user's own of the second provider is
   written where the hub takes it (`sublist.store`), a new use of either by its ID. The provider offers no revocation of
   a setup token: `logout` answers `revoke_at` (where the user revokes it).
-- `subscriptions use --id (--measure | [--pool] [--org <org_id>]...)`: which sessions besides the user's own may use
-  the subscription (ADR-090 section 3): the sealed `use` of the record and, in the same `PUT`, its plaintext mirror
+- `subscriptions use --id (--measure | [--own | --no-own] [--pool] [--org <org_id>]...)`: which sessions may use the
+  subscription (ADR-090 section 3): the sealed `use` of the record and, in the same `PUT`, its plaintext mirror
   for the hub (which tells the devices of those organizations); `--measure` switches every use off. `--pool` counts
   only for a user with the platform role `operator` (the organizations of the root-signed platform log). Every write
   of `rename`, `note`, `logout` and `use` sends the mirror of the use it sealed. A `use` that names an organization
   the record was not released to before brings the account's address sealed for its members (`_released`). A record
   whose use also names the user itself serves the user's own sessions (ADR-1882, "Built: the own sessions as a use"):
-  it is shown as `own` true, never as an organization, and stays so until `--measure`.
+  it is shown as `own` true, never as an organization. `--own` gives it that use, and the write says so to the hub
+  (`own`), so a hub from before it refuses the write. Without `--own` and `--no-own` the own sessions stay as they
+  are, also those of the primary record, which it serves without a use; `--no-own` and `--measure` end them.
 - A record that does not verify is listed `unverifiable` with its code and nothing of its body (no name, no use): it
   is never usable and never offered to a session (ADR-082 section 9.14). When its newest version was written by an
   agent of the user that its successor replaced (`author_not_writer`, `resign.Resigner.hint`), `next` names what
@@ -186,6 +190,7 @@ subscriptions do not replace each other:
 
 from __future__ import annotations
 
+import argparse
 import base64
 import json
 import re
@@ -1112,6 +1117,7 @@ def _seal_put(
     named: dict[str, Any] | None = None,
     primary: bool = False,
     same_login: bool = False,
+    own: bool = False,
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
@@ -1119,7 +1125,8 @@ def _seal_put(
     names none, and the mirror stays as the hub holds it. `named` is what the write brings of the account's address
     (`address`, `addresses`; `agent_platform.subaddresses`). Only a completed login creates a record (module docstring),
     so there is a stored version. The user's own primary login of the second provider (`primary`) goes where the hub
-    takes it, which knows no use, and says whether its login is the stored one (`same_login`, `sublist.store`)."""
+    takes it, which knows no use, and says whether its login is the stored one (`same_login`, `sublist.store`). `own`:
+    this write gives the record the own sessions of the user, which its mirror says."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
@@ -1134,7 +1141,7 @@ def _seal_put(
     put: dict[str, Any] = {"record": record, "expected_version": version, **(named or {})}
     own_second = primary and org is None and kind == PROGRAM_KIND
     if not own_second and (org is None or "use" in body):
-        put["use"] = body.get("use", {"pool": False, "orgs": []})
+        put["use"] = {**body.get("use", {"pool": False, "orgs": []}), **({"own": True} if own else {})}
     return sublist.store(account, record_id, put, own_second=own_second, same_login=same_login)
 
 
@@ -1714,7 +1721,8 @@ def change(
     `program_edit` is the edit of a subscription of the second provider where it differs. A person's primary record of
     the first provider is not changed here (`primary`); one of the second is managed by its ID like a further one
     (`managed`). `released`: the edit names whom the record serves, which the owner chooses for every record: the
-    primary one of either provider is written by its ID with that use, and the hub ends its mark. `only` (never for the
+    primary one of either provider is written by its ID with that use, and the hub ends its mark; the edit finds in it
+    the use the mark stands for, the own sessions. `only` (never for the
     user's own primary login, whose route compares no signature): the change is made to the record in this state alone,
     in every attempt; any other is `version_conflict`."""
     for _attempt in range(2):
@@ -1736,11 +1744,16 @@ def change(
             raise unverified(error.code) from None
         before, login_before = _used_orgs(body), _login_of(body)
         email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not released
+        if released and org is None and answer.get("primary") is True:
+            body["use"] = {"pool": False, "orgs": [account.user_id]}
         (edit if kind == KIND or program_edit is None else program_edit)(body)
         same = _login_of(body) == login_before
         login_before.clear()
         version = int(str(header["version"]))
+        own = account.user_id in _used_orgs(body) and account.user_id not in before
         try:
+            if own and org is not None:
+                raise PlatformError("invalid_argument", reason="use")  # an organization has no own sessions
             named = _released(account, header, body, before, org)
             if primary and org is None and not same:
                 named = _new_login(account, header, email, keys)
@@ -1757,6 +1770,7 @@ def change(
                 named=named,
                 primary=primary,
                 same_login=same,
+                own=own,
             )
         except PlatformError as error:
             if error.fields.get("hub_error") in CONCURRENT:
@@ -1821,14 +1835,14 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     orgs = sorted({uuid_argument(org) for org in args.org or []})
-    if args.measure == bool(args.pool or orgs) or len(orgs) > MAX_ORGS:
+    if args.measure == bool(args.pool or orgs or args.own) or len(orgs) > MAX_ORGS:
         raise PlatformError("invalid_argument", reason="use")
     wanted: dict[str, Any] = {"pool": bool(args.pool), "orgs": orgs}
 
     def edit(body: dict[str, Any]) -> None:
-        # the own sessions stay a use of the record: only `--measure` ends them
-        keeps = not args.measure and account.user_id in _used_orgs(body)
-        named = sorted({*orgs, account.user_id}) if keeps else orgs
+        # nobody loses the own sessions unasked: without `--own` and `--no-own` they stay as they are
+        kept = not args.measure and account.user_id in _used_orgs(body)
+        named = sorted({*orgs, account.user_id}) if (kept if args.own is None else args.own) else orgs
         if len(named) > MAX_ORGS:
             raise PlatformError("invalid_argument", reason="use")
         wanted["orgs"] = named
@@ -2744,13 +2758,19 @@ def register(tree: Tree) -> None:
         group,
         "use",
         use,
-        "which sessions may use a subscription: --measure (only measured), the shared pool of DFX or organizations",
+        "which sessions may use a subscription: --measure (only measured), your own, the shared pool of DFX or"
+        " organizations",
         writes=True,
         example="agent-platform subscriptions use --id <subscription_id> --org <org_id>",
-        words="verwendung freigeben nutzen messen organisation pool use share measure organization",
+        words="verwendung freigeben nutzen messen eigene organisation pool use share measure own organization",
     )
     sub.add_argument("--id", required=True)
     sub.add_argument("--measure", action="store_true", help="only measure it (the default of a new subscription)")
+    sub.add_argument(
+        "--own",
+        action=argparse.BooleanOptionalAction,
+        help="your own sessions, in every organization (without it they stay as they are)",
+    )
     sub.add_argument("--pool", action="store_true", help="the shared pool of DFX (platform role `operator` only)")
     sub.add_argument("--org", action="append", help="an organization whose sessions may use it (repeatable)")
     sub = tree.command(

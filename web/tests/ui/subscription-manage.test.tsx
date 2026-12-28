@@ -245,14 +245,23 @@ describe.each([
     await counted(2);
     fireEvent.click(own().getByTestId('subcard.actions.more'));
     fireEvent.click(own().getByTestId('subcard.use'));
-    // nothing is chosen yet: the form says what it is used for now and saves nothing
-    expect(own().getByTestId('subuse.own')).toHaveTextContent('Your own sessions use it now.');
+    // the own sessions are chosen, as they use it now, and nothing is to be saved before another choice
+    expect(own().getByTestId('subuse.own')).toHaveTextContent('Your own sessions use it now, and they go on');
     expect(own().getByTestId('subuse.measure')).not.toBeChecked();
-    expect(own().getByTestId('subuse.shared')).not.toBeChecked();
+    expect(own().getByTestId('subuse.shared')).toBeChecked();
+    expect(own().getByTestId('subuse.own-sessions')).toBeChecked();
     expect(own().getByTestId('subuse.save')).toBeDisabled();
-    fireEvent.click(own().getByTestId('subuse.shared'));
+    // no place at all is no choice either: it would end the own sessions like "Only measure"
+    fireEvent.click(own().getByTestId('subuse.own-sessions'));
+    expect(own().getByTestId('subuse.own')).toHaveTextContent('at least one more place');
+    expect(own().getByTestId('subuse.save')).toBeDisabled();
+    fireEvent.click(own().getByTestId('subuse.measure'));
     expect(own().queryByTestId('subuse.own')).toBeNull();
+    expect(own().getByTestId('subuse.save')).toBeEnabled();
+    fireEvent.click(own().getByTestId('subuse.shared'));
+    fireEvent.click(own().getByTestId('subuse.own-sessions'));
     fireEvent.click(own().getByTestId(`subuse.org.${t.org}`));
+    expect(own().queryByTestId('subuse.own')).toBeNull();
     // a device renews the login just now: the hub stores nothing, the form says when to try again and keeps the choice
     hub.failPut.push(new HubError('conflict', 409, { reason: 'in_use' }));
     fireEvent.click(own().getByTestId('subuse.save'));
@@ -261,7 +270,11 @@ describe.each([
     expect(failed).toHaveTextContent('The login is being renewed right now.');
     fireEvent.click(own().getByTestId('subuse.save'));
     expect(await screen.findByTestId('subuse.saved')).toBeVisible();
-    await waitFor(() => expect(own().getByTestId('subcard.use-kind')).toHaveTextContent('shared with sessions'));
+    // the organization is added, and the own sessions go on using it
+    const both = [t.me.id, t.org].sort();
+    expect((await hub.opened(id(0))).use).toEqual({ pool: false, orgs: both });
+    expect(hub.puts.at(-1)!.body.use).toEqual({ pool: false, orgs: both, own: true });
+    await waitFor(() => expect(own().getByTestId('subcard.use-kind')).toHaveTextContent('own sessions and shared'));
     expect(own().queryByTestId('subcard.access')).toBeNull();
     fireEvent.click(own().getByTestId('subcard.use.close'));
     fireEvent.click(own().getByTestId('subcard.actions.more'));
@@ -577,6 +590,19 @@ describe('Manage subscriptions: while the list is read', () => {
     fireEvent.click(card.getByTestId('subuse.own-sessions'));
     fireEvent.click(card.getByTestId('subuse.save'));
     await waitFor(async () => expect(await useOf(hub)).toEqual({ pool: false, orgs: [t.org] }));
+  });
+
+  it.each(PROVIDERS)('gives a further one to the own sessions as well ($provider)', async ({ provider }) => {
+    const { t, hub } = await page('/subscriptions/manage', further(provider));
+    await counted(2);
+    const card = choose(0, 'use');
+    fireEvent.click(card.getByTestId('subuse.shared'));
+    expect(card.getByTestId('subuse.own-sessions')).not.toBeChecked();
+    fireEvent.click(card.getByTestId('subuse.own-sessions'));
+    fireEvent.click(card.getByTestId('subuse.save'));
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
+    expect(hub.puts.map((put) => put.body.use)).toEqual([{ pool: false, orgs: [t.me.id], own: true }]);
+    await waitFor(() => expect(card.getByTestId('subcard.use-kind')).toHaveTextContent(/^own sessions$/));
   });
 
   it.each(PROVIDERS)('says on the card that a use was not saved, its form closed ($provider)', async ({ provider }) => {

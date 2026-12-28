@@ -995,7 +995,9 @@ A person with several subscriptions could not say that a second one serves the o
    The runner checks what it checks for an organization: the row names the owner, and the sealed use of a record of exactly that person does (`agent_runner.model.operator.own`).
    A record without a sealed use never serves the own sessions.
 7. The web and the agent tool name such a use the own sessions and never list the person among the organizations.
-   A save of another choice there keeps it: in the web only the person's own choice ends it, in the tool only `use --measure`.
+   The form "Use" offers it as a place of every own subscription, and the tool as `use --own`; for the marked record both start from the own sessions as chosen, so its owner adds an organization without losing them.
+   Only the person's own choice ends it: in the web the box or "Only measure", in the tool `--no-own` or `--measure`.
+   When a record moves to an organization, this use ends: the client seals the use without the person, and one that named nothing else names the organization (`servedBy` of the web's `transfer.ts`, `agent_platform.orgsubs._seal_use`).
 8. The placement counts these records as own ones on the devices that open them (`agent_hub.scheduler.reach`), and on every other device judges the session as before.
 
 Order of deployment: an older runner, or a relay with an older executor, is never ordered such a record, and the owner's marked record and the organizations' serve there as before.
@@ -1003,7 +1005,7 @@ An older hub refuses `use.own` and changes nothing.
 An older client never sends the field, and a write of it that carries the use along (a new name, a new note) keeps it.
 Its form "Use" shows the person as an organization without a name and keeps the use as long as that box stays chosen; a new use with an older tool replaces the list and with it this use.
 
-Still open here: the choice in the web form "Use" and in the agent tool, and the end of this use when a record moves to an organization; the reviewer's and the agent's choice of a program, which still ask for the marked record alone.
+Still open here: the reviewer's and the agent's choice of a program, which still ask for the marked record alone.
 
 ### Built: one list and one shape
 
