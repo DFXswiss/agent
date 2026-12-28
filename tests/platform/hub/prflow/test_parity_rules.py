@@ -828,6 +828,64 @@ def test_a_red_job_shows_the_check_red_before_its_run_ended(
     assert _judged("fix_checks", _history("fix_checks", {}, rows, state={}, person_retries=True))[-1] == expected
 
 
+CLOSE: Rows = {"changes": (Change("closed", AT, "open", "closed"), Change("reopened", _at(30), "closed", "open"))}
+
+
+def _seen(*said: tuple[float, str]) -> Rows:
+    return {"intents": tuple(Intent("status", A, _at(at), detail={"description": text}) for at, text in said)}
+
+
+@pytest.mark.parametrize(
+    ("kept", "before", "reviewed", "expected"),
+    [
+        ({"runs": None}, 0.5, -100, ("not_judged", "between_passes")),
+        ({"runs": None, "light": ()}, 0.5, -100, ("not_judged", "between_passes")),
+        ({"platform_runs": True}, 0.5, -100, ("not_judged", "between_passes")),
+        ({"runs": _both(-60, 0.2, "cancelled")}, 0.5, -100, ("not_judged", "between_passes")),  # by the close
+        ({"runs": None}, 1, -100, ("unexplained", "nothing_followed")),  # the planner had a pass to record it
+        ({"runs": None}, 0.5, 10, ("unexplained", "nothing_followed")),  # no Review 1 was clean yet
+        ({"runs": _both(-60, 0.2)}, 0.5, -100, ("unexplained", "nothing_followed")),  # no run was red
+    ],
+)
+def test_a_fix_right_before_the_close_is_not_judged_where_no_run_says_since_when_the_check_was_red(
+    kept: dict[str, Any], before: float, reviewed: float, expected: tuple[str, str]
+) -> None:
+    """The planner still saw the check running, and named it red only after the pull request was reopened."""
+    rows: Rows = {
+        "reviews": (Review(1, A, _at(reviewed), "no_defect"),),
+        "jobs": (("fix_checks", A, _at(-before)),),
+        "intents": (Intent("fix_checks", A, _at(31)),),
+    }
+    seen = _seen((-90, "light_pending"), (31, "light_failed"))
+    history = _history("fix_checks", CLOSE, rows, seen, saw=None, state={}, person_retries=True)
+    assert _judged("fix_checks", replace(history, **kept))[-1] == expected
+
+
+@pytest.mark.parametrize(
+    ("said", "expected"),
+    [
+        ((-2.5, plan.PENDING), ("not_judged", "between_passes")),
+        ((-2, plan.PENDING), ("unexplained", "nothing_followed")),  # a pass with an assessment after the job
+        (None, ("unexplained", "nothing_followed")),
+    ],
+)
+@pytest.mark.parametrize("name", ["fix_checks", "conflict", "review_1"])
+def test_an_order_given_while_the_planner_had_no_assessment_until_the_close_may_be_the_one_recorded_later(
+    name: str, said: tuple[float, str] | None, expected: tuple[str, str]
+) -> None:
+    """Three minutes before the close; an assessment that came back before it gave the planner a pass."""
+    state: Rows = _merge(CLEAN, _red(-90)) if name == "fix_checks" else {}
+    if name == "conflict":
+        state = {"changes": (Change("mergeable", _at(-90), "clean", "conflict"),)}
+    rows: Rows = {"jobs": ((name, A, _at(-3)),), "intents": (Intent(name, A, _at(31)),)}
+    first = (-80.0, KINDS[name].saw)
+    seen = _seen(first, *(() if said is None else (said, (30.5, KINDS[name].saw))))
+    history = _history(name, state, CLOSE, rows, seen, saw=None, state={}, person_retries=True)
+    assert _judged(name, history)[-1] == expected
+    back = replace(history, intents=(*history.intents, *_seen((-0.5, "light_pending"))["intents"]))
+    assert _judged(name, back)[-1] == ("unexplained", "nothing_followed")
+
+
 RED_THEN_ROWS: Rows = {
     **CLEAN,
     "runs": (

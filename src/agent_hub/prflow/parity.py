@@ -114,7 +114,8 @@ the merge (ADR-1153): neither the merge nor a wait that stood until then explain
   draft at a held head without an intent is not judged (`send_back_not_kept`), whatever the status refused before.
 
 Each planner's pass may see a state up to `PASS` late, so a state that lasted less proves nothing: neither a step
-without an intent, nor an intent recorded in the next stay for an order given in the last pass of the one before.
+without an intent, nor an intent recorded in the next stay for an order given in the last pass of the one before, or
+while the planner had no assessment of the head until that one ended (`_assessed`).
 
 **A fact without an intent** is `unexplained` only where the kept rows show that the planner had to record one
 (`_missing`): a status in which it plans the step (`PLANNED`) stood for at least one pass of the time the step can
@@ -979,8 +980,8 @@ def _undecided(history: History, intent: Intent, free: Sequence[Fact], end: date
     state = _begun(history, intent)
     if state.unknown is not None and any(at < intent.at for at, _ in free):
         return state.unknown
-    # given before the planner had a pass to order it in an earlier stay: it saw the state only in this one, and orders
-    # once a head
+    # given before the planner had a pass to order it in an earlier stay, or while it had no assessment of the head until
+    # that stay ended: it saw the state only in this one, and orders once a head
     name = _attempt(history, intent.kind, intent.head, intent.at)
     retried = intent.kind == "fix_checks" and name != HEAVY_ROWS
     due = max(_waited(_retries(history, intent.head, intent.at)), default=EVER) if retried else EVER
@@ -988,17 +989,29 @@ def _undecided(history: History, intent: Intent, free: Sequence[Fact], end: date
     jobs = [at for kind, head, at in history.jobs if (kind, head) == (intent.kind, intent.head)]
     jobs = [at for at in jobs if at >= state.since or (retried and _reddening(history, intent, at))]
     given = [at for at in jobs if _attempt(history, intent.kind, intent.head, at) == name]
-    return "between_passes" if any(at <= left < max(at, due) + PASS for at in given for left in ends) else None
+    missed = (not _assessed(history, intent.head, max(at, due), left) for at in given for left in ends if at <= left)
+    return "between_passes" if any(missed) else None
+
+
+def _assessed(history: History, head: str, since: datetime, until: datetime) -> bool:
+    """The planner had a pass with an assessment of `head` from `since` to `until`: its status names one that began in
+    that time, or stood for a pass of it."""
+    if until - since < PASS:
+        return False
+    views = [(at, min(end or until, until)) for at, end, text in _views(history, head) if text not in UNDECIDED]
+    return any(since <= at < until or end - max(at, since) >= PASS for at, end in views)
 
 
 def _reddening(history: History, intent: Intent, at: datetime) -> bool:
-    """A light run of the head of `intent` that ended red was going at `at`, after a clean Review 1: a red job shows
-    the check red before GitHub ends its run, and no row keeps when."""
+    """A light run of the head of `intent` that ended red, or that the close cancelled, was going at `at`, after a clean
+    Review 1: a red job shows the check red before GitHub ends its run, and no row keeps when. Where no light run of the
+    head is kept, no row says that none was red."""
     clean = _clean_since(
         [r for r in sorted(history.reviews, key=lambda r: r.at) if r.head == intent.head and r.at < at]
     )
-    runs = [run for run in history.runs or () if run.head == intent.head and run.conclusion in RED]
-    return clean is not None and any(_began(run) <= at < run.ended for run in runs)
+    runs = [run for run in history.runs or () if run.head == intent.head]
+    red = any(_began(run) <= at < run.ended for run in runs if run.conclusion in (*RED, "cancelled"))
+    return clean is not None and (not runs or red)
 
 
 def _order_end(history: History, kind: str, stay: Stay | None) -> datetime | None:

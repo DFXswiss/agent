@@ -511,6 +511,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
 - A step whose state lasted less than one pass of the planner is not judged either (`between_passes`): the hub often merges within seconds of Ready, and the planner looks once a minute.
   The same holds for a fix ordered on a red job before GitHub ended its run, when the pull request closed within that pass: no row keeps when the job turned red.
   The same holds for an order given before the planner had a pass to record it, when the pull request was then closed or left the head and the planner recorded the step only once it was back.
+  It holds as well where the planner had no assessment of the head from the order until the close, and for a fix right before the close where no light run of the head is kept or the close cancelled the one that was going.
   It is no explained difference, so a day with many of them shows few compared cases instead of parity.
   A Review 2 that follows a merge (ADR-1153) is judged by the same rule: the planner orders it once the light checks are green, so it is a difference only when they were green for a pass before the merge.
 - The result is recorded as audit rows `pr.parity` in the default workgroup of the repository's organization, whose members read the same intents already; so a session of that workgroup reads it with `list_audit`.
