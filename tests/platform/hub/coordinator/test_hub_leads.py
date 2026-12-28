@@ -7,7 +7,6 @@ against a real PostgreSQL. Off by default; nothing here sets a feature switch.""
 from __future__ import annotations
 
 import secrets
-import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any, cast
@@ -31,14 +30,12 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_coordinator import HEAD, NUMBER, _now, _on, _pull, _session, _state, _sweep
 from tests.platform.hub.kept import history
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 DEFAULT = {"enabled": False, "set_by": None, "set_at": None}
-WAIT = 0.5
-"""Seconds a change that waits for a lock stays unfinished in the tests of two transactions at once; an unlocked one ends
-in milliseconds."""
 
 
 def _path(ops: Ops, wg: str | None = None) -> str:
@@ -162,8 +159,8 @@ def _change(ops: Ops, user: str, *, enabled: bool = True) -> dict[str, Any]:
 
 @pytest.mark.parametrize("change", ["demoted", "archived"])
 def test_a_demotion_or_an_archiving_that_commits_meanwhile_refuses_the_change(ops: Ops, change: str) -> None:
-    """`hubleads.put` holds the organization's row `FOR SHARE` before it reads the admin right and the archived state: an
-    append to the organization's log, which holds that row `FOR UPDATE` (`orgs.append`), and demotes the admin or
+    """`hubleads.put` holds the organization's row `FOR SHARE` before it reads the admin right and the archived state:
+    an append to the organization's log, which holds that row `FOR UPDATE` (`orgs.append`), and demotes the admin or
     archives the workgroup is waited for, and the change is refused."""
     desk = ops.desk
     executor = ThreadPoolExecutor(1)
@@ -178,8 +175,8 @@ def test_a_demotion_or_an_archiving_that_commits_meanwhile_refuses_the_change(op
             else:
                 appender.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", (UUID(desk.wg),))
             putting = executor.submit(_change, ops, ops.scene.admin.id)
-            time.sleep(WAIT)
-            assert not putting.done()  # it waits for the append
+            until_waiting(ops.hub.pool, what="the change")  # it waits for the append; not a fixed sleep (`lock_waits`)
+            assert not putting.done()
         with pytest.raises(HubError) as refused:
             putting.result(timeout=30)
     finally:
@@ -202,8 +199,8 @@ def test_two_admins_who_switch_it_on_at_once_write_it_once(ops: Ops) -> None:
             now = ops.hub.app.state.hub.clock()
             won = hubleads.put(first, UUID(scene.admin.id), UUID(desk.wg), enabled=True, now=now)
             second = executor.submit(_change, ops, scene.writer.id)
-            time.sleep(WAIT)
-            assert not second.done()  # it waits for the row the first inserted
+            until_waiting(ops.hub.pool, what="the second change")  # for the row the first inserted (`lock_waits`)
+            assert not second.done()
         lost = second.result(timeout=30)
     finally:
         executor.shutdown(wait=True)
