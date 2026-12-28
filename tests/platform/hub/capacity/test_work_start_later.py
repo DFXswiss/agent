@@ -711,7 +711,9 @@ def test_a_size_only_a_placement_had_is_settled_without_the_lock(scene: Moves, m
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_wait_ends_although_every_poll_meets_the_held_lock(scene: Moves, kind: str) -> None:
-    """The backstop belongs to a judgement; a ticket no judgement reached `later.GRACE` after it ends unjudged."""
+    """The backstop belongs to a judgement; a ticket no judgement reached `later.GRACE` after it ends unjudged. A start
+    on the caller's device names the disk that device weighs, here the 50 GiB of its clone base; the others are judged
+    over several devices and name what a start is charged."""
     found = start(scene, kind)
     with held(scene):
         found.post()
@@ -720,12 +722,14 @@ def test_a_wait_ends_although_every_poll_meets_the_held_lock(scene: Moves, kind:
     scene.desk.execute("UPDATE hub.work_placement SET state = 'cancelled', reason = 'lost', ended_at = created_at")
     waiting = "UPDATE hub.work_start SET target = NULL, granted_at = NULL, reason = 'disk', retry_at = %s"
     scene.desk.execute(waiting, scene.now())
+    scene.desk.online(scene.short, {**ROOMY, disk.BASE: 50 * GIB})
     with held(scene):
         scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()))
         assert later.POLL_AFTER in found.post().json()
         scene.desk.hub.clock.advance(int(later.GRACE.total_seconds()))
         answer = found.post().json()
         assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
+        assert f" s for {50 if kind == 'work' else 15} GiB of disk" in answer["message"]
     later.wait()
     assert found.row("closed_at IS NOT NULL") == (True,)
 

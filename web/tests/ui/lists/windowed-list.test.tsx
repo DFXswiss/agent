@@ -901,6 +901,8 @@ describe('reading position', () => {
       for (let step = 0; step < 2; step += 1) readBack('list');
       expect(texts()).toEqual(['t12', 't14', 't15', 't16', 't17', 't18', 't19']);
       scrollBy.mockClear();
+      // a click ends the hold of the last step, whose correction moved nothing here (`scrollBy` only notes it)
+      fireEvent.click(document.body);
       // the rows between the two come in again: t14 moved from 5 to 15
       readOn('list');
       expect(texts()).toEqual(['t12', 't13', 't14', 't15', 't16', 't17']);
@@ -968,6 +970,17 @@ describe('reading position', () => {
       draw(10);
       expect(scroll).toBe(-40);
       all.unmount();
+      // an answer comes in below the new row, above the line that is held: the new row stays, as below any loaded row
+      const newer = joined();
+      newer.update({ items: [head!, ...make(90, 1), ...make(80, 1), ...rest], ...props });
+      expect(scroll).toBe(59);
+      newer.unmount();
+      // the new row is drawn right before further ones come in, and no size was reported yet
+      const between = joined(25);
+      late = 10;
+      between.update({ items: [head!, ...make(80, 2), ...make(90, 1), ...rest], ...props });
+      expect(scroll).toBe(45);
+      between.unmount();
       const twice = joined(25);
       twice.update({ items: [head!, ...make(80, 2), ...make(90, 1), ...rest], ...props });
       expect(scroll).toBe(99);
