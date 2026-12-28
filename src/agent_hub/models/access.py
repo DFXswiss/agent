@@ -1513,6 +1513,11 @@ class Facts:
     and for the notice of an outage) and the kept figures of the urgency rule it read (`urgency.rule.Kept`, once per
     organization and pass). None: facts made without a pass (`_once` gives them one)."""
 
+    def opens(self) -> tuple[str, ...]:
+        """Those of `shared.OPENS` the runner of the device announced (`takes_further`, `takes_lent`)."""
+        held = {PROGRAM_RECORDS: self.takes_further, PROGRAM_PERSONAL: self.takes_lent}
+        return tuple(feature for feature in shared_rule.OPENS if held[feature])
+
 
 LOGS_READ = (
     "EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome = 'ok' OR q.outcome IS NULL))"
@@ -2417,27 +2422,28 @@ def org_outage(connection: Connection, org: UUID, now: datetime, platform: Platf
     A deferral, a record on probation, a refused model, a refusal of a runner and a week per model are no outage; None
     without one.
 
-    A further program's subscription counts while sessions can run on it: while the switch `multi_agent` is on, and one
-    that is not the organization's primary record while a device of the organization opens it (`shared.takes_further`
-    with the feature it needs, `shared.Release.needs`). The limits of the primary one are kept under the family's key
-    of the organization as well (`limits.states_of`), as the decision joins them (`_program_reads`)."""
+    A subscription counts while sessions of the organization can run on it (`shared.startable`): one of a further
+    program that is not the organization's primary record while a device of the organization opens it, one of either
+    program that the operator's pool alone releases while the organization has a platform device. One of a further
+    program counts only while the switch `multi_agent` is on. The limits of the primary one are kept under the family's
+    key of the organization as well (`limits.states_of`), as the decision joins them (`_program_reads`)."""
     ends: list[datetime | None] = []
     settings = bound.access()
     # the subscriptions, verdicts and readings from the organization's prepared candidate list (ADR-1963)
     prepared = candidate_rows.read(connection, org, platform, now, None if settings is None else settings.verdict_key)
-    verdicts = {release.id: verdict for release, verdict in zip(prepared.releases, prepared.verdicts, strict=True)}
+    releases = list(prepared.releases)
+    verdicts = {release.id: verdict for release, verdict in zip(releases, prepared.verdicts, strict=True)}
     keys = {str(record): [str(record)] for record in verdicts}
     if settings is not None and settings.features.enabled(MULTI_AGENT):
-        needed = {need for held in prepared.programs if (need := held.release.needs()) is not None}
-        opened = {None, *(need for need in sorted(needed) if shared_rule.takes_further(connection, org, need))}
         for held in prepared.programs:
-            if held.release.needs() in opened:
-                verdicts[held.id] = held.verdict
-                family = [limits.own_key(org, held.family)] if held.primary else []
-                keys[str(held.id)] = [str(held.id), *family]
+            releases.append(held.release)
+            verdicts[held.id] = held.verdict
+            family = [limits.own_key(org, held.family)] if held.primary else []
+            keys[str(held.id)] = [str(held.id), *family]
+    startable = {release.id for release in shared_rule.startable(connection, org, releases)}
     states = limits.states_of(connection, keys, now)
     for record, verdict in verdicts.items():
-        if verdict != summary.VERIFIED:
+        if verdict != summary.VERIFIED or record not in startable:
             continue
         reading = prepared.readings.get(record)
         used, until = quotas.whole_used_up([] if reading is None else reading["windows"], now)
@@ -2789,11 +2795,12 @@ def _walked(
         kept = {} if facts.verified is None or facts.verified.shared is None else facts.verified.shared
         family = None if program is None else program.family
         # an owner's duplicate account is read once per pass of `decide_again` (no decision names an account)
-        lent = facts.takes_lent
+        # and the features of the device that open the records it may be a duplicate of
+        opens = facts.opens()
         duplicate = _kept(
             kept,
-            ("duplicate", facts.owner, family, lent),
-            lambda: own_duplicate(connection, facts.owner, family, lent=lent),
+            ("duplicate", facts.owner, family, opens),
+            lambda: own_duplicate(connection, facts.owner, family, opens=opens),
         )
         out = _staying(reader, runs, duplicate) or walk(
             facts.preference,

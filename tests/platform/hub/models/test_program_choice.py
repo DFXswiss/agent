@@ -1067,8 +1067,10 @@ def test_the_operators_pool_takes_part_by_its_figure_once_the_log_grants_it(
     keys: Keys, kind: str, used: float, wins: bool
 ) -> None:
     """A subscription of either program released for the operator's pool is one of the organization while the platform
-    log grants it."""
+    log grants it, on a platform device."""
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
     _features(keys, keys.device, *RUNS, PROGRAM_PERSONAL)
+    _kind(keys, keys.device, "platform")
     _shared(keys, OTHER[kind], 60)
     reader = keys.bill.scene.reader.id
     _further(keys, reader, used, fetched=keys.hub.clock(), orgs=[], pool=True, kind=kind)
@@ -1090,6 +1092,44 @@ def test_a_session_whose_only_access_is_the_operators_pool_gets_it_on_a_platform
     task, session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
     assert _order(keys, session)[:3] == ("subscription", SHARED, pooled)
+
+
+@both
+def test_the_operators_pool_takes_no_part_without_a_platform_device(keys: Keys, kind: str) -> None:
+    """The walk reads the pool on a platform device alone, for either program, so without one an unused pooled record
+    neither beats a nearly used-up one of the other program nor decides the access kind: DFX access stays."""
+    _dfx(keys)
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    _features(keys, keys.device, *RUNS, PROGRAM_PERSONAL)
+    reader = keys.bill.scene.reader.id
+    pooled = _further(keys, reader, 0, fetched=keys.hub.clock(), orgs=[], pool=True, kind=kind)
+    _grant_operator_subscriptions(keys, reader)
+    assert _decided(keys) == (PROGRAM[FIRST], "platform")
+    _mark(keys, pooled)  # nor while it waits for its release
+    assert _decided(keys) == (PROGRAM[FIRST], "platform")
+    _lifted(keys, pooled)
+    held = _shared(keys, OTHER[kind], 90)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", SHARED, held)
+    _kind(keys, keys.device, "platform")
+    assert _decided(keys) == (PROGRAM[kind], "subscription")
+
+
+@both
+@pytest.mark.parametrize("opens", [False, True])
+def test_an_own_login_yields_to_the_organizations_further_one_only_where_a_device_opens_it(
+    keys: Keys, kind: str, opens: bool
+) -> None:
+    """The own login of an account the organization holds as a further record stays where no device opens that one
+    (`accounts.own_duplicate`), else the task had no access; every device opens one of the first program."""
+    _features(keys, keys.device, *(name for name in RUNS if opens or name != PROGRAM_RECORDS))
+    own, held = _own(keys, kind, 0), org_further(keys, keys.bill.scene.admin, 0, kind)
+    _account(keys, own, held)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    serves = opens or kind == FIRST
+    assert _order(keys, session)[:3] == ("subscription", *((SHARED, held) if serves else ("own", None)))
 
 
 def test_a_token_file_of_a_device_takes_no_part(keys: Keys) -> None:

@@ -439,6 +439,24 @@ def test_a_program_no_device_can_run_for_the_hosted_orchestrator_yields_to_the_o
     assert _hosted(keys) == CHOSEN[True]
 
 
+@EITHER
+def test_the_operators_pool_brings_its_program_only_with_a_platform_device(keys: Keys, second: bool) -> None:
+    """The walk reads the pool on a platform device alone, for either program: without one an unused pooled record
+    neither beats a fuller one of the other program nor brings its own while it is all there is."""
+    writer = keys.bill.scene.writer.id
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    kind = "openai_subscription" if second else "claude_subscription"
+    _further(keys, writer, 0, orgs=[], pool=True, kind=kind)
+    _grant_operator_subscriptions(keys, writer)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
+    assert _hosted(keys) == (None, None)
+    _subscription(keys, not second, 60)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
+    assert _hosted(keys) == CHOSEN[not second]
+    keys.bill.platform(keys.device)
+    assert _hosted(keys) == CHOSEN[second]
+
+
 @BOTH
 def test_the_hosted_orchestrator_walks_its_programs_subscriptions_of_an_organization_of_its_owner(
     keys: Keys, bound: None, named: dict[str, str]

@@ -1600,8 +1600,9 @@ def org_rows(
     owner's records one of these devices opens
     (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
     session's access applies, `agent_hub.models.access._shared`, in one statement for every device), one that needs a
-    device feature (`shared.Release.needs`) only through those that announced it - the subscriptions
-    the sessions on these devices may actually run on; None: all of them. For an admin's private organization while the
+    device feature (`shared.Release.needs`) only through those that announced it, one the operator's pool alone
+    releases (`shared.Release.only_pooled`) only through a platform device - the subscriptions the
+    sessions on these devices may actually run on; None: all of them. For an admin's private organization while the
     switch `admin_private_accesses` is on (`admin`, ADR-1907) also those of the organizations its sessions are served
     for (`shared.admin_orgs_of`), as they are placed on them; never the other way."""
     served = [org, *(UUID(found) for found in admin_orgs_of(connection, [str(org)], on=admin))]
@@ -1615,12 +1616,14 @@ def org_rows(
         from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415
 
         # a further record of a further program needs a device that announced it opens those (ADR-1882)
-        needs = {item.id: item.needs() for item in releases}
-        opened: dict[str | None, set[UUID]] = {}
-        for feature in {needs[item.id] for item in usable}:
-            among = devices if feature is None else records_devices(connection, devices, feature)
-            holders = {str(item.owner) for item in usable if needs[item.id] == feature}
-            opened[feature] = eligible_owners_of(connection, among, holders)
+        # and one the operator's pool alone releases, of either program, a platform device
+        needs = {item.id: (item.needs(), item.only_pooled()) for item in releases}
+        opened: dict[tuple[str | None, bool], set[UUID]] = {}
+        for need in {needs[item.id] for item in usable}:
+            feature, pooled = need
+            among = devices if need == (None, False) else records_devices(connection, devices, feature, platform=pooled)
+            holders = {str(item.owner) for item in usable if needs[item.id] == need}
+            opened[need] = eligible_owners_of(connection, among, holders)
         usable = [item for item in usable if UUID(str(item.owner)) in opened[needs[item.id]]]
     usable = listed(connection, usable)
     keys = {str(item.id): [str(item.id)] for item in usable}

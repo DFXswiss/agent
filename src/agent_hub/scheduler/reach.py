@@ -95,6 +95,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from functools import cache
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -330,11 +331,10 @@ def _own_serves(
     """Whether the own subscription the session's owner holds may serve it, by the rules of the access decision
     (`agent_hub.models.access`), the same for both agent programs: one its provider refused or that needs a login
     serves no session (`own_refusal`), and one whose account already is a subscription of an organization of the owner
-    serves from there alone (`own_duplicate`). A person's released record of the second program makes it such a
-    duplicate only where a device opens those: here while one of `devices` does (None: one of the organization), since
-    on that device the decision skips the own one. A device that opens none then counts as one without an access, which
-    only puts it behind the others."""
-    from agent_hub.device.features import PROGRAM_PERSONAL  # noqa: PLC0415 - kept beside the other lazy imports
+    serves from there alone (`own_duplicate`). A record of the second program that needs a device feature makes it such
+    a duplicate only where a device opens those (`shared.OPENS`): here while one of `devices` does (None: one of the
+    organization), since on that device the decision skips the own one. A device that opens none then counts as one
+    without an access, which only puts it behind the others."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the models area imports the scheduler
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
     from agent_hub.subscriptions.accounts import own_duplicate  # noqa: PLC0415 - its imports reach the scheduler
@@ -348,10 +348,10 @@ def _own_serves(
     if family is None:
         return not own_duplicate(connection, person)
     if devices is None:
-        lent = shared.takes_further(connection, asked.org, PROGRAM_PERSONAL)
+        opens = {feature for feature in shared.OPENS if shared.takes_further(connection, asked.org, feature)}
     else:
-        lent = any(_taking(connection, devices, [PROGRAM_PERSONAL]).values())
-    return not own_duplicate(connection, person, family, lent=lent)
+        opens = {feature for found in _taking(connection, devices, shared.OPENS).values() for feature in found}
+    return not own_duplicate(connection, person, family, opens=opens)
 
 
 def _crosses(connection: Connection, owner: UUID | str, *, task: UUID | str | None, session: UUID | str | None) -> bool:
@@ -563,9 +563,10 @@ def subscriptions(
     as every other session on the devices where none does.
 
     Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when some
-    device could open it: one that needs a feature while a device of an organization it is released for announced it
-    (`shared.taking_further`). `private` is then the switch of the view's configuration alone: the rule itself reads
-    whether `org` is private, and serves the organizations some device of it acts in (`shared.serving`)."""
+    device could open it: one that needs a feature while a device of an organization it is released for announced it,
+    one of the operator's pool alone while such an organization has a platform device (`_opened`). `private` is
+    then the switch of the view's configuration alone: the rule itself reads whether `org` is private,
+    and serves the organizations some device of it acts in (`shared.serving`)."""
     wanted = None if devices is None else [str(device) for device in devices]
     session_of = _Session(str(org), owner, private, task, session, platform)
     if wanted is None or not walk.hosted:
@@ -607,6 +608,26 @@ def _fetched(records: Iterable[_Record]) -> dict[str, str]:
     return {record.id: record.fetched for record in records if record.fetched is not None}
 
 
+def _opened(connection: Connection, records: Sequence[_Record]) -> list[_Record]:
+    """Those of `records` some device could open for a view that knows no device (`subscriptions`): a device of an
+    organization the record is released for by name, or a platform device of one the operator's pool reaches it for,
+    that announced the feature it needs. One statement at most for each feature and each of the two ways, none for a
+    record every device opens."""
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
+
+    @cache
+    def opening(feature: str | None, platform: bool) -> set[str]:
+        asked = [record.pooled if platform else record.orgs for record in records if record.needs == feature]
+        return shared.taking_further(connection, {org for orgs in asked for org in orgs}, feature, platform=platform)
+
+    return [
+        record
+        for record in records
+        if (record.orgs and (record.needs is None or not opening(record.needs, False).isdisjoint(record.orgs)))
+        or (record.pooled and not opening(record.needs, True).isdisjoint(record.pooled))
+    ]
+
+
 def _ordinary(
     connection: Connection,
     asked: _Session,
@@ -638,14 +659,7 @@ def _ordinary(
         union = sorted({admin for orgs in served.values() for admin in orgs})
     records = _records(connection, [asked.org], walk, asked.platform, union)
     if devices is None:
-        for feature in sorted({record.needs for record in records if record.needs is not None}):
-            orgs = {found for record in records if record.needs == feature for found in record.orgs | record.pooled}
-            opening = shared.taking_further(connection, orgs, feature)
-            records = [
-                record
-                for record in records
-                if record.needs != feature or not opening.isdisjoint(record.orgs | record.pooled)
-            ]
+        records = _opened(connection, records)
     if not serves and (not alone or devices is None or records or api_key is not None):
         own = None
     return Subscriptions(

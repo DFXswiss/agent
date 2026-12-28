@@ -727,6 +727,26 @@ def test_an_own_subscription_of_an_account_released_for_the_organization_bars_no
     assert lacking(two, found) == (set() if walk.program is None else {device})
 
 
+def test_an_own_login_of_an_account_the_organization_holds_bars_until_a_device_opens_the_further_record(
+    two: Desk,
+) -> None:
+    """A further record of the organization counts as the duplicate only once a device announced
+    `model.program_records`: before, the own login is all the session has, whatever else the device opens."""
+    writer, devices = two.scene.writer.id, [two.scene.device.id, two.scene.other_device.id]
+    holds_key(two, two.org, *devices)
+    record = program_record(two, two.org, "org", primary=False)
+    own_record(two, writer, SECOND.own_kind)
+    with two.hub.pool.connection() as connection:
+        for owner, named in ((two.org, UUID(record)), (writer, None)):
+            accounts.measured(connection, UUID(owner), named, "a" * 64, two.hub.clock(), kind=SECOND.own_kind)
+    assert offered_to(two, SECOND) == own_of(SECOND, writer)
+    features(two, PROGRAM_PERSONAL, *devices)
+    assert offered_to(two, SECOND) == own_of(SECOND, writer)
+    features(two, PROGRAM_RECORDS, devices[1])
+    found = offered_to(two, SECOND)
+    assert ([item for item, _owner in found.released], found.own) == ([record], None)
+
+
 @WALKS
 def test_a_task_of_the_orchestrator_profile_outside_a_private_organization_is_judged_like_every_other(
     two: Desk, walk: reach.Walk

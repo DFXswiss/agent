@@ -29,7 +29,7 @@ from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
 from agent_hub.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from agent_hub.subscriptions import summary
-from agent_hub.subscriptions.shared import usable_by, walk_kinds
+from agent_hub.subscriptions.shared import OPENS, usable_by, walk_kinds
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
@@ -1282,14 +1282,17 @@ def _account(keys: Keys, *records: str) -> None:
     )
 
 
-def _own_login(keys: Keys, kind: str) -> tuple[str, str]:
-    """The writer's own subscription of `kind` and a session pinned to its program, on a device that keeps an
-    organization's further records: `(session, record)`. The caller unbinds the settings."""
+def _own_login(keys: Keys, kind: str, *opens: str) -> tuple[str, str]:
+    """The writer's own subscription of `kind` and a session pinned to its program, on a device that announced `opens`
+    of the features for the second program's other logins (`shared.OPENS`): `(session, record)`. The caller unbinds the
+    settings."""
     settings.bind(keys.hub.config)
     writer, entry = keys.bill.scene.writer.id, BY_KIND[kind]
     keys.execute(
-        "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s",
-        [PROGRAM_RECORDS],
+        "UPDATE hub.device SET features = array(SELECT f FROM unnest(features) f WHERE f <> ALL(%s::text[]))"
+        " || %s::text[] WHERE id = %s",
+        list(OPENS),
+        list(opens),
         keys.device.id,
     )
     _record(keys, writer, kind)
@@ -1322,18 +1325,38 @@ def _own_offered(keys: Keys, kind: str) -> set[bool]:
 
 
 @each_kind()
-def test_a_duplicate_own_subscription_serves_from_the_organizations(keys: Keys, subscription_kind: str) -> None:
+@pytest.mark.parametrize("opens", [(), (PROGRAM_PERSONAL,), (PROGRAM_RECORDS,)], ids=["none", "personal", "records"])
+def test_a_duplicate_own_subscription_serves_from_the_organizations(
+    keys: Keys, subscription_kind: str, opens: tuple[str, ...]
+) -> None:
     """HOT-39: the account of the owner's own subscription already is a subscription of one of the owner's
     organizations, so the session takes that one without any crossing consent, and the model picker offers nothing on
-    the own one."""
+    the own one. Every device opens a further record of an organization of the first program, one of the second only a
+    device that announced `model.program_records`: without it the own login stays, or the session had no access."""
     try:
-        session, own = _own_login(keys, subscription_kind)
+        session, own = _own_login(keys, subscription_kind, *opens)
         pooled = org_further(keys, keys.bill.scene.admin, 20, subscription_kind)
-        assert _decide(keys, session, T0) == Order("subscription", "own")
-        assert _own_offered(keys, subscription_kind) == {True}
+        own_stays = Order("subscription", "own"), {True}
+        assert (_decide(keys, session, T0), _own_offered(keys, subscription_kind)) == own_stays
         _account(keys, own, pooled)
-        assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
-        assert _own_offered(keys, subscription_kind) == {False}
+        serves = PROGRAM_RECORDS in opens or subscription_kind in walk_kinds()  # those every device opens
+        expected = (Order("subscription", SHARED, pooled), {False}) if serves else own_stays
+        assert (_decide(keys, session, T0), _own_offered(keys, subscription_kind)) == expected
+    finally:
+        settings.unbind()
+
+
+@pytest.mark.parametrize("opens", [(), (PROGRAM_PERSONAL,)], ids=["none", "personal"])
+def test_a_duplicate_of_the_organizations_primary_login_serves_from_it_on_every_device(
+    keys: Keys, opens: tuple[str, ...]
+) -> None:
+    """The organization's primary login of the second program needs no feature of the device."""
+    kind = "openai_subscription"
+    try:
+        session, own = _own_login(keys, kind, *opens)
+        primary = org_further(keys, keys.bill.scene.admin, 20, kind, primary=True)
+        _account(keys, own, primary)
+        assert _decide(keys, session, T0) == Order("subscription", SHARED, primary)
     finally:
         settings.unbind()
 
@@ -1347,19 +1370,44 @@ def test_a_duplicate_of_a_persons_released_subscription_serves_from_it(
     program, one of the second only a device that announced `model.program_personal`: without it the own login stays,
     since skipped for a record that serves nobody there it would leave its owner's session without any access."""
     try:
-        session, own = _own_login(keys, subscription_kind)
-        if opens:
-            keys.execute(
-                "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s",
-                PROGRAM_PERSONAL,
-                keys.device.id,
-            )
+        session, own = _own_login(keys, subscription_kind, *([PROGRAM_PERSONAL] if opens else []))
         lent = _further(keys, keys.bill.scene.reader.id, 20, kind=subscription_kind)
         _account(keys, own, lent)
         found = _decide(keys, session, T0), _own_offered(keys, subscription_kind)
         serves = opens or subscription_kind in walk_kinds()  # those every device opens
         own_stays = Order("subscription", "own"), {True}
         assert found == ((Order("subscription", SHARED, lent), {False}) if serves else own_stays)
+    finally:
+        settings.unbind()
+
+
+@each_kind()
+def test_the_model_picker_offers_the_operators_pool_only_with_a_platform_device(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """The decision reads the pool on a platform device alone, so the picker offers nothing on it without one, for
+    either program."""
+    operator, family = keys.bill.scene.reader.id, BY_KIND[subscription_kind].family
+    settings.bind(keys.hub.config)
+    try:
+        keys.execute("UPDATE hub.device SET features = array_append(features, %s)", PROGRAM_PERSONAL)
+        _further(keys, operator, 20, orgs=[], pool=True, kind=subscription_kind)
+        _grant_operator_subscriptions(keys, operator)
+
+        def offered() -> bool:
+            response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
+            assert response.status_code == 200, response.text
+            return any(
+                entry["available"]
+                for model in response.json()["models"]
+                if model["provider_family"] == family
+                for entry in model["access"]
+                if entry["kind"] in ("subscription", "operator")
+            )
+
+        assert not offered()
+        keys.bill.platform(keys.issuer)
+        assert offered()
     finally:
         settings.unbind()
 

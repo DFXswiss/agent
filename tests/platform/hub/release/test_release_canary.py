@@ -330,10 +330,10 @@ def test_an_own_subscription_that_needs_a_login_is_no_access_for_the_canary(
 def test_the_operators_subscriptions_are_an_access_of_either_program(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, program: str, family: str
 ) -> None:
-    """A subscription in the operator's pool is one while the platform log grants the organization the pool and its
-    owner is an operator; one of the second program also needs a device whose runner opens it. Red before the
-    follow-up of #3401: the grant alone, with nothing in the pool, was one; before the one of #3378 the second
-    program's pool was none."""
+    """A subscription in the operator's pool is one while the platform log grants the organization the pool, its owner
+    is an operator and a platform device is there; one of the second program also needs that its runner opens it. Red
+    before the follow-up of #3401: the grant alone, with nothing in the pool, was one; before the one of #3378 the
+    second program's pool was none."""
     desk = checkpoints.outbox.desk
     scene_release(checkpoints)
     walk = _walk(program, family, "subscription")
@@ -343,6 +343,8 @@ def test_the_operators_subscriptions_are_an_access_of_either_program(
     monkeypatch.setattr(canary, "platform_state", lambda *_arguments: granted[0])
     assert _says(checkpoints)["model_access"] is False  # granted, but the pool is empty
     pooled(desk, operator, walk)
+    assert _says(checkpoints)["model_access"] is False  # the decision reads the pool on a platform device alone
+    desk.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", desk.scene.device.id)
     assert _says(checkpoints)["model_access"] is (walk.program is None)  # no runner opens the second program's yet
     features(desk, PROGRAM_PERSONAL, desk.scene.device.id)
     assert _says(checkpoints)["model_access"] is True

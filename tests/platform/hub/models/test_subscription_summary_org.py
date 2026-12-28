@@ -22,6 +22,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import LATER, T0, _file, _files, _further, _limit, _session, org_further
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import window
+from tests.platform.kind_cases import each_kind
 
 UNREADABLE = "UPDATE hub.subscription_quota SET unreadable = true, windows = NULL WHERE credential_id = %s"
 """A reading the device could not take (an unreadable reading has no windows)."""
@@ -286,7 +287,7 @@ def test_a_subscription_no_list_shows_yet_is_in_no_figure(keys: Keys, hidden: st
 def test_the_figure_of_the_second_program_counts_only_what_a_session_can_get(keys: Keys) -> None:
     """A subscription of the second program whose use names nobody serves nobody, and one a member released, by name or
     through the operator's pool, is a row of the organization's figure once a device opens it (`Release.needs`), with
-    `devices` only through one that does."""
+    `devices` only through one that does - of the pool alone a platform device."""
     scene = keys.bill.scene
     kind = "openai_subscription"
     primary = org_further(keys, scene.admin, 30, kind, primary=True)
@@ -301,10 +302,35 @@ def test_the_figure_of_the_second_program_counts_only_what_a_session_can_get(key
     assert {row.key for row in _rows(keys, platform)} == {primary} == on(keys.device.id)
     announced = "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s"
     keys.execute(announced, PROGRAM_PERSONAL, keys.device.id)
-    assert {row.key for row in _rows(keys, platform)} == {primary, lent, pooled} == on(keys.device.id)
+    assert {row.key for row in _rows(keys, platform)} == {primary, lent, pooled}
+    assert on(keys.device.id) == {primary, lent}
+    keys.bill.platform(keys.device)
+    assert on(keys.device.id) == {primary, lent, pooled}
     assert {row.key for row in _rows(keys, None)} == {primary, lent}
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", primary)  # an empty use is no row
     assert {row.key for row in _rows(keys, None)} == {lent}
+
+
+@each_kind()
+def test_the_figure_of_some_devices_counts_the_operators_pool_only_with_a_platform_device(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """`org_rows` with `devices`, for either program: the pool alone serves no session on another device, a use that
+    names the organization as well does."""
+    owner = keys.bill.scene.writer.id
+    keys.execute("UPDATE hub.device SET features = array_append(features, %s)", PROGRAM_PERSONAL)
+    pooled = _further(keys, owner, 5, orgs=[], pool=True, kind=subscription_kind)
+    named = _further(keys, owner, 5, pool=True, kind=subscription_kind)
+    platform = _platform(keys, operators=(owner,), granted=True)
+
+    def on(*devices: str) -> set[str]:
+        with keys.hub.pool.connection() as connection:
+            asked = [UUID(device) for device in devices]
+            return {row.key for row in summary.org_rows(connection, UUID(keys.org), T0, platform, asked)}
+
+    assert on(keys.device.id, keys.issuer.id) == {named}
+    keys.bill.platform(keys.issuer)
+    assert (on(keys.device.id), on(keys.device.id, keys.issuer.id)) == ({named}, {named, pooled})
 
 
 @pytest.mark.parametrize("family_key", [False, True])

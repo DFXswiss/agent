@@ -83,7 +83,7 @@ from agent_hub.agents import combinations, pinning, programs, relay
 from agent_hub.audit.recorder import unchanged
 from agent_hub.config import ModelCatalog
 from agent_hub.crypto.encoding import format_time, parse_time
-from agent_hub.device.features import PROGRAM_PERSONAL, TASK_MODEL
+from agent_hub.device.features import TASK_MODEL
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, limits, quotas
@@ -350,11 +350,12 @@ def shared_with(
     """The further subscriptions the organization's pool serves: those the one rule
     of the list and of the placement releases for the organization (`agent_hub.subscriptions.shared.released_in`,
     ADR-788) - for an admin's private organization also for the organizations `admin` it is served for (ADR-1907,
-    `shared.admin_orgs`) -, as pool entries (`_entries`): only those the hub's verdict verifies (`_verified`)."""
+    `shared.admin_orgs`) -, as pool entries (`_entries`): only those the hub's verdict verifies (`_verified`), and one
+    the operator's pool alone releases only while the organization has a platform device (`shared.startable`)."""
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
     private = str(org) if admin else None
     releases = released_in(connection, [str(org), *admin], platform, kinds=walk_kinds(), private=private)
-    owners = {release.id: release.owner for release in releases}
+    owners = {release.id: release.owner for release in shared_rule.startable(connection, org, releases)}
     return _entries(connection, _verified(connection, owners, platform, access.record_kind("subscription", None)), now)
 
 
@@ -507,17 +508,19 @@ def _family_access(
 ) -> dict[str, Any]:
     """The accesses of a further program's family, in the form of the catalog models' (`org_models`): for a family that
     is not relayed (`openai`) the caller's own records of both kinds under `CK` (`access.has_record`; a refused own
-    subscription is no own access, `_own_refused`, nor is a duplicate of an organization's, `own_duplicate`: of one a
-    person released while a device of `org` opens those) and as the pool the organization's records (`_family_pool`).
+    subscription is no own access, `_own_refused`, nor is a duplicate of an organization's, `own_duplicate`: of one that
+    needs a device feature while a device of `org` announced it) and as the pool the organization's records
+    (`_family_pool`).
     For the relayed family (`google`) only the API key record sealed to a central executor
     (`agent_hub.agents.relay.has_record`)."""
     rows = {row.kind: row for row in combinations.ALLOWED if row.family == family}
     api_key = rows[combinations.API_KEY]
     if api_key.relayed:
         return {combinations.API_KEY: relay.has_record(connection, user, api_key, root_key)}
-    held = access.has_record(connection, user, access.record_kind("subscription", family)) and not own_duplicate(
-        connection, user, family, lent=shared_rule.takes_further(connection, org, PROGRAM_PERSONAL)
-    )
+    held = access.has_record(connection, user, access.record_kind("subscription", family))
+    if held:
+        opens = {feature for feature in shared_rule.OPENS if shared_rule.takes_further(connection, org, feature)}
+        held = not own_duplicate(connection, user, family, opens=opens)
     refused = held and _own_refused(connection, user, now, family)
     return {
         "user": user,
@@ -543,8 +546,8 @@ def _family_pool(
     those the hub's verdict verifies (`_verified`). A further record counts while a device of `org` runs sessions on it
     (`shared.takes_further`, asked only when there may be one). So does one a person released for these organizations,
     by name or through the operator's pool, by the rule of the first program's (`shared.lent`), while a device of `org`
-    opens those. The limits of the record every runner of the program opens are kept under its organization's key of
-    the family as well."""
+    opens those, for one of the pool alone a platform device (`shared.startable`). The limits of the record every
+    runner of the program opens are kept under its organization's key of the family as well."""
     kind = access.record_kind("subscription", family)
     primary = access.org_record(connection, org, kind)
     unnamed = {} if primary is None else {primary: org}
@@ -557,8 +560,7 @@ def _family_pool(
         for owner, others in shared_rule.admin_further(connection, org, admin, kind).items():
             owners |= dict.fromkeys(others, UUID(owner))
     lent = shared_rule.lent(connection, [org, *admin], platform, kind, private=org)
-    if lent and shared_rule.takes_further(connection, org, PROGRAM_PERSONAL):
-        owners |= {release.id: release.owner for release in lent}
+    owners |= {release.id: release.owner for release in shared_rule.startable(connection, org, lent)}
     records = _verified(connection, owners, platform, kind)
     by_family = {str(record): limits.own_key(unnamed[record], family) for record in records if record in unnamed}
     return _entries(connection, records, now, by_family)

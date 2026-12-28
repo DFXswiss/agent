@@ -1070,7 +1070,8 @@ The order supersedes every older sentence that states a difference; this section
    Both stand in the login itself, so it costs no request at the provider.
    The comparison of the clients stays for the earlier message and for a login that names no account or address.
    An own login of an account that an organization of its owner holds is skipped for both programs by the access decision, the model picker and the request of a Review 2 reviewer (`accounts.own_duplicate`).
-   A person's released record of the second program counts there only where a device opens it (`model.program_personal`): elsewhere the own login would be skipped for a record that serves nobody.
+   A record of the second program counts there only where a device opens it: an organization's primary login always, its further ones with `model.program_records`, a person's released one with `model.program_personal`.
+   Elsewhere the own login would be skipped for a record that serves nobody.
 6. **A move carries the use.**
    The item of a transfer names the mirror of the sealed use (`use`).
    An older client names none: the mirror moves with the record to an organization, and a record of either program that comes back to a person loses it, because the hub cannot tell whether the body still holds that use; the person names it again.
@@ -1079,17 +1080,15 @@ The order supersedes every older sentence that states a difference; this section
    `Release.needs` names the device feature a record asks for: none for the first program and an organization's primary login, `model.program_records` for its further ones, `model.program_personal` for a person's.
    A runner that announced the last one already gets these records in its device state and opens one the hub orders by its ID, so no message changes; a device without it is never ordered on one.
    The operator's pool reaches a session on a platform device alone, for both programs.
+   So whatever says what can start counts a record only the pool releases while such a device is there (`shared.startable`, `Release.only_pooled`): the choice of a program and of the access kind, the hosted orchestrator, the reviewer's request, the model picker, the notice of an outage and the figures by device.
+   A list of what exists still shows it.
+   The live read of a task that cannot start the preferred Review 2 model at all counts a released record that is verified and that a device opens, as the request does (`review2_fallback._released_to`).
    Before, a session of the second program whose only access was a pooled record had none: the placement and the decision passed the record over, and a session pinned to the program ended with `combination_unavailable`.
 
 ### What stays different, and why
 
 - The switch `org_program_subscriptions` still guards the creation of an organization's further records; a person's need no switch.
 - The mark `primary` stays with its meaning until its removal for both programs.
-
-### Not built yet
-
-- The live read of a task that cannot start the preferred Review 2 model at all (`review2_fallback`) counts only the records the organization or the task's owner holds.
-  Where a person's released record is the only one, the gates accept the base's `review2_model` beside the preferred one, although the reviewer can start; no review is refused for it.
 
 ## Amendment of 2026-12-27: one login for both programs
 

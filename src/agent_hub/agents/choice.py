@@ -21,11 +21,11 @@ which subscription a session runs on is the access decision's, made anew for eve
   here: a task keeps its kind.
 - **The subscriptions** (`_subscription`): the owner's own one of each program and those of the organization - the
   further ones the one rule releases for it (`candidate_rows`, `subscriptions.shared.released_in`; those of the
-  operator's pool while the platform log grants it) and the organization's logins of the second program whose use names
-  it (`shared.org_held`) and those a person released for it, by name or through the operator's pool (`shared.lent`,
-  while a device opens those), each also of the organizations an admin's private organization is served for (ADR-1907):
-  the records the walk of the access decision reads, no other one. A token file of a device is no subscription
-  (ADR-538).
+  operator's pool while the platform log grants it, for either program on a platform device alone, as in the walk) and
+  the organization's logins of the second program whose use names it (`shared.org_held`) and those a person released for
+  it, by name or through the operator's pool (`shared.lent`, while a device opens those), each also of the organizations
+  an admin's private organization is served for (ADR-1907): the records the walk of the access decision reads, no other
+  one. A token file of a device is no subscription (ADR-538).
   One counts only when the hub's verdict verifies its record, for either program, as in the walk (`_verified`).
   Each is judged by the limits the hub keeps, its newest reading and its need of a login (`_judged`), like the access
   decision judges it. The free one with the highest selection figure wins, then the fewest placements, then the ID
@@ -73,7 +73,7 @@ read covers all subscriptions in one statement, and the first ones, which depend
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -115,9 +115,8 @@ KEY_FAMILY = {
 """The family in the key an own access of the program keeps its limits under (`limits.own_key`)."""
 LOGINS = [kind for program, kind in SUBSCRIPTIONS.items() if KEY_FAMILY[program] is not None]
 """The kinds of the subscriptions an organization holds as a login of a further program (`shared.ORG_HELD`)."""
-OPENS = (PROGRAM_RECORDS, PROGRAM_PERSONAL)
-"""The device features for the logins of the second program besides an organization's primary one: its further ones, and
-those a person released (`shared.Release.needs`)."""
+OPENS = shared.OPENS
+"""The device features for the logins of the second program besides an organization's primary one."""
 NOBODY = UUID(int=0)
 """The session the placements are counted for: none yet, so no session is left out."""
 UNUSABLE, REFUSED = "unusable", "refused"
@@ -162,6 +161,7 @@ DEVICES = (
     " p.disconnected_at IS NULL AND COALESCE(p.last_heartbeat_at > %(after)s, false)"
     " AND d.placement_paused_at IS NULL AND "
     + runner_version.meets_sql("d")
+    + ", d.kind = 'platform'"
     + load.ASSIGNED
     + " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
     " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL" + load.structural_sql() + " ORDER BY d.id"
@@ -223,6 +223,8 @@ class Device:
     """Those of `OPENS` it announced: which logins of the second program it opens besides an organization's primary one
     (ADR-1882)."""
     online: bool
+    platform: bool
+    """It is a platform device, the only one the operator's pool reaches (`shared.Release.only_pooled`)."""
 
 
 @dataclass(frozen=True)
@@ -239,10 +241,13 @@ class Access:
     needs: str | None = None
     """The feature of `OPENS` a device needs to run a session on it (`shared.Release.needs`)."""
     own: bool = False
+    pooled: bool = False
+    """The operator's pool alone releases it (`shared.Release.only_pooled`), so only a platform device serves it."""
 
     def runs_on(self, device: Device) -> bool:
         """The device runs the program and takes this record's kind; whether it opens it is `Seen.opened`'s."""
-        return self.program in device.programs and (self.needs is None or self.needs in device.opens)
+        takes = self.needs is None or self.needs in device.opens
+        return self.program in device.programs and takes and (device.platform or not self.pooled)
 
 
 @dataclass(frozen=True)
@@ -433,7 +438,7 @@ def _kind(
     rest = combinations.PLATFORM if dfx else last or combinations.SUBSCRIPTION
     if logins or rest == combinations.SUBSCRIPTION:
         return combinations.SUBSCRIPTION
-    pooled = defaults._pooled(connection, asked.org, asked.user, asked.root_key, admin_on=asked.admin_on)
+    pooled = defaults._pooled(connection, asked.org, asked.user, asked.root_key, admin_on=asked.admin_on, wg=asked.wg)
     return combinations.SUBSCRIPTION if pooled else rest
 
 
@@ -542,22 +547,29 @@ def _admin_logins(connection: Connection, asked: Asked, admin: list[str]) -> lis
     return found
 
 
-def _opens_lent(devices: Iterable[Device]) -> bool:
-    """One of `devices` opens the logins of the second program a person released."""
-    return any(PROGRAM_PERSONAL in device.opens for device in devices)
+def _opening(devices: Iterable[Device]) -> frozenset[str]:
+    """Those of `OPENS` some device of `devices` announced."""
+    return frozenset(feature for device in devices for feature in device.opens)
 
 
 def _lent(connection: Connection, asked: Asked, served: Sequence[str], devices: Sequence[Device]) -> list[Access]:
     """The logins of the second program persons released for the organizations `served`, by name or through the
     operator's pool (`shared.lent`), without their readings; no statement while no device opens one."""
-    if not _opens_lent(devices):
+    if PROGRAM_PERSONAL not in _opening(devices):
         return []
     platform = platform_state(connection, asked.root_key)
     return [
-        Access(subscription_kinds.BY_KIND[kind].program, str(item.id), item.owner, item.id, None, needs=item.needs())
+        _released(item)
         for kind in LOGINS
         for item in shared.lent(connection, served, platform, kind, private=asked.org)
     ]
+
+
+def _released(item: shared.Release, reading: Mapping[str, Any] | None = None) -> Access:
+    """A subscription of either program the one rule releases for the organization, with its `reading`."""
+    program = subscription_kinds.BY_KIND[item.kind].program
+    pooled = item.only_pooled()
+    return Access(program, str(item.id), item.owner, item.id, reading, needs=item.needs(), pooled=pooled)
 
 
 def _verified(connection: Connection, asked: Asked, logins: list[Access]) -> list[Access]:
@@ -588,7 +600,7 @@ def _devices(rows: Iterable[Sequence[Any]], *, window: bool) -> list[Device]:
     """The devices of `DEVICES` a session could run on: the online ones that take new sessions, or all of them while
     there is none - the task waits then for whichever comes back first."""
     found = [
-        Device(row[0], _runs(row[1], window=window), frozenset(OPENS).intersection(row[1]), bool(row[2]))
+        Device(row[0], _runs(row[1], window=window), frozenset(OPENS).intersection(row[1]), bool(row[2]), bool(row[3]))
         for row in rows
     ]
     return [device for device in found if device.online] or found
@@ -610,7 +622,7 @@ def _subscription(connection: Connection, asked: Asked, facts: Facts, own: Mappi
     organization's are read only when the crossing rules let them serve the owner."""
     _in_turn(connection, asked)
     models = _models(connection, asked, facts)
-    held = _own(connection, asked, own, lent=_opens_lent(given.seen.devices))
+    held = _own(connection, asked, own, opens=_opening(given.seen.devices))
     drafts = _judged(connection, asked, held, given.seen, models)
     mine = _ranked(connection, asked, drafts, models)
     # an own subscription that is refused or needs a login is none the owner has (`access.walk`)
@@ -652,13 +664,14 @@ def _best(judged: Iterable[tuple[str, access.Candidate]]) -> tuple[str, access.C
     return None if chosen is None else of[chosen.key]
 
 
-def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID], *, lent: bool) -> list[Access]:
+def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID], *, opens: Collection[str]) -> list[Access]:
     """The creator's own subscriptions; one whose account is a subscription of an organization of theirs serves from
-    there, of either program, as the walk of the access decision asks it (`accounts.own_duplicate`; `lent` as there)."""
+    there, of either program, as the walk of the access decision asks it (`accounts.own_duplicate`; `opens` as
+    there)."""
     held = {
         program: record
         for program, record in own.items()
-        if not own_duplicate(connection, asked.user, KEY_FAMILY[program], lent=lent)
+        if not own_duplicate(connection, asked.user, KEY_FAMILY[program], opens=opens)
     }
     asks = [(record, asked.user, SUBSCRIPTIONS[program], True) for program, record in held.items()]
     readings = readings_for(connection, asks)
@@ -672,7 +685,8 @@ def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID], *, lent:
 def _organization(
     connection: Connection, asked: Asked, given: Shared, models: Mapping[str, str | None]
 ) -> list[tuple[str, access.Candidate]]:
-    """The organization's subscriptions of both programs, judged: the released ones and the logins."""
+    """The organization's subscriptions of both programs, judged: the released ones and the logins. What the operator's
+    pool alone releases takes no part without a platform device, as no other one ever runs it (`Access.runs_on`)."""
     platform = platform_state(connection, asked.root_key)
     served, logins, devices = given.served, given.logins, given.seen.devices
     known = settings.access()
@@ -682,10 +696,11 @@ def _organization(
         prepared = candidate_rows.admin_read(connection, asked.org, platform, asked.now, key, admin=admin, store=False)
     else:
         prepared = candidate_rows.read(connection, asked.org, platform, asked.now, key, needs=False, store=False)
+    on_platform = any(device.platform for device in devices)
     released = [
-        Access(DEFAULT, str(release.id), release.owner, release.id, prepared.readings.get(release.id))
+        _released(release, prepared.readings.get(release.id))
         for release, verdict in zip(prepared.releases, prepared.verdicts, strict=True)
-        if verdict == VERIFIED
+        if verdict == VERIFIED and (on_platform or not release.only_pooled())
     ]
     readings = readings_of(connection, [item.record for item in logins])
     items = [*released, *(replace(item, reading=readings.get(item.record)) for item in logins)]

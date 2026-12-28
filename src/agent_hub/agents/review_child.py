@@ -296,8 +296,8 @@ def _access(
     one every runner opens is not usable, so the reviewer goes only to a device that opens the further one.
 
     Last count the records persons released for these organizations, by name or through the operator's pool, as the walk
-    reads them (`shared.lent`), while a device of the organization opens those (`PROGRAM_PERSONAL`): read only when none
-    an organization holds is usable.
+    reads them (`shared.lent`), while a device of the organization opens those (`PROGRAM_PERSONAL`) - of the pool alone
+    a platform device (`shared.startable`): read only when none an organization holds is usable.
 
     `only`: the one access kind that counts, for a reviewer that runs its task's own combination; None: both."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
@@ -319,7 +319,7 @@ def _access(
     if (
         subscribed
         and access.has_record(connection, owner, kind)
-        and not accounts.own_duplicate(connection, owner, family, lent=takes(PROGRAM_PERSONAL))
+        and not accounts.own_duplicate(connection, owner, family, opens=[name for name in shared.OPENS if takes(name)])
     ):
         if now is None:
             return subscription, None
@@ -357,7 +357,8 @@ def _access(
         if takes(PROGRAM_PERSONAL):
             # all of them as one: none has marks beside its own ID's, so whose they are makes no difference
             released: dict[UUID, list[UUID]] = {}
-            for item in shared.lent(connection, [org, *admin], _platform(connection), kind, private=org):
+            lent = shared.lent(connection, [org, *admin], _platform(connection), kind, private=org)
+            for item in shared.startable(connection, org, lent):
                 released.setdefault(item.owner, []).append(item.id)
             verified = _verified(connection, released, kind)
             yield org, None, [record for records in verified.values() for record in records], PROGRAM_PERSONAL

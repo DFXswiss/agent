@@ -22,7 +22,8 @@ the task's organization (`agent_hub.subscriptions.shared.released_in`, ADR-788; 
 those of the organizations it is served for, ADR-1907). So a further subscription of the owner counts for a task exactly
 where that rule releases it (`released`): one released to nobody, or only to another organization, starts no attempt,
 and the task waits for a login. The same holds for both programs; one that only some devices open
-(`agent_hub.subscriptions.shared.Release.needs`) counts while a device of the task's organization does.
+(`agent_hub.subscriptions.shared.Release.needs`) counts while a device of the task's organization does, and one that
+reaches it through the operator's pool alone while it has a platform device.
 
 The hosted orchestrator (ADR-320) runs on the subscriptions of the organization of its owner that serves it
 (`agent_hub.models.access.pool_org`), whoever stored them and whatever access its owner prefers, and never on the
@@ -223,16 +224,22 @@ def released(connection: Connection, waiting: Mapping[UUID, Waiting], *, since_s
     platform = None if known is None else platform_state(connection, known.root_key)
     orgs_asked = sorted({org for orgs in served.values() for org in orgs})
     releases = {item.id: item for item in shared.released_in(connection, orgs_asked, platform, kinds=kinds)}
-    given = [
-        (session, str(asked[session].org), releases[record].needs())
-        for session, record in held
-        if record in releases and not set(served[str(asked[session].org)]).isdisjoint(releases[record].orgs())
-    ]
+    given = []
+    for session, record in held:
+        org = str(asked[session].org)
+        if record not in releases or set(served[org]).isdisjoint(releases[record].orgs()):
+            continue
+        # one that names none of them reaches the session through the operator's pool: on a platform device alone
+        pooled = set(served[org]).isdisjoint(releases[record].named)
+        given.append((session, org, (releases[record].needs(), pooled)))
     opening = {
-        feature: shared.taking_further(connection, {org for _session, org, needs in given if needs == feature}, feature)
-        for feature in {needs for _session, _org, needs in given if needs is not None}
+        needed: shared.taking_further(
+            connection, {org for _session, org, found in given if found == needed}, needed[0], platform=needed[1]
+        )
+        for needed in dict.fromkeys(needed for _session, _org, needed in given)
+        if needed != (None, False)
     }
-    return {session for session, org, needs in given if needs is None or org in opening[needs]}
+    return {session for session, org, needed in given if needed not in opening or org in opening[needed]}
 
 
 def released_to(

@@ -135,15 +135,17 @@ def _rule(
     *releases: Release,
     admin_on: bool | None = False,
     opening: frozenset[str] = frozenset({ORG, POOLED}),
+    platforms: frozenset[str] = frozenset({POOLED}),
 ) -> list[Any]:
     """The release rule answers `releases`, the private organization `ORG` is served for `ADMINED` while the switch is
     on; None: before the first binding. The organizations `opening` have a device that opens a person's released record
-    of the second program. Every read of the rule: its organizations, the platform's state and the kinds."""
+    of the second program, those of `platforms` a platform device. Every read of the rule: its organizations, the
+    platform's state and the kinds."""
     asked: list[Any] = []
 
-    def taking_further(_connection: Any, orgs: set[str], feature: str) -> set[str]:
-        assert feature == PROGRAM_PERSONAL
-        return orgs & opening
+    def taking_further(_connection: Any, orgs: set[str], feature: str | None, *, platform: bool = False) -> set[str]:
+        assert feature == PROGRAM_PERSONAL or (feature is None and platform)
+        return set(orgs) & (platforms if platform else opening)
 
     def released_in(_connection: Any, orgs: list[str], platform: Any, *, kinds: list[str]) -> list[Release]:
         asked.append((orgs, platform, kinds))
@@ -205,6 +207,24 @@ def test_a_released_subscription_counts_only_while_a_device_of_the_organization_
         _rule(monkeypatch, release, opening=opening)
         opened = release.needs() is None or ORG in opening
         assert model_kinds.released(connection, waiting) == ({record} if opened else set())
+
+
+@each_kind()
+@pytest.mark.parametrize("on_platform", [True, False])
+def test_the_operators_pool_counts_only_while_the_organization_has_a_platform_device(
+    monkeypatch: pytest.MonkeyPatch, on_platform: bool, subscription_kind: str
+) -> None:
+    """The decision reads the pool for no other device, of either program; one the use names as well needs none."""
+    pooled, both = uuid4(), uuid4()
+    _rule(
+        monkeypatch,
+        _release(pooled, pooled=(POOLED,), kind=subscription_kind),
+        _release(both, POOLED, pooled=(POOLED,), kind=subscription_kind),
+        platforms=frozenset({POOLED}) if on_platform else frozenset(),
+    )
+    connection: Any = _Records((pooled, pooled), (both, both), kind=subscription_kind)
+    waiting = {session: _waiting(POOLED, frozenset({subscription_kind})) for session in (pooled, both)}
+    assert model_kinds.released(connection, waiting) == ({pooled, both} if on_platform else {both})
 
 
 @each_kind()
