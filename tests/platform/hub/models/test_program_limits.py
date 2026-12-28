@@ -17,7 +17,7 @@ import pytest
 from agent_hub.agents import combinations, programs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import AGENT_CODEX, MODEL_ACCESS_ORDER
+from agent_hub.device.features import AGENT_CODEX, MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access, limits, moves, pending
 from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
@@ -425,12 +425,12 @@ def _started(keys: Keys, program: kinds.Program) -> tuple[str, str]:
     """A task of the writer pinned to `program`'s subscription, created through the browser API with its first prompt,
     and its main session, which the scheduler's worker placed on the scene's device right after the answer; that
     placement decided its access (`agent_hub.sessions.lifecycle.place`). The device's runner carries the access orders
-    out and runs both programs; the other scene device is offline."""
+    out, runs both programs and the model a person chose for a task; the other scene device is offline."""
     desk = keys.bill.meter.desk
     keys.execute(
         "UPDATE hub.device SET features = features || ARRAY(SELECT f FROM unnest(%s::text[]) f"
         " WHERE NOT f = ANY(features)) WHERE id = %s",
-        [MODEL_ACCESS_ORDER, AGENT_CODEX],
+        [MODEL_ACCESS_ORDER, AGENT_CODEX, TASK_MODEL],
         keys.device.id,
     )
     desk.offline(keys.issuer)
@@ -582,6 +582,7 @@ def test_a_start_that_failed_before_its_model_was_refused_shows_the_refusal_on_t
     desk.online(keys.device)
     reschedule(keys.hub.app.state.hub, [UUID(desk.wg)])
     attempt = str(created)
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", attempt) == [(keys.device.id,)]
     current = _current(keys, attempt)
     assert current[1:4] == (order.kind, order.source, order.key)
     assert current[4]["until"] == format_time(until)
