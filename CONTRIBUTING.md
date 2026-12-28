@@ -32,6 +32,13 @@ The review does not change files.
   Only the physical necessities of ADR-820 §3 stay on the device.
   The inventory [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md) lists what still decides today and the work packages that move it;
   `tests/platform/test_runner_decisions.py` and its allow-lists in `tests/platform/runner_decisions/` (one file per work package with its own `ceiling`) fail on every new name of the device that has the shape of a decision (a net, not a proof: the review finds the rest), and the allow-lists only shrink.
+- **Every subscription kind is treated the same** ([KONZEPT E-100](docs/platform/KONZEPT.md#e-100), [ADR-3383](docs/platform/adr/3383-one-registry-names-the-subscription-kinds.md)): no path, right, limit, state, text or figure exists for one kind of subscription and not for another.
+  `contracts/subscriptions/kinds.json` is the only place that names a kind; code reads it through `subscription_kinds.py` of the hub or the runner or `web/src/core/subscriptions/kinds.ts`, and hides a technical difference of a provider in a module it finds through the registry.
+  `scripts/subscription_kinds.py`, part of `make platform-lint`, fails on every other place that names or singles out a kind and that the branch adds against its merge base with develop (a net, not a proof: ADR-3383 lists what only the review finds).
+  A place that develop already has and the list lacks is a hint.
+  What is still to be repaired stands in `tests/platform/subscription_kinds/<owner>/`; that list counts per file and only shrinks: the script also fails when the branch lists more than the merge base does, so never list a place you add.
+  A repaired place that is still listed is a hint and no failure; `python3 scripts/subscription_kinds.py --shrink` shortens the list.
+  A test of a subscription runs for every kind (`each_kind` of `tests/platform/kind_cases.py`); never write a test of one kind, or a second one for another.
 - **Hub work runs only on the hub** ([KONZEPT E-88](docs/platform/KONZEPT.md#e-88), [ADR-1316](docs/platform/adr/1316-hub-work-runs-only-on-the-hub.md)): hub work happens on the hub and nowhere else.
   Any other activity on the runner devices that has nothing to do with executing tasks is corrected completely.
   The hub is the central coordination; the runners do CI, the sessions of tasks and Ubuntu VMs.
@@ -316,7 +323,7 @@ The review does not change files.
   For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: the run of the older head goes on to its end, and its check runs stay on the older head.
   So the new head has no run of `release source branch`, and where the branch protection requires that check, the missing check blocks the merge until the conflict is resolved and a newer commit starts a run; a missing required check never passes.
   The light checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, the run of every head of `develop` goes on to its end and a push on `staging` cancels the older run.
-  Every head of `develop` also carries the commit status `light checks of develop`, `pending` until its run ended, so a run that is missing, waiting or cancelled shows on the release pull request as not passed; no ruleset requires it.
+  Every head of `develop` also carries the commit status `light checks of develop`, so a head without a finished run shows on the release pull request as not passed ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md) names the exceptions under "Limits"); no ruleset requires it.
   A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it;
   the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files.
   The gate dispatches nothing for such a branch.

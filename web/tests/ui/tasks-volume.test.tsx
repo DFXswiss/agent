@@ -1,7 +1,7 @@
 // U-WEB-ui-tasks (volume, ADR-086 section 1): the task lists render a window of at most `LIST_MAX_ROWS` rows with
 // that moves as the reader scrolls and reads a page only at the loaded end; the rows read titles and owners through one selector per list and
-// are memoized on their content; the title search loads at most `SCAN_PAGES` further pages per request and says how
-// many tasks it searched ("Search further").
+// are memoized on their content; the title search loads at most `SCAN_PAGES` further pages in its first step, goes on
+// while the reader scrolls and says how many tasks it searched.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { PAGE_SIZE } from '../../src/core/tasks/list';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { sameTitle, selectRowInfo } from '../../src/ui/screens/tasks/hooks';
@@ -132,38 +133,44 @@ describe('task list window', () => {
 });
 
 describe('bounded title search', () => {
-  it(`loads at most ${SCAN_PAGES} further pages per request and says how many tasks it searched`, async () => {
+  it(`loads at most ${SCAN_PAGES} further pages by itself and goes on while the reader scrolls`, async () => {
     const t = await taskWorld();
-    const total = 30;
+    const total = SCAN_PAGES + 4;
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
       const page = Number(before(target) ?? 0);
-      return { tasks: rowsOf(t, page, 1), next_before: page + 1 < total ? String(page + 1) : null };
+      return {
+        tasks: rowsOf(t, page * PAGE_SIZE, PAGE_SIZE),
+        next_before: page + 1 < total ? String(page + 1) : null,
+      };
     });
     putEvents(
       t.store,
       t.wg,
-      Array.from({ length: total }, (_, n) => meta(t, n + 1, id(n), n === 25 ? 'Match 25' : `Other ${n}`)),
+      // the one match is on the last page but one
+      Array.from({ length: total * PAGE_SIZE }, (_, n) =>
+        meta(t, n + 1, id(n), n === (SCAN_PAGES + 2) * PAGE_SIZE ? 'Match' : `Other ${n}`),
+      ),
     );
     mount(t, `/o/${t.org}/tasks/all`, <OverviewScreen />, '/o/:org/tasks/all');
-    await waitFor(() => expect(titles()).toEqual(['Other 0']));
+    await waitFor(() => expect(titles()).toHaveLength(PAGE_SIZE));
+    expect(titles()[0]).toBe('Other 0');
     expect(screen.getByTestId('tasks.list.older')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('tasks.filter.search'), { target: { value: 'match' } });
     expect(screen.getByTestId('tasks.list-loading')).toBeInTheDocument();
     expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'true');
     const status = await screen.findByTestId('tasks.search.status');
     expect(pages(t)).toBe(SCAN_PAGES);
-    expect(status).toHaveTextContent('Searched the 11 most recent tasks.');
+    expect(status).toHaveTextContent(`Searched the ${(SCAN_PAGES + 1) * PAGE_SIZE} most recent tasks.`);
     expect(screen.getByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
     expect(screen.queryByTestId('tasks.list-loading')).toBeNull();
-    fireEvent.click(screen.getByTestId('tasks.search.further'));
-    await waitFor(() =>
-      expect(screen.getByTestId('tasks.search.status')).toHaveTextContent('Searched the 21 most recent tasks.'),
-    );
-    expect(pages(t)).toBe(2 * SCAN_PAGES);
-    fireEvent.click(screen.getByTestId('tasks.search.further'));
-    await waitFor(() => expect(titles()).toEqual(['Match 25']));
-    await waitFor(() => expect(pages(t)).toBe(total - 1));
-    expect(screen.queryByTestId('tasks.search.status')).toBeNull();
+    // no control: the end of the list reads one page each time it is in view
+    for (let page = SCAN_PAGES + 1; page < total; page += 1) {
+      await waitFor(() => readOn('tasks.list'));
+      await waitFor(() => expect(pages(t)).toBe(page));
+      await waitFor(() => expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'false'));
+    }
+    expect(titles()).toEqual(['Match']);
+    expect(screen.getByTestId('tasks.search.status')).toHaveTextContent('Searched every task.');
     expect(screen.queryByTestId('tasks.list.older')).toBeNull();
   });
 
@@ -183,17 +190,15 @@ describe('bounded title search', () => {
     mount(t, `/o/${t.org}/tasks/all`, <OverviewScreen />, '/o/:org/tasks/all');
     await waitFor(() => expect(shown()).toHaveLength(60));
     fireEvent.change(screen.getByTestId('tasks.filter.search'), { target: { value: 'match' } });
-    // 60 matches are more than a page: nothing is loaded, the status offers to search further
+    // 60 matches are more than a page: nothing is loaded until the reader comes to the end
     expect(await screen.findByTestId('tasks.search.status')).toHaveTextContent('Searched the 60 most recent tasks.');
     // above the rows: nothing stands below a list that brings rows by itself
     expect(screen.getByTestId('tasks.search.status').compareDocumentPosition(shown()[0]!)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
     expect(pages(t)).toBe(0);
-    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
-    fireEvent.click(screen.getByTestId('tasks.search.further'));
+    readOn('tasks.list');
     await waitFor(() => expect(pages(t)).toBe(1));
-    expect(screen.queryByTestId('tasks.search.status')).toBeNull();
     expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'true');
     // a new search text replaces the request while its page is loading: the new one waits for that load
     fireEvent.change(screen.getByTestId('tasks.filter.search'), { target: { value: 'match 6' } });
@@ -201,7 +206,7 @@ describe('bounded title search', () => {
     await act(async () => release({ tasks: rowsOf(t, 60, 1), next_before: null }));
     await waitFor(() => expect(titles()).toEqual(['Match 6', 'Match 60']));
     expect(pages(t)).toBe(1);
-    expect(screen.queryByTestId('tasks.search.status')).toBeNull();
+    expect(screen.getByTestId('tasks.search.status')).toHaveTextContent('Searched every task.');
   });
 
   it('ends a request at a failed page and shows the error instead of the status', async () => {
@@ -218,23 +223,24 @@ describe('bounded title search', () => {
     expect(screen.queryByTestId('tasks.search.status')).toBeNull();
   });
 
-  it('names the total when the hub says it, and nothing without a further page', () => {
-    const searchFurther = vi.fn();
-    const scan = { scanned: 1200, total: 5000, hasMore: true, loading: false, searchFurther };
-    const { rerender } = render(
+  it('names the total when the hub says it, that every task was searched, and a failure with "Try again"', () => {
+    const again = vi.fn();
+    const scan = { scanned: 1200, total: 5000, hasMore: true, loading: false, failed: false, again };
+    const status = (next: typeof scan) => (
       <I18nProvider value={createI18n('de')}>
-        <ScanStatus scan={scan} />
-      </I18nProvider>,
+        <ScanStatus scan={next} />
+      </I18nProvider>
     );
+    const { rerender } = render(status(scan));
     expect(screen.getByTestId('tasks.search.status')).toHaveTextContent('1.200 von 5.000 Tasks durchsucht.');
-    fireEvent.click(screen.getByTestId('tasks.search.further'));
-    expect(searchFurther).toHaveBeenCalledTimes(1);
-    rerender(
-      <I18nProvider value={createI18n('de')}>
-        <ScanStatus scan={{ ...scan, hasMore: false }} />
-      </I18nProvider>,
-    );
+    expect(screen.queryByRole('button')).toBeNull();
+    rerender(status({ ...scan, hasMore: false }));
+    expect(screen.getByTestId('tasks.search.status')).toHaveTextContent('Alle Tasks durchsucht.');
+    rerender(status({ ...scan, loading: true }));
     expect(screen.queryByTestId('tasks.search.status')).toBeNull();
+    rerender(status({ ...scan, failed: true }));
+    fireEvent.click(screen.getByTestId('tasks.search.status.retry'));
+    expect(again).toHaveBeenCalledTimes(1);
   });
 });
 

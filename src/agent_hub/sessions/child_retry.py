@@ -154,16 +154,18 @@ class Reviewer:
     keeps its combination and falls back to no other model (`usable`)."""
     org: UUID
     owner: UUID
+    task: UUID
+    """Its task, whose consent is one of the crossing rules of its access (`review_child._access`)."""
 
 
-def _reviewer(own: tuple[Any, Any, Any], org: Any, owner: Any) -> Reviewer | None:
-    """The `Reviewer` of a child of the organization `org` and the owner `owner` with its own combination `own`
-    (`agent_program`, `access_kind`, `model_id` of `hub.session_combination`); None for a child without one."""
+def _reviewer(own: tuple[Any, Any, Any], org: Any, owner: Any, task: Any) -> Reviewer | None:
+    """The `Reviewer` of a child of `task` of the organization `org` and the owner `owner` with its own combination
+    `own` (`agent_program`, `access_kind`, `model_id` of `hub.session_combination`); None for a child without one."""
     program, kind, model = own
     if program is None:
         return None
     named = None if model is None else str(model)
-    return Reviewer(str(program), str(kind), named, UUID(str(org)), UUID(str(owner)))
+    return Reviewer(str(program), str(kind), named, UUID(str(org)), UUID(str(owner)), UUID(str(task)))
 
 
 def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> tuple[Combination | None, str | None]:
@@ -177,6 +179,7 @@ def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> 
     found, reason = review_child.usable(
         connection,
         reviewer.program,
+        task=reviewer.task,
         owner=reviewer.owner,
         org=reviewer.org,
         model=reviewer.model,
@@ -263,7 +266,7 @@ def planned(
             "SELECT count(*) FROM hub.session WHERE id = %s OR retry_of = %s", (first, first)
         ).fetchone(),
     )[0]
-    reviewer = _reviewer((program, kind, model), task.org_id, owner)
+    reviewer = _reviewer((program, kind, model), task.org_id, owner, task.id)
     found, unusable = usable(connection, reviewer, now)
     return Plan(
         refused=session_id,
@@ -659,24 +662,24 @@ def candidates(
     parent = parent_device(connection, session_id)
     if parent is None:
         return None
-    setting, org, owner, program, kind, model = cast(
+    setting, org, owner, program, kind, model, task = cast(
         tuple[Any, ...],
         connection.execute(
             "SELECT s.subagent_setting_model IS NOT NULL, s.org_id, s.owner_id, sc.agent_program, sc.access_kind,"
-            " sc.model_id FROM hub.session s"
+            " sc.model_id, s.task_id FROM hub.session s"
             " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s",
             (session_id,),
         ).fetchone(),
     )
     running = load.with_runtime(connection, found, None if program is None else RUNTIME_FEATURES.get(program))
-    needs = needed(connection, _reviewer((program, kind, model), org, owner), now)
+    needs = needed(connection, _reviewer((program, kind, model), org, owner, task), now)
     return fitting(connection, load.with_runtime(connection, running, needs), parent, now, setting=bool(setting))
 
 
 WAITING_SQL = (
     "SELECT p.device_id::text, c.retry_of IS NOT NULL, c.subagent_setting_model IS NOT NULL,"
     " o.state IN ('accepted', 'executing'), sc.agent_program, c.created_at, sc.access_kind, sc.model_id, c.org_id,"
-    " c.owner_id FROM hub.session c"
+    " c.owner_id, c.task_id FROM hub.session c"
     " JOIN hub.session p ON p.id = c.parent_session_id JOIN hub.operation o ON o.id = c.origin_operation_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = c.id WHERE c.id = %s"
 )
@@ -767,7 +770,7 @@ def waiting(connection: Connection, session_id: UUID | str) -> Waiting | None:
     if row is None:
         return None
     runtime = None if row[4] is None else RUNTIME_FEATURES.get(row[4])
-    reviewer = _reviewer((row[4], row[6], row[7]), row[8], row[9])
+    reviewer = _reviewer((row[4], row[6], row[7]), row[8], row[9], row[10])
     return Waiting(str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]), runtime, row[5], reviewer)
 
 

@@ -39,6 +39,7 @@ from tests.platform.hub.models.test_access import (
     _read,
     _session,
     _task,
+    org_credential,
 )
 from tests.platform.hub.models.test_pinned import (
     CLAUDE_KEY,
@@ -238,13 +239,15 @@ EITHER = pytest.mark.parametrize("second", [False, True], ids=["first", "second"
 USED_UP = window("five_hour", 100, format_time(LATER))
 
 
-def _subscription(keys: Keys, second: bool, used: float | None = None, resets: datetime = LATER) -> str:
+def _subscription(
+    keys: Keys, second: bool, used: float | None = None, resets: datetime = LATER, *, forged: bool = False
+) -> str:
     """A subscription of either program that serves the scene's organization on its device, its five-hour window `used`
-    percent full until `resets` (None: never read)."""
+    percent full until `resets` (None: never read); `forged`: signed with a stranger's key."""
     windows = [window("five_hour", used or 0, format_time(resets)), window("seven_day", 0, format_time(LATER))]
     if not second:
-        return _further(keys, keys.bill.scene.writer.id, windows=None if used is None else windows)
-    record = _org_record(keys)
+        return _further(keys, keys.bill.scene.writer.id, windows=None if used is None else windows, forged=forged)
+    record = org_credential(keys, _desk(keys).org, "openai_subscription", primary=True, forged=forged)
     _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
     _holds_key(keys)
     if used is not None:
@@ -345,6 +348,15 @@ def test_a_freer_subscription_that_cannot_serve_now_yields_to_the_other_program(
     else:
         for device in (keys.device, keys.issuer) if why == "runner_refused" else (keys.device,):
             _limit(keys, freer, why, session, until=LATER, device_id=device.id)
+    assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
+def test_a_subscription_the_hub_did_not_verify_never_brings_its_program(keys: Keys, second: bool) -> None:
+    """The walk places no session on a record of either program that another key signed, so it does not count here."""
+    _subscription(keys, second, 0, forged=True)
+    assert _hosted(keys) == (None, None)
+    _subscription(keys, not second, 60)
     assert _hosted(keys) == CHOSEN[not second]
 
 

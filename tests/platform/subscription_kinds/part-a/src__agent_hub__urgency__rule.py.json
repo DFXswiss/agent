@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/urgency/rule.py",
+  "why": "The rule that pauses tasks by urgency has a table of the programs of an organization beside the registry.",
+  "found": {
+    "alias": 2
+  }
+}

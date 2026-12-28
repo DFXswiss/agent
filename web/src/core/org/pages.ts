@@ -20,6 +20,13 @@ export const LIMIT = 100;
 /** The largest page the hub serves (the device lists use it: a presence poll re-reads the loaded range). */
 export const LIMIT_MAX = 200;
 
+/** The hub counts the entries of a list exactly up to here; one more says "more than" that. */
+export const COUNTED_MAX = 10_000;
+
+/** The hub's number of the entries of a list, null when it names none; above `COUNTED_MAX` it says "more than" that. */
+export const countedTotal = (value: unknown): number | null =>
+  Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
+
 /** One page of a list. */
 export interface ListPage<T> {
   readonly rows: T[];
@@ -56,7 +63,8 @@ function hubPage(body: unknown, key: string): HubPage {
 
 /**
  * The page of `path` below `before` (null: the newest), at most `limit` items of the array `key`; on an old hub the
- * whole list (module comment). The caller checks the items (`unavailable` for a body without the array).
+ * whole list (module comment). The caller checks the items (`unavailable` for a body without the array). `more` holds
+ * further parameters of the route.
  */
 export async function readHubPage(
   client: Client,
@@ -64,9 +72,10 @@ export async function readHubPage(
   key: string,
   before: string | null,
   limit: number,
+  more: Readonly<Record<string, string>> = {},
 ): Promise<HubPage> {
   if (!unpaged.has(client)) {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(more);
     if (before !== null) params.set('before', before);
     params.set('limit', String(limit));
     try {

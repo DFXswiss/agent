@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner judges a new login of the second program that does not open by the login before and can report that it needs a login; this one judges only the stored version."}

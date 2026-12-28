@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_guest/sessions.py",
+  "why": "A session is prepared, started and reloaded by comparing with one program.",
+  "found": {
+    "provider": 18
+  }
+}

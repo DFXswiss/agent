@@ -244,7 +244,7 @@ def test_an_accepted_program_serves_a_task_that_read_production_logs_like_any_ta
     ) == [(CODEX, "openai", "subscription", ASTRA)]
     assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(ASTRA,)]
     assert keys.rows("SELECT count(*) FROM hub.review2_fallback WHERE task_id = %s", task) == [(0,)]
-    # its access after the read: the owner's own record of the family, as for any task (`_program_order`)
+    # its access after the read: the owner's own record of the family, as for any task (`access.walk`)
     assert _order(keys, child)[:2] == ("subscription", "own")
 
 

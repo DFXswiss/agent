@@ -4605,6 +4605,26 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Implementation:** built – pull request #2229 (the amendment to decision 9 in decisions/CLI-355.md and to [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)); the release order and the way back are in the amendment to decision 9.
   Point 4: pull request #2346 (the former values, the rollout amendment to decision 9); the change that sets `claude-opus-5-6` is pull request #2367.
 
+<a id="e-100"></a>
+
+### E-100 – The subscriptions of all agent programs are treated the same in every part of the platform
+
+- **Datum:** 2026-12-27
+- **Rule:**
+  1. **No difference.**
+     A subscription of one agent program and a subscription of another are treated the same in the data model, the hub, the runner, the agent tool, the API and the web.
+     No path, right, limit, state, text or figure exists for one program only.
+  2. **What the providers do differently stays hidden.**
+     A technical difference between providers, for example in the way a login runs, stands behind the same commands, routes, states and screens.
+  3. **Older sentences.**
+     A sentence of an older decision record that states a difference is superseded; the change that removes the difference amends it.
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-27: „gpt abos müssen mit claude abos gleichberechtigt sein“ und „stell sicher dass es keinen unterschied gibt!“
+- **Bezug:** Extends the amendment of 2026-12-14 to [E-81](#e-81) from the agent program to its subscriptions.
+  Keeps [E-31](#e-31) and [E-95](#e-95) (every subscription signs in centrally, and only the central executor measures and renews it), for all of them alike.
+- **Umsetzung:** offen – [ADR-3383](adr/3383-one-registry-names-the-subscription-kinds.md), pull request #3383: one registry names the kinds of subscriptions, and a check finds every place that treats one apart.
+  The check fails only on a place the branch itself added against its merge base with develop; one that develop already has is a hint, so two pull requests that pass one by one never turn develop red together.
+  What is still to be repaired stands in `tests/platform/subscription_kinds/`; the rule is built when that list is empty and the check on develop prints no hint, because a place that reached develop without an entry is only a hint.
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks

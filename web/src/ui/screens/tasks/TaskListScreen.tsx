@@ -31,7 +31,7 @@ import { Disclosure } from '../../calm/Disclosure';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
 import { useUrlFilters } from '../../calm/useQuery';
-import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
+import { type Figure, Overview } from '../../calm/Overview';
 import { Composer } from '../../composer/Composer';
 import { useI18n } from '../../i18n';
 import { Unlocking } from '../../unlock/Unlocking';
@@ -177,7 +177,7 @@ export function TaskListScreen() {
           // a row shows its task in the preview, as on the Tasks page: its facts (the ticket fields, "No PR") stand
           // there, not in the row
           preview
-          limit={OVERVIEW_LIMIT}
+          short
           empty={<p className="text-gray-600">{t('tasks.empty')}</p>}
         />
       </Overview>
