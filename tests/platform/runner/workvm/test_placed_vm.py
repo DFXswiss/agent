@@ -694,6 +694,29 @@ def test_the_vm_of_a_closed_task_ends_its_placement(world: World) -> None:
     world.run(body)
 
 
+def test_a_process_that_outlives_its_vm_leaves_no_last_use(world: World) -> None:
+    """The VM of a closed task is deleted while a long-lived process still counts as its use: the end of the process
+    comes after the deletion and keeps no time of the VM that went."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain = vms.deps.shell_for
+        vms.deps.shell_for = lambda found: Machine(plain(found), [])
+        shell = source_shell(link)
+        relay = await shell.spawn(AGENT)
+        await echoed(relay)
+        assert await vms.close_task(TASK) == [vm.id]
+        await over(target)
+        assert await asyncio.wait_for(relay.wait(), 10.0) == remote.LOST
+        await shell.close()
+        assert reports.life()[-1] == ("ended", "task_closed")
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
 def test_a_call_that_still_runs_ends_with_its_placement(world: World) -> None:
     async def body(vms: WorkVms) -> None:
         link, reports = Hub(), Reports()
