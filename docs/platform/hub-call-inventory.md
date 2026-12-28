@@ -112,7 +112,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 `POST /v1/device/central-checks/route` is changed by #1384 (open on 2026-12-16): its answer names `channel`, the executor's newest archive channel address, read by the statement `channel.NEWEST` on the index (`executor_id`, `id` DESC) of `hub.central_channel`.
 Its figures with that change are [V19](hub-call-inventory/V19.md) (until #1507 the held entry M30).
 `PUT /v1/subscriptions/{id}/addresses` is new and `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed`, `GET /v1/sessions/{id}` and `PUT /v1/device/subscriptions/{id}` (a login with `request_id`) are changed by #2312 (ADR-1892 section 6c).
-They read the addresses of their rows in three statements on the index `subscription_address_current` and two primary keys (`agent_hub.subscriptions.addresses`); the write is one insert, a login one insert of cleared rows.
+They read the addresses of their rows in two statements, each on a primary key (`agent_hub.subscriptions.addresses.annotate`: `CURRENT` on `hub.subscription_address_head` and `MEMBERS`); the write is one insert, a login one insert of cleared rows.
 `PUT /v1/device/credentials/{owner}/{kind}` (a login with `request_id` of a subscription kind) is changed by #2312 the same way: a login one insert of cleared rows.
 `tests/platform/hub/subscriptions/test_subscription_address.py` asserts 100 ms per single request at the client and at the hub for both lists and the write, and per single call for the statements the session's answer (200 served entries) and the login add.
 #2312 ran no measurement of its own: `test.run` refuses this public repository, and the person running the task does not allow test runs in a work VM.
