@@ -21,9 +21,15 @@ import pytest
 from agent_hub.agents import combinations, pinning, session_types
 from agent_hub.agents.combinations import ALLOWED
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import AGENT_CODEX, MODEL_ACCESS_ORDER, PROGRAM_RECORDS, PROGRAM_SESSIONS
+from agent_hub.device.features import (
+    AGENT_CODEX,
+    MODEL_ACCESS_ORDER,
+    PROGRAM_PERSONAL,
+    PROGRAM_RECORDS,
+    PROGRAM_SESSIONS,
+)
 from agent_hub.errors import HubError
-from agent_hub.models import access, limits
+from agent_hub.models import access, choice, limits
 from agent_hub.models.access import SHARED, Order
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load, reach, reschedule, settings
@@ -410,6 +416,18 @@ def test_a_program_no_device_can_run_for_the_hosted_orchestrator_yields_to_the_o
     assert _hosted(keys) == CHOSEN[True]
 
 
+def test_a_members_released_login_of_the_second_program_brings_it_where_a_device_opens_it(keys: Keys) -> None:
+    """As a subscription of the first program a member releases, it takes part in the choice of the hosted
+    orchestrator's program, on the devices whose runner opens a person's (`model.program_personal`)."""
+    windows = [window("five_hour", 0, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
+    _subscription(keys, False, 60)
+    _further(keys, keys.bill.scene.reader.id, windows=windows, kind="openai_subscription")
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
+    assert _hosted(keys) == CHOSEN[False]
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
+    assert _hosted(keys) == CHOSEN[True]
+
+
 @EITHER
 def test_an_organization_brings_its_program_only_on_the_devices_that_act_in_it(keys: Keys, second: bool) -> None:
     """The freer subscription is of an organization only the first device acts in, as the walk asks for
@@ -671,6 +689,45 @@ def test_an_ordinary_session_is_placed_by_the_verified_records_of_its_organizati
     assert found() == ([], [])
     record = held(forged=False)
     assert found() == ([record], [record])
+
+
+@BOTH
+def test_a_members_released_subscription_serves_the_sessions_of_the_organization(
+    keys: Keys, bound: None, named: dict[str, str]
+) -> None:
+    """The rule of the first program holds for the second one: a subscription a member released for the organization
+    serves another member's session, by the decision, the placement and the picker alike. One of the second program only
+    where the device's runner announced that it opens a person's (`model.program_personal`); keeping the
+    organization's records by ID (`model.program_records`) is not enough. A withdrawn release serves nobody."""
+    second, scene = named is CODEX_LOGIN, keys.bill.scene
+    pinned = combinations.find(*named.values())
+    assert pinned is not None
+    family = "openai" if second else None
+    _settings(keys, "subscription")
+    session = _session(keys)
+    if second:
+        [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)
+        with keys.hub.pool.connection() as connection:
+            pinning.store(connection, task, pinning.SECOND, T0)
+    record, walk = _further(keys, scene.reader.id, 20, kind=pinned.credential_kind), reach.Walk(pinned.kind, pinned)
+
+    def served() -> tuple[bool, bool, bool]:
+        """By the decision on the scene's device, by the placement on it and by the picker."""
+        order, now, org = _decide(keys, session, T0), keys.hub.clock(), UUID(keys.org)
+        with keys.hub.pool.connection() as connection:
+            found = reach.subscriptions(connection, keys.org, scene.writer.id, walk, [keys.device.id], now=now)
+            offered = choice.shared_with(connection, org, None, now, family=family)
+        placed = (record, scene.reader.id) in found.released and found.counts(keys.device.id, record)
+        return order == Order("subscription", SHARED, record), placed, bool(offered)
+
+    assert served() == (not second,) * 3
+    announce = "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s"
+    keys.execute(announce, [PROGRAM_RECORDS], keys.device.id)
+    assert served() == (not second,) * 3
+    keys.execute(announce, [PROGRAM_PERSONAL], keys.device.id)
+    assert served() == (True, True, True)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
+    assert served() == (False, False, False)
 
 
 @BOTH

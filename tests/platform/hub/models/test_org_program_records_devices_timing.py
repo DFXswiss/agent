@@ -47,7 +47,7 @@ def test_the_question_whether_a_device_opens_further_records_answers_within_100_
 
     def ask() -> None:
         with keys.hub.pool.connection() as connection:
-            asked.append(shared.takes_further(connection, desk.org))
+            asked.append(bool(shared.taking_further(connection, [desk.org])))
 
     def register() -> None:
         response = ops.register({**ops.request(session, "subagent.request"), **review})
@@ -62,7 +62,7 @@ def test_the_question_whether_a_device_opens_further_records_answers_within_100_
         assert response.status_code == 200, response.text
 
     figures = {
-        "takes_further (60,000 assignments, no device)": _slowest(ask),
+        "taking_further (60,000 assignments, no device)": _slowest(ask),
         "POST /v1/device/operations subagent.request (no device opens the records)": _slowest(register),
         # the read of `GET /v1/device/state` for the tasks of its device; the route itself is measured by
         # `test_org_program_records_review2_timing.py`
@@ -82,6 +82,6 @@ def test_the_question_whether_a_device_opens_further_records_answers_within_100_
         admin.execute("UPDATE hub.device SET features = array_append(features, %s)", (PROGRAM_RECORDS,))
     quiet(migrated_db, "hub.device")
     asked.clear()
-    figures["takes_further (60,000 assignments, every device)"] = _slowest(ask)
+    figures["taking_further (60,000 assignments, every device)"] = _slowest(ask)
     assert asked == [True] * TRIES
     _report(figures)

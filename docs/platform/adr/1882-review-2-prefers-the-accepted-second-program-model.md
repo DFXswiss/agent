@@ -514,15 +514,14 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 
 1. **The device feature.**
    A runner that keeps the organization's records by ID announces `model.program_records` (`features.PROGRAM_RECORDS`; "Built: the runner keeps the records by ID" below, point 9).
-   The hub orders a further record only to a session on such a device (`Facts.takes_further`).
+   The hub orders a further record only to a session on such a device (`Facts.opens`, `shared.Release.needs`), and a person's released one only on a device that announced `model.program_personal`.
    Everything that says what can start counts one only while an active device that runs sessions, assigned to a workgroup of the organization, announced it (`shared.taking_further`).
    That holds for the reviewer's request, the live read of a task that cannot start the preferred model and the model picker, so what the hub names before a reviewer is asked for is what the request then decides.
    A list of the organization's subscriptions shows every record the database holds, and one no device opens as not usable (point 5).
    On every other device the decision judges the primary record alone by the functions it used before, so an organization with one record gets exactly the orders it got.
    A session's decision adds only one read there: the session's facts read whether the device announced the feature (one more column of `access.SESSION`).
    The devices of an organization are asked only once it holds a further record.
-   In an admin's private organization the reviewer and the model picker (`choice._family_pool`) ask them as well.
-   A reviewer's request always reads whether the organization holds a further record (`shared.org_further`).
+   The decision, the placement, the reviewer's request and the model picker read the records by the one rule (`shared.released_in`), and those that know no device count what a device of the organization opens (`shared.opened_in`).
    The next attempt of a refused reviewer repeats the reads of its request, also for an organization with one record: the records, their limits and readings, and in an admin's private organization those of the organizations it is served for.
 2. **The choice** (`access.candidates`, `access.choose`).
    Amended on 2026-12-27: a lone primary record is judged by the same rule, and all records of all served organizations stand in one ranking.
@@ -533,7 +532,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    A record the session's device does not hold the organization's key of, or whose signature does not verify, is not eligible and names no time to wait for: without another access the session ends `combination_unavailable`.
    The two locks of the first program's choice are taken before the placements are counted, and the decision log names every record with its reason, a record that refuses the session's model with `refuses_model` as the first program's.
 3. **The reads.**
-   The primary record is found first and the further ones by one statement of their own (`shared.ORG_FURTHER`, for the organizations of ADR-1907 `shared.ADMIN_FURTHER` under the same volume bound).
+   All records are found by one statement, the one release rule (`shared.released_in`), for the organizations of ADR-1907 under its volume bound (`shared.RELEASED_BOUNDED`).
    Limits, readings, needs, probation and `429` marks are one statement each for all records and the placements two - the live ones and those since each reading (`access.PLACED`, `access.PLACED_SINCE`) -, never one per record (ADR-1191).
 4. **The fallback of Review 2** (`review_child._access`, `review2_fallback.judged`).
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
@@ -549,7 +548,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    "My subscriptions", its summary and its usage list every record of the organization for its members.
    A further record no device opens is shown with its reading and as not usable without a release, as a refused subscription is (`quotas.unopened`), and it counts as not usable in every figure.
    The model picker offers the program on a further record alone once a device opens it.
-   The statements that ask whether a task can start the preferred model at all name the tasks without a primary and an own record, and count a further record by the rule of point 1 (`review2_fallback.NO_ACCESS`, `HOLDS_FURTHER`, `_unstartable`).
+   The statements that ask whether a task can start the preferred model at all name the tasks without a primary and an own record, and count another record by the rule of point 1 (`review2_fallback.NO_ACCESS`, `NEEDS`, `_unstartable`).
 
 ### Built: the runner keeps the records by ID
 
@@ -1055,7 +1054,14 @@ The order supersedes every older sentence that states a difference; this section
    For the second program it is the hex SHA-256 of `openai-account:`, the account ID, `:` and the lower-case address: the members of a team share the account ID, each with a quota of their own.
    Both stand in the login itself, so it costs no request at the provider.
    The comparison of the clients stays for the earlier message and for a login that names no account or address.
-6. **A move carries the use.**
+6. **A released record serves the organization's sessions.**
+   The decision, the placement, the hosted orchestrator, the model picker and the Review 2 reviewer ask `shared.released_in` for the kind of the session's program, so a record of the second program a member released serves the sessions of the organization like one of the first program.
+   What a device must have announced to open a record is one question about the record (`shared.Release.needs`): nothing for a record of the first program and for an organization's primary one, `model.program_records` for another one of an organization, `model.program_personal` for a person's.
+   The decision asks it of the session's device (`access.Facts.opens`), the placement of every candidate, and an answer that knows no device counts a record while a device of the organization opens it (`shared.opened_in`).
+   The state of an organization as a whole ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6) and its figure ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md)) count the same records.
+   The default program of a new task still looks at the first program's subscriptions (`agents.defaults`), and the rule of a duplicate account is not asked in the walk for the second program yet (ADR-818 section 2).
+   The reviewer's request leaves out the operator's pool: it serves a session on a platform device only, and the request knows no device.
+7. **A move carries the use.**
    The item of a transfer names the mirror of the sealed use (`use`).
    An older client names none: the mirror moves with the record to an organization, and a record of either program that comes back to a person loses it, because the hub cannot tell whether the body still holds that use; the person names it again.
 
@@ -1067,9 +1073,6 @@ The order supersedes every older sentence that states a difference; this section
 
 ### Not built yet
 
-- Which record a session is given: the walk of the decision, the picker, the defaults and the reach ask the rule for the first program and read an organization's records of the second one by their owner and its mirror.
-  So the state of an organization as a whole ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6) and its figure ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md)) count of the second program only the records the organization holds (`shared.Release.orderable`).
-  The readers named here have to ask `released_in` with `kinds=("openai_subscription",)` for a session of the second program and order a person's released record only to a device with `model.program_personal`.
 - The check of a stored login (`credential.check`) for the second program.
 
 ## What remains before the preferred model applies

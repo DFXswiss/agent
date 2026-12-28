@@ -286,8 +286,8 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     org, owner, record, task = UUID(int=11), UUID(int=12), UUID(int=13), UUID(int=14)
     asked: list[Any] = []
 
-    def judged(_connection: Any, records: Any, primary: Any, key: str, **_named: Any) -> tuple[set[UUID], bool]:
-        asked.append((records, primary, key))
+    def judged(_connection: Any, records: Any, unnamed: Any, **_named: Any) -> tuple[set[UUID], bool]:
+        asked.append((records, unnamed))
         return (set(), True) if "org" in used_up.split() else (set(records), False)
 
     def has_record(_connection: Any, holder: UUID, kind: str) -> bool:
@@ -299,11 +299,10 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
         return crosses
 
     monkeypatch.setattr(limits, "active", lambda *_: {})
-    monkeypatch.setattr(shared, "org_further", lambda *_: ())
-    monkeypatch.setattr(review_child, "_verified", lambda _connection, held, _kind: held)
+    held = shared.Release(record, org, "openai_subscription", (str(org),), (), primary=True)
+    monkeypatch.setattr(review_child, "_released", lambda *_: [held] if "org" in holds.split() else [])
     monkeypatch.setattr(review2_fallback, "judged", judged)
     monkeypatch.setattr(review2_fallback, "quota_used_up", lambda *_, **_named: "own" in used_up.split())
-    monkeypatch.setattr(access, "org_record", lambda *_: record if "org" in holds.split() else None)
     monkeypatch.setattr(access, "has_record", has_record)
     monkeypatch.setattr(access, "own_refusal", lambda *_: refusal)
     monkeypatch.setattr(access, "crosses", may_cross)
@@ -317,7 +316,7 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     if served == "own":
         assert asked == []
     elif served == "org":
-        assert asked == [([record], record, limits.own_key(org, "openai"))]
+        assert asked == [([record], {str(record): limits.own_key(org, "openai")})]
     # without a clock no limit is judged: the first record that is there
     combination, why = found(None)
     first = next((name for name in ("own", "org", "key") if name in holds.split()), None)
@@ -402,10 +401,10 @@ def test_no_task_no_pull_request_and_no_preferred_model_in_effect_read_nothing(m
 def test_the_live_read_names_the_base_model_for_a_task_and_a_pull_request_without_access() -> None:
     task = UUID(int=5)
     kinds = {"org_kind": "openai_subscription", "owner_kinds": ["openai_subscription", "openai_api_key"]}
-    rows = _Rows((str(task), ORG, False))
+    rows = _Rows((str(task), ORG, []))
     assert review2_fallback.task_models(rows, [task, task]) == {str(task): {ASTRA: FABLE}}  # type: ignore[arg-type]
     assert rows.asked == [(review2_fallback.NO_ACCESS_OF_TASKS, {"tasks": [str(task)], **kinds})]
-    pulls = _Rows((str(REPO_ID), 7, ORG, False))
+    pulls = _Rows((str(REPO_ID), 7, ORG, []))
     assert review2_fallback.unstartable_pulls(pulls, [(REPO_ID, 7)]) == {(REPO_ID, 7): FABLE}  # type: ignore[arg-type]
     assert pulls.asked == [(review2_fallback.NO_ACCESS_OF_PULLS, {"repos": [REPO_ID], "numbers": [7], **kinds})]
 
@@ -413,24 +412,28 @@ def test_the_live_read_names_the_base_model_for_a_task_and_a_pull_request_withou
 def test_a_further_record_alone_serves_only_while_a_device_of_the_organization_opens_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """ADR-1882, several subscriptions per organization: a task whose organization holds further records alone cannot
-    start the preferred model while none of its devices opens one, as `review_child._access` decides; the devices are
-    asked once for all such organizations, and never without one."""
+    """ADR-1882, several subscriptions per organization: a task whose organization has records alone that not every
+    runner opens cannot start the preferred model while none of its devices opens one, as `review_child._access`
+    decides; the devices are asked once per capability for all such organizations, and never without one."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415
 
-    asked: list[set[str]] = []
-    opening: set[str] = set()
+    further, lent = shared.PROGRAM_NEEDS
+    asked: list[tuple[str, set[str]]] = []
+    opening: set[tuple[str, str]] = set()
 
-    def taking(_connection: Any, orgs: Any) -> set[str]:
-        asked.append(set(orgs))
-        return opening & set(orgs)
+    def taking(_connection: Any, orgs: Any, feature: str) -> set[str]:
+        asked.append((feature, set(orgs)))
+        return {org for org in orgs if (feature, org) in opening}
 
     monkeypatch.setattr(shared, "taking_further", taking)
-    rows: Any = [("a", ORG, True), ("b", ORG, True), ("c", OTHER_ORG, True), ("d", OTHER_ORG, False)]
+    rows: Any = [("a", ORG, [further]), ("b", ORG, [further, lent]), ("c", OTHER_ORG, [lent]), ("d", OTHER_ORG, [])]
     assert review2_fallback._unstartable(None, rows) == ["a", "b", "c", "d"]  # type: ignore[arg-type]
-    opening.add(ORG)
+    opening.add((further, ORG))
     assert review2_fallback._unstartable(None, rows) == ["c", "d"]  # type: ignore[arg-type]
-    assert asked == [{ORG, OTHER_ORG}] * 2
+    opening.add((lent, OTHER_ORG))
+    assert review2_fallback._unstartable(None, rows) == ["d"]  # type: ignore[arg-type]
+    assert sorted(asked[:2]) == sorted([(further, {ORG}), (lent, {ORG, OTHER_ORG})])
+    assert len(asked) == 6
 
 
 def test_the_device_state_reads_the_fallbacks_and_the_live_read_in_one_statement(
@@ -445,7 +448,7 @@ def test_the_device_state_reads_the_fallbacks_and_the_live_read_in_one_statement
     class _Both(_Rows):
         def fetchall(self) -> list[Any]:
             return [
-                (str(task), None, None, None, None, ORG, False),
+                (str(task), None, None, None, None, ORG, []),
                 (str(other), "quota", FABLE, ASTRA, at, ORG, None),
             ]
 

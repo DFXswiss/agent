@@ -55,7 +55,7 @@ from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions.accounts import duplicate_owners, duplicates_read
-from agent_hub.subscriptions.shared import KINDS, released_read, walk_kinds
+from agent_hub.subscriptions.shared import FIRST_PROGRAM, KINDS, released_read
 from agent_hub.subscriptions.store import shared_for
 
 API = 11
@@ -87,7 +87,7 @@ def _asked(request: StateRequest) -> tuple[list[str], PlatformState | None, tupl
     orgs = sorted({org for org, _wg in request.view.assigned()})
     row = device_row.of(request.connection, request.device_id)  # kept for the request (`agent_hub.device.row`)
     both = row is not None and PROGRAM_PERSONAL in row.features and request.config.features.enabled(MULTI_AGENT)
-    kinds = KINDS if both else walk_kinds()
+    kinds = KINDS if both else FIRST_PROGRAM
     if row is None or row.kind != "platform":
         return orgs, None, kinds
     return orgs, platform_state(request.connection, request.config.platform_root_key), kinds

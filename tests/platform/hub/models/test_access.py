@@ -468,20 +468,22 @@ def _further(
     orgs: list[str] | None = None,
     pool: bool = False,
     forged: bool = False,
+    kind: str = "claude_subscription",
 ) -> str:
-    """A further subscription of `owner` released for the organization (or `orgs`, or the pool) with a reading whose
-    five-hour window is `used` percent full (or with `windows`; without either: never read); its record ID. The record
-    is sealed under the owner's `CK` epoch 1 and signed by the owner's registered identity, so it verifies by the
-    hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key instead. The record is
-    written now, at the hub's time, as the credential routes write it (`agent_hub.models.limits` judges a refusal by
-    that time)."""
+    """A further subscription of `owner`, of the program of `kind`, released for the organization (or `orgs`, or the
+    pool) with a reading whose five-hour window is `used` percent full (or with `windows`; without either: never read);
+    its record ID. The record is sealed under the owner's `CK` epoch 1 and signed by the owner's registered identity,
+    so it verifies by the hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key
+    instead. The record is written now, at the hub's time, as the credential routes write it (`agent_hub.models.limits`
+    judges a refusal by that time)."""
     record = uuid7()
-    header, ct, sig = _sealed(keys, record, owner, forged=forged)
+    header, ct, sig = _sealed(keys, record, owner, forged=forged, kind=kind)
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, 'user', %s, false)",
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'user', %s, false)",
         record,
         owner,
+        kind,
         header,
         ct,
         sig,

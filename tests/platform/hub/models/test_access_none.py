@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import PROGRAM_PERSONAL
 from agent_hub.features import Switches
 from agent_hub.models import access, limits, occasions, pending, quotas
 from agent_hub.models.access import READING, SHARED, Order, Outage
@@ -55,6 +56,8 @@ from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.usage.support import window
 
 PROGRAMS = ("claude_subscription", PROGRAM)
+LENT = "lent"
+"""A subscription of the second program a member released for the organization, as one of the first (`_held`)."""
 """The kinds of a subscription of an organization: the first and the second agent program's."""
 SPREAD = access.SPREAD
 """The real bound: the hub suites set it to 0 (`waits_at_the_release` of `tests/platform/hub/conftest.py`)."""
@@ -76,10 +79,12 @@ def _held(
     keys: Keys, program: str, used: float | None = None, *, windows: list[Any] | None = None, forged: bool = False
 ) -> str:
     """A subscription of the organization of either program with a reading: one a member released for it, or one of the
-    second program it holds (the first of them its primary record); `forged`: the hub does not verify it."""
+    second program it holds (the first of them its primary record) or, for `LENT`, a member released; `forged`: the
+    hub does not verify it."""
     scene = keys.bill.scene
     if program != PROGRAM:
-        return _further(keys, scene.writer.id, used, windows=windows, forged=forged)
+        kind = PROGRAM if program == LENT else program
+        return _further(keys, scene.writer.id, used, windows=windows, forged=forged, kind=kind)
     held = keys.rows("SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", keys.org, program)
     author = scene.reader if forged else scene.admin
     return org_further(keys, author, used, program, primary=not held, windows=windows)
@@ -282,7 +287,7 @@ def test_a_used_up_week_of_one_model_is_no_outage(keys: Keys) -> None:
     assert _notices(keys) == []
 
 
-@pytest.mark.parametrize("program", PROGRAMS)
+@pytest.mark.parametrize("program", [*PROGRAMS, LENT])
 def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys, program: str) -> None:
     """`org_outage`: every subscription of the organization used up as a whole or exhausted or blocked by a limit the
     hub keeps; the earliest release when every one has a known release, else none - whichever agent program they are of.
@@ -291,6 +296,7 @@ def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys, pro
     writer = keys.bill.scene.writer.id
     session = _session(keys)
     _announce(keys, keys.device)
+    _announce(keys, keys.device, feature=PROGRAM_PERSONAL)
 
     def outage(granted: bool = False) -> Outage | None:
         with keys.hub.pool.connection() as connection:
@@ -332,7 +338,8 @@ def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys, pro
     # what the operator releases for the pool counts while the organization is granted the pool
     _grant_operator_subscriptions(keys, writer)
     assert (outage(), outage(granted=True)) == (None, None)
-    pooled = _further(keys, writer, 100, orgs=[], pool=True)
+    kind = program if program == "claude_subscription" else PROGRAM
+    pooled = _further(keys, writer, 100, orgs=[], pool=True, kind=kind)
     assert (outage(), outage(granted=True)) == (None, Outage(LATER))
     # a snapshot of token files an earlier hub kept: a free one ends no outage, a used-up one makes none
     keys.bill.platform(keys.device)
@@ -341,6 +348,17 @@ def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys, pro
     ended(keys, UUID(pooled))
     _files(keys, keys.device, _file("used", 100))
     assert outage(granted=True) is None
+
+
+def test_a_members_released_subscription_no_device_opens_makes_no_outage(keys: Keys) -> None:
+    """One of the second program serves nobody until a device opens it (`model.program_personal`), so a used-up one is
+    no outage before; keeping the organization's records by ID is not enough."""
+    _announce(keys, keys.device)
+    _held(keys, LENT, 100)
+    for expected in (None, Outage(LATER)):
+        with keys.hub.pool.connection() as connection:
+            assert access.org_outage(connection, UUID(keys.org), T0, None) == expected
+        _announce(keys, keys.device, feature=PROGRAM_PERSONAL)
 
 
 @pytest.mark.parametrize("family_key", [False, True])

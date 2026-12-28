@@ -51,7 +51,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.shared import released_in, serving, walk_kinds
+from agent_hub.subscriptions.shared import FIRST_PROGRAM, released_in, serving
 
 Connection = psycopg.Connection[Any]
 STORED = (
@@ -92,7 +92,7 @@ def _pooled(connection: Connection, org: UUID, user: UUID, root_key: bytes, *, a
     served = serving(connection, org, user, on=admin_on)
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
     private = str(org) if len(served) > 1 else None
-    return bool(released_in(connection, served, platform, kinds=walk_kinds(), private=private))
+    return bool(released_in(connection, served, platform, kinds=FIRST_PROGRAM, private=private))
 
 
 def _kind(connection: Connection, user: UUID, org: UUID, root_key: bytes, *, admin_on: bool) -> str:

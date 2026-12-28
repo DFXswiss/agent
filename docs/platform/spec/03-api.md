@@ -1831,9 +1831,9 @@ its ID, or `<owner>:<kind>` for the owner's own subscription or API key and for 
 the second program; e.g. `wrap_unauthorized`); when no candidate opens one, all stay as they are.
 One path serves both programs (`reach.subscriptions`), in every organization; the records of the program are its data:
 for the first program the releases of the one rule (`shared.released_in`; those of the operator's pool only on a
-platform device), for the second the organization's records of the pinned kind while their use names it
-(`shared.org_held`), the primary one on every device and a further one only on a device whose runner
-opens further records (`model.program_records`, ADR-1882).
+platform device), for the second the releases of the pinned kind by the same rule, an organization's primary one on every device,
+a further one only on a device whose runner announced `model.program_records` and a member's released one only where it
+announced `model.program_personal` (`shared.Release.needs`, ADR-1882).
 A released record counts only while the hub's verdict verifies it (`agent_hub.subscriptions.verdict`), judged as the access decision on that device judges it: with the verified platform state on a platform device, without it on every other one.
 A model a person chose is asked of the catalog as the decision asks for it: an access kind that does not allow it opens nothing for the session, and an own access of that kind bars the organizations' records all the same; a session bound to a provider family walks that family alone.
 The catalog names no model of the second program and bars none of its accesses.
@@ -1847,11 +1847,8 @@ sets (`shared.withheld_sets`, fail closed: a union above it leaves every device 
 accesses; a union within it holds every device's set within it).
 Each candidate then opens what the decision there may take: for a walk of the first program the releases of the
 private organization and of the admin organizations served on that device, and the owner's own records as above; for
-a task pinned to the second program's subscription the private organization's own record of the pinned kind, the
-record of each admin organization served on that device (`shared.admin_records`) and the owner's own record,
-and on a device whose runner opens further records (`model.program_records`, ADR-1882)
-also the further records of the private organization and of those admin organizations (`shared.org_held`,
-`shared.admin_further`).
+a task pinned to the second program's subscription the releases of the pinned kind for the same organizations, each where the
+device's runner opens it (`shared.Release.needs`, ADR-1882), and the owner's own record.
 The served records are read once over the private organization and the union of the organizations served on any
 candidate, with the volume bound over that union: when each device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the
 union is over it, the placement falls back to the private organization's own releases (fail closed, the former
@@ -2773,6 +2770,7 @@ names its own in `combination_detail` (below).
   record's ID, released by the one rule of the organization's first-program subscriptions (ADR-1882 as amended on
   2026-12-23, `access.released_owners`): the session's device holds that key, and its runner opens the record.
   An organization that holds further `openai_subscription` records (ADR-1882 as amended on 2026-12-24) has its sessions on a device that announced `model.program_records` placed on the usable one with the highest selection figure; every other device gets the primary record alone.
+  A record of the second program a member released for the organization stands in the same ranking on a device that announced `model.program_personal`.
   A session keeps the usable record it runs on, unless it waits on it or got a `429` there; it also keeps the one it runs on while that record is merely deferred.
   Every other record that is deferred, on probation or refused the session lately is passed over; while none is free, the session waits for the earliest release among them (`access.pool`), as with the first program.
   Equal figures go to the record with the fewest placements, then to the lower ID.

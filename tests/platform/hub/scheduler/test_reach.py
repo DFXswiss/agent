@@ -961,7 +961,7 @@ def test_a_bound_session_walks_the_steps_of_its_family_alone(
 
 def test_a_further_record_of_the_second_program_counts_only_where_the_runner_opens_it(two: Desk) -> None:
     """The decision walks an organization's further records of the second program only on a device whose runner
-    announced `model.program_records` (`Facts.takes_further`), its primary one on every device: so does the
+    announced `model.program_records` (`Facts.opens`), its primary one on every device: so does the
     placement."""
     writer, device, other_device = two.scene.writer.id, two.scene.device.id, two.scene.other_device.id
     holds_key(two, two.org, device, other_device)

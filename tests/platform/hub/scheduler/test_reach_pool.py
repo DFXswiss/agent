@@ -14,7 +14,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_hub.device.features import PROGRAM_RECORDS
+from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.scheduler import load, reach, settings
 from agent_hub.scheduler.core import Placement
 from tests.platform.hub.device.support import org_device_scene
@@ -54,10 +54,11 @@ def desk(world: World) -> Iterator[Desk]:
     settings.unbind()
 
 
-def pooled(desk: Desk, owner: str) -> str:
-    """A further subscription of the first program that `owner` puts into the operator's pool, released for no
+def pooled(desk: Desk, owner: str, walk: reach.Walk = FIRST) -> str:
+    """A further subscription of the program of `walk` that `owner` puts into the operator's pool, released for no
     organization by name; its record ID."""
     record = stored(desk, owner)
+    desk.execute("UPDATE hub.credential SET kind = %s WHERE id = %s", walk.own_kind, record)
     desk.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
         " VALUES (%s, %s, true, '[]'::jsonb, %s)",
@@ -85,10 +86,12 @@ def _found(desk: Desk, walk: reach.Walk, platform: Any) -> reach.Subscriptions:
         )
 
 
-def test_the_pool_counts_on_a_platform_device_alone(desk: Desk) -> None:
+@WALKS
+def test_the_pool_counts_on_a_platform_device_alone(desk: Desk, walk: reach.Walk) -> None:
     writer, platform, other = desk.scene.writer.id, desk.scene.device.id, desk.scene.other_device.id
-    record = pooled(desk, writer)
-    found = _found(desk, FIRST, granting(desk.org, writer))
+    record = pooled(desk, writer, walk)
+    features(desk, PROGRAM_PERSONAL, platform, other)  # what a person's of the second program needs
+    found = _found(desk, walk, granting(desk.org, writer))
     assert found.released == ((record, writer),)
     assert found.served == {platform: frozenset({record}), other: frozenset()}
     assert lacking(desk, found) == {other}
