@@ -304,10 +304,10 @@ def test_a_shared_answer_of_a_file_counts_from_when_it_was_asked(
 SQUASH = ["squash"]
 
 
-def squash_alone(draft: Readied) -> None:
+def squash_alone(lane: Lane) -> None:
     """A rule of the base allows one merge method alone from now on."""
     rule = {"type": "pull_request", "parameters": {"allowed_merge_methods": SQUASH}}
-    draft.github.world.answers[f"/repos/{REPO}/rules/branches/develop"] = [rule]
+    lane.github.world.answers[f"/repos/{REPO}/rules/branches/develop"] = [rule]
 
 
 @pytest.mark.parametrize("said", [False, True], ids=["expired", "said"])
@@ -574,6 +574,34 @@ def test_facts_that_age_during_the_read_of_a_ready_are_built_again(
     assert while_github_answers(draft, monkeypatch, slow)["draft"] is False
 
 
+def before_the_last_look(monkeypatch: pytest.MonkeyPatch, happens: Callable[[], object]) -> None:
+    """Something `happens` in the next build right before it looks whether the head moved (`AppRead.fresh`)."""
+    plain, once = hubfacts.AppRead.fresh, [happens]
+
+    async def fresh(read: hubfacts.AppRead, path: str, params: Any = None) -> Any:
+        if once:
+            once.pop()()
+        return await plain(read, path, params)
+
+    monkeypatch.setattr(hubfacts.AppRead, "fresh", fresh)
+
+
+def test_a_build_whose_rules_expired_while_it_ran_is_not_remembered(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3748. Red before: what stands was asked with the time the pull request was taken at, so a build that
+    took longer than `STANDS_S` was remembered with answers that no longer stood."""
+    assert None not in (readied.DRAFTS.of(draft.key), unchanged.UNCHANGED.of(draft.key))
+    before_the_last_look(monkeypatch, lambda: draft.scene.clock.advance(standing.STANDS_S))
+    unchanged.UNCHANGED.keep(draft.key, None)  # a renewal would build nothing
+    standing.STANDING._answers.clear()  # the build asks for the rules itself
+    draft.due()
+    taken = draft.scene.clock()
+    draft.build()
+    assert draft.kept()[1::2] == (taken, None)  # the facts keep the time they were taken at
+    assert (readied.DRAFTS.of(draft.key), unchanged.UNCHANGED.of(draft.key)) == (None, None)
+
+
 REVIEWS = f"/repos/{REPO}/pulls/{NUMBER}/reviews"
 APPROVED = listed([(1, PERSON, "APPROVED", HEAD)])
 DISMISSED = listed([(1, PERSON, "DISMISSED", HEAD)])
@@ -763,6 +791,44 @@ def lane(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> Lane:
     found = Lane(Scene(stored, monkeypatch, STATES["reviewed"]), monkeypatch)
     found.scene.reader(review1_on_head=True, review1_result="no_defect")
     return found
+
+
+@pytest.mark.parametrize("when", ["while it waits for the rules", "at its last look"])
+def test_facts_whose_rules_changed_during_their_build_are_never_kept(
+    lane: Lane, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """Review 2 of #3748. Red before: only the builds after the delivery read the new rules; the one that ran already
+    kept the merge methods of before, and the hub decided on them."""
+
+    def change() -> None:
+        squash_alone(lane)
+        standing.said("repository_ruleset", b"{}")
+
+    if when == "at its last look":
+        before_the_last_look(monkeypatch, change)
+    else:
+        plain, once = lane.github.rest, [change]
+
+        async def rest(path: str, params: Any = None, *, keep: bool = True) -> Any:
+            found = await plain(path, params, keep=keep)
+            if once and "/rules/branches/" in path:
+                once.pop()()
+            return found
+
+        monkeypatch.setattr(lane.github, "rest", rest)
+    key = (lane.stored.repo, NUMBER)
+    lane.due()
+    lane.build()
+    assert lane.kept()[::3] == (None, "outdated")
+    assert lane.decided == []
+    assert unchanged.UNCHANGED.of(key) is None
+    assert set(TOLD.asked()) == {key}  # no event names it: the hub builds it once more by itself
+    lane.scene.clock.advance(1)
+    lane.build(told=True)
+    facts, _built, _knew, failure = lane.kept()
+    assert (facts["merge_methods"], failure) == (SQUASH, None)
+    assert lane.decided == [[key]]
+    assert TOLD.asked() == {}
 
 
 @pytest.mark.parametrize("told", [True, False], ids=["event", "reader"])

@@ -50,6 +50,7 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    A build also reads the setting for ignored test runs only once, so the one it judged by is the one compared.
    Amended a third time on that day after Review 2 of #3676: the answers a build used are compared by their content, no longer by the count of the changes said meanwhile.
    Amended a fourth time on that day after Review 2 of #3700: the second look takes the time right before the facts are kept, and an answer about the repository or its rules asked before a delivered change is asked again by every build.
+   Amended a fifth time on that day after Review 2 of #3748: a build that runs while such a change is delivered keeps no facts (`outdated`) and is repeated, so nothing is decided on the old rules.
 
    The facts keep the time of their build, so they age as before.
    A pull request that goes back to draft is always built.

@@ -1048,6 +1048,13 @@ class Used:
     people: bool = False
     """The build asked what someone may do in the repository, an approver or the poster of a visual review, whatever the
     answer was: no delivery names a change of it."""
+    begun: int = field(default_factory=lambda: standing.STANDING.begin())
+    """The number of the changes said when the build began (`changed`)."""
+
+    def changed(self) -> bool:
+        """Whether a delivery said a change of a repository or of a rule since the build began. The build may hold an
+        answer of before it: it waited for that read already, or it read it earlier (Review 2 of #3748)."""
+        return standing.STANDING.begin() != self.begun
 
     def note(self, key: Key, asked: datetime, data: Any) -> None:
         """The build used the answer `data` (None: it failed or was empty) of the read `key`, asked at `asked`."""
@@ -2880,7 +2887,9 @@ def _seen(
             return None
         tips.update(found)
     # every branch it read, the default branch with the trusted rules as well as the base
-    merged, stood = unchanged.merged_of(held, merge), standing.STANDING.stood(held.repo, base, job.at)
+    # what stands now, not when the pull request was taken: an answer may have expired during the build (Review 2 of
+    # #3748)
+    merged, stood = unchanged.merged_of(held, merge), standing.STANDING.stood(held.repo, base, context.clock())
     proven = used.settled(held.repo, tips, asked_at) and used.current(stood)
     if (merge is not None and merged is None) or not stood or not proven:
         return None
@@ -2929,7 +2938,7 @@ def _drafted(context: Any, read: AppRead, job: _Job, built: Built, used: Used) -
     tips = {name: job.tips[name] for name in sorted(names) if name in job.tips}
     if len(tips) != len(names) or not used.settled(repo, tips, asked_at):
         return None
-    stood = standing.STANDING.stood(repo, built.base_ref, job.at)
+    stood = standing.STANDING.stood(repo, built.base_ref, context.clock())  # what stands now (`_seen`)
     if not standing.whole(stood, repo, built.base_ref) or not used.current(stood):
         return None
     proven = tuple(tips.items())
@@ -3089,7 +3098,9 @@ def _noting(job: _Job) -> Iterator[tuple[dict[Ask, None], list[str], Used]]:
 
 async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], state: _Pass, job: _Job, *,
                      records: bool) -> None:  # fmt: skip
-    """Build, keep and count the facts of one taken pull request (`build_due`)."""
+    """Build, keep and count the facts of one taken pull request (`build_due`). Facts during whose build a delivery said
+    a change of a repository or of a rule (`Used.changed`) are not kept: the build failed `outdated`, so nothing is
+    decided on it, and the pull request is built once more like after every other failure (`_missed`)."""
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
@@ -3135,6 +3146,8 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
         # the build's own read of it, never a request: a failure here would lose the finished build
         learn(pull.full_name, pull.number, _obj(read.known(f"/repos/{pull.full_name}/pulls/{pull.number}")), asks)
     with transaction(context.pool) as connection:
+        if built is not None and used.changed():
+            built, failure = None, "outdated"
         if not _keep(connection, job, built, failure):
             return  # a build of a newer state was kept meanwhile
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
