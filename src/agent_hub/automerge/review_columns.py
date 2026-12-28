@@ -18,9 +18,10 @@ unique keys per run): a run without such a record reads as `missing`, whatever t
 record of exactly the head that names a merge blocker reads as `defects`, whatever the columns say (`_BLOCKED1`,
 `_BLOCKED2`): the columns count a Review 2 only of the policy's model, but a blocker holds whoever recorded it.
 
-A review stays valid at a head that only takes the base branch in (ADR-2930): the hub proved that the pull request's own
-change is the same and stored a record of the review at that head (`agent_hub.pulls.review_carry`). Such a record is a
-review record of exactly the head here, and a review of the head itself counts instead of it (`records.lists.DECIDING`).
+A review stays valid at a head that only takes the base branch in (ADR-2930) or changes only CSV files (ADR-3588): the
+hub proved that nothing else of the pull request's own change differs, but for Markdown files in conflict, and stored a
+record of the review at that head (`agent_hub.pulls.review_carry`). Such a record is a review record of exactly the head
+here, and a review of the head itself counts instead of it (`records.lists.DECIDING`).
 
 The other carry is the visual baseline carry of ADR-1525 by the visual review records (`_CARRIED`,
 `agent_hub.automerge.visual_carry`): a run without defects of a reviewed head counts for the head while the kept facts

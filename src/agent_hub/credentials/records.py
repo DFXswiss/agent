@@ -19,42 +19,41 @@ only the metadata of 04-crypto.md section 7 (owner, kind, version, epoch). Every
    both count from version 1, so a write based on the deleted document would else replace the one created after it.
 
 **GitHub identities (ADR-078) and subscriptions (ADR-090).** An owner may hold up to `MAX_RECORDS[kind]` records of a
-kind in `MULTI_KINDS` (`github`; users: `claude_subscription`, `mailbox`, `personal_rules`); other kinds are one
-record per owner. The owner is a user (`owner_kind = user`, sealed under the user's `CK`) or an organization (`org`). An
-organization's records are its company `github` records and its further `claude_subscription` records (ADR-1892), never
-primary, and of each kind of `ORG_PRIMARY_KINDS` (`openai_subscription`, its subscriptions of the second agent program,
-ADR-1882 as amended on 2026-12-21 and 2026-12-24) one primary record and further ones, and its KAS login (`kas`, one
-primary record, the owner decision of 2026-12-23, `agent_hub.credentials.orgkas`). They are sealed under the **org
-credential key** (the `cred` scope of the org, KM-35), whose readers are the org's devices assigned to a workgroup and,
-since ADR-1892, its active admins and their agents: the admin who writes a company record creates the next epoch with
-every write (`key {epoch, wraps}`: epoch = current + 1, else `409 version_conflict`; one wrap of that epoch for every
-reader device, else `request_invalid` with pointer `/key/wraps`; the wraps pass W3 of `agent_hub.wraps.rules` with the
-admin as wrapper), and the record carries that epoch. Such a write re-seals no other record of the organization, so
-while the organization holds its KAS login whose author is no reader of the organization's key any more (an admin or
-admin's agent that left, by the rule of `agent_hub.wraps.rules.org_cred_readers` with `admins`), the new epoch is
-refused with `409 conflict` and reason `org_rotate_first` and nothing is stored (`_new_org_epoch`, ADR-418 as amended on
-2026-12-23): a client opens a former author's record only under the newest epoch it holds, so an admin who stays
-rotates the key first, which seals that record again under its own name.
-A user has at most one **primary** record of each kind (every record of a kind outside `MULTI_KINDS` is primary).
-`put_record`, `get_record`, `delete_record` and `list_records` (the endpoints from before) address user-owned primary
-records: a create (`expected_version` 0) without a primary record stores a new primary record, and after the primary
-record is deleted they answer as if there were no record (no other record is promoted). `put_record`, `get_record` and
-`stored_epoch` with `owner_kind` `org` address the organization's primary record of a kind of `ORG_PRIMARY_KINDS` the
-same way, for a device that holds the organization's key (the device routes check `writes_for` and `holds`, the rule of
-its first-program subscriptions, ADR-1882 amendment of 2026-12-23; any other kind of an organization is `403 forbidden`
-for the write).
-`put_identity` / `delete_identity` address one record of a kind in `MULTI_KINDS`, or a subscription of the second
-program an organization holds (`ORG_PRIMARY_KINDS`), by its ID (`make_primary` a `github` record) (`agent_hub.github`,
-`agent_hub.subscriptions`): a new user `github` record becomes primary only when the user has no primary record, a new
-`claude_subscription` record never (ADR-090 section 1: measure only until its owner switches it on, and no endpoint
-moves its mark), nor a new `openai_subscription` record of an organization; the first program's records of an owner and
-its further ones of the second program each have a limit of their own (`held_subscriptions`, `program_full`); more than
-`MAX_RECORDS[kind]` records of one owner are `size_exceeded`. A user's first `mailbox` record becomes primary too
-(ADR-099 section 2). A `personal_rules` record of `put_identity` is the user's record for one workgroup (`wg`, ADR-478
-section 3) and never primary: the primary one is the general record of ADR-344 that the endpoints from before address;
-the audit of a workgroup record names `wg_id`. A company `github` record may hold a GitHub App (ADR-681): its public
-part, App ID and slug, is kept in `github_app` with the version that names it (removed by a version without it, gone
-with the record) and shown in the metadata.
+kind in `MULTI_KINDS` (`github`, `claude_subscription`, `openai_subscription`; users: `mailbox`, `personal_rules`);
+other kinds are one record per owner. The owner is a user (`owner_kind = user`, sealed under the user's `CK`) or an
+organization (`org`). An organization's records are its company `github` records and its further `claude_subscription`
+records (ADR-1892), never primary, and of each kind of `ORG_PRIMARY_KINDS` (`openai_subscription`, its subscriptions of
+the second agent program, ADR-1882 as amended on 2026-12-21 and 2026-12-24) further ones and at most one primary record,
+and its KAS login (`kas`, one primary record, the owner decision of 2026-12-23, `agent_hub.credentials.orgkas`). They
+are sealed under the **org credential key** (the `cred` scope of the org, KM-35), whose readers are the org's devices
+assigned to a workgroup and, since ADR-1892, its active admins and their agents: the admin who writes a company record
+creates the next epoch with every write (`key {epoch, wraps}`: epoch = current + 1, else `409 version_conflict`; one
+wrap of that epoch for every reader device, else `request_invalid` with pointer `/key/wraps`; the wraps pass W3 of
+`agent_hub.wraps.rules` with the admin as wrapper), and the record carries that epoch. Such a write re-seals no other
+record of the organization, so while the organization holds its KAS login whose author is no reader of the
+organization's key any more (an admin or admin's agent that left, by the rule of
+`agent_hub.wraps.rules.org_cred_readers` with `admins`), the new epoch is refused with `409 conflict` and reason
+`org_rotate_first` and nothing is stored (`_new_org_epoch`, ADR-418 as amended on 2026-12-23): a client opens a former
+author's record only under the newest epoch it holds, so an admin who stays rotates the key first, which seals that
+record again under its own name. A user has at most one **primary** record of each kind (every record of a kind outside
+`MULTI_KINDS` is primary). `put_record`, `get_record`, `delete_record` and `list_records` (the endpoints from before)
+address user-owned primary records: a create (`expected_version` 0) without a primary record stores a new primary
+record, and after the primary record is deleted they answer as if there were no record (no other record is promoted).
+`put_record`, `get_record` and `stored_epoch` with `owner_kind` `org` address the organization's primary record of a
+kind of `ORG_PRIMARY_KINDS` the same way, for a device that holds the organization's key (the device routes check
+`writes_for` and `holds`, the rule of its first-program subscriptions, ADR-1882 amendment of 2026-12-23; any other kind
+of an organization is `403 forbidden` for the write).
+`put_identity` / `delete_identity` address one record of a kind in `MULTI_KINDS` by its ID (`make_primary` a `github`
+record) (`agent_hub.github`, `agent_hub.subscriptions`): a new user `github` record becomes primary only when the user
+has no primary record, a new subscription of either program never (ADR-090 section 1: measure only until its owner
+switches it on, and no endpoint moves its mark); the records of each program an owner holds, a person or an
+organization, have a limit of their own (`held_subscriptions`, `program_full`); more than `MAX_RECORDS[kind]` records of
+one owner are `size_exceeded`. A user's first `mailbox` record becomes primary too (ADR-099 section 2). A
+`personal_rules` record of `put_identity` is the user's record for one workgroup (`wg`, ADR-478 section 3) and never
+primary: the primary one is the general record of ADR-344 that the endpoints from before address; the audit of a
+workgroup record names `wg_id`. A company `github` record may hold a GitHub App (ADR-681): its public part, App ID and
+slug, is kept in `github_app` with the version that names it (removed by a version without it, gone with the record) and
+shown in the metadata.
 
 **Telegram bot.** A write of the user's `telegram_bot` record names the bot's numeric ID (`bot_id`, the prefix of the
 sealed token) in plaintext; it is required for this kind and refused for every other kind (`request_invalid`, pointer
@@ -119,7 +118,10 @@ MAILBOX = "mailbox"
 PERSONAL_RULES = "personal_rules"
 TELEGRAM_BOT = "telegram_bot"
 KAS = "kas"
-MULTI_KINDS = frozenset({GITHUB, SUBSCRIPTION, MAILBOX, PERSONAL_RULES})
+PROGRAM_SUBSCRIPTION = "openai_subscription"
+"""The kind of a subscription of the second agent program."""
+MULTI_KINDS = frozenset({GITHUB, SUBSCRIPTION, PROGRAM_SUBSCRIPTION, MAILBOX, PERSONAL_RULES})
+"""The kinds an owner holds several records of; a rotation may leave out those that are not primary (`rotate`)."""
 
 
 def kinds_on(switches: Switches) -> frozenset[str]:
@@ -138,10 +140,9 @@ USER, ORG = "user", "org"
 MAX_GITHUB_RECORDS = 20
 """At most this many `github` records per owner (ADR-078 section 1)."""
 MAX_SUBSCRIPTIONS = 200
-"""At most this many subscription records per owner and program (`held_subscriptions`): the `claude_subscription`
-records, a user's primary one included (ADR-090 section 1; 40 until 2026-12-04), and, counted apart, an organization's
-further subscriptions of the second program (the owner decision of 2026-12-24, ADR-1882); the one primary record of that
-program is not counted."""
+"""At most this many subscription records per owner and program (`held_subscriptions`), a person's and an
+organization's alike and the primary one included (ADR-090 section 1; 40 until 2026-12-04; the second program by the
+same rule since the owner order of 2026-12-27, ADR-1882)."""
 MAX_MAILBOXES = 200
 """At most this many `mailbox` records per user (ADR-099 section 2; a technical bound, at least `MAX_SUBSCRIPTIONS`)."""
 MAX_PERSONAL_RULES = 200
@@ -154,8 +155,6 @@ MAX_RECORDS = {
 }
 _LEGACY = "owner_kind = 'user' AND is_primary"
 """The records the endpoints from before address: user-owned primary ones (every record of a single kind is)."""
-PROGRAM_SUBSCRIPTION = "openai_subscription"
-"""The kind of a subscription of the second agent program."""
 ORG_PRIMARY_KINDS = frozenset({PROGRAM_SUBSCRIPTION})
 """The kinds an organization holds one primary record of (ADR-1882 as amended on 2026-12-21: the second agent program's
 subscription login held by the organization like its Claude subscriptions, ADR-1892), sealed under the organization's
@@ -390,10 +389,9 @@ def _is_primary(connection: Connection, record_id: UUID) -> bool:
 
 def held_subscriptions(connection: Connection, owner: UUID, kind: str) -> int:
     """The subscriptions of one program (`kind`) the owner holds that count against its `MAX_SUBSCRIPTIONS`: every
-    record of the first program, the further ones of the second (the index of the owner's records by kind)."""
+    record of the kind, the primary one included (the index of the owner's records by kind)."""
     row = connection.execute(
-        "SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s AND NOT (is_primary AND %s)",
-        (owner, kind, kind in ORG_PRIMARY_KINDS),
+        "SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s", (owner, kind)
     ).fetchone()
     return int(cast(tuple[int], row)[0])
 
@@ -401,14 +399,25 @@ def held_subscriptions(connection: Connection, owner: UUID, kind: str) -> int:
 _REMOVED = (
     "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE org_id = %s AND target_id = %s AND action = 'credential.delete')"
 )
-"""Whether an organization's record of an ID was removed (`removed`), one probe of `audit_org_target_action_newest`."""
+"""Whether a record of an ID was removed from an organization (`removed`), also before the history of the removed rows
+began (2026-12-10): one probe of `audit_org_target_action_newest`."""
+_REMOVED_ROW = (
+    "SELECT EXISTS (SELECT 1 FROM hub.row_history WHERE table_name = 'credential' AND op = 'delete'"
+    " AND row_key ->> 'id' = %s)"
+)
+"""Whether a record of an ID was removed, whoever owned it: the history row its deletion leaves (rule E-66), one probe
+of the partial index over the removed credential records."""
 
 
-def removed(connection: Connection, org: UUID, record_id: UUID) -> bool:
-    """A record of the organization with this ID was removed before: the audit of its deletion (`delete_identity`,
-    written in the deletion's transaction and never deleted) is the trace the hard deletion leaves. A login that names
-    such an ID creates no record (ADR-1882, "Built: the records are managed by ID" point 4)."""
-    row = connection.execute(_REMOVED, (org, str(record_id))).fetchone()
+def removed(connection: Connection, owner: Owner, record_id: UUID) -> bool:
+    """A record with this ID, which no longer exists, was removed before: a login that names such an ID creates no
+    record (ADR-1882, "Built: the records are managed by ID" point 4). The trace the hard deletion leaves is written in
+    its transaction and never deleted: its history row, whoever owned the record then - an organization's record may
+    have moved back to a person who removed it while the login was open -, and for an organization also the audit of its
+    own deletion (`delete_identity`). The caller holds the owner's lock."""
+    row = connection.execute(_REMOVED_ROW, (str(record_id),)).fetchone()
+    if not cast(tuple[bool], row)[0] and owner.kind == ORG:
+        row = connection.execute(_REMOVED, (owner.id, str(record_id))).fetchone()
     return bool(cast(tuple[bool], row)[0])
 
 
@@ -446,7 +455,7 @@ def _insert(
     """Store a new record (`size_exceeded` beyond `MAX_RECORDS` and, for a subscription, beyond the
     `MAX_SUBSCRIPTIONS` of its program, `program_full`; `409 id_conflict` for a used ID, and for a record of
     `ORCHESTRATOR_KINDS` also for one of a deleted record, `written_before`)."""
-    if kind == SUBSCRIPTION or (kind in ORG_PRIMARY_KINDS and not primary):
+    if kind in SUBSCRIPTION_KINDS:
         if held_subscriptions(connection, owner.id, kind) >= MAX_SUBSCRIPTIONS:
             raise program_full(kind)
     elif kind in MAX_RECORDS:
@@ -882,10 +891,10 @@ def put_identity(
     first epoch, made by an admin when the organization has none yet); a new epoch's wraps must reach every reader
     device, its wraps for admins and their agents are stored as well, and an admin without one gets it by catch-up
     (`_new_org_epoch`). While the switch is off an organization's subscription is `request_invalid` (pointer
-    `/owner`). An organization's subscription of the second program (`ORG_PRIMARY_KINDS`) is written by
-    the same rule; a person holds one primary record of it, so a new one of a person is `403 forbidden`. `create` False:
-    only a stored record is written, a missing one is `403 forbidden` - judged under the owner's lock, so no deletion
-    between the caller's check and the write creates a record the caller may not create."""
+    `/owner`). A subscription of the second program is written by the same rules, a person's and an organization's
+    (owner order of 2026-12-27). `create` False: only a stored record is written, a missing one is `403 forbidden` -
+    judged under the owner's lock, so no deletion between the caller's check and the write creates a record the caller
+    may not create."""
     lock_owner(connection, owner.id, owner.kind)
     _check_key(owner, kind, key, org_subscriptions=org_subscriptions)
     epoch = key.epoch if key is not None else cred_epoch(connection, str(owner.id))
@@ -904,7 +913,7 @@ def put_identity(
             raise HubError("request_invalid", detail={"pointers": ["/app"]})
         unchanged()
         return Change(version=row[2], devices=(), stored=False)
-    if row is None and (not create or (kind in ORG_PRIMARY_KINDS and owner.kind != ORG)):
+    if row is None and not create:
         raise HubError("forbidden")
     current = 0 if row is None else row[2]
     if expected_version != current:
@@ -937,11 +946,11 @@ def delete_identity(
     root_key: bytes,
     wg: UUID | None = None,
 ) -> Change:
-    """Hard-delete a record of a kind in `MULTI_KINDS`, or a subscription of the second program, an organization's or a
-    person's own (PR-3381), the primary one included; what names it goes with it (foreign keys: defaults, readings,
-    mirrors), no other record becomes primary. `wg`: the workgroup of a `personal_rules` record, named in the audit. The
-    caller authorized the deletion for the owner `identity` names, read before this owner's lock: the record
-    goes only while it still has that owner, else `404 not_found` - a transfer that moved it to another owner meanwhile
+    """Hard-delete a record of a kind in `MULTI_KINDS`, an organization's or a person's own, the primary one of the
+    second program included (PR-3381); what names it goes with it (foreign keys: defaults, readings, mirrors), no other
+    record becomes primary. `wg`: the workgroup of a `personal_rules` record, named in the audit. The caller authorized
+    the deletion for the owner `identity` names, read before this owner's lock: the record goes only while it still has
+    that owner, else `404 not_found` - a transfer that moved it to another owner meanwhile
     (`subscriptions.orgowned.put_item`, which holds the owners' locks) is never undone by a deletion authorized for the
     former one."""
     lock_owner(connection, identity.owner.id, identity.owner.kind)

@@ -137,6 +137,8 @@ def test_an_organization_counts_the_records_it_owns_and_no_others(
     answer is the same; `owner_id` names it to a client."""
     top = ai.hour()
     own, foreign = ai.record(kind, top - 12 * H), ai.record(kind, top - 12 * H)
+    # the database names the organization in the use of its new record of the second program (`credential_org_use`)
+    ai.costs.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", own)
     if used:
         ai.use(own, ai.org)
     if served:
@@ -155,6 +157,21 @@ def test_an_organization_counts_the_records_it_owns_and_no_others(
     for other in (foreign, private):
         assert _assign(ai, (own, plan), (other, plan)) == _refused("/assignments/1/subscription_id")
     assert _assign(ai, (own, plan))[0] == 200
+
+
+@pytest.mark.parametrize("kind", value.PLANS)
+def test_a_members_further_record_counts_while_its_use_names_the_organization(ai: Value, kind: str) -> None:
+    """The one rule of the shared subscriptions releases the records of both kinds: a further record of a member counts
+    and is assignable by its use, one that names another organization is not."""
+    top = ai.hour()
+    shared, elsewhere = (ai.record(kind, top - 12 * H, ai.scene.writer, primary=False) for _ in range(2))
+    ai.use(shared, ai.org)
+    ai.use(elsewhere, new_id())
+    [row] = ai.read(**_span(ai, 24))["subscriptions"]
+    assert (row["subscription_id"], row["counted_by"], row["owner_id"]) == (shared, "use", ai.scene.writer.id)
+    plan = value.PLANS[kind][0]
+    assert _assign(ai, (shared, plan), (elsewhere, plan)) == _refused("/assignments/1/subscription_id")
+    assert _assign(ai, (shared, plan))[0] == 200
 
 
 def test_the_shared_example_of_a_settings_write_is_one_exchange(ai: Value) -> None:

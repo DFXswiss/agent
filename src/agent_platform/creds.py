@@ -688,9 +688,9 @@ def run_program_login(
     words: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Send a login of the second program and follow it for `seconds` (`program_login`). With `record_id` it names the
-    organization's subscription it is for (`subscription_id` and the plaintext `slot`), with `words` the name and note
-    of a new one (ADR-1882, amendment of 2026-12-24); the hub refuses a device whose runner keeps only one record.
-    Without `record_id` nothing but the kind and the owner is sent, which every device takes."""
+    subscription it is for, an organization's or the user's (`subscription_id` and the plaintext `slot`), with `words`
+    the name and note of a new one (ADR-1882, amendment of 2026-12-24); the hub refuses a device whose runner keeps
+    only one record. Without `record_id` nothing but the kind and the owner is sent, which every device takes."""
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     body: dict[str, Any] = {"kind": PROGRAM_KIND}

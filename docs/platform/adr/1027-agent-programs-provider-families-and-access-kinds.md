@@ -460,7 +460,8 @@ Amended by pull request #3390: every session type runs on both programs, so the 
   A request for it takes only the access kind `subscription` (`400 request_invalid` at `/access_kind`).
   The access kind of a pin decides nothing for it: on neither program does it run on an API key, and which of the organization's subscriptions serves it is decided by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2.
   A request that names no combination takes the default of its workgroup when that is a subscription of the first or the second program, else the program of the model it names.
-  Without either, the hub compares the subscriptions of both programs in the organizations of its owner by one rule for both (`agent_hub.agents.hosted_choice`): the free one with the highest selection figure wins, and while none is free the one released first; a tie goes to the first program.
+  Without either, the hub compares the subscriptions of both programs in the organizations of its owner by one rule for both (`agent_hub.agents.hosted_choice`): the free one with the highest selection figure wins, and while none is free the one released first.
+  A tie favours no program: it goes to the subscription with the fewest placements, then to the smallest ID of the record.
   The second program chosen like this is pinned; the first one needs no pin, because a hosted orchestrator without one walks the subscriptions of the first program.
 - **Devices.**
   A window and a hosted orchestrator of the second program go only to a device whose runner announced `program.sessions`; without one the session waits with `combination_unavailable` (`device_runtime`), as it does without the program's runtime.
@@ -683,10 +684,11 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):
    an organization also holds at most one primary `openai_subscription` record under its credential key, logged in by an admin on a central executor and renewed and measured by the central executor the hub elects ([KONZEPT E-95](../KONZEPT.md#e-95)); a session of the subscription kind takes it through that executor's relay before the owner's own record.*
    *Amended 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of an owner is measured by its ID, at once after its login, and the hub keeps each reading under that record's own keys.*
-   *Amended 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): the lists, the figures and the routes by ID serve the subscriptions of both families alike, in one list with one shape.*
-   *Amended a second time on 2026-12-27 by ADR-1882 (section "Built: the need of every login"): every record, a person's included, reports what it needs like one of the first program.*
+   *Amended a second time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: both programs alike for a person"): a person and an organization hold up to 200 records of the kind each, and the sealed use of a record says whom it serves, as for the first program.*
+   *Amended a third time on 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): the lists, the figures and the routes by ID serve the subscriptions of both families alike, in one list with one shape.*
+   *Amended a fourth time on 2026-12-27 by ADR-1882 (section "Built: the need of every login"): every record, a person's included, reports what it needs like one of the first program.*
    The hub decides from those readings under the family's own key `own:openai:<owner>` as it decides from the first program's readings (`agent_hub.models.access.own_step`).
-   *Amended a third time on 2026-12-27 by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2 ("one walk for both agent programs"): a session of the family goes through the walk of the first program - the owner's own record first, the organization's where the crossing rules allow it, all of them in one ranking.*
+   *Amended a fifth time on 2026-12-27 by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2 ("one walk for both agent programs"): a session of the family goes through the walk of the first program - the owner's own record first, the organization's where the crossing rules allow it, all of them in one ranking.*
    *An own record that reports the need of a login serves no session until it is renewed, and the organization's subscriptions serve instead without a setting (`agent_hub.models.access.own_refusal`), as with the first program.*
    The access takes the first program's
    dual path:

@@ -19,12 +19,13 @@
 // - `startSubscriptionLogin`: `claude.login` with `subscription_id` (a new UUIDv7 for `newSubscriptionId`), `name`,
 //   `note` and, automatic only, `email`; the rest of the flow is the relay of `login.ts` (`sendCode`, `loginProgress`).
 // - `changeSubscription`: an own subscription of either provider opened, changed and sealed again under the newest own
-//   `CK` (version + 1, author the user), `PUT /v1/subscriptions/{id}`, for the first provider with the mirror of its
-//   sealed use; one retry after a concurrent write. The user's primary record of the second provider is written by its
-//   kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, and says there when the edit left the
-//   login alone (`same_login`), so a new name or note never counts as a new login. `renameSubscription`,
-//   `noteSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (`null` = measure only) build
-//   on it. The primary record of the first provider is never changed here (`invalid_argument`).
+//   `CK` (version + 1, author the user), `PUT /v1/subscriptions/{id}` with the mirror of its sealed use
+//   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of the second provider is written by
+//   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
+//   when the edit left the login alone (`same_login`), so a new name or note never counts as a new login.
+//   `renameSubscription`, `noteSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
+//   what the person changed, onto the use the record holds then) build on it. The primary record of the first provider
+//   is never changed here (`invalid_argument`), and no primary one of a person is released to others.
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done; the user's own login of the second
 //   provider is refused at a hub that cannot remove it by its ID, `removeById`).
 // - KOR-73 (ADR-100): a further subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
@@ -60,6 +61,7 @@ import {
   sealingKey,
 } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
+import { isContractUse, MAX_ORGS, type SubscriptionUse } from './use';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -91,6 +93,7 @@ import {
 import { inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
 import type { LoginMode } from './login';
 
+export { MAX_ORGS, type SubscriptionUse };
 export const KIND = 'claude_subscription';
 /** A device that runs the login of a subscription (`can`, which the hub computes from `subscriptions`). */
 export const LOGIN: Capability = 'subscription_login';
@@ -98,12 +101,10 @@ export const LOGIN: Capability = 'subscription_login';
 export const PARALLEL: Capability = 'subscription_parallel';
 /** A device that can offer the screen of such a login while its check for humans waits (ADR-106 section 3a). */
 export const SCREEN: Capability = 'subscription_screen';
-export const MAX_ORGS = 50;
 /** Where the user revokes a token at the provider (the platform cannot). */
 export const REVOKE_URL = 'https://claude.ai/settings';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const UUID7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TOKEN_RE = /^[!-~]{1,4096}$/;
 const MAILBOX_KEYS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'];
 const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
@@ -112,11 +113,6 @@ const KINDS = ['setup_token', 'login_token', 'oauth_login'];
 const PLAN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const SCOPE_RE = /^[a-z_:]{1,64}$/;
 const MAX_SCOPES = 32;
-
-export interface SubscriptionUse {
-  readonly pool: boolean;
-  readonly orgs: readonly string[];
-}
 
 /** The subscription's own mailbox (`contracts/credentials/mailbox.json`, KOR-73). */
 export interface Mailbox {
@@ -237,17 +233,6 @@ const isContractMailbox = (value: unknown): boolean =>
   matches(IMAP_USER_RE)(value.imap_user) &&
   isText(1, 1024)(value.imap_password) &&
   isAddress(value.email);
-
-/** `use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7, each at most once:
- *  `uniqueItems`). */
-const isContractUse = (value: unknown): boolean =>
-  isRecord(value) &&
-  Object.keys(value).length === 2 &&
-  typeof value.pool === 'boolean' &&
-  Array.isArray(value.orgs) &&
-  value.orgs.length <= MAX_ORGS &&
-  value.orgs.every(matches(UUID7_RE)) &&
-  new Set(value.orgs).size === value.orgs.length;
 
 /** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
  *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */
@@ -909,6 +894,16 @@ async function changeKeys(
   return { opening: owned.keys, latest: sealingKey(context.store, owned) };
 }
 
+/** The mirror of the sealed use a write sends: the use the body names; a person's record without one serves nobody (the
+ *  empty use), an organization's without one keeps the mirror the hub holds. */
+export function mirrorOfUse(
+  body: Readonly<Record<string, unknown>>,
+  org: string | undefined,
+): { readonly use?: SubscriptionUse } {
+  if (isUse(body.use)) return { use: body.use };
+  return org === undefined ? { use: { pool: false, orgs: [] } } : {};
+}
+
 /** The body fields that are no part of the login: its owner's name, note and use. */
 const OWNERS_WORDS: readonly string[] = ['name', 'note', 'use'];
 
@@ -926,7 +921,9 @@ async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?
   const primary = (answer as Record<string, unknown>).primary !== false;
   if (provider === 'claude' && primary) refuse('invalid_argument');
   const body = { ...opened.body };
-  edit(body, provider);
+  edit(body, provider, primary);
+  // an edit the provider's contract does not allow (a mailbox of the second one's login) is never sealed
+  if (!isBodyOf(provider, body)) refuse('invalid_argument');
   const latest = keys.latest;
   const version = opened.header.version as number;
   const header = newHeader({
@@ -939,13 +936,14 @@ async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?
     ts: formatTime(context.now()),
   });
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
-  // the mirror of the sealed use, which the second provider's records do not have
-  const use = provider === 'openai' ? {} : { use: isUse(body.use) ? body.use : { pool: false, orgs: [] } };
-  const put = { record, expected_version: version, ...use };
+  const put = { record, expected_version: version };
   try {
     if (org === undefined && primary)
       await writeSecond(context, kindOfProvider(provider), put, loginOf(body) === loginOf(opened.body));
-    else await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, { body: put });
+    else
+      await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, {
+        body: { ...put, ...mirrorOfUse(body, org) },
+      });
     return true;
   } catch (error) {
     if (error instanceof HubError && CONCURRENT.has(error.code)) return false;
@@ -965,8 +963,8 @@ export async function changeSubscription(
   if (!(await changeOnce(context, id, edit, org))) refuse('version_conflict');
 }
 
-/** A change of the sealed body of a provider's subscription. */
-export type Edit = (body: Record<string, unknown>, provider: Program) => void;
+/** A change of the sealed body of a provider's subscription; `primary`: it is its owner's primary one. */
+export type Edit = (body: Record<string, unknown>, provider: Program, primary: boolean) => void;
 
 /** The edit of a new name (both providers' records hold it alike); `invalid_argument` for one the contract refuses. */
 export function nameEdit(name: string): Edit {
@@ -1010,9 +1008,9 @@ export const loggedOut: Edit = (body, provider) => {
   if (email !== null) body.email = email;
 };
 
-/** Leaves of a login of the second provider only its name and note, logged out. */
+/** Leaves of a login of the second provider only its owner's words, logged out. */
 export function wordsOnly(body: Record<string, unknown>): void {
-  for (const key of Object.keys(body)) if (key !== 'name' && key !== 'note') delete body[key];
+  for (const key of Object.keys(body)) if (!OWNERS_WORDS.includes(key)) delete body[key];
   body.relogin = 'logged_out';
 }
 
@@ -1042,17 +1040,44 @@ export function setSubscriptionMailbox(
   );
 }
 
-/** The use of a further subscription; `null` or nothing allowed = measure only. */
-export function setSubscriptionUse(context: RequestsContext, id: string, use: SubscriptionUse | null): Promise<void> {
-  const orgs = [...new Set(use?.orgs ?? [])].sort();
-  const wanted = { pool: use?.pool ?? false, orgs };
-  if (!isUse(wanted)) refuse('invalid_argument');
-  return changeSubscription(context, id, (body, provider) => {
-    // a subscription of the second provider serves its owner's sessions alone
-    if (provider === 'openai') refuse('invalid_argument');
+/** The use was changed elsewhere so that the person's choice does not hold any more; `use` is the current one. */
+export class UseChanged extends RequestError {
+  constructor(readonly use: SubscriptionUse) {
+    super('use_changed');
+  }
+}
+
+/** Writes what the person changed of the use of a further subscription onto the one its record holds at the write:
+ *  `seen` is the use the person started from, `wanted` the chosen one, `null` "only measure". An organization or the pool
+ *  the person left alone stays as another device set it meanwhile. "Only measure" with a release the person has not seen
+ *  is refused (`UseChanged`): neither withdrawing it unseen nor leaving it would be what was chosen. A choice both sides
+ *  changed is the same one on both, as each is only on or off. Returns the use the record then holds. */
+export async function setSubscriptionUse(
+  context: RequestsContext,
+  id: string,
+  seen: SubscriptionUse,
+  wanted: SubscriptionUse | null,
+): Promise<SubscriptionUse> {
+  const mine: SubscriptionUse = wanted ?? { pool: false, orgs: [] };
+  if (!isUse({ ...mine, orgs: [...new Set(mine.orgs)] })) refuse('invalid_argument');
+  let written = mine;
+  await changeSubscription(context, id, (body, _provider, primary) => {
+    // a person's primary one of either provider serves its owner's sessions alone
+    if (primary) refuse('invalid_argument');
+    const now: SubscriptionUse = isUse(body.use) ? body.use : { pool: false, orgs: [] };
+    const unseen = now.orgs.filter((org) => !seen.orgs.includes(org));
+    if (wanted === null && (unseen.length > 0 || (now.pool && !seen.pool))) throw new UseChanged(now);
+    const kept = now.orgs.filter((org) => seen.orgs.includes(org) && mine.orgs.includes(org));
+    const added = mine.orgs.filter((org) => !seen.orgs.includes(org));
+    written = {
+      pool: mine.pool === seen.pool ? now.pool : mine.pool,
+      orgs: [...new Set([...kept, ...unseen, ...added])].sort(),
+    };
+    if (!isUse(written)) refuse('invalid_argument');
     delete body.use;
-    if (wanted.pool || wanted.orgs.length > 0) body.use = wanted;
+    if (written.pool || written.orgs.length > 0) body.use = written;
   });
+  return written;
 }
 
 /** Removes a subscription (`404` counts as done); `second` as `fetchSubscription` has it. */

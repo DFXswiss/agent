@@ -301,16 +301,22 @@ def test_a_shared_answer_of_a_file_counts_from_when_it_was_asked(
     assert (readied.DRAFTS.of(draft.key) is None) is pushed
 
 
+@pytest.mark.parametrize("said", [False, True], ids=["expired", "said"])
 @pytest.mark.parametrize("changed", [False, True])
 def test_a_rule_that_changed_after_the_build_read_it_is_no_proof(
-    draft: Readied, monkeypatch: pytest.MonkeyPatch, *, changed: bool
+    draft: Readied, monkeypatch: pytest.MonkeyPatch, *, changed: bool, said: bool
 ) -> None:
     """Review 1 of #3649, second round: another build read the new rules meanwhile, so answers about them stand. Red
-    before: they were taken for the ones this build had used."""
+    before: they were taken for the ones this build had used. Review 2 of #3676: the same without a delivery, when the
+    old answer expired; red before as well."""
 
     async def rule(alone: Any) -> None:
         if changed:
+            draft.github.world.answers[f"/repos/{REPO}/rules/branches/develop"] = [{"type": "non_fast_forward"}]
+        if said:
             standing.said("repository_ruleset", b"{}")
+        else:
+            standing.STANDING._answers.clear()
         app: Any = draft.github
         other = hubfacts.AppRead(app, draft.scene.clock, settled=hubfacts.SETTLED, stands=standing.STANDING)
         await alone(other)
@@ -330,16 +336,19 @@ def test_a_build_notes_the_oldest_answer_it_used() -> None:
         ("/repos/a/b/contents/three", ref, 9),
         ("/repos/a/b/pulls/1", (), -60),
     ):
-        used.note(("one", path, query, 0), first + timedelta(seconds=after), 4)
+        used.note(("one", path, query, 0), first + timedelta(seconds=after), {})
     assert used.branches == {"develop": first}
-    assert used.begun == set()  # none of them is about the repository or its rules
-    assert used.current()
-    used.note(("one", "/repos/a/b", (), 0), first, standing.STANDING.begin())
-    assert used.current()
-    used.note(("list", "/repos/a/b/rules/branches/develop", (), 0), first, standing.STANDING.begin() - 1)
-    assert not used.current()
+    assert used.answers == set()  # none of them is about the repository or its rules
+    assert used.current(frozenset())
+    used.note(("one", "/repos/a/b", (), 0), first, {"private": True})
+    stood = frozenset({(("one:/repos/a/b", ()), standing.hashed({"private": True}))})
+    assert used.current(stood)
+    assert not used.current(frozenset())  # it expired
+    assert not used.current(frozenset({(("one:/repos/a/b", ()), standing.hashed({"private": False}))}))
+    used.note(("list", "/repos/a/b/rules/branches/develop", (), 0), first, None)
+    assert not used.current(stood)  # one that failed never stands
     assert not used.people
-    used.note(("one", "/repos/a/b/collaborators/person/permission", (), 0), first, 4)
+    used.note(("one", "/repos/a/b/collaborators/person/permission", (), 0), first, {})
     assert used.people
 
 
@@ -470,6 +479,26 @@ def test_a_change_during_the_read_is_never_taken_for_known(draft: Readied, monke
     _facts, now, knew, _failure = draft.kept()
     assert now > built
     assert knew < draft.changed_at()  # the change is not in these facts: they decide nothing and are built again
+
+
+def test_a_rule_that_changes_during_the_read_of_a_ready_builds_again(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3676. Red before: the standing answers were looked at only before GitHub was asked, so the facts of
+    the old rules were kept."""
+    plain, built = hubfacts._ready_answer, draft.kept()[1]
+
+    async def answer(*args: Any) -> Any:
+        found = await plain(*args)
+        standing.said("repository_ruleset", b"{}")
+        return found
+
+    monkeypatch.setattr(hubfacts, "_ready_answer", answer)
+    draft.out_of_draft()
+    assert draft.build() > CARRIED
+    facts, now, *_rest = draft.kept()
+    assert built < now == draft.scene.clock()
+    assert facts["draft"] is False
 
 
 REVIEWS = f"/repos/{REPO}/pulls/{NUMBER}/reviews"
