@@ -7,6 +7,7 @@ Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) 
 Superseded in part by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21, the owner's decision): "sessions never merge" and the refusal of every session's `github.merge` (check H3d) are withdrawn; a session's `github.merge` is the hub's merge request of its task owner, and the hub's executor alone merges.
 The merge orders, and that only a person sets them, stay as decided here.
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a pull request "merged by a person" (section 3) may be merged on the platform as well, through the person's own GitHub account and past an open condition they name.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): a merge order names person, repository and base and belongs to the repository, no longer to a workgroup; it has effect only while the person may write to the repository; every open order is kept, and admins see before the cutover each whose effect gets wider.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no (ADR-695 recorded the deviation of automatic merges)

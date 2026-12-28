@@ -29,6 +29,7 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
+from agent_hub.subscriptions import summary
 from agent_runner.sync.http import MAX_RESPONSE_BYTES
 from tests.platform.hub import statement_budget
 from tests.platform.hub.events.support import Json
@@ -702,5 +703,26 @@ def test_a_page_of_one_list_of_the_summary_names_its_wrong_parameter(keys: Keys)
         ({"part": "urgency_holds", "provider": "claude"}, "/provider"),
         ({"part": "owner_requests", "sort": "least_free"}, "/sort"),
         ({"part": "owner_requests", "before": "x"}, "/before"),
+        ({"part": "urgency_holds", "holds": "10"}, "/holds"),
+        ({"holds": "0"}, "/holds"),
+        ({"holds": "201"}, "/holds"),
+        ({"holds": "x"}, "/holds"),
     ):
         assert refused(browser, SUMMARY, **asked) == [pointer], asked
+
+
+def test_the_first_holds_of_the_summary_name_their_number_and_the_next_page() -> None:
+    """`holds` bounds the organizations of the summary, the most held tasks first and then by ID; the cursor is the one
+    `part=urgency_holds` reads, and a list that fits has none."""
+    orgs: list[dict[str, Any]] = [
+        {"org_id": f"0193000d-0000-7000-8000-{index:012x}", "held": 1 + index % 3} for index in range(12)
+    ]
+    orgs.sort(key=lambda item: (-item["held"], item["org_id"]))
+    held: dict[str, Any] = {"thresholds": {"low": 10.0}, "orgs": orgs}
+    first = summary.first_holds(held, 10)
+    assert (first["thresholds"], first["orgs"], first["orgs_total"]) == (held["thresholds"], held["orgs"][:10], 12)
+    part = summary.Part("urgency_holds", 10, first["next_before"], False, None, None, summary.SORTS[0])
+    rest = summary.part_page(part, [], held, datetime(2026, 12, 28, tzinfo=UTC))
+    assert (rest["entries"], rest["next_before"], rest["total"]) == (held["orgs"][10:], None, 12)
+    whole = summary.first_holds(held, 12)
+    assert (whole["orgs"], whole["next_before"]) == (held["orgs"], None)

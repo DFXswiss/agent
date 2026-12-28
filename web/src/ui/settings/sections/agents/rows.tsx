@@ -1,0 +1,165 @@
+// The connected agents as the section "Connected agents" and its list page show them (06-web.md section 8.3): one half
+// of the list read page by page from the hub (`loadAgentPage`), and the parts of a row – name and computer from the
+// sealed label ("Unknown agent" when it does not open), where the agent runs, its state, last used and connected.
+import { useCallback, useState } from 'react';
+import { type AgentHalf, loadAgentPage } from '../../../../core/agents/list';
+import { exactTime, relativeTime } from '../../../../core/calm/time';
+import '../../../../core/i18n/lazy/agents';
+import type { AgentEntry } from '../../../../core/store/slices/agents';
+import { RowMenu } from '../../../calm/RowMenu';
+import { StateLabel } from '../../../calm/StateLabel';
+import type { Tone } from '../../../calm/tone';
+import { useNow } from '../../../countdown/useNow';
+import { useI18n } from '../../../i18n';
+import { usePagedList } from '../../../screens/members/usePagedList';
+import { useAppEnv } from '../../../shell/context';
+
+export const AGENTS_PATH = '/settings/agents';
+
+export const agentKey = (entry: AgentEntry): string => entry.agentId;
+
+/** Where an agent runs: `platform` for an orchestrator in a session on DFX hardware, else `local`. */
+const kindOf = (entry: AgentEntry): 'local' | 'platform' => (entry.sessionId === null ? 'local' : 'platform');
+
+/** The text of each kind (the key of `local` is `kind.computer`: a key ending in `.local` reads as a host name). */
+const KIND_TEXT = { local: 'agents.kind.computer', platform: 'agents.kind.platform' } as const;
+
+/** The ring of an agent's state: active is running, a confirmed one waits for the agent, the rest is over. */
+const STATE_TONE: Readonly<Record<AgentEntry['state'], Tone>> = {
+  active: 'good',
+  confirmed: 'warn',
+  expired: 'neutral',
+  revoked: 'neutral',
+};
+
+export const agentAttributes = (entry: AgentEntry) => ({
+  'data-testid': 'agents.item',
+  'data-agent': entry.agentId,
+  'data-state': entry.state,
+  'data-kind': kindOf(entry),
+});
+
+/** The agents of `half` (null: all) newest first, `limit` a page; read again whenever `version` changes. */
+export function useAgentPages(half: AgentHalf | null, version: unknown, limit?: number) {
+  const { app } = useAppEnv();
+  // the hub says it on every page: whether any live agent holds a copy of the account key
+  const [liveHeld, setLiveHeld] = useState(false);
+  const read = useCallback(
+    async (before: string | null) => {
+      const page = await loadAgentPage(app.tasks, half, before, limit);
+      setLiveHeld(page.liveHeld);
+      return page;
+    },
+    [app, half, limit],
+  );
+  return { ...usePagedList(read, agentKey, version), liveHeld };
+}
+
+/** A time of the table relative to now (the design's lists); `exact` the local date and time for its title. */
+function useTime(): ((at: string) => string) & { readonly exact: (at: string) => string } {
+  const { locale } = useI18n();
+  const now = useNow(false);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return Object.assign((at: string) => relativeTime(Date.parse(at), { locale, timeZone, now }), {
+    exact: (at: string) => exactTime(Date.parse(at), { locale, timeZone }),
+  });
+}
+
+export function AgentTitle({ entry }: { readonly entry: AgentEntry }) {
+  const { t } = useI18n();
+  return (
+    <span className="flex min-w-0 flex-col">
+      <span className="break-words" data-testid="agents.item.name">
+        {entry.label === null ? t('agents.unknown') : entry.label.name}
+      </span>
+      <span className="text-xs font-normal text-gray-500" data-testid="agents.item.kind">
+        {t(KIND_TEXT[kindOf(entry)])}
+      </span>
+      {entry.label !== null && (
+        <span className="break-words text-xs font-normal text-gray-500" data-testid="agents.item.host">
+          {t('agents.host', { host: entry.label.host })}
+        </span>
+      )}
+      {entry.remote && (
+        <span className="text-xs font-semibold text-red-800" data-testid="agents.item.remote">
+          {t('agents.remote')}
+        </span>
+      )}
+      {entry.sessionId !== null && (
+        <span
+          className="text-xs font-normal text-gray-500"
+          data-testid="agents.item.session"
+          data-session={entry.sessionId}
+        >
+          {t('agents.runs.session')}
+        </span>
+      )}
+      {!entry.remote && entry.sessionId === null && entry.ownIdentity && (
+        <span className="text-xs font-normal text-gray-500" data-testid="agents.item.runs">
+          {t('agents.runs.ownComputer')}
+        </span>
+      )}
+      {entry.heldIdentity && (
+        <span className="text-xs font-normal text-gray-500" data-testid="agents.item.held">
+          {t('agents.held')}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function AgentStateLabel({ entry }: { readonly entry: AgentEntry }) {
+  const { t } = useI18n();
+  return (
+    <StateLabel
+      label={t(`agents.state.${entry.state}`)}
+      tone={STATE_TONE[entry.state]}
+      code={entry.state}
+      testId="agents.item.state"
+    />
+  );
+}
+
+export function AgentUsed({ entry }: { readonly entry: AgentEntry }) {
+  const { t } = useI18n();
+  const time = useTime();
+  return (
+    <span
+      title={entry.lastUsedAt === null ? undefined : t('agents.last-used', { time: time.exact(entry.lastUsedAt) })}
+      data-testid="agents.item.last-used"
+    >
+      {entry.lastUsedAt === null ? t('agents.never-used') : time(entry.lastUsedAt)}
+    </span>
+  );
+}
+
+export function AgentCreated({ entry }: { readonly entry: AgentEntry }) {
+  const { t } = useI18n();
+  const time = useTime();
+  return (
+    <span title={t('agents.created', { time: time.exact(entry.createdAt) })} data-testid="agents.item.created">
+      {time(entry.createdAt)}
+    </span>
+  );
+}
+
+/** The menu of a live agent's row with "Disconnect"; an ended one has nothing left to disconnect. */
+export function AgentMenu(props: { readonly entry: AgentEntry; readonly onDisconnect: (entry: AgentEntry) => void }) {
+  const { entry, onDisconnect } = props;
+  const { t } = useI18n();
+  return (
+    <RowMenu
+      name={entry.label === null ? t('agents.unknown') : entry.label.name}
+      testId="agents.item.menu"
+      items={[
+        {
+          id: 'disconnect',
+          label: t('agents.disconnect'),
+          danger: true,
+          testId: 'agents.item.disconnect',
+          onSelect: () => onDisconnect(entry),
+        },
+      ]}
+    />
+  );
+}

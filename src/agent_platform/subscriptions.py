@@ -86,18 +86,20 @@ measure only). The token is created on the device and never printed here.
   provider, the user's or an organization's, the primary one included (`managed`); `logout` keeps its name, note,
   address, mailbox and use and says why there is no login (`relogin` `logged_out`).
 - `use` takes a further subscription of either provider, a person's and an organization's alike (ADR-1882, amendment of
-  2026-12-27); a person's primary one is never released (`primary`). An organization's subscription serves its
-  organization once its use names it. The hub names it for one of the second provider that comes without a use; one of
-  the first provider without a use is measured only. `use --measure` seals the empty use, which serves nobody.
+  2026-12-27), a person's primary one too: with its first use it is no primary one any more, and it serves the user's
+  own sessions only where its use names their organization (amendment of 2026-12-28). An organization's subscription
+  serves its organization once its use names it. The hub names it for one of the second provider that comes without a
+  use; one of the first provider without a use is measured only. `use --measure` seals the empty use, which serves
+  nobody.
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note, mailbox and use stay);
   `subscriptions login --request <id> [--code]` follows the login of either provider an earlier call started.
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
   the user's newest `CK` (version + 1, author the actor),
-  `PUT /v1/subscriptions/{id}`; one retry after `version_conflict`/`epoch_stale`. The first provider's primary record is
-  not changed here (`invalid_argument`, `reason: primary`); the user's own of the second provider is written where the
-  hub takes it (`sublist.store`). The provider offers no revocation of a setup token: `logout` answers
-  `revoke_at` (where the user revokes it).
+  `PUT /v1/subscriptions/{id}`; one retry after `version_conflict`/`epoch_stale`. Only the use of the first provider's
+  primary record is changed here (else `invalid_argument`, `reason: primary`); the user's own of the second provider is
+  written where the hub takes it (`sublist.store`), a new use of either by its ID. The provider offers no revocation of
+  a setup token: `logout` answers `revoke_at` (where the user revokes it).
 - `subscriptions use --id (--measure | [--pool] [--org <org_id>]...)`: which sessions besides the user's own may use
   the subscription (ADR-090 section 3): the sealed `use` of the record and, in the same `PUT`, its plaintext mirror
   for the hub (which tells the devices of those organizations); `--measure` switches every use off. `--pool` counts
@@ -122,8 +124,9 @@ measure only). The token is created on the device and never printed here.
   verified member names of the user's organizations (`PeopleNames`, null when none names them). Own subscriptions
   carry `name` and `email` as `list` shows them; a subscription of the workspace (`workspace`, ADR-896: another
   owner's the user's sessions may use through the user's organizations) lists every person of those organizations'
-  use; any other subscription of another owner lists only the caller's row; a further one is named by its
-  `label` as `shared` of `list` names those, without `owner_id` (ADR-703), another person's primary one by `owner_id`.
+  use; any other subscription of another owner lists only the caller's row. Each one's `title` is its address, else its
+  ID (ADR-1892 section 6e); another owner's further one carries no `owner_id` (ADR-703), another person's primary one
+  keeps it.
   `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083). Per person
   `by_session` (ADR-103 sections 5 and 8), only with `--subscription` (that subscription alone), `--session` or
   `--task`, else null with the reason in `by_session` of the answer: every session with its task, first and last use,
@@ -293,12 +296,20 @@ class LoginForm:
     """Where the user ends a login of the account."""
     switched: bool
     """Only a hub with the feature `multi_agent` on takes it."""
+    plan: Callable[[dict[str, Any]], str | None]
+    """The plan an opened login names, read only where this provider names it; None when it names none."""
+
+
+def _stored_plan(body: dict[str, Any]) -> str | None:
+    """The plan the record itself holds."""
+    plan: str | None = body.get("subscription_type")
+    return plan
 
 
 LOGIN_FORMS = {
-    "claude": LoginForm("claude.login", (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN), REVOKE_AT, False),
+    "claude": LoginForm("claude.login", (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN), REVOKE_AT, False, _stored_plan),
     "openai": LoginForm(
-        PROGRAM_LOGIN, (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN), PROGRAM_REVOKE_AT, True
+        PROGRAM_LOGIN, (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN), PROGRAM_REVOKE_AT, True, plan_of
     ),
 }
 """The login of each provider family of the registry (`agent_runner.subscription_kinds`)."""
@@ -684,13 +695,10 @@ UNKNOWN_PLAN = "unknown"
 """The `type` of a plan the login does not name, of either provider."""
 
 
-def _plan(body: dict[str, Any]) -> dict[str, Any]:
-    """The plan of an opened login of either provider: the type its record holds (`subscription_type`) or its access
-    token names (`plan_of`), else `UNKNOWN_PLAN`, and the tier where the record holds one (`rate_limit_tier`)."""
-    return {
-        "type": body.get("subscription_type") or plan_of(body) or UNKNOWN_PLAN,
-        "tier": body.get("rate_limit_tier"),
-    }
+def _plan(kind: str, body: dict[str, Any]) -> dict[str, Any]:
+    """The plan of an opened login of `kind`: the type its provider's login names (`LoginForm.plan`), else
+    `UNKNOWN_PLAN`, and the tier where the record holds one (`rate_limit_tier`)."""
+    return {"type": login_form(kind).plan(body) or UNKNOWN_PLAN, "tier": body.get("rate_limit_tier")}
 
 
 UNCHECKED = "unchecked"
@@ -754,7 +762,7 @@ def _entry(
         use="own_sessions" if meta["primary"] else body.get("use") or meta["use"] or {"pool": False, "orgs": []},
         login=body.get("kind"),
         expires_at=body.get("expires_at"),
-        plan=_plan(body),
+        plan=_plan(meta["kind"], body),
         mailbox=body["mailbox"]["email"] if "mailbox" in body else None,
     )
     if meta["primary"] and isinstance(body.get("name"), str):
@@ -1692,16 +1700,16 @@ def change(
     owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`).
     `program_edit` is the edit of a subscription of the second provider where it differs. A person's primary record of
     the first provider is not changed here (`primary`); one of the second is managed by its ID like a further one
-    (`managed`). `released`: the edit names whom the record serves, which a person's primary record of either provider
-    never does (`primary`). `only` (never for the user's own primary login, whose route compares no signature): the
-    change is made to the record in this state alone, in every attempt; any other is `version_conflict`."""
+    (`managed`). `released`: the edit names whom the record serves, which the owner chooses for every record: the
+    primary one of either provider is written by its ID with that use, and the hub ends its mark. `only` (never for the
+    user's own primary login, whose route compares no signature): the change is made to the record in this state alone,
+    in every attempt; any other is `version_conflict`."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
             raise PlatformError("not_found")
         kind = sublist.kind_of(answer)
-        own = answer.get("owner_id") == account.user_id
-        if not managed(answer) or (released and own and answer.get("primary") is not False):
+        if not (managed(answer) or (released and answer.get("owner_id") == account.user_id)):
             raise PlatformError("invalid_argument", reason="primary")
         # the pinned owner is compared before any key of the record's owner is read
         if owner is not PINNED_ANY and answer.get("owner_id") != (account.user_id if owner is None else owner):
@@ -1714,7 +1722,7 @@ def change(
         except Unverifiable as error:
             raise unverified(error.code) from None
         before, login_before = _used_orgs(body), _login_of(body)
-        email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True
+        email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not released
         (edit if kind == KIND or program_edit is None else program_edit)(body)
         same = _login_of(body) == login_before
         login_before.clear()
@@ -1741,6 +1749,8 @@ def change(
             if error.fields.get("hub_error") in CONCURRENT:
                 continue
             subaddresses.explain_required(error)
+            if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == "in_use":
+                error.fields["reason"] = "renewal_running"
             raise
         finally:
             body.pop("mailbox", {}).clear()

@@ -10,8 +10,14 @@
 // - `orderAct`: one act with exactly the head the page showed and every condition the person confirmed; the hub refuses a
 //   list that leaves one out (`conditions_changed`), and `openConditions` reads the present ones from that refusal.
 // - `sealAct`: the sealed request alone, for a release, whose approval takes it along (`releaseApproval.send`).
-// - `nameAccount`: tells the hub which GitHub account is the person's, from their own sealed record, so it can read the
-//   account's rights. The name proves nothing: the executor confirms it from the record before every write.
+// - `readAccount`: the GitHub account the person connected themselves, from their own sealed record, read anew each time.
+//   An account an operator installed for the platform (`source: "operator"`) is not theirs: the executor writes no act
+//   with it, so the page shows neither its right nor an act. The hub never learns the login; the page names it to the
+//   person before an act, and the order carries its number, so another account by then refuses it (`account_changed`).
+// - `nameAccountId`: tells the hub which GitHub account is the person's, so it can read the account's rights. The name
+//   proves nothing: the executor confirms it from the record before every write.
+// - `nameAccount`: the same at the start of the app, so the right is known before a page asks for it; an account an
+//   operator installed is never named.
 import type { Envelope } from '../crypto/request';
 import { KIND, openGithubBody } from '../github/connection';
 import { isBranch, isSha } from '../merges/model';
@@ -307,18 +313,20 @@ export async function loadActs(
   }
 }
 
-/** Orders `order` past exactly the conditions `over` (module comment), with the node ID the page showed; `no_device`
+/** Orders `order` past exactly the conditions `over` (module comment), with the node ID and the account the page showed; `no_device`
  *  when no central executor is online. */
 export async function orderAct(
   context: RequestsContext,
   org: string,
   order: Order,
   over: readonly string[],
-  node: string | null = null,
+  { node = null, account = null }: { readonly node?: string | null; readonly account?: number | null } = {},
 ): Promise<PersonAct> {
   const request = await sealAct(context, { org }, order, { node });
   if (request === null) throw new RequestError('no_device');
-  const answer = await context.client.request('POST', path(org), { body: { ...order, passed_over: over, request } });
+  const answer = await context.client.request('POST', path(org), {
+    body: { ...order, passed_over: over, request, ...(account !== null && { account_id: account }) },
+  });
   const made = isRecord(answer) ? answer.act : null;
   return isPersonAct(made) && made.act === order.act ? made : invalid();
 }
@@ -330,8 +338,14 @@ export function openConditions(error: unknown): readonly string[] | null {
   return areTexts(error.detail.open_conditions) ? error.detail.open_conditions : null;
 }
 
-/** Names the person's connected GitHub account to the hub; its number, null when none is connected. */
-export async function nameAccount(context: RequestsContext): Promise<number | null> {
+/** The person's GitHub account as their own record names it. */
+export interface Account {
+  readonly id: number;
+  readonly login: string;
+}
+
+/** The GitHub account the person connected themselves (module comment), null when there is none. */
+export async function readAccount(context: RequestsContext): Promise<Account | null> {
   let record: unknown;
   try {
     const answer = await context.client.request('GET', `/v1/me/credentials/${KIND}`);
@@ -341,8 +355,19 @@ export async function nameAccount(context: RequestsContext): Promise<number | nu
     throw error;
   }
   const { body } = await openGithubBody(context, record);
-  await context.client.request('PUT', '/v1/me/github-account', { body: { account_id: body.user_id } });
-  return body.user_id;
+  return body.source === 'operator' ? null : { id: body.user_id, login: body.login };
+}
+
+/** Names the person's own GitHub account to the hub. */
+export async function nameAccountId(context: Client, id: number): Promise<void> {
+  await context.client.request('PUT', '/v1/me/github-account', { body: { account_id: id } });
+}
+
+/** Names the account the person connected themselves to the hub, so it knows the right before the person opens a page
+ *  that needs it; nothing when there is none. */
+export async function nameAccount(context: RequestsContext): Promise<void> {
+  const account = await readAccount(context);
+  if (account !== null) await nameAccountId(context, account.id);
 }
 
 // --- the runs of the branch ---

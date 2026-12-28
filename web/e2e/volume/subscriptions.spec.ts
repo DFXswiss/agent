@@ -12,10 +12,12 @@ export const COVERS = [
   'route:/subscriptions',
   'route:/subscriptions/all',
   'route:/subscriptions/orgs',
+  'route:/subscriptions/paused',
   'route:/subscriptions/usage',
   'list:subscriptions.all',
   // seeded by no data set yet (gaps.ts UNSEEDABLE): the waiting subscriptions of an organization (ADR-1892)
   'list:subscriptions.org-waiting',
+  'list:subscriptions.paused',
 ];
 
 test('route:/subscriptions', async ({ volume }, info) => {
@@ -46,6 +48,17 @@ test('route:/subscriptions/orgs', async ({ volume }, info) => {
     path: '/subscriptions/orgs',
     ready: (page) => page.getByTestId('orgsubs.empty'),
     primary: (page) => page.getByTestId('orgsubs.back'),
+  });
+});
+
+// no task of the data set is held by its urgency (`gaps.ts`, `subscriptions.paused`): the page says so
+test('route:/subscriptions/paused', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/subscriptions/paused',
+    path: '/subscriptions/paused',
+    ready: (page) =>
+      page.getByTestId('subscriptions.paused.none').or(page.getByTestId('subscriptions.urgency.org').first()),
+    primary: (page) => page.getByTestId('subscriptions.paused.back'),
   });
 });
 

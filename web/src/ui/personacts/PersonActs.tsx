@@ -4,8 +4,11 @@
 // - The page of every pull request mounts it, linked by a task or not. It asks every organization of the person; one that
 //   does not keep the pull request answers `404`, shows nothing and is not asked again until the page is opened anew.
 // - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
-//   to the hub from the person's sealed record once each time it is opened (`nameAccount`), so another account the
+//   to the hub from the person's sealed record once each time it is opened (`nameAccountId`), so another account the
 //   person connected since takes the place of the old one, whose right is then offered no more.
+// - Only an account the person connected themselves counts (`useOwnAccount`). Without one the section says so and offers
+//   the connection: it shows no right and offers no act, also when the hub knows the right of an account an operator
+//   installed for the person. A release needs none of this (ADR-1821 section 7).
 // - An act GitHub would refuse has no button: the wrong state shows nothing, a conflict or missing facts say why, a
 //   missing right says so once. Every other one is offered, with the number of open conditions it passes over, and is
 //   confirmed in a dialog that lists them all (`ActDialog.tsx`).
@@ -20,7 +23,7 @@ import type { PullRef } from '../../core/pulls/address';
 import {
   loadActs,
   loadRuns,
-  nameAccount,
+  nameAccountId,
   type Offer,
   type Order,
   type PersonAct,
@@ -44,6 +47,7 @@ import { BUTTON as KIT_BUTTON, FIELD } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ActDialog, type Asked, useActLabel } from './ActDialog';
+import { useOwnAccount } from './useOwnAccount';
 import { Conditions, reasonText } from './words';
 import '../../core/i18n/lazy/acts';
 
@@ -67,11 +71,11 @@ export interface OwnPlace {
 
 type Read = { readonly kind: 'loading' | 'absent' | 'failed' } | { readonly kind: 'ready'; readonly answer: Answer };
 
-/** The acts of one organization (module comment); `connected` is false once the person turned out to have no account. */
+/** The acts of one organization (module comment); `connected` is null until the page knows whether the person has an
+ *  account of their own. */
 function useActs(org: string, pull: PullRef) {
   const { app } = useAppEnv();
   const [read, setRead] = useState<Read>({ kind: 'loading' });
-  const [connected, setConnected] = useState(true);
   const absent = useRef(false);
   const newest = useRef(0);
   const reload = useCallback(() => {
@@ -101,41 +105,56 @@ function useActs(org: string, pull: PullRef) {
     const timer = setInterval(reload, WAITING_MS);
     return () => clearInterval(timer);
   }, [waiting, reload]);
+  const account = useOwnAccount(answer !== null);
   // the page names the account once, and the hub reads its right in the background
   const named = useRef(false);
+  const id = account?.id ?? null;
   const known = answer?.right.account_id;
   useEffect(() => {
-    if (known === undefined || named.current) return;
+    if (known === undefined || id === null || named.current) return;
     named.current = true;
-    nameAccount(app.tasks).then(
-      (found) => {
-        if (found === null) setConnected(false);
-        else if (found !== known) reload();
-      },
-      // a record that does not open here says nothing: the line of the right keeps saying that it is unknown
+    nameAccountId(app.tasks, id).then(
+      () => id !== known && reload(),
       () => undefined,
     );
-  }, [app, known, reload]);
-  return { read, reload, connected };
+  }, [app, known, id, reload]);
+  // the hub may still know the right of another account: it is not this person's until the new one was named and read
+  const own = id !== null && id === known;
+  return { read, reload, connected: account?.connected ?? null, own, other: id !== null && !own };
 }
 
-/** The person's right on GitHub, and what they do when the hub does not know it. */
-function RightLine({ answer, connected }: { readonly answer: Answer; readonly connected: boolean }) {
+/** The person's right on GitHub, or that no account of theirs is connected, with the way to connect one. */
+function RightLine({
+  answer,
+  connected,
+  own,
+  other,
+}: {
+  readonly answer: Answer;
+  readonly connected: boolean;
+  /** The person's record names an account of their own; else the right the hub knows is not said to be theirs. */
+  readonly own: boolean;
+  /** The right the hub knows is another account's: the one of this account is not read yet. */
+  readonly other: boolean;
+}) {
   const { t } = useI18n();
-  const { role, reason } = answer.right;
+  const { role, reason } = other ? { role: null, reason: 'right_unread' } : answer.right;
+  if (!connected)
+    return (
+      <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.right">
+        <span className="text-gray-700">{t('acts.right.unconnected')}</span>
+        <Link className={LINK} to={SETTINGS_PAGES.connections} data-testid="acts.connect">
+          {t('acts.connect')}
+        </Link>
+      </div>
+    );
+  if (!own && role !== null) return null;
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.right" data-role={role} data-reason={reason}>
       <span>
         <span className="text-gray-600">{t('acts.role')}</span> <strong>{t(`acts.role.${role ?? 'unread'}`)}</strong>
       </span>
-      {reason !== null && (
-        <span className="text-gray-700">{t(connected ? 'acts.right.waiting' : 'acts.right.unconnected')}</span>
-      )}
-      {!connected && reason !== null && (
-        <Link className={LINK} to={SETTINGS_PAGES.connections} data-testid="acts.connect">
-          {t('acts.connect')}
-        </Link>
-      )}
+      {reason !== null && <span className="text-gray-700">{t('acts.right.waiting')}</span>}
     </div>
   );
 }
@@ -341,7 +360,7 @@ function OrgActs({
   const { t } = useI18n();
   const label = useActLabel();
   const directory = useDirectory(org, true);
-  const { read, reload, connected } = useActs(org, pull);
+  const { read, reload, connected, own, other } = useActs(org, pull);
   const [asked, setAsked] = useState<Asked | null>(null);
   const answer = read.kind === 'ready' ? read.answer : null;
   const place = answer === null ? undefined : answer.release_wg;
@@ -359,7 +378,10 @@ function OrgActs({
         </div>
       </section>
     );
-  const { repo, number, base, head_sha: head, node_id: node, acts, newest } = answer;
+  const { repo, number, base, head_sha: head, node_id: node, newest } = answer;
+  const account = answer.right.account_id;
+  // an act is written with the person's own account alone
+  const acts = connected === true && !other ? answer.acts : [];
   const usable = acts.filter((item) => item.refusal === null);
   const held = acts.filter(
     ({ refusal }) => refusal !== null && !SILENT.includes(refusal) && !OF_THE_RIGHT.includes(refusal),
@@ -377,7 +399,7 @@ function OrgActs({
         <h2 className={CARD_TITLE}>{t('acts.title')}</h2>
       </InfoRow>
       {named && <span className="text-sm text-gray-600">{directory.orgName}</span>}
-      <RightLine answer={answer} connected={connected} />
+      {connected !== null && <RightLine answer={answer} connected={connected} own={own} other={other} />}
       {usable.length > 0 && (
         <div className="flex min-w-0 flex-wrap gap-2" data-testid="acts.offered">
           {usable.map(({ act, conditions }) => (
@@ -386,7 +408,9 @@ function OrgActs({
               type="button"
               className={BUTTON}
               aria-haspopup="dialog"
-              onClick={() => setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target, node })}
+              onClick={() =>
+                setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target, node, account })
+              }
               data-testid={`acts.do.${act}`}
               data-count={conditions.length}
             >
@@ -410,14 +434,16 @@ function OrgActs({
           />
         </div>
       )}
-      <Disclosure summary={t('acts.runs')} testId="acts.branch">
-        <Runs
-          key={newest[0]?.id}
-          org={org}
-          answer={answer}
-          onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}` })}
-        />
-      </Disclosure>
+      {connected === true && !other && (
+        <Disclosure summary={t('acts.runs')} testId="acts.branch">
+          <Runs
+            key={newest[0]?.id}
+            org={org}
+            answer={answer}
+            onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}`, account })}
+          />
+        </Disclosure>
+      )}
       {asked !== null && (
         <ActDialog
           org={org}

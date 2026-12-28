@@ -1,6 +1,6 @@
 // U-WEB-ui-workgroups and U-WEB-ui-orgs (screens): the workgroup screen (create with members and devices, rename,
 // archive, rights), the org switcher (names, switching, "Create organization" with its refusal), in jsdom against the org world of tests/core/org/world.ts.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { lazy, type ComponentType } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChunkUnavailable } from '../../src/core/assets/integrity';
@@ -12,6 +12,7 @@ import { setProfile } from '../../src/core/store/slices/me';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { type CreateOrgDialogProps, OrgSwitcher } from '../../src/ui/shell/header/org-switcher';
 import { PICKER_LIMIT } from '../../src/ui/lists/Picker';
+import { OutdatedVmsScreen } from '../../src/ui/screens/workgroups/OutdatedVmsScreen';
 import { WorkgroupsScreen } from '../../src/ui/screens/workgroups/WorkgroupsScreen';
 import { idOf } from '../core/log/world';
 import { orgWorld } from '../core/org/world';
@@ -51,7 +52,32 @@ async function wgWorld(options: { as?: 'ada' | 'bob'; private?: boolean } = {}) 
   return { w, one, old };
 }
 
-const at = [{ path: '/o/:org/workgroups', element: <WorkgroupsScreen /> }];
+/** What the hub answers for a workgroup with the outdated `vms` on `device`: all of them, or with `outdated` the first
+ *  ones, each with its first holds and sessions, and the numbers of all (LISTS-ADMIN). */
+function outdatedAnswer(device: string, vms: readonly { readonly upgrade: Record<string, unknown> }[], target: string) {
+  const most = new URL(target, 'https://hub.example').searchParams.get('outdated');
+  const answer = (shown: readonly unknown[]) => ({ devices: [{ device_id: device, online: true, vms: shown }] });
+  if (most === null) return answer(vms);
+  const lists = ['holds', 'sessions', 'without_state'];
+  const cut = (upgrade: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(upgrade).flatMap(([name, value]) =>
+        lists.includes(name)
+          ? [
+              [name, (value as unknown[]).slice(0, Number(most))],
+              [`${name}_total`, (value as unknown[]).length],
+            ]
+          : [[name, value]],
+      ),
+    );
+  const first = vms.slice(0, Number(most)).map((vm) => ({ ...vm, upgrade: cut(vm.upgrade) }));
+  return { ...answer(first), outdated_total: vms.length, members: [] };
+}
+
+const at = [
+  { path: '/o/:org/workgroups', element: <WorkgroupsScreen /> },
+  { path: '/o/:org/workgroups/:wg/vms', element: <OutdatedVmsScreen /> },
+];
 
 /** Opens the row menu of a workgroup (its actions stand there), unless it is open or the row has none. */
 function opened(row: HTMLElement): HTMLElement {
@@ -97,12 +123,13 @@ describe('workgroup screen', () => {
     names(w, {}, { [main]: 'Main', [one]: 'Beta', [old]: 'Alpha' });
     mount(w, at, `/o/${w.org}/workgroups`);
     const order = () => screen.getAllByTestId('workgroups.item').map((item) => item.dataset.wg);
-    const sortBy = (column: string) =>
-      fireEvent.click(screen.getAllByTestId('workgroups.list.sort').find((head) => head.dataset.column === column)!);
+    const sortBy = (value: string) =>
+      fireEvent.change(screen.getByTestId('workgroups.screen.sort'), { target: { value } });
+    // the default workgroup first, the archived one last
     expect(order()).toEqual([main, one, old]);
     sortBy('name');
     expect(order()).toEqual([old, one, main]);
-    sortBy('name');
+    sortBy('default');
     expect(order()).toEqual([main, one, old]);
     // the words of the access: "No access", "Read", "Write"
     sortBy('access');
@@ -110,8 +137,6 @@ describe('workgroup screen', () => {
     // the most devices first; workgroups with the same number keep the order of the list
     sortBy('devices');
     expect(order()).toEqual([one, main, old]);
-    sortBy('devices');
-    expect(order()).toEqual([main, old, one]);
   });
 
   it('shows "Automatic" for a workgroup and saves no device (E-78, ADR-075)', async () => {
@@ -498,6 +523,118 @@ describe('workgroup screen', () => {
     expect(screen.getAllByTestId('workgroups.vm-switch.dialog.without.item')).toHaveLength(
       shared.upgrade.without_state.length,
     );
+  });
+
+  it('shows ten outdated VMs, holds and sessions, and leads to the list page of all of them', async () => {
+    const { w, one } = await wgWorld();
+    const { dev1 } = w.others;
+    const since = '2026-11-25T10:00:00.000Z';
+    const sessions = Array.from({ length: 12 }, (_, i) => `01930000-0000-7000-8000-0000000000${10 + i}`);
+    const vms = Array.from({ length: 11 }, (_, i) => ({
+      vm_id: `vm-${String(i).padStart(8, '0')}`,
+      state: 'stopped',
+      sessions: 0,
+      upgrade: {
+        golden_version: 'g2',
+        golden_built_at: since,
+        state: 'waiting',
+        holds: i === 0 ? sessions.map((session_id) => ({ reason: 'checkpoint_impossible', session_id, since })) : [],
+        sessions: i === 0 ? sessions : [],
+        status: i === 0 ? 'held' : 'moves',
+        without_state: i === 0 ? sessions.map((session_id) => ({ session_id, checkpoint_at: null })) : [],
+      },
+    }));
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    const read = `GET /v1/workgroups/${one}`;
+    w.client.on(read, (_body, target) => outdatedAnswer(dev1.id, vms, String(target)));
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    await waitFor(() => expect(within(row()).getAllByTestId('workgroups.vm-switch.item')).toHaveLength(10));
+    // the row reads no more than it shows
+    expect(w.client.of(read).map((call) => call.target)).toEqual([`/v1/workgroups/${one}?outdated=10`]);
+    const page = `/o/${w.org}/workgroups/${one}/vms`;
+    const all = within(row()).getByTestId('workgroups.vm-switch.all.show-all');
+    expect(all).toHaveTextContent('Show all 11');
+    expect(all).toHaveAttribute('href', page);
+    expect(within(row()).getAllByTestId('workgroups.vm-switch.hold')).toHaveLength(10);
+    const holds = within(row()).getByTestId('workgroups.vm-switch.holds.show-all');
+    expect(holds).toHaveTextContent('Show all 12');
+    expect(holds).toHaveAttribute('href', `${page}?vm=vm-00000000`);
+    // the confirmation of the switch: ten sessions of each kind, the number of all of them and the way there
+    fireEvent.click(within(row()).getByTestId('workgroups.item.menu.more'));
+    fireEvent.click(within(row()).getAllByTestId('workgroups.vm-switch.open')[0]!);
+    expect(screen.getByTestId('workgroups.vm-switch.dialog.sessions')).toHaveTextContent(/move along: 12 \(.*, …\)/);
+    expect(screen.getByTestId('workgroups.vm-switch.dialog.sessions.all.show-all')).toHaveAttribute(
+      'href',
+      `${page}?vm=vm-00000000&kind=moves`,
+    );
+    expect(screen.getAllByTestId('workgroups.vm-switch.dialog.without.item')).toHaveLength(10);
+    const without = screen.getByTestId('workgroups.vm-switch.dialog.without.all.show-all');
+    expect(without).toHaveAttribute('href', `${page}?vm=vm-00000000&kind=without`);
+    fireEvent.click(without);
+    // the list page keeps the VM and the kind; without them it lists everything of every VM
+    await waitFor(() => expect(screen.getAllByTestId('workgroups.vms.item')).toHaveLength(12));
+    expect(screen.getAllByTestId('workgroups.vms.item')[0]).toHaveTextContent('fresh – it reads the messages');
+    expect(screen.getByTestId('workgroups.vms.back')).toHaveAttribute('href', `/o/${w.org}/workgroups`);
+    expect(w.client.of(read).at(-1)!.target).toBe(`/v1/workgroups/${one}`);
+    // "Switch now" of the VM the row no longer names, once per VM
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    const last = () => screen.getAllByTestId('workgroups.vms.item').filter((item) => item.dataset.vm === 'vm-00000010');
+    await waitFor(() => expect(last()).toHaveLength(1));
+    const route = `POST /v1/workgroups/${one}/vms/vm-00000010/switch`;
+    w.client.on(route, () => ({ requested: true, requested_at: since, upgrade: vms[10]!.upgrade }));
+    const reads = w.client.of(read).length;
+    fireEvent.click(within(last()[0]!).getByTestId('workgroups.vms.menu.more'));
+    fireEvent.click(within(last()[0]!).getByTestId('workgroups.vm-switch.open'));
+    expect(screen.getByTestId('workgroups.vm-switch.dialog.sessions')).toBeVisible();
+    fireEvent.click(screen.getByTestId('workgroups.vm-switch.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('workgroups.vm-switch.dialog')).toBeNull());
+    expect(w.client.of(route)[0]!.body).toEqual({});
+    // the list is read again
+    await waitFor(() => expect(w.client.of(read)).toHaveLength(reads + 1));
+  });
+
+  it('closes the confirmation on the list page when a link in it leads to other filters', async () => {
+    const { w, one } = await wgWorld();
+    const since = '2026-11-25T10:00:00.000Z';
+    const sessions = Array.from({ length: 12 }, (_, i) => `01930000-0000-7000-8000-0000000000${10 + i}`);
+    const upgrade = {
+      golden_version: 'g2',
+      golden_built_at: since,
+      state: 'waiting',
+      holds: [],
+      sessions,
+      status: 'moves',
+      without_state: [],
+    };
+    const vms = [{ vm_id: 'vm-aaaaaaaa', state: 'stopped', sessions: 0, upgrade }];
+    w.client.on(`GET /v1/workgroups/${one}`, (_body, target) => outdatedAnswer(w.others.dev1.id, vms, String(target)));
+    mount(w, at, `/o/${w.org}/workgroups/${one}/vms`);
+    await waitFor(() => expect(screen.getAllByTestId('workgroups.vms.item')).toHaveLength(13));
+    // the menu stands on the first row of the VM only
+    expect(screen.getAllByTestId('workgroups.vms.menu.more')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('workgroups.vms.menu.more'));
+    fireEvent.click(screen.getByTestId('workgroups.vm-switch.open'));
+    fireEvent.click(screen.getByTestId('workgroups.vm-switch.dialog.sessions.all.show-all'));
+    await waitFor(() => expect(screen.getAllByTestId('workgroups.vms.item')).toHaveLength(12));
+    expect(screen.queryByTestId('workgroups.vm-switch.dialog')).toBeNull();
+  });
+
+  it('says that no VM of the workgroup is outdated, or why the list could not be read', async () => {
+    const { w, one } = await wgWorld();
+    let failing = true;
+    w.client.on(`GET /v1/workgroups/${one}`, () => {
+      if (failing) throw new HubError('unavailable', 503);
+      return { devices: [], placement: null };
+    });
+    mount(w, at, `/o/${w.org}/workgroups/${one}/vms`);
+    expect(screen.getByTestId('workgroups.vms.loading')).toBeVisible();
+    expect(await screen.findByTestId('workgroups.vms.error')).toHaveAttribute('data-code', 'unavailable');
+    cleanup();
+    failing = false;
+    mount(w, at, `/o/${w.org}/workgroups/${one}/vms`);
+    expect(await screen.findByTestId('workgroups.vms.empty')).toBeVisible();
   });
 
   it.each([

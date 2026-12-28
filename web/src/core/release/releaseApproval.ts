@@ -288,6 +288,8 @@ export interface OwnAct {
   readonly conditions: readonly string[];
   /** The pull request's node ID a merge signs: the one draft the executor may mark ready. */
   readonly node_id: string | null;
+  /** The right the page showed, with the number of the account that writes. */
+  readonly right: { readonly account_id: number | null };
 }
 
 /** What one approval needs of the page. */
@@ -454,7 +456,14 @@ export async function send(
         credential_id: key.credentialId,
         signature,
         ...(own !== undefined
-          ? { act: { passed_over: own.conditions, request: sealed } }
+          ? {
+              act: {
+                passed_over: own.conditions,
+                request: sealed,
+                // a rollout writes nothing on GitHub, so it names no account
+                ...(own.act === 'merge' && own.right.account_id !== null && { account_id: own.right.account_id }),
+              },
+            }
           : { ...(exception !== undefined && { exception }), ...(sealed && { review: sealed }) }),
       },
     });

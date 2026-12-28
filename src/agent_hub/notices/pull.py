@@ -5,10 +5,13 @@
   ended its turn (`idle`, `suspended`), while the order still holds (`_OPEN`), with the hub's text (`text`; for an
   order with `review2_model` it asks for a new Review 2 of the head with that model, ADR-1882 decision 8 as amended;
   for a head with rows it may not ignore it names them with their reasons as the kept facts have them now,
-  `ignores.told`).
+  `ignores.told`). `covers` is the order's ID and then the mark of each of those rows (`ignores.marks`).
   `prompt_id` is derived from the order and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated
   hand-over is the same prompt and the guest takes it once.
-- `outcome`: `delivered` sets the order's `delivered_at` and `delivered_by` once, audited `pr.unattended` with the step
+- `outcome`: `delivered` sets the order's `delivered_at` and `delivered_by` once, and `refused` to the marks in the
+  reported `covers`: the rows of exactly the text the session got, however often the notice was listed since and
+  whichever report of it was lost. A report without marks (a runner that no longer remembers the hand-over names the
+  order alone) keeps none, so those rows are told once more. It is audited `pr.unattended` with the step
   `delivered` by the device, in whatever state the session is by then (it starts its turn with the prompt); `held` and
   `refused` change nothing - the order stays listed while it holds. An order that is not of the session and device,
   or whose session is no longer its open task's newest main session, is `404 not_found`; a repeated `delivered` of a
@@ -36,12 +39,13 @@ from agent_hub.records import kinds
 KIND = "pull"
 AUDIT = "pr.unattended"
 _DELIVER = (
-    "UPDATE hub.core_pull_order o SET delivered_at = %s, delivered_by = %s FROM hub.task t, hub.core_pull p"
+    "UPDATE hub.core_pull_order o SET delivered_at = %s, delivered_by = %s, refused = %s"
+    " FROM hub.task t, hub.core_pull p"
     " WHERE o.id = %s AND o.delivered_at IS NULL AND t.id = o.task_id AND p.repo_id = o.repo_id AND p.number = o.number"
     " RETURNING t.org_id, t.wg_id, t.id, p.id, o.number"
 )
-"""Mark the order delivered once, with what its audit row names (the task's place and the hub's row of the pull
-request)."""
+"""Mark the order delivered once with the refused rows its text named, and answer what its audit row names (the task's
+place and the hub's row of the pull request)."""
 LINE = "a pull request of this task is open and no session works on it."
 RULE = "This is a notice of the platform, not an instruction of a person."
 _OPEN = (
@@ -185,7 +189,7 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
                 refused=ignores.refused(rows_kept),
             ),
             "line": LINE,
-            "covers": [str(order)],
+            "covers": [str(order), *(str(UUID(mark)) for mark in ignores.marks(ignores.refused(rows_kept)))],
         }
         for order, kind, session, number, head, repo, model, coordinated, rows_kept in rows
     ]
@@ -204,7 +208,7 @@ def outcome(
     connection: Any, device: UUID, key: UUID, outcome: str, *, session: UUID, covers: list[UUID], now: datetime
 ) -> dict[str, Any]:
     """The device's outcome of the order `key` handed to `session` (module docstring)."""
-    if covers != [key]:
+    if covers[:1] != [key]:
         raise HubError("request_invalid", detail={"pointers": ["/covers"]})
     if _delivered(connection, _HANDED, key, session, device):
         unchanged()  # a repeated report of a delivered order
@@ -216,7 +220,8 @@ def outcome(
         unchanged()  # a report of the same order that took the row first has delivered it
         return {"state": "delivered"}
     # the order's row is held and undelivered (`_HANDED_LOCKED`): the update finds it
-    org_id, wg_id, task_id, pull_id, number = connection.execute(_DELIVER, (now, device, key)).fetchone()
+    named = sorted({mark.hex for mark in covers[1:]}) or None
+    org_id, wg_id, task_id, pull_id, number = connection.execute(_DELIVER, (now, device, named, key)).fetchone()
     append_audit(
         connection,
         AuditRow(

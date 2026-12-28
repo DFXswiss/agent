@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-23)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the token is checked and stored by the central executor, not by a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): such a token acts only on repositories assigned to the workgroup, however far it reaches at GitHub; the optional list is gone.
 
 - [KONZEPT](../KONZEPT.md): [§9](../KONZEPT.md#k-9)
 - Deviates from DESIGN.md: yes (as ADR-015)

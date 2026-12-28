@@ -15,10 +15,10 @@ import {
   REQUIRED_KEYS,
 } from '../../core/release/approvalKeys';
 import {
-  CHECK_LOCKS,
   covers,
   type ExceptedCheck,
   type Exception,
+  liftable,
   loadOverview,
   lockOf,
   ownOffer,
@@ -45,11 +45,16 @@ import { sealRelease } from '../../core/release/releaseOwn';
 import { sealReview } from '../../core/release/releaseReview';
 import { HubError } from '../../core/net/signedFetch';
 import { RequestError, requestErrorCode } from '../../core/requests/client';
+import { useFreshReload } from '../hooks/useFreshReload';
 import { useStore } from '../hooks/useStore';
+import { useOwnAccount } from '../personacts/useOwnAccount';
 import { useAppEnv } from '../shell/context';
 import { useCanary } from './CanaryStep';
 import { type ReleaseRead, useReleaseGrant } from './ReleaseCard';
 import { type OverviewState, useReleaseOverview } from './ReleaseOverview';
+
+/** How often the page reads an ordered release again until its merge ended: the person does nothing more. */
+export const FOLLOW_MS = 5_000;
 
 /** The list page the approval is given on, and the key of its steps in the address (`ReleaseSign.tsx`). */
 export const SIGN_PAGE = 'release-sign';
@@ -106,22 +111,36 @@ export function useReleasePull(
   return { release: known?.release, code: known?.code ?? null, reload };
 }
 
+/** What the person may do with a release: the platform's own way (`granted`), and the merge with their own account. */
+export interface Rights {
+  /** The person holds a live merge grant of the platform. */
+  readonly granted: boolean;
+  /** The person connected a GitHub account of their own; false while unknown. */
+  readonly connected: boolean;
+}
+
+/** The refusals the hub's own jobs lift. */
+const WAITING: readonly string[] = ['right_unread', 'account_unknown', 'facts_missing'];
+
 /** Whether the person may use the release action of the workgroup: with a live merge grant of the platform (`granted`),
- *  or, where the page asks for it (`own`), because the hub offers them their own act (ADR-3726), also once it was taken.
- *  Null while unknown; a failed read says no, with its code. While the hub has not read the person's right on GitHub,
- *  the offer is read again every `RIGHT_MS`. */
+ *  or, where the page asks for it (`own`), because the hub offers them their own act (ADR-3726), also once it was taken;
+ *  a merge only with a GitHub account of their own. Null while unknown; a failed read says no, with its code. While the
+ *  hub has not read the person's right on GitHub or not worked out the offer, it is read again every `RIGHT_MS`. */
 export function useReleaseRight(
   wg: string,
   number: number,
   on: boolean,
   own: boolean,
-): ReleaseRead & { readonly held: boolean | null; readonly granted: boolean } {
+): ReleaseRead & { readonly held: boolean | null; readonly rights: Rights } {
   const { app } = useAppEnv();
   const grant = useReleaseGrant(wg, on);
   // a failed read of the grant is said as such
   const asks = own && grant.held === false && grant.code === null;
+  const account = useOwnAccount(on);
   const [found, setFound] = useState<{
     readonly held: boolean;
+    /** The act is written with the person's own account. */
+    readonly merges: boolean;
     readonly code: string | null;
     readonly waits?: boolean;
   } | null>(null);
@@ -132,12 +151,14 @@ export function useReleaseRight(
     loadOverview(app.tasks, wg, number, 1).then(
       (overview) => {
         const refusal = overview.own === null ? 'none' : overview.own.refusal;
-        const waits = refusal === 'right_unread' || refusal === 'account_unknown';
-        if (live) setFound({ held: refusal === null || refusal === 'request_ordered', code: null, waits });
+        const held = refusal === null || refusal === 'request_ordered';
+        const waits = refusal !== null && WAITING.includes(refusal);
+        if (live) setFound({ held, merges: overview.own?.act === 'merge', code: null, waits });
       },
       (error: unknown) => {
         // a failed read ends no wait: the next one may answer
-        if (live) setFound((before) => ({ held: false, code: requestErrorCode(error), waits: before?.waits === true }));
+        const code = requestErrorCode(error);
+        if (live) setFound((before) => ({ held: false, merges: false, code, waits: before?.waits === true }));
       },
     );
     return () => {
@@ -156,8 +177,10 @@ export function useReleaseRight(
     setRound((before) => before + 1);
     again();
   }, [again]);
-  if (!asks) return { ...grant, granted: grant.held === true, reload };
-  return { held: found?.held ?? null, code: found?.code ?? null, granted: false, reload };
+  const connected = account?.connected === true;
+  if (!asks) return { ...grant, rights: { granted: grant.held === true, connected }, reload };
+  const held = found?.held === true && found.merges ? (account?.connected ?? null) : (found?.held ?? null);
+  return { held, code: found?.code ?? null, rights: { granted: false, connected }, reload };
 }
 
 /** What the page knows of the request it offers. */
@@ -193,15 +216,15 @@ export type Notice =
  *  counts 0, ADR-1821 section 6), and `lock` the one reason that locks an open one, or one that may be approved again
  *  (`renews`, section 7), the same way (`lockOf`): what the page sees itself
  *  - a closed pull request, a request past its not-after, another head -, then the hub's own; it never relabels the
- *  hub's state or count. `own` is the person's own act past that lock (`ownOffer`): after it nothing is locked, and the
- *  older way past the checks alone gives way to it. A release merged on GitHub takes it also after a merge of the hub
- *  that ended without merging. */
+ *  hub's state or count. `exceptable` is the way past open checks with the approval itself; `own` the person's own act
+ *  where that way is closed to them (`ownOffer`): after it nothing is locked. A release merged on GitHub takes it also
+ *  after a merge of the hub that ended without merging. */
 export function gateOf(
   { proposal, approval }: ReadyView,
   overview: OverviewState['overview'],
   exception: Exception | null,
   open: boolean,
-  granted: boolean,
+  rights: Rights,
 ) {
   const { head, base } = proposal.request;
   const state = approval?.state ?? 'open';
@@ -216,12 +239,17 @@ export function gateOf(
   const stalled = state === 'open' && count >= REQUIRED_KEYS;
   const wanted = asks && !stalled;
   const { expired } = proposal;
-  const own = wanted ? ownOffer({ open, expired, head, base, overview, lock, granted }) : null;
+  const own = wanted ? ownOffer({ open, expired, head, base, overview, lock, ...rights }) : null;
   // only for a person who may except them, while nothing but the open checks holds the release (or they confirmed them)
-  const exceptable =
-    own === null && wanted && overview?.exception?.reason === null && (lock === null || CHECK_LOCKS.includes(lock));
+  const exceptable = own === null && wanted && liftable(overview, lock);
   return { state, count, lock, stalled, wanted, renews, exceptable, own };
 }
+
+/** The release was ordered and its merge has not ended. */
+const underWay = (view: View): boolean =>
+  view.kind === 'ready' &&
+  view.approval?.state === 'ordered' &&
+  (view.approval.mergeRequest === null || isLive(view.approval.mergeRequest));
 
 /** The release of pull request `number` in one workgroup as the page shows it, and what the person may do. */
 export function useReleaseFlow(org: string, wg: string, number: number) {
@@ -266,6 +294,23 @@ export function useReleaseFlow(org: string, wg: string, number: number) {
       live = false;
     };
   }, [app, org, wg, number, attempt, chosen]);
+  // an ordered release is followed by itself until its merge ended; a failed read keeps what the page shows
+  useFreshReload(
+    app.store,
+    () => {
+      if (!underWay(view)) return;
+      listApprovals(app.tasks, wg, number).then(
+        ({ requests }) =>
+          setView((now) => {
+            if (now !== view || now.kind !== 'ready') return now;
+            const approval = requests.find((item) => item.requestId === now.proposal.request.requestId);
+            return approval === undefined ? now : { ...now, approval };
+          }),
+        () => undefined,
+      );
+    },
+    FOLLOW_MS,
+  );
   // the key block reports the keys after every read: a usable key opens the approval
   const takeKeys = useCallback(
     ({ keys }: Keys) => {
@@ -324,9 +369,12 @@ export function useReleaseFlow(org: string, wg: string, number: number) {
         const { credentialId } = failed.signed.key;
         if (reason === 'key_not_allowlisted') passOver(credentialId);
         // other checks are open than the person confirmed: they look at them again
-        if (reason === 'exception_mismatch') setException(null);
-        // more is open than the page showed: it reads the present conditions, and the person decides on them
-        if (reason === 'conditions_changed') reload();
+        if (reason === 'exception_mismatch') {
+          setException(null);
+          reload();
+        }
+        // more is open than the page showed, or another account writes: it reads what holds now, and the person decides
+        if (reason === 'conditions_changed' || reason === 'account_changed') reload();
         setNotice({ kind: 'error', code: requestErrorCode(cause), reason });
         return;
       }
@@ -347,16 +395,16 @@ export function useReleaseFlow(org: string, wg: string, number: number) {
     }
   };
 
-  /** The checks the person confirmed, each as they saw it; nothing while nothing but a green head is approved. The hub
-   *  asks that they name every open check, none in a worse state now, and takes one that passed since. */
-  const excepted = (): { readonly exception?: readonly ExceptedCheck[] } => {
+  /** The checks the person confirmed, each as they saw it: `shown`, the ones named beside the button they pressed, or
+   *  those of the step that lists more; nothing while nothing but a green head is approved. The hub asks that they name
+   *  every open check, none in a worse state now, and takes one that passed since. */
+  const excepted = (shown: Exception | null): { readonly exception?: readonly ExceptedCheck[] } => {
     const { overview } = state;
-    return exception !== null && overview !== null && covers(exception, overview)
-      ? { exception: exception.checks }
-      : {};
+    const given = shown ?? exception;
+    return given !== null && overview !== null && covers(given, overview) ? { exception: given.checks } : {};
   };
 
-  const give = async (ready: ReadyView, key: ApprovalKey, own: OwnAct | null) => {
+  const give = async (ready: ReadyView, key: ApprovalKey, own: OwnAct | null, shown: Exception | null) => {
     setBusy(true);
     setNotice(null);
     try {
@@ -366,7 +414,7 @@ export function useReleaseFlow(org: string, wg: string, number: number) {
         key,
         rpId: ready.rpId,
         origin,
-        ...(own === null ? excepted() : { own }),
+        ...(own === null ? excepted(shown) : { own }),
       });
       await deliver(ready, signed);
     } catch (caught) {
@@ -377,11 +425,11 @@ export function useReleaseFlow(org: string, wg: string, number: number) {
     }
   };
 
-  const resend = async (ready: ReadyView, signed: Signed) => {
+  const resend = async (ready: ReadyView, signed: Signed, shown: Exception | null) => {
     setBusy(true);
     setNotice(null);
     // the exception is no part of the signed bytes: checks confirmed since the first send go along
-    await deliver(ready, signed.own === undefined ? { ...signed, ...excepted() } : signed);
+    await deliver(ready, signed.own === undefined ? { ...signed, ...excepted(shown) } : signed);
     setBusy(false);
   };
 
@@ -404,8 +452,10 @@ export function useReleaseFlow(org: string, wg: string, number: number) {
         ? kept
         : null,
     canary: { made, create: (requestId: string) => void create(requestId) },
-    give: (ready: ReadyView, key: ApprovalKey, own: OwnAct | null) => void give(ready, key, own),
-    resend: (ready: ReadyView, signed: Signed) => void resend(ready, signed),
+    /** `shown`: the open checks the page names beside the button, null for none. */
+    give: (ready: ReadyView, key: ApprovalKey, own: OwnAct | null, shown: Exception | null) =>
+      void give(ready, key, own, shown),
+    resend: (ready: ReadyView, signed: Signed, shown: Exception | null) => void resend(ready, signed, shown),
     /** Sets a key aside: the person's next one is offered. */
     passOver: (key: ApprovalKey) => {
       setNotice(null);

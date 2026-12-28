@@ -336,7 +336,7 @@ class Kept:
 
     @property
     def endless(self) -> bool:
-        """The machine says that no time ends its wait (`machine.State.endless`)."""
+        """The machine says that no time ends its wait (`machine.State.endless`): `derive` shows none for any reason."""
         return self.value.get("endless") is True
 
     @property
@@ -422,7 +422,7 @@ def _bound(kept: Kept, *, worked: bool = True) -> datetime | None:
     that of its delivered job, else that of the work of the task.
     Where the hub does not lead the workgroup it orders no fix job again: it asks after `machine.FIX_WAIT` unless
     somebody works on it (`worked`, `machine._unpushed`), and its question waits for a new head without an end."""
-    if kept.until is not None or kept.endless:
+    if kept.until is not None:
         return kept.until
     if kept.job is None:
         return _after(kept.since, WORK_BOUNDS.get(kept.reason))
@@ -481,7 +481,9 @@ def _wait(kept: Kept, main: Session | None, around: Around) -> Next:
     if reason in RESTS:
         since = _at(kept.value.get("silent_since")) if reason == machine.SILENT else kept.since
         held = reason == machine.CHECKS_HELD and (kept.step == machine.CHECKS or kept.job == machine.FIX_CHECKS)
-        return Next(IDLE, reason, since=since, until=_after(kept.began, machine.CHECKS_WAIT) if held else None)
+        until = _after(kept.began, machine.CHECKS_WAIT) if held else None
+        over = reason == machine.TURN_OPEN and kept.hub  # the end was that of the turn, which is over
+        return Next(IDLE, reason, since=since, until=until if over else kept.until or until)
     if reason in _JOB_REASONS:
         return _unworked(kept, reason, around)
     return _finished(kept, reason, around) if kept.step == machine.DONE else _event(kept, reason)
@@ -524,7 +526,7 @@ def _unworked(kept: Kept, reason: str | None, around: Around) -> Next:
         return Next(WAITING, reason or machine.WORK_RUNNING, live.by, live.id, live.since, _bound(kept))
     if kept.job is not None:
         began, until = kept.began, _bound(kept, worked=False)
-        if until is not None and kept.until is None and kept.reviews and began is not None:
+        if kept.until is None and kept.reviews and began is not None:
             until = machine.review_again_at(began, around.quiet)
         return Next(IDLE, kept.job, since=began, until=until)
     step = reason or (NOT_SEEN if kept.step in machine.STEPS else kept.step)
@@ -611,7 +613,8 @@ def derive(
     current = kept is not None and kept.value.get("head") == pull.head
     merging = _merging(pull)
     if merging is None and live is not None:
-        return _working(live, kept if current else None)
+        works = _working(live, kept if current else None)
+        return replace(works, until=None) if current and kept is not None and kept.endless else works
     found = merging or _unled(pull)
     if found is not None:
         return found
@@ -621,7 +624,11 @@ def derive(
             found = Next(IDLE, machine.PERSON_WAIT, since=kept.since)
     if kept is None:
         return found or Next(IDLE, NOT_SEEN)
-    return found or _undecided(kept, current) or _wait(kept, main, around)
+    found = found or _undecided(kept, current)
+    if found is not None:
+        return found
+    waits = _wait(kept, main, around)
+    return replace(waits, until=None) if kept.endless else waits
 
 
 # ---------------------------------------------------------------------------------------------------- the statements

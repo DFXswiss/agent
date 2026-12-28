@@ -1995,25 +1995,62 @@ def _awaiting(
     reason = CARRY_PENDING if ends else REVIEW2_UNREAD
     if unread:
         ends.append((state.unread_since or now) + FIX_WAIT)
-    began = _began(state) if run == 2 and state.step == REVIEW_2 else None
-    if state.running == run:
-        began = state.running_since
-    if began is not None:
-        ends.append(_run_until(facts, began))
-    elif not (run == 2 and _light_open(facts, state, reviews)):  # else the wait for the light checks comes next
-        ends.extend(_held_until(facts, state, run, now))
-    if facts.leads:
-        return _waiting(state, (reason, None, ()), max(ends))
-    kept = _waiting(state, (state.wait_reason, state.wait_code, state.wait_read), None if unread else max(ends))
-    return replace(kept, endless=unread)
+    if not (run == 2 and _light_open(facts, state, reviews)):  # else the wait for the light checks comes next
+        ends.extend(_job_ends(facts, state, run, now))
+    until = _expired(facts, state, first, max(ends) if facts.leads or not unread else None, now)
+    why: Why = (reason, None, ()) if facts.leads else (state.wait_reason, state.wait_code, state.wait_read)
+    return replace(_waiting(state, why, until), endless=until is None)
+
+
+def _expired(
+    facts: Facts, state: State, first: Review | None, until: datetime | None, now: datetime
+) -> datetime | None:
+    """The end `until` of a wait beside the Review 1 `first` (None: no time ends it), where that one is carried and
+    started no light checks: after `LIGHT_WAIT` it counts no longer (`_reviews_of`), and a wait that lasts longer
+    becomes the one for the head's own Review 1."""
+    if first is None or first.carried_from is None or facts.light_ran:
+        return until
+    expires = first.at + LIGHT_WAIT
+    if until is not None and until <= expires:
+        return until
+    return max([expires, *_job_ends(facts, state, 1, now)])
+
+
+def _job_ends(facts: Facts, state: State, run: int, now: datetime) -> list[datetime]:
+    """Until when `_review` waits for the result of the job of run `run` given already and, before the run's second
+    start, for an unknown merge state (`_merge_until`), else for what holds its first one (`_held_until`)."""
+    given = state.step == (REVIEW_1 if run == 1 else REVIEW_2)
+    began = _began(state) if given else state.running_since if state.running == run else None
+    if began is None:
+        return _held_until(facts, state, run, now)
+    return [_run_until(facts, began), *(_merge_until(facts, state) if state.tries < REVIEW_TRIES else [])]
+
+
+def _merge_until(facts: Facts, state: State) -> list[datetime]:
+    """Until when an unknown merge state whose wait began already holds a review (`_merge_unknown`); empty where it
+    holds none. A wait that begins later is a new one with its own reason and end."""
+    if facts.mergeable != UNKNOWN or _merge_open(facts) or state.merge_since is None:
+        return []
+    if not _merge_conflicts(facts) and state.order is not None:
+        return []
+    return [state.merge_since + (FIX_WAIT if facts.fix_open else MERGE_WAIT)]
 
 
 def _held_until(facts: Facts, state: State, run: int, now: datetime) -> list[datetime]:
-    """Until when `_first_review` holds the first job of run `run` for a review that runs already or for the author. An
-    unknown merge state may hold it after that: a new wait with its own reason and end (`_merge_unknown`)."""
+    """Until when `_first_review` holds the first job of run `run`: for an unknown merge state (`_merge_until`), then
+    for a review that runs already or for the author - but not where the conflict job takes the place of the review,
+    or was given already."""
+    if facts.mergeable == UNKNOWN and _conflict_stands(facts, state):
+        return [_pushed_until(facts, state)]
+    ends = _merge_until(facts, state)
+    if facts.mergeable == UNKNOWN and not _merge_open(facts) and _merge_conflicts(facts):
+        return ends
     since = cast(datetime, state.since)
-    ends = [since + REVIEW_WAIT] if _review_running(facts, state, now) else []
-    return [*ends, since + AUTHOR_WAIT] if run == 1 and _authored(facts, state, now) else ends
+    if _review_running(facts, state, now):
+        ends.append(since + REVIEW_WAIT)
+    if run == 1 and _authored(facts, state, now):
+        ends.append(since + AUTHOR_WAIT)
+    return ends
 
 
 def _unread_long(state: State, now: datetime) -> bool:
@@ -2253,6 +2290,12 @@ def _merge_open(facts: Facts) -> bool:
     return facts.merge_last == CLEAN or (facts.merge_last is None and facts.unreadable)
 
 
+def _merge_conflicts(facts: Facts) -> bool:
+    """Where no review may be ordered on the unknown merge state (`_merge_open`): the conflict job follows its wait,
+    since auto-fix works on a conflict or the last answer, not `clean`, was one."""
+    return facts.fix_open or facts.merge_last is not None
+
+
 def _conflict_stands(facts: Facts, state: State) -> bool:
     """The conflict job of the head was given and nothing the hub holds says that the conflict is over: a last answer
     `clean` for exactly this head, given after it while the session's turn ran, ends the job's wait (`FIX_WAIT`)."""
@@ -2273,7 +2316,7 @@ def _merge_unknown(facts: Facts, state: State, now: datetime, make_id: MakeId) -
         return _unpushed(facts, state, now, make_id)  # the base merge of the head was given already
     if _merge_open(facts):
         return None
-    conflicts = facts.fix_open or facts.merge_last is not None  # the last answer, not `clean`, was a conflict
+    conflicts = _merge_conflicts(facts)
     if not conflicts and state.order is not None:
         return None
     since = state.merge_since or now
@@ -2470,7 +2513,7 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     job meanwhile, so the same red check gives no second one; after that limit its own wait goes on (`_unpushed`)."""
     if state.step == FIXING and state.order is not None and state.order.kind == FIX_CHECKS:
         if now - _began(state) <= CHECKS_WAIT:
-            return _waiting(state, facts.wait, _checked_until(facts, state))
+            return _waiting(state, facts.wait, _checked_until(facts, state, now))
         return _unpushed(facts, state, now, make_id)
     entered = state.step != CHECKS
     if entered:
@@ -2483,15 +2526,17 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
         state = _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
     if state.step != CHECKS:
         return state
-    return _waiting(state, facts.wait, _checked_until(facts, state))
+    return _waiting(state, facts.wait, _checked_until(facts, state, now))
 
 
-def _checked_until(facts: Facts, state: State) -> datetime | None:
+def _checked_until(facts: Facts, state: State, now: datetime) -> datetime | None:
     """`State.wait_until` of the wait for the checks (`_checking`): only for one the reader could not read, whose reason
-    alone names no end. A fork's head waits without one."""
-    if state.fork_wait or facts.wait[0] in (None, CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING, FORK_HEAD):
-        return None
-    return _began(state) + CHECKS_WAIT
+    alone names no end, and where a carried Review 1 ends it earlier (`_expired`). A fork's head waits without one."""
+    fork = state.fork_wait or facts.wait[0] == FORK_HEAD
+    limit = None if fork else _began(state) + CHECKS_WAIT
+    until = _expired(facts, state, _carried(facts, state, 1), limit, now)
+    told = fork or facts.wait[0] in (None, CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING)
+    return None if told and until == limit else until
 
 
 def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:

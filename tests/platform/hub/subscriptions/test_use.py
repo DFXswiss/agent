@@ -6,6 +6,8 @@ them the use of a record that comes to an organization or goes back to a person.
 
 from __future__ import annotations
 
+import json
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -14,6 +16,7 @@ import pytest
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import PROGRAM_PERSONAL
+from agent_hub.models import limits
 from agent_hub.subscriptions import store
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
@@ -24,6 +27,7 @@ from tests.platform.hub.subscriptions import test_org_program_manage as second_p
 from tests.platform.hub.subscriptions.outcome_support import seen
 
 KIND, SECOND = "claude_subscription", "openai_subscription"
+RESET: Json = {"resets_at": None, "severity": None}
 both_programs = pytest.mark.parametrize("kind", [KIND, SECOND])
 
 
@@ -57,6 +61,121 @@ def test_the_use_mirror_is_set_kept_and_removed(desk: Desk, kind: str) -> None:
     _put(desk, writer, kind, version=4, record_id=record_id, pool=True, orgs=[])
     assert writer.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
     assert _mirror(desk, record_id) == []
+
+
+def _measured(desk: Desk, owner: Actor, kind: str, record_id: str) -> None:
+    """The owner's primary record was read and is used up, as the hub keeps both for its program."""
+    now, device = desk.hub.clock(), desk.scene.device.id
+    until, windows = now + timedelta(hours=2), json.dumps([{"window": "five_hour", "used_percent": 100, **RESET}])
+    if kind == KIND:
+        desk.world.rows(
+            'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at,'
+            " device_id) VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s) RETURNING owner_id",
+            *(owner.id, until, now, device),
+        )
+    else:
+        desk.world.rows(
+            "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+            " VALUES (%s, %s, %s::jsonb, false, %s, %s) RETURNING owner_id",
+            *(record_id, owner.id, windows, now, device),
+        )
+    key = limits.own_key(owner.id, None if kind == KIND else "openai")
+    for ends, ended in ((until, None), (now, None), (until, now)):  # one that holds, one that is over, one that ended
+        desk.world.rows(
+            "INSERT INTO hub.access_limit (id, access_key, kind, at, until, ended_at, org_id, session_id, device_id,"
+            " created_at) VALUES (%s, %s, 'exhausted', %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            *(uuid7(), key, now, ends, ended, desk.scene.org, uuid7(), device, now),
+        )
+
+
+def _row(owner: Actor, record_id: str) -> Json:
+    listed = owner.browser.get("/v1/me/subscriptions?list=one").json()["subscriptions"]
+    return next(dict(row) for row in listed if row["id"] == record_id)
+
+
+@both_programs
+def test_the_first_record_of_a_person_gets_its_use_like_every_other_one(desk: Desk, kind: str) -> None:
+    """ADR-1882, amendment of 2026-12-28: a person's primary record takes a use as well. From then on it is one like any
+    other: released where its use says, with the reading and the used-up quota it had, and nothing gets its mark."""
+    writer, reader, device, org = desk.scene.writer, desk.scene.reader, desk.scene.device, desk.scene.org
+    first = desk.record(writer, kind)
+    record_id = str(first["header"]["id"])
+    assert desk.put(writer, first, 0).status_code == 200
+    _measured(desk, writer, kind, record_id)
+    seen(desk.hub)
+    before = _row(writer, record_id)
+    assert (before["primary"], before["reading"]["unreadable"]) == (True, False)
+    second = {"record": desk.record(writer, kind, record_id=record_id, version=2), "expected_version": 1}
+    path = f"/v1/subscriptions/{record_id}"
+    assert writer.browser.put(path, json=second).status_code == 403  # another change has its own route
+    desk.client(device).get(f"/v1/device/subscriptions?owner_id={writer.id}&kind={kind}")  # clears the notice
+    _put(desk, writer, kind, version=2, record_id=record_id, pool=False, orgs=[org])
+    after = _row(writer, record_id)
+    assert (after["primary"], after["reading"]) == (False, before["reading"])
+    assert _mirror(desk, record_id) == [(False, [org])]
+    marks = "SELECT kind, identity, ended_at FROM hub.access_limit WHERE access_key = %s"
+    assert desk.world.rows(marks, record_id) == [("exhausted", None, None)]
+    assert writer.id in desk.client(device).get("/v1/device/state").json()["credentials_changed"]
+    # a member of the organization sees it; it is written by its ID alone from now on, without a use too
+    assert [row["id"] for row in reader.browser.get("/v1/me/subscriptions").json()["shared"]] == [record_id]
+    assert writer.browser.get(f"/v1/me/credentials/{kind}").status_code == 404
+    _put(desk, writer, kind, version=3, record_id=record_id)
+    assert _mirror(desk, record_id) == [(False, [org])]
+    # a login without an ID makes a record of its own and touches this one no more
+    other = desk.record(writer, kind)
+    assert desk.put(writer, other, 0).status_code == 200
+    assert _row(writer, record_id)["primary"] is False
+
+
+@both_programs
+def test_the_repeat_of_a_stored_write_ends_no_mark(desk: Desk, kind: str) -> None:
+    """The stored bytes of a primary record, sent again by its ID with a use, seal no use: nothing changes. The repeat
+    of the write that did end the mark is answered like any repeat."""
+    writer, org = desk.scene.writer, desk.scene.org
+    first = desk.record(writer, kind)
+    record_id = str(first["header"]["id"])
+    assert desk.put(writer, first, 0).status_code == 200
+    path, stored = f"/v1/subscriptions/{record_id}", "SELECT version, is_primary FROM hub.credential WHERE id = %s"
+    for more in ({}, {"expected_sig": "A" * 86}):
+        body = {"record": first, "expected_version": 0, "use": {"pool": False, "orgs": []}, **more}
+        refused = writer.browser.put(path, json=body)
+        assert (refused.status_code, refused.json()) == (
+            409,
+            {"error": "version_conflict", "detail": {"expected": 1}},
+        )
+        assert desk.world.rows(stored, record_id) == [(1, True)]
+    second = desk.record(writer, kind, record_id=record_id, version=2)
+    body = {"record": second, "expected_version": 1, "use": {"pool": False, "orgs": [org]}}
+    for _ in range(2):
+        answer = writer.browser.put(path, json=body)
+        assert (answer.status_code, answer.json()) == (200, {"version": 2})
+        assert desk.world.rows(stored, record_id) == [(2, False)]
+        assert _mirror(desk, record_id) == [(False, [org])]
+
+
+@both_programs
+def test_a_use_waits_for_a_renewal_of_the_first_record(desk: Desk, kind: str) -> None:
+    """The device writes the renewed login of a primary record without its ID, so the mark stays while a claim on the
+    stored version runs; the claim of a renewal that arrived names an older version."""
+    writer, device = desk.scene.writer, desk.scene.device
+    first = desk.record(writer, kind)
+    record_id = str(first["header"]["id"])
+    assert desk.put(writer, first, 0).status_code == 200
+    claim = (
+        "INSERT INTO hub.renewal_claim (credential_id, device_id, version, claimed_at) VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT (credential_id, device_id) DO UPDATE SET claimed_at = EXCLUDED.claimed_at RETURNING version"
+    )
+    desk.world.rows(claim, record_id, device.id, 1, desk.hub.clock())
+    record = desk.record(writer, kind, record_id=record_id, version=2)
+    body = {"record": record, "expected_version": 1, "use": {"pool": False, "orgs": []}}
+    refused = writer.browser.put(f"/v1/subscriptions/{record_id}", json=body)
+    assert (refused.status_code, refused.json()) == (409, {"error": "conflict", "detail": {"reason": "in_use"}})
+    stored = "SELECT version, is_primary FROM hub.credential WHERE id = %s"
+    assert desk.world.rows(stored, record_id) == [(1, True)]
+    renewed = desk.record(writer, kind, record_id=record_id, version=2)
+    assert desk.put(writer, renewed, 1).status_code == 200
+    _put(desk, writer, kind, version=3, record_id=record_id, pool=False, orgs=[])
+    assert desk.world.rows(stored, record_id) == [(3, False)]
 
 
 @both_programs

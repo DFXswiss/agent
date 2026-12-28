@@ -31,7 +31,9 @@ Rules 1 to 4 hold for an open and a closed task alike.
    responsible task (a task that pushed to, rebased or resolved the conflicts of another task's pull request). That
    head is the supervision's; neither guard wakes a session for it again. The skip is per head: a new head is decided
    again unless the supervision woke or escalated that one too. The one exception is a refused row the session was not
-   told of ("Refused rows"). With the switch off the rule reads nothing, whatever rows exist.
+   told of ("Refused rows"): with its first notice or start the head is the guard's, which leads it from then on
+   ("Again"), since the supervision takes no case for a head the guard ordered for. With the switch off the rule reads
+   nothing, whatever rows exist.
 
 Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and session at most once per `REPEAT_AFTER`
 ("Again" below; `gave_up`, `waits` and `no_task` once per head, the unique index `core_pull_order_once`):
@@ -100,11 +102,14 @@ GitHub is red for it, so its session would wait for a merge that never comes. Ea
 when it was made (`hub.core_pull_order.refused`, `ignores.marks`). A row that no order of the head to a main session
 whose turn has ended had is told at once: the notice waits neither for `GUARD_AFTER` (rule 4) nor for `REPEAT_AFTER`,
 and a head the supervision woke a session for (rule 5) gets it as well, since that wake did not name the row. Only a
-notice that still waits undelivered gets no second one: it names the rows as they are when it is handed
-(`agent_hub.notices.pull`). A closed task, or one whose session ended, gets its new session for such a row without
-waiting for `REPEAT_AFTER`, also at a head the supervision woke a session for; `GUARD_AFTER` holds there, since the
-hub's other restarts come first and a person who closed the task may still close the pull request (rule 4). So each row
-is told at once exactly one time per head; every other rule holds, and the later notices follow "Again".
+notice that still waits undelivered gets no second one: it names the rows as they are when it is handed, and with the
+device's report its order keeps exactly those (`agent_hub.notices.pull`), so a row refused meanwhile is not told twice
+and one refused after the hand-over is told. A closed task, or one whose
+session ended, gets its new session for such a row without waiting for `REPEAT_AFTER`, also at a head the supervision
+woke a session for; `GUARD_AFTER` holds there, since the hub's other restarts come first and a person who closed the
+task may still close the pull request (rule 4). A notice whose session ended before it was handed told nobody: its rows
+still count as not told. So each row is told at once exactly one time per head; every other rule holds, and the later
+notices follow "Again".
 
 **Locks.** The task's prompt lock is tried first (`tasks.service.PROMPT_LOCK`, the first lock of every writer of a
 task's prompts), then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds
@@ -113,7 +118,8 @@ the pull request follows, tried as well (`agent_hub.supervision.facts.pull_lock`
 the supervision's rows only under it. The supervision takes the same lock of every pull request of the task it decides
 before it reads the guard's orders (`agent_hub.supervision.store.step`): of two sweeps that decide one pull request at
 once, for the same task or for two, one skips it and decides on its next pass, after the other committed its row or its
-order, so they never both wake a session for one head (ADR-1490 section 5).
+order, so they never both wake a session for one head at once (ADR-1490 section 5); one after the other they do only
+for a refused row ("Refused rows").
 """
 
 from __future__ import annotations
@@ -441,15 +447,16 @@ def _newest_order(
 
 _HAD = (
     "SELECT DISTINCT unnest(refused) FROM hub.core_pull_order WHERE repo_id = %s AND number = %s AND head_sha = %s"
-    " AND kind = ANY(%s) AND refused IS NOT NULL AND (%s::uuid IS NULL OR session_id = %s::uuid)"
+    " AND kind = ANY(%s) AND refused IS NOT NULL AND (kind = 'start' OR delivered_at IS NOT NULL)"
+    " AND (%s::uuid IS NULL OR session_id = %s::uuid)"
 )
-"""The marks of the refused rows the notices and starts of the pull request's head (and session, when given) had, by the
-index `core_pull_order_head`."""
+"""The marks of the refused rows the handed notices and the starts of the pull request's head (and session, when given)
+had, by the index `core_pull_order_head`; a notice that was never handed told nobody."""
 
 
 def _untold(connection: Connection, pull: Pull, session: UUID | None = None) -> bool:
-    """Whether the head has a refused row that no notice or start of it (to `session`, when given) had (module
-    docstring, "Refused rows")."""
+    """Whether the head has a refused row that no handed notice and no start of it (to `session`, when given) had
+    (module docstring, "Refused rows")."""
     if not pull.refused:
         return False
     place = (pull.repo_id, pull.number, pull.head_sha, [NOTICE, START], session, session)
@@ -634,11 +641,11 @@ def supervised(connection: Connection, pull: Pull) -> bool:
 
 def _rule_5(connection: Connection, pull: Pull) -> Step | None:
     """Rule 5 while the switch `pull_supervision` is on (module docstring): `busy` while the supervision holds the
-    pull request's lock (it decides a task of this pull request now), `left` for a head it woke or escalated, else
-    None; the lock, once taken, is held until the caller's transaction ends."""
+    pull request's lock (it decides a task of this pull request now), `left` for a head it woke or escalated and the
+    guard ordered nothing for, else None; the lock, once taken, is held until the caller's transaction ends."""
     if not pull_lock(connection, pull.pull_id):
         return Step("busy")
-    if supervised(connection, pull):
+    if supervised(connection, pull) and _newest_order(connection, pull, (NOTICE, START)) is None:
         return Step("left", why="supervision")
     return None
 

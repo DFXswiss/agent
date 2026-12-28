@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["number", "integer"],
+    ["org_id", "uuid"],
+    ["offer", "jsonb"],
+    ["changed_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["wg_id", "number"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "what a person may do with a release, worked out outside the request (ADR-3726, KONZEPT E-101, migration",
+      "20261228164000_person_offers)"
+    ]
+  }
+}

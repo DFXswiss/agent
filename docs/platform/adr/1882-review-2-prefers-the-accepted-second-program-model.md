@@ -21,6 +21,7 @@ Amended on 2026-12-27 by the owner's order to treat both programs the same (sect
 Amended on 2026-12-27 by the owner's order to treat both kinds of subscription the same in every part (section "Built: one list and one shape"): one list, one shape and one set of routes by ID for both providers.
 Amended a second time on 2026-12-27 by the owner's order that both programs' subscriptions are treated the same (section "Built: the need of every login"): a person's login reports what it needs like an organization's and like one of the first program.
 Amended a third time on 2026-12-27 by the owner's order of equal rights (section "Amendment of 2026-12-27: one login for both programs"): every login command, option and flow of the first program exists for the second one, the automatic login and the own mailbox included.
+Amended on 2026-12-28 by the owner's decision that no subscription is a primary one (section "Built: every subscription of a person takes a use (2026-12-28)"): the owner chooses the use of every own subscription, and the record stored first loses its mark with that choice.
 Amended on 2026-12-28 by the same order (section "Amendment of 2026-12-28: one account, one record for both programs"): the check after a login and the marks of a second login of one account hold for both programs.
 Amended on 2026-12-27 (section "Amendment of 2026-12-27: Review 2 of a task of the second program"): such a task's reviewer runs the model it names and falls back to the base's model for the same reasons.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
@@ -800,7 +801,7 @@ Build it complete in one go: add, move, move back, list, delete for both program
    "Move to an organization" and "Move back to me" do what the command does.
    Amended 2026-12-27: the own list of that page holds the person's own login of the second program as well, and every row of both lists names its provider.
 5. **The plain login.**
-   The primary record is logged in without its ID as long as it holds no name and no note, because every device takes that login.
+   The primary record is logged in without its ID as long as it holds no name, no note and no mailbox, because every device takes that login.
    One that holds a mailbox, or does not open at the client, goes only to a device of `program_parallel`: an older runner stores the login without the mailbox.
    Every other record is logged in by its ID, which only a device with `model.program_records` takes; another one is refused with its reason before anybody signs in.
    Amended 2026-12-28: both clients add every new subscription of an organization by a new ID, also the first one without a name and a note, because their list can be out of date and a login without an ID would then replace a login that is stored.
@@ -945,6 +946,33 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
    `hub.session.bound_family` comes from the access kind, whose names are the same for every family, so it said the first program's family for each of them.
    A session bound to DFX access keeps `openrouter`.
    The column and the device state keep their two values: every decision that needs the family reads the combination.
+
+### Built: every subscription of a person takes a use (2026-12-28)
+
+Defect: the hub refused the use of exactly one record per person and program, the one stored first (`403 forbidden`), and the web and the agent tool offered none.
+Two people with one subscription each could therefore not lend it, while a second one of the same person could be lent.
+
+1. `PUT /v1/subscriptions/{id}` with `use` takes every subscription of a person, of both programs, the primary one too.
+   The record loses its mark in the same transaction (`agent_hub.subscriptions.routes._released`), and no other record gets it.
+   Only this write of the owner ends the mark, with a use the owner sealed in the record: the hub still cannot make a subscription serve anybody its owner did not choose.
+2. From then on it is a record like every other one: it serves the sessions its use releases it for, the owner's own ones there included, and is measured, limited and renewed by its ID.
+   These are the sessions of the organizations the use names, with the pool of an operator those of the organizations the pool serves, and those of an admin's private organization while [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) is switched on.
+   A session of the owner anywhere else no longer runs on it; the web says so before the owner chooses.
+   A repeat of the stored bytes seals no use, so it is `409 version_conflict` while the record has its mark.
+   The web saves a release only with at least one place chosen; to serve nobody is the choice "only measure".
+   The empty use ("only measure") serves nobody.
+3. The change itself loses nothing: the login stays in the record, the newest reading and the marks of a used-up quota that hold go with it (`agent_hub.subscriptions.store.carry`, `agent_hub.models.limits.carry`).
+   A block is not taken over, because every new version of a record ends one.
+4. A device writes a renewed login of a primary record without its ID, so the write is refused with `409 conflict` and reason `in_use` while a claim on the stored version is younger than 15 minutes (`agent_hub.credentials.claims.running`).
+   A renewal the device could not store for longer than that, or whose record was only sealed anew meanwhile, finds no primary record any more; the owner logs in again then.
+5. A write of the primary record without `use` stays `403 forbidden` there, and the endpoints without an ID (`/v1/me/credentials/{kind}`, a login without an ID) work as before.
+   After the change they find no record, and a login through them stores a new one.
+   The sync service of the agent tool is such a login: where it runs, it stores the local login of the first program as a new record for the own sessions.
+6. No runner changes: it reads `primary` false and handles the record like a further one it knows since [ADR-090](090-every-subscription-logged-in-centrally.md).
+   A web client or a tool from before offers no use for the record and keeps working; a new one at a hub from before gets `403 forbidden` and nothing changes.
+
+A renewal that arrives late and the login of the sync service do not find their record by its ID yet.
+Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
 
 ### Built: one list and one shape
 

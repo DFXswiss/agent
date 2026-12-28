@@ -364,7 +364,7 @@ class Stored(Kept):
             parity_store.INTENTS: [intent],
             parity_store.STATUSES: [(HEAD, _at(-600), "review1_missing")],
             parity_store.TASKS: [(task, ORG, OTHER if self.other_task else WG)],
-            parity_store.LINKS: [(7, _at(-6000), True, None)],
+            parity_store.LINKS: [(7, _at(-6000), REPO, None)],
             parity_store.JOBS: [turn],
         }
         silent = (

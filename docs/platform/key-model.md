@@ -1475,6 +1475,14 @@ bearing on keys).
 - Concept: [E-102](KONZEPT.md#e-102)
   - Bearing on the key model: The platform is never stricter than GitHub for merges and comparable actions: a rule on what the owner can have the platform do, not on keys.
     A person's own act ([ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) uses the GitHub account they connected, which only the central executor opens; the hub never holds its token.
+    The review of a release ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 7) uses the App record of the organization, which only the central executor opens for it, after it verified the person's passkey over the release text.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-103](KONZEPT.md#e-103)
+  - Bearing on the key model: The hub holds the assignments, the repository records, the requests and the rules of a repository in the clear, because it must enforce them ([ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md)).
+    For the cutover a person who holds the key of a workgroup publishes the sealed repository list of its newest settings event in the clear; the hub opens nothing.
+    The copy of a deploy target is sealed with the existing key of each released workgroup, never with the key of the organization.
     No new key, no new key holder.
   - Status: none
   - Section: –

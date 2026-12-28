@@ -9,8 +9,8 @@
 // place of the figure (`QuotaNote`), never a share and never that nothing runs. A quota that is used up is a line on
 // the ground of the axis and "0 %" in its row; a step without a word of GitHub is a gap, an identity without a live
 // window says so in words. Only for platform admins, whose right the hub's route asks for: nobody else sees it or asks
-// for it. Read with the page, when the period changes, every `REFRESH_MS` and when the hub's figures end; loading, a failure with "Reload" and the
-// empty state as the token use shows them.
+// for it. Read with the page, when the period changes, every `REFRESH_MS` and when the hub's figures end; loading, a
+// failure with "Reload" and the empty state as the token use shows them.
 import '../../core/i18n/lazy/monitoring';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -27,7 +27,7 @@ import {
   type QuotaSort,
 } from '../../core/platform/github-quota';
 import { requestErrorCode } from '../../core/requests/client';
-import { FREE_ROW, FreeShare, ShareBar } from '../calm/FreeShare';
+import { FREE_ROW, FreeShare, freeTone, ShareBar } from '../calm/FreeShare';
 import { Overview, OverviewList } from '../calm/Overview';
 import { TimeSentence } from '../calm/TimeSentence';
 import { Chart } from '../charts/Chart';
@@ -246,9 +246,9 @@ function Figures({ quota: { free, held, kept } }: { readonly quota: GitHubQuota 
   );
 }
 
-/** One identity: its name, its free share as a bar and a number, and the time until it is full again, the exact one on
- *  demand; without a live window that sentence instead of a number. On a phone the bar and the reset stand below the
- *  name and the number. */
+/** One identity: its name, its free share as a bar and a number (at 0 the bar is empty and the number red, as the large
+ *  one), and the time until it is full again, the exact one on demand; without a live window that sentence instead of a
+ *  number. On a phone the bar and the reset stand below the name and the number. */
 export function QuotaRow({ item }: RowProps<QuotaRowItem>) {
   const { t, percent } = useTexts();
   const { now } = item;
@@ -270,7 +270,7 @@ export function QuotaRow({ item }: RowProps<QuotaRowItem>) {
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_6rem_14rem]">
       {name}
       <strong
-        className="text-right font-bold tabular-nums text-gray-900 sm:order-1"
+        className={`text-right font-bold tabular-nums sm:order-1 ${freeTone(now.percent)}`}
         data-testid="subscriptions.github.row.free"
       >
         {t('subscriptions.github.now', { percent: percent(now.percent) })}

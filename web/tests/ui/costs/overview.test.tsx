@@ -66,7 +66,7 @@ describe('the overview of the costs', () => {
       "Before 12/08/2026, 00:00 the course is spread evenly over each session's lifetime.",
     ]);
     // Today by default, in the viewer's time zone
-    expect(paramsOf(targets()[0]!)).toEqual({ period: 'today', tz: localTimeZone() });
+    expect(paramsOf(targets()[0]!)).toEqual({ period: 'today', tz: localTimeZone(), limit: '3' });
     expect(targets()[0]!.startsWith(`/v1/orgs/${ORG}/costs?`)).toBe(true);
     expect(screen.getByTestId('costs.period.today')).toHaveAttribute('aria-checked', 'true');
     // the prototype's control holds the period alone; Hour or Day stands quietly in the course card's tools
@@ -445,7 +445,7 @@ describe('the overview of the costs', () => {
     // Month: the 30 days
     fireEvent.click(screen.getByTestId('costs.period.30d'));
     await waitFor(() => expect(targets()).toHaveLength(3));
-    expect(paramsOf(targets()[2]!)).toEqual({ period: '30d', tz: localTimeZone() });
+    expect(paramsOf(targets()[2]!)).toEqual({ period: '30d', tz: localTimeZone(), limit: '3' });
     expect(screen.queryByTestId('costs.bucket')).toBeNull();
     // back to the default: the address is clean again
     fireEvent.click(screen.getByTestId('costs.period.today'));

@@ -317,8 +317,9 @@ device_capacity_step: metrics | device_id:uuid step:number ts:time cpu_ratio:num
   mem_limit_bytes:number
 fleet_device_step: metrics | device_id:uuid step:number ts:time measurements:number figures:number
   cpu_use_sum:number memory_use_sum:number disk_use_milli_sum:number use_milli_sum:number cores:number
+  free_pct:number free_cpu_pct:number free_memory_pct:number free_disk_pct:number
 fleet_platform_step: metrics | step:number ts:time devices:number measured:number cores:number
-  use_core_milli:number core_seconds:number
+  use_core_milli:number core_seconds:number free_pct:number
 fleet_step_cursor: metrics | id:number computed_through:time backfill_before:time backfill_done:flag
   received_through:time redo_before:time
 fleet_work_mark: metrics | ts:time marks:number done:number
@@ -601,7 +602,7 @@ auto_merge_order: corepulls | id:uuid org_id:uuid wg_id:uuid person_id:uuid repo
 auto_merge_release: corepulls | wg_id:uuid org_id:uuid enabled:flag identity_id:uuid set_by:uuid set_at:time
 auto_merge_state: corepulls | wg_id:uuid epoch:number tag:code state:code reason:code head_key:code facts_key:code
   attempt:uuid refusals:number updated_at:time restarted:flag classed:flag dispatched:code method:code readied:code
-  told_key:code ordered:uuid reason_detail:clear head_sha:code class_reason:code handed:uuid
+  told_key:code ordered:uuid reason_detail:clear head_sha:code class_reason:code handed:uuid untold:clear
 automation_cursor: automations | id:number seq:number at:time paused:flag held_seq:number held_tries:number
 automation_offer: automations | id:uuid rule_id:uuid run_id:uuid org_id:uuid wg_id:uuid task_id:uuid offered_to:uuid
   created_at:time state:code answered_by:uuid answered_at:time
@@ -673,6 +674,7 @@ core_pull_ignore: corepulls | id:uuid org_id:uuid user_id:uuid core_pull_id:uuid
 core_pull_intent: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code kind:code key:code mode:code
   detail:clear recorded_at:time
 core_pull_intent_run: corepulls | id:uuid org_id:uuid key:code outcome:code ran_at:time
+core_pull_acts: corepulls | pull_id:uuid org_id:uuid state:code head_sha:code author_id:number acts:json changed_at:time
 core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
 core_pull_open_person: corepulls | snapshot_id:uuid org_id:uuid slot:time person_id:uuid wg_id:uuid open:number
   older_24h:number older_3d:number older_7d:number
@@ -722,7 +724,7 @@ deploy_entry: deploys | target_id:uuid seq:number id:uuid org_id:uuid wg_id:uuid
   fingerprint:code not_after:time deployed:code by_user:uuid entry:json@ciphertext received_at:time
 deploy_target: deploys | id:uuid org_id:uuid wg_id:uuid device_sig:clear device_kem:bytes reader_kem:bytes ask:uuids
   version:number epoch:number header_text:json ct:bytes@ciphertext sig:bytes created_by:uuid created_at:time
-  updated_by:uuid updated_at:time retired_by:uuid retired_at:time refused_at:time
+  updated_by:uuid updated_at:time retired_by:uuid retired_at:time refused_at:time ask_total:number
 device_decision: metrics | id:uuid device_id:uuid device_kind:code field:code value:clear updated_at:time
   updated_by:uuid
 device_decision_carry: metrics | device_id:uuid value:flag requested_at:time decided_at:time
@@ -1008,9 +1010,10 @@ release_review: deploys | release_id:uuid org_id:uuid wg_id:uuid request_id:uuid
 person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid account_id:number act:code repo:clear
   number:number base:clear head_sha:code method:code node_id:code run_id:number workflow:clear branch:clear
   passed_over:clear role:code role_read_at:time release_id:uuid created_at:time written_at:time outcome:code
-  outcome_at:time
+  outcome_at:time state:code
 github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time
-github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time
+github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time expired_at:time
+release_own: corepulls | wg_id:uuid number:number org_id:uuid offer:json changed_at:time
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number
 repo_change: overview | id:uuid org_id:uuid watch_id:uuid at:time kind:code tag:code item_id:uuid ref:code
   from_value:code to_value:code

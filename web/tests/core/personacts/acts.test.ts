@@ -14,10 +14,11 @@ import {
   ACTS,
   loadActs,
   loadRuns,
-  nameAccount,
+  nameAccountId,
   openConditions,
   type Order,
   orderAct,
+  readAccount,
   PERSON_ACT,
   ROLES,
   sealAct,
@@ -119,14 +120,14 @@ describe('an order', () => {
     const t = await taskWorld();
     const { device } = await withExecutor(t);
     t.client.on(`POST ${actsRoute(t)}`, () => ({ act: actRow(t.me.id, { passed_over: ['checks_red'] }) }));
-    const made = await orderAct(t.context, t.org, MERGE, ['checks_red'], NODE);
+    const made = await orderAct(t.context, t.org, MERGE, ['checks_red'], { node: NODE, account: 42 });
     expect(made).toMatchObject({ act: 'merge', state: 'waiting', passed_over: ['checks_red'] });
     expect(t.client.calls.map(({ method, target }) => `${method} ${target}`)).toEqual([
       `GET /v1/me/devices?purpose=person_act&org=${t.org}`,
       `POST ${actsRoute(t)}`,
     ]);
     const { request, ...body } = t.client.of(`POST ${actsRoute(t)}`)[0]!.body as { request: Envelope };
-    expect(body).toEqual({ ...MERGE, passed_over: ['checks_red'] });
+    expect(body).toEqual({ ...MERGE, passed_over: ['checks_red'], account_id: 42 });
     expect(request.header).toMatchObject({ kind: PERSON_ACT, device: device.id });
     const plain = await openRequest(device.identity.kem, request, t.me.identity.sigPublic());
     // the hub gets the act without its node ID, which only the sealed body names
@@ -261,21 +262,28 @@ describe('the account', () => {
   it('is named from the sealed record of the person, by its number alone', async () => {
     const t = await taskWorld();
     await connectAccount(t);
-    expect(await nameAccount(t.context)).toBe(42);
+    expect(await readAccount(t.context)).toEqual({ id: 42, login: 'octo-cat' });
+    expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(0);
+    await nameAccountId(t.context, 42);
     expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]);
     expect(JSON.stringify(t.client.calls)).not.toContain('gho_');
   });
 
-  it('is none without a connection, and an unreadable record names nothing', async () => {
+  it('is none of the person where an operator installed it', async () => {
     const t = await taskWorld();
-    expect(await nameAccount(t.context)).toBeNull();
+    await connectAccount(t, 'operator');
+    expect(await readAccount(t.context)).toBeNull();
+  });
+
+  it('is none without a connection, and an unreadable record is an error', async () => {
+    const t = await taskWorld();
+    expect(await readAccount(t.context)).toBeNull();
     t.client.on(ROUTE, () => {
       throw new HubError('unavailable', 503);
     });
-    await expect(nameAccount(t.context)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(readAccount(t.context)).rejects.toMatchObject({ code: 'unavailable' });
     t.client.on(ROUTE, () => 'junk');
-    await expect(nameAccount(t.context)).rejects.toBeDefined();
-    expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(0);
+    await expect(readAccount(t.context)).rejects.toBeDefined();
   });
 });
 

@@ -1,6 +1,7 @@
 # ADR-2925: Notes about a pull request stay on the platform
 
 Status: Accepted (2026-12-26), on the owner's order of 2026-12-26.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): a session writes and reads notes only on pull requests of repositories assigned to its workgroup (point 1), and the page shows them to the members who reach the repository and to admins, no longer to every member (point 7).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-72](../KONZEPT.md#e-72), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-91](../KONZEPT.md#e-91)
 - Deviates from DESIGN.md: no

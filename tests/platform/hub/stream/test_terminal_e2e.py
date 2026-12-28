@@ -12,7 +12,7 @@ A screenshot dragged into the window (ADR-544 section "Files into the window") g
 terminal and the filter of its keys, the hub's attachment routes and a follow-up of the connection's request to the
 device, and reaches the program in the pane as the path of a byte-identical file in the session's workspace.
 The time from a key to its echo is measured through this path and written to `terminal-latency.json` in the test's
-directory (printed as well).
+directory (printed as well); no test judges it (ADR-3753).
 
 Needs root (sshd and the forced command run as root, as in the guest VM), OpenSSH's `sshd`, `ssh`, `ssh-keygen` and
 tmux: it runs where the platform's Linux tests run as root, and is skipped elsewhere. Only the Lima shell between the
@@ -71,7 +71,6 @@ NEEDED = ("sshd", "ssh", "ssh-keygen", "tmux")
 REAL = sys.platform.startswith("linux") and os.geteuid() == 0 and all(shutil.which(name) for name in NEEDED)
 pytestmark = [
     pytest.mark.linux,
-    pytest.mark.timing,  # it asserts a bound on the time from a key to its echo (CONTRIBUTING: `timing`)
     pytest.mark.skipif(not REAL, reason="needs root, sshd, ssh, ssh-keygen and tmux"),
 ]
 
@@ -442,7 +441,7 @@ def test_the_window_is_a_real_tmux_attach_over_ssh(
     assert asyncio.run(refused()) == terminal.Joined("refused")
     assert not any(guest.run.iterdir())  # every connection's directory is gone, none was made
 
-    # the measured time from a key to its echo through the whole path
+    # the measured time from a key to its echo through the whole path: reported, judged by no test (ADR-3753)
     latencies = sorted(first.latencies)
     assert len(latencies) == 40
     report = {
@@ -456,7 +455,6 @@ def test_the_window_is_a_real_tmux_attach_over_ssh(
     out = os.environ.get("TERMINAL_LATENCY_OUT")
     if out:
         Path(out).write_text(json.dumps(report), encoding="utf-8")
-    assert report["median_ms"] < 1000
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 64

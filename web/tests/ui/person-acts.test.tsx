@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import de from '../../src/core/i18n/lazy/acts.de.json';
 import en from '../../src/core/i18n/lazy/acts.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
-import { ACT_FAILURES } from '../../src/core/personacts/acts';
+import { ACT_FAILURES, nameAccount } from '../../src/core/personacts/acts';
 import { EVERY_MS, PersonActs, WAITING_MS } from '../../src/ui/personacts/PersonActs';
 import { OWN } from '../../src/ui/personacts/words';
 import {
@@ -39,9 +39,11 @@ async function shown(
     unopened = false,
     locale = 'en' as 'en' | 'de',
     onPlaces = undefined as ((places: unknown) => void) | undefined,
+    account = 'device_flow' as string | null,
   } = {},
 ) {
   const t = await taskWorld();
+  if (account !== null) await connectAccount(t, account);
   const ids = [t.org, SECOND].slice(0, orgs);
   act(() =>
     t.store.update('me', (me) => ({
@@ -130,7 +132,7 @@ describe('the section', () => {
     expect(screen.getAllByTestId('acts')).toHaveLength(1);
     expect(places).not.toHaveBeenCalled();
     const click = async () => {
-      fireEvent.click(screen.getByTestId('acts.do.close'));
+      fireEvent.click(await screen.findByTestId('acts.do.close'));
       fireEvent.click(await screen.findByTestId('acts.dialog.cancel'));
     };
     wg = t.wg;
@@ -179,9 +181,41 @@ describe('the section', () => {
     expect(screen.queryByTestId('acts')).toBeNull();
   });
 
-  it('names the account to the hub once, and leads a person without one to the connection', async () => {
+  it("never shows the right of an operator's account as the person's own, and offers the connection", async () => {
+    // red on the old state: "Administrator" stood there, with acts that all ended as not connected
+    const t = await shown(actsPage(), { account: 'operator' });
+    await nameAccount(t.context);
+    expect(await screen.findByTestId('acts.connect')).toHaveAttribute('href', '/settings/connections');
+    expect(screen.getByTestId('acts.right')).toHaveTextContent('A release does not need one');
+    expect(screen.getByTestId('acts')).not.toHaveTextContent('Administrator');
+    expect(screen.queryByTestId('acts.offered')).toBeNull();
+    expect(screen.queryByTestId('acts.branch')).toBeNull();
+    expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(0);
+  });
+
+  it('says no right of an account it cannot tell to be of the person', async () => {
+    await shown(actsPage(), { unopened: true });
+    expect(await screen.findByTestId('acts.offered')).toBeVisible();
+    expect(screen.getByTestId('acts')).not.toHaveTextContent('Administrator');
+    expect(screen.queryByTestId('acts.connect')).toBeNull();
+  });
+
+  it('names the own account in place of another one the hub still knows', async () => {
+    // red on the old state: the other account's right stood there as the person's own until the hub had read the new one
+    const t = await shown(actsPage({ right: right({ account_id: 7 }) }));
+    expect(await screen.findByTestId('acts.right')).toHaveTextContent('in the background');
+    expect(screen.getByTestId('acts')).not.toHaveTextContent('Administrator');
+    expect(screen.queryByTestId('acts.offered')).toBeNull();
+    // nor the runs: an act with the other account's number is refused
+    expect(screen.queryByTestId('acts.branch')).toBeNull();
+    await waitFor(() =>
+      expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]),
+    );
+  });
+
+  it('leads a person without an account to the connection', async () => {
     const unknown = right({ account_id: null, role: null, read_at: null, reason: 'account_unknown' });
-    const t = await shown(actsPage({ right: unknown, acts: [] }));
+    const t = await shown(actsPage({ right: unknown, acts: [] }), { account: null });
     expect(await screen.findByTestId('acts.connect')).toHaveAttribute('href', '/settings/connections');
     expect(screen.getByTestId('acts.right')).toHaveTextContent('No GitHub account of yours is connected');
     expect(t.client.of('GET /v1/me/credentials/github')).toHaveLength(1);
@@ -244,6 +278,26 @@ describe('an act', () => {
     const settled = reads(t);
     await act(async () => vi.advanceTimersByTimeAsync(3 * WAITING_MS));
     expect(reads(t)).toBe(settled);
+  });
+
+  it('names the account that writes, and is refused when another one took its place', async () => {
+    const t = await shown(actsPage(), { unopened: true });
+    await withExecutor(t);
+    t.client.on(`POST ${actsRoute(t)}`, () => {
+      throw new HubError('conflict', 409, { reason: 'account_changed' });
+    });
+    fireEvent.click(await screen.findByTestId('acts.do.close'));
+    // the number alone while the person's own record is not open here, its login once it is
+    expect(screen.getByTestId('acts.account')).toHaveTextContent('The GitHub account 42 writes this.');
+    fireEvent.click(screen.getByTestId('acts.dialog.cancel'));
+    await connectAccount(t);
+    fireEvent.click(screen.getByTestId('acts.do.close'));
+    await waitFor(() =>
+      expect(screen.getByTestId('acts.account')).toHaveTextContent('The GitHub account octo-cat writes this.'),
+    );
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    expect(await screen.findByTestId('acts.dialog.error')).toHaveTextContent('Another GitHub account of yours');
+    expect(orders(t)[0]).toMatchObject({ act: 'close', account_id: 42 });
   });
 
   it('shows the present conditions when more is open, and asks again', async () => {

@@ -16,6 +16,7 @@ import {
   hardwareOf,
   hardwareTotals,
   hostValues,
+  LANDING_SORTS,
   NOT_MEASURED,
   NUMERIC_SORTS,
   shortLabel,
@@ -103,6 +104,9 @@ describe('what needs attention', () => {
     // the hub counts VMs set aside it did not list (a cut answer): the group still needs attention
     expect(groupNeedsAttention(groupsOf(fleet, second).at(-1)!)).toBe(true);
     expect(groupsOf(fleet, third).some(groupNeedsAttention)).toBe(false);
+    // the hub says that a VM of the group needs attention which the page did not read
+    const entry = groupsOf(fleet, third)[0]!;
+    expect(groupNeedsAttention({ ...entry, attention: true })).toBe(true);
   });
 
   it('a device only for its host: offline, not active, unreachable, low on capacity or its runner outdated', () => {
@@ -208,7 +212,7 @@ describe('the figures of the page', () => {
       // nor the devices low on capacity and the test VMs together (FLEET-SUMMARY-TOTALS): not known, never counted
       capacityLow: null,
       testVmsTotal: null,
-      // nor the devices that take new work (FLEET-FREE-CAPACITY)
+      // nor the devices usable by their state (FLEET-FREE-CAPACITY)
       usable: null,
     });
     // a hub that counts the devices per state: its counts as they came
@@ -226,7 +230,7 @@ describe('the figures of the page', () => {
       capacityLow: null,
       testVmsTotal: null,
     });
-    // the hub's devices that take new work, as it counts them
+    // the hub's devices usable by their state, as it counts them
     expect(totals({ usable: 4 }).usable).toBe(4);
     // an older hub counts no paused devices, no active work and no test VMs: not known, never zero
     expect(fleetCounts(parseFleet(EMPTY))).toEqual({
@@ -327,7 +331,10 @@ describe('the orders of the devices', () => {
   });
 
   it('names the columns of the rows, the further orders of the full list and those that hold a number', () => {
-    // the landing page's table: its columns only, no hardware, CPU, memory or disk column
+    // the landing page's table: its columns only, no hardware, CPU, memory or disk column, and not the name, which the
+    // hub cannot order by
+    expect(LANDING_SORTS).toEqual(['state', 'load', 'active', 'vms']);
+    // the rows of the full list, whose labels the client opened
     expect(DEVICE_SORTS).toEqual(['name', 'state', 'load', 'active', 'vms']);
     // the full list: those, then the orders it had before the one state, under their old address values
     expect(FULL_LIST_SORTS).toEqual([
@@ -343,11 +350,11 @@ describe('the orders of the devices', () => {
       'memory',
       'disk_use',
     ]);
-    // the most first; the free capacity (`load`) is ascending: the least free first
-    expect(NUMERIC_SORTS).toEqual(['active', 'vms', 'cores', 'ram', 'disk', 'cpu', 'memory', 'disk_use']);
+    // the most first; the free capacity and the free shares are ascending: the least free first
+    expect(NUMERIC_SORTS).toEqual(['active', 'vms', 'cores', 'ram', 'disk']);
   });
 
-  it('orders the full list by the hardware and by the use of CPU, memory and disk, a device without the value first', () => {
+  it('orders the full list by the hardware, a device without the value first', () => {
     const at = '2026-12-01T10:00:00.000Z';
     const base = deviceJson().capacity as Record<string, unknown>;
     const capacity = (cpus: number, memory?: number) => ({ ...base, cpus, memory_total_mib: memory });
@@ -357,18 +364,16 @@ describe('the orders of the devices', () => {
         deviceJson({
           name_hint: 'Mac Studio M10 Ultra',
           capacity: capacity(32, 262_144),
-          cpu_share: 0.5,
-          latest: sample(at, { mem_share: 0.3, disk_share: 0.9, disk_limit_bytes: 2000 * GIB }),
+          latest: sample(at, { disk_limit_bytes: 2000 * GIB }),
         }),
         deviceJson({
           device_id: OTHER,
           name_hint: 'MacBook Air M3',
           capacity: capacity(8, 16_384),
-          cpu_share: 0.9,
-          latest: sample(at, { mem_share: 0.8, disk_share: 0.2, disk_limit_bytes: 500 * GIB }),
+          latest: sample(at, { disk_limit_bytes: 500 * GIB }),
         }),
         // a name not of a Mac's form, no figures and no sample: before every other in each order of a value
-        deviceJson({ device_id: THIRD, name_hint: 'Linux box', capacity: capacity(0), cpu_share: null, latest: null }),
+        deviceJson({ device_id: THIRD, name_hint: 'Linux box', capacity: capacity(0), latest: null }),
       ],
     }).devices;
     const sorted = (column: (typeof FULL_LIST_SORTS)[number]) =>
@@ -383,9 +388,51 @@ describe('the orders of the devices', () => {
     expect(sorted('cores')).toEqual([THIRD, OTHER, DEVICE]);
     expect(sorted('ram')).toEqual([THIRD, OTHER, DEVICE]);
     expect(sorted('disk')).toEqual([THIRD, OTHER, DEVICE]);
-    expect(sorted('cpu')).toEqual([THIRD, DEVICE, OTHER]);
-    expect(sorted('memory')).toEqual([THIRD, DEVICE, OTHER]);
-    expect(sorted('disk_use')).toEqual([THIRD, OTHER, DEVICE]);
+  });
+
+  it('orders the full list by what the hub says is free of CPU, memory and disk, a device without a figure last', () => {
+    const at = '2026-12-01T10:00:00.000Z';
+    const FOURTH = '01930014-0000-7000-8000-000000000017';
+    const listed = (shares: boolean) =>
+      parseFleet({
+        ...EMPTY,
+        devices: [
+          // its sample carries the shares of the use
+          deviceJson({
+            cpu_share: 0.1,
+            latest: sample(at, { mem_share: 0.6, disk_share: 0.2 }),
+            free_shares: shares ? { cpu: 0.9, memory: 0.4, disk: 0.8 } : undefined,
+          }),
+          // a sample without CPU: the free share comes from the load measurement, and it is the scarcest of all
+          deviceJson({
+            device_id: OTHER,
+            cpu_share: null,
+            latest: sample(at, { mem_share: 0.2, disk_share: 0.9 }),
+            free_shares: shares ? { cpu: 0.01, memory: 0.8, disk: 0.1 } : undefined,
+          }),
+          // no figure at all
+          deviceJson({
+            device_id: THIRD,
+            cpu_share: null,
+            latest: null,
+            free_shares: shares ? { cpu: null, memory: null, disk: null } : undefined,
+          }),
+          // nothing free is a figure, before every other
+          deviceJson({
+            device_id: FOURTH,
+            cpu_share: 0.5,
+            latest: sample(at, { mem_share: 1, disk_share: 0.5 }),
+            free_shares: shares ? { cpu: 0.5, memory: 0, disk: 0.5 } : undefined,
+          }),
+        ],
+      }).devices;
+    const sorted = (column: (typeof FULL_LIST_SORTS)[number], shares = true) =>
+      [...listed(shares)].sort(deviceOrder(column, () => '', 'en')).map((device) => device.device_id);
+    expect(sorted('cpu')).toEqual([OTHER, FOURTH, DEVICE, THIRD]);
+    expect(sorted('memory')).toEqual([FOURTH, DEVICE, OTHER, THIRD]);
+    expect(sorted('disk_use')).toEqual([OTHER, FOURTH, DEVICE, THIRD]);
+    // an older hub sends no free share: its order stays, nothing is worked out from the use
+    expect(sorted('cpu', false)).toEqual([DEVICE, OTHER, THIRD, FOURTH]);
   });
 
   it('orders a device without a model or a figure before every other, in both directions of the comparison', () => {
@@ -489,6 +536,35 @@ describe('the name of a device', () => {
       null,
       { base: 'Rack B', source: 'label', number: null },
     ]);
+  });
+
+  it('takes the number the hub gives a name it knows, and numbers the labels itself', () => {
+    // a page that read two of many devices: the hub's numbers tell them apart from the ones it did not read
+    const devices = listed([
+      { name_hint: 'Mac mini M4', name_number: 12 },
+      { name_hint: 'Mac mini M4', name_number: 11 },
+      { name_hint: 'Mac mini M4', name_number: 10 },
+      { host_name: 'runner-07', name_number: null },
+    ]);
+    const shown = deviceNames(devices, new Map([[THIRD, 'Rack A']]));
+    expect([...shown.values()].map((name) => [name.source, name.number])).toEqual([
+      ['hint', 12],
+      ['hint', 11],
+      ['label', null],
+      ['host', null],
+    ]);
+  });
+
+  it('gives a device whose label is its hardware name the number of the hub, whatever the order of the page', () => {
+    const devices = listed([
+      { name_hint: 'Mac mini M4', name_number: 1 },
+      { name_hint: 'Mac mini M4', name_number: 2 },
+    ]);
+    const labels = new Map([[devices[1]!.device_id, 'mac mini m4']]);
+    for (const order of [devices, [...devices].reverse()]) {
+      const shown = deviceNames(order, labels);
+      expect(devices.map((device) => shown.get(device.device_id)!.number)).toEqual([1, 2]);
+    }
   });
 
   it('keeps the numbers of the devices when a newer one of the same name is enrolled', () => {

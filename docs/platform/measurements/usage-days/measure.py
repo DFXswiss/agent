@@ -106,7 +106,9 @@ def client(port: int) -> None:
                 if order is None:
                     break
                 time.sleep(pauses[min(turn, len(pauses) - 1)])
-                target = f"{path}&order={order['id']}"
+                # a route that leaves an order only when asked names `order=new` in its first request (`USAGE`)
+                fetched = f"order={order['id']}"
+                target = path.replace("order=new", fetched) if "order=new" in path else f"{path}&{fetched}"
             took = (time.perf_counter() - begun) * 1000
             answers[number].append((path, answer.status if order is None else 0, body, took, asked))
         connection.close()
@@ -198,12 +200,16 @@ MARK = "hub.usage_day_fill"
 MIGRATION = Path(usagedays.__file__).parents[1] / "db" / "migrations" / "20261226115432_usage_day.sql"
 ROUTES = {"workspace": test_usage_days_timing.ORG_ROUTE, "caller": test_usage_days_timing.ME_ROUTE}
 SUMMARY = "summary"
+USAGE = "usage"
+"""`GET /v1/me/subscriptions/usage` with `period=range` and `order` (SUB-USAGE-ORDER), only in `orders_apart`."""
 OWNERS = {
     "workspace": (ROUTES["workspace"], "task org.usage.hours"),
     "caller": (ROUTES["caller"], "task me.subscriptions.usage.hours"),
     SUMMARY: ("GET /v1/me/subscriptions/summary", "task me.subscriptions.summary"),
 }
 """The owners of the statements of a route: its requests and its orders (`agent_hub.subscriptions.orders.Scope`)."""
+APART = {**OWNERS, USAGE: ("GET /v1/me/subscriptions/usage", "task me.subscriptions.usage")}
+"""The routes of `orders_apart` with their owners."""
 PAUSES = (0.1, 0.15, 0.25, 0.4, 0.5)
 """The clients' pauses before they ask for the figures again (`agent_platform.subsummary.ORDER_PAUSES`)."""
 SHORT = (0.01,)
@@ -298,6 +304,7 @@ class Bench:
             SUMMARY: "/v1/me/subscriptions/summary",
             "workspace": f"/v1/orgs/{self.meter.desk.org}/usage/hours",
             "caller": "/v1/me/subscriptions/usage/hours",
+            USAGE: "/v1/me/subscriptions/usage",
         }
         self.kept: dict[str, str] = {}
         self.lacking = 0
@@ -361,7 +368,7 @@ class Bench:
         while True:
             snapshot = figures.snapshot()
             taken = {f"{kept.method} {kept.route}": kept.count for kept in snapshot.routes}
-            counts = {route: taken.get(OWNERS[route][0], 0) for route in asked}
+            counts = {route: taken.get(APART[route][0], 0) for route in asked}
             if counts == asked and not snapshot.failures:
                 return snapshot
             if snapshot.failures or time.monotonic() > until:
@@ -461,11 +468,20 @@ def push(bench: Bench, number: int, at: Any, *, far: bool = False) -> tuple[Any,
     return slot_of(at), session, bench.meter.desk.org, writer, "pool", "far" if far else "model", 1, 10, 10, 10, 10, 0
 
 
+FILL_PASSES = 20
+"""How often `fill` runs the first pass at most: one ends after `jobs.DAY_START_SECONDS`, and a disk whose every flush
+is late (`FLUSH_MS` of the test VM) needs several for the whole past."""
+
+
 def fill(bench: Bench) -> None:
-    """The job's first pass, by its own function: nothing runs beside it, as before the hub serves."""
+    """The job's first pass, by its own function: nothing runs beside it, as before the hub serves; again until the past
+    is summed, at most `FILL_PASSES` times, so the measurement after it reads no hours the job still sums."""
     timing.TIMINGS = figures = timing.Timings()
-    begun = time.perf_counter()
-    steps = jobs.start_usage_days(bench.live.app.state.hub)
+    begun, steps = time.perf_counter(), 0
+    for _pass in range(FILL_PASSES):
+        steps += jobs.start_usage_days(bench.live.app.state.hub)
+        if all(done for _source, done, _at in bench.marks()):
+            break
     took = time.perf_counter() - begun
     slowest = max(figures.snapshot().statements, key=lambda kept: kept.largest)
     say(
@@ -769,52 +785,61 @@ RANGES = {
 
 
 class Made:
-    """When each order of this process was placed, taken by the thread and made (`agent_hub.subscriptions.orders`)."""
+    """When each order of this process was left, and when the thread began and ended its work
+    (`agent_hub.subscriptions.orders`), each by the order's own ID."""
 
     def __init__(self) -> None:
         from agent_hub.subscriptions import orders
 
-        self.placed: list[float] = []
-        self.taken: list[tuple[float, float]] = []
+        self.left: dict[str, float] = {}
+        """When each order was left: the start of the `place` that made it, not of one that shared it."""
+        self.taken: list[tuple[str, float, float]] = []
         place, make = orders.place, orders._make
 
         def placed(*args: Any, **kwargs: Any) -> Any:
-            self.placed.append(time.perf_counter())
-            return place(*args, **kwargs)
+            asked = time.perf_counter()
+            order = place(*args, **kwargs)
+            self.left.setdefault(order.id, asked)
+            return order
 
         def made(order: Any, work: Any) -> None:
             begun = time.perf_counter()
             make(order, work)
-            self.taken.append((begun, time.perf_counter()))
+            self.taken.append((order.id, begun, time.perf_counter()))
 
         orders.place, orders._make = placed, made
 
     def clear(self) -> None:
-        self.placed.clear()
+        self.left.clear()
         self.taken.clear()
 
     def figures(self) -> tuple[float, float]:
-        """From the first order placed since `clear` until the thread took the last one, and the longest work (ms)."""
-        if not self.placed or not self.taken:
+        """The longest wait of one order since `clear`, from its being left to the start of its own work, and the
+        longest work (ms). Earlier orders and the clients' pauses before an order was left do not count in its wait; an
+        order left before `clear` counts in neither."""
+        own = [(begun - self.left[name], ended - begun) for name, begun, ended in self.taken if name in self.left]
+        if not own:
             return 0.0, 0.0
-        waited = max(begun for begun, _ended in self.taken) - min(self.placed)
-        return waited * 1000, max(ended - begun for begun, ended in self.taken) * 1000
+        return max(waited for waited, _work in own) * 1000, max(work for _waited, work in own) * 1000
 
 
 def orders_apart(bench: Bench) -> None:
     """PR-3672: per route and range the slowest single first request (it leaves the order and names no figure) and the
     slowest single fetch with `order`, apart, each with the slowest statement of its requests, and the slowest statement
-    of the orders' work, with one reader and with ten at once. Then how long the last order waited for the thread from
-    the first request on, how long the thread made the longest one, and how long a reader waited until it had the
-    figures, from its first request on."""
+    of the orders' work, with one reader and with ten at once. Then the longest time of one order from its being left
+    to the start of its work by the thread (`Made.figures`), how long the thread made the longest one, and how long a
+    reader waited until it had the figures, from its first request on."""
     made = Made()
     limits.PER_MINUTE["session"] = 10_000_000
     say("| route | range | readers | first request ms / its statement ms | fetch ms / its statement ms |")
-    say("|  | slowest statement of the work ms | last wait for the thread / longest work ms | ms until the figures |")
+    say("|  | slowest statement of the work ms | longest wait of one order / longest work ms | ms until the figures |")
 
     def target(route: str, span: str, reader: int) -> str:
         since = format_time(bench.clock() - RANGES[span] + timedelta(seconds=reader))
         until = format_time(bench.clock())
+        if route == USAGE:  # the chosen span of the page "Usage", which names `order=new` (SUB-USAGE-ORDER)
+            asked = {"period": "range", "since": since, "until": until, "order": "new"}
+            return f"{bench.paths[route]}?{urlencode(asked)}"
         if route == SUMMARY:
             # the steps of the course as the page asks for them, at most `history.MAX_POINTS`
             bucket = history.SAMPLE_SECONDS
@@ -832,7 +857,9 @@ def orders_apart(bench: Bench) -> None:
 
     command = [sys.executable, "-I", str(Path(__file__).resolve()), "client", str(bench.live.port)]
     flushing: dict[str, tuple[int, float]] = {}
-    for route, (owner, work_owner) in OWNERS.items():
+    # `APART`: the routes to measure, separated by commas (default all), e.g. only `usage` at a code without the others
+    chosen = [name for name in (os.environ.get("APART") or ",".join(APART)).split(",") if name]
+    for route, (owner, work_owner) in ((name, APART[name]) for name in chosen):
         for span in RANGES:
             for count in (1, 10):
                 readers = [[target(route, span, reader)] for reader in range(count)]
@@ -935,7 +962,8 @@ def load(bench: Bench) -> None:
     compute. Per route from the hub's lines: the requests and those over 100 ms, the slowest with its time in the
     database, and of the requests over 30 ms the longest waits for a connection and for a worker thread and the longest
     rest (the request's own work in the interpreter and its waits for the loop and the interpreter); then the longest
-    lag of the loop, the longest work of the orders' thread and how long the last order waited for it."""
+    lag of the loop, the longest work of the orders' thread and the longest time of one order from its being left to the
+    start of its work (`Made.figures`)."""
     made = Made()
     limits.PER_MINUTE["session"] = 10_000_000
     log = logging.getLogger(timing.LOGGER)
@@ -1024,8 +1052,8 @@ def load(bench: Bench) -> None:
                 waited, longest = made.figures()
                 say(
                     f"| {pages} | {busy} | loop lag longest / over 10 ms / probes | {max(lag.waits):.1f}"
-                    f" / {sum(1 for wait in lag.waits if wait > 10)} / {len(lag.waits)} | orders' thread: last wait"
-                    f" {waited:.0f} ms, longest work {longest:.0f} ms |"
+                    f" / {sum(1 for wait in lag.waits if wait > 10)} / {len(lag.waits)} | orders' thread: longest"
+                    f" wait of one order {waited:.0f} ms, longest work {longest:.0f} ms |"
                 )
     finally:
         timing.configure(slow_seconds=timing.DEFAULT_SLOW_SECONDS)

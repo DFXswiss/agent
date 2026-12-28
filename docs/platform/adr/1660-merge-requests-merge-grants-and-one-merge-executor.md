@@ -15,6 +15,7 @@ Where this decision says a link "keeps the device's way" or "the device gets the
 Amended by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21, the owner's decision): a platform session asks for the merge of its own task's pull request through its operation `github.merge` (`requests.for_task`), as its task owner under that person's grant.
 The routes of section 2 stay refused to an agent acting as a session (`mode_needs_instruction`), as grants, managers and the freeze do.
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may merge through their own GitHub account past these conditions ([amendment](#amendment-2026-12-28-a-persons-own-act-beside-the-merge-request)).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): a merge grant names person, repository and base without the workgroup, the merge constraints are rules of the repository instead of a published copy per workgroup, and the executor also checks that the session's workgroup or the asking person may write to the repository (amendment at the end).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -249,7 +250,7 @@ It amends section 5; every other section stays as it is.
   - `separate_duties_unread` when `separate_duties` is on (below);
   - `facts_unread` when checks or approvals are asked for and the hub's kept facts are not fresh for exactly the pinned head, or its checks did not read in the build;
   - `checks_not_green` when `checks_green` and the state of every check run and status of exactly the head (`hub.core_check`, the device's rule, the hub's own status left out) is not `success`, also for a head without any check;
-  - `approvals_missing` when fewer approving GitHub reviews of exactly the head than `github_approvals` are kept (the hub counts only approvers who may write the repository and no App).
+  - `approvals_missing` when fewer approving GitHub reviews of exactly the head than `github_approvals` are kept (the hub counts only approvers who may write the repository and no App; for the release of DFXswiss/agent alone also the App's review a person's passkey approval ordered, [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7).
 - `separate_duties` asks that no identity that made, pushed or rebased a commit of the head merges it.
   Since the owner's decision on one App (section 7) the hub merges as the same App of DFX Agent that also authors and pushes the agents' commits, and the hub keeps no record of who made or pushed the commits of a head, so it cannot show that the rule holds.
   It fails closed: a workgroup with `separate_duties` on is refused (`separate_duties_unread`), and its finished links wait `constraints_unjudged` for a person's merge (WP-29a).
@@ -291,3 +292,26 @@ A merge request of the hub, whoever asked for it, keeps every condition of this 
 - The act is audited as `pr.person_act`.
 - A release of DFXswiss/agent into `main` goes with its approval ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
   Its merge request names the act (`person_act`), this executor never claims it, and the job `personacts.settle` ends it by the hub's own facts.
+
+## Amendment of 2026-12-28 (ADR-3765)
+
+[ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) assigns repositories to workgroups and moves the rules of a repository out of the workgroup.
+Nothing of it is built yet; until its packages are deployed, the sections above describe the built state.
+
+- **Grants** (section 1): a merge grant names person, repository and base; the workgroup only says where it came from.
+  It has effect only while the person may write to the repository (see the executor below).
+  Who sets and revokes one stays as decided on 2026-12-18.
+  Every open grant is kept; two of the same person, repository and base become one with the later end, and admins see each whose effect gets wider.
+- **Constraints** (amendment of 2026-12-19): the merge criteria, separate duties and protected branches are rules of the repository, which an admin of the organization sets and the hub holds in the clear.
+  The publication by a member, its binding to the sealed settings event and the dispute decide nothing from the cutover (package RA-05) on and are removed afterwards, because there is no sealed original any more.
+  What each criterion checks and how it refuses stays as it is.
+- **The executor** (section 4) also makes the write decision for the repository when it takes a request and again right before the write.
+  A request of a session is judged for the workgroup of its task.
+  A request a person makes, whichever link it was opened from, needs one workgroup, not archived, that holds the repository's assignment and in which that same person has write access.
+  Reading there is not enough, also not together with write access in another workgroup.
+  An admin of the organization passes by role, so an admin's own merge needs no assignment.
+  A person's own act ([ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md)), also the merge request of a release that names one, needs only that the person reaches the repository, no write access.
+- **Carried over**: today's values stay.
+  Where several workgroups with a repository differ, the strictest value holds, and admins see each difference before the cutover.
+  The verdict profile has no stricter value, so an admin chooses it.
+  Because this executor refuses every merge while passed verdicts are asked for or separate duties are on, an admin also chooses where the strict value would stop the merges of another workgroup.

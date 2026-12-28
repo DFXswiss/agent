@@ -95,6 +95,18 @@
                   "type": "null"
                 }
               ]
+            },
+            "account_id": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [

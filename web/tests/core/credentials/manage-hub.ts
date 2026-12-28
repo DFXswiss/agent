@@ -22,6 +22,7 @@ import type { Actor } from '../log/world';
 import { TS } from '../log/world';
 import { account, SUMMARY, unchecked, variant } from '../subscriptions/answer';
 import { type AddressedWrite, checkAddresses } from './address-rule';
+import { firstOf } from './first-rows';
 import { orgWorld, refuseOneList } from './org-hub';
 import { body, type Row } from './sub-hub';
 
@@ -145,8 +146,11 @@ export async function manageWorld(options: ManageOptions = {}) {
     if (method === 'PUT' && hub.failPut.length === 0 && (known?.version ?? 0) !== sent.expected_version)
       throw new HubError('version_conflict', 409);
     const found = handle(method, id, sent);
-    if (method === 'PUT' && known !== undefined)
-      hub.rows.set(id, { ...hub.rows.get(id)!, primary: known.primary, owner: ownerOf(known) });
+    // the owner's use ends the mark of a person's primary record
+    if (method === 'PUT' && known !== undefined) {
+      const primary = known.primary && (sent.use === undefined || ownerOf(known) !== me);
+      hub.rows.set(id, { ...hub.rows.get(id)!, primary, owner: ownerOf(known) });
+    }
     return found;
   };
 
@@ -177,6 +181,8 @@ export async function manageWorld(options: ManageOptions = {}) {
     [...hub.rows.entries()].filter(([, row]) => ownerOf(row) === owner).sort(([a], [b]) => (a < b ? 1 : -1));
   const of = (owner: string, program: boolean) =>
     [...hub.rows.entries()].filter(([, row]) => ownerOf(row) === owner && isProgram(row) === program);
+  /** The records of `owner` no list names yet. */
+  const hidden = (owner: string) => all(owner).flatMap(([id]) => (unlisted.has(id) ? [id] : []));
   const listed = (rows: [string, Row][]) => rows.filter(([id]) => !unlisted.has(id));
   const entries = (owner: string, known: unknown[]) => [
     ...known,
@@ -201,13 +207,19 @@ export async function manageWorld(options: ManageOptions = {}) {
       addresses: entries(t.org, stored.org),
     };
     if (!older)
-      return {
-        ...common,
-        subscriptions: listed(all(t.org)).map(([id, row]) => oneRow(id, row)),
-        kas: null,
-        // also of the ones no list names yet
-        records: sealedOf(all(t.org)),
-      };
+      return firstOf(
+        {
+          ...common,
+          subscriptions: listed(all(t.org)).map(([id, row]) => oneRow(id, row)),
+          kas: null,
+          // also of the ones no list names yet
+          records: sealedOf(all(t.org)),
+          ...(target.includes('limit=') && { primary_held: of(t.org, true).some(([, row]) => row.primary) }),
+        },
+        target,
+        'subscriptions_total',
+        hidden(t.org),
+      );
     refuseOneList(target);
     return {
       ...common,
@@ -220,7 +232,13 @@ export async function manageWorld(options: ManageOptions = {}) {
   });
   t.client.on('GET /v1/me/subscriptions', (_body, target) => {
     const own_addresses = entries(me, stored.own);
-    if (!older) return { subscriptions: listed(all(me)).map(([id, row]) => oneRow(id, row)), own_addresses };
+    if (!older)
+      return firstOf(
+        { subscriptions: listed(all(me)).map(([id, row]) => oneRow(id, row)), own_addresses },
+        target,
+        'total',
+        hidden(me),
+      );
     refuseOneList(target);
     return { subscriptions: listed(of(me, false)).map(([id, row]) => meta(id, row)), own_addresses };
   });

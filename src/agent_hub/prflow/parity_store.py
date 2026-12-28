@@ -28,7 +28,7 @@ own. The target is the repository's row; the detail names the repository (a priv
 - `counted`: the cases of a kind, result and cause; of an unexplained one also how many of them have no row of their own
   (`unlisted`);
 - `difference`: one unexplained case with its number, head, kind, cause and time, at most `LISTED`, of which every kind
-  and cause has a fair share (`_listed`);
+  and cause has a fair share (`_listed`); of a write that was lost also the code it ended with (`outcome`);
 - `unread`: a pull request that was not judged, at most `LISTED`;
 - `failed`, a transaction of its own with the audit result `failed`: the comparison of the day ended with an error,
   named by its class; once until the repository has another row, however often it fails. It is no result of the day;
@@ -66,7 +66,7 @@ ACTION = "pr.parity"
 BEGUN = "begun"
 COMPARED = "compared"
 FAILED = "failed"
-RULES = 2
+RULES = 3
 """The number of the rules a day is compared by, higher with every change that can change a result: a day of the last
 `BACK` days with a lower number, or none, is compared again."""
 INTERVAL_SECONDS = 900.0
@@ -192,7 +192,7 @@ STOPS = (
 )
 """When the task was closed, by the key of its transitions, and when its mode was switched off, by the index above."""
 LINKS = (
-    "SELECT ct.number, min(ct.at), bool_or(ct.repo_id = %s), (SELECT min(ot.at) FROM hub.core_pull_task ot"
+    "SELECT ct.number, min(ct.at), ct.repo_id, (SELECT min(ot.at) FROM hub.core_pull_task ot"
     "   WHERE ot.repo_id = ct.repo_id AND ot.number = ct.number AND ot.task_id <> ct.task_id"
     "   AND (ot.role = 'created' OR ot.source = 'title') AND EXISTS (SELECT 1 FROM hub.task_mode om"
     f"   WHERE om.task_id = ot.task_id AND om.mode = '{coordinator.MODE}'))"
@@ -201,19 +201,22 @@ LINKS = (
     + " GROUP BY ct.repo_id, ct.number, ct.task_id ORDER BY min(ct.at) LIMIT %s"
 )
 """The pull requests of the task by the links the coordinator drives one by (`coordinator.store._TASK_LINK`), by the
-index `core_pull_task_task`: each with the time of its first link, whether it is of the repository, and the first such
-link of another task that ever had the mode, by the index `core_pull_task_pull`. Until then the task drove it alone;
-from then on `coordinator.store.SOLE` chose one of them by what no row keeps (the responsible task, the mode, a
-hand-back, a closed task as they were then), so nobody takes today's answer for that time."""
+index `core_pull_task_task`: each with the time of its first link, its repository, and the first such link of another
+task that ever had the mode, by the index `core_pull_task_pull`. Until then the task drove it alone; from
+then on `coordinator.store.SOLE` chose one of them by what no row keeps (the responsible task, the mode, a hand-back, a
+closed task as they were then), so nobody takes today's answer for that time."""
 HOLDERS = (
-    "SELECT p.number, p.head_sha FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = ANY(%s::integer[])"
-    " AND p.head_sha = ANY(%s::text[]) UNION SELECT c.number, v.sha FROM hub.core_pull_change c"
-    " CROSS JOIN LATERAL (VALUES (c.from_value), (c.to_value)) v (sha) WHERE c.repo_id = %s"
+    "SELECT p.number, p.head_sha, NULL::timestamptz, true FROM hub.core_pull p WHERE p.repo_id = %s"
+    " AND p.number = ANY(%s::integer[]) AND p.head_sha = ANY(%s::text[])"
+    " UNION SELECT c.number, v.sha, c.at, v.came FROM hub.core_pull_change c"
+    " CROSS JOIN LATERAL (VALUES (c.from_value, false), (c.to_value, true)) v (sha, came) WHERE c.repo_id = %s"
     " AND c.number = ANY(%s::integer[]) AND c.kind = 'head' AND v.sha = ANY(%s::text[]) LIMIT %s"
 )
-"""Which of the other pull requests of the task had one of the heads, now or by a kept change of theirs, by the key of
-the repository and number and the index `core_pull_change_head`: a row of the coordinator without a number names a head
-alone, and only one of those that had it can be meant (`parity_waits._owner`)."""
+"""Which of the pull requests of the task had one of the heads, now (without a time) or by a kept change of theirs to it
+(true) or away from it (false) at its time, by the key of the repository and number and the index
+`core_pull_change_head`: a row of the coordinator without a number names a head alone, and only one of those that had it
+then can be meant (`parity_waits._owner`). Asked for each repository in which the task has one, since no row names the
+repository."""
 FIXES = (
     "SELECT f.head_sha, f.ordered_at FROM hub.pr_fix f WHERE f.pull_id = %s AND f.text IS NOT NULL"
     " ORDER BY f.ordered_at LIMIT %s"
@@ -442,18 +445,12 @@ def _driven(
     `led`: when the hub led the task's workgroup.
     The rows are read page by page back to `since`, and at most `BEFORE_PAGES` further for the one that stood then;
     before its link to the task there is none."""
-    repo_id, number = pull
-    links = _all(connection, LINKS, (repo_id, task))
-    linked = min((link[1] for link in links if link[0] == number and link[2]), default=None)
+    links = _all(connection, LINKS, (task,))
+    linked = min((link[1] for link in links if (link[2], link[0]) == pull), default=None)
     if linked is None:
         return parity_waits.Drive()
     newest = [(int(link[0]), link[1], link[3]) for link in links]
-    beside: dict[str, set[int]] = {}
-    others = sorted({int(link[0]) for link in links if link[2]} - {number})
-    for start in range(0, len(others), PLACES):
-        of = (repo_id, others[start : start + PLACES], sorted(heads))
-        for other, sha in _all(connection, HOLDERS, (*of, *of)):
-            beside.setdefault(str(sha), set()).add(int(other))
+    beside, times = _beside(connection, pull, links, heads) if len(links) > 1 else ({}, {})
     begin = max(since, linked) - parity_waits.PASS
     stops = [parity_waits.Row(row[0], parity_waits.OFF) for row in connection.execute(STOPS, (task, ROWS, task))]
     rows: list[Any] = []
@@ -471,9 +468,35 @@ def _driven(
             kept += [stop for stop in stops if whole or stop.at >= page[-1][1]]
             kept.sort(key=lambda row: row.at)
             whole = whole or linked >= since
-            drive = parity_waits.Drive.of(kept, number, heads, newest, whole=whole, led=led, beside=beside)
+            drive = parity_waits.Drive.of(
+                kept, pull[1], heads, newest, whole=whole, led=led, beside=beside, times=times
+            )
             ends = whole or drive.at(begin) is not None or before > BEFORE_PAGES
     return drive
+
+
+def _beside(
+    connection: Any, pull: tuple[UUID, int], links: Iterable[Sequence[Any]], heads: Iterable[str]
+) -> tuple[dict[str, set[int]], dict[tuple[str, int | None], list[parity_waits.Time]]]:
+    """The other pull requests of the task that had each of the `heads` of `pull`, and when each did, it itself under
+    None (`parity_waits.Drive.of`)."""
+    beside: dict[str, set[int]] = {}
+    times: dict[tuple[str, int | None], list[parity_waits.Time]] = {}
+    numbers: dict[UUID, list[int]] = {}
+    for number, _, repo, _ in links:
+        numbers.setdefault(repo, []).append(int(number))
+    for repo, every in numbers.items():
+        for start in range(0, len(every), PLACES):
+            of = (repo, sorted(every)[start : start + PLACES], sorted(heads))
+            moves: dict[tuple[int, str], list[tuple[datetime | None, bool]]] = {}
+            for number, sha, at, came in _all(connection, HOLDERS, (*of, *of)):
+                moves.setdefault((int(number), str(sha)), []).append((at, bool(came)))
+            for (number, sha), kept in moves.items():
+                own = (repo, number) == pull
+                times.setdefault((sha, None if own else number), []).extend(parity_waits.times_at(kept))
+                if not own:
+                    beside.setdefault(sha, set()).add(number)
+    return beside, times
 
 
 def read(
@@ -681,6 +704,8 @@ def rows_of(
             "kind": case.kind,
             "cause": case.cause,
             "happened_at": format_time(case.at),
+            # a code by the CHECK of `hub.core_pull_intent_run.outcome`, never a text
+            **({} if case.outcome is None else {"outcome": case.outcome}),
         }
         for number, case in listed
     ]

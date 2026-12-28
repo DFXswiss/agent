@@ -7,7 +7,7 @@ import { setLog } from '../../../src/core/store/slices/orgs';
 import { dropEvents, type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { setPage } from '../../../src/core/store/slices/pages';
 import { pagesKey } from '../../../src/core/tasks/pages';
-import { listLoading, orgScope, taskList, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { listLoading, taskList, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { EMPTY_DIRECTORY, selectDirectory, selectOwner, selectTitle } from '../../../src/core/tasks/directory';
 import {
   listTarget,
@@ -18,6 +18,7 @@ import {
   TITLE_PAGES,
   titleList,
   titles,
+  titleUnread,
 } from '../../../src/core/tasks/list';
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
 import { pullEvents, pullOnce, pullPages } from '../../../src/core/tasks/pull';
@@ -67,23 +68,6 @@ describe('loadTasks', () => {
     expect(t.client.calls).toHaveLength(2);
     expect(await loadTasks(t.context, t.wg, null)).toHaveLength(1);
     expect(taskList(t.store.getState().tasks, t.wg, null).ids).toEqual(['b']);
-  });
-
-  it('reads the first tasks of a whole organization in one read, which takes no order', async () => {
-    const t = await taskWorld();
-    const scope = orgScope(t.org);
-    t.client.on(`GET /v1/orgs/${t.org}/tasks`, () => ({
-      ...page([taskRow(t, { task_id: 'b', wg_id: 'other' }), taskRow(t, { task_id: 'a' })], 'c1'),
-      total: 12,
-    }));
-    await loadTasks(t.context, scope, 'mine=1', false, false, 10);
-    expect(t.client.calls.map((call) => call.target)).toEqual([`/v1/orgs/${t.org}/tasks?mine=1&limit=10`]);
-    expect(taskList(t.store.getState().tasks, scope, 'mine=1')).toMatchObject({
-      ids: ['b', 'a'],
-      nextBefore: 'c1',
-      status: 'ready',
-    });
-    expect(taskList(t.store.getState().tasks, t.wg, 'mine=1').status).toBe('idle');
   });
 
   it('asks for no more rows than a landing page shows, also when it reads them again', async () => {
@@ -574,6 +558,25 @@ describe('directory and titles', () => {
     expect(read).toEqual([eventsTarget(t.wg, { kinds: ['task.meta'] }, { before: NEWEST }, PAGE_MAX)]);
     // one pass to find the workgroups and one per page read - asking per row was 1500 passes (over two million checks)
     expect(checks).toBeLessThanOrEqual(2 * rows.length);
+  });
+
+  it('names the workgroup whose titles could not be read, and no other', async () => {
+    const t = await taskWorld();
+    const rows = [taskRow(t, { task_id: 't1' }), taskRow(t, { task_id: 't2', wg_id: 'other' })] as TaskRow[];
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    t.client.on('GET /v1/scopes/other/events', () => ({ events: [], next_before: null, head: 1 }));
+    expect([...(await titles(t.context, rows))]).toEqual([[t.wg, 'unavailable']]);
+    const unread = () => rows.map((row) => titleUnread(t.store.getState(), row));
+    // the title of the first may still come; the pages of the other workgroup are read to their end without one
+    expect(unread()).toEqual([true, false]);
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      putEvents(t.store, t.wg, [entry(t.wg, 1, { kind: 'task.meta', task: 't1' }, { title: 'One' })]);
+      return { events: [], next_before: 1, head: 1 };
+    });
+    expect((await titles(t.context, rows)).size).toBe(0);
+    expect(unread()).toEqual([false, false]);
   });
 
   it('reads an evicted title again: the event store raises where the title pages go on', async () => {

@@ -9,6 +9,9 @@ real routes.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -17,6 +20,8 @@ from uuid import UUID, uuid4
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
+from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.workplace import jobs, routes, store
 from agent_hub.workplace.store import (
@@ -30,7 +35,7 @@ from agent_hub.workplace.store import (
     TARGET_OFFLINE,
     TARGET_OUTDATED,
 )
-from tests.platform.hub.capacity.test_moves import Moves
+from tests.platform.hub.capacity.test_moves import Moves, _examined
 from tests.platform.hub.capacity.test_placements_held import held, later
 from tests.platform.hub.capacity.test_work_start_placed import (
     CANCEL,
@@ -46,6 +51,7 @@ from tests.platform.hub.capacity.test_work_start_placed import (
     switches,
 )
 from tests.platform.hub.capacity.test_work_start_placed_switched_off import OFF, ON, _context, _placed, _running
+from tests.platform.hub.capacity.test_work_start_placed_timing import _first_rows, _waiting
 from tests.platform.hub.orgs.support import Actor
 
 __all__ = ["scene", "switches"]
@@ -53,6 +59,8 @@ __all__ = ["scene", "switches"]
 DAY = timedelta(hours=24)
 LEASE_S = int(ATTEMPT_LEASE.total_seconds())
 WITHIN_S = int(RESUME_WITHIN.total_seconds())
+ANSWERED_S = 20
+"""Ends a test whose request waits for a lock the test holds: no bound of the request's time."""
 
 
 def attempt(scene: Moves, placement: str) -> str | None:
@@ -269,6 +277,71 @@ def test_a_disk_on_an_old_runner_is_resumed_after_the_update(scene: Moves, versi
     assert orders(scene) == [(placement, "stopped", until)]
     runs(scene, scene.room, 141)
     assert act(scene, "resume", placement) == ("placed", until, None)
+
+
+def resuming(scene: Moves, state: str) -> tuple[str, str, str]:
+    """`stopped`, whose resume is `placed` or `accepted`."""
+    session, placement, until = stopped(scene)
+    online(scene, 60)
+    assert act(scene, "resume", placement)[0] == "placed"
+    if state == "accepted":
+        assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    return session, placement, until
+
+
+@pytest.mark.parametrize("version", [140, None])
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+def test_a_resume_on_a_device_that_is_rolled_back_is_stopped_again(
+    scene: Moves, state: str, version: int | None
+) -> None:
+    """The target falls below the version before it receives the resume, or after it accepted it: its list names the
+    placement `stopped` at once, the source's next poll says so with the reason, and the disk keeps its first time.
+    After the update the same disk is resumed."""
+    session, placement, until = resuming(scene, state)
+    runs(scene, scene.room, version)
+    assert orders(scene) == [(placement, "stopped", until)]
+    assert polled(scene, session) == ("stopped", TARGET_OUTDATED)
+    assert row(scene, placement, "state, reason, ended_at") == ("stopped", TARGET_OUTDATED, None)
+    assert orders(scene) == [(placement, "stopped", until)]
+    assert act(scene, "resume", placement) == ("stopped", until, TARGET_OUTDATED)
+    runs(scene, scene.room, 141)
+    assert act(scene, "resume", placement) == ("placed", until, None)
+    assert orders(scene) == [(placement, "placed", until)]
+
+
+@pytest.mark.parametrize("version", [140, None])
+@pytest.mark.parametrize("event", ["accepted", "refused", "alive", "started", "stopped", "ending"])
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+def test_a_late_report_of_a_resume_on_a_device_that_is_rolled_back_starts_nothing(
+    scene: Moves, state: str, event: str, version: int | None
+) -> None:
+    """The target received the resume at 141 and falls below the version before its report, also of a VM that booted:
+    the answer is `stopped` with the first time, so it stops that VM and keeps the disk."""
+    session, placement, until = resuming(scene, state)
+    runs(scene, scene.room, version)
+    for _ in range(2):  # the answer may be lost
+        assert report(scene, scene.room, placement, event, "no_room").json() == kept(until)
+        assert placements(scene, session) == [(scene.room.id, "stopped", TARGET_OUTDATED)]
+    assert orders(scene) == [(placement, "stopped", until)]
+
+
+def test_a_disk_a_rolled_back_device_lost_during_the_resume_ends_the_placement(scene: Moves) -> None:
+    session, placement, _until = resuming(scene, "accepted")
+    runs(scene, scene.room, 140)
+    assert report(scene, scene.room, placement, "ended", "volume_lost").json() == {"state": "ended"}
+    assert placements(scene, session) == [(scene.room.id, "ended", "volume_lost")]
+
+
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+def test_a_device_updated_again_before_anyone_asked_goes_on_with_the_resume(scene: Moves, state: str) -> None:
+    session, placement, until = resuming(scene, state)
+    runs(scene, scene.room, 140)
+    assert orders(scene) == [(placement, "stopped", until)]
+    runs(scene, scene.room, 141)
+    assert orders(scene) == [(placement, state, until)]
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    assert polled(scene, session) == ("running", None)
 
 
 @pytest.mark.parametrize("why", ["old runner", "unknown version", "work.placed withdrawn"])
@@ -570,6 +643,59 @@ def test_a_stop_of_a_resume_keeps_the_first_time(scene: Moves) -> None:
     assert polled(scene, session) == ("stopped", None)
 
 
+def test_no_stop_resume_or_report_waits_for_the_lock_of_the_placements_or_the_audit(scene: Moves) -> None:
+    """A stop, a resume, their repeats, the stop of a resume, the same while the target's runner is outdated and the
+    target's reports of them are answered while another transaction holds the global audit lock and the placement lock
+    (`occupancy.lock`), each as the first call of its write log key: that row is stored to wait for its place. Each
+    answer is read before the locks are given back, so a call that waited for either would not answer (`ANSWERED_S`)."""
+    hub = scene.desk.hub
+    _session, placement = _running(scene)
+
+    def answered[T](ask: Callable[[], T]) -> T:
+        _first_rows(hub.app.state.hub.read_log)
+        with ThreadPoolExecutor(max_workers=1) as asks, hub.pool.connection() as holder, holder.transaction():
+            occupancy.lock(holder)
+            stored = _waiting(hub)
+            answer = asks.submit(ask).result(timeout=ANSWERED_S)
+            assert _waiting(hub) == stored + 1
+        return answer
+
+    def acted(action: str) -> tuple[str, str | None, str | None]:
+        return answered(lambda: act(scene, action, placement))
+
+    def told(event: str) -> Any:
+        return answered(lambda: report(scene, scene.room, placement, event, "restart")).json()
+
+    def outdated_resume() -> None:
+        runs(scene, scene.room, KEPT_DISK_VERSION)
+        assert act(scene, "resume", placement)[0] == "placed"
+        runs(scene, scene.room, KEPT_DISK_VERSION - 1)
+
+    def runs_again() -> None:
+        assert act(scene, "resume", placement)[0] == "placed"
+        for event, state in (("accepted", "accepted"), ("started", "running")):
+            assert report(scene, scene.room, placement, event).json() == {"state": state}
+
+    until = format_time(scene.now() + DAY)
+    assert acted("stop") == ("stopped", until, None)
+    assert acted("stop") == ("stopped", until, None)
+    assert acted("resume") == ("placed", until, None)
+    assert acted("resume") == ("placed", until, None)
+    assert acted("stop") == ("stopped", until, None)
+    runs(scene, scene.room, KEPT_DISK_VERSION - 1)
+    assert acted("resume") == ("stopped", until, TARGET_OUTDATED)
+    outdated_resume()
+    assert acted("stop")[0] == "stopped"
+    outdated_resume()
+    assert told("accepted") == kept(until)
+    assert row(scene, placement, "state, reason") == ("stopped", TARGET_OUTDATED)
+    runs(scene, scene.room, KEPT_DISK_VERSION)
+    runs_again()
+    assert told("stopped") == kept(until)
+    runs_again()
+    assert told("ending") == {"state": "ended"}
+
+
 def test_a_vm_lost_before_its_stop_is_lost(scene: Moves) -> None:
     _session, placement = _running(scene)
     later(scene, LEASE_S + 1)
@@ -659,6 +785,52 @@ def test_the_job_works_in_bounded_steps_and_skips_a_held_ticket(scene: Moves, mo
     assert [placements(scene, session)[0][1] for session in sessions] == ["stopped", "cancelled", "stopped"]
     monkeypatch.setattr(jobs, "PASS_STEPS", 5)
     assert jobs.kept(_context(scene, ON)) == 2
+
+
+@pytest.mark.parametrize("resumed", [False, True], ids=["ended", "stopped-again"])
+def test_a_pass_of_the_job_takes_every_kept_disk_and_ends_with_the_step_that_finds_none(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, resumed: bool
+) -> None:
+    """One transaction per step of `STEP` tickets and one more that finds nothing left, whether the kept disks end or
+    their resumes are stopped again."""
+    found = [stopped(scene)[:2] for _ in range(3)]
+    if resumed:
+        for _session, placement in found:
+            assert act(scene, "resume", placement)[0] == "placed"
+        later(scene, 2 * LEASE_S)
+    else:
+        later(scene, DAY.total_seconds())
+    steps: list[Any] = []
+
+    @contextmanager
+    def counted(pool: Any) -> Iterator[Any]:
+        steps.append(pool)
+        with transaction(pool) as opened:
+            yield opened
+
+    monkeypatch.setattr(jobs, "transaction", counted)
+    monkeypatch.setattr(jobs, "STEP", 1)
+    assert jobs.kept(_context(scene, ON)) == len(found)
+    assert len(steps) == len(found) + 1
+    states = [placements(scene, session)[0][1] for session, _placement in found]
+    assert states == ["stopped" if resumed else "cancelled"] * len(found)
+
+
+def test_the_job_reads_only_the_live_placements_and_their_tickets(scene: Moves) -> None:
+    """`jobs.KEPT` reads `hub.work_placement` by a partial index of the live placements and `hub.work_start` by its
+    primary key: of an estate's history of ended placements it examines no row (`_examined`)."""
+    for _ in range(2):
+        _session, gone, _until = stopped(scene)
+        assert report(scene, scene.room, gone, "ended", "volume_lost").json() == {"state": "ended"}
+    _running(scene)
+    stopped(scene)
+    values = jobs.kept_values(scene.now() + DAY)
+    indexes, examined = _examined(scene, jobs.KEPT, values, "work_placement")
+    assert indexes
+    assert indexes <= {"work_placement_live", "work_placement_target"}
+    assert examined == 2  # the running and the stopped one, not the two ended ones
+    tickets, _rows = _examined(scene, jobs.KEPT, values, "work_start")
+    assert tickets == {"work_start_pkey"}
 
 
 @pytest.mark.parametrize("why", [*GONE, EXPIRED, SWITCHED_OFF])

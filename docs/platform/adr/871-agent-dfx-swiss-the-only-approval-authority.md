@@ -12,7 +12,8 @@ Amended on 2026-12-19 by the owner's rule that DEV and STG never reach a real DF
 Amended on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): the required check `agent/approval` is withdrawn for the `develop` rulesets of every repository of section 2.
 No instruction applies a required status check to a `develop` branch, and a person can always merge into `develop` by hand; `staging` and `main` stay as decided.
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md), for section 2: the platform changes no ruleset, and a person whom GitHub lets pass a required check, `agent/approval` included, does so on the platform as well.
-The person's own GitHub account writes that merge or that approving review; the App still submits no approving review and passes no rule.
+The person's own GitHub account writes that merge or that approving review; the App passes no rule.
+It submits an approving review in one case only: for a release a person approved with their passkey, in that person's name ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7, amended on 2026-12-28).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -145,6 +146,7 @@ Public reports of projects that tried it (for example a merge bot that refuses t
 write`) agree that an App's approval counts only when its installation holds `contents: write`, and that GitHub then
 counts it exactly like any other account with write access - nothing distinguishes it, and nothing stops any other
 account with write access from approving as well.
+Since 2026-12-28 the App gives the review of a release a person approved with their passkey ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7), so the first such release is this test on DFXswiss/agent.
 A real test with the DFX App is part of the roll-out (section 8,
 step 1); it could not be run from the session that wrote this record, which holds no App key.
 
@@ -203,6 +205,7 @@ is a **required check from one App**:
   required check;
 - one exception since 2026-12-24 (the owner's decision, [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7): the person who clicks the release button gives an approving review with that click.
   It is submitted only after that person's verified passkey approval of a release of DFXswiss/agent, through their own GitHub account and for exactly the released commit; only the central executor submits it, never a runner device (ADR-1821 section 7); an agent, a session, an App and the hub still submit none;
+  amended on 2026-12-28 by the owner's order (the same section 7): this one review is written by the App `dfx-agent` in the name of the person who approved, so that person needs no GitHub account; without a person's verified passkey over exactly that release no App submits any;
 - the review requirements stay as they are (`required_approving_review_count` unchanged): a person's approval keeps
   its meaning, and where a ruleset asks for one, a merge needs both the person's approval and `agent/approval`;
 - one bypass actor in those rulesets, the organization's admin role in "pull requests only" mode: what the gate leaves
@@ -221,7 +224,7 @@ is a **required check from one App**:
   actor merges into it, and the workgroup keeps `main` as a protected branch, so `github.merge` refuses it as well.
   Amended on 2026-12-24 for the release of DFXswiss/agent by [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 12: an admin of the organization on the platform may release with named checks that did not pass, only where GitHub itself does not require them.
   A required check, `agent/approval` among them where a ruleset of `main` requires it, is never excepted on the platform; merging past it stays with a bypass actor on GitHub's page.
-  Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): that person merges past it on the platform as well, through their own GitHub account with the role `admin`, and GitHub records the bypass as before.
+  Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): that person merges past it on the platform as well, through their own GitHub account where GitHub lets that account pass it, and GitHub records the bypass as before.
 
 **Ruleset changes** (Settings → Rules → Rulesets of each repository, the owner's admin account; read on 2026-12-09
 from the public rulesets pages; the API repository's rulesets were not readable and get the same change on its

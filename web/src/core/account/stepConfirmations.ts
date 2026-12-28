@@ -4,6 +4,8 @@
 // person confirmed exactly that request here with a fresh passkey assertion. Only the Agent API is read and written:
 // `GET /v1/me/step-confirmations`, `POST .../{id}/confirm {assertion}` (the proof of `freshAssertion`, as before a
 // further passkey) and `POST .../{id}/decline {}`. The agent tool's twin is `agent_platform/security.py`.
+import type { SignedClient } from '../net/signedFetch';
+import { type ListPage, pageTotal, readHubPage } from '../org/pages';
 import { isRecord } from '../registry';
 import type { Credentials } from './ceremony';
 import { freshAssertion } from './proof';
@@ -125,9 +127,19 @@ export function parseConfirmations(answer: unknown): StepConfirmation[] {
   return found;
 }
 
-/** `GET /v1/me/step-confirmations`. */
-export async function loadConfirmations(request: SignedRequest): Promise<StepConfirmation[]> {
-  return parseConfirmations(await request('GET', PATH));
+/** One page of `GET /v1/me/step-confirmations`, newest first, with the hub's number of the open ones. */
+export async function loadConfirmations(
+  client: Pick<SignedClient, 'request'>,
+  before: string | null,
+  limit: number,
+): Promise<ListPage<StepConfirmation>> {
+  const page = await readHubPage(client, PATH, 'confirmations', before, limit);
+  return {
+    rows: parseConfirmations(page.body),
+    nextBefore: page.nextBefore,
+    truncated: page.truncated,
+    ...pageTotal(page.body),
+  };
 }
 
 /** `POST /v1/me/step-confirmations/{id}/confirm` with a fresh passkey assertion (a cancelled gesture rejects with

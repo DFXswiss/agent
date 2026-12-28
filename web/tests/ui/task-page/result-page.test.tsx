@@ -168,6 +168,27 @@ describe('the full list an operation answered with', () => {
     expect(screen.queryByTestId('operation.entry')).toBeNull();
   });
 
+  it('shows nothing of events signed for another task than the hub says, and says why', async () => {
+    const result = { issues: [issue(1)], next_page: null };
+    const { t, answered, show, read } = await world('github.list_issues', result);
+    t.client.on(READ, read);
+    putOperations(t.store, [read().operation]);
+    answered(OTHER);
+    show();
+    expect(await screen.findByTestId('task.result.page.failed')).toHaveAttribute('data-code', 'header_invalid');
+    expect(screen.queryByTestId('operation.entry')).toBeNull();
+    expect(screen.queryByTestId('task.result.page.empty')).toBeNull();
+  });
+
+  it('says that an answer does not verify instead of that there is no list', async () => {
+    const { t, answered, show, read } = await world('github.list_issues', 'no result');
+    t.client.on(READ, read);
+    answered();
+    show();
+    expect(await screen.findByTestId('task.result.page.failed')).toHaveAttribute('data-code', 'params_invalid');
+    expect(screen.queryByTestId('task.result.page.empty')).toBeNull();
+  });
+
   it('says a failed read with Read again, then that the operation answered with no list', async () => {
     const { t, show, read } = await world('github.push', {});
     let fail = true;
