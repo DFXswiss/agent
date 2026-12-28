@@ -5,7 +5,15 @@
 import { useState } from 'react';
 import { mergeErrorReason } from '../../core/merges/api';
 import { isReleaseBase } from '../../core/merges/model';
-import { type Method, METHODS, openConditions, orderAct, type Order, type PersonAct } from '../../core/personacts/acts';
+import {
+  allowedMethods,
+  type Method,
+  METHODS,
+  openConditions,
+  orderAct,
+  type Order,
+  type PersonAct,
+} from '../../core/personacts/acts';
 import { requestErrorCode } from '../../core/requests/client';
 import { useI18n } from '../i18n';
 import { ActionDialog, FIELD, LABEL } from '../screens/members/ActionDialog';
@@ -27,6 +35,11 @@ export interface Asked {
   readonly conditions: readonly string[];
   /** What the act is about, in words (the pull request with its head, a run, a branch). */
   readonly target: string;
+  /** The pull request's node ID as the page showed it (`acts.ts`). */
+  readonly node?: string | null;
+  /** The merge methods GitHub allows and the one the hub proposes, where the hub knows them. */
+  readonly methods?: readonly Method[] | null;
+  readonly method?: Method | null;
 }
 
 export function ActDialog({
@@ -46,17 +59,26 @@ export function ActDialog({
   const { order, target } = asked;
   const [conditions, setConditions] = useState(asked.conditions);
   const [refused, setRefused] = useState('');
-  const [method, setMethod] = useState<Method>(order.act === 'merge' && isReleaseBase(order.base) ? 'merge' : 'squash');
+  const usual = order.act === 'merge' && isReleaseBase(order.base) ? 'merge' : 'squash';
+  const [methods, setMethods] = useState(asked.methods ?? METHODS);
+  const [method, setMethod] = useState<Method>(asked.method ?? usual);
   const [made, setMade] = useState<PersonAct | null>(null);
   const run = async () => {
     try {
-      setMade(await orderAct(app.tasks, org, order.act === 'merge' ? { ...order, method } : order, conditions));
+      const wanted = order.act === 'merge' ? { ...order, method } : order;
+      setMade(await orderAct(app.tasks, org, wanted, conditions, asked.node));
     } catch (caught) {
       const open = openConditions(caught);
+      const allowed = allowedMethods(caught);
       const code = requestErrorCode(caught);
       const reason = code === 'no_device' ? code : mergeErrorReason(caught);
       setRefused(reason === null ? error(code).title : refusalText(t, reason));
       if (open !== null) setConditions(open);
+      if (allowed !== null) {
+        setRefused(t('acts.refused.method', { methods: allowed.map((item) => t(`acts.method.${item}`)).join(', ') }));
+        setMethods(allowed);
+        setMethod(allowed[0]!);
+      }
       throw caught;
     }
   };
@@ -84,7 +106,7 @@ export function ActDialog({
             onChange={(event) => setMethod(event.target.value as Method)}
             data-testid="acts.dialog.method"
           >
-            {METHODS.map((item) => (
+            {methods.map((item) => (
               <option key={item} value={item}>
                 {t(`acts.method.${item}`)}
               </option>

@@ -27,7 +27,7 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   open condition, the person confirms exactly it with their passkey, and the central executor writes it with their
   GitHub account. For a repository the hub does not keep `pr merge` and `pr ready` do so by themselves; for every other
   one only with `--own-account`, which a refused answer of `pr merge` names (`own_way`). `--method` is the merge method
-  of such a merge. Never with `--all`, and never into a release base.
+  of such a merge, without it the one the hub proposes. Never with `--all`, and never into a release base.
 - **What the hub checks.** At the current head, right before its single write: not a draft, the base is the
   integration branch, Review 1 and Review 2 of exactly the head without defects, the required checks green, no
   conflict, no protected path, the repository's and the workgroup's merge rules (ADR-1660 sections 4 and 5, ADR-1658).
@@ -537,7 +537,7 @@ def pr_merge(
     org = None if own else _org_of(hub, orgs, repo)
     row = None if org is None else hub.row(org, repo, number)
     if org is None:
-        given = _own(account, ref, "merge", orgs=orgs, method=method or METHODS[0], wait=seconds)
+        given = _own(account, ref, "merge", orgs=orgs, method=method, wait=seconds)
         if given is not None:
             return given
     if org is None or row is None:
@@ -718,7 +718,7 @@ def register(tree: Tree) -> None:
         "--wait", type=int, help=f"seconds to wait for the hub's merge, 0-{WAIT_MAX} (default {WAIT_DEFAULT})"
     )
     sub.add_argument("--own-account", action="store_true", help=OWN_HELP)
-    sub.add_argument("--method", choices=METHODS, help="the merge method of the person's own merge (default squash)")
+    sub.add_argument("--method", choices=METHODS, help="the method of the person's own merge (default: the hub's)")
     ready = tree.command(
         group,
         "ready",

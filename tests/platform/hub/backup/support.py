@@ -1283,9 +1283,11 @@ class Estate:
                 # a pull request the writer named in a repository the hub does not keep, every column filled, and one
                 # that waits for its first read (migration 20261228164500_person_acts_any_repository)
                 "INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at, read_at, outcome, account_id,"
-                " role, state, draft, base, head, head_sha, node_id, conflict, word, author_id) VALUES"
+                " role, state, draft, base, head, head_sha, node_id, conflict, word, author_id, waiting, stale, frozen,"
+                " methods, method, acts) VALUES"
                 " (%s, %s, 'dfxswiss/example', 172, %s, %s, 'read', 101, 'admin', 'open', true, 'develop',"
-                " 'feature/example', repeat('c', 40), 'PR_kwDOAAAAAA', false, 'draft', 101)",
+                " 'feature/example', repeat('c', 40), 'PR_kwDOAAAAAA', false, 'draft', 101, false, false, false,"
+                " ARRAY['squash'], 'squash', '[]')",
                 (writer.id, org, now, now),
             ),
             (
@@ -1301,7 +1303,8 @@ class Estate:
                 (new_id(), new_id(), org, writer.id, now, now),
             ),
             (
-                "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at) VALUES (%s, 101, %s, %s)",
+                "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proven_account)"
+                " VALUES (%s, 101, %s, %s, 101)",
                 (writer.id, now, now),
             ),
             (

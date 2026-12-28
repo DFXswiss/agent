@@ -11555,7 +11555,7 @@
       "response": "api/org-person-pulls-post.response.json",
       "read_resource": null,
       "streaming": false,
-      "owner": "ADR-3726"
+      "owner": "ADR-3819"
     },
     {
       "method": "PUT",
@@ -11592,6 +11592,45 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-3726"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/person-acts/{act}",
+      "name": "org-person-act",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "act": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-person-act.request.json",
+      "response": "api/org-person-act.response.json",
+      "read_resource": "org.person_acts",
+      "streaming": false,
+      "owner": "ADR-3819"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/requests/{id}/github-account",
+      "name": "device-request-github-account",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_addressed"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-request-github-account.request.json",
+      "response": "api/device-request-github-account.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-3819"
     }
   ]
 }

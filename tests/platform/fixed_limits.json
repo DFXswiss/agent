@@ -3619,7 +3619,7 @@
    "type(error).__name__[:64]": "size"
   },
   "src/agent_hub/personacts/store.py": {
-   "_FIELDS[:20]": "answer"
+   "_FIELDS[:21]": "answer"
   }
  },
  "sql": {
@@ -5177,6 +5177,7 @@
    "/$defs/device_task_mode/properties/turns/anyOf/0/properties/quiet_operations/maxItems": "answer",
    "/$defs/run_model/properties/max_tokens/maximum": "integer",
    "/$defs/run_model/properties/models/maxItems": "answer",
+   "/$defs/error/properties/detail/properties/allowed_methods/maxItems": "answer",
    "/$defs/error/properties/detail/properties/open_conditions/maxItems": "answer"
   },
   "contracts/credentials/claude_subscription.json": {
@@ -6970,6 +6971,9 @@
    "/properties/act/anyOf/0/properties/number/anyOf/0/maximum": "integer",
    "/properties/act/anyOf/0/properties/run_id/anyOf/0/maximum": "integer"
   },
+  "contracts/api/device-request-github-account.request.json": {
+   "/properties/account_id/maximum": "integer"
+  },
   "contracts/api/me-github-account-put.request.json": {
    "/properties/account_id/maximum": "integer"
   },
@@ -6979,6 +6983,7 @@
    "/properties/run_id/anyOf/0/maximum": "integer"
   },
   "contracts/api/org-person-acts.response.json": {
+   "/properties/outside/anyOf/0/properties/methods/anyOf/0/maxItems": "answer",
    "/properties/acts/items/properties/conditions/maxItems": "answer",
    "/properties/acts/maxItems": "page",
    "/properties/newest/maxItems": "page",

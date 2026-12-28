@@ -22,7 +22,7 @@
     "columns": [
       "the person's step confirmations (ADR-1750 gap G1, migration 20261219174500_step_confirmation)",
       "act and envelope: the act of the person on GitHub an agent asks for, and the request the person's browser sealed",
-      "for it (ADR-3726, migration 20261228164500_person_acts_any_repository)"
+      "for it (ADR-3819, migration 20261228164500_person_acts_any_repository)"
     ],
     "writer": [
       "decided and used, never deleted (E-66, migration 20261219174500_step_confirmation)"

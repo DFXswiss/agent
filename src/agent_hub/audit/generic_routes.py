@@ -40,9 +40,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   `community.*` rows; the
   laptop bridge's long poll (`POST /v1/me/host/poll`, ADR-904 stage S4a), which marks the bridge seen about every 20
   seconds while it runs - a request it takes writes its own `host.use` row; and the number of the caller's own GitHub
-  account (`PUT /v1/me/github-account`, ADR-3726), kept in `hub.github_account` with every change in
+  account (`PUT /v1/me/github-account`, ADR-3726) and the one GitHub named for it to the central executor
+  (`POST /v1/device/requests/{id}/github-account`, ADR-3819), kept in `hub.github_account` with every change in
   `hub.row_history`; and the pull request a person asks the hub to read for an act of their own
-  (`POST /v1/orgs/{org}/person-pulls`, ADR-3726), kept with what was read in `hub.person_pull` in the same way, whose
+  (`POST /v1/orgs/{org}/person-pulls`, ADR-3819), kept with what was read in `hub.person_pull` in the same way, whose
   later `GET` and act write their own rows;
 * it is anonymous UI health telemetry: `POST /v1/telemetry/ui` adds to daily counters that name nobody (ADR-086
   section 5); a row of its own would add nothing but a trace of the sender;
@@ -141,6 +142,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/requests/{id}/picture"),
         ("POST", "/v1/device/requests/{id}/release-review"),
         ("POST", "/v1/device/requests/{id}/person-act"),
+        ("POST", "/v1/device/requests/{id}/github-account"),
         ("PUT", "/v1/me/github-account"),
         ("POST", "/v1/orgs/{org}/person-pulls"),
         ("POST", "/v1/telemetry/ui"),

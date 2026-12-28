@@ -131,8 +131,9 @@ with their passkey, no operation of a task, so no task owner and no workgroup de
 person)` opens that person's own `github` body for the one review of `github.release_review`, whose request the
 person's own identity signed; the release to a workgroup, which lets the agents of a task act with the connection,
 plays no part. The acts of a person on GitHub (`github.person_act`, ADR-3726), signed by that person's own identity the
-same way, open it too. Only an account of the person's own opens: never the App form (`app_form`), never the operator's
-account or a copy of its token (`shared`).
+same way, open it too, and so does the question whose account it is (`github.account_check`, ADR-3819). Only an account
+of the person's own opens: never the App form (`app_form`), never the operator's account or a copy of its token
+(`shared`).
 """
 
 from __future__ import annotations

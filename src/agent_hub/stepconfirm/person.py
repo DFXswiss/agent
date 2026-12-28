@@ -161,9 +161,7 @@ def confirm(
         row = _open_row(connection, user, ident, now)
         if envelope is not None:
             _read_anew(connection, user, row, now)
-        return _decide(
-            connection, user, row, outcome="confirmed", proven_by=proven_by, now=now, envelope=envelope
-        )
+        return _decide(connection, user, row, outcome="confirmed", proven_by=proven_by, now=now, envelope=envelope)
 
 
 def decline(context: HubContext, user: UUID, ident: UUID) -> dict[str, Any]:

@@ -7,7 +7,8 @@
 //   GitHub does not show it. A read is asked for again every `ASK_MS` while the page is visible. The runs of the branch
 //   are there for a kept repository only.
 // - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
-//   to the hub from the person's sealed record when the hub does not know it (`nameAccount`), once.
+//   to the hub from the person's sealed record when the hub does not know it (`nameAccount`), once. For a pull request
+//   outside the kept repositories the hub reads nothing before GitHub confirmed that account (`useProof`).
 // - An act GitHub would refuse has no button: the wrong state shows nothing, a conflict or missing facts say why, a
 //   missing right says so once. Every other one is offered, with the number of open conditions it passes over, and is
 //   confirmed in a dialog that lists them all (`ActDialog.tsx`).
@@ -15,7 +16,7 @@
 //   written. What GitHub made of an act shows the page of the pull request itself.
 // - A release of DFXswiss/agent is merged with its approval (`ui/release`): the answer names the workgroup it is given
 //   in, which the page hands to the release action (`onPlaces`), so that needs neither a merge grant nor a linked task.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
 import type { PullRef } from '../../core/pulls/address';
@@ -48,6 +49,7 @@ import { BUTTON as KIT_BUTTON, FIELD } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ActDialog, type Asked, useActLabel } from './ActDialog';
+import { useProof } from './useProof';
 import { Conditions, reasonText, refusalText } from './words';
 import '../../core/i18n/lazy/acts';
 
@@ -63,7 +65,7 @@ const SHORT = 12;
  *  page has the act: nothing to show. */
 const SILENT: readonly string[] = ['not_open', 'not_closed', 'not_draft', 'own_pull', 'release_approval_required'];
 /** The refusals the line of the person's right says for every act at once. */
-const OF_THE_RIGHT: readonly string[] = ['account_unknown', 'right_unread'];
+const OF_THE_RIGHT: readonly string[] = ['account_unknown', 'account_unconfirmed', 'right_unread'];
 
 /** A workgroup of the release action (`ReleaseSection.tsx`). */
 export interface OwnPlace {
@@ -81,7 +83,10 @@ function asksNow(answer: Answer | null, last: number | null): boolean {
   return Date.now() - last >= ASK_MS;
 }
 
-/** The acts of one organization (module comment); `connected` is false once the person turned out to have no account. */
+/** What the page found out about the person's account: none is connected, or GitHub did not confirm the connected one. */
+type Account = 'known' | 'unproven' | 'unconnected';
+
+/** The acts of one organization (module comment). */
 function useActs(org: string, pull: PullRef) {
   const { app } = useAppEnv();
   const [read, setRead] = useState<Read>({ kind: 'loading' });
@@ -128,16 +133,18 @@ function useActs(org: string, pull: PullRef) {
   useEffect(() => {
     if (!unknown) return;
     nameAccount(app.tasks).then(
-      (found) => (found ? reload() : setConnected(false)),
+      (found) => (found !== null ? reload() : setConnected(false)),
       // a record that does not open here says nothing: the line of the right keeps saying that it is unknown
       () => undefined,
     );
   }, [app, unknown, reload]);
-  return { read, reload, connected };
+  const place = useMemo(() => ({ org }), [org]);
+  const unproven = useProof(answer?.right.reason === 'account_unconfirmed', place, reload);
+  return { read, reload, account: connected ? (unproven ? 'unproven' : 'known') : ('unconnected' as Account) };
 }
 
 /** The person's right on GitHub, and what they do when the hub does not know it. */
-function RightLine({ answer, connected }: { readonly answer: Answer; readonly connected: boolean }) {
+function RightLine({ answer, account }: { readonly answer: Answer; readonly account: Account }) {
   const { t } = useI18n();
   const { role, reason } = answer.right;
   return (
@@ -146,9 +153,9 @@ function RightLine({ answer, connected }: { readonly answer: Answer; readonly co
         <span className="text-gray-600">{t('acts.role')}</span> <strong>{t(`acts.role.${role ?? 'unread'}`)}</strong>
       </span>
       {reason !== null && (
-        <span className="text-gray-700">{t(connected ? 'acts.right.waiting' : 'acts.right.unconnected')}</span>
+        <span className="text-gray-700">{t(`acts.right.${account === 'known' ? 'waiting' : account}`)}</span>
       )}
-      {!connected && reason !== null && (
+      {account !== 'known' && reason !== null && (
         <Link className={LINK} to={SETTINGS_PAGES.connections} data-testid="acts.connect">
           {t('acts.connect')}
         </Link>
@@ -381,7 +388,7 @@ function OrgActs({
   const { t } = useI18n();
   const label = useActLabel();
   const directory = useDirectory(org, true);
-  const { read, reload, connected } = useActs(org, pull);
+  const { read, reload, account } = useActs(org, pull);
   const [asked, setAsked] = useState<Asked | null>(null);
   const answer = read.kind === 'ready' ? read.answer : null;
   const place = answer === null ? undefined : answer.release_wg;
@@ -406,10 +413,11 @@ function OrgActs({
       <section className={CARD_SECTION} aria-label={t('acts.title')} data-testid="acts" data-org={org}>
         <h2 className={CARD_TITLE}>{t('acts.title')}</h2>
         {named && <span className="text-sm text-gray-600">{directory.orgName}</span>}
-        <Unread answer={answer} />
+        {account === 'known' ? <Unread answer={answer} /> : <RightLine answer={answer} account={account} />}
       </section>
     );
-  const { repo, number, base, head_sha: head, acts, newest } = answer;
+  const { repo, number, base, head_sha: head, node_id: node, acts, newest } = answer;
+  const { methods, method } = answer.outside ?? {};
   const usable = acts.filter((item) => item.refusal === null);
   const held = acts.filter(
     ({ refusal }) => refusal !== null && !SILENT.includes(refusal) && !OF_THE_RIGHT.includes(refusal),
@@ -427,7 +435,7 @@ function OrgActs({
         <h2 className={CARD_TITLE}>{t('acts.title')}</h2>
       </InfoRow>
       {named && <span className="text-sm text-gray-600">{directory.orgName}</span>}
-      <RightLine answer={answer} connected={connected} />
+      <RightLine answer={answer} account={account} />
       {usable.length > 0 && (
         <div className="flex min-w-0 flex-wrap gap-2" data-testid="acts.offered">
           {usable.map(({ act, conditions }) => (
@@ -436,7 +444,10 @@ function OrgActs({
               type="button"
               className={BUTTON}
               aria-haspopup="dialog"
-              onClick={() => setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target })}
+              onClick={() => {
+                const order = { act, repo, number, base, head_sha: head };
+                setAsked({ order, conditions, target, node, methods, method });
+              }}
               data-testid={`acts.do.${act}`}
               data-count={conditions.length}
             >

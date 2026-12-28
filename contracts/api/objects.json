@@ -14423,6 +14423,7 @@
               "type": "string",
               "enum": [
                 "account_unknown",
+                "account_unconfirmed",
                 "right_unread"
               ]
             },
@@ -14439,7 +14440,7 @@
         "reason"
       ],
       "additionalProperties": false,
-      "description": "ADR-3726: the right GitHub gives the caller's connected account in the repository as the hub read it in the background within the last 15 minutes; role null with reason while the hub knows none"
+      "description": "ADR-3726: the right GitHub gives the caller's connected account in the repository as the hub read it in the background within the last 15 minutes; role null with reason while the hub knows none; account_unconfirmed (ADR-3819): GitHub has not named the account for the caller's own token yet, so nothing of a repository the hub does not keep is read or shown"
     },
     "person_act": {
       "type": "object",
@@ -14560,7 +14561,7 @@
     },
     "person_act_asked": {
       "type": "object",
-      "description": "ADR-3726: the act of a person on GitHub an agent asks its person for (POST /v1/orgs/{org}/person-acts with request null), as the person sees it and as their browser seals it; every field that is not of the act is null",
+      "description": "ADR-3726: the act of a person on GitHub an agent asks its person for (POST /v1/orgs/{org}/person-acts with request null), as the person sees it and as their browser seals it; every field that is not of the act is null; node_id is the pull request's node ID a merge or ready signs",
       "properties": {
         "act": {
           "type": "string",
@@ -14661,6 +14662,17 @@
             }
           ]
         },
+        "node_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_=+/-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "failed_only": {
           "type": "boolean"
         },
@@ -14684,6 +14696,7 @@
         "run_id",
         "workflow",
         "branch",
+        "node_id",
         "failed_only",
         "passed_over"
       ],

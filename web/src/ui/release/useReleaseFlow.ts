@@ -3,7 +3,7 @@
 // its newest proposal and the approval as the hub counted it, read when the page opens and on "Read again"; the overview
 // (`useReleaseOverview`); and the gesture with its delivery. A signed approval the hub has not taken yet, the keys passed
 // over and the checks the person confirmed live in the memory of the page alone, never in the address.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { findTarget } from '../../core/deploy/targets';
 import { mergeErrorReason } from '../../core/merges/api';
@@ -46,6 +46,7 @@ import { sealReview } from '../../core/release/releaseReview';
 import { HubError } from '../../core/net/signedFetch';
 import { RequestError, requestErrorCode } from '../../core/requests/client';
 import { useStore } from '../hooks/useStore';
+import { useProof } from '../personacts/useProof';
 import { useAppEnv } from '../shell/context';
 import { useCanary } from './CanaryStep';
 import { type ReleaseRead, useReleaseGrant } from './ReleaseCard';
@@ -116,7 +117,11 @@ export function useReleaseRight(
   const grant = useReleaseGrant(wg, on);
   // a failed read of the grant is said as such
   const asks = own && grant.held === false && grant.code === null;
-  const [found, setFound] = useState<{ readonly held: boolean; readonly code: string | null } | null>(null);
+  const [found, setFound] = useState<{
+    readonly held: boolean;
+    readonly code: string | null;
+    readonly unproven?: boolean;
+  } | null>(null);
   const [round, setRound] = useState(0);
   useEffect(() => {
     if (!asks) return undefined;
@@ -124,7 +129,8 @@ export function useReleaseRight(
     loadOverview(app.tasks, wg, number, 1).then(
       (overview) => {
         const refusal = overview.own === null ? 'none' : overview.own.refusal;
-        if (live) setFound({ held: refusal === null || refusal === 'request_ordered', code: null });
+        const unproven = refusal === 'account_unconfirmed';
+        if (live) setFound({ held: refusal === null || refusal === 'request_ordered', code: null, unproven });
       },
       (error: unknown) => live && setFound({ held: false, code: requestErrorCode(error) }),
     );
@@ -138,6 +144,9 @@ export function useReleaseRight(
     setRound((before) => before + 1);
     again();
   }, [again]);
+  // the rollout of a release merged on GitHub takes an account GitHub confirmed (ADR-3819)
+  const place = useMemo(() => ({ wg }), [wg]);
+  useProof(asks && found?.unproven === true, place, reload);
   if (!asks) return { ...grant, granted: grant.held === true, reload };
   return { held: found?.held ?? null, code: found?.code ?? null, granted: false, reload };
 }

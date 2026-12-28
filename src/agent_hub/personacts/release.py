@@ -159,9 +159,10 @@ def own(
     right = rights.of(connection, scope.person, scope.org, REPO, scope.now)
     if shown.open:
         judged = conditions(connection, scope.org, shown, found)
-        unready = judged.refusal is None and _unready(store.pull(connection, scope, REPO, number))
+        kept = store.pull(connection, scope, REPO, number)
+        unready = judged.refusal is None and _unready(kept)
         refusal = judged.refusal or ("facts_missing" if unready else right.refusal(judged.needs))
-        return _offer(store.MERGE, refusal, judged.conditions, right)
+        return _offer(store.MERGE, refusal, judged.conditions, right, None if kept is None else kept.node_id)
     sha, reason = merged_as(connection, scope.org, number)
     if sha is None:
         return _offer(store.ROLLOUT, reason, (), right)
@@ -171,8 +172,16 @@ def own(
     return _offer(store.ROLLOUT, refusal, (ON_GITHUB,), right)
 
 
-def _offer(act: str, refusal: str | None, held: Sequence[str], right: rights.Right) -> dict[str, Any]:
-    return {"act": act, "refusal": refusal, "conditions": list(held), "right": store.shown_right(right)}
+def _offer(
+    act: str, refusal: str | None, held: Sequence[str], right: rights.Right, node: str | None = None
+) -> dict[str, Any]:
+    return {
+        "act": act,
+        "refusal": refusal,
+        "conditions": list(held),
+        "right": store.shown_right(right),
+        "node_id": node,
+    }
 
 
 def admit(

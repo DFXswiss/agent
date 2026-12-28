@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-request-person-act.response.json",
   "title": "POST /v1/device/requests/{id}/person-act response",
-  "description": "Whether the central executor may write its github.person_act now (ADR-3726, rule E-93), judged again from the hub's database alone. state write: exactly one write, recorded before this answer, of the stored act (act), which must equal the sealed one; node_id is the pull request's GraphQL ID while it is a draft that a merge or ready marks ready first. ended: nothing is written any more, for reason.",
+  "description": "Whether the central executor may write its github.person_act now (ADR-3726, rule E-93), judged again from the hub's database alone. state write: exactly one write, recorded before this answer, of the stored act (act), which must equal the sealed one; node_id is the pull request's GraphQL ID while it is a draft that a merge or ready marks ready first. ended: nothing is written any more, for reason; only after read_awaited the executor asks again, because the hub first reads the pull request of a repository it does not keep anew.",
   "type": "object",
   "properties": {
     "state": {

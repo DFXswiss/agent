@@ -408,7 +408,7 @@ def _own_merge(account: Account, wg: str, ref: str, *, base: str, head: str) -> 
     if (found["base"], found["head_sha"]) != (base, head):
         reason = "base_mismatch" if found["base"] != base else "stale_head"
         raise PlatformError("hub_refused", reason=reason, base=found["base"], head_sha=found["head_sha"])
-    return {"wg_id": wg, **personacts.give(account, org, found, "merge", method="squash", wait=FOLLOW_DEFAULT)}
+    return {"wg_id": wg, **personacts.give(account, org, found, "merge", wait=FOLLOW_DEFAULT)}
 
 
 def merge_list(account: Account, wg: str) -> dict[str, Any]:

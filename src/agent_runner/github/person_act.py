@@ -17,10 +17,15 @@ neither the hub nor the body alone and writes only when every check holds, in th
 3. the person's own GitHub account is connected on their record and named there, never a GitHub App's record or the
    operator's account (`credentials.acting.opened_for_approval`);
 4. the hub lets it write (`POST /v1/device/requests/{id}/person-act`, `agent_hub.personacts.store.ask`) and names
-   exactly the act of the body: the hub judged another act than this one otherwise, since the body is sealed.
+   exactly the act of the body: the hub judged another act than this one otherwise, since the body is sealed. While it
+   reads the pull request of a repository it does not keep anew (`read_awaited`), it is asked again (`READ_WAIT_S`). A
+   draft it names to mark ready must be the `node_id` the person signed, which only a merge and Ready carry.
 
-Then it writes the act (`_write`): the merge with the pinned `sha`, a draft marked ready first. GitHub judges the
-account's right at that write, so nobody gains one. There is no read before it and none after it (rule E-93).
+Then it writes the act (`_write`): the merge with the pinned `sha`, a draft marked ready first, which must be the pull
+request of the act by GitHub's own answer before anything is merged. GitHub judges the account's right at that write,
+so nobody gains one. There is no read before it and none after it (rule E-93). GitHub pins the head of a merge and an
+approval only: Ready, a close and a reopening take the pull request as it stands then, and a draft stays ready when
+GitHub refuses its merge.
 
 **One write.** The hub gives one permission per request and never a second one, so a lost answer (`act_unclear`) is
 never followed by a blind repeat: the hub's own facts show what came of it.
@@ -68,8 +73,10 @@ RULE_HOLDS = frozenset({405})
 REASONS = {
     "written": UNCLEAR,
     "account_unknown": NO_ACCESS,
+    "account_unconfirmed": NO_ACCESS,
     "right_unread": NO_ACCESS,
     "right_missing": NO_ACCESS,
+    "rights_lost": NO_ACCESS,
 }
 """The outcome of an act the hub ended, by its reason; every other one is `act_stale`."""
 FIELDS = ("act", "repo", "number", "base", "head_sha", "method", "run_id", "workflow", "branch")
@@ -95,8 +102,16 @@ FORMS = {
     "workflow": re.compile(r"[A-Za-z0-9._-]{1,95}\.ya?ml"),
     "branch": re.compile(r"[A-Za-z0-9._/-]{1,255}"),
 }
+NODE = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
+READIES = frozenset({"merge", "ready"})
+"""The acts that may mark a draft ready, so the only ones whose body names a node ID."""
 WRITE_S = 60.0
 """The longest the write takes, the opening of the person's record and the Ready before a merge included."""
+AWAITED = "read_awaited"
+"""The hub reads the pull request anew before it judges the write; it gave no permission yet."""
+AGAIN_S = 2.0
+READ_WAIT_S = 30.0
+"""How often and how long the hub is asked again; after that the act is `act_stale`."""
 
 
 class Ended(Exception):
@@ -118,7 +133,14 @@ def _formed(body: dict[str, Any]) -> dict[str, Any]:
     """The act of the body (check 2 of the module docstring); `act_invalid` for anything else."""
     needs = NEEDS.get(str(body.get("act")))
     only = {ONLY: True} if body.get("act") == "rerun" and body.get(ONLY) is True else {}
-    if needs is None or set(body) != {*FIELDS, *only, "approval"}:
+    if needs is None or set(body) != {*FIELDS, *only, "node_id", "approval"}:
+        raise Ended(INVALID)
+    node = body["node_id"]
+    if node is None:
+        misses = body["act"] == "ready"
+    else:
+        misses = body["act"] not in READIES or not isinstance(node, str) or NODE.fullmatch(node) is None
+    if misses:
         raise Ended(INVALID)
     named = needs | {"repo"}
     if not all(_well(name, body[name]) if name in named else body[name] is None for name in FIELDS[1:]):
@@ -152,19 +174,32 @@ async def _ask(flow: Flow, account: int, act: dict[str, Any]) -> str | None:
     """The hub's one permission (check 4): the node ID of a draft to mark ready first, None without one."""
     path = f"/v1/device/requests/{flow.id}/person-act"
     answer = await flow.service.sync.client.request("POST", path, {"account_id": account})
+    waited = 0.0
+    while answer.get("reason") == AWAITED and waited < READ_WAIT_S:
+        await asyncio.sleep(AGAIN_S)
+        waited += AGAIN_S
+        answer = await flow.service.sync.client.request("POST", path, {"account_id": account})
     if answer.get("state") != "write":
         reason = str(answer.get("reason"))
         flow.service.line(f"person_act request_id={flow.id} ended={reason}")
         raise Ended(REASONS.get(reason, STALE))
     node = answer.get("node_id")
-    if answer.get("act") != act or not (node is None or isinstance(node, str)):
+    if answer.get("act") != act or node not in (None, flow.body["node_id"]):
         raise Ended(INVALID)
-    return node
+    return None if node is None else str(node)
 
 
-async def _ready(github: GitHubClient, node: str) -> None:
+async def _ready(github: GitHubClient, act: dict[str, Any], node: str) -> None:
+    """Mark the draft ready; `act_unclear` unless GitHub names the pull request of the act as the one it marked."""
     with ready_shapes.person_ready(node):
-        await github.graphql(ready_shapes.TO_READY, {"id": node})
+        answer = await github.graphql(ready_shapes.TO_READY, {"id": node})
+    found: Any = answer
+    for name in ("markPullRequestReadyForReview", "pullRequest"):
+        found = found.get(name) if isinstance(found, dict) else None
+    repository = found.get("repository") if isinstance(found, dict) else None
+    owner = repository.get("nameWithOwner") if isinstance(repository, dict) else None
+    if owner is None or str(owner).lower() != act["repo"] or found.get("number") != act["number"]:
+        raise Ended(UNCLEAR)
 
 
 async def _merge(github: GitHubClient, act: dict[str, Any]) -> None:
@@ -184,7 +219,7 @@ async def _write(github: GitHubClient, act: dict[str, Any], node: str | None) ->
     if name == "ready" and node is None:
         raise Ended(INVALID)
     if node is not None:
-        await _ready(github, node)
+        await _ready(github, act, node)
     if name == "merge":
         await _merge(github, act)
     elif name == "approve":

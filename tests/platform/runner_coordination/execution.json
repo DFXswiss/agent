@@ -223,6 +223,9 @@
       "/v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews?session={session}&operation={operation}&after={after}": "execution:session",
       "/v1/device/github-mirror/{owner}/{name}/pulls/{number}?session={session}&operation={operation}": "execution:session"
     },
+    "agent_runner.github.account_check": {
+      "/v1/device/requests/{}/github-account": "execution:support"
+    },
     "agent_runner.github.person_act": {
       "/v1/device/requests/{}/person-act": "execution:support"
     },

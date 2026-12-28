@@ -1,0 +1,37 @@
+{
+  "description": "Endpoints added by ADR-3819 (contracts/changes/ADR-3819.md): a person's own act on GitHub in every repository.",
+  "rights": [
+    "device_addressed",
+    "org:member"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/person-acts/{act}",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/person-pulls",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/requests/{id}/github-account",
+      "rights": [
+        "device_addressed"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

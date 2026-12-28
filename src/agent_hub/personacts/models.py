@@ -14,6 +14,7 @@ from agent_hub.workflowruns.models import RUN_ID_MAX, WorkflowFile
 Condition = Annotated[str, StringConstraints(min_length=1, max_length=2112)]
 """One condition as the page names it: a code, or `<state>: <check>` of a release (`release.exception.label`)."""
 Head = Annotated[str, StringConstraints(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")]
+Node = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_=+/-]{1,128}$")]
 PassedOver = Annotated[list[Condition], Field(max_length=80)]
 ACCOUNT_MAX = 9_007_199_254_740_991
 PULL_FIELDS = frozenset({"number", "base", "head_sha"})
@@ -27,8 +28,10 @@ FIELDS = {
     "dispatch": frozenset({"workflow", "branch"}),
 }
 """The fields of each act; every other one is absent."""
-OPTIONAL = {"rerun": frozenset({"failed_only"})}
-"""The fields an act may name besides; the re-run of the failed jobs alone."""
+SIGNED = frozenset({"node_id"})
+OPTIONAL = {"rerun": frozenset({"failed_only"}), "merge": SIGNED, "ready": SIGNED}
+"""The fields an act may name besides: the re-run of the failed jobs alone, and the pull request's node ID, which an
+agent names so its person signs it (the browser's own request holds it sealed)."""
 ASKED_CHARS = 8192
 """The characters of all conditions of an act an agent asks for: a person reads them before they confirm, and the list
 of open confirmations stays small. The conditions of a pull request are short codes."""
@@ -49,6 +52,7 @@ class PersonActBody(BaseModel):
     workflow: WorkflowFile | None = None
     branch: Branch | None = None
     failed_only: bool | None = None
+    node_id: Node | None = None
     passed_over: PassedOver
     request: dict[str, Any] | None
     """The device request envelope of kind `github.person_act` (form checked by `requests.store`), sealed and signed in

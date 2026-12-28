@@ -9,5 +9,6 @@
   "workflow": null,
   "branch": null,
   "failed_only": false,
+  "node_id": null,
   "approval": null
 }

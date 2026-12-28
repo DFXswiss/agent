@@ -27,14 +27,6 @@
       "section": "4.5"
     },
     {
-      "method": "POST",
-      "path": "/v1/orgs/{org}/person-pulls",
-      "rights": [
-        "org:member"
-      ],
-      "section": "4.5"
-    },
-    {
       "method": "PUT",
       "path": "/v1/me/github-account",
       "rights": [

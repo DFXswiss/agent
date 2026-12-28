@@ -94,7 +94,7 @@ export function ConfirmationsSection() {
     try {
       if (confirm) {
         const place = { org: orgOf(row.target) };
-        const sealed = row.act === null ? null : await sealAct(app.tasks, place, row.act.order);
+        const sealed = row.act === null ? null : await sealAct(app.tasks, place, row.act.order, row.act);
         if (row.act !== null && sealed === null) {
           setNotice(reasonText(t, 'no_device'));
           setBusy(null);

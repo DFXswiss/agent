@@ -1,5 +1,5 @@
 // An act on GitHub an agent of the person asks for, whole, before the person confirms it (ADR-3726, "The command line"):
-// what it does, in which repository, on which pull request with its head and its base, how it merges, and every
+// what it does, in which repository, on which pull request with its head, its base and its ID at GitHub, how it merges, and every
 // condition it passes over. The confirmation signs exactly what stands here.
 import type { AskedAct } from '../../core/personacts/acts';
 import { useI18n } from '../i18n';
@@ -7,7 +7,7 @@ import { actName, Conditions } from './words';
 
 export function AskedActView({ asked }: { readonly asked: AskedAct }) {
   const { t } = useI18n();
-  const { order, over } = asked;
+  const { order, over, node } = asked;
   const lines: readonly (readonly [string, string])[] =
     order.act === 'rerun'
       ? [['run', String(order.run_id)]]
@@ -20,6 +20,7 @@ export function AskedActView({ asked }: { readonly asked: AskedAct }) {
             ['pull', String(order.number)],
             ['base', order.base],
             ['head', order.head_sha],
+            ...(node === null ? [] : [['node', node] as const]),
             ...(order.method === undefined ? [] : [['method', t(`acts.method.${order.method}`)] as const]),
           ];
   const shown = [['act', t(`acts.do.${actName(order)}`)], ['repo', order.repo], ...lines] as const;

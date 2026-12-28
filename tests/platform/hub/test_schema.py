@@ -128,7 +128,7 @@ NOT_PULL_REQUEST_PREFIXES = (
     # hub keeps in the clear, and the login only for a core repository
     "pull_person_wait",
     # a pull request a person named for an act of their own outside the kept repositories, `person_pull` and its index
-    # (ADR-3726, migration 20261228164500_person_acts_any_repository): only the facts the act pins, for that person
+    # (ADR-3819, migration 20261228164500_person_acts_any_repository): only the facts the act pins, for that person
     "person_pull",
     # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
     # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
@@ -521,8 +521,13 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
     tied = {"closed", "completed"} if table == "task" else set()
     if (table, column) == ("pull_record", "carried_proof"):
         tied = {"carried_review"}
-    if (table, column) == ("person_act", "role"):  # only a rollout has no account and no role (ADR-3726)
-        tied = {"rollout"}
+    if (table, column) == (
+        "person_act",
+        "role",
+    ):  # only a rollout has no account and no role, a re-run may have none (ADR-3726, ADR-3819)
+        tied = {"rollout", "rerun"}
+    if (table, column) == ("person_pull", "state"):  # the facts belong to a read that brought them (ADR-3819)
+        tied = {"read"}
     assert set(listed) - set(values) <= {"session.state"} | tied
 
 

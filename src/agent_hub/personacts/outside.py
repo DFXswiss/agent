@@ -6,18 +6,26 @@ GitHub connection reaches, a person names the pull request, and the hub reads it
 - **Named** (`name`, `POST /v1/orgs/{org}/person-pulls`): the person's own row of `hub.person_pull` waits for a read.
   Naming it again asks for a new read, at most one in `AGAIN`; so does a new name of the person's account
   (`again`). No request reads GitHub (E-93, ADR-1191).
+- **Only for a proven account** (`rights.prove`). The number of anybody's account is public, and naming one proves
+  nothing, so nothing is read, and nothing that was read is shown, unless GitHub itself named the person's present
+  account for the person's own token. Until then every pull request looks the same: asked for, and not read.
 - **Read** (`run_pass`, the job `personacts.pulls`): the pull request - state, draft, base, head, node ID, conflict and
-  GitHub's own word on the merge (`mergeable_state`) - and the role GitHub gives the person's account, with the hub's
-  read access. `outcome` is `read`, `unread` (GitHub did not answer) or `unknown`: GitHub shows the hub no such pull
-  request, the connection does not reach the repository, or it is private and the account may not read it. These three
-  are told apart nowhere, so nobody learns from it that a private repository exists.
-- **Used** (`of`): the facts and the right, for the person who named it alone. A right counts within `rights.MAX_AGE` of
-  the read and only for the account it was read for. A repository the hub keeps is never judged from here.
+  GitHub's own word on the merge (`mergeable_state`) -, the merge methods its repository and its base allow, and the
+  role GitHub gives the person's account, with the hub's read access. `outcome` is `read`, `unread` (GitHub did not
+  answer) or `unknown`: GitHub shows the hub no such pull request, the connection does not reach the repository, or it
+  is private and the account may not read it. These three are told apart nowhere, so nobody learns from it that a
+  private repository exists.
+- **Shown as stored** (rule E-101): the job judges the acts of what it read and stores them with the row, and
+  `refresh` stores what time alone changes: a read nobody made within `WAITS`, a right older than `rights.MAX_AGE` and
+  the organization's freeze. The page selects them.
+- **Used** (`of`): the facts and the right, for the person who named it alone, and only for the account they were read
+  for. A repository the hub keeps is never judged from here. The write is judged from a read no older than `FRESH`:
+  GitHub's merge pins the head and not the base, so an older read is repeated first (`store.ask`).
 
 An act pins the base and the head of this read, and GitHub judges the write. The platform has no condition of its own
 there but the organization's merge freeze; what GitHub's rules hold is named as a warning the person confirms, and so
-is a word GitHub did not say (`UNREAD_RULES`): it names none for a draft. `main`, `master` and `staging` are no target
-of a merge there (`RELEASE_BASES`): the hub cannot tell what a release of such a repository needs.
+is a word GitHub did not say (`UNREAD_RULES`): it names none for a draft. Nothing is written on a pull request into
+`main`, `master` or `staging` there (`RELEASE_BASES`): the hub cannot tell what a release of such a repository needs.
 """
 
 from __future__ import annotations
@@ -25,14 +33,17 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
+from urllib.parse import quote
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
-from agent_hub.automerge.hubfacts import computed
+from agent_hub.automerge import conditions
+from agent_hub.automerge.hubfacts import computed, merge_methods
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -44,7 +55,7 @@ LOG = logging.getLogger("agent_hub.personacts")
 READ, UNKNOWN, UNREAD = "read", "unknown", "unread"
 RELEASE_BASES = frozenset({"main", "master", "staging"})
 RELEASE_BASE = "release_base"
-"""The refusal of a merge into one of them."""
+"""The refusal of every act on a pull request into one of them."""
 UNREAD_RULES = "github_unread"
 """The condition of a merge whose rules at GitHub the hub could not read: the person decides knowing that."""
 RULES_READ = frozenset({"clean", "unstable", "has_hooks", "blocked", "behind", "dirty"})
@@ -53,8 +64,12 @@ AGAIN = timedelta(seconds=10)
 """How soon after a read the same person may ask for the next one."""
 WAITS = timedelta(minutes=5)
 """How long a page says that a read is awaited; after it nobody reads (no GitHub connection), and the row says so."""
+FRESH = timedelta(seconds=30)
+"""How old the read an act is written from may be."""
 OPEN_ROWS = 100
 """The pull requests one person may have waiting for a read at a time."""
+REFRESH_ROWS = 100
+"""The rows one pass of `refresh` judges again."""
 PER_PASS = 10
 RETRY = frozenset({"throttled", "rate_limited"})
 """A refusal of GitHub that ends the pass: the rows stay due."""
@@ -67,43 +82,66 @@ _KEPT_REPO = (
     " AND r.coordinated"
 )
 _WAITING = (
-    "SELECT count(*) FROM (SELECT 1 FROM hub.person_pull WHERE person_id = %(person)s"
-    " AND (read_at IS NULL OR read_at < asked_at) AND asked_at > %(waits)s LIMIT %(limit)s) w"
+    "SELECT count(*) FROM (SELECT 1 FROM hub.person_pull WHERE person_id = %(person)s AND waiting"
+    " AND asked_at > %(waits)s LIMIT %(limit)s) w"
 )
 _NAME = (
     "INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at) VALUES (%(person)s, %(org)s, %(repo)s,"
-    " %(number)s, %(now)s) ON CONFLICT (person_id, org_id, repo, number) DO UPDATE SET asked_at = EXCLUDED.asked_at"
-    " WHERE hub.person_pull.asked_at < %(again)s"
+    " %(number)s, %(now)s) ON CONFLICT (person_id, org_id, repo, number) DO UPDATE SET asked_at = EXCLUDED.asked_at,"
+    " waiting = true WHERE hub.person_pull.asked_at < %(again)s"
 )
 """Name a pull request; a row asked for within `AGAIN` keeps its time, so a page that asks twice causes one read."""
-_AGAIN = "UPDATE hub.person_pull SET asked_at = %(now)s WHERE person_id = %(person)s AND asked_at > %(since)s"
+_AGAIN = (
+    "UPDATE hub.person_pull p SET asked_at = %(now)s, waiting = true FROM (SELECT org_id, repo, number"
+    " FROM hub.person_pull WHERE person_id = %(person)s AND asked_at > %(since)s ORDER BY asked_at DESC"
+    " LIMIT %(limit)s) l WHERE p.person_id = %(person)s AND p.org_id = l.org_id AND p.repo = l.repo"
+    " AND p.number = l.number"
+)
 _MOVED = (
-    "UPDATE hub.person_pull SET asked_at = %(now)s WHERE person_id = %(person)s AND org_id = %(org)s"
+    "UPDATE hub.person_pull SET asked_at = %(now)s, waiting = true WHERE person_id = %(person)s AND org_id = %(org)s"
     " AND repo = %(repo)s AND number = %(number)s"
 )
-_COLUMNS = (
-    "asked_at, read_at, outcome, account_id, role, state, draft, base, head, head_sha, node_id, conflict, word,"
-    " author_id"
+_FACTS = "state, draft, base, head, head_sha, node_id, conflict, word, author_id, methods, method"
+_COLUMNS = f"asked_at, read_at, outcome, account_id, role, waiting, stale, frozen, acts, {_FACTS}"
+_FROZEN = "COALESCE((SELECT z.frozen FROM hub.merge_freeze z WHERE z.org_id = p.org_id), false)"
+_PROVEN = (
+    "(SELECT a.account_id FROM hub.github_account a WHERE a.user_id = p.person_id AND a.proven_account = a.account_id)"
 )
 _OF = (
-    f"SELECT {_COLUMNS}, COALESCE((SELECT z.frozen FROM hub.merge_freeze z WHERE z.org_id = %(org)s), false)"
-    " FROM hub.person_pull WHERE person_id = %(person)s AND org_id = %(org)s AND repo = %(repo)s"
-    f" AND number = %(number)s AND NOT EXISTS ({_KEPT_REPO})"
+    f"SELECT {_COLUMNS}, {_FROZEN}, {_PROVEN} FROM hub.person_pull p WHERE person_id = %(person)s AND org_id = %(org)s"
+    f" AND repo = %(repo)s AND number = %(number)s AND NOT EXISTS ({_KEPT_REPO})"
 )
 _DUE = (
-    "SELECT p.person_id, p.org_id, p.repo, p.number, (SELECT a.account_id FROM hub.github_account a"
-    " WHERE a.user_id = p.person_id) FROM hub.person_pull p WHERE (p.read_at IS NULL OR p.read_at < p.asked_at)"
-    " AND p.asked_at > %(waits)s ORDER BY p.asked_at LIMIT %(limit)s"
+    "SELECT p.person_id, p.org_id, p.repo, p.number, a.account_id FROM hub.person_pull p"
+    " JOIN hub.github_account a ON a.user_id = p.person_id AND a.proven_account = a.account_id"
+    " WHERE p.waiting AND p.asked_at > %(waits)s ORDER BY p.asked_at LIMIT %(limit)s"
 )
-"""The rows that wait for a read (index `person_pull_due`), each with its person's account."""
+"""The rows that wait for a read (index `person_pull_due`), each with its person's account; none for a person whose
+account is not proven."""
 _KEEP = (
-    "UPDATE hub.person_pull SET read_at = %(read_at)s, outcome = %(outcome)s, account_id = %(account)s,"
-    " role = %(role)s, state = %(state)s, draft = %(draft)s, base = %(base)s, head = %(head)s,"
-    " head_sha = %(head_sha)s, node_id = %(node_id)s, conflict = %(conflict)s, word = %(word)s,"
-    " author_id = %(author_id)s WHERE person_id = %(person)s AND org_id = %(org)s AND repo = %(repo)s"
-    " AND number = %(number)s"
+    "UPDATE hub.person_pull SET read_at = %(read_at)s, waiting = asked_at > %(read_at)s, stale = false,"
+    " outcome = %(outcome)s, account_id = %(account)s, role = %(role)s, state = %(state)s, draft = %(draft)s,"
+    " base = %(base)s, head = %(head)s, head_sha = %(head_sha)s, node_id = %(node_id)s, conflict = %(conflict)s,"
+    " word = %(word)s, author_id = %(author_id)s, methods = %(methods)s, method = %(method)s, frozen = %(frozen)s,"
+    " acts = %(acts)s"
+    " WHERE person_id = %(person)s AND org_id = %(org)s AND repo = %(repo)s AND number = %(number)s"
 )
-FACTS = ("state", "draft", "base", "head", "head_sha", "node_id", "conflict", "word", "author_id")
+_ENDED = (
+    "UPDATE hub.person_pull SET waiting = false, outcome = COALESCE(outcome, 'unread')"
+    " WHERE waiting AND asked_at <= %(waits)s"
+)
+"""A read nobody made in time (index `person_pull_due`)."""
+_MOVES = (
+    f"SELECT p.person_id, p.org_id, p.repo, p.number, {_COLUMNS}, {_FROZEN}, p.account_id FROM hub.person_pull p"
+    " WHERE p.outcome = 'read' AND NOT p.stale AND (p.read_at < %(oldest)s"
+    f" OR p.frozen IS DISTINCT FROM {_FROZEN}) ORDER BY p.read_at LIMIT %(limit)s"
+)
+"""The rows whose stored acts no longer say what holds now (index `person_pull_counts`)."""
+_JUDGED = (
+    "UPDATE hub.person_pull SET stale = %(stale)s, frozen = %(frozen)s, acts = %(acts)s WHERE person_id = %(person)s"
+    " AND org_id = %(org)s AND repo = %(repo)s AND number = %(number)s AND read_at = %(read_at)s"
+)
+FACTS = tuple(name.strip() for name in _FACTS.split(","))
 NOTHING: Mapping[str, Any] = dict.fromkeys(FACTS)
 
 
@@ -116,6 +154,10 @@ class Named:
     outcome: str | None
     account_id: int | None
     role: str | None
+    waiting: bool
+    stale: bool
+    judged_frozen: bool | None
+    acts: list[dict[str, Any]] | None
     state: str | None
     draft: bool | None
     base: str | None
@@ -125,40 +167,64 @@ class Named:
     conflict: bool | None
     word: str | None
     author_id: int | None
+    methods: list[str] | None
+    method: str | None
     frozen: bool
+    proven: int | None
+    """The person's account while it is proven, else None."""
 
     @property
     def read(self) -> bool:
         """The facts are there."""
         return self.outcome == READ
 
-    def shown(self, now: datetime) -> dict[str, Any]:
-        """What the page says of the read itself; `outcome` null while the first one is awaited, and `unread` when
-        nobody read it within `WAITS`."""
-        due = self.read_at is None or self.read_at < self.asked_at
-        waiting = due and self.asked_at > now - WAITS
+    def shown(self) -> dict[str, Any]:
+        """What the page says of the read itself, as it is stored; `outcome` null while the first one is awaited."""
         return {
-            "outcome": UNREAD if self.outcome is None and not waiting else self.outcome,
-            "waiting": waiting,
+            "outcome": self.outcome,
+            "waiting": self.waiting,
             "asked_at": format_time(self.asked_at),
             "read_at": None if self.read_at is None else format_time(self.read_at),
+            "methods": self.methods,
+            "method": self.method,
         }
+
+
+def _theirs(named: Named) -> Named:
+    """The row, without everything that was read for another account than the person's proven one (module docstring):
+    a row nobody ever read names no account and holds nothing."""
+    if named.account_id is None or named.account_id == named.proven:
+        return named
+    blank = dict.fromkeys(("read_at", "outcome", "account_id", "role", "acts", *FACTS))
+    return replace(named, stale=False, **cast(Any, blank))
 
 
 def of(connection: Connection, person: UUID, org: UUID, repo: str, number: int) -> Named | None:
     """The person's own row of the pull request, None for one they did not name and for a repository the hub keeps."""
     row = connection.execute(_OF, {"person": person, "org": org, "repo": repo, "number": number}).fetchone()
-    return None if row is None else Named(*row)
+    return None if row is None else _theirs(Named(*row))
 
 
-def right(named: Named, account: rights.Right, now: datetime) -> rights.Right:
+def keeps(connection: Connection, org: UUID, repo: str) -> bool:
+    """The hub keeps the repository (listed and coordinated)."""
+    return connection.execute(_KEPT_REPO, {"org": org, "repo": repo}).fetchone() is not None
+
+
+def right(named: Named | None, account: rights.Right, now: datetime) -> rights.Right:
     """The right of the person's account (`account`, as `rights.of` names it) in the repository of the read."""
     if account.account is None:
         return account
-    current = named.account_id == account.account and named.read_at is not None
-    if not current or named.role is None or named.read_at is None or named.read_at < now - rights.MAX_AGE:
+    if not account.confirmed:
+        return rights.Right(account.account, reason=rights.UNCONFIRMED)
+    if named is None or named.role is None or named.read_at is None or named.read_at < now - rights.MAX_AGE:
         return rights.Right(account.account, account.confirmed, reason=rights.UNREAD)
     return rights.Right(account.account, account.confirmed, named.role, named.read_at, None)
+
+
+def shown_right(named: Named, account: rights.Right) -> rights.Right:
+    """The same for the page: whether the right is too old is stored (`stale`)."""
+    counts = named.read_at is not None and not named.stale
+    return right(named if counts else None, account, named.read_at or named.asked_at)
 
 
 def name(connection: Connection, person: UUID, org: UUID, repo: str, number: int, now: datetime) -> None:
@@ -178,8 +244,25 @@ def moved(connection: Connection, person: UUID, org: UUID, repo: str, number: in
 
 
 def again(connection: Connection, person: UUID, now: datetime) -> None:
-    """The person's account changed: every pull request they named lately is read again with it."""
-    connection.execute(_AGAIN, {"person": person, "now": now, "since": now - rights.MAX_AGE})
+    """The person's account changed or was proven: the pull requests they named lately are read again with it."""
+    params = {"person": person, "now": now, "since": now - rights.MAX_AGE, "limit": OPEN_ROWS}
+    connection.execute(_AGAIN, params)
+
+
+def awaits(connection: Connection, person: UUID, org: UUID, repo: str, number: int, now: datetime) -> bool:
+    """Whether an act on the pull request has to wait for a newer read (`FRESH`), which is then asked for: GitHub's
+    merge names no base, so the hub judges the base of a read made right before the write."""
+    named = of(connection, person, org, repo, number)
+    if named is None or named.proven is None or (named.read_at is not None and named.read_at >= now - FRESH):
+        return False
+    if not named.waiting:
+        moved(connection, person, org, repo, number, now)
+    return True
+
+
+def chosen(methods: list[str]) -> str | None:
+    """The method proposed for a merge: the hub's own order (`automerge.conditions.METHODS`), else what is allowed."""
+    return next((item for item in (*conditions.METHODS, *methods) if item in methods), None)
 
 
 def _part(value: object, key: str) -> Any:
@@ -224,11 +307,12 @@ def facts_of(pull: object) -> tuple[dict[str, Any], bool]:
     return facts, _part(_part(base, "repo"), "private") is not False
 
 
-async def read(github: Any, repo: str, number: int, account: int | None) -> dict[str, Any]:
-    """The pull request and the role of `account` there, as `_KEEP` takes them; `GitHubAppError` when GitHub does not
-    answer. A list of collaborators GitHub does not give leaves the role unread."""
+async def read(github: Any, repo: str, number: int, account: int) -> dict[str, Any]:
+    """The pull request, the role of `account` there and the merge methods, as `_KEEP` takes them; `GitHubAppError` when
+    GitHub does not answer. A list of collaborators GitHub does not give leaves the role unread; methods it does not
+    name are not known."""
     path = f"/repos/{repo}/pulls/{number}"
-    gone = {"outcome": UNKNOWN, "account": None, "role": None, **NOTHING}
+    gone = {**NOTHING, "outcome": UNKNOWN, "account": account, "role": None}
     try:
         facts, private = facts_of(await computed(github, path, await github.fresh(path)))
     except GitHubAppError as error:
@@ -239,22 +323,77 @@ async def read(github: Any, repo: str, number: int, account: int | None) -> dict
         LOG.warning("personacts.pulls: a pull request is out of form")
         raise GitHubAppError("invalid_answer") from None
     role = None
-    if account is not None:
-        try:
-            role = (await rights.read(github, repo)).get(account, "none")
-        except GitHubAppError as error:
-            if error.code in RETRY:
-                raise
-            LOG.warning("personacts.pulls: the collaborators did not read code=%s", error.code)
+    try:
+        role = (await rights.read(github, repo)).get(account, "none")
+    except GitHubAppError as error:
+        if error.code in RETRY:
+            raise
+        LOG.warning("personacts.pulls: the collaborators did not read code=%s", error.code)
     if private and role in (None, "none"):
         return gone
-    return {"outcome": READ, "account": account, "role": role, **facts}
+    methods = await merge_methods(github, repo, quote(facts["base"], safe="/")) if facts["state"] == "open" else []
+    allowed = {"methods": methods or None, "method": chosen(methods)}
+    return {**facts, **allowed, "outcome": READ, "account": account, "role": role}
 
 
 def due(pool: Any, now: datetime) -> list[tuple[Any, ...]]:
     """The pull requests that wait for a read, `PER_PASS` at most: one statement on an index of the waiting rows."""
     with transaction(pool) as connection:
         return list(connection.execute(_DUE, {"waits": now - WAITS, "limit": PER_PASS}).fetchall())
+
+
+Judge = Callable[[Named, datetime], list[dict[str, Any]]]
+"""The acts the page offers on a read pull request (`store.offered_outside`)."""
+
+
+def _named(found: Mapping[str, Any], read_at: datetime, frozen: bool) -> Named:
+    """What was just read, in the form of a row."""
+    return Named(
+        asked_at=read_at,
+        read_at=read_at,
+        outcome=found["outcome"],
+        account_id=found["account"],
+        role=found["role"],
+        waiting=False,
+        stale=False,
+        judged_frozen=frozen,
+        acts=None,
+        frozen=frozen,
+        proven=found["account"],
+        **{name: found[name] for name in FACTS},
+    )
+
+
+def keep(
+    connection: Connection, key: Mapping[str, Any], found: Mapping[str, Any], read_at: datetime, judge: Judge
+) -> None:
+    """Store what a read brought, with the acts the page offers."""
+    frozen = acts = None
+    if found["outcome"] == READ:
+        row = connection.execute(
+            f"SELECT {_FROZEN} FROM (SELECT %(org)s::uuid AS org_id) p", {"org": key["org"]}
+        ).fetchone()
+        frozen = row is not None and bool(row[0])
+        acts = Jsonb(judge(_named(found, read_at, frozen), read_at))
+    connection.execute(_KEEP, {**found, **key, "read_at": read_at, "frozen": frozen, "acts": acts})
+
+
+def refresh(pool: Any, now: datetime, judge: Judge) -> int:
+    """Store what time alone changes (module docstring, "Shown as stored"); the number of rows judged again."""
+    with transaction(pool) as connection:
+        connection.execute(_ENDED, {"waits": now - WAITS})
+        oldest = now - rights.MAX_AGE
+        rows = connection.execute(_MOVES, {"oldest": oldest, "limit": REFRESH_ROWS}).fetchall()
+        for person, org, repo, number, *columns in rows:
+            named = Named(*columns)
+            changed = {
+                "stale": named.read_at is not None and named.read_at < oldest,
+                "frozen": named.frozen,
+                "acts": Jsonb(judge(named, now)),
+                "read_at": named.read_at,
+            }
+            connection.execute(_JUDGED, {"person": person, "org": org, "repo": repo, "number": number, **changed})
+    return len(rows)
 
 
 def run_pass(
@@ -265,6 +404,7 @@ def run_pass(
     *,
     permitted: Callable[[UUID, str], bool | None],
     run: Callable[[Any], dict[str, Any]],
+    judge: Judge,
 ) -> int:
     """Read every pull request that waits (module docstring); the number of rows kept. `permitted` says whether the
     connection of the organization reaches the repository, None while GitHub has not said so. The pass ends while the
@@ -275,7 +415,7 @@ def run_pass(
         if reached is None:
             continue
         asked = clock()  # the age counts from before the request
-        found: dict[str, Any] = {"outcome": UNKNOWN, "account": None, "role": None, **NOTHING}
+        found: dict[str, Any] = {**NOTHING, "outcome": UNKNOWN, "account": account, "role": None}
         if reached:
             if guard.state(asked.timestamp()) != "ok":
                 break
@@ -286,8 +426,7 @@ def run_pass(
                 if error.code in RETRY:
                     break
                 found = {**found, "outcome": UNREAD}
-        key = {"person": person, "org": org, "repo": repo, "number": number, "read_at": asked}
         with transaction(pool) as connection:
-            connection.execute(_KEEP, {**key, **found})
+            keep(connection, {"person": person, "org": org, "repo": repo, "number": number}, found, asked, judge)
         done += 1
     return done

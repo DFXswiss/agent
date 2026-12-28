@@ -5,8 +5,9 @@
   one hub process at a time. Without an App client it reads nothing, and every right ages out (`rights.MAX_AGE`).
 - `personacts.pulls` every `PULLS_SECONDS` reads the pull requests people named in repositories the hub does not keep
   (`outside.run_pass`), of the App's organization and in every repository its installation reaches, with the hub's read
-  client of those (`github_access.client_for` with `outside`), which holds no permission to write. While none waits it
-  is one statement on an index.
+  client of those (`github_access.client_for` with `outside`), which holds no permission to write. Each pass first
+  stores what time alone changes (`outside.refresh`), also without an App client. While nothing waits and nothing ages
+  it is three statements on indexes.
 - `personacts.settle` every `SETTLE_SECONDS` ends the merge requests of releases a person's account merges (`settle`).
 """
 
@@ -22,7 +23,7 @@ from agent_hub import github_access
 from agent_hub.automerge.hubfacts import AppRead
 from agent_hub.db import advisory
 from agent_hub.jobs import Job
-from agent_hub.personacts import outside, rights, settle
+from agent_hub.personacts import outside, rights, settle, store
 from agent_hub.pulls.github_app import GitHubApp
 from agent_hub.pulls.reader import app_of as reader_app_of
 
@@ -75,6 +76,7 @@ def reached(scope: github_access.Scope, org: UUID, repo: str) -> bool | None:
 
 def read_named(context: Any) -> int:
     """One pass of `personacts.pulls`; the number of pull requests read."""
+    outside.refresh(context.pool, context.clock(), store.offered_outside)
     if not outside.due(context.pool, context.clock()):
         return 0
     app, scope = outside_app_of(context)
@@ -93,6 +95,7 @@ def read_named(context: Any) -> int:
                 AppRead(app, context.clock),
                 permitted=lambda org, repo: reached(scope, org, repo),
                 run=PROCESS.pulls_loop.run_until_complete,
+                judge=store.offered_outside,
             )
         finally:
             advisory.unlock(
