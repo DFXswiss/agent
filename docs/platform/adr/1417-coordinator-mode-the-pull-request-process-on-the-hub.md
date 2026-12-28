@@ -230,7 +230,8 @@ The session does not decide the next step; it ends its turn after each job.
 
 - Amended on 2026-12-24 ([ADR-1478](1478-coordinator-light-checks-on-push.md), amendment of that day): the light checks of a task in the mode start only after a Review 1 without a defect.
   The points below, and every later addendum that names light checks in a `review_1` job, hold only while the switch `coordinator_light_on_push` is on.
-- Behind the switch `coordinator_light_on_push`, the first job `review_1` of a head names the dispatch of its light checks with `github.workflow_dispatch`, so they run in parallel with Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md) §1).
+- Behind the switch `coordinator_light_on_push`, the first job `review_1` of a head names the dispatch of its light checks with `github.workflow_dispatch` ([ADR-1478](1478-coordinator-light-checks-on-push.md) §1).
+  Since 2026-12-28 it names it as its last step, only once Review 1 of the head reported no defect, as the order of [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) says; before, they ran in parallel with Review 1.
 - A red check of such a head before Review 2 ends the wait for the reviews: `rerun` (ADR-1467) or `fix_checks`, which tells the session to end a Review 1 still running (ADR-1478 §2).
 - The mode's operations gain `github.workflow_dispatch` and `subagent.stop`.
 
