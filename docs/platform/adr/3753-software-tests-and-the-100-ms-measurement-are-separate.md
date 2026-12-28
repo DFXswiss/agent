@@ -28,8 +28,9 @@ The bound itself stays as [ADR-1191](1191-every-hub-api-call-answers-within-100-
 2. A test checks what the software does.
    It never fails because a request, a page or a statement took longer than a time bound.
 3. The measurement of the response times checks how long a request, a page or a statement takes.
-   It alone judges the 100 ms rule, and its results stand in the list of the response times alone.
-4. A row of the list of test runs is never red for a time over a bound, and such a time is never the reason to ignore a row of that list.
+   It alone judges the 100 ms rule, and its results stand in the list of the response times.
+4. A row of the list of test runs is never red for a time over a bound.
+   Of the two lists, a time over the bound is entered only in the list of the response times.
 5. The rule holds for every repository that adopts A38 and stands in `docs/a38.md`, chapters "Tests, result lists and coverage" and "Response times".
 6. A test that asserts a time bound, and a test setup that fails a test for a slow request or statement, is an open deviation of the repository that holds it.
    The repository moves that check into its measurement of the response times and removes it from its test runs.
@@ -38,10 +39,12 @@ The bound itself stays as [ADR-1191](1191-every-hub-api-call-answers-within-100-
 
 ## Consequences
 
-- A red row of the list of test runs says that the software is wrong, and nothing else.
+- A red row of the list of test runs no longer comes from a time over a bound.
+  It records a failed run, not its cause.
 - The 100 ms rule stays as strict as it is ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)): only the place that judges it changes.
 - Before a timing test leaves the test runs, the measurement of the response times covers what it checked, so no bound is left unmeasured.
-- The rows that are red only for a time over the bound become green by that change and not by a repair of each row.
+- The rows that are red only for a time over the bound need no repair of each row.
+  Only a new run that passes turns such a row green.
 
 ## Alternatives considered
 
