@@ -291,11 +291,10 @@ a limit per program" points 5 to 7. The owner lifted the condition of point 7 fo
 section); `features.json` holds the current values. Where it was never on, an organization holds at most 222 records, so
 that volume cannot occur. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
-"""The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
-column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and
-the free space of the volume the VMs write to, and the disk sums in the total row. The hub only publishes the switch:
-it serves `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch, and off the web shows the table
-as before. No route is behind it."""
+"""Once the real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md).
+`GET /v1/config` still names it and `features.json` holds its values, but nothing reads it any more: the hub serves
+the physical RAM of the sample, `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch says, and
+the fleet page shows them whatever it says (06-web.md section 7.6). No route is behind it."""
 HEAD_READ_INSTALLATION = "head_read_installation"
 """An organization authorizes one more installation of the same App, on another GitHub account, for the branch head
 read of the central builds alone (ADR-1778 section 9, `agent_hub.dfx_app.provider`, "Head read installation"): the
@@ -399,11 +398,11 @@ reports it (`POST /v1/device/work-placements/report`), the source ends it (`POST
 Off, no new placement is made: every start of the kind `work` is admitted as before (`agent_hub.capacity.starts`),
 also for a caller with the feature, and the admission reads nothing more for it. The switch gates only new placements:
 a placement made while it was on is settled after it went off - an unstarted one is withdrawn at its ticket's next
-poll or close, and the job `workplace.switched_off` ends every running one, whose VM no session can call any more, and
-an unstarted one whose source fell silent (`agent_hub.workplace.jobs`; on, it runs no statement); the reports, the
-cancel and the target's `work_placements` are served meanwhile - so switching off never strands a live placement. It
-stays off until the session's calls can reach a placed VM between two
-devices (the stream of #1776, the runner's wiring)."""
+poll or close, and the job `workplace.switched_off` ends every running one, whose VM no session can call any more,
+every stopped one with its kept disk, and an unstarted one whose source fell silent (`agent_hub.workplace.jobs`; on, it
+runs no statement); the reports, the cancel and the target's `work_placements` are served meanwhile - so switching off
+never strands a live placement. It stays off until the session's calls can reach a placed VM between two devices (the
+stream of #1776, the runner's wiring)."""
 GITHUB_HOOK_KINDS = "github_hook_kinds"
 """The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
 route accepts a delivery signed with an `app` hook for an installation of its App that a public organization of the
@@ -645,8 +644,8 @@ HUB_LEADS_PULLS = "hub_leads_pulls"
 """The hub leads every open pull request of a task in the core repositories from publishing to merge (the owner's order
 of 2026-12-24; addendum "The hub leads every pull request" of ADR-1417, addendum of 2026-12-24 of ADR-098). On,
 `coordinator.sweep` switches the mode `coordinator` on for the responsible task of every such pull request
-(`agent_hub.coordinator.enrol`), and the machine asks for the quick checks before Review 1, orders a conflict at once
-and ahead of other work (auto-fix leaves it to the machine), orders Review 2 while the session's turn still runs, names
+(`agent_hub.coordinator.enrol`), and the machine orders Review 1 of a finished head and a conflict at once
+(auto-fix leaves it to the machine), orders Review 2 while the session's turn still runs, names
 a reason for every wait and an error after two minutes without one (`agent_hub.coordinator.machine`, "The hub leads");
 the flow starts a light run that only its time limit ended once more (`agent_hub.prflow.plan`). Off, a task is led only
 when a person chose the mode, and every decision is as before; the modes the hub switched on stay on until a person

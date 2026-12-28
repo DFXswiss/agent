@@ -243,6 +243,7 @@ CREDENTIAL_TABLES = (
     "program_renewal",
     "subscription_renewal",
     "credential_renewal",
+    "login_refusal",
     "operator_binding",
     "operator_origin",
     "operator_github_user",

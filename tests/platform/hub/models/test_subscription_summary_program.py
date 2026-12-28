@@ -183,6 +183,10 @@ def test_the_second_programs_subscription_is_a_row_of_its_own_beside_the_first_p
     ]
     assert [group["headline"]["free_percent"] for group in workspace["groups"]] == pytest.approx([63.0, 48.0])
     assert (workspace["counted"], workspace["usable"]) == (2, 2)
+    # every part names its own provider, in the category of both and in the group of each (SUB-PROVIDER)
+    named = {PRIMARY: "claude", PROGRAM: FAMILY}
+    assert {part["key"]: part["provider"] for part in workspace["subscriptions"]} == named
+    assert {part["key"]: part["provider"] for group in workspace["groups"] for part in group["subscriptions"]} == named
     assert [(line["category"], line["provider"]) for line in general["preview"]["lines"]] == [
         ("workspace", "claude"),
         ("workspace", FAMILY),
@@ -280,7 +284,7 @@ def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(ke
     assert rows[PROGRAM]["program"] == {"need": None}
     [workspace] = _answer(writer)["general"]["sections"]
     assert [part for part in workspace["subscriptions"] if part["key"] == PROGRAM] == [
-        {"key": PROGRAM, "free_percent": None, "left": "unmeasured"}
+        {"key": PROGRAM, "provider": FAMILY, "free_percent": None, "left": "unmeasured"}
     ]
     fetched = _program_reading(keys, unavailable=True)
     answer = _answer(writer)
@@ -337,7 +341,7 @@ def test_a_record_of_the_second_program_that_does_not_verify_is_in_no_figure_and
         assert program["program"] == {"need": None}
         [workspace] = answer[variant]["sections"]
         assert [part for part in workspace["subscriptions"] if part["key"] == PROGRAM] == [
-            {"key": PROGRAM, "free_percent": None, "left": "unverifiable"}
+            {"key": PROGRAM, "provider": FAMILY, "free_percent": None, "left": "unverifiable"}
         ]
         [group] = [group for group in workspace["groups"] if group["provider"] == FAMILY]
         assert (group["headline"], group["counted"], group["usable"], group["unverifiable"]) == (None, 0, 0, 1)

@@ -689,6 +689,7 @@ That is an exception to C6 for these two charts on this one page, as on "My subs
 Every other criterion of the page stays, the height of C2 at both sizes included: the volume check measures it with the charts drawn.
 The chart of one device on its page `/platform/fleet/:device` has no exception: it stays closed until asked for (C6).
 
+## Consequences
 
 - A person who opens a page sees its answer within one and a half screens; the long list is one click away and has a
   search.

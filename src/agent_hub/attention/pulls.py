@@ -109,6 +109,14 @@ OUTSIDE_PERSON = frozenset(
 """The holds of a build outside the core repositories that leave the merge to a person; one of `BY_A_PERSON` and
 `release_base` are named only while nothing else is open (`agent_hub.records.outside_merge.named`, `open_to_a_person`),
 `asked` once the hub asked for the merge of the head and asks no second time."""
+
+
+def merged_by(hold: str) -> str:
+    """Who can merge a pull request outside the core repositories with this hold: `person`, or `hub` once what the hold
+    names no longer holds."""
+    return "person" if hold in OUTSIDE_PERSON else "hub"
+
+
 UNREAD, UNDECIDED, HUB_MERGE = "pull_unread", "pull_undecided", "pull_hub_merge"
 SETTLES = timedelta(minutes=10)
 """How long after the newest change of a row the hub's next decision is awaited before `pull_undecided` is named."""
@@ -248,7 +256,7 @@ def _outside_merge(pull: Outside) -> str:
     if pull.earlier_open:
         return "pull_held"
     if pull.hold is not None and pull.hold.startswith("held:"):
-        return MERGE[1] if pull.hold in OUTSIDE_PERSON else "pull_held"
+        return MERGE[1] if merged_by(pull.hold) == "person" else "pull_held"
     if pull.request is None:
         return UNDECIDED
     # the hub asked and did not merge it: a person does, unless the refusal names what a person waits for as well

@@ -584,7 +584,11 @@ def totals(members: Sequence[Row], now: int) -> dict[str, Any]:
         "total": len(members),
         "asking": len(owner_keys(members)),
         "left_out": {reason: sum(1 for _row, left, _free, _at in parts if left == reason) for reason in LEFT_OUT},
-        "subscriptions": [{"key": row.key, "free_percent": free, "left": left} for row, left, free, _at in parts],
+        # each part names its provider itself (SUB-PROVIDER), so a category of several needs no join by key
+        "subscriptions": [
+            {"key": row.key, "provider": row.provider, "free_percent": free, "left": left}
+            for row, left, free, _at in parts
+        ],
     }
 
 
