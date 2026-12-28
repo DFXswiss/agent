@@ -24,7 +24,7 @@ from agent_hub.audit.query import (
     decode_before,
     list_audit,
 )
-from agent_hub.events import ahead, totals
+from agent_hub.events import ahead
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import new_id
 
@@ -66,7 +66,7 @@ class Scene:
                     "main_agent" if agent else "user",
                     action,
                     watch.mine.id if n % 7 else watch.other.id,
-                    choice((shown, shown, hidden, None)),  # also a task's row without its workgroup
+                    choice((shown, shown, hidden, None)) if n % 7 else None,  # also a task's row without its workgroup
                     task,
                     session if n % 5 else None,
                     choice(self.people) if agent else None,
@@ -159,7 +159,7 @@ def test_every_combination_answers_what_the_whole_table_holds(watch: Watch, owne
     each once and in order, and a member's cursor names a row the member may read."""
     scene = Scene(watch, owner)
     filters, windows = scene.filters(), scene.windows()
-    cases = [({}, window) for window in windows]
+    cases: list[tuple[dict[str, Any], Window]] = [({}, window) for window in windows]
     cases += [({name: value}, windows[0]) for name, values in filters.items() for value in values]
     for _ in range(90):
         names = scene.random.sample(sorted(filters), scene.random.choice((1, 2, 2, 3)))
@@ -180,6 +180,21 @@ def test_every_combination_answers_what_the_whole_table_holds(watch: Watch, owne
     assert short > 50, short  # the bounds took hold
 
 
+@pytest.mark.usefixtures("narrow")
+def test_a_page_takes_steps_until_its_time_has_passed(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With time left a page goes on from step to step to its end; without it the same list takes several pages."""
+    scene = Scene(watch, owner)
+    asked, window = {"on_behalf_of": UUID(watch.member.id), "action": "task"}, scene.windows()[4]
+    expected = scene.expected(owner.execute(READ).fetchall(), None, asked, window)
+    found, cursors = walked(scene, watch.admin.id, asked, window, 200)
+    assert found == expected != []
+    assert len(cursors) > 1
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
+    assert walked(scene, watch.admin.id, asked, window, 200) == (expected, [])
+
+
 def _spread(scene: Scene, table: list[tuple[Any, ...]]) -> set[int]:
     """The spread rows of moves in the workgroup the member reads: no list answers them (`HIDDEN`), and that one exists
     tells nothing, since every move writes one."""
@@ -188,16 +203,14 @@ def _spread(scene: Scene, table: list[tuple[Any, ...]]) -> set[int]:
 
 
 @pytest.mark.usefixtures("narrow")
-def test_rows_of_a_task_a_member_cannot_read_show_in_no_cursor(
-    watch: Watch, owner: psycopg.Connection[Any]
-) -> None:
+def test_rows_of_a_task_a_member_cannot_read_show_in_no_cursor(watch: Watch, owner: psycopg.Connection[Any]) -> None:
     """Refused requests of somebody else named a task the member reads, without its workgroup, more often than a step
     reads: the member's page is found by the readable rows instead, and its cursor names one of them."""
     task, _session = watch.session(watch.own, watch.mine.default_wg)
     values = {"org": watch.mine.id, "task": task, "shown": watch.mine.default_wg}
     owner.execute(
         "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, detail, prev_hash, hash)"
-        f" SELECT {BASE} + n, now(), 'user', 'task.close', 'ok', %(org)s::uuid,"
+        f" SELECT {BASE} + n, date_trunc('milliseconds', now()), 'user', 'task.close', 'ok', %(org)s::uuid,"
         "  CASE WHEN n <= 60 THEN %(shown)s::uuid END, CASE WHEN n <= 3 OR n > 60 THEN %(task)s::uuid END, '{}',"
         "  repeat('a', 64), repeat('b', 64) FROM generate_series(1, 400) n",
         values,
@@ -238,7 +251,8 @@ def test_the_occurring_actions_come_from_the_rows(watch: Watch, owner: psycopg.C
 
     def occurring(kind: walk.Kind, keys: list[UUID], action: str) -> list[tuple[Any, ...]]:
         with watch.hub.pool.connection() as connection:
-            return connection.execute(*walk.occurring_statement(kind, keys, action)).fetchall()
+            rows: list[tuple[Any, ...]] = connection.execute(*walk.occurring_statement(kind, keys, action)).fetchall()
+            return rows
 
     head = BASE + 5
     found = [(head, org, "gone"), (head, org, "gone.a"), (head, org, "gone.b")]
@@ -311,17 +325,17 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
             named = set[str]()
             for asked, by_action, key in ((by_org, walk.ORG_ACTION, org), (by_wg, walk.WG_ACTION, ids["wg"])):
                 ranges = [(key, action) for action in ("session", "session.idle", "session.skills")]
-                found = explained(totals.PINNED, walk.occurring_statement(by_action, [key], "session"), mode)
+                found = explained(walk.PINNED, walk.occurring_statement(by_action, [key], "session"), mode)
                 index = f"audit_{by_action.column[:-3]}_action"
                 assert {name for name, _read in found} <= {index, "audit_pkey"}, (analyzed, mode, found)
                 assert sum(read for _name, read in found) <= 3, (analyzed, mode, found)
                 for at in (SEQ_MAX, BASE + 20_000):
                     statement = walk.scan_statement(asked, walk.runs_of(asked, ranges), at)
-                    for index, read in explained(totals.PINNED, statement, mode):
+                    for index, read in explained(walk.PINNED, statement, mode):
                         assert read <= walk.ENTRIES, (analyzed, mode, index, read)
                         named.add(index)
             assert named == indexes, (analyzed, mode)
-            jumped = explained(totals.PINNED, walk.jump_statement(by_org, SEQ_MAX), mode)
+            jumped = explained(walk.PINNED, walk.jump_statement(by_org, SEQ_MAX), mode)
             assert {index for index, _read in jumped} == {"audit_org_day"}, (analyzed, mode, jumped)
             assert sum(read for _index, read in jumped) <= 2 * walk.EDGE, (analyzed, mode, jumped)
             rows = walk.rows_statement(by_org, COLUMNS, list(range(BASE + 1, BASE + 1 + walk.ROWS)))

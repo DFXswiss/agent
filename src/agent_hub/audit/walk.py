@@ -26,9 +26,9 @@ reached: the next page goes on there, so no row is lost or repeated.
 **Members.** A member who is no admin reads the rows of the workgroups the member reads and own actions. Every run is
 made of such rows alone (own actions merged with the workgroups), so a cursor never names another row. The range of a
 task or session whose workgroup the member reads is the exception: a refused request of somebody else may name the task
-without its workgroup. There the cursor is the oldest readable row the page passed (`_readable_low`), and without one
-the page takes a step by the runs of readable rows instead. A task the member cannot read is answered by those runs
-alone, like an unknown one.
+without its workgroup. There the cursor is the oldest row the page passed that the member reads (`_readable_low`, or the
+last one on the page), and without one the page takes a step by the runs of readable rows instead. A task the member
+cannot read is answered by those runs alone, like an unknown one.
 """
 
 from __future__ import annotations
@@ -60,6 +60,11 @@ RANGE_MIN = 20
 RANGES = 100
 """The most ranges by action of a run. A group of more actions (`read`) is most of what an organization writes: its rows
 are found among all rows of the organization or the workgroup."""
+PINNED = f"{totals.PINNED}; SET LOCAL enable_incremental_sort = off"
+RELEASED = f"{totals.RELEASED}; SET LOCAL enable_incremental_sort TO DEFAULT"
+"""Around the statements of the indexes: each asks for an order only its own index yields (`scan_statement`). A table
+without statistics would otherwise be read through an index that yields the first column of the order alone, the rest
+sorted: every row of the organization for the ranges of a few actions."""
 EDGE = 20_000
 """The entries `_jump` passes in the first and in the last day of a window at most."""
 DAY = "((at AT TIME ZONE 'UTC')::date)"
@@ -203,9 +208,10 @@ def scan_statement(asked: Asked, runs: Sequence[Run], at: int) -> tuple[str, dic
     """The statement of the next entries of each run below `at` and its parameters: per range the number of its run, how
     many entries were asked for and found, the oldest of them and the newest `ROWS` that fit (`_fits`), newest first.
 
-    Each range is one lateral search whose order only its own index yields: `totals.PINNED` keeps the planner from
-    sorting, and `BETWEEN` the same value adds nothing to the search, but the planner then expects few rows, whatever
-    the statistics say, and never walks the primary key in search of them (as in `agent_hub.events.read._by_kind`)."""
+    Each range is one lateral search. It orders by the key, the action and `seq`, an order only its own index yields,
+    also where the table has no statistics: `PINNED` keeps the planner from sorting. `BETWEEN` the same value
+    adds nothing to the search, but the planner then expects few rows, whatever the statistics say, and never walks the
+    primary key in search of them (as in `agent_hub.events.read._by_kind`)."""
     params, arms = _named(asked, at), list[str]()
     for number, run in enumerate(runs):
         for kind in dict.fromkeys(found[0] for found in run):
@@ -214,13 +220,14 @@ def scan_statement(asked: Asked, runs: Sequence[Run], at: int) -> tuple[str, dic
             params[f"most{arm}"] = max(RANGE_MIN, min(ENTRIES if kind.holds else ROWS, ENTRIES // len(run)))
             key = f"{kind.column} = k.id AND {kind.column} BETWEEN k.id AND k.id"
             key += " AND action = k.name AND action BETWEEN k.name AND k.name" if kind.by_action else ""
+            order = f"{kind.column}, action, seq DESC" if kind.by_action else f"{kind.column}, seq DESC"
             arms.append(
                 f"SELECT {number} AS run, %(most{arm})s::bigint AS most, s.counted, s.low, s.fitting"
                 f" FROM unnest(%(keys{arm})s::uuid[], %(names{arm})s::text[]) AS k (id, name) CROSS JOIN LATERAL"
                 " (SELECT count(*) AS counted, min(e.seq) AS low,"
                 f" (array_agg(e.seq ORDER BY e.seq DESC) FILTER (WHERE e.fits))[1:{ROWS}] AS fitting"
                 f" FROM (SELECT seq, {_fits(kind, asked)} AS fits FROM hub.audit WHERE {key} AND seq < %(at)s::bigint"
-                f" ORDER BY seq DESC LIMIT %(most{arm})s) AS e) AS s"
+                f" ORDER BY {order} LIMIT %(most{arm})s) AS e) AS s"
             )
     return " UNION ALL ".join(arms), params
 
@@ -340,7 +347,7 @@ def page(connection: Connection, asked: Asked, *, at: int, limit: int, columns: 
     begins with `seq`."""
     with connection.transaction():
         reach = frozenset[str]() if asked.reader is None else _reach(connection, asked)
-        connection.execute(totals.PINNED)
+        connection.execute(PINNED)
         occurring: Ranges | None = None
         if "action" in asked.filters:
             _whole, by_action, keys, _own = _scope(asked)
@@ -352,9 +359,10 @@ def page(connection: Connection, asked: Asked, *, at: int, limit: int, columns: 
         found = _walk(connection, asked, runs, at, limit=limit, columns=columns, seconds=PAGE_SECONDS)
         if reach and found.reached is not None:
             low = _readable_low(connection, asked, reach, found.reached, at)
-            if low is not None:
-                found = Page(found.records, low)
+            passed = [int(record[0]) for record in found.records[-1:]] + ([] if low is None else [low])
+            if passed:  # the oldest row found is one: an own action, which may name no workgroup, is not in `low`
+                found = Page(found.records, min(passed))
             else:  # it passed nothing the member reads, so nothing of it may show
                 found = _walk(connection, asked, runs_of(asked, occurring), at, limit=limit, columns=columns, seconds=0)
-        connection.execute(totals.RELEASED)
+        connection.execute(RELEASED)
     return found

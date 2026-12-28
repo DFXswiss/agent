@@ -315,20 +315,9 @@ def list_audit(
         records, total = _target_records(connection, statement, values, count)
         found, full_window_low = _target_window(records, limit)
     else:
-        readable = None if member is None else _workgroups(connection, org, member)
-        if counted_task and (readable is None or _task_workgroup(connection, filters["task"]) in readable):
-            found, full_window_low, total = _task_window(
-                _task_records(connection, org, filters["task"], right, clauses=clauses, params=params, limit=limit)
-            )
-        else:
-            reader = None if member is None or readable is None else (member, readable)
-            asked = walk.Asked(org, filters, window.since, window.before, clauses, params, reader)
-            at = SEQ_MAX + 1 if cursor is None else cursor
-            most = max(limit, TASK_MAX) if counted_task else limit
-            page = walk.page(connection, asked, at=at, limit=most, columns=COLUMNS)
-            found, full_window_low = page.records, page.reached
-            if counted_task and full_window_low is None:
-                total = {"total": min(len(found), TASK_MAX + 1)}
+        reader = None if member is None else (member, _workgroups(connection, org, member))
+        asked = walk.Asked(org, filters, window.since, window.before, clauses, params, reader)
+        found, full_window_low, total = _plain(connection, asked, right, cursor, limit, counted_task=counted_task)
     rows = [row(record) for record in found[:limit]]
     if len(found) > limit:
         next_before: str | None = encode_before(rows[-1]["seq"])
@@ -398,6 +387,31 @@ def with_total(statement: str, count: str) -> str:
     columns = f"n, low, {COLUMNS}"
     named = ", ".join(f"w.{name.strip()}" for name in columns.split(","))
     return f"SELECT t.total, {named} FROM ({statement}) AS w ({columns}) CROSS JOIN ({count}) AS t"
+
+
+def _plain(
+    connection: Connection,
+    asked: walk.Asked,
+    right: Right | None,
+    cursor: int | None,
+    limit: int,
+    *,
+    counted_task: bool,
+) -> tuple[list[tuple[Any, ...]], int | None, dict[str, int]]:
+    """The records of a list without `target`, the `seq` the next page goes on below when the page is not full, None at
+    the end, and the `total` of a `counted_task`: from the window of a task the reader reads (`_task_window`), else by
+    the steps of `agent_hub.audit.walk`, whose total is named when they reached the end."""
+    if counted_task:
+        task = asked.filters["task"]
+        if asked.reader is None or _task_workgroup(connection, task) in asked.reader[1]:
+            clauses, params = list(asked.clauses), list(asked.params)
+            return _task_window(
+                _task_records(connection, asked.org, task, right, clauses=clauses, params=params, limit=limit)
+            )
+    at = SEQ_MAX + 1 if cursor is None else cursor
+    page = walk.page(connection, asked, at=at, limit=max(limit, TASK_MAX) if counted_task else limit, columns=COLUMNS)
+    counted = counted_task and page.reached is None
+    return page.records, page.reached, {"total": min(len(page.records), TASK_MAX + 1)} if counted else {}
 
 
 def _workgroups(connection: Connection, org: UUID, member: UUID) -> frozenset[UUID]:
