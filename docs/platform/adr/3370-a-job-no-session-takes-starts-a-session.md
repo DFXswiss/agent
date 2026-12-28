@@ -1,6 +1,6 @@
 # ADR-3370: A job no session takes is told again and then starts a session
 
-Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest; point 3 made exact on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607).
+Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest; point 3 made exact on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607, DFXswiss/agent#3613).
 It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): its addendum "No silent stall" (the delivery wait and the wake) and the delivery of the job `hand_back`.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
@@ -45,7 +45,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
      They also start again when the newest contact of the device a pass of the hub saw (`able_seen`) is more than 15 minutes old, because no pass ran or none saw the outage.
      While the device stays online, the contact the job keeps may be up to five minutes older than the newest one a pass saw (`SEEN_STEP`), so a gap from about ten minutes on can already start them again.
      The hub then cannot tell whether the session could take the job, and only breaks it saw count against a connection.
-     The length of the outage decides, not the distance of two passes: a device that came back within 15 minutes of that contact, and at most 15 minutes ago, keeps the minutes, also when it was lost again since.
+     The length of the outage decides, not the distance of two passes: a device that came back less than 15 minutes after that contact, and at most 15 minutes ago, keeps the minutes, also when it was lost again since.
      A resume alone keeps the minutes too (`resuming`), however long it takes, so one that fails again and again does not restart them.
      The passes go on judging the session during a resume: each of the cases above, a gap or an outage in it counts as in rest.
      Minutes that do not run yet start only in rest.
