@@ -392,6 +392,7 @@ def _assert_sums(database: HubDatabase, now: datetime) -> None:
         admin.execute("SET TIME ZONE 'UTC'")
         for name, (kept, expected) in checks.items():
             found = admin.execute(cast(Any, kept)).fetchone()
+            assert found is not None and all(found), name  # two empty sums would compare as equal
             assert found == admin.execute(cast(Any, expected), {"folded": folded}).fetchone(), name
 
 
@@ -467,7 +468,7 @@ def _scenes(
     with database.admin() as admin:
         admin.execute(cast(Any, NAMED_LATE), {"now": now})
     late = step("named late", FIVE_MINUTES)
-    assert late.hours > 10 * steady[-1].hours  # the hours of the late CI VMs beside the pass's own
+    assert late.hours > 10 * steady[-1].hours > 0  # the hours of the late CI VMs beside the pass's own
     standstill = step("standstill", STANDSTILL)
     _assert_sums(database, now)
     return steady, standstill
