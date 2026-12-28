@@ -49,7 +49,7 @@ def _hub_meter_passes(watch: Watch) -> list[float]:
     seconds: list[float] = []
     for run in range(volume.RUNS):
         calls = github_calls.Calls()
-        meter = hub_meter.Meter(calls)
+        meter = hub_meter.Meter(calls, wall=lambda: watch.now().timestamp())  # so each reading is of a live window
         for number in range(1, HUB_IDENTITIES + 1):
             identity = f"installation:{number}"
             _asked(calls, identity)

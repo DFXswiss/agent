@@ -37,8 +37,8 @@ import psycopg
 
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import parse_time
+from agent_hub.crypto.ids import is_uuid7
 from agent_hub.errors import HubError
-from agent_hub.events.routes import parse_uuid
 from agent_hub.features import HUB_PR_ORCHESTRATION, MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -62,14 +62,16 @@ def _listed(
     context: HubContext, page: pages.Asked | None, read: Callable[[pages.Connection], dict[str, Any]]
 ) -> dict[str, Any]:
     """The answer of a merge list. A first page and its `total` are read in one snapshot, so no row that comes or ends
-    between the two statements is in only one of them; every other answer has no total and is read as before."""
-    if page is None or page.window.before is not None:
+    between the two statements is in only one of them; a page after it has no total and needs only the planner's
+    settings (`pages.ORDERED`), the whole list neither."""
+    if page is None:
         with context.pool.connection() as connection:
             return read(connection)
+    settings = pages.SNAPSHOT if page.window.before is None else pages.ORDERED
 
     def run() -> dict[str, Any]:
         with context.pool.connection() as connection, connection.transaction():
-            connection.execute(pages.SNAPSHOT)
+            connection.execute(settings)
             return read(connection)
 
     try:
@@ -84,17 +86,15 @@ def _grants(context: HubContext, user: UUID, wg: UUID, page: pages.Asked | None)
 
 
 def _only_person(person: str | None, state: str | None) -> tuple[str, dict[str, Any]] | None:
-    """The query's person, None without one; `400 request_invalid` at `/person` for another form than an ID, at
-    `/state` without `state=open`: only the open grants, at most `grants.MAX_OPEN`, have an index by person."""
+    """The query's person, None without one; `400 request_invalid` at `/person` for anything but a UUIDv7, at `/state`
+    without `state=open`: only the open grants, at most `grants.MAX_OPEN`, have an index by person."""
     if person is None:
         return None
-    try:
-        found = cast(UUID, parse_uuid(person))
-    except ValueError:
-        raise HubError("request_invalid", detail={"pointers": ["/person"]}) from None
+    if not is_uuid7(person):
+        raise HubError("request_invalid", detail={"pointers": ["/person"]})
     if state != grants.STATES[0]:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    return grants.only_person(found)
+    return grants.only_person(UUID(person))
 
 
 @router.get(GRANTS, auth="browser", right="wg:read", read_resource="workgroup.merge_grants", feature=MERGE_REQUESTS)

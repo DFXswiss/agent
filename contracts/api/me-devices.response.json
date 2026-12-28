@@ -96,6 +96,15 @@
           "type": "null"
         }
       ]
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; only in an answer to a page"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit` or `before`: every row of the list, exact, the same on every page"
     }
   },
   "required": [

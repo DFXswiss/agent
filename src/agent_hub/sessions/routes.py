@@ -16,6 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from agent_hub.auth.fields import Empty
+from agent_hub.db import snapshot
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES
@@ -86,10 +87,11 @@ def _of_task(
     context: HubContext, user: UUID, task: UUID, *, parent: UUID | None, before: str | None, limit: int
 ) -> dict[str, Any]:
     # one snapshot for the page and its total
-    with context.pool.connection() as connection, connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+    def work(connection: Any) -> dict[str, Any]:
         readable_task(connection, user, task)
         return of_task.list_sessions(connection, task, parent=parent, before=before, limit=limit)
+
+    return snapshot.read(context.pool, work)
 
 
 @router.get("/v1/tasks/{task}/sessions", auth="browser", right="task:read", read_resource="task.sessions")

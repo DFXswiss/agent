@@ -40,6 +40,7 @@ The control process unreachable is ``503 unavailable`` (``api_routes/model.py``)
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import re
@@ -55,8 +56,17 @@ from typing import Any
 from urllib.parse import urlencode
 
 from agent_guest import peer
-from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
-from agent_guest.gateway import GATEWAY_REFUSAL, RESPONSE_DROPPED, Gateway, gateway_for, guarded, provider_wait
+from agent_guest.apisock import ApiClient, AuthLimited
+from agent_guest.gateway import (
+    GATEWAY_REFUSAL,
+    RESPONSE_DROPPED,
+    Gateway,
+    append_record,
+    attempted,
+    gateway_for,
+    guarded,
+    provider_wait,
+)
 from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential
 from agent_guest.relay import DETAIL_RELAY, DIRECT_WIRES, UNAVAILABLE
 from agent_guest.responses_usage import ResponsesMeter
@@ -175,14 +185,15 @@ class _Metered(_Body):
             self.close()
 
     def close(self) -> None:
-        super().close()
         journal, self._journal = self._journal, None
-        if journal is not None:
-            try:
+        try:
+            with contextlib.suppress(Exception):  # a connection that cannot be closed costs neither record nor slot
+                super().close()
+            if journal is not None:
                 guarded(self._meter, self._meter.finish)
-                guarded(self._meter, partial(journal, self._meter), "journaling")
-            finally:
-                self._slot.give_back()
+                attempted(partial(journal, self._meter), "journaling")
+        finally:
+            self._slot.give_back()
 
 
 def usage_body(
@@ -234,7 +245,11 @@ def _own_refusal(gateway: Gateway, call: RelayCall, credential: Credential | Non
 
 MEDIA_TYPE_RE = re.compile(r"[a-z0-9.+-]{1,40}/[a-z0-9.+-]{1,60}")
 _UNTYPED = threading.Event()
-"""Set once this process wrote that an answer came without a ``Content-Type`` (``_note``)."""
+"""Set once this process wrote that an answer came without a ``Content-Type`` (``_note``); a line that could not be
+written leaves it unset, so the next such answer writes it."""
+_UNTYPED_LOCK = threading.Lock()
+"""Held while that line is checked and written. Never waited for: an answer that finds it taken leaves the line to the
+one that is writing it, so a slow error output holds no other answer back."""
 
 
 def _media_type(upstream: http.client.HTTPResponse) -> str:
@@ -254,9 +269,13 @@ def _note(meter: ResponsesMeter, kind: str) -> None:
     (``responses_usage``) can be seen."""
     if meter.usage is None:
         sys.stderr.write(f"agent-guest-api: an answered model request named no usage content_type={kind}\n")
-    if kind == "absent" and not _UNTYPED.is_set():
-        _UNTYPED.set()
-        sys.stderr.write("agent-guest-api: an answered model request came without a Content-Type\n")
+    if kind == "absent" and _UNTYPED_LOCK.acquire(blocking=False):
+        try:
+            if not _UNTYPED.is_set():
+                sys.stderr.write("agent-guest-api: an answered model request came without a Content-Type\n")
+                _UNTYPED.set()
+        finally:
+            _UNTYPED_LOCK.release()
 
 
 def _journal(call: RelayCall, credential: Credential, upstream: http.client.HTTPResponse) -> Callable[..., None]:
@@ -268,10 +287,7 @@ def _journal(call: RelayCall, credential: Credential, upstream: http.client.HTTP
         body = usage_body(call, credential, status, meter, named=named)
         if status >= 400 and wait is not None:
             body["retry_after"] = wait
-        try:
-            call.control.append("usage", body, call.session_id)
-        except ApiSockError as error:
-            sys.stderr.write(f"agent-guest-api: journal usage failed: {error.code}\n")
+        append_record(call.control, "usage", body, call.session_id)
         if 200 <= status < 300:  # after the record: a line that cannot be written loses none
             _note(meter, _media_type(upstream))
 

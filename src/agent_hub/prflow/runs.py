@@ -19,7 +19,8 @@ write:
 
 A run belongs to the pull request when it names exactly this number, or names none and comes from the pull request's own
 branch while no other open pull request has that branch. A run that names another pull request, or this one among
-others, is left alone.
+others, is left alone. `own` and `cancellable` say so of one run; the parity comparison asks them as well
+(`parity_store`), so it never expects what the hub does not write.
 
 **An approval fails closed.** The pull request must be open at exactly the write's head and branch (`head_moved`) and
 base (`base_moved`), come from a named fork (`no_head_repo`) and be the only open one of that fork's branch
@@ -93,11 +94,21 @@ def _branch(found: PullRuns, run: Run) -> bool:
     )
 
 
-def _own(found: PullRuns, run: Run, number: int) -> bool:
-    """The run belongs to the pull request (module docstring)."""
+def own(found: PullRuns, run: Run, number: int) -> bool:
+    """The run belongs to the pull request (module docstring), so a re-run may name it."""
     if run.linked_numbers:
         return run.linked_numbers == (number,)
     return not found.shared and _branch(found, run)
+
+
+def _from_branch(found: PullRuns, run: Run, number: int) -> bool:
+    """The run comes from the pull request's own branch and names no other pull request."""
+    return run.linked_numbers in ((), (number,)) and _branch(found, run)
+
+
+def cancellable(found: PullRuns, run: Run, number: int) -> bool:
+    """A cancellation may name the run while it goes, as far as its branch and links say (`cancelled`)."""
+    return _from_branch(found, run, number) and not (found.shared or found.beside)
 
 
 def _paths(workflows: Collection[str]) -> frozenset[str]:
@@ -128,10 +139,7 @@ def cancelled(found: PullRuns, number: int, workflows: Collection[str]) -> Selec
     going = [
         run
         for run in found.runs
-        if run.status in ACTIVE
-        and run.workflow_file in files
-        and run.linked_numbers in ((), (number,))
-        and _branch(found, run)
+        if run.status in ACTIVE and run.workflow_file in files and _from_branch(found, run, number)
     ]
     if going and (found.shared or found.beside):
         return Selection((), HEAD_SHARED)
@@ -154,7 +162,7 @@ def going(found: PullRuns, number: int, workflows: Collection[str]) -> bool:
     a later attempt was re-run already, so the re-run of the others does not wait for it."""
     files = _paths(workflows)
     return any(
-        run.workflow_file in files and run.status in ACTIVE and run.attempt == 1 and _own(found, run, number)
+        run.workflow_file in files and run.status in ACTIVE and run.attempt == 1 and own(found, run, number)
         for run in found.runs
     )
 
@@ -170,7 +178,7 @@ def rerun(found: PullRuns, number: int, workflows: Collection[str]) -> Selection
             and run.status == "completed"
             and run.conclusion in RED
             and run.attempt == 1
-            and _own(found, run, number)
+            and own(found, run, number)
         )
     )
 
